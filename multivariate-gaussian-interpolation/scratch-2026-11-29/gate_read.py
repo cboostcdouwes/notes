@@ -23,12 +23,25 @@ for line in (HERE / "gate_explorer.log").read_text().splitlines():
     if line.startswith(("layout", "headwind")):
         place = line.split(",")[0] + ("-ground" if "rung ground" in line else "")
     elif "C >= 0.95" in line:
-        explorer[place].append(int(re.search(r"C >= 0.95 at step (\d+)", line).group(1)))
+        found = re.search(r"C >= 0.95 at step (\d+)", line)
+        if found:
+            explorer[place].append(int(found.group(1)))
 
 
 def rows(label):
     found = checks.results(root, [label])
     return found
+
+
+def literal(kind):
+    """PLAN's words: the median over layouts and seeds of the agent's steps to 95 % of F against three times the
+    explorer's, the explorer's steps taken over the same layouts and seeds."""
+    agent, reference = [], []
+    for n in LAYOUTS:
+        label = f"gate-{n}" if kind == "maze" else f"gate-{kind}-{n}"
+        agent += [row["seeing at"] if row["seeing at"] is not None else float("inf") for row in rows(label)]
+        reference += explorer[f"layout-{n}"]
+    return (statistics.median(agent), statistics.median(reference)) if agent else None
 
 
 def seeing(kind):
@@ -47,6 +60,11 @@ def seeing(kind):
 
 
 for kind in ("maze", "noise", "television"):
+    medians = literal(kind)
+    if medians:
+        agent, reference = medians
+        print(f"seeing, {kind}, literal: agent's median {agent} steps, explorer's {reference}, ratio "
+              f"{agent / reference:.2f}; pass if <= 3: {agent / reference <= 3}")
     ratios, missing = seeing(kind)
     if ratios:
         print(f"seeing, {kind}: median ratio {statistics.median(ratios):.2f} over {len(ratios)} layout-seeds "
