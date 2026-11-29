@@ -1,4 +1,4 @@
-The decoder approach to the problem of `decoder-problem-statement.md`: notation and spaces as there (a world w, an agent π, histories D_t = (x₀, a₀, …, x_t)). Everything below is computed by the agent from D_t and the spaces (A, X) alone.
+The decoder approach to the problem of `coverage-problem-statement.md`: notation and spaces as there (a world w, an agent π, histories D_t = (x₀, a₀, …, x_t)). Everything below is computed by the agent from D_t and the spaces (A, X) alone.
 
 **Definition 1 (controllable grouping).** Let μ ∈ Δ(A) have full support, and let P^μ_w be the law of a world under the open-loop agent a_t ~ μ, i.i.d. and independent of everything else. An equivalence ~ on X, with classes [x], is *controllable* if for all t ≥ 0 and k ≥ 1, P^μ_w-almost surely,
 - (Markov) P([X_{t+1}] | x_t, a_t) = P([X_{t+1}] | [x_t], a_t);
@@ -29,7 +29,7 @@ total uncertainty less its aleatoric part. Exogenous noise does not enter it, si
 1. updates ψ by gradient steps on L, the ensemble by gradient steps on its likelihood, and M_t by its landmarks and counts;
 2. acts by a_t ∈ argmax_a Q_t(φ_ψ(x_t), a), where Q_t estimates E[ Σ_{τ≥t} γ^{τ−t} r_τ(z_τ, a_τ) ], learned by any value method on D_t, or planned on M_t towards the frontier.
 
-**Conjecture (link to the problem).** Let w be a world with finite parts F^S_w and F^M_w and no irreversible transitions. Assume the belief stays uncertain where the agent has no data: r_t(z, a) ≥ ε > 0 for every pair (z, a) in a part not yet used, until it is used. Then an agent that maximises the discounted information gain, and plans with a map that keeps the reachability of the unvisited parts, uses every part with probability 1, so C_t → 1. The reason: information can only be gained where it has not been, and once a part is learned its gain falls to zero. Neither assumption is guaranteed by Definitions 2–5. A code that merges an unvisited state with a visited one hides the gain still to be had there. How fast C_t → 1, which is what J weighs, is the empirical question.
+**Conjecture (link to the problem).** Let w be a world with no irreversible transitions. Assume the belief stays uncertain where the agent has no data: r_t(z, a) ≥ ε > 0 for every pair (z, a) from which a part of Π not yet seen can be hit, until it is seen. Then an agent that maximises the discounted information gain, and plans with a map that keeps the reachability of the unseen parts, sees every part with probability 1, so C_t → 1. The reason: information can only be gained where it has not been, and once a part is learned its gain falls to zero. Neither assumption is guaranteed by Definitions 2–5. A code that merges an unvisited state with a visited one hides the gain still to be had there. How fast C_t → 1, which is what J weighs, is the empirical question.
 
 **Diagnostics the agent can compute.** These are signs of whether the approach is working, not its score:
 - the contrastive loss on new transitions;
