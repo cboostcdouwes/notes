@@ -1,0 +1,9 @@
+layout-02           random   parts   2448 horizon   7344: area 0.540 ± 0.013; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.226, 0.417, 0.573, 0.813; places seen 0.899
+layout-02           counts   parts   2448 horizon   7344: area 0.768 ± 0.023; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.308, 0.619, 0.906, 0.993; places seen 1.000
+layout-02           planner  parts   2448 horizon   7344: area 0.834 ± 0.003; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.315, 0.746, 1.000, 1.000; places seen 1.000
+layout-02-momentum  random   parts   2448 horizon   7344: area 0.629 ± 0.041; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.274, 0.497, 0.691, 0.891; places seen 1.000
+layout-02-momentum  counts   parts   2448 horizon   7344: area 0.755 ± 0.007; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.345, 0.622, 0.867, 0.986; places seen 1.000
+layout-02-momentum  planner  parts   2448 horizon   7344: area 0.216 ± 0.079; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.224, 0.224, 0.224, 0.224; places seen 0.500
+tree-10             random   parts   7164 horizon  21492: area 0.357 ± 0.056; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.133, 0.234, 0.367, 0.587; places seen 0.672
+tree-10             counts   parts   7164 horizon  21492: area 0.594 ± 0.071; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.239, 0.409, 0.635, 0.901; places seen 0.935
+tree-10             planner  parts   7164 horizon  21492: area 0.822 ± 0.001; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.294, 0.702, 1.000, 1.000; places seen 1.000
