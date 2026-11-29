@@ -1,0 +1,2 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+20261129-103415-box3-nd member 1 at 12000, graph_cells=0.5,graph_cells_landmarks=true,graph_cells_margin=3: J 0.230 J^record 0.216

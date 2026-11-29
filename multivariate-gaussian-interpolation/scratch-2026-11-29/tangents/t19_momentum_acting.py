@@ -96,6 +96,9 @@ learned_towers = {name: trained[name] for name in time_to_area.NAMES}
 goal_map = environment.goal
 
 
+TRUE_TIMES = {}
+
+
 def report(name, used, acting):
     J, Jr, shown = jax.jit(lambda: score(learner.acting_policy(acting, environment, used)))()
     starts, paths, goals = np.asarray(shown["start"]), np.asarray(shown["observations"]), np.asarray(shown["goal"])
@@ -104,7 +107,10 @@ def report(name, used, acting):
     for start, path, goal, cost in zip(starts, paths, goals, record):
         path = np.concatenate([start[None], path])
         inside = np.asarray(jax.vmap(lambda o: holds(goal_map, o, jnp.asarray(goal)))(jnp.asarray(path)))
-        times = np.asarray(truth.true_time(jnp.asarray(goal, jnp.float32)))
+        key = tuple(np.round(goal, 5))
+        if key not in TRUE_TIMES:  # the evaluation's goals are the same for every acting rule: one value iteration each
+            TRUE_TIMES[key] = np.asarray(truth.true_time(jnp.asarray(goal, jnp.float32)))
+        times = TRUE_TIMES[key]
         cells = np.asarray(truth.cell_of(jnp.asarray(path[:, :2]), jnp.asarray(path[:, 2:])))
         true_start = times[cells[0]]
         if inside.any():

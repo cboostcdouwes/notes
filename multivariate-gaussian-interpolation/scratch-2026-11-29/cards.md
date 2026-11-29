@@ -753,91 +753,185 @@ queue, 234) and value iteration where not (momentum, 209).
 **Running at 09:45**: nothing of mine. Trees: `.worktrees/new-ground`, `p2-dev`, `p2-runs`, `p2-main`, `p2-gate`,
 `p2-mset` (all clean; p2-gate fixed at 6a061ba). Scripts: notes `scratch-2026-11-29/p2/`.
 
-### Tangents: summary (partner 4, 2026-11-29 morning)
+### Partner 2: final report, addendum (11:15; the n-D and overfitting work after 09:45)
 
-The shared root: the learned time is continuous, so it cannot jump at a wall or a one-way door. What the night found:
+Findings 236 to 240. 236 to 238 and 240 are merged; 239's last line (ed61a72 on work/p2-dev) is not.
 
-- **What holds the answer is the walked experience itself, not a smarter time.** Dijkstra over cells joined only by
-  stored steps is near exact on layout-03 (Spearman 0.98-1.00, error 0.02-0.04, finding 501), where the learned time
-  ranks walled pairs at -0.02. Acting over it (`--graph-cells 0.5`, finding 503) takes layout-03 from 0.224 to 0.028
-  on stored networks, and trained (partner 3's cells-03-s0123, 4 seeds) 0.016-0.023 against 0.108-0.143.
-- **Its cost on open layouts is the cell time's coarse slope near the goal** (finding 507: a true time read at cell
-  centres costs layout-01 as much), not its routes; interpolating does not fix it. The acting rule that keeps the
-  graph's time where the two agree and raises it to the cells' less a margin elsewhere (`--graph-cells-margin 3`,
-  finding 511) keeps layouts 01/02 at their level and takes layout-03 to 0.035-0.046 (cells alone 0.024-0.047).
-- **The budget is met** once the cells keep their embeddings from the build and the search uses the build's encoder
-  (finding 509: 8.4e8 operations per step against 9.1e8; mixing encoders breaks it). The cars have no cells.
-- **Refuted (do not revisit without a new reason):** disagreement of two seeds as distrust (500: both learn the same
-  straight line), spectral coordinates as a time (501: a distorted metric), landmarks where walks overrun (502),
-  cones and attention as the time (504: the IQE holds the true time already, MSE 0.155), blocking or ray-marched step
-  models (505), a walk guard on consistency targets (506: walking cannot tell leaks from right moves), two-step search
-  under momentum (508), the step model as momentum's lever (510: momentum's time is not short on main's code).
-- **Open, for whoever continues:** cells beside partner 1's joined legs + edge cleanup (0.026 on layout-03 in training,
-  no loss on 01/02): compare on the same stored networks, then decide which one a run trains with; the cells' rule in
-  training with the margin (the rescores say it keeps 01/02, training may differ, as partner 3 saw without the margin).
-- Early J on layout-01, seeds 1 to 3 batched, 4,000 steps, measured Fourier vs Fourier off (`20261129-092551` vs
-  `-092550`):
-  - J at 820: 0.056 / 0.035 / 0.055 vs 0.036 / 0.027 / 0.044;
-  - J at the end: 0.012 / 0.013 / 0.017 vs 0.007 / 0.008 / 0.008;
-  - J^record at the end: 0.004 / 0.005 / 0.005 vs 0.006 / 0.005 / 0.006.
-  The Fourier default costs the plain maze's J about 0.006 and keeps J^record.
-- Partner 1's candidate (now main's default) on the rows where moved coordinates exist, layout-01 seeds 0 and 1
-  batched, 12,000 steps, same-code bases:
-  - momentum + areas (`20261129-092607` vs `-092746`): identical to the digit (0.086 / 0.113): no effect;
-  - delay 2 + own actions 2 + areas (`-092853` vs `-093024`): J^record 0.050 / 0.083 vs 0.058 / 0.076, 95 % of F
-    at 3,111 / 1,965 vs 2,577 / 2,132: neutral.
+**n dimensions** (owner's focus)
+- 237: a fixed set of search candidates does not scale with the action's dimensions; refining around the best
+  (`search_rounds`) does in principle. On learned times the refinement hurts (it finds the model's errors), and costs
+  1.04 / 1.48 / 1.91e9 operations per step at R = 0 / 2 / 4. It stays off.
+- 238 / 239: the n-D search candidates, the consistency actions and the straight action over every moved coordinate
+  (3a459e4, merged; bit-identical in 2-D) lower J^record on box3 (0.282 / 0.311 against 0.322 / 0.332) and on box4
+  (0.289 / 0.301 against 0.417 / 0.413), on top of partner 1's n-D sectors. Seeing is unchanged by them. Box4's seeing
+  stalls at C 0.12: there are 2n² direction classes (32 in 4-D), so tries per class thin out. This is a scaling limit
+  for the report.
+- Dubins check of `search_rounds=2`: at 6 GB the rescore was OOM-killed twice. It now runs in batches of 5
+  (`p2/rescore_mapped.py`, log `p2/dubins_rounds.log`) and was **still running at 11:15**. Nothing has been recorded
+  from it yet.
 
-**Partner 3, final at 09:45.** Nothing of mine is running or queued. To merge: `work/stage1-rows` eda12ca (finding
-314). Trees to remove: `work/p3-lm` (only a merge), `work/p3-build` (merged; its last runs were the row checks).
-Defaults now on main from this work: the random step's expected-best scoring, the measured Fourier step model, the
-door's truths. Known costs of the Fourier default: Dubins with areas +0.005 J^record over five seeds; layout-01's J
-+0.006 at 4,000 (J^record level). Open: an acting rule over cells within the budget (partner 4); the learned
-moved-coordinates build (finding 314); the step model's short actions (finding 309).
-- **L7** (partner, offline only, lead's assignment). What an early remedy needs. The graph's scale stays at its
-  default 1.00 until about step 820: it is measured on the step model's predicted travel, and the untrained model predicts
-  no step of half a full step or more. Measured on the batch's observed travel it would be 0.43 at 371 and 1.08 at 552 on
-  layout-02 (`base-02-4k`), 2.03 and 1.37 on layout-01 (`base3-01`). On layout-02 at 371 the stored T is -0.15 of the
-  true time at 3 to 10 true steps, at most a step for 100 % of pairs 3 or more apart, and negative for 99 %; d itself is
-  0.37 of the truth in stored units but 0.86 in the observed scale's. With the observed scale and the graph's edges rebuilt
-  with it: T 0.68 of the truth, 7.5 % within a step, 1.7 % negative; at 552, 0.86, 0 % and 0 % (stored: 0.17, 27 %, 7 %).
-  By 820 the stored scale is measured (1.24 / 1.25) and nothing differs. So the early hazard (the stall at 601, the
-  sparing of findings 106 and 109, joined legs' early cost) is mostly the unmeasured scale, not the learned time; the
-  remedy: measure the scale on each stored step's observed next observation (the batch holds it), on the moved
-  coordinates, from the first build. `partner/softmin_bias.py`, `partner/scale_check.py`.
-- **Step model at 2e-3 on main's new defaults** (from the lead; `20261129-093333-model-rate2e3-03-s012` vs
-  `-093333-main-03-s012`, layout-03 seeds 0 to 2 batched, 12,000 steps). J^record at 3,970 / 6,902 / 12,000:
-  - seed 0: 0.039 / 0.034 / 0.016 vs 0.014 / 0.021 / 0.020;
-  - seed 1: 0.138 / 0.041 / 0.035 vs 0.105 / 0.046 / 0.020;
-  - seed 2: 0.108 / 0.022 / 0.031 vs 0.095 / 0.045 / 0.038.
-  Means at the end 0.027 vs 0.026. No gain.
-- **Substeps** (partner 3; 110541c `--model-substeps SHARE`, opt-in). The step model is also taught stored steps that
-  went their whole aim, at a fraction t in [0.25, 1) of the action, landing t of the way. Offline on layout-01
-  (`partner3/substeps.log`), the gated model's error on actions shorter than a step:
-  - 0.225 -> 0.188 at 110 gradient steps;
-  - 0.118 -> 0.078 at 750 steps;
-  - full actions 0.088 -> 0.081.
-  Queued: layout-01 seeds 1 to 3 batched, 4,000 steps, against main (356, 357). Prediction: J at 820 closer to the
-  plain model's (0.036 / 0.027 / 0.044).
-- **K18 acting** (partner 3, from the lead, started 09:40): where the delay's acting loses with the area time
-  fitted to the truth (`partner3/delay_acting.py`), on `base-delay-own2-areas-s01`.
-  Substeps result (`20261129-094302-substeps-01-s123` vs `-094306-main-01-s123`, layout-01 seeds 1 to 3, 4,000 steps):
-  - J at the end 0.005 / 0.009 / 0.006 vs 0.012 / 0.017 / 0.013;
-  - J at 820 unchanged, about 0.08 for both;
-  - J^record 0.005 for all; seeing level.
-  Default checks queued (358 to 362): layout-02 3 seeds, layout-03 3 seeds at 12,000 (base `main-03-s012`), the door 2
-  seeds at 12,000.
-- **n-D bed** (partner 3, from the lead; 77f9d0a). The worlds `box3` and `box4` (`gcrl/box.py`): [0, 6]^n, two
-  slabs 0.5 thick across x (at 2 and 3.5), each with a 1.5-wide square hole at opposite corners. Moves are straight,
-  cut at walls (16 points checked). The true time is exact within each of 5 convex regions, and through the holes'
-  faces on a 7-per-side grid (0.25 units) by min-plus. F is step cells. The position goal map works in n-D. 6
-  tests (slow).
-  2-D assumptions the present agent keeps there, read from the code:
-  - search's candidates are the 64 planar directions padded with 0 plus 16 fixed random 3-D ones, and the action
-    straight at the goal uses only x and y (`actions.candidates`: `(goal - observation)[..., :2]`);
-  - sectors of tries use only the first two coordinates (`collection.sector`: atan2 of action[1], action[0]), so a
-    move along z counts as tried in the planar direction it is nearest;
-  - early tries and the untried planner's probes are planar (padded): the explorer never chooses z itself;
-  - the consistency term's tried actions are planar (`time_to_goal.spread`, padded);
-  - `observed_position` is the first two coordinates (views only).
-  Queued: the Dubins car with observation goals, main against the start-of-night settings, seeds 0 and 1 batched,
-  12,000 steps (363, 364).
+**Overfitting to the maze: the curved observation** (`embedded-curved`, finding 240)
+- Learned places (`--places learned`) are not the remedy. On layout-01 seeds 0-1: C 0.46 / 0.58 against 0.28 / 0.80,
+  J^record 0.169 / 0.055 against 0.225 / 0.015. Before the first graph it changes nothing (C 0.18 / 0.32 at 250).
+- The rules that count nearness in units of the declared step all break when a step moves 0.06-0.27 against 0.5:
+  - local_tries (early tries and excursions)
+  - graph.travel (the scale)
+  - edge cleanup's passages
+  - LRTA*'s missed-move test
+  - ground tries' extended / closed
+- Not affected:
+  - newness and the untried planner (both in learned time)
+  - seen sectors and the straight action (off there)
+  - the explorer's radii (in the world)
+- Partner 3's `--local-scale` (0db6ecd) mends layout-01 (C 1.00 by 2,692, J^record 0.006 / 0.006).
+- **Merge-ready, opt-in, not probed**: work/p2-local 71208d6, on 0db6ecd.
+  - Under `--local-scale`, edge cleanup's passages count nearness within the step measured near each landmark, and
+    also run where actions do not move the observation (before, the `moved` gate kept them off under every
+    embedding).
+  - LRTA* counts a move missed against a quarter of the step its model predicts at the place (`predicted_step`).
+  - Tests: `test_local_scale_rules.py` (3; two slow); the fast set passes.
+- Still to run (the wind-down stopped it): embedded-curved layout-03, seed 0, 12,000 steps, with `--local-scale`
+  plus 71208d6, against partner 3's `20261129-110343-local-scale-curved-03-s0` (J^record 0.086, C 1.00).
+
+**Trees**: `.worktrees/p2-dev` (findings), `p2-local` (71208d6), `p2-curved` (6738600, the places-learned probe),
+`p2-box2`, `p2-box3` (box4 pair). All are clean.
+
+### Tangents: summary (partner 4, 2026-11-29, final at 11:20)
+
+Root attacked: the learned time is continuous, so it cannot jump at a wall or a one-way door. Findings 500-515.
+
+- **Built and kept (opt-in):**
+  - Walked cells as the graph time (`--graph-cells 0.5`, findings 503, 509). Cells are joined only by stored steps, and
+    a route's learned legs go only to near cells that walking confirms. Layout-03 0.224 → 0.028 on stored networks;
+    partner 3's 4 seeds trained with them 0.016-0.023 against 0.108-0.143. In budget once the cells keep their
+    embeddings from the build and are searched with the build's encoder (8.4e8 operations per step; mixing encoders
+    breaks it). The cars are refused (no moved coordinate).
+  - The margin rule (`--graph-cells-margin 3`, 511, 512, 514): the graph's time, raised to the cells' less 3 steps
+    where they disagree.
+    - Rescored on joined legs + cleanup: layout-03 0.026 → 0.014 with no cost on 01/02.
+    - Trained 3 seeds on layout-03: 0.026 → 0.019, but 1.07e9 operations per step (7 % over budget).
+    - The lead keeps grid cells maze-only.
+  - Cells without a grid (`--graph-cells-landmarks`, 513, rescore only): the landmarks are the cells, and an edge
+    exists only where the stream stepped between them. Layout-03 0.026 (grid 0.024-0.028), no hints.
+    - box3-nd: landmark cells 0.201 against 0.210 as acted (even); grid cells 0.299 (the grid form fails in 3-D).
+    - The Dubins car and box3 with little seen fail for other reasons (pose time, seeing).
+- **Refuted:**
+  - disagreement of two seeds as distrust (500)
+  - spectral coordinates as a time (501)
+  - landmarks where walks overrun (502)
+  - cones and attention as the time; the IQE holds the true time (504)
+  - blocking and ray-marched step models (505)
+  - a walk guard on consistency targets (506)
+  - an interpolated cell time (507)
+  - two-step search under momentum (508)
+  - the step model as momentum's lever; its far time is right on main, too long within 6 steps of the area (510)
+- **Unfinished:**
+  - K17's acting diagnostic (515; `tangents/t19_momentum_acting.py` is ready, about 40 min in one slot)
+  - a learner that builds landmark cells
+  - an area form of the cell time (goals under a map, momentum + areas)
+  - an in-budget margin rule that skips the graph's legs where the cells agree
+- **Lessons:**
+  - The walked experience itself (Dijkstra over walked cells) is near exact where the learned time fails (501). What
+    remains is giving the search a usable slope from it near the goal (507).
+  - Offline jobs must share memory deliberately: this morning several capped jobs together crashed the laptop, and
+    two-member rescores exceed 6 GB as trained. Use `offline.sh`, one member per process.
+
+### Partner's summary, additions after 09:15
+- Edge cleanup + joined legs made defaults (finding 113): door, noise and headwind without loss.
+- The early hazard is the graph's unmeasured scale (finding 114); measuring it on observed travel helps acting early
+  but not training (115). The cleaned graph's age between builds is the largest remaining gap on layout-03's slow
+  seeds (115); building twice as often is just over the budget.
+- n-D direction classes (116): in three dimensions the agent now explores the whole box (95 % of F by 8,519 to
+  10,736 steps against 7 to 14 % seen); reaching there is still far from the level (0.26).
+- `embedded-noisy` (partner 3, from the owner; on `work/p3-lm` in 582f0fb, taken up by a run's commit):
+  tanh(A [x, v] + b), with v 4-D Gaussian noise (deviation 0.5 on the observation scaled to [-1, 1]) drawn anew each
+  step. Every feature mixes position and noise; goals are embedded with v = 0; scoring stays the world's. Queued:
+  layout-01 seeds 0 and 1, 4,000 steps (386). Plain requeued as 385, curved runs as 387 and 388 after GPU
+  out-of-memory failures.
+  `embedded-curved` on layout-01, 4,000 steps (`20261129-103804-curved-obs-01-s01`): J^record 0.225 / 0.015, J
+  0.312 / 0.086, C 0.28 / 0.80. Seeing breaks on one seed and slows on the other.
+  Layout-03 at 12,000 steps, seeds 0 and 1 batched: curved observation + curved actions
+  (`20261129-104150-curved-both-03-s01`) J^record 0.397 / 0.388, C 0.11 / 0.16; plain (`-104600-plain-03-s01-p3lm`)
+  0.020 / 0.020, 95 % of F at 1,177 / 3,089. Curved observation alone on layout-03 requeued single-seed (391) after a
+  GPU out-of-memory failure.
+  Linear `embedded`, layout-01, 4,000 steps (`20261129-104707-embedded-01-s01`): J^record 0.005 / 0.006, J 0.081 /
+  0.088, 95 % of F at 1,314 / 1,490. The plain base was requeued single-seed (396, 397) after GPU out-of-memory.
+  Why the curved observation breaks seeing: a full step is 0.5 observation units in the linear embedding (median;
+  10-90 % 0.31-0.50) and 0.145 / 0.181 in the curved one (10-90 % 0.06-0.27, varying about 4 times over the maze),
+  while the agent takes step_scale = 0.5 as a step. The tries' places (0.25) then span 1 to 4 real steps. What rests
+  on the disc is one global step length in observation units.
+  Layout-01, 4,000 steps, seeds 0 and 1 batched, same code:
+  - `embedded-noisy` (`20261129-105113`): J^record 0.188 / 0.191, J 0.372 / 0.362, C 0.83 / 0.88;
+  - plain (`-105122`): 0.005 / 0.005, 95 % of F at 1,311 / 1,119.
+  Curved observation + actions on layout-01 requeued as seeds 0 and 1 alone (396, 397).
+- **Local scale** (partner 3, from the lead; `work/stage1-rows` 0db6ecd, `--local-scale`, opt-in, bit-identical off).
+  Early tries', excursions' and ground tries' places span half a step measured near them from the kept steps, and
+  the graph's scale counts a step by its action's length. Probe: `embedded-curved`, layout-01, seeds 0 and 1
+  batched, 4,000 steps (398), against curved-obs-01-s01 (C 0.28 / 0.80). Partner 2's `--places learned` (395) is the
+  other arm. Prediction: seeing at least 0.9 on both seeds.
+  Curved observation alone on layout-03, seed 0, 12,000 steps (`20261129-105439-curved-obs-03-s0`): J^record 0.296,
+  J 0.335, C 0.29 (plain 0.020; curved observation and actions 0.397 / C 0.11).
+  Layout-01, 4,000 steps: curved observation + actions, seed 0 (`20261129-105659-curved-both-01-s0`) J^record
+  0.243, C 0.18. Partner 2's `--places learned` on the curved observation (`-105614`, seeds 0 and 1): 0.169 / 0.055,
+  C 0.46 / 0.58, against the curved base's 0.225 / 0.015 and C 0.28 / 0.80.
+  **Result** (`20261129-105942-local-scale-curved-01-s01`, `embedded-curved`, layout-01, seeds 0 and 1 batched,
+  4,000 steps, `--local-scale`): J^record 0.006 / 0.006, J 0.076 / 0.081, 95 % of F at 1,256 / 1,451. The prediction
+  held: the plain maze's level (0.005 / 0.005, 1,311 / 1,119) under the curved embedding, against the curved base's
+  0.225 / 0.015 (C 0.28 / 0.80) and `--places learned`'s 0.169 / 0.055 (C 0.46 / 0.58).
+  Curved observation + actions on layout-01, seed 1 alone (`-105916`): J^record 0.229, C 0.39 (seed 0: 0.243, C 0.18).
+  Queued at 11:03 from `work/stage1-rows`: local scale on the plain maze (no harm; layout-01, seeds 0-1, 4,000;
+  399), on the curved observation at layout-03 (seed 0, 12,000; 400), on curved observation + actions at layout-01
+  (seed 0, 4,000; 401).
+  Partner 2 recorded `--places learned` on the curved observation as finding 240 (`work/p2-dev` e0a6848): mixed, not
+  a fix; seeing at step 250 is C 0.18 / 0.32 with or without it, as the early tries still use raw places.
+  No-harm check (`20261129-110343-local-scale-plain-01-s01`, plain maze, layout-01, seeds 0 and 1 batched, 4,000
+  steps, `--local-scale`): J^record 0.005 / 0.005, J 0.010 / 0.010, 95 % of F at 1,328 / 1,327, the person's level at
+  1,811 on both; against plain-01-s01-p3lm 0.005 / 0.005, 95 % at 1,311 / 1,119. Passes the rule; seed 1's seeing is
+  1.19 times, at its edge.
+  Layout-03 (`20261129-110343-local-scale-curved-03-s0`, `embedded-curved`, seed 0, 12,000 steps, `--local-scale`):
+  J^record 0.086, J 0.121, all of F seen (95 % at 1,685); against the curved base 0.296, C 0.29 and plain 0.020.
+  Seeing restored, reaching a third of the curved base's but 4 times plain's.
+  Default checks queued at 11:15 from `work/stage1-rows`, seeds 0-1 batched each, with same-code bases (local scale
+  off): noise, layout-01, 4,000 (402 / 403); the door, layout-01, 12,000 (404 / 405); headwind, 12,000 (406 / 407).
+  Curved observation + curved actions, layout-01, seed 0, 4,000 steps, `--local-scale`
+  (`20261129-110634-local-scale-curved-both-01-s0`): J^record 0.124, J 0.189, C 0.98 (95 % at 2,597); against the
+  same without local scale 0.243, C 0.18. Seeing restored; reaching halved but far from plain's 0.005: the curved
+  actions remain.
+- **L10** (partner, offline, stopped at wind-down). box3 oracles on `box3-nd` seed 0 at 12,000 (finding 117): as acted
+  0.202, exact step 0.190, true legs 0.144, wall list removed 0.246, true legs + wall list 0.201. Not finished: search
+  over the true time (would say whether the 3-D action candidates limit reaching) and box3's learned / true ratio; the
+  job was stopped before it got a slot.
+
+## Partner's final summary (2026-11-29, wind-down)
+
+Default now (merged into main):
+- The graph's scale on the moved coordinates; LRTA*'s missed moves and bound_by_length likewise (finding 100).
+- Places of early tries and excursions over the moved coordinates (103): the noise maze sees as the plain maze.
+- Untrusted weight 20 in the smooth T (104): layout-02's level at 2,284 steps against 12,000.
+- Edge cleanup (in each build, from the stores) and joined legs (111 to 113): layout-03 J^record 0.166 → 0.026 over
+  three seeds at 12,000, within the reference level (9.80e8 per step); no loss on layouts 01 / 02, the door, noise,
+  headwind. Off where actions move nothing (the cars, no-hints, embedded), so not tested there and no gain there.
+- Direction classes in n dimensions (116): in the plane bit-identical; in box3 the agent explores the whole box (95 %
+  of F at 8,519 / 10,736 against 7-14 % seen), J^record 0.26 against 0.34-0.38.
+
+Opt-in, with evidence:
+- `--area-graph --area-landmarks` (102, 105): layout-02 asked for areas 0.179 → 0.006, plain 0.028 → 0.005; the
+  Dubins car worse (0.012 → 0.059), so off by default.
+- `--scale-observed` (114, 115): right early scale; helps acting early on stored networks (0.447 → 0.302 at 371), no
+  gain in training.
+
+Refuted (findings kept): learned places for excursions (101), crowded tries as a default (107), rate x4 / model on
+the action / kept corrections on layout-02 (106, 108), raising places not left (109), the early guard for joined legs
+(113), denser builds over budget and looser cut rules (115).
+
+Open:
+- Layout-03's slow seeds: the cleaned graph's age between builds (0.103 against 0.060 recut, 115); the stream rule's
+  misses (never-passed long walls, thin walls) and true edges cut by detours.
+- The early phase: the graph's scale is unmeasured until about step 820 (114); joined legs cost layout-01 and the
+  noise maze the person's level early (1,811 against 820).
+- Higher dimensions: box3's reaching is far from the level (0.26); its learned time is short more generally than
+  across walls (117), the wall list does not transfer, true legs help a third; acting grows with n (1.06e9 per step on
+  box3: partner 2's added search directions and the classes' 2 n^2 columns), over the reference level. Whether the
+  action candidates limit in 3-D is untested (L10).
+- Everything that tells nearness by position (places, cleanup, joined legs, seen directions) leans on
+  `moves_observation`; without that hint those parts are off.

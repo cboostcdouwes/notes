@@ -1,0 +1,104 @@
+diff --git a/packages/gcrl/src/gcrl/actions.py b/packages/gcrl/src/gcrl/actions.py
+index f3a55e7..5e9175f 100644
+--- a/packages/gcrl/src/gcrl/actions.py
++++ b/packages/gcrl/src/gcrl/actions.py
+@@ -63,8 +63,16 @@ def head(actions: str, bins: int, dimensions: int) -> ActionHead:
+ 
+ 
+ def padded(planar: jax.Array, dimensions: int) -> jax.Array:
+-    """Actions of the plane (..., 2) as actions of `dimensions` dimensions, the others 0."""
+-    return jnp.concatenate([planar, jnp.zeros((*planar.shape[:-1], dimensions - 2), planar.dtype)], axis=-1)
++    """Actions of fewer dimensions (..., k), as of the plane, as actions of `dimensions` dimensions, the others 0."""
++    extra = dimensions - planar.shape[-1]
++    return jnp.concatenate([planar, jnp.zeros((*planar.shape[:-1], extra), planar.dtype)], axis=-1)
++
++
++def toward_moved(goal: jax.Array, observation: jax.Array, scale, dimensions: int) -> jax.Array:
++    """The action straight at the goal, a full step at most, on the coordinates an action moves: the observation's
++    first `dimensions` (as many as it has, the rest of the action 0)."""
++    toward = (goal - observation)[..., :dimensions] / scale
++    return padded(toward / jnp.maximum(1.0, jnp.linalg.norm(toward, axis=-1, keepdims=True)), dimensions)
+ 
+ 
+ ACROSS = 0.25  # search's random directions over all of an action's dimensions, where it has more than 2, as a share
+@@ -96,8 +104,7 @@ def candidates(observation, goal, scale: float, directions: int = 64, toward_goa
+     around = jnp.concatenate([around * 0.5 ** halving for halving in range(lengths)])
+     if not toward_goal:
+         return around
+-    toward = (goal - observation)[..., :2] / scale
+-    return jnp.concatenate([around, padded(toward / jnp.maximum(1.0, jnp.linalg.norm(toward)), dimensions)[None]])
++    return jnp.concatenate([around, toward_moved(goal, observation, scale, dimensions)[None]])
+ 
+ 
+ def weighed_lengths(lengths: int, toward_goal: bool) -> int:
+diff --git a/packages/gcrl/src/gcrl/time_to_goal.py b/packages/gcrl/src/gcrl/time_to_goal.py
+index 25e7cd2..ab6b8a7 100644
+--- a/packages/gcrl/src/gcrl/time_to_goal.py
++++ b/packages/gcrl/src/gcrl/time_to_goal.py
+@@ -43,7 +43,7 @@ import jax.numpy as jnp
+ import optax
+ 
+ from gcrl import graph, networks, step_model
+-from gcrl.actions import padded
++from gcrl.actions import toward_moved
+ from gcrl.config import Config
+ from gcrl.environment import Environment
+ from gcrl.parts import Batch, Call, Part
+@@ -90,11 +90,14 @@ def counted_targets(target: jax.Array, moves_observation: bool) -> jax.Array:
+ 
+ 
+ def spread(key, samples: int, count: int, dimensions: int = 2) -> jax.Array:
+-    """(samples, count, dimensions): per sample, `count` full-length actions evenly spread over the plane of the first
+-    two dimensions from a random turn, 0 in the others (`actions.padded`)."""
++    """(samples, count, dimensions): per sample, `count` full-length actions: in the plane evenly spread from a random
++    turn; in more dimensions drawn uniformly on the sphere of directions, each sample its own."""
++    if dimensions != 2:
++        drawn = jax.random.normal(key, (samples, count, dimensions))
++        return drawn / jnp.linalg.norm(drawn, axis=-1, keepdims=True)
+     turns = jax.random.uniform(key, (samples, 1), maxval=2 * jnp.pi / count)
+     angles = turns + jnp.linspace(0, 2 * jnp.pi, count, endpoint=False)[None]
+-    return padded(jnp.stack([jnp.cos(angles), jnp.sin(angles)], axis=-1), dimensions)
++    return jnp.stack([jnp.cos(angles), jnp.sin(angles)], axis=-1)
+ 
+ 
+ class Distance(NamedTuple):
+@@ -181,9 +184,7 @@ def make(config: Config, environment: Environment) -> Part:
+         for goals in goal_sets:
+             actions, costs = around, jnp.ones(around.shape[:2])
+             if environment.moves_observation:  # and the action straight at the goal
+-                toward = (goals - positions)[..., :2] / environment.step_scale
+-                straight = padded(toward / jnp.maximum(1.0, jnp.linalg.norm(toward, axis=-1, keepdims=True)),
+-                                  environment.action_dimensions)
++                straight = toward_moved(goals, positions, environment.step_scale, environment.action_dimensions)
+                 actions = jnp.concatenate([around, straight[:, None]], axis=1)
+                 length = jnp.linalg.norm(straight, axis=-1) if config.consistency_near else jnp.ones(len(positions))
+                 costs = jnp.concatenate([costs, length[:, None]], axis=1)
+diff --git a/packages/gcrl/tests/test_nd_sectors.py b/packages/gcrl/tests/test_nd_sectors.py
+index 2ff8b19..989ab94 100644
+--- a/packages/gcrl/tests/test_nd_sectors.py
++++ b/packages/gcrl/tests/test_nd_sectors.py
+@@ -47,3 +47,24 @@ def test_a_learner_with_actions_of_four_dimensions_tries_directions_in_all_of_th
+     evaluated = []
+     training.train_group(training.groups([config])[0], world("layout-01", 0.5, 0, "dead-actions"), evaluated.append)
+     assert np.all(np.isfinite(evaluated[-1].scores["shortfall"]))
++
++
++def test_in_three_dimensions_the_consistency_terms_actions_leave_the_plane():
++    from gcrl import time_to_goal
++    tried = time_to_goal.spread(jax.random.PRNGKey(0), 64, 4, 3)
++    np.testing.assert_allclose(jnp.linalg.norm(tried, axis=-1), 1.0, rtol=1e-5)
++    assert float(jnp.mean(jnp.abs(tried[..., 2]))) > 0.3
++
++
++def test_in_three_dimensions_the_action_straight_at_the_goal_moves_in_z_too():
++    from gcrl import actions
++    straight = actions.toward_moved(jnp.array([0.0, 0.0, 0.25]), jnp.zeros(3), 0.5, 3)
++    np.testing.assert_allclose(straight, [0.0, 0.0, 0.5])
++
++
++def test_in_the_plane_the_consistency_terms_actions_are_spread_as_before():
++    from gcrl import time_to_goal
++    key = jax.random.PRNGKey(1)
++    turns = jax.random.uniform(key, (5, 1), maxval=2 * jnp.pi / 4)
++    angles = turns + jnp.linspace(0, 2 * jnp.pi, 4, endpoint=False)[None]
++    np.testing.assert_array_equal(time_to_goal.spread(key, 5, 4, 2), jnp.stack([jnp.cos(angles), jnp.sin(angles)], -1))

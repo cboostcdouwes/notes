@@ -65,7 +65,7 @@ if PRUNE:
         # landmark; passages over learned x 2 + 3 full steps), as `--edge-cleanup` does
         pos = runs.experience(ROOT, RUN)["position"][MEMBER, :AT, 0]
         L = np.asarray(built.landmarks)
-        near = [np.flatnonzero(np.linalg.norm(pos[:, :2] - l[:2], axis=1) <= environment.step_scale) for l in L]
+        near = [np.flatnonzero(np.linalg.norm(pos[:, :environment.action_dimensions] - l[:environment.action_dimensions], axis=1) <= environment.step_scale) for l in L]
         steps_apart = learned_apart / float(scale)
         observed = np.full(steps_apart.shape, np.inf)
         for a, b in zip(*np.nonzero(steps_apart <= graph.RADIUS)):
@@ -96,7 +96,7 @@ if "truelegs" in sys.argv[3:]:  # an oracle: the smooth T's legs (state to landm
     def true_legs(embed, between, built, radius, nearest=4, smooth=False, softness=0.0, untrusted_weight=1.0,
                   nearest_place=None):
         unit = radius / graph_module.RADIUS
-        true = lambda a, b: environment.true_steps(a[None], b)[0] * unit
+        true = lambda a, b: jnp.reshape(jax.vmap(environment.true_steps, (0, None))(a[None], b), (-1,))[0] * unit
 
         def through(state, goal):
             u = lambda d: graph_module.untrusted(d, radius, untrusted_weight)
@@ -143,7 +143,7 @@ unreached, record_left, arrived_steps, ideal, trapped = [], [], [], [], 0
 for start, path, goal in zip(np.asarray(shown["start"]), np.asarray(shown["observations"]), np.asarray(shown["goal"])):
     path = np.concatenate([start[None], path])
     d = np.asarray(true(jnp.asarray(path), jnp.asarray(goal)))
-    euclid = np.linalg.norm(path[:, :2] - goal[:2], axis=1) / environment.step_scale
+    euclid = np.linalg.norm(path[:, :environment.action_dimensions] - goal[:environment.action_dimensions], axis=1) / environment.step_scale
     arrived = np.flatnonzero(d <= 1.0)
     end = arrived[0] if len(arrived) else len(path) - 1
     ideal.append(max(d[0] - 1, 0))
@@ -155,14 +155,14 @@ for start, path, goal in zip(np.asarray(shown["start"]), np.asarray(shown["obser
         per_run = {}
         for t in range(len(path) - 1):
             fall = d[t] - d[t + 1]
-            moved = np.linalg.norm(path[t + 1, :2] - path[t, :2])
+            moved = np.linalg.norm(path[t + 1, :environment.action_dimensions] - path[t, :environment.action_dimensions])
             k = ("progress" if fall >= 0.8 else "slow" if fall >= 0.3 else "standing" if moved < 0.05 else
                  "toward a wall" if euclid[t + 1] < euclid[t] - 0.3 else "other")
             per_run[k] = per_run.get(k, 0) + 1
         print(f"  unreached: start {d[0]:.1f} true steps ({euclid[0]:.1f} straight), record {d.min():.1f} at step "
               f"{int(d.argmin())}, end {d[-1]:.1f}; {per_run}")
     for t in range(end):
-        moved = np.linalg.norm(path[t + 1, :2] - path[t, :2])
+        moved = np.linalg.norm(path[t + 1, :environment.action_dimensions] - path[t, :environment.action_dimensions])
         fall = d[t] - d[t + 1]
         near = d[t] <= 3
         if fall >= 0.8:

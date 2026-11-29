@@ -4,3 +4,39 @@ exit 137
 exit 137
 == 20261128-235038-untrusted20-01
 exit 137
+== 20261128-145845-dubins-near-goal retry exit 137
+== 20261128-222123-probe-03 retry exit 0
+20261128-222123-probe-03 at step 12000, mean over members (J^record per member):
+  as trained                       J 0.276  J^record 0.252  cycling 27/50  sharp turns 0.451  away after arrival 0.000  (0.252)
+  graph_cells=0.5,graph_cells_landmarks=true J 0.029  J^record 0.026  cycling 5/50  sharp turns 0.129  away after arrival 0.000  (0.026)
+  graph_cells=0.5,graph_cells_landmarks=true,graph_cells_margin=3 J 0.193  J^record 0.177  cycling 27/50  sharp turns 0.389  away after arrival 0.000  (0.177)
+== 20261129-101627-box3-main-s01 exit 137
+  (20261128-145845-dubins-near-goal 0 - exit 137)
+20261128-145845-dubins-near-goal member 0 at 12000, graph_cells=0.5,graph_cells_landmarks=true: J 0.483 J^record 0.415
+  (20261128-145845-dubins-near-goal 0 graph_cells=0.5,graph_cells_landmarks=true exit 0)
+  (20261129-101627-box3-main-s01 0 - exit 137)
+20261129-101627-box3-main-s01 member 0 at 12000, graph_cells=0.5,graph_cells_landmarks=true: J 0.433 J^record 0.374
+  (20261129-101627-box3-main-s01 0 graph_cells=0.5,graph_cells_landmarks=true exit 0)
+20261129-101627-box3-main-s01 member 0 at 12000, graph_cells=0.5: J 0.430 J^record 0.356
+  (20261129-101627-box3-main-s01 0 graph_cells=0.5 exit 0)
+  (20261128-145845-dubins-near-goal 1 - exit 137)
+20261128-145845-dubins-near-goal member 1 at 12000, graph_cells=0.5,graph_cells_landmarks=true: J 0.480 J^record 0.412
+  (20261128-145845-dubins-near-goal 1 graph_cells=0.5,graph_cells_landmarks=true exit 0)
+  (20261129-101627-box3-main-s01 1 - exit 137)
+== box3-nd (20261129-103415-box3-nd)
+20261129-103415-box3-nd member 0 at 12000, graph_cells=0.5,graph_cells_landmarks=true: J 0.255 J^record 0.239
+  (box3-nd 0 graph_cells=0.5,graph_cells_landmarks=true exit 0)
+20261129-103415-box3-nd member 1 at 12000, graph_cells=0.5,graph_cells_landmarks=true: J 0.166 J^record 0.163
+  (box3-nd 1 graph_cells=0.5,graph_cells_landmarks=true exit 0)
+20261129-103415-box3-nd member 0 at 12000, graph_cells=0.5: J 0.323 J^record 0.297
+  (box3-nd 0 graph_cells=0.5 exit 0)
+20261129-103415-box3-nd member 1 at 12000, graph_cells=0.5: J 0.333 J^record 0.301
+  (box3-nd 1 graph_cells=0.5 exit 0)
+20261129-103415-box3-nd member 0 at 12000, as trained: J 0.218 J^record 0.202
+  (box3-nd 0 - exit 0)
+20261129-103415-box3-nd member 1 at 12000, as trained: J 0.231 J^record 0.217
+  (box3-nd 1 - exit 0)
+20261129-103415-box3-nd member 0 at 12000, graph_cells=0.5,graph_cells_landmarks=true,graph_cells_margin=3: J 0.225 J^record 0.204
+  (box3-nd 0 landmarks+margin3 exit 0)
+20261129-103415-box3-nd member 1 at 12000, graph_cells=0.5,graph_cells_landmarks=true,graph_cells_margin=3: J 0.230 J^record 0.216
+  (box3-nd 1 landmarks+margin3 exit 0)
