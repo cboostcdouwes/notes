@@ -1,0 +1,7 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+20261129-112051-blob-01-s01: 3999 transitions, observation 144, 750 gradient steps
+no move            image error / change median 1.00 (10-90 % 1.00-1.00); readback error median 0.748 steps
+plain              image error / change median 0.97 (10-90 % 0.82-1.16); readback error median 8.819 steps
+measured           image error / change median 0.99 (10-90 % 0.87-1.20); readback error median 8.707 steps
+measured floored   image error / change median 0.99 (10-90 % 0.89-1.19); readback error median 8.759 steps
+attention 256      image error / change median 1.03 (10-90 % 0.77-1.79); readback error median 8.865 steps

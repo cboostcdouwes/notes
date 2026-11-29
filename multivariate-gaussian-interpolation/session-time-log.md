@@ -232,4 +232,7 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 02:00 | 04:31 | coordination, merges | time rate default; chaos on layout-03 found; cells and joined legs in training; partners' API limit pause 03:10-03:28 |
 | 04:31 | 09:12 | lost | the machine ran out of memory; systemd stopped VS Code's scope with all sessions, the queue server and runs |
 | 09:12 | 09:35 | recovery, tools | cause found (kernel log); queue and live page as systemd units, offline slice capped at 10G; partners resumed; 22 stranded runs closed; queue closes failed runs; results skip unevaluated runs |
-| 09:35 | 12:00 | wrap-up | edge cleanup + joined legs default; last row checks; README outcome, `TODO.md`, time log, report |
+| 09:35 | 10:01 | coordination, merges | edge cleanup + joined legs default; owner: work until 12:00, not wind down; rebalanced two partners to failing variants (owner: plain maze already good) |
+| 10:01 | 11:15 | coordination, tools, design | owner: generalize to higher dimensions, then "overfit on the maze"; box3/box4, n-D classes and search, curved/noisy/blob embeddings, local scale, landmark cells; viewer fix for boxes and embeddings; queue to 2 slots; offline slot wrapper |
+| 11:15 | 11:45 | wind-down | partners 1, 2, 4 stopped on the owner's word; last merges; 32 merged worktrees removed; blob probes (partner 3) |
+| 11:45 | 12:00 | writing | README outcome, `TODO.md`, time log, report |

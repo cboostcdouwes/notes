@@ -1,0 +1,35 @@
+20261129-105122-plain-01-s01-p3lm member 0: coordinates 2, change / largest min 0.795, under the floor 0.1: 0
+20261129-105122-plain-01-s01-p3lm member 1: coordinates 2, change / largest min 0.942, under the floor 0.1: 0
+20261129-110906-ls-base-noise-01-s01 member 0: coordinates 3, change / largest min 0.0628, under the floor 0.1: 2
+20261129-110906-ls-base-noise-01-s01 member 1: coordinates 3, change / largest min 0.0637, under the floor 0.1: 2
+20261129-111417-ls-base-headwind-s01 member 0: coordinates 2, change / largest min 0.728, under the floor 0.1: 0
+20261129-111417-ls-base-headwind-s01 member 1: coordinates 2, change / largest min 0.743, under the floor 0.1: 0
+20261129-102051-dubins-obs-start-s01 member 0: coordinates 8, change / largest min 0.66, under the floor 0.1: 0
+20261129-102051-dubins-obs-start-s01 member 1: coordinates 8, change / largest min 0.698, under the floor 0.1: 0
+20261129-104707-embedded-01-s01 member 0: coordinates 16, change / largest min 0.123, under the floor 0.1: 0
+20261129-104707-embedded-01-s01 member 1: coordinates 16, change / largest min 0.133, under the floor 0.1: 0
+20261129-103804-curved-obs-01-s01 member 0: coordinates 16, change / largest min 0.209, under the floor 0.1: 0
+20261129-103804-curved-obs-01-s01 member 1: coordinates 16, change / largest min 0.155, under the floor 0.1: 0
+20261129-112051-blob-01-s01 member 0: coordinates 144, change / largest min 3.21e-07, under the floor 0.1: 34
+<stdin>:18: RuntimeWarning: overflow encountered in square
+/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/stage1-rows/.venv/lib/python3.14/site-packages/numpy/_core/_methods.py:132: RuntimeWarning: overflow encountered in reduce
+  ret = umr_sum(arr, axis, dtype, out, keepdims, where=where)
+20261129-112051-blob-01-s01 member 1: coordinates 144, change / largest min 0, under the floor 0.1: 67
+measured change / range:
+  20261129-105122-plain-01-s01-p3lm member 0: min 0.019, median 0.0214, under 0.01: 0, under 0.003: 0 of 2
+  20261129-105122-plain-01-s01-p3lm member 1: min 0.0213, median 0.022, under 0.01: 0, under 0.003: 0 of 2
+  20261129-110906-ls-base-noise-01-s01 member 0: min 0.019, median 0.0238, under 0.01: 0, under 0.003: 0 of 3
+  20261129-110906-ls-base-noise-01-s01 member 1: min 0.0213, median 0.0226, under 0.01: 0, under 0.003: 0 of 3
+  20261129-111417-ls-base-headwind-s01 member 0: min 0.0205, median 0.0385, under 0.01: 0, under 0.003: 0 of 2
+  20261129-111417-ls-base-headwind-s01 member 1: min 0.0195, median 0.0361, under 0.01: 0, under 0.003: 0 of 2
+Traceback (most recent call last):
+  File "<stdin>", line 23, in <module>
+ValueError: operands could not be broadcast together with shapes (8,) (6,) 
+  20261129-102051-dubins-obs-start-s01 member 0 (model coordinates 8, span 6): min 0.199, median 0.214, under 0.01: 0, under 0.003: 0
+  20261129-102051-dubins-obs-start-s01 member 1 (model coordinates 8, span 6): min 0.187, median 0.212, under 0.01: 0, under 0.003: 0
+  20261129-104707-embedded-01-s01 member 0 (model coordinates 16, span 16): min 0.0132, median 0.0168, under 0.01: 0, under 0.003: 0
+  20261129-104707-embedded-01-s01 member 1 (model coordinates 16, span 16): min 0.0144, median 0.0181, under 0.01: 0, under 0.003: 0
+  20261129-103804-curved-obs-01-s01 member 0 (model coordinates 16, span 16): min 0.0058, median 0.0215, under 0.01: 1, under 0.003: 0
+  20261129-103804-curved-obs-01-s01 member 1 (model coordinates 16, span 16): min 0.0179, median 0.0235, under 0.01: 0, under 0.003: 0
+  20261129-112051-blob-01-s01 member 0 (model coordinates 144, span 144): min 8.94e-09, median 0.0063, under 0.01: 101, under 0.003: 36
+  20261129-112051-blob-01-s01 member 1 (model coordinates 144, span 144): min 5.07e-21, median 0.00516, under 0.01: 101, under 0.003: 61

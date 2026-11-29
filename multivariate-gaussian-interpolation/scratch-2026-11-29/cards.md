@@ -935,3 +935,31 @@ Open:
   action candidates limit in 3-D is untested (L10).
 - Everything that tells nearness by position (places, cleanup, joined legs, seen directions) leans on
   `moves_observation`; without that hint those parts are off.
+  Default checks (seeds 0-1 batched, same-code bases with local scale off): noise layout-01 4,000 J^record 0.007 /
+  0.007 against 0.006 / 0.006, 95 % at 1,334 / 1,327 against 1,311 / 1,261 (pass); the door layout-01 12,000 0.006 /
+  0.007 against 0.004 / 0.006 but 95 % at 1,965 / 1,750 against 1,114 / 1,379 (fails seeing); headwind 12,000 0.027 /
+  0.041 against 0.013 / 0.017 (fails). Opt-in. Finding 315 on `work/stage1-rows` 48fa63d.
+- **embedded-blob** (partner 3, from the owner; `work/p3-lm` aa2571e, merged with main and 0db6ecd): the position
+  as 12x12 brightnesses exp(-|p - c|^2 / 2 w^2), other coordinates kept; exact readback by least squares on the log
+  brightnesses. Width w one step, not half: at half a step the centres (2 steps apart on layout-01) are 4 w apart,
+  an image's norm swings 0.07 to 0.88 between centres and the 3 w / 10 w distance ratio spreads 0.26 to 2.33
+  (aliasing, not saturation); at one step the norm is 0.76 to 1.01 and the ratio 0.88 to 1.33. Queued: layout-01,
+  seeds 0-1 batched, 4,000, without (408) and with `--local-scale` (409).
+  **Result** (layout-01, seeds 0-1 batched, 4,000 steps): without local scale (`20261129-112051-blob-01-s01`)
+  J^record 0.043 / 0.047, J 0.218 / 0.245, 95 % of F at 961 / 1,052; with `--local-scale` (`-111831-blob-local-01-s01`)
+  0.051 / 0.039, J 0.204 / 0.210, 95 % at 1,076 / 976. Plain: 0.005 / 0.005, 95 % at 1,311 / 1,119. Seeing is
+  faster than plain's; reaching is 8 to 10 times worse and the local scale does not change it (the blob's steps are
+  near one length everywhere). J far above J^record: the acting misses goals it is near.
+  Why (offline, seed 0, `partner3/blob_acting.log`): the acting comes within a step of 98 % of goals (closest
+  median 0.11 steps) but ends within 0.1 of only 6 % (plain 98 %); the learned time orders 94 % of pairs 2+ steps
+  apart; the step model learned nothing (image error / image change 0.98; plain maze 0.14). Runs, layout-01, seeds
+  0-1, 4,000: measured Fourier 0.043 / 0.047 is the best arm; floored (relative to the largest change, 0.1)
+  0.046 / 0.056; Fourier over the declared bounds 0.060 / 0.081; no Fourier 0.080 / 0.090. Plain maze with the floor:
+  0.005 / 0.005, 1,311 / 1,119 (as without).
+  **Owner's question, Gaussian attention on the blob** (`partner3/blob_step_models.py`, `.log`, `_3000.log`):
+  refitted on blob-01-s01's experience, same data and gradient steps, image error / change (1 = no move): at 750
+  steps plain 0.97, measured Fourier 0.99, floored 0.99, attention (256 keys, learned diagonal precisions, locally
+  linear values) 1.03; at 3,000 steps 0.82, 0.86, 0.88, 1.04. Not better; no model learns the blob in the budget.
+  The measured frequencies blow up on dark pixels (to 2e7) at no measurable cost; a floor at 0.003 of a
+  coordinate's range would change no other world (least shares 0.0058 to 0.19), one relative to the largest
+  change would change the noise maze. Floor commit reverted on `work/stage1-rows`. Finding 316 written there.
