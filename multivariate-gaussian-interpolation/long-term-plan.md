@@ -374,6 +374,27 @@ plain world fails; reported only with neither), and which rows a gate demands; s
 names the check's rows, the cars among them, so the cars' numbers are no longer left to the owner but follow the
 check's rule (the cars have neither a plain world nor a crippled learner yet, so they stay reported only).
 
+### 2026-11-29: stage 1 closed; stage 2 on the coverage problem
+
+On the owner's word ("The general idea seems to have been proven, let's commit the problem statement and approach
+into the project for stage 2 now that stage 1 is closed. I've unlocked the files, go ahead."):
+- `PROBLEM_STATEMENT.md`: the coverage problem (`coverage-problem-statement.md`, reviewed with no findings left)
+  added as the problem of goal 2, its wording unchanged and its three displayed formulas set in LaTeX.
+- `GOALS.md`, goal 2: how "seeing everything" is measured moves from open to decided (the area under the coverage
+  curve, worst re-encoding, games drawn from a family the agent was not built for), with the owner's words of the
+  statement sessions.
+- `PLAN.md`: stage 1 closed; stage 2 opened on the coverage problem in place of "starts when at most two forms of
+  curiosity remain"; a measure row for the coverage area, with the state explorer's steps standing for τ*; held-out
+  games, split as the layouts are and compared law by law, the text proposed earlier the same day (the problem's
+  zero-mass condition asks for games the agent was not built for). Gate numbers unchanged.
+Not resolved, put to the owner: the coverage problem holds no budget, while `GOALS.md` applies goal 1's limits on
+computation to games and stage 2's gate is at the reference level.
+The owner, the same day: "It should carry the compute budget." `PROBLEM_STATEMENT.md`, goal 2: an agent within a
+budget B = (c, m), counted as in goal 1's *Resources*; the problem gives B, asks for agents within it, and the
+regret's best agent is taken within B; τ*_w, which only sets the horizon, takes none. `APPROACH.md`'s "within the
+budget of `PLAN.md`" became "within the problem's budget B". (Stage 1's held-out run of `layout-13` to
+`layout-20` was made before the close, finding 403.)
+
 ## Changes to `APPROACH.md`
 
 ### 2026-11-24: after the survey before stage 1
@@ -617,6 +638,16 @@ action. What changes:
 
 So in an egocentric game "the same place" has to be built from the agent's own motion over time, not read from one
 observation. That is the *Partial view* game's question, and stage 1's no-hints row (K23) is its smallest form.
+
+### 2026-11-29: the decoder approach for stage 2
+
+With stage 1 closed and on the owner's word above: `APPROACH.md` gets *Stage 2: the decoder approach*, the reviewed
+`decoder-approach.md` with three changes: "computation per step is free" becomes "within the budget of `PLAN.md`"
+(the plan's budget levels hold; the agent's operations are not counted yet); Definition 5 plans by least expected
+tries, as the checks ran; and the checks' results so far (findings 516 to 518). *Stage 2: the order* gets an item 0,
+the decoder agent's own open questions (the code merging places; novelty on the grouping against the parts; the
+one-step map dropping slow change; the operation count), before the problems of `PLAN.md`. The forms of curiosity of
+*The learner* belong to stage 1's learner and are not carried into stage 2.
 
 ## Sources
 

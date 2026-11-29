@@ -1,3 +1,5 @@
+Copied into the project as `PROBLEM_STATEMENT.md`, goal 2, on 2026-11-29; that copy holds.
+
 **World.** A world is w = (S, A, X, T, q, ρ₀, Π): a standard Borel state space S; Polish metric spaces A (the controls, discrete ones included) and X (the screen); a Markov kernel T : S × A → Δ(S), including the world's own restart where it has one; a measurable one-to-one q : S → X, the screen x_t = q(s_t); an initial law ρ₀ ∈ Δ(S); and n ≥ 1 measurable parts P_1, …, P_n ⊆ S × A × S, which may overlap. There is no reward.
 
 **Re-encoding.** For L ≥ 1, {w}^L is the set of worlds (S, A′, X′, T′, h ∘ q, ρ₀, Π′) with T′(· | s, a) = T(· | s, g(a)) and P′_i = {(s, a, s′) : (s, g(a), s′) ∈ P_i}, for bijections h : X → X′ and g : A′ → A onto Polish metric spaces that change distances by at most a factor L in both directions: the same world with its screen and controls relabelled smoothly. Two worlds are *the same world* if one turns into the other by a re-encoding, for some L, and a renaming of its states by a measurable bijection from S onto the other world's state space that carries T, q, ρ₀ and the parts along.

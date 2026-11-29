@@ -1,3 +1,5 @@
+Copied into the project as `APPROACH.md`, *Stage 2: the decoder approach*, on 2026-11-29; that copy holds.
+
 The decoder approach to the problem of `coverage-problem-statement.md`: notation as there (a world w = (S, A, X, T, q, ρ₀, Π), an agent π, histories D_t = (x₀, a₀, …, x_t)). Everything below is computed by the agent from D_t and the interface (A, X) alone.
 
 **Choices and assumptions.**

@@ -1,0 +1,29 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/decoder-car/.venv` and will be ignored; use `--active` to target the active environment instead
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.9)
+bed layout-02
+  graph: 3954 of 4000 landmarks in the largest strongly connected part (47 parts), 74142 directed edges (0.17 one way), longest path 41.0 typical steps, median longer way / shorter way 1.01
+    flat layout step 0 stress 0.9949 scale 1.051
+    flat layout step 2000 stress 0.0192 scale 3.606
+    flat layout step 4000 stress 0.0156 scale 3.349
+    flat layout step 5999 stress 0.0152 scale 3.339
+    hyperbolic layout step 0 stress 0.0481 scale 6.722
+    hyperbolic layout step 2000 stress 0.0291 scale 5.482
+    hyperbolic layout step 4000 stress 0.0173 scale 5.847
+    hyperbolic layout step 5999 stress 0.0154 scale 5.980
+  hyperbolic, straight : reached 0.60 of 100 within 150 steps; true steps gained per step (first 20) 0.205
+  hyperbolic, path     : reached 0.56 of 100 within 150 steps; true steps gained per step (first 20) 0.209
+  flat, straight       : reached 0.59 of 100 within 150 steps; true steps gained per step (first 20) 0.207
+  flat, path           : reached 0.57 of 100 within 150 steps; true steps gained per step (first 20) 0.194
+  true, straight       : reached 0.53 of 100 within 150 steps; true steps gained per step (first 20) 0.401
+  true, greedy         : reached 1.00 of 100 within 150 steps; true steps gained per step (first 20) 0.998
+  random               : reached 0.17 of 100 within 150 steps; true steps gained per step (first 20) -0.014
+
+RESULTS
+  neighbours: hyperbolic 0.579, flat 0.629
+  hyperbolic, straight : reached 0.60 of 100 within 150 steps; true steps gained per step (first 20) 0.205
+  hyperbolic, path     : reached 0.56 of 100 within 150 steps; true steps gained per step (first 20) 0.209
+  flat, straight       : reached 0.59 of 100 within 150 steps; true steps gained per step (first 20) 0.207
+  flat, path           : reached 0.57 of 100 within 150 steps; true steps gained per step (first 20) 0.194
+  true, straight       : reached 0.53 of 100 within 150 steps; true steps gained per step (first 20) 0.401
+  true, greedy         : reached 1.00 of 100 within 150 steps; true steps gained per step (first 20) 0.998
+  random               : reached 0.17 of 100 within 150 steps; true steps gained per step (first 20) -0.014
