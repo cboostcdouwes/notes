@@ -1,0 +1,5 @@
+seeing, maze, literal: agent's median 1209.5 steps, explorer's 360.5, ratio 3.36; pass if <= 3: False
+seeing, maze: median ratio 3.34 over 24 layout-seeds (0 never at 95 %); pass if <= 3: False
+reaching: 8 layouts; mean J^record over layouts and seeds first <= 0.021 at 1852 (limit about 8,265); pass: True
+  step 5387: mean J^record 0.0048
+  step 12000: mean J^record 0.0037

@@ -1,0 +1,16 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.9)
+  hyperbolic, straight : reached 0.51 of 100 within 150 steps; true steps gained per step (first 20) 0.214
+  hyperbolic, path     : reached 0.63 of 100 within 150 steps; true steps gained per step (first 20) 0.220
+  flat, straight       : reached 0.55 of 100 within 150 steps; true steps gained per step (first 20) 0.241
+  flat, path           : reached 0.62 of 100 within 150 steps; true steps gained per step (first 20) 0.234
+  true, straight       : reached 0.53 of 100 within 150 steps; true steps gained per step (first 20) 0.401
+  random               : reached 0.17 of 100 within 150 steps; true steps gained per step (first 20) -0.014
+
+RESULTS
+  neighbours: hyperbolic 0.602, flat 0.643
+  hyperbolic, straight : reached 0.51 of 100 within 150 steps; true steps gained per step (first 20) 0.214
+  hyperbolic, path     : reached 0.63 of 100 within 150 steps; true steps gained per step (first 20) 0.220
+  flat, straight       : reached 0.55 of 100 within 150 steps; true steps gained per step (first 20) 0.241
+  flat, path           : reached 0.62 of 100 within 150 steps; true steps gained per step (first 20) 0.234
+  true, straight       : reached 0.53 of 100 within 150 steps; true steps gained per step (first 20) 0.401
+  random               : reached 0.17 of 100 within 150 steps; true steps gained per step (first 20) -0.014
