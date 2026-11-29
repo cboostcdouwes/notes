@@ -2,8 +2,12 @@
 gate-television-NN, gate-headwind) and the explorer's steps in gate_explorer.log. Run from the gate worktree:
 
     uv run python ~/Cboost/Notes/multivariate-gaussian-interpolation/scratch-2026-11-29/gate_read.py
+
+The held-out run (layouts 13-20, labels heldout-NN, maze only) is read with
+    ... gate_read.py heldout 13 20 heldout_explorer.log
 """
 import re
+import sys
 import statistics
 from collections import defaultdict
 from pathlib import Path
@@ -13,13 +17,14 @@ import numpy as np
 from gcrl import checks, runs
 
 HERE = Path(__file__).parent
-LAYOUTS = [f"{n:02d}" for n in range(4, 13)]
+PREFIX, FIRST, LAST, EXPLORER_LOG = (sys.argv[1:5] if len(sys.argv) > 1 else ("gate", 4, 12, "gate_explorer.log"))
+LAYOUTS = [f"{n:02d}" for n in range(int(FIRST), int(LAST) + 1)]
 REACHING_LIMIT = 15 * 551  # PLAN: fifteen times the person's median steps moved there
 
 root = runs.repository(runs.working_tree())
 explorer = defaultdict(list)
 place = None
-for line in (HERE / "gate_explorer.log").read_text().splitlines():
+for line in (HERE / EXPLORER_LOG).read_text().splitlines():
     if line.startswith(("layout", "headwind")):
         place = line.split(",")[0] + ("-ground" if "rung ground" in line else "")
     elif "C >= 0.95" in line:
@@ -38,7 +43,7 @@ def literal(kind):
     explorer's, the explorer's steps taken over the same layouts and seeds."""
     agent, reference = [], []
     for n in LAYOUTS:
-        label = f"gate-{n}" if kind == "maze" else f"gate-{kind}-{n}"
+        label = f"{PREFIX}-{n}" if kind == "maze" else f"{PREFIX}-{kind}-{n}"
         agent += [row["seeing at"] if row["seeing at"] is not None else float("inf") for row in rows(label)]
         reference += explorer[f"layout-{n}"]
     return (statistics.median(agent), statistics.median(reference)) if agent else None
@@ -48,7 +53,7 @@ def seeing(kind):
     """Per layout and seed, the agent's steps to 95 % of F against the explorer's median on that layout."""
     ratios, missing = [], 0
     for n in LAYOUTS:
-        label = f"gate-{n}" if kind == "maze" else f"gate-{kind}-{n}"
+        label = f"{PREFIX}-{n}" if kind == "maze" else f"{PREFIX}-{kind}-{n}"
         reference = statistics.median(explorer[f"layout-{n}"])
         for row in rows(label):
             if row["seeing at"] is None:
@@ -70,7 +75,7 @@ for kind in ("maze", "noise", "television"):
         print(f"seeing, {kind}: median ratio {statistics.median(ratios):.2f} over {len(ratios)} layout-seeds "
               f"({missing} never at 95 %); pass if <= 3: {statistics.median(ratios) <= 3}")
 
-head = rows("gate-headwind")
+head = rows(f"{PREFIX}-headwind")
 if head:
     reference = statistics.median(explorer["headwind-ground"])
     steps = [row["seeing at"] for row in head]
@@ -80,7 +85,7 @@ if head:
 
 curves = []
 for n in LAYOUTS:
-    found = [record for record in runs.records(root) if record["label"] == f"gate-{n}" and record["end"]]
+    found = [record for record in runs.records(root) if record["label"] == f"{PREFIX}-{n}" and record["end"]]
     if not found:
         continue
     joined = runs.curves(root, found[-1]["id"])

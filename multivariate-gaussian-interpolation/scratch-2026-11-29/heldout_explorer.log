@@ -1,0 +1,32 @@
+layout-13, 180 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 285, C = 1 at step 295, nothing left to walk to at step 325, C at the end 1.000
+seed 1: C >= 0.95 at step 290, C = 1 at step 300, nothing left to walk to at step 330, C at the end 1.000
+seed 2: C >= 0.95 at step 265, C = 1 at step 285, nothing left to walk to at step 345, C at the end 1.000
+layout-14, 316 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 360, C = 1 at step 377, nothing left to walk to at step 498, C at the end 1.000
+seed 1: C >= 0.95 at step 359, C = 1 at step 374, nothing left to walk to at step 494, C at the end 1.000
+seed 2: C >= 0.95 at step 366, C = 1 at step 446, nothing left to walk to at step 500, C at the end 1.000
+layout-15, 248 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 354, C = 1 at step 373, nothing left to walk to at step 467, C at the end 1.000
+seed 1: C >= 0.95 at step 376, C = 1 at step 395, nothing left to walk to at step 458, C at the end 1.000
+seed 2: C >= 0.95 at step 376, C = 1 at step 395, nothing left to walk to at step 458, C at the end 1.000
+layout-16, 164 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 402, C = 1 at step 449, nothing left to walk to at step 475, C at the end 1.000
+seed 1: C >= 0.95 at step 393, C = 1 at step 440, nothing left to walk to at step 466, C at the end 1.000
+seed 2: C >= 0.95 at step 380, C = 1 at step 490, nothing left to walk to at step 519, C at the end 1.000
+layout-17, 128 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 184, C = 1 at step 193, nothing left to walk to at step 282, C at the end 1.000
+seed 1: C >= 0.95 at step 187, C = 1 at step 196, nothing left to walk to at step 293, C at the end 1.000
+seed 2: C >= 0.95 at step 185, C = 1 at step 192, nothing left to walk to at step 267, C at the end 1.000
+layout-18, 224 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 260, C = 1 at step 271, nothing left to walk to at step 338, C at the end 1.000
+seed 1: C >= 0.95 at step 258, C = 1 at step 270, nothing left to walk to at step 343, C at the end 1.000
+seed 2: C >= 0.95 at step 258, C = 1 at step 269, nothing left to walk to at step 331, C at the end 1.000
+layout-19, 284 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 366, C = 1 at step 384, nothing left to walk to at step 546, C at the end 1.000
+seed 1: C >= 0.95 at step 361, C = 1 at step 379, nothing left to walk to at step 559, C at the end 1.000
+seed 2: C >= 0.95 at step 365, C = 1 at step 379, nothing left to walk to at step 547, C at the end 1.000
+layout-20, 416 cells in F, step length 0.5, no resets, rung grid
+seed 0: C >= 0.95 at step 574, C = 1 at step 706, nothing left to walk to at step 730, C at the end 1.000
+seed 1: C >= 0.95 at step 584, C = 1 at step 707, nothing left to walk to at step 744, C at the end 1.000
+seed 2: C >= 0.95 at step 517, C = 1 at step 624, nothing left to walk to at step 738, C at the end 1.000
