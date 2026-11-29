@@ -1,0 +1,59 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/online-check/.venv` and will be ignored; use `--active` to target the active environment instead
+map at step 100: 87 landmarks, 94 edges, neighbours kept 0.525
+map at step 200: 97 landmarks, 167 edges, neighbours kept 0.379
+map at step 300: 104 landmarks, 232 edges, neighbours kept 0.370
+map at step 400: 109 landmarks, 279 edges, neighbours kept 0.343
+map at step 500: 115 landmarks, 341 edges, neighbours kept 0.377
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.9)
+CHECK step 500: path     reached 0.16, true steps gained per step 0.019 (115 landmarks, neighbours kept 0.377)
+CHECK step 500: straight reached 0.12, true steps gained per step 0.005 (115 landmarks, neighbours kept 0.377)
+map at step 600: 136 landmarks, 415 edges, neighbours kept 0.362
+map at step 700: 142 landmarks, 456 edges, neighbours kept 0.335
+map at step 800: 154 landmarks, 492 edges, neighbours kept 0.316
+map at step 900: 161 landmarks, 551 edges, neighbours kept 0.315
+map at step 1000: 178 landmarks, 621 edges, neighbours kept 0.291
+CHECK step 1000: path     reached 0.13, true steps gained per step -0.009 (178 landmarks, neighbours kept 0.291)
+CHECK step 1000: straight reached 0.27, true steps gained per step -0.019 (178 landmarks, neighbours kept 0.291)
+map at step 1100: 189 landmarks, 663 edges, neighbours kept 0.281
+map at step 1200: 199 landmarks, 728 edges, neighbours kept 0.284
+map at step 1300: 207 landmarks, 778 edges, neighbours kept 0.283
+map at step 1400: 211 landmarks, 840 edges, neighbours kept 0.274
+map at step 1500: 216 landmarks, 913 edges, neighbours kept 0.278
+map at step 1600: 224 landmarks, 962 edges, neighbours kept 0.268
+map at step 1700: 232 landmarks, 1016 edges, neighbours kept 0.270
+map at step 1800: 243 landmarks, 1051 edges, neighbours kept 0.265
+map at step 1900: 247 landmarks, 1079 edges, neighbours kept 0.279
+map at step 2000: 264 landmarks, 1157 edges, neighbours kept 0.289
+CHECK step 2000: path     reached 0.11, true steps gained per step 0.019 (264 landmarks, neighbours kept 0.289)
+CHECK step 2000: straight reached 0.30, true steps gained per step -0.011 (264 landmarks, neighbours kept 0.289)
+map at step 2100: 271 landmarks, 1192 edges, neighbours kept 0.284
+map at step 2200: 275 landmarks, 1242 edges, neighbours kept 0.291
+map at step 2300: 284 landmarks, 1303 edges, neighbours kept 0.292
+map at step 2400: 290 landmarks, 1349 edges, neighbours kept 0.272
+map at step 2500: 293 landmarks, 1389 edges, neighbours kept 0.262
+map at step 2600: 299 landmarks, 1416 edges, neighbours kept 0.271
+map at step 2700: 308 landmarks, 1474 edges, neighbours kept 0.284
+map at step 2800: 313 landmarks, 1525 edges, neighbours kept 0.284
+map at step 2900: 314 landmarks, 1549 edges, neighbours kept 0.270
+map at step 3000: 317 landmarks, 1597 edges, neighbours kept 0.283
+map at step 3100: 318 landmarks, 1631 edges, neighbours kept 0.289
+map at step 3200: 323 landmarks, 1656 edges, neighbours kept 0.284
+map at step 3300: 328 landmarks, 1706 edges, neighbours kept 0.298
+map at step 3400: 336 landmarks, 1759 edges, neighbours kept 0.303
+map at step 3500: 338 landmarks, 1814 edges, neighbours kept 0.310
+map at step 3600: 340 landmarks, 1824 edges, neighbours kept 0.291
+map at step 3700: 341 landmarks, 1826 edges, neighbours kept 0.307
+map at step 3800: 344 landmarks, 1860 edges, neighbours kept 0.320
+map at step 3900: 345 landmarks, 1882 edges, neighbours kept 0.302
+map at step 4000: 349 landmarks, 1880 edges, neighbours kept 0.318
+map at step 4100: 357 landmarks, 1953 edges, neighbours kept 0.313
+map at step 4200: 360 landmarks, 2003 edges, neighbours kept 0.312
+map at step 4300: 365 landmarks, 2051 edges, neighbours kept 0.298
+map at step 4400: 374 landmarks, 2117 edges, neighbours kept 0.289
+map at step 4500: 381 landmarks, 2158 edges, neighbours kept 0.297
+map at step 4600: 388 landmarks, 2201 edges, neighbours kept 0.299
+map at step 4700: 389 landmarks, 2226 edges, neighbours kept 0.283
+map at step 4800: 391 landmarks, 2262 edges, neighbours kept 0.297
+map at step 4900: 394 landmarks, 2323 edges, neighbours kept 0.308
+map at step 5000: 396 landmarks, 2324 edges, neighbours kept 0.300
+CHECK step 5000: path     reached 0.22, true steps gained per step 0.011 (396 landmarks, neighbours kept 0.300)

@@ -1,0 +1,36 @@
+pygame-ce 2.5.8 (SDL 2.32.10, Python 3.14.9)
+    step     0 loss 6.3369
+    step  2000 loss 2.4169
+    step  4000 loss 1.6947
+    step  6000 loss 1.5950
+    step  8000 loss 1.4608
+    step 10000 loss 1.1741
+    step 12000 loss 1.1506
+    step 14000 loss 1.0588
+    step 14999 loss 1.2833
+saved /home/cboost/.cache/multivariate-gaussian-interpolation/decoder/tree-10/decoder_play_model.pkl: code step 1.033, global screen step 0.422
+bed tree-10
+  graph: 7917 of 8000 landmarks in the largest part (84 parts), 77815 edges, longest path 20.2 typical steps
+    flat layout step 0 stress 0.9936 scale 1.051
+    flat layout step 2000 stress 0.2138 scale 1.225
+    flat layout step 4000 stress 0.1562 scale 1.287
+    flat layout step 5999 stress 0.1400 scale 1.310
+    hyperbolic layout step 0 stress 0.1375 scale 3.627
+    hyperbolic layout step 2000 stress 0.0984 scale 1.049
+    hyperbolic layout step 4000 stress 0.0741 scale 0.976
+    hyperbolic layout step 5999 stress 0.0637 scale 0.974
+  hyperbolic, straight : reached 0.07 of 100 within 300 steps; true steps gained per step (first 20) -0.004
+  hyperbolic, path     : reached 0.11 of 100 within 300 steps; true steps gained per step (first 20) 0.007
+  flat, straight       : reached 0.06 of 100 within 300 steps; true steps gained per step (first 20) -0.011
+  flat, path           : reached 0.06 of 100 within 300 steps; true steps gained per step (first 20) 0.006
+  true, straight       : reached 0.13 of 100 within 300 steps; true steps gained per step (first 20) 0.079
+  random               : reached 0.08 of 100 within 300 steps; true steps gained per step (first 20) -0.012
+
+RESULTS
+  neighbours: hyperbolic 0.276, flat 0.112
+  hyperbolic, straight : reached 0.07 of 100 within 300 steps; true steps gained per step (first 20) -0.004
+  hyperbolic, path     : reached 0.11 of 100 within 300 steps; true steps gained per step (first 20) 0.007
+  flat, straight       : reached 0.06 of 100 within 300 steps; true steps gained per step (first 20) -0.011
+  flat, path           : reached 0.06 of 100 within 300 steps; true steps gained per step (first 20) 0.006
+  true, straight       : reached 0.13 of 100 within 300 steps; true steps gained per step (first 20) 0.079
+  random               : reached 0.08 of 100 within 300 steps; true steps gained per step (first 20) -0.012
