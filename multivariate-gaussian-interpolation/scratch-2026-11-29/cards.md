@@ -518,7 +518,7 @@ Method lessons:
   1,288 / 2,871, the person's level by 12,000 for seeds 0 to 2; trapped 0 of 4; 1.19e9 operations per step (acting
   5.0e8): 19 % over the reference level.
 
-### Partner 3: summary of the night (as of 05:10)
+### Partner 3: summary of the night (as of 05:10; updated at 09:40 below)
 
 What I would tell the owner. Findings 300 to 313 (on `work/stage1-rows`; merged into main up to 312, 313 pending).
 
@@ -620,3 +620,224 @@ three standard deviations of a 3-run mean above 0.021), while (b)'s 6,902 rests 
   main and `work/edge-cleanup`.
 - Dubins areas with the measured Fourier model, seeds 2 to 4 batched (`20261129-042355-mfourier-dubins-areas-s234`):
   0.080 / 0.070 / 0.049; Fourier-off base for them requeued (342).
+
+### Partner 3: update at 09:40 (after the 04:31 crash)
+
+- Findings 313 (cells in training: gain and cost both in acting) and 314 (learned moved coordinates, offline, with
+  the build plan; not built) are on `work/stage1-rows` (eda12ca). 313 is merged; 314 waits.
+- Row checks for partner 1's candidate `--edge-cleanup --joined-legs` (6a061ba), layout-01 seeds 0 and 1 batched,
+  4,000 steps, same-code bases (J^record / 95 % of F):
+  - television 0.005 / 0.006 and 1,311 / 1,527, against the same: pass;
+  - random step 0.003 / 0.002 and 1,133 / 1,344, against 0.002 / 0.001 and 1,133 / 1,344: pass. J reaches the
+    person's level at 1,811 against 820.
+- The Dubins car with areas, the measured Fourier model against the Fourier layer off, five seeds: 0.070, 0.069,
+  0.080, 0.070, 0.049 against 0.062, 0.068, 0.064, 0.054, 0.066. Means 0.068 against 0.063 (+0.005), seeing
+  level. A steady cost at the rule's edge.
+- The cells cost on the door at 12,000 (3 seeds): 0.011 / 0.010 / 0.009 against 0.005 / 0.004 / 0.005.
+- Open, unchanged: an in-budget acting rule over cells (partner 4); the learned-coordinates build (finding 314's
+  plan); the young Fourier model's early J on layout-01 (finding 309).
+- Branches: `work/stage1-rows` eda12ca (finding 314) to merge. `work/p3-lm` holds only the merge of main and
+  `work/edge-cleanup` and can be removed. `work/p3-build` is merged.
+- Queued at 09:50: layout-01 early J, measured Fourier against Fourier off, seeds 1 to 3 batched, 4,000 steps (344,
+  345); partner 1's candidate on momentum + areas and on delay 2 + own actions 2 + areas, seeds 0 and 1 batched,
+  12,000 steps, each against a same-code base (346 to 349, from `work/p3-build` 5e95258).
+  L6 v4 results (same-code bases): layout-03 12,000 seeds 0-2 `joined-cleanup4-03` 0.020 / 0.020 / 0.038 against
+  `base4-03` 0.166 / 0.224 / 0.108; door 12,000 0.004 / 0.006 against 0.005 / 0.004; noise 4,000 0.006 ×3 against
+  0.007 / 0.008 / 0.007; headwind 12,000 0.013 / 0.017 against 0.026 / 0.018; layouts 01 / 02 at 4,000 0.005 / 0.011
+  against 0.005 / 0.013. 9.80e8 operations per step. Early guard (end without a landmark within a full step keeps its
+  legs): layout-01 at 820 0.028 (no guard 0.035, plain 0.022), layout-03 0.025 / 0.026 (0.020 / 0.020): not taken
+  (finding 113). Defaults on `work/edge-defaults` (7dc3b32).
+
+## Partner's summary for the report (2026-11-29, 11:30)
+
+What changed the agent (all merged or ready to merge; findings 100 to 113):
+- **The graph's scale on the moved coordinates** (I4c, 100; fix): on the noise maze the scale was 8.7 times too small.
+  Noise maze J^record 0.064 → 0.015. Also LRTA*'s missed moves and bound_by_length (e66d07f).
+- **Places over the moved coordinates** (I4d, 103): the noise maze sees as the plain maze (95 % of F at 1,478 against
+  2,400), J^record 0.013.
+- **Untrusted weight 20** (L2b, 104; now default): the smooth T's direct route across walls beat the graph's routes.
+  Layout-02 reaches the person's level at 2,284 against 12,000.
+- **Areas through the graph** (I8 / I8b, 102 / 105; opt-in): layout-02 asked for areas 0.179 → 0.006, as observation
+  goals; the Dubins car is worse with it (0.012 → 0.059), so it stays off by default.
+- **Edge cleanup + joined legs** (L4-L6, 110 to 113; ready as defaults on `work/edge-defaults`): layout-03's remaining
+  shortfall was two learned-time errors hiding each other, edges across walls and legs across walls (oracle: true legs
+  + no wall edges 0.006). Cutting edges the agent's own stream contradicts, counted in each build from the stores, and
+  keeping the legs to landmarks the graph joins to each end's nearest: layout-03 mean J^record 0.166 → 0.026 over 3
+  seeds at 12,000 steps, within the reference level (9.80e8 operations per step), no loss on layouts 01 / 02, the door,
+  the noise maze or headwind. Both need the environment's word that actions move the first coordinates; elsewhere off.
+
+Refuted or null (kept as findings): learned places for excursions (101), crowded tries (107: faster on layout-02 only),
+learning rate / model on action / failed goals + kept corrections on layout-02 (106; kept corrections cost layout-02,
+108; failed goals alone free layout-03 seed 1's trap, partner 3), raising places not left (109).
+
+Open:
+- Joined legs cost a little early on layout-01 and the noise maze (the person's level at 1,811 against 820); a guard
+  exists as a patch, not taken.
+- The early compressed learned time (finding 106, 109) makes LRTA* spare every place within a step of the goal; stalls of
+  100 to 330 steps are common early; no clean remedy yet.
+- Edge cleanup and joined legs lean on `moves_observation`; without the hint they do nothing (the no-hints and embedded
+  rows keep the old graph).
+- Seeing on layout-02 is near the places explorer (crowded tries 1,164 to 1,697 against 1,192 to 1,404) only with a
+  setting that slows layout-03.
+
+### Partner 2: final report (09:45; replaces the 04:10 section and merges the gate preview)
+
+Findings 200 to 235 (all merged into main). Branches: work/new-ground, work/p2-dev merged; nothing unmerged.
+
+**Now default (main)**
+- The present agent's time-to-goal learns at 2e-3, four times its other parts (`quasimetric-model`'s
+  `time_learning_rate`; Config's default 0 follows `learning_rate`, so the quasimetric baseline is unchanged; a test
+  pins both). Evidence (217, 220, 225, 228): layout-03 0.086 / 0.112 against 0.147 / 0.130 (failed goals on), the door
+  0.004 against 0.030, layout-01 unchanged, layout-02 a little worse (0.011 / 0.008 against 0.007 / 0.006); twice the
+  rate keeps none of layout-03's gain. The reason (214, 216, 217): with a sharp step model the far time climbs with
+  gradient steps, and the run has only ~2,350.
+- Seeing fix (210): a state touching a wall above or right of its cell counts in the free cell it touches.
+- The explorer's ground rung (200): the seeing line where pushing on is needed (headwind 522 / 552 steps).
+- Actions of any number of dimensions (205): K24 passes.
+
+**Opt-in, with evidence; owner's trades marked**
+- `--ground-tries` (201, 203, 232, 233). Trade: K7 headwind passes with it (two seeds: J^record 0.002 / 0.003 against
+  0.026 / 0.018, C 1.00 against 0.87, 95 % of F at 1,198 / 885) against layout-03's seeing (median 1,843 against
+  1,288 over three seeds); layouts 01, 02 and the cars unchanged.
+- `--settle-steps 4 --settle-within 0.5` (204, 227, 232): goal-map goals only; halves J on the delay, lowers it on
+  momentum in all four seeds (0.148 → 0.105); J^record unchanged.
+- Every part at 2e-3 (229, 230). Trade: layout-03 gains through the step model's rate (0.141 / 0.136 against 0.166
+  / 0.224) against the Dubins car (0.145 against 0.111 over four seeds).
+- `--area-double` (212), `--landing-action` (207), `--consistency-part` (221): partial or tool-only.
+
+**Rows (later difficulties) on main's code**
+- K7 headwind: passes only with ground tries (above).
+- K17 momentum: fails, ~6.6 times plain + areas over four batched seeds (227). Half the learned area time, half
+  acting on the older base (209); on main's defaults partner 4 finds the far area time no longer short; no acting
+  change helps (227); single-seed J^record gains did not hold (223).
+- K18 delay (own actions + areas): ~4-5 times by J^record (232). The towers fitted to the exact time halve the gap
+  (234); against whole steps the learned area time is like the plain maze's except on the ~1 % of states the queue
+  carries into the area (235). Rest is acting.
+- K23 no hints: J^record passes; J's gap is the missing straight action (207).
+- K24 dead actions: passes (205).
+
+**Gate readiness on layouts 01-03 (preview, not the gate; layouts 04-12 untouched)**
+(a) main's defaults: `base-01-s012`, `base-02-s012` (seeds 0-2, 4,000 steps, held at their end), `base4-03` (seeds 0-2,
+12,000). (b) + partner 1's edge cleanup and joined legs at work/edge-cleanup 6a061ba: layouts 01 and 02 seeds 0-2
+at 12,000 (`joined-cleanup4-0x-to-12000`, `joined-cleanup-0x-s12`), layout-03 seeds 0-5 (`joined-cleanup4-03`,
+`joined-cleanup-03-s345`). Explorer lines (re-read, 210): grid 460 / 460 / 609, places 1,091 / 1,286 / 1,841.
+
+| set | layout | seeds | J^record at 8,300 (held) | 95 % of F (grid ratio) |
+|---|---|---|---|---|
+| a | 01 | 0-2 | 0.004 / 0.004 / 0.005 | 1,311 / 1,119 / 1,013 (2.85 / 2.43 / 2.20) |
+| a | 02 | 0-2 | 0.010 / 0.007 / 0.014 | 1,730 / 2,002 / 2,504 (3.76 / 4.35 / 5.44) |
+| a | 03 | 0-2 | 0.166 / 0.224 / 0.108 (never ≤ 0.021) | 1,177 / 11,974 / 1,288 (1.93 / 19.7 / 2.11) |
+| b | 01 | 0-2 | 0.004 / 0.004 / 0.004 | 1,311 / 1,119 / 1,013 (2.85 / 2.43 / 2.20) |
+| b | 02 | 0-2 | 0.007 / 0.006 / 0.008 | 1,359 / 2,483 / 2,313 (2.95 / 5.40 / 5.03) |
+| b | 03 | 0-5 | 0.021 / 0.046 / 0.045 / 0.182 / 0.048 / 0.065 | 1,177 / 3,089 / 1,288 / 9,251 / 1,025 / 1,058 (1.93 / 5.07 / 2.11 / 15.2 / 1.68 / 1.74) |
+
+The gate's two numbers as PLAN computes them:
+- Seeing, median grid ratio over layouts and seeds: (a) 2.85 over 9 runs; (b) 2.64 over 12 runs: both ≤ 3, on
+  layout-01 runs; layout-02's ratios are 3-5.4 in both sets.
+- Reaching, the first evaluation where the mean J^record over layouts ≤ 0.021 (against ~8,300): (a) never (0.064 at
+  8,300, 0.060 at 12,000); (b) at 12,000 (0.016), not by 8,300 (0.026: layout-03's mean 0.068 over six seeds, one seed
+  at 0.18). With seeds 0-2 alone (b) crossed at 6,902: seeds 3-5 moved it to 12,000, as finding 231 warned.
+Readability: (a)'s "never" is solid; (b)'s crossing rests on layout-03, whose per-run spread (± 0.05, one 0.18
+outlier) moves it by evaluations; layouts 01 and 02 are steady (± 0.003).
+
+**Refuted / negative**: the double estimate for layout-03's time-to-goal (213); targets under 2 and consistency_near
+(214); cheaper consistency to buy steps (221); the rate x8 (217); a subset of tried actions as the cause of a long
+near area time (235); own actions free on the plain maze (219).
+
+**Method lessons**: layout-03 and momentum runs differ by rounding as much as by seed (± 0.05 per run; 3 seeds
+resolve ~0.08; seeds on both sides of every change, batched where cheap) (231); replaying a learned part's own
+training on stored experience (`p2/replay_near_03.py`, `p2/replay_area.py`) answers "which term of the rule"
+questions in minutes (214, 216, 217, 235); exact truths are cheap where the dynamics allow (the delay's forced
+queue, 234) and value iteration where not (momentum, 209).
+
+**Running at 09:45**: nothing of mine. Trees: `.worktrees/new-ground`, `p2-dev`, `p2-runs`, `p2-main`, `p2-gate`,
+`p2-mset` (all clean; p2-gate fixed at 6a061ba). Scripts: notes `scratch-2026-11-29/p2/`.
+
+### Tangents: summary (partner 4, 2026-11-29 morning)
+
+The shared root: the learned time is continuous, so it cannot jump at a wall or a one-way door. What the night found:
+
+- **What holds the answer is the walked experience itself, not a smarter time.** Dijkstra over cells joined only by
+  stored steps is near exact on layout-03 (Spearman 0.98-1.00, error 0.02-0.04, finding 501), where the learned time
+  ranks walled pairs at -0.02. Acting over it (`--graph-cells 0.5`, finding 503) takes layout-03 from 0.224 to 0.028
+  on stored networks, and trained (partner 3's cells-03-s0123, 4 seeds) 0.016-0.023 against 0.108-0.143.
+- **Its cost on open layouts is the cell time's coarse slope near the goal** (finding 507: a true time read at cell
+  centres costs layout-01 as much), not its routes; interpolating does not fix it. The acting rule that keeps the
+  graph's time where the two agree and raises it to the cells' less a margin elsewhere (`--graph-cells-margin 3`,
+  finding 511) keeps layouts 01/02 at their level and takes layout-03 to 0.035-0.046 (cells alone 0.024-0.047).
+- **The budget is met** once the cells keep their embeddings from the build and the search uses the build's encoder
+  (finding 509: 8.4e8 operations per step against 9.1e8; mixing encoders breaks it). The cars have no cells.
+- **Refuted (do not revisit without a new reason):** disagreement of two seeds as distrust (500: both learn the same
+  straight line), spectral coordinates as a time (501: a distorted metric), landmarks where walks overrun (502),
+  cones and attention as the time (504: the IQE holds the true time already, MSE 0.155), blocking or ray-marched step
+  models (505), a walk guard on consistency targets (506: walking cannot tell leaks from right moves), two-step search
+  under momentum (508), the step model as momentum's lever (510: momentum's time is not short on main's code).
+- **Open, for whoever continues:** cells beside partner 1's joined legs + edge cleanup (0.026 on layout-03 in training,
+  no loss on 01/02): compare on the same stored networks, then decide which one a run trains with; the cells' rule in
+  training with the margin (the rescores say it keeps 01/02, training may differ, as partner 3 saw without the margin).
+- Early J on layout-01, seeds 1 to 3 batched, 4,000 steps, measured Fourier vs Fourier off (`20261129-092551` vs
+  `-092550`):
+  - J at 820: 0.056 / 0.035 / 0.055 vs 0.036 / 0.027 / 0.044;
+  - J at the end: 0.012 / 0.013 / 0.017 vs 0.007 / 0.008 / 0.008;
+  - J^record at the end: 0.004 / 0.005 / 0.005 vs 0.006 / 0.005 / 0.006.
+  The Fourier default costs the plain maze's J about 0.006 and keeps J^record.
+- Partner 1's candidate (now main's default) on the rows where moved coordinates exist, layout-01 seeds 0 and 1
+  batched, 12,000 steps, same-code bases:
+  - momentum + areas (`20261129-092607` vs `-092746`): identical to the digit (0.086 / 0.113): no effect;
+  - delay 2 + own actions 2 + areas (`-092853` vs `-093024`): J^record 0.050 / 0.083 vs 0.058 / 0.076, 95 % of F
+    at 3,111 / 1,965 vs 2,577 / 2,132: neutral.
+
+**Partner 3, final at 09:45.** Nothing of mine is running or queued. To merge: `work/stage1-rows` eda12ca (finding
+314). Trees to remove: `work/p3-lm` (only a merge), `work/p3-build` (merged; its last runs were the row checks).
+Defaults now on main from this work: the random step's expected-best scoring, the measured Fourier step model, the
+door's truths. Known costs of the Fourier default: Dubins with areas +0.005 J^record over five seeds; layout-01's J
++0.006 at 4,000 (J^record level). Open: an acting rule over cells within the budget (partner 4); the learned
+moved-coordinates build (finding 314); the step model's short actions (finding 309).
+- **L7** (partner, offline only, lead's assignment). What an early remedy needs. The graph's scale stays at its
+  default 1.00 until about step 820: it is measured on the step model's predicted travel, and the untrained model predicts
+  no step of half a full step or more. Measured on the batch's observed travel it would be 0.43 at 371 and 1.08 at 552 on
+  layout-02 (`base-02-4k`), 2.03 and 1.37 on layout-01 (`base3-01`). On layout-02 at 371 the stored T is -0.15 of the
+  true time at 3 to 10 true steps, at most a step for 100 % of pairs 3 or more apart, and negative for 99 %; d itself is
+  0.37 of the truth in stored units but 0.86 in the observed scale's. With the observed scale and the graph's edges rebuilt
+  with it: T 0.68 of the truth, 7.5 % within a step, 1.7 % negative; at 552, 0.86, 0 % and 0 % (stored: 0.17, 27 %, 7 %).
+  By 820 the stored scale is measured (1.24 / 1.25) and nothing differs. So the early hazard (the stall at 601, the
+  sparing of findings 106 and 109, joined legs' early cost) is mostly the unmeasured scale, not the learned time; the
+  remedy: measure the scale on each stored step's observed next observation (the batch holds it), on the moved
+  coordinates, from the first build. `partner/softmin_bias.py`, `partner/scale_check.py`.
+- **Step model at 2e-3 on main's new defaults** (from the lead; `20261129-093333-model-rate2e3-03-s012` vs
+  `-093333-main-03-s012`, layout-03 seeds 0 to 2 batched, 12,000 steps). J^record at 3,970 / 6,902 / 12,000:
+  - seed 0: 0.039 / 0.034 / 0.016 vs 0.014 / 0.021 / 0.020;
+  - seed 1: 0.138 / 0.041 / 0.035 vs 0.105 / 0.046 / 0.020;
+  - seed 2: 0.108 / 0.022 / 0.031 vs 0.095 / 0.045 / 0.038.
+  Means at the end 0.027 vs 0.026. No gain.
+- **Substeps** (partner 3; 110541c `--model-substeps SHARE`, opt-in). The step model is also taught stored steps that
+  went their whole aim, at a fraction t in [0.25, 1) of the action, landing t of the way. Offline on layout-01
+  (`partner3/substeps.log`), the gated model's error on actions shorter than a step:
+  - 0.225 -> 0.188 at 110 gradient steps;
+  - 0.118 -> 0.078 at 750 steps;
+  - full actions 0.088 -> 0.081.
+  Queued: layout-01 seeds 1 to 3 batched, 4,000 steps, against main (356, 357). Prediction: J at 820 closer to the
+  plain model's (0.036 / 0.027 / 0.044).
+- **K18 acting** (partner 3, from the lead, started 09:40): where the delay's acting loses with the area time
+  fitted to the truth (`partner3/delay_acting.py`), on `base-delay-own2-areas-s01`.
+  Substeps result (`20261129-094302-substeps-01-s123` vs `-094306-main-01-s123`, layout-01 seeds 1 to 3, 4,000 steps):
+  - J at the end 0.005 / 0.009 / 0.006 vs 0.012 / 0.017 / 0.013;
+  - J at 820 unchanged, about 0.08 for both;
+  - J^record 0.005 for all; seeing level.
+  Default checks queued (358 to 362): layout-02 3 seeds, layout-03 3 seeds at 12,000 (base `main-03-s012`), the door 2
+  seeds at 12,000.
+- **n-D bed** (partner 3, from the lead; 77f9d0a). The worlds `box3` and `box4` (`gcrl/box.py`): [0, 6]^n, two
+  slabs 0.5 thick across x (at 2 and 3.5), each with a 1.5-wide square hole at opposite corners. Moves are straight,
+  cut at walls (16 points checked). The true time is exact within each of 5 convex regions, and through the holes'
+  faces on a 7-per-side grid (0.25 units) by min-plus. F is step cells. The position goal map works in n-D. 6
+  tests (slow).
+  2-D assumptions the present agent keeps there, read from the code:
+  - search's candidates are the 64 planar directions padded with 0 plus 16 fixed random 3-D ones, and the action
+    straight at the goal uses only x and y (`actions.candidates`: `(goal - observation)[..., :2]`);
+  - sectors of tries use only the first two coordinates (`collection.sector`: atan2 of action[1], action[0]), so a
+    move along z counts as tried in the planar direction it is nearest;
+  - early tries and the untried planner's probes are planar (padded): the explorer never chooses z itself;
+  - the consistency term's tried actions are planar (`time_to_goal.spread`, padded);
+  - `observed_position` is the first two coordinates (views only).
+  Queued: the Dubins car with observation goals, main against the start-of-night settings, seeds 0 and 1 batched,
+  12,000 steps (363, 364).

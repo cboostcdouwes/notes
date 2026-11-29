@@ -225,3 +225,11 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 22:24 | 22:28 | tools, testing | the moved-coordinates fix, test first, merged; builder agents for own actions and the run queue |
 | 22:28 | 22:34 | analysis, tools | I5 offline: the time is the limit; capacity agent; I1 landing rule, search lengths, carried goal maps, learned places |
 | 22:34 | 22:43 | analysis, tools, runs | rescores; probes I2b, I4, layout-03 every step; guard narrowed; graph-free copy at launch; merges; area LRTA*; own actions under goal maps |
+| 22:43 | 23:05 | tools, coordination | queue and live page restarted; persistent partners 1 and 2 started (owner's word); cards shared |
+| 23:05 | 23:43 | coordination, merges | partner 3 started; findings 80-99; merges into main as branches passed their tests |
+| 23:43 | 00:10 | coordination, design | `gcrl continue` delegated and merged; tangent partner 4 started on the owner's word; untrusted 20 default |
+| 00:10 | 02:00 | coordination, merges, tools | queue retries on GPU OOM; live page fix; record commits wait for merges; measured Fourier step model default; answers to the owner (Gaussian attention, cones, polygons, stage 2 ideas, Celeste) |
+| 02:00 | 04:31 | coordination, merges | time rate default; chaos on layout-03 found; cells and joined legs in training; partners' API limit pause 03:10-03:28 |
+| 04:31 | 09:12 | lost | the machine ran out of memory; systemd stopped VS Code's scope with all sessions, the queue server and runs |
+| 09:12 | 09:35 | recovery, tools | cause found (kernel log); queue and live page as systemd units, offline slice capped at 10G; partners resumed; 22 stranded runs closed; queue closes failed runs; results skip unevaluated runs |
+| 09:35 | 12:00 | wrap-up | edge cleanup + joined legs default; last row checks; README outcome, `TODO.md`, time log, report |

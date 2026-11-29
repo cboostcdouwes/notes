@@ -1,0 +1,12 @@
+pruned 134 edges across walls
+20261129-091723-joined-cleanup-03-s345 member 0 at 12000 : J 0.072 J^record 0.060; 50 runs, 39 arrive, 0 trapped (mean step 19.4, ideal mean 24.0)
+== 20261129-091723-joined-cleanup-03-s345 12000 member=0 evidence evsym
+pruned 134 edges across walls
+20261129-091723-joined-cleanup-03-s345 member 0 at 12000 : J 0.072 J^record 0.060; 50 runs, 39 arrive, 0 trapped (mean step 19.4, ideal mean 24.0)
+== 20261129-091723-joined-cleanup-03-s345 12000 member=0 evidence evrule=3,5
+pruned 59 edges across walls
+20261129-040352-joined-cleanup4-03 member 1 at 6902 : J 0.056 J^record 0.050; 50 runs, 36 arrive, 0 trapped (mean step 18.5, ideal mean 24.0)
+== 20261129-040352-joined-cleanup4-03 6902 member=1 evidence evsym
+pruned 55 edges across walls
+20261129-040352-joined-cleanup4-03 member 1 at 6902 : J 0.101 J^record 0.092; 50 runs, 37 arrive, 5 trapped (mean step 19.0, ideal mean 24.0)
+== 20261129-040352-joined-cleanup4-03 6902 member=1 evidence evrule=3,5

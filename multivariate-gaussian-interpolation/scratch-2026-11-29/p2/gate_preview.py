@@ -6,9 +6,9 @@ import numpy as np
 root = "/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/runs/"
 sets = {"a": {"layout-01": "20261129-040728-base-01-s012", "layout-02": "20261129-041140-base-02-s012",
               "layout-03": "20261129-040617-base4-03"},
-        "b": {"layout-01": ["20261129-040416-joined-cleanup4-01"] + sys.argv[1:2],
-              "layout-02": ["20261129-040541-joined-cleanup4-02"] + sys.argv[2:3],
-              "layout-03": ["20261129-040352-joined-cleanup4-03"] + sys.argv[3:4]}}
+        "b": {"layout-01": ["20261129-091435-joined-cleanup4-01-to-12000", "20261129-091723-joined-cleanup-01-s12"],
+              "layout-02": ["20261129-091500-joined-cleanup4-02-to-12000", "20261129-091951-joined-cleanup-02-s12"],
+              "layout-03": ["20261129-040352-joined-cleanup4-03", "20261129-091723-joined-cleanup-03-s345"]}}
 LEVEL = 0.021
 grid = [250, 435, 756, 1314, 2284, 3970, 6902, 8300, 12000]
 for name, runs in sets.items():

@@ -1,0 +1,10 @@
+[short actions, substeps 0, 110 steps]   plain         all 0.205  shortest third 0.203  rest 0.206  seen 0.197  unseen 0.213
+[short actions, substeps 0, 110 steps]   gated         all 0.225  shortest third 0.239  rest 0.219  seen 0.219  unseen 0.232
+[short actions, substeps 0, 750 steps]   plain         all 0.106  shortest third 0.107  rest 0.106  seen 0.109  unseen 0.103
+[short actions, substeps 0, 750 steps]   gated         all 0.118  shortest third 0.132  rest 0.110  seen 0.115  unseen 0.120
+[short actions, substeps 0.25, 110 steps]   plain         all 0.134  shortest third 0.108  rest 0.147  seen 0.128  unseen 0.140
+[short actions, substeps 0.25, 110 steps]   gated         all 0.188  shortest third 0.195  rest 0.185  seen 0.180  unseen 0.197
+[short actions, substeps 0.25, 750 steps]   plain         all 0.067  shortest third 0.060  rest 0.071  seen 0.072  unseen 0.063
+[short actions, substeps 0.25, 750 steps]   gated         all 0.078  shortest third 0.078  rest 0.077  seen 0.076  unseen 0.079
+[full actions, substeps 0, 750 steps]   gated         all 0.088  shortest third 0.123  rest 0.071  seen 0.085  unseen 0.090
+[full actions, substeps 0.25, 750 steps]   gated         all 0.081  shortest third 0.115  rest 0.065  seen 0.081  unseen 0.081

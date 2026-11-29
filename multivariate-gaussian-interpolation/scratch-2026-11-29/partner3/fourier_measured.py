@@ -47,6 +47,7 @@ CUT_WEIGHT = float(os.environ.get("CUT_WEIGHT", "0"))  # extra weight of a step 
 aimed = np.minimum(np.linalg.norm(acts[:-1], axis=-1), 1.0) * float(scale)
 went = np.linalg.norm(obs[1:, :2] - obs[:-1, :2], axis=-1)
 weights = jnp.asarray(1.0 + CUT_WEIGHT * (went < 0.9 * aimed))
+free_step = jnp.asarray((went >= 0.98 * aimed) & (aimed > 0)).astype(jnp.float32)  # travelled its whole aim
 print(f"  kept steps cut short: {np.mean(went < 0.9 * aimed):.2f}, extra weight {CUT_WEIGHT}", flush=True)
 base = jax.random.normal(jax.random.PRNGKey(networks.FOURIER_KEY), (obs.shape[1], COUNT))
 
@@ -79,8 +80,27 @@ def fit(kind):
         guess = jax.vmap(lambda o, a: predict(model, o, a))(starts[index], actions[index])
         return jnp.mean(weights[index] * jnp.sum(((guess - landings[index]) / scale) ** 2, -1))
 
+    SUB = float(os.environ.get("SUBSTEPS", "0"))  # share of each batch replaced by sub-steps of unobstructed steps
+
+    def loss_sub(model, index, key):
+        # a stored step that travelled its whole aim, taken at a fraction t of its action: s + t (s' - s)
+        t = jax.random.uniform(key, (index.shape[0], 1), minval=0.25, maxval=1.0)
+        s0, a0, s1 = starts[index], actions[index], landings[index]
+        guess = jax.vmap(lambda o, a: predict(model, o, a))(s0, t * a0)
+        target = s0.at[:, :2].add(t * (s1 - s0)[:, :2]) if s0.shape[1] > 2 else s0 + t * (s1 - s0)
+        return jnp.sum(free_step[index] * jnp.sum(((guess - target) / scale) ** 2, -1)) / jnp.maximum(
+            jnp.sum(free_step[index]), 1)
+
     def one(carry, key):
         model, opt = carry
+        if SUB:
+            k1, k2, k3 = jax.random.split(key, 3)
+            n_sub = int(BATCH * SUB)
+            index = jax.random.randint(k1, (BATCH - n_sub,), 0, starts.shape[0])
+            sub = jax.random.randint(k2, (n_sub,), 0, starts.shape[0])
+            gradient = jax.grad(lambda m: (loss(m, index) * (BATCH - n_sub) + loss_sub(m, sub, k3) * n_sub) / BATCH)(model)
+            updates, opt = optimiser.update(gradient, opt)
+            return (optax.apply_updates(model, updates), opt), None
         gradient = jax.grad(loss)(model, jax.random.randint(key, (BATCH,), 0, starts.shape[0]))
         updates, opt = optimiser.update(gradient, opt)
         return (optax.apply_updates(model, updates), opt), None

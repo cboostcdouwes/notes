@@ -19,7 +19,8 @@ from gcrl.training import environment_of
 
 ROOT = Path("/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation")
 RUN, AT = sys.argv[1], int(sys.argv[2])
-changes = dict(item.split("=") for item in sys.argv[3:] if "=" in item and not item.startswith("member="))
+changes = dict(item.split("=") for item in sys.argv[3:]
+               if "=" in item and item.split("=")[0] not in ("member", "scale", "evrule"))
 MEMBER = next((int(item.split("=")[1]) for item in sys.argv[3:] if item.startswith("member=")), 0)
 record = next(r for r in runs.records(ROOT) if r["id"] == RUN)
 config = config_of(record)
@@ -31,7 +32,23 @@ folder = runs.tier_folder(ROOT, "large", runs.with_outputs(ROOT, record)) / "net
 with np.load(folder / f"{AT:07d}.npz") as arrays:
     stored = runs.networks_from(dict(arrays))
 nets = {k: [(jnp.asarray(w[MEMBER]), jnp.asarray(b[MEMBER])) for w, b in layers] for k, layers in stored.items()}
-PRUNE = any(flag in sys.argv[3:] for flag in ("prune", "truepaths", "evidence"))  # an oracle: the graph without its edges across walls (true time over learned + 3)
+SCALE = next((float(item.split("=")[1]) for item in sys.argv[3:] if item.startswith("scale=")), None)
+if SCALE:  # the graph's scale measured by observed travel (`scale_check.py`), and its edges rebuilt with it
+    from scipy.sparse.csgraph import csgraph_from_dense, shortest_path
+    from gcrl import graph, time_to_goal
+    built, _ = graph.from_networks(nets)
+    emb = jax.vmap(lambda o: time_to_goal.distance(config, environment).embedding(nets["time_to_goal"], o))
+    marks = emb(built.landmarks)
+    apart = np.asarray(jax.lax.map(lambda row: jax.vmap(lambda m: time_to_goal.between(row, m))(marks), marks,
+                                   batch_size=8), np.float64)
+    weights = np.where(apart <= graph.RADIUS * SCALE, np.maximum(apart, 1e-6), np.inf)
+    np.fill_diagonal(weights, np.inf)
+    paths = shortest_path(csgraph_from_dense(weights, null_value=np.inf), method="D")
+    (landmarks, _), (old_scale, _) = nets["graph"]
+    scaled = jnp.full_like(old_scale, SCALE)
+    nets["graph"] = [(landmarks, jnp.asarray(paths, jnp.float32)), (scaled, scaled.reshape(scaled.shape[:-1]))]
+    print(f"scale {SCALE} (stored {float(old_scale.reshape(-1)[0]):.2f}), graph rebuilt")
+PRUNE = any(flag in sys.argv[3:] for flag in ("prune", "truepaths", "evidence", "nocut"))  # an oracle: the graph without its edges across walls (true time over learned + 3)
 if PRUNE:
     from scipy.sparse.csgraph import csgraph_from_dense, shortest_path
     from gcrl import graph, time_to_goal
@@ -42,6 +59,8 @@ if PRUNE:
     true_apart = np.asarray(jax.vmap(jax.vmap(environment.true_steps, (None, 0)), (0, None))(built.landmarks,
                                                                                          built.landmarks))
     crossing = true_apart > learned_apart / float(scale) + 3
+    if "nocut" in sys.argv[3:]:  # the graph rebuilt from the present learned time with no edge cut
+        crossing = np.zeros_like(crossing)
     if "evidence" in sys.argv[3:]:  # cut what the run's own stream contradicts (positions within a full step of a
         # landmark; passages over learned x 2 + 3 full steps), as `--edge-cleanup` does
         pos = runs.experience(ROOT, RUN)["position"][MEMBER, :AT, 0]
@@ -55,7 +74,11 @@ if PRUNE:
                 k = np.searchsorted(j, i, side="right"); ok = k < len(j)
                 if ok.any():
                     observed[a, b] = np.min(j[k[ok]] - i[ok])
-        crossing = np.isfinite(observed) & (observed > steps_apart * 2 + 3)
+        if "evsym" in sys.argv[3:]:  # a pair counts as passed by the faster of its two ways
+            observed = np.minimum(observed, observed.T)
+        slack, margin = next((tuple(map(float, a.split("=")[1].split(","))) for a in sys.argv[3:]
+                              if a.startswith("evrule=")), (2.0, 3.0))
+        crossing = np.isfinite(observed) & (observed > steps_apart * slack + margin)
     weights = np.where((learned_apart <= graph.RADIUS * float(scale)) & ~crossing, np.maximum(learned_apart, 1e-6), np.inf)
     np.fill_diagonal(weights, np.inf)
     pruned = shortest_path(csgraph_from_dense(weights, null_value=np.inf), method="D")
