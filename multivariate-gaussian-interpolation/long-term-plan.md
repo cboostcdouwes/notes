@@ -389,10 +389,10 @@ into the project for stage 2 now that stage 1 is closed. I've unlocked the files
   zero-mass condition asks for games the agent was not built for). Gate numbers unchanged.
 Not resolved, put to the owner: the coverage problem holds no budget, while `GOALS.md` applies goal 1's limits on
 computation to games and stage 2's gate is at the reference level.
-The owner, the same day: "It should carry the compute budget." `PROBLEM_STATEMENT.md`, goal 2: an agent within a
-budget B = (c, m), counted as in goal 1's *Resources*; the problem gives B, asks for agents within it, and the
-regret's best agent is taken within B; τ*_w, which only sets the horizon, takes none. `APPROACH.md`'s "within the
-budget of `PLAN.md`" became "within the problem's budget B". (Stage 1's held-out run of `layout-13` to
+The owner, the same day: "It should carry the compute budget", then, before it was merged: "Never mind, the agent
+should simply have a per-step budget in the approach, keep the current problem statement." The problem statement
+stays without a budget; `APPROACH.md`'s first stage 2 assumption became *A budget per step*: the agent acts and
+learns within c operations per step and m of memory, at `PLAN.md`'s budget levels. (Stage 1's held-out run of `layout-13` to
 `layout-20` was made before the close, finding 403.)
 
 ## Changes to `APPROACH.md`

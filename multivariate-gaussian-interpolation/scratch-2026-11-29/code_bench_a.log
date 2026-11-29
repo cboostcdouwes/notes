@@ -1,0 +1,11 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/code-variants/.venv` and will be ignored; use `--active` to target the active environment instead
+recorded tree-10: 21492 steps, cells seen 687 (0 s)
+reader on this maze's even steps: mean error on its odd steps 1.188 units (2.38 cells)
+reader-here  false nn 0.209; landmarks   555 purity 0.33; split   555 purity 0.33 (cells 786)
+  (13 s)
+inverse      false nn 0.079; landmarks   228 purity 0.41; split   252 purity 0.41 (cells 786)
+  (17 s)
+temporal     false nn 0.067; landmarks  4913 purity 0.95; split  4916 purity 0.95 (cells 786)
+  (20 s)
+both         false nn 0.080; landmarks  1004 purity 0.65; split  1004 purity 0.65 (cells 786)
+  (20 s)
