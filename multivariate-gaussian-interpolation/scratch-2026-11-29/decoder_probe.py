@@ -14,16 +14,27 @@ Scored against: a supervised MLP obs -> position (the same network's floor), and
 Measures: position error in steps after the best similarity map (Procrustes with scale) for `aligned`, after the best
 MLP readout for `contrastive`; noise R^2 from each code (0 = noise dropped); TwoNN intrinsic dimension of raw obs and
 of the contrastive code (expect about 6 and 2).
-Run from the repository: uv run python <this file>.
+Run from the repository: uv run python <this file> [VARIANT] [--old-scale]
+  VARIANT       default embedded-noisy; e.g. embedded-blob+embedded-noisy
+  --old-scale   the curved map before its 1/sqrt(inputs) scaling (entries of deviation 1), for comparison
 """
+import sys
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import optax
 
+from gcrl import difficulties
 from gcrl.environment import maze
 
-LAYOUT, STEP, MAX_STEPS, VARIANT = "layout-02", 0.5, 100, "embedded-noisy"
+LAYOUT, STEP, MAX_STEPS = "layout-02", 0.5, 100
+VARIANT = next((a for a in sys.argv[1:] if not a.startswith("--")), "embedded-noisy")
+if "--old-scale" in sys.argv:
+    def _old_curved_map(dimensions, size, seed=difficulties.EMBEDDING_SEED + 1):
+        rng = np.random.default_rng(seed)
+        return difficulties.CURVATURE * rng.normal(size=(size, dimensions)), rng.uniform(-0.5, 0.5, size=size)
+    difficulties.curved_map = _old_curved_map
 ENVS, STEPS, LATENT = 64, 3000, 8
 
 
@@ -125,6 +136,8 @@ def two_nn(x, n=4000, seed=0):
 def main():
     tr, te = collect()
     pos_tr, pos_te = tr["position"] / STEP, te["position"] / STEP       # in steps
+    print(f"variant {VARIANT}, {'old' if '--old-scale' in sys.argv else 'new'} scale; features within 1e-3 of "
+          f"+-1: {np.mean(np.abs(tr['obs']) > 1 - 1e-3):.3f}")
     print(f"transitions: train {len(tr['obs'])}, test {len(te['obs'])}; maze spans "
           f"{np.ptp(pos_tr, 0).round(1)} steps", flush=True)
 
@@ -133,7 +146,7 @@ def main():
 
     print("aligned decoder:", flush=True)
     huber = lambda x: jnp.where(jnp.abs(x) < 0.1, 0.5 * x ** 2, 0.1 * (jnp.abs(x) - 0.05))
-    h = mlp_init(jax.random.PRNGKey(1), [16, 256, 256, 2])
+    h = mlp_init(jax.random.PRNGKey(1), [tr["obs"].shape[1], 256, 256, 2])
     h = train(h, lambda p, d: jnp.mean(huber(mlp(p, d["next_obs"]) - mlp(p, d["obs"]) - clip(d["action"]))), tr)
     aligned_te = np.asarray(mlp(h, jnp.asarray(te["obs"])))
     aligned_err, aligned_scale = procrustes_error(aligned_te, pos_te)
@@ -143,7 +156,7 @@ def main():
 
     print("contrastive code:", flush=True)
     keys = jax.random.split(jax.random.PRNGKey(2))
-    params = dict(enc=mlp_init(keys[0], [16, 256, 256, LATENT]), fwd=mlp_init(keys[1], [LATENT + 2, 256, LATENT]))
+    params = dict(enc=mlp_init(keys[0], [tr["obs"].shape[1], 256, 256, LATENT]), fwd=mlp_init(keys[1], [LATENT + 2, 256, LATENT]))
 
     def nce(p, d):
         z, z_next = mlp(p["enc"], d["obs"]), mlp(p["enc"], d["next_obs"])

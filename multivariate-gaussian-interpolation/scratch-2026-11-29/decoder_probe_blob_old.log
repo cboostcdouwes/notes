@@ -1,0 +1,44 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+variant embedded-blob+embedded-noisy, old scale; features within 1e-3 of +-1: 0.877
+transitions: train 152064, test 38016; maze spans [20. 20.] steps
+supervised obs -> position (floor of this network):
+    step     0 loss 232.7478
+    step  2000 loss 34.1897
+    step  3999 loss 34.3723
+aligned decoder:
+    step     0 loss 0.0399
+    step  2000 loss 0.0380
+    step  4000 loss 0.0390
+    step  6000 loss 0.0382
+    step  7999 loss 0.0388
+  noise readout from the aligned code:
+    step     0 loss 1.2998
+    step  2000 loss 0.2280
+    step  3999 loss 0.2274
+contrastive code:
+    step     0 loss 6.3007
+    step  2000 loss 5.5765
+    step  4000 loss 5.5412
+    step  6000 loss 5.5823
+    step  8000 loss 5.4756
+    step  9999 loss 5.4412
+  position and noise readouts from the contrastive code:
+    step     0 loss 243.5226
+    step  2000 loss 35.2196
+    step  3999 loss 35.6221
+    step     0 loss 1.6039
+    step  2000 loss 0.2131
+    step  3999 loss 0.2112
+  raw-feature noise readout:
+    step     0 loss 0.6570
+    step  2000 loss 0.2021
+    step  3999 loss 0.1952
+  mu = r[:, 1] / r[:, 0]
+  mu = r[:, 1] / r[:, 0]
+
+RESULTS (held out; errors in steps of 0.5)
+  supervised obs->position     R2 0.1137  error 7.726
+  aligned decoder (no labels)  error 8.278 after similarity fit, fitted scale 17.482 (1 = decoded steps are true steps); noise R2 from it 0.087
+  contrastive code (8 latents) position R2 0.0941 error 7.814; noise R2 from it 0.149 (raw features: 0.204)
+  contrastive variance share by component [0.731 0.122 0.085 0.032 0.013 0.01  0.007 0.002]
+  TwoNN intrinsic dimension: raw obs 2.21, contrastive code 2.23, aligned code 1.96, true position nan

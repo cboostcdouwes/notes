@@ -1,0 +1,31 @@
+predictive code:
+    step     0 loss 6.3673
+    step  2000 loss 0.8359
+    step  4000 loss 0.5907
+    step  6000 loss 0.4185
+    step  8000 loss 0.4096
+    step 10000 loss 0.2504
+    step 12000 loss 0.2688
+    step 14000 loss 0.2545
+    step 14999 loss 0.2438
+distance on the code:
+    step     0 bound excess 4.3292 weight 1.43
+    step  5000 bound excess 0.0059 weight 7.59
+    step 10000 bound excess 0.0087 weight 10.49
+    step 15000 bound excess 0.0058 weight 13.05
+    step 19999 bound excess 0.0068 weight 15.02
+distance on the raw observation:
+    step     0 bound excess 0.0003 weight 1.00
+    step  5000 bound excess 0.0062 weight 5.37
+    step 10000 bound excess 0.0045 weight 6.81
+    step 15000 bound excess 0.0038 weight 7.70
+    step 19999 bound excess 0.0026 weight 8.30
+compass:
+
+RESULTS (held out)
+  true steps of the pairs: median 16.1, 0.30 within 10
+  on code         Spearman 0.495 (within 10: 0.911), median learned/true 0.72 (within 10: 0.94)
+  on raw obs      Spearman 0.187 (within 10: 0.511), median learned/true 0.16 (within 10: 0.48)
+  code Euclidean  Spearman 0.132 (within 10: 0.294)
+  compass  reached 0.03 of 256 tasks within 200 steps; median steps taken / true steps for the reached 8.53; median true steps left at the end 12.8 (start 12.7)
+  random   reached 0.22 of 256 tasks within 200 steps; median steps taken / true steps for the reached 10.75; median true steps left at the end 13.7 (start 12.7)

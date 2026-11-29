@@ -1,0 +1,35 @@
+variant embedded-noisy+curved-actions: obs 16-D, action 4-D; transitions train 152064, test 38016; features within 1e-3 of +-1: 0.000
+supervised obs -> position:
+    step     0 loss 262.5913
+    step  2000 loss 0.0532
+    step  3999 loss 0.0334
+flat-controls decoder:
+    step     0 loss 6.3011
+    step  2000 loss 0.4255
+    step  4000 loss 0.2424
+    step  6000 loss 0.2035
+    step  8000 loss 0.2577
+    step  9999 loss 0.1530
+  readouts from the flat code:
+    step     0 loss 280.4062
+    step  2000 loss 0.0076
+    step  3999 loss 0.0062
+    step     0 loss 1.5612
+    step  2000 loss 0.2529
+    step  3999 loss 0.2532
+generic contrastive code:
+    step     0 loss 6.8226
+    step  2000 loss 0.6068
+    step  4000 loss 0.4863
+    step  6000 loss 0.3661
+    step  8000 loss 0.3883
+    step  9999 loss 0.2661
+    step     0 loss 267.0451
+    step  2000 loss 0.0113
+    step  3999 loss 0.0073
+
+RESULTS (held out; errors in steps of 0.5)
+  supervised obs->position       R2 0.9990  error 0.211
+  flat-controls display (2 PCs)  error 0.132 after affine map, 0.709 after similarity map; noise R2 from it -0.000
+  flat-controls code (8)         readout R2 0.9998 error 0.090; variance share [0.569 0.43  0.001 0.    0.    0.    0.    0.   ]
+  generic contrastive code (8)   readout R2 0.9998 error 0.087; variance share [0.557 0.443 0.    0.    0.    0.    0.    0.   ]
