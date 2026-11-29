@@ -1,0 +1,29 @@
+run 20261128-230356-probe-03-s1: 300 free grid points; regions {np.str_('outer'): 160, np.str_('gap outer-inner'): 4, np.str_('inner'): 96, np.str_('centre'): 36, np.str_('gap inner-centre'): 4}
+true time: max 63.4, finite True; learned: max 43.1
+  true   0-  5: pairs   6596  learned/true median 1.34  learned/space median 1.34  corr(learned, true) 0.86  corr(learned, space) 0.85
+  true   5- 10: pairs   9532  learned/true median 1.30  learned/space median 1.39  corr(learned, true) 0.73  corr(learned, space) 0.71
+  true  10- 20: pairs  22220  learned/true median 1.19  learned/space median 1.45  corr(learned, true) 0.53  corr(learned, space) 0.86
+  true  20- 40: pairs  37700  learned/true median 0.92  learned/space median 1.60  corr(learned, true) 0.18  corr(learned, space) 0.89
+  true  40- 70: pairs  13652  learned/true median 0.44  learned/space median 1.82  corr(learned, true) -0.02  corr(learned, space) 0.58
+
+1. shortcuts: true >= 5, learned < 2
+  0 ordered pairs of 89700 (0.0000%); of pairs with true >= 5: 0.0000%
+  pairs within 3.0 steps in space with true >= 5: 144, learned median 7.53, under 2: 0.00%, under true/2: 75.00%
+  pairs within 4.0 steps in space with true >= 5: 1000, learned median 8.21, under 2: 0.00%, under true/2: 69.40%
+
+2. triangle through the learned route
+  far pairs (true 40-70): 13652, of which learned < true / 2: 9533
+  sampled 3000; with a tight intermediate point: 87.17%
+  share of tight points with a shortcut leg (true >= 5, learned < 2): mean over pairs 0.00%; pairs where any tight point has one: 0.00%
+  share of tight points with a leg under half its truth (true >= 5): 99.99%; pairs where every tight point has one: 99.92%
+  best split's legs: learned/true of the more compressed leg median 0.30, of the other 1.18; true lengths median 13.3 and 33.7
+  baseline: share of all (s, x) legs with true >= 5 that are shortcuts 0.00%
+
+  far, compressed pairs by regions (count, median learned/true):
+    (np.str_('inner'), np.str_('outer')): 4614, 0.34
+    (np.str_('centre'), np.str_('outer')): 4432, 0.42
+    (np.str_('gap inner-centre'), np.str_('outer')): 487, 0.40
+  all far pairs by regions (count, median learned/true):
+    (np.str_('centre'), np.str_('outer')): 6604, 0.46
+    (np.str_('inner'), np.str_('outer')): 6440, 0.40
+    (np.str_('gap inner-centre'), np.str_('outer')): 608, 0.42

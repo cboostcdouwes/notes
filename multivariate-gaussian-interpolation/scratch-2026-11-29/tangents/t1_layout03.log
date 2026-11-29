@@ -1,0 +1,11 @@
+20261128-222123-probe-03 (layout-03, plain): 12000 positions, 1428 cells of 0.25, 6479 directed walked edges, resets 0
+cells straddling a wall (two members > 1.5 true steps apart): 0 of 1428
+largest component 1428 cells, largest strongly connected 1428
+eigenvalues [0.00042 0.00142 0.00204 0.00354 0.00457 0.00546] ... 0.0397
+pairs 19775 (straddling cells dropped), walled 13108, open 3373
+Spearman with the true time (walled | open), per band of true time:
+  true 0-1000 (walled 13108, open 3373): learned d -0.02 |  0.99;  spectral plain  0.22 |  0.86;  spectral weighted  0.94 |  0.93;  hitting time  0.36 |  0.39;  walked path  1.00 |  0.97;  straight line  0.03 |  1.00
+  true 5-20 (walled 2199, open 1866): learned d  0.53 |  0.97;  spectral plain  0.12 |  0.56;  spectral weighted  0.32 |  0.84;  hitting time  0.21 |  0.34;  walked path  0.94 |  0.96;  straight line  0.55 |  1.00
+  true 20-40 (walled 7890, open 34): learned d  0.09 |  0.57;  spectral plain  0.08 |  0.26;  spectral weighted  0.79 |  0.28;  hitting time  0.18 |  0.05;  walked path  0.98 |  0.62;  straight line  0.10 |  0.98
+  true 40-1000 (walled 3019, open 0): learned d -0.19 |   -  ;  spectral plain  0.14 |   -  ;  spectral weighted  0.92 |   -  ;  hitting time  0.18 |   -  ;  walked path  0.98 |   -  ;  straight line -0.04 |   -  
+walled pairs: corr of each with the true time after the best monotone map is the Spearman above; median walked path / true on walled 1.03

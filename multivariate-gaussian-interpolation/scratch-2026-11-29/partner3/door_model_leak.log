@@ -1,0 +1,12 @@
+20261128-231918-one-way-door-now at 4000: door steps: error 0.291 steps (median 0.289), predicted past the line 0.37
+  wall steps (3728): error 0.304, predicted beyond the wall by > 0.1 step 0.57; free steps: error 0.166
+20261128-235405-door-model-fourier at 4000: door steps: error 0.108 steps (median 0.096), predicted past the line 0.28
+  wall steps (3728): error 0.157, predicted beyond the wall by > 0.1 step 0.34; free steps: error 0.128
+20261128-233923-door-12k at 12000: door steps: error 0.247 steps (median 0.222), predicted past the line 0.24
+  wall steps (3728): error 0.248, predicted beyond the wall by > 0.1 step 0.50; free steps: error 0.113
+20261129-015251-mset-door-to-12000 at 12000: door steps: error 0.061 steps (median 0.054), predicted past the line 0.07
+  wall steps (3728): error 0.097, predicted beyond the wall by > 0.1 step 0.13; free steps: error 0.050
+20261129-015345-mbase-door-to-12000 at 12000: door steps: error 0.166 steps (median 0.151), predicted past the line 0.15
+  wall steps (3728): error 0.263, predicted beyond the wall by > 0.1 step 0.51; free steps: error 0.126
+20261129-002409-door-model-fourier-to-12000 at 12000: door steps: error 0.047 steps (median 0.043), predicted past the line 0.02
+  wall steps (3728): error 0.120, predicted beyond the wall by > 0.1 step 0.23; free steps: error 0.075

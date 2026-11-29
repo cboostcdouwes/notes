@@ -1,0 +1,145 @@
+region rho 0.0 eta 0.00: 343 poses sampled; true time after a step: mean 13.56, zero in 0.00 (2 s)
+  fit error by true time: 0-3: 0.00, 3-6: 0.00, 6-12: 0.00, 12-99: 0.00
+  within-state correlation of fitted and true differences: all 1.00, within 6 steps 1.00; spread of fitted / true differences near 1.00
+  closest approach median 1.08 steps, starts a median of 14.4 steps away, 0.00 of them inside
+truth rho 0.0 eta 0.00 5000: regret 0.000 (within 6 steps 0.000), J 0.058, J^record 0.037, within reach 0.47, inside 0.00 (5 s)
+region rho 0.0 eta 0.00: 343 poses sampled; true time after a step: mean 13.56, zero in 0.00 (0 s)
+  step 5000: mse 9.422 (10 s)
+  fit error by true time: 0-3: 2.92, 3-6: 3.09, 6-12: 2.82, 12-99: 2.12
+  within-state correlation of fitted and true differences: all 0.16, within 6 steps 0.37; spread of fitted / true differences near 0.19
+  closest approach median 9.78 steps, starts a median of 14.4 steps away, 0.00 of them inside
+iqe:traj rho 0.0 eta 0.00 5000: regret 0.776 (within 6 steps 2.097), J 0.492, J^record 0.426, within reach 0.02, inside 0.00 (13 s)
+region rho 0.0 eta 0.00: 343 poses sampled; true time after a step: mean 13.56, zero in 0.00 (0 s)
+  step 5000: mse 35.611 (11 s)
+  fit error by true time: 0-3: 7.31, 3-6: 4.93, 6-12: 1.48, 12-99: 5.43
+  within-state correlation of fitted and true differences: all -0.02, within 6 steps -0.04; spread of fitted / true differences near 0.00
+  closest approach median 13.45 steps, starts a median of 14.4 steps away, 0.00 of them inside
+iqe2:traj rho 0.0 eta 0.00 5000: regret 1.147 (within 6 steps 4.407), J 0.496, J^record 0.484, within reach 0.00, inside 0.00 (14 s)
+region rho 0.0 eta 0.00: 343 poses sampled; true time after a step: mean 13.56, zero in 0.00 (0 s)
+  step 5000: mse 35.621 (35 s)
+  fit error by true time: 0-3: 7.30, 3-6: 4.93, 6-12: 1.48, 12-99: 5.43
+  within-state correlation of fitted and true differences: all -0.01, within 6 steps -0.02; spread of fitted / true differences near 0.00
+  closest approach median 13.30 steps, starts a median of 14.4 steps away, 0.00 of them inside
+iqe2-wide:traj rho 0.0 eta 0.00 5000: regret 1.156 (within 6 steps 4.358), J 0.496, J^record 0.481, within reach 0.00, inside 0.00 (40 s)
+region rho 0.0 eta 0.00: 343 poses sampled; true time after a step: mean 13.56, zero in 0.00 (0 s)
+  step 5000: mse 0.813 (9 s)
+  fit error by true time: 0-3: 1.10, 3-6: 0.66, 6-12: 0.30, 12-99: 0.35
+  within-state correlation of fitted and true differences: all 0.82, within 6 steps 0.88; spread of fitted / true differences near 0.77
+  closest approach median 3.82 steps, starts a median of 14.4 steps away, 0.00 of them inside
+mlp-products:traj rho 0.0 eta 0.00 5000: regret 0.064 (within 6 steps 0.236), J 0.376, J^record 0.330, within reach 0.05, inside 0.00 (13 s)
+region rho 0.25 eta 3.14: 512 poses sampled; true time after a step: mean 9.29, zero in 0.01 (2 s)
+  fit error by true time: 0-3: 0.00, 3-6: 0.00, 6-12: 0.00, 12-99: 0.00
+  within-state correlation of fitted and true differences: all 1.00, within 6 steps 1.00; spread of fitted / true differences near 1.00
+  closest approach median 0.00 steps, starts a median of 11.4 steps away, 0.00 of them inside
+truth rho 0.25 eta 3.14 5000: regret 0.000 (within 6 steps 0.000), J 0.003, J^record 0.001, within reach 1.00, inside 0.99 (7 s)
+region rho 0.25 eta 3.14: 512 poses sampled; true time after a step: mean 9.29, zero in 0.01 (1 s)
+  step 5000: mse 4.246 (15 s)
+  fit error by true time: 0-3: 2.14, 3-6: 1.50, 6-12: 1.57, 12-99: 1.24
+  within-state correlation of fitted and true differences: all 0.38, within 6 steps 0.48; spread of fitted / true differences near 0.31
+  closest approach median 2.09 steps, starts a median of 11.4 steps away, 0.00 of them inside
+iqe:traj rho 0.25 eta 3.14 5000: regret 0.428 (within 6 steps 0.500), J 0.432, J^record 0.355, within reach 0.15, inside 0.08 (20 s)
+region rho 0.25 eta 3.14: 512 poses sampled; true time after a step: mean 9.29, zero in 0.01 (1 s)
+  step 5000: mse 19.074 (16 s)
+  fit error by true time: 0-3: 4.49, 3-6: 1.70, 6-12: 3.37, 12-99: 7.69
+  within-state correlation of fitted and true differences: all -0.01, within 6 steps -0.03; spread of fitted / true differences near 0.00
+  closest approach median 10.75 steps, starts a median of 11.4 steps away, 0.00 of them inside
+iqe2:traj rho 0.25 eta 3.14 5000: regret 1.261 (within 6 steps 2.036), J 0.494, J^record 0.482, within reach 0.00, inside 0.00 (21 s)
+region rho 0.25 eta 3.14: 512 poses sampled; true time after a step: mean 9.29, zero in 0.01 (1 s)
+  step 5000: mse 3.894 (40 s)
+  fit error by true time: 0-3: 1.47, 3-6: 0.88, 6-12: 1.53, 12-99: 0.83
+  within-state correlation of fitted and true differences: all 0.43, within 6 steps 0.52; spread of fitted / true differences near 0.36
+  closest approach median 2.20 steps, starts a median of 11.4 steps away, 0.00 of them inside
+iqe2-wide:traj rho 0.25 eta 3.14 5000: regret 0.324 (within 6 steps 0.204), J 0.412, J^record 0.368, within reach 0.14, inside 0.00 (46 s)
+region rho 0.25 eta 3.14: 512 poses sampled; true time after a step: mean 9.29, zero in 0.01 (1 s)
+  step 5000: mse 0.207 (14 s)
+  fit error by true time: 0-3: 0.65, 3-6: 0.19, 6-12: 0.15, 12-99: 0.23
+  within-state correlation of fitted and true differences: all 0.90, within 6 steps 0.90; spread of fitted / true differences near 0.81
+  closest approach median 0.00 steps, starts a median of 11.4 steps away, 0.00 of them inside
+mlp-products:traj rho 0.25 eta 3.14 5000: regret 0.027 (within 6 steps 0.039), J 0.025, J^record 0.024, within reach 0.96, inside 0.96 (19 s)
+region rho 0.5 eta 3.14: 512 poses sampled; true time after a step: mean 8.49, zero in 0.02 (2 s)
+  fit error by true time: 0-3: 0.00, 3-6: 0.00, 6-12: 0.00, 12-99: 0.00
+  within-state correlation of fitted and true differences: all 1.00, within 6 steps 1.00; spread of fitted / true differences near 1.00
+  closest approach median 0.00 steps, starts a median of 10.9 steps away, 0.00 of them inside
+truth rho 0.5 eta 3.14 5000: regret 0.000 (within 6 steps 0.000), J 0.002, J^record 0.002, within reach 1.00, inside 1.00 (7 s)
+region rho 0.5 eta 3.14: 512 poses sampled; true time after a step: mean 8.49, zero in 0.02 (1 s)
+  step 5000: mse 3.437 (16 s)
+  fit error by true time: 0-3: 1.85, 3-6: 1.21, 6-12: 1.43, 12-99: 1.35
+  within-state correlation of fitted and true differences: all 0.43, within 6 steps 0.51; spread of fitted / true differences near 0.33
+  closest approach median 1.24 steps, starts a median of 10.9 steps away, 0.00 of them inside
+iqe:traj rho 0.5 eta 3.14 5000: regret 0.322 (within 6 steps 0.241), J 0.325, J^record 0.258, within reach 0.42, inside 0.24 (20 s)
+region rho 0.5 eta 3.14: 512 poses sampled; true time after a step: mean 8.49, zero in 0.02 (1 s)
+  step 5000: mse 18.204 (16 s)
+  fit error by true time: 0-3: 3.90, 3-6: 1.07, 6-12: 3.86, 12-99: 8.33
+  within-state correlation of fitted and true differences: all -0.01, within 6 steps -0.03; spread of fitted / true differences near 0.00
+  closest approach median 10.09 steps, starts a median of 10.9 steps away, 0.00 of them inside
+iqe2:traj rho 0.5 eta 3.14 5000: regret 1.242 (within 6 steps 1.753), J 0.494, J^record 0.481, within reach 0.00, inside 0.00 (21 s)
+region rho 0.5 eta 3.14: 512 poses sampled; true time after a step: mean 8.49, zero in 0.02 (1 s)
+  step 5000: mse 2.817 (41 s)
+  fit error by true time: 0-3: 1.17, 3-6: 0.67, 6-12: 1.36, 12-99: 0.81
+  within-state correlation of fitted and true differences: all 0.48, within 6 steps 0.53; spread of fitted / true differences near 0.39
+  closest approach median 1.26 steps, starts a median of 10.9 steps away, 0.00 of them inside
+iqe2-wide:traj rho 0.5 eta 3.14 5000: regret 0.280 (within 6 steps 0.156), J 0.436, J^record 0.315, within reach 0.41, inside 0.14 (47 s)
+region rho 0.5 eta 3.14: 512 poses sampled; true time after a step: mean 8.49, zero in 0.02 (1 s)
+  step 5000: mse 0.266 (15 s)
+  fit error by true time: 0-3: 0.35, 3-6: 0.14, 6-12: 0.17, 12-99: 0.23
+  within-state correlation of fitted and true differences: all 0.92, within 6 steps 0.93; spread of fitted / true differences near 0.83
+  closest approach median 0.00 steps, starts a median of 10.9 steps away, 0.00 of them inside
+mlp-products:traj rho 0.5 eta 3.14 5000: regret 0.029 (within 6 steps 0.041), J 0.027, J^record 0.027, within reach 0.95, inside 0.95 (19 s)
+region rho 1.0 eta 3.14: 512 poses sampled; true time after a step: mean 6.96, zero in 0.10 (1 s)
+  fit error by true time: 0-3: 0.00, 3-6: 0.00, 6-12: 0.00, 12-99: 0.00
+  within-state correlation of fitted and true differences: all 1.00, within 6 steps 1.00; spread of fitted / true differences near 1.00
+  closest approach median 0.00 steps, starts a median of 9.9 steps away, 0.02 of them inside
+truth rho 1.0 eta 3.14 5000: regret 0.000 (within 6 steps 0.000), J 0.002, J^record 0.002, within reach 1.00, inside 1.00 (3 s)
+region rho 1.0 eta 3.14: 512 poses sampled; true time after a step: mean 6.96, zero in 0.10 (1 s)
+  step 5000: mse 2.903 (16 s)
+  fit error by true time: 0-3: 1.96, 3-6: 1.06, 6-12: 1.24, 12-99: 2.01
+  within-state correlation of fitted and true differences: all 0.51, within 6 steps 0.52; spread of fitted / true differences near 0.32
+  closest approach median 0.00 steps, starts a median of 9.9 steps away, 0.02 of them inside
+iqe:traj rho 1.0 eta 3.14 5000: regret 0.311 (within 6 steps 0.285), J 0.244, J^record 0.196, within reach 0.65, inside 0.58 (21 s)
+region rho 1.0 eta 3.14: 512 poses sampled; true time after a step: mean 6.96, zero in 0.10 (1 s)
+  step 5000: mse 1.676 (14 s)
+  fit error by true time: 0-3: 1.01, 3-6: 0.68, 6-12: 1.20, 12-99: 0.91
+  within-state correlation of fitted and true differences: all 0.54, within 6 steps 0.55; spread of fitted / true differences near 0.46
+  closest approach median 0.00 steps, starts a median of 9.9 steps away, 0.02 of them inside
+iqe2:traj rho 1.0 eta 3.14 5000: regret 0.261 (within 6 steps 0.189), J 0.195, J^record 0.179, within reach 0.65, inside 0.63 (16 s)
+region rho 1.0 eta 3.14: 512 poses sampled; true time after a step: mean 6.96, zero in 0.10 (1 s)
+  step 5000: mse 1.431 (40 s)
+  fit error by true time: 0-3: 0.94, 3-6: 0.63, 6-12: 1.08, 12-99: 0.84
+  within-state correlation of fitted and true differences: all 0.57, within 6 steps 0.58; spread of fitted / true differences near 0.50
+  closest approach median 0.00 steps, starts a median of 9.9 steps away, 0.02 of them inside
+iqe2-wide:traj rho 1.0 eta 3.14 5000: regret 0.254 (within 6 steps 0.184), J 0.167, J^record 0.161, within reach 0.70, inside 0.70 (46 s)
+region rho 1.0 eta 3.14: 512 poses sampled; true time after a step: mean 6.96, zero in 0.10 (1 s)
+  step 5000: mse 0.117 (14 s)
+  fit error by true time: 0-3: 0.17, 3-6: 0.12, 6-12: 0.14, 12-99: 0.20
+  within-state correlation of fitted and true differences: all 0.95, within 6 steps 0.95; spread of fitted / true differences near 0.89
+  closest approach median 0.00 steps, starts a median of 9.9 steps away, 0.02 of them inside
+mlp-products:traj rho 1.0 eta 3.14 5000: regret 0.021 (within 6 steps 0.035), J 0.076, J^record 0.071, within reach 0.82, inside 0.81 (19 s)
+region rho 2.0 eta 3.14: 512 poses sampled; true time after a step: mean 4.57, zero in 0.33 (2 s)
+  fit error by true time: 0-3: 0.00, 3-6: 0.00, 6-12: 0.00, 12-99: 0.00
+  within-state correlation of fitted and true differences: all 1.00, within 6 steps 1.00; spread of fitted / true differences near 1.00
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside
+truth rho 2.0 eta 3.14 5000: regret 0.000 (within 6 steps 0.000), J 0.002, J^record 0.002, within reach 1.00, inside 1.00 (7 s)
+region rho 2.0 eta 3.14: 512 poses sampled; true time after a step: mean 4.57, zero in 0.33 (1 s)
+  step 5000: mse 3.699 (15 s)
+  fit error by true time: 0-3: 1.94, 3-6: 0.72, 6-12: 2.16, 12-99: 3.85
+  within-state correlation of fitted and true differences: all 0.43, within 6 steps 0.44; spread of fitted / true differences near 0.21
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside
+iqe:traj rho 2.0 eta 3.14 5000: regret 0.274 (within 6 steps 0.184), J 0.154, J^record 0.154, within reach 0.73, inside 0.73 (20 s)
+region rho 2.0 eta 3.14: 512 poses sampled; true time after a step: mean 4.57, zero in 0.33 (1 s)
+  step 5000: mse 0.978 (16 s)
+  fit error by true time: 0-3: 0.61, 3-6: 0.85, 6-12: 0.96, 12-99: 0.80
+  within-state correlation of fitted and true differences: all 0.53, within 6 steps 0.54; spread of fitted / true differences near 0.47
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside
+iqe2:traj rho 2.0 eta 3.14 5000: regret 0.227 (within 6 steps 0.193), J 0.130, J^record 0.125, within reach 0.79, inside 0.78 (20 s)
+region rho 2.0 eta 3.14: 512 poses sampled; true time after a step: mean 4.57, zero in 0.33 (0 s)
+  step 5000: mse 0.942 (40 s)
+  fit error by true time: 0-3: 0.56, 3-6: 0.87, 6-12: 0.96, 12-99: 0.73
+  within-state correlation of fitted and true differences: all 0.55, within 6 steps 0.56; spread of fitted / true differences near 0.49
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside
+iqe2-wide:traj rho 2.0 eta 3.14 5000: regret 0.219 (within 6 steps 0.174), J 0.123, J^record 0.122, within reach 0.80, inside 0.80 (46 s)
+region rho 2.0 eta 3.14: 512 poses sampled; true time after a step: mean 4.57, zero in 0.33 (1 s)
+  step 5000: mse 0.134 (15 s)
+  fit error by true time: 0-3: 0.09, 3-6: 0.19, 6-12: 0.15, 12-99: 0.29
+  within-state correlation of fitted and true differences: all 0.94, within 6 steps 0.94; spread of fitted / true differences near 0.92
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside
+mlp-products:traj rho 2.0 eta 3.14 5000: regret 0.026 (within 6 steps 0.032), J 0.144, J^record 0.144, within reach 0.60, inside 0.60 (19 s)

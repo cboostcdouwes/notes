@@ -1,0 +1,10 @@
+landmarks in a walked cell 100.00%; their cell paths / graph paths median 1.130
+20261128-235038-untrusted20-01 at 4000: 600 pairs, true median 11.7; scale 1.211
+  smooth graph : time / true median 0.876, within 10 % 25.30%; best small move by the time is a wrong turn 4.68%; along the true best small move the time changes median -0.198 (truth -0.245), rises in 0.87%
+  cells        : time / true median 0.879, within 10 % 35.53%; best small move by the time is a wrong turn 31.20%; along the true best small move the time changes median -0.107 (truth -0.245), rises in 32.58%
+  landmarks, cell paths: time / true median 0.951, within 10 % 76.08%; best small move by the time is a wrong turn 5.72%; along the true best small move the time changes median -0.207 (truth -0.245), rises in 1.04%
+landmarks in a walked cell 100.00%; their cell paths / graph paths median 1.260
+20261128-222123-probe-03 at 12000: 600 pairs, true median 25.1; scale 1.332
+  smooth graph : time / true median 0.729, within 10 % 14.16%; best small move by the time is a wrong turn 37.37%; along the true best small move the time changes median -0.139 (truth -0.247), rises in 31.57%
+  cells        : time / true median 0.894, within 10 % 45.56%; best small move by the time is a wrong turn 24.57%; along the true best small move the time changes median -0.126 (truth -0.247), rises in 18.60%
+  landmarks, cell paths: time / true median 0.890, within 10 % 43.34%; best small move by the time is a wrong turn 27.13%; along the true best small move the time changes median -0.182 (truth -0.247), rises in 17.75%

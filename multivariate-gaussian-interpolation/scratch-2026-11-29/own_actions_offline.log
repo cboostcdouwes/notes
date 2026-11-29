@@ -1,0 +1,4 @@
+Running as unit: run-p629733-i614083.scope; invocation ID: 6e7e569d53404ce1a70d5cefe65a83ca
+steps per member: 12000
+(obs, a)               train 0.7858  held-out 0.8164  (per seed [0.8159, 0.8168]; predicting no move: 0.8956) step units
+(obs, a, a-1, a-2)     train 0.1986  held-out 0.2384  (per seed [0.2376, 0.2393]; predicting no move: 0.8956) step units

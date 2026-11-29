@@ -1,0 +1,8 @@
+20261128-235038-untrusted20-01 at step 4000, mean over members (J^record per member):
+  as trained                       J 0.009  J^record 0.008  cycling 0/50  sharp turns 0.092  away after arrival 0.000  (0.008)
+  graph_cells=0.5,graph_cells_slack=3 J 0.033  J^record 0.008  cycling 6/50  sharp turns 0.105  away after arrival 0.000  (0.008)
+  graph_cells=0.5,graph_cells_slack=6 J 0.008  J^record 0.007  cycling 0/50  sharp turns 0.092  away after arrival 0.000  (0.007)
+20261128-222123-probe-03 at step 12000, mean over members (J^record per member):
+  as trained                       J 0.242  J^record 0.224  cycling 24/50  sharp turns 0.351  away after arrival 0.000  (0.224)
+  graph_cells=0.5,graph_cells_slack=3 J 0.170  J^record 0.152  cycling 20/50  sharp turns 0.262  away after arrival 0.019  (0.152)
+  graph_cells=0.5,graph_cells_slack=6 J 0.163  J^record 0.151  cycling 17/50  sharp turns 0.260  away after arrival 0.000  (0.151)

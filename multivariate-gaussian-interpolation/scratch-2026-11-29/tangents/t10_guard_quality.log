@@ -1,0 +1,6 @@
+  near-cells guard, slack 1: refuses 11.49% of leaks and 4.77% of the rest (5.88% of moves within 0.1 step)
+  near-cells guard, slack 2: refuses 8.64% of leaks and 1.46% of the rest (1.72% of moves within 0.1 step)
+stored (probe-03): leaks 0.065 of moves; guard refuses 70.32% of leaks and 46.50% of the rest (42.44% of moves within 0.1 step of the truth)
+  near-cells guard, slack 1: refuses 3.38% of leaks and 6.71% of the rest (6.96% of moves within 0.1 step)
+  near-cells guard, slack 2: refuses 0.68% of leaks and 1.97% of the rest (2.04% of moves within 0.1 step)
+measured-Fourier (mset-03): leaks 0.007 of moves; guard refuses 60.14% of leaks and 43.25% of the rest (43.89% of moves within 0.1 step of the truth)

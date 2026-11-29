@@ -1,0 +1,13 @@
+20261129-001838-door-exact-step at 4000: J 0.0321 J^record 0.0312
+door lengthens the task: 4 runs, their share of J^record 0.86, mean 0.3371, reached 0.25, steps by the door's line 9.0 of 40
+it does not: 46 runs, their share of J^record 0.14, mean 0.0046, reached 1.00, steps by the door's line 1.0 of 40
+  run 0: start [10.08  8.78] goal [1.86 6.49] door 22.5 plain 18.8; J^record 0.328, reached False, by the line 6, closest 8.7 steps, end [4.86 4.72]
+  run 35: start [5.6  7.66] goal [ 5.49 10.41] door 10.0 plain 6.7; J^record 0.164, reached True, by the line 9, closest 0.0 steps, end [ 5.49 10.41]
+  run 41: start [7.8  8.08] goal [4.   8.87] door 11.2 plain 8.3; J^record 0.497, reached False, by the line 11, closest 10.9 steps, end [6.14 7.5 ]
+  run 49: start [10.68  3.4 ] goal [ 1.8 10.9] door 26.8 plain 24.5; J^record 0.359, reached False, by the line 10, closest 15.5 steps, end [6.32 7.  ]
+20261129-001838-door-exact-step: 3999 steps; rightward crossings 5 (at steps [ 155 1011 1285 2749 3259]); stopped on the line 259; within 1 unit of the door 795
+across the door, from just right of it (s) to points left of it (g):
+  g 0.25 left: learned 1.21, door 15.81, plain 1.00; back (g to s) learned 1.10, true 1.00; target learned step 1.67, true step 1.67
+  g 0.5 left: learned 1.96, door 15.69, plain 1.50; back (g to s) learned 1.71, true 1.50; target learned step 2.43, true step 2.43
+  g 1.0 left: learned 3.55, door 15.79, plain 2.50; back (g to s) learned 2.90, true 2.50; target learned step 4.01, true step 4.01
+  g 2.0 left: learned 6.86, door 16.58, plain 4.50; back (g to s) learned 5.27, true 4.50; target learned step 7.21, true step 7.21

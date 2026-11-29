@@ -1,0 +1,20 @@
+20261128-233923-door-12k: layout-01, variant one-way-door, 11999 transitions, 2350 gradient steps
+plain                  free 0.124  cut (3670) 0.270 / beyond 0.57  door 0.238 / past the line 0.28  ops per call 2.46e+05
+measured fourier       free 0.054  cut (3670) 0.106 / beyond 0.18  door 0.048 / past the line 0.08  ops per call 3.49e+05
+blocking, plain        free 0.131  cut (3670) 0.269 / beyond 0.52  door 0.228 / past the line 0.28  ops per call 2.48e+05
+blocking, measured     free 0.054  cut (3670) 0.107 / beyond 0.17  door 0.052 / past the line 0.05  ops per call 3.5e+05
+20261128-233923-door-12k: layout-01, variant one-way-door, 11999 transitions, 10000 gradient steps
+plain                  free 0.106  cut (3670) 0.187 / beyond 0.37  door 0.118 / past the line 0.20  ops per call 2.46e+05
+measured fourier       free 0.047  cut (3670) 0.098 / beyond 0.15  door 0.034 / past the line 0.09  ops per call 3.49e+05
+blocking, plain        free 0.104  cut (3670) 0.179 / beyond 0.35  door 0.098 / past the line 0.23  ops per call 2.48e+05
+blocking, measured     free 0.047  cut (3670) 0.096 / beyond 0.14  door 0.030 / past the line 0.03  ops per call 3.5e+05
+20261128-222123-probe-03: layout-03, variant plain, 11999 transitions, 2350 gradient steps
+plain                  free 0.243  cut (4253) 0.268 / beyond 0.39  ops per call 2.46e+05
+measured fourier       free 0.069  cut (4253) 0.102 / beyond 0.12  ops per call 3.49e+05
+blocking, plain        free 0.241  cut (4253) 0.265 / beyond 0.36  ops per call 2.48e+05
+blocking, measured     free 0.071  cut (4253) 0.105 / beyond 0.10  ops per call 3.5e+05
+20261128-222123-probe-03: layout-03, variant plain, 11999 transitions, 10000 gradient steps
+plain                  free 0.161  cut (4253) 0.198 / beyond 0.27  ops per call 2.46e+05
+measured fourier       free 0.063  cut (4253) 0.095 / beyond 0.11  ops per call 3.49e+05
+blocking, plain        free 0.165  cut (4253) 0.204 / beyond 0.27  ops per call 2.48e+05
+blocking, measured     free 0.062  cut (4253) 0.096 / beyond 0.10  ops per call 3.5e+05

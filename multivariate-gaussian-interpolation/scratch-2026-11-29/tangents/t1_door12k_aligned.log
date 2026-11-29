@@ -1,0 +1,19 @@
+20261128-233923-door-12k (layout-01, one-way-door): 12000 positions, 1239 cells of 0.25, 6693 directed walked edges, resets 0
+cells straddling a wall (two members > 1.5 true steps apart): 0 of 1239
+largest component 1239 cells, largest strongly connected 1239
+eigenvalues [0.00412 0.00437 0.00923 0.01444 0.01462 0.02036] ... 0.0788
+pairs 19681 (straddling cells dropped), walled 1089, open 5907
+Spearman with the true time (walled | open), per band of true time:
+  true 0-1000 (walled 1089, open 5907): learned d  0.92 |  0.99;  spectral plain  0.59 |  0.74;  spectral weighted  0.90 |  0.96;  hitting time  0.35 |  0.34;  walked path  0.99 |  0.98;  straight line  0.94 |  1.00
+  true 5-20 (walled 758, open 3844): learned d  0.79 |  0.97;  spectral plain  0.35 |  0.25;  spectral weighted  0.76 |  0.87;  hitting time  0.29 |  0.26;  walked path  0.98 |  0.98;  straight line  0.83 |  1.00
+  true 20-40 (walled 331, open 9): learned d  0.82 |   -  ;  spectral plain  0.48 |   -  ;  spectral weighted  0.82 |   -  ;  hitting time  0.07 |   -  ;  walked path  0.96 |   -  ;  straight line  0.94 |   -  
+  true 40-1000 (walled 0, open 0): learned d   -   |   -  ;  spectral plain   -   |   -  ;  spectral weighted   -   |   -  ;  hitting time   -   |   -  ;  walked path   -   |   -  ;  straight line   -   |   -  
+walled pairs: corr of each with the true time after the best monotone map is the Spearman above; median walked path / true on walled 1.01
+
+door at x = 5.5, y in [7.0, 8.0]: from right of it to left of it, and back
+  [5.86 7.62] -> [5.3  7.57]: true 15.4 (back 1.1); learned 3.23; hitting 3886 (back 244); walked path 15.6 (back 1.5); spectral w 0.132
+  [5.86 7.62] -> [5.12 7.59]: true 15.3 (back 1.5); learned 4.76; hitting 3851 (back 381); walked path 15.2 (back 1.8); spectral w 0.217
+  [5.86 7.62] -> [4.56 7.64]: true 15.2 (back 2.6); learned 7.88; hitting 4920 (back 449); walked path 15.5 (back 2.9); spectral w 0.282
+  [5.86 7.62] -> [3.57 7.46]: true 16.2 (back 4.6); learned 11.81; hitting 5769 (back 493); walked path 16.3 (back 4.9); spectral w 0.340
+  true_ratio = T / np.asarray(truth(jnp.asarray(centre[g_idx], jnp.float32), jnp.asarray(centre[s_idx], jnp.float32)))
+  pairs where the true time is > 1.5x its reverse: 213; hitting ratio median 2.70 (all pairs 0.99); learned ratio median 1.42; true ratio median 1.81

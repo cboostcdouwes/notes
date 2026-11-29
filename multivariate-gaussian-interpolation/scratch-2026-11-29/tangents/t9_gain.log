@@ -1,0 +1,8 @@
+20261128-233923-door-12k: layout-01, variant one-way-door, 11999 transitions, 2350 gradient steps
+blocking, measured, gain 3 free 0.055  cut (3670) 0.106 / beyond 0.18  door 0.049 / past the line 0.06  ops per call 3.5e+05
+blocking, measured, gain 10 free 0.054  cut (3670) 0.107 / beyond 0.19  door 0.045 / past the line 0.06  ops per call 3.5e+05
+blocking, measured, gain 30 free 0.055  cut (3670) 0.105 / beyond 0.17  door 0.048 / past the line 0.02  ops per call 3.5e+05
+20261128-222123-probe-03: layout-03, variant plain, 11999 transitions, 2350 gradient steps
+blocking, measured, gain 3 free 0.072  cut (4253) 0.105 / beyond 0.10  ops per call 3.5e+05
+blocking, measured, gain 10 free 0.071  cut (4253) 0.105 / beyond 0.10  ops per call 3.5e+05
+blocking, measured, gain 30 free 0.071  cut (4253) 0.105 / beyond 0.09  ops per call 3.5e+05

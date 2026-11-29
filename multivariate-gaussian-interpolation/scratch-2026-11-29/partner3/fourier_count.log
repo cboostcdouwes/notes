@@ -1,0 +1,6 @@
+[750 steps] f64 s2         free 0.095  cut (3670) 0.164 / beyond 0.45  door 0.122 / past the line 0.46  ops per call 3.46e+05
+[750 steps] f128 s2        free 0.103  cut (3670) 0.168 / beyond 0.47  door 0.121 / past the line 0.34  ops per call 4.49e+05
+[750 steps] f256 s2        free 0.110  cut (3670) 0.169 / beyond 0.45  door 0.153 / past the line 0.32  ops per call 6.54e+05
+[2350 steps] f64 s2         free 0.073  cut (3670) 0.122 / beyond 0.23  door 0.076 / past the line 0.04  ops per call 3.46e+05
+[2350 steps] f128 s2        free 0.068  cut (3670) 0.115 / beyond 0.20  door 0.092 / past the line 0.02  ops per call 4.49e+05
+[2350 steps] f256 s2        free 0.069  cut (3670) 0.114 / beyond 0.20  door 0.086 / past the line 0.06  ops per call 6.54e+05

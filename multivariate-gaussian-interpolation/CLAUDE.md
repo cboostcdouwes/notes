@@ -72,6 +72,15 @@ lifts a rule, update it here in the same step.
     on every layout. At most about one run in four is a confirmation (my number, `long-term-plan.md` C7).
   - Ends when the user says so.
 
+- **A test run I start on my own takes at most about 10 s, all tests together, merges included.**
+  - Set by the user on 2026-11-27 ("all tests together should run in 10s. Right now a stupidly large amout of time
+    is spent on testing, I want any test run autonomously to never exceed 10s, including for merges"); the full,
+    slow tests run "Only when I ask, so pretty much never".
+  - How: the default test run is the fast set; tests that cannot be made fast enough are marked `slow` and run only
+    on the user's word, and so do the canaries. This replaces "after a change to shared code the canaries must say
+    as stored" for runs of my own.
+  - Ends when the user says so.
+
 ## Temporary rules: experiment size
 
 - **Lifted on 2026-11-24** (the user's words are in the rule above); layouts not yet played stay excluded by the
@@ -119,8 +128,8 @@ lifts a rule, update it here in the same step.
   - My reading: committing finished work is allowed, and so are the commits the run record makes (the working
     tree before a run, the record after it). Commit messages are conventional commits.
   - Widened by the user on 2026-11-25 ("Yes, this repo should be managed autonomously"), on whether merging
-    needs their word: I merge a working tree's branch into main on my own once its tests and, after a change to
-    shared code, the canaries pass, and report it; I also remove working trees and branches that are merged.
+    needs their word: I merge a working tree's branch into main on my own once its tests pass (the fast set of
+    the 10-second rule; the canaries on the user's word since 2026-11-27), and report it; I also remove working trees and branches that are merged.
     My reading: rewriting history (rebase, amend, reset of published commits, force) and pushing still need the
     user's word, since they cannot be undone; there is no remote.
   - How (found 2026-11-24): run `git add` and `git commit` as plain commands from the project root, one per call.
@@ -128,6 +137,27 @@ lifts a rule, update it here in the same step.
     `.claude/settings.local.json` and are refused. The hook `~/.claude/hooks/guard-git-writes.sh` also blocks any
     command whose text holds those words when it runs from a folder without `.claude/allow-commits`, such as the
     notes folder.
+  - Merges (set by the user on 2026-11-28, "Add the permission", after asking how to always allow merges): the allow
+    rule `Bash(git -C /home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation merge *)` in
+    `.claude/settings.local.json`. Run a merge into main as that one plain command from inside a working tree; chained
+    after `cd` it does not match the rule and is refused. Merge the code a run needs before starting the run: the
+    user's live page reads every run with main's code.
+- **When the run queue runs low, agents build the next ideas.**
+  - Set by the user on 2026-11-28 ("Use one or more agents if the queue is running low"), after a plan in which
+    building, not the GPU, limited how many ideas a session tests.
+  - How: one or more agents, each in a working tree of its own, each building one idea of the session's plan from
+    its card; they commit and do not merge; I read the diff and merge. "Low" is about 20 minutes of queued work left.
+  - Ends when the user says so.
+- **Every session works only in a working tree of its own, never in the main tree.**
+  - Set by the user on 2026-11-27 ("Both sessions should work only in working trees"), after two sessions shared
+    the repository and one edited main directly while the other's runs were going.
+  - Why: a run commits the whole working tree it starts from, so a run started from main would commit another
+    session's unfinished files; and edits in main mix with another session's commits.
+  - How: `uv run runs worktree add NAME` for code, the repository's documents and runs alike (the notes folder is
+    outside the repository); merge into main (rule below) only when
+    the work is finished and its tests pass (the fast set of the 10-second rule); the main tree is touched only by merges and the commits
+    a run makes of its own record.
+  - Ends when the user says so.
 - **The repository must not be published as it is.** Its history holds the layout file in plain text, and a run
   commits every file in the working tree, also untracked ones.
   - Set by Claude on 2026-11-22, from the blindness rule and the run record's design. Ends when the user decides
@@ -162,7 +192,8 @@ lifts a rule, update it here in the same step.
   does not have to rediscover it").
 - **Open work and what was found:** `TODO.md` next to this file (the work list of *A session*). Keep it current.
   Findings, one line each with evidence, runs and status: `FINDINGS.md` in the project root.
-- **Design decisions:** the research logs next to this file. Decided: what a run records
+- **Design decisions:** the research logs next to this file. Decided and reviewed 2026-11-28: later stages'
+  difficulties checked from stage 1 on (`later-stage-difficulties-check.md`, its *Decision* and plan). Decided: what a run records
   (`what-a-run-records.md`, its *Decision* and plan). Decided and reviewed (2026-11-23): inspecting
   results (`inspecting-experiment-results.md`): a custom Rerun viewer in Rust on a shared Python core; being
   built (its *Progress on the plan*). Its drafts are in `~/.cache/claude-r3-spike/work/` until the viewer is in use.
@@ -180,7 +211,7 @@ lifts a rule, update it here in the same step.
 - **Runs and their records:** every run through `gcrl.training.train` commits the working tree, writes a record
   under `runs/<id>/` in the repository (ID: date, time and a label; it names its method, members and question) and
   puts its experience and large outputs under `~/.cache/multivariate-gaussian-interpolation/runs/` (or
-  `$RUN_OUTPUTS`); a sweep keeps no outputs. `uv run runs list|sizes|time|pin|remake|clean|remove` from anywhere in
+  `$RUN_OUTPUTS`); a sweep keeps no outputs. `uv run runs list|sizes|time|pin|remake|clean|remove|wait|end` from anywhere in
   the repository; `runs time` gives machine time per question. `experiments/gcrl-maze/README.md` describes it.
   Since a run commits the whole tree, don't edit the main tree while a run started from it is going: work in a
   working tree of its own (`uv run runs worktree add NAME`, in `.worktrees/NAME`, branch `work/NAME`), which is
@@ -194,7 +225,16 @@ lifts a rule, update it here in the same step.
   `--plot-only` redraws a figure from the records without training; `--label NAME` keeps a try-out apart from the
   method's own runs; `--question NAME` ties a run to a question of the plan. From anywhere:
   `uv run gcrl train|sweep|figure METHOD NUMBER ...`. Runs with the same seed and settings repeat exactly.
-- **Tests:** `uv run pytest` in `packages/gcrl` (with the canaries, about a minute more; `-m "not canary"` leaves
-  them out), in `packages/gcrl-maze`, and in `experiments/gcrl-maze` (`human-baseline viewer`). After a change to
-  shared code, `uv run python -m gcrl.canaries` must say "as stored"; a change meant to alter the numbers writes
-  them again with `--write` and says why in its commit.
+- **Tests:** `./tests.sh` in the project root runs the fast tests of all three suites side by side, about 9 s with
+  the compile cache warm (the 10-second rule above); `./tests.sh --slow` runs every test, the canaries included,
+  only on the user's word. The tests marked `slow` are each suite's dearest, left out so that the fast run keeps
+  the most tests within the time (chosen 2026-11-27 from every test's time); a new test that trains, or takes over
+  about 0.3 s, is marked `slow` (`./tests.sh` names a fast test over 2 s). After a change to the packages' code the
+  first run takes longer: it compiles what changed and rebuilds the viewer tests' two runs (kept per state of the
+  code in `~/.cache/multivariate-gaussian-interpolation/test-folders`). The canaries:
+  `uv run python -m gcrl.canaries` (about 20 s warm), also on the user's word; a change meant to alter the numbers
+  writes them again with `--write` and says why in its commit.
+- **Dependencies:** after `uv add` or `uv remove`, even from the root with `--package NAME`, run `uv sync` in the
+  project root. Those commands sync the shared environment to the one package and remove the root's packages,
+  among them JAX's CUDA plugin: JAX then runs on the CPU without a word (found 2026-11-27; the bit-for-bit tests
+  of `gcrl-maze` fail and the canaries skip).

@@ -1,0 +1,55 @@
+diff --git a/packages/gcrl/src/gcrl/checks.py b/packages/gcrl/src/gcrl/checks.py
+index be00186..1ff7fff 100644
+--- a/packages/gcrl/src/gcrl/checks.py
++++ b/packages/gcrl/src/gcrl/checks.py
+@@ -57,7 +57,8 @@ def kept_share(cells: np.ndarray, count: int, window: int) -> float:
+     return len(np.unique(last[last >= 0])) / count
+ 
+ 
+-BEFORE_RECORDED = {"model_fourier": 0, "model_fourier_measured": False, "failed_goals": False}  # what a setting
++BEFORE_RECORDED = {"model_fourier": 0, "model_fourier_measured": False, "failed_goals": False,
++                   "failed_goal_sectors": "every"}  # what a setting
+ #                   whose default has changed was in runs recorded before the setting existed
+ 
+ 
+diff --git a/packages/gcrl/src/gcrl/config.py b/packages/gcrl/src/gcrl/config.py
+index 6197100..424e076 100644
+--- a/packages/gcrl/src/gcrl/config.py
++++ b/packages/gcrl/src/gcrl/config.py
+@@ -149,9 +149,9 @@ class Config:
+                                   # in full steps
+     places: str = "raw"           # what excursions count as one place: kept steps within half a step of raw
+                                   # observation ("raw"), or, once the graph is built, its nearest landmark ("learned")
+-    failed_goals: bool = False    # "untried" goals: a trajectory its clock ends short of its goal landmark counts one
++    failed_goals: bool = True     # "untried" goals: a trajectory its clock ends short of its goal landmark counts one
+                                   # try in every sector of that landmark; no effect with other commanded goals
+-    failed_goal_sectors: str = "every"  # failed_goals: a try in "every" sector, or in the "least" tried one only
++    failed_goal_sectors: str = "least"  # failed_goals: a try in "every" sector, or in the "least" tried one only
+     keep_corrections: bool = False  # `lrta`: its corrections are kept when the goal renewed is the same goal
+     search_lengths: int = 3       # acting by search weighs each direction at this many lengths, full and halvings,
+                                   # where it has no action straight at the goal (`actions.weighed_lengths`)
+diff --git a/packages/gcrl/tests/test_failed_goals.py b/packages/gcrl/tests/test_failed_goals.py
+index 30a7552..c25285d 100644
+--- a/packages/gcrl/tests/test_failed_goals.py
++++ b/packages/gcrl/tests/test_failed_goals.py
+@@ -34,9 +34,9 @@ def test_kept_corrections_need_lrta():
+     assert not method.config(failed_goals=True, keep_corrections=True, **untried).problems()
+ 
+ 
+-def test_failed_goals_are_off_by_default_and_accepted_without_untried_goals():
++def test_failed_goals_are_on_by_default_and_accepted_without_untried_goals():
+     method = METHODS["quasimetric-model"]
+-    assert not method.config().failed_goals
++    assert method.config().failed_goals
+     assert not method.config(failed_goals=True, commanded_goals="visited").problems()
+ 
+ 
+@@ -69,6 +69,6 @@ def test_a_failed_goal_counted_in_its_least_tried_sector_adds_one_try_there_only
+ 
+ def test_failed_goals_count_in_every_sector_or_the_least_tried_one():
+     method = METHODS["quasimetric-model"]
+-    assert method.config().failed_goal_sectors == "every"
+-    assert not method.config(failed_goal_sectors="least").problems()
++    assert method.config().failed_goal_sectors == "least"
++    assert not method.config(failed_goal_sectors="every").problems()
+     assert method.config(failed_goal_sectors="some").problems()

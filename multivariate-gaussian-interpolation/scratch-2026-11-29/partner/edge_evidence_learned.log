@@ -1,0 +1,5 @@
+20261129-005108-model-fourier-failed-03-s0 at 12000 reach 1.0 : 2460 edges, 46 across walls; traversed 1.00
+  slack 1.5 margin 2: contradicted 48, of them across walls 46 (precision 0.96, recall 1.00); wormholes never traversed 0
+  slack 2.0 margin 3: contradicted 44, of them across walls 43 (precision 0.98, recall 0.93); wormholes never traversed 0
+  slack 3.0 margin 4: contradicted 41, of them across walls 41 (precision 1.00, recall 0.89); wormholes never traversed 0
+  true edges cut at slack 3: true - learned p50 None observed p50 None

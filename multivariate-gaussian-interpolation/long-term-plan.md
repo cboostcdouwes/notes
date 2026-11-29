@@ -41,6 +41,9 @@ By the user, 2026-11-24. The goals themselves, with every answer, are in `GOALS.
 | C8 | The quasimetric method keeps its interval embedding; the number of model updates per step is no longer a separate question but part of the trade under the compute budget; experience is recorded for single runs and not for sweeps. | Three older open points from `TODO.md` that are questions of how to run |
 | C9 | For *A session* in `PLAN.md`: the opening check covers both searching the package for parts to reuse and writing what will be used again as a part, limited to the item at hand; machine time is summed from the `seconds` of the run records, per question and per stage; a sweep still running at the end of a session is handed over on the work list with what its result decides; the weekly review and the monthly search are triggered by their dates on the work list. | The user asked for the process to be written down and left these open. An open-ended search for components at every start builds parts before a second use shows their interface, which the rule of fixing at the second workaround is there to prevent |
 | C10 | Stage 0's preparation (2026-11-24), in this order: the findings file; the repeat check; a baseline of the present methods from the old code; the package with the environment interface, sweeps and canaries; worktrees. Same-seed runs repeat by turning GPU autotuning off when `gcrl` is imported. The package is checked against the old code by identical numbers, not by seed spread. The two stores keep their own relabelling (trajectories with uniform later goals; the ring with geometric offsets) instead of a store and a relabelling that combine freely. The Floyd-Warshall try-out is deleted, not made a part. Working trees go in `.worktrees/` inside the repository, each with its own Python environment. Canaries are six short runs on `layout-02`, compared to the bit, and skipped on another GPU or JAX. | Autotuning was the cause of the differences and costs 3 % to turn off. Identical numbers check everything at once and cost one set of runs; seed spread would need more seeds. Separating store and relabelling would change the random draws and lose the exact check, and no question in sight needs another combination yet (stage 1's item 4 would). The try-out has no use in sight and is worse than the quasimetric time-to-goal. Inside the repository the agents' trees are within Claude Code's working folder; their own environments are needed because an editable install points at one tree's source |
+| C11 | The later-difficulties check (2026-11-28, `later-stage-difficulties-check.md`): an early warning runs a probe on one layout of `layout-01` to `layout-03` with two seeds, the rows a gate reads on the gate's layouts with three seeds; "plausible pairs" are two rows that touch the same assumption of the register or act on the same part of the state. | Questions of how to measure are Claude's (rule of 2026-11-24); the layouts for ideas and for gates are already apart in `PLAN.md`, which keeps the gate's rows from being fitted while ideas are tried |
+| C12 | The later-difficulties check's pass rule in numbers (2026-11-28): a row keeps its score within a factor 1.5 of the plain world's on both measures, the steps to see 95 % of F and the mean J^record over the last five evaluations; where the learner fails the plain world, it must beat the crippled learner by more than the spread between seeds. An early warning reports a row against this rule; only a gate's rows are gated. | The owner chose one rule with the plain world as base (R11c of `later-stage-difficulties-check.md`) and left the share open; 1.5 lets a difficulty cost something while a row that halves the learner's progress fails; questions of how to measure are Claude's (rule of 2026-11-24) |
+| C13 | Probes for ideas (2026-11-28): `--evaluations 8 --eval-runs 50` (a winner is scored again with 100 runs by `gcrl rescore`), as many members per process as the GPU's memory holds (candidates that differ in a setting, times two seeds), and a halving race: every candidate to about a sixth of the run's steps, the best third on to half, the best on to the end. A full run (31 evaluations of 100 runs, 12,000 steps) only for what a finding, the next step or a gate rests on. | A probe spent about 155 of its 220 s on evaluations (`20261128-194342-later-plain`: 31 evaluations of about 5 s, training about 25 s, start-up about 30 s); evaluations of 25 to 100 members cost within 20 % of two; the owner wants most of the time on ideas (2026-11-28); 50 runs give a learner's J^record to about 0.004, enough to drop the clearly worse; questions of how to run are Claude's (rule of 2026-11-24) |
 
 ## Working hypothesis
 
@@ -317,6 +320,60 @@ lifted. Two passages changed, nothing else:
   was added because the code's check (`require_played`) no longer keeps runs off these layouts.
 - *Working with the owner* no longer lists the layouts among what is needed from the owner.
 
+### 2026-11-27: tests in about 10 s; the canaries on the owner's word
+
+The owner: "all tests together should run in 10s ... I want any test run autonomously to never exceed 10s,
+including for merges", the full slow run "Only when I ask, so pretty much never", and, unlocking the file, "update
+it". *A session* step 2 runs the fast tests in place of the canaries; the canaries became slow tests run on the
+owner's word; the 10-second rule is a line of *How the search is run*; the cost the tests report is their time and
+every fast test over 2 s.
+
+### 2026-11-28: J^record; the headwind world; a combined world as a last check
+
+On the owner's word ("Yes, replace J^reach with it. I've unlocked the plan, goals, and problem statement; apply the
+pending updates"). Changed:
+
+- *Measures* and stage 1's reaching gate name $J^{\text{record}}$ for $J^{\text{reach}}$, following
+  `PROBLEM_STATEMENT.md`. The person's level stays 0.021: rescored from their positions, their last-block mean with
+  the walls hidden on layouts 04 to 12 is 0.0207 under both scores.
+- Stage 1 holds the headwind world as a problem of its own (the owner chose a world of its own over a maze variant,
+  2026-11-28), and its seeing gate includes it, over three seeds, against the explorer, which is named as its reference
+  line. The explorer does not run there yet.
+- After stage 2's gate, a world combining the difficulties of both stages is run once as a last check, not a gate
+  (proposed 2026-11-28 in answer to the owner's question whether such a world would be useful).
+
+Then, on the owner's word ("the car environments get added to stage 1"): the Dubins and Reeds-Shepp cars are
+problems of stage 1; at its gate their seeing and $J^{\text{record}}$ are reported, with numbers left to the owner.
+
+### 2026-11-28: goals under declared goal maps, a point and a radius
+
+The owner unlocked `GOALS.md`, `PROBLEM_STATEMENT.md` and `PLAN.md` ("I've unlocked to files, make area goals part of
+the package") and decided the form: "Declared goal map, ρ part of each goal; build it."
+
+- `PROBLEM_STATEMENT.md`, *Goals*: a goal is a condition on the observation, a point and a radius under a goal map
+  the environment declares, which the agent can check itself; an observation to be reached exactly is the identity
+  map with radius 0. The cost is to the nearest state where the goal holds. The goal is written γ throughout.
+- `GOALS.md`, goal 1: the row *How it is commanded* names such goals; a new row *What a command may be about* (declared
+  with the robot, the precision part of each command); *Other forms of command* lists what is still open (conditions on
+  the way, maps the learner finds, words).
+- `PLAN.md`, stage 1: the Dubins car is also asked for areas (its goal map of the position), and its seeing and
+  J^record are reported for poses and for areas.
+- Why: findings 68 to 72. An exact pose is a loop away from a hair beside it, which no learned time held; with an
+  area the agent's own rule learns the time (finding 72).
+- Decided by Claude (how to measure and run): a goal's radius is drawn log-uniform between one and four step lengths;
+  an area's task is the pose task with the heading dropped; the learner's own goals stay observations, and the time
+  to goals under a map is one more learned part (`gcrl.time_to_area`).
+
+
+### 2026-11-28: the later-difficulties check in the gates
+
+On the owner's word ("Apply the PLAN.md gate proposal"), the proposal of `later-stage-difficulties-check.md`
+(*Decision*, step 7) applied as written: *Stages* holds the check, its rule (a factor 1.5 against the plain world on
+the steps to see 95 % of F and the mean $J^{\text{record}}$ of the last five evaluations; a crippled learner where the
+plain world fails; reported only with neither), and which rows a gate demands; stage 1's gate bullet on the cars
+names the check's rows, the cars among them, so the cars' numbers are no longer left to the owner but follow the
+check's rule (the cars have neither a plain world nor a crippled learner yet, so they stay reported only).
+
 ## Changes to `APPROACH.md`
 
 ### 2026-11-24: after the survey before stage 1
@@ -438,6 +495,128 @@ Question 1: on `layout-01` the multiplier, which fixes the learned time's scale,
 (J^reach 0.052 and 0.038 at step 143,019) while the exact time is at the person's level by step 60,000, so an error
 beyond the scale holds reaching back and the time-to-goal gets work: first where its error lies, on recorded
 experience, then the Fourier first layer of question 7.
+
+### 2026-11-27: the score per step of travel dropped
+
+Question 3: `--per-travel` saw later than newness alone on `layout-01` and its television maze, level with noise, and
+stopped short of 95 % on `layout-03` (finding 36). The runs were stopped by hand on the owner's remark that they were
+going nowhere, once seeing was decided; the score is dropped.
+
+### 2026-11-27: no question on the policy's fit; the time-to-goal is the limit
+
+Question 1's line on `layout-03` had announced a question on the policy's own fit. Acting by search over the stored
+networks (`gcrl acting`, finding 37) showed that with the learned time, search is no better than the policy, and with
+the true time and the learned step it reaches the person's level within 1,599 to 7,997 steps on every layout. So the
+time-to-goal is the limit; the policy's fit is a second limit that search at acting time removes. The announced
+question is not added.
+
+### 2026-11-27: the time-to-goal is taught through the step model first
+
+Two ways to give the time-to-goal what it lacks were put to the owner: keeping it consistent with the learned step
+model by a loss (d(s, g) against 1 + min over actions of d(m(s, a), g), a gradient through both), or shortest paths
+over a graph of stored states (no gradient). The owner chose the gradient way first ("Go with the gradient method
+first"). Why it is plausible: finding 37 shows the learned step model good enough by step 1,599, so the model can
+carry what the data's relabelled bounds do not, across walls and at the ridge where two paths tie. The graph stays
+question 4.
+
+### 2026-11-27: the term works; its two halves are taken apart
+
+Finding 39: the term brings search below the person's level on `layout-01` at 40,000 steps. The owner, in a side
+discussion the same day, pointed out that the interval quasimetric's triangle inequality makes the upper half of
+the term follow from local bounds d(s, m(s, a)) <= 1, so only the lower half needs bootstrapped targets; the
+non-recursive arm (`--model-bounds`) is run beside the term to see which half helps. Also from the owner: exact
+recursion belongs to question 4's graph (Dijkstra, LPA* or D* Lite when an edge is deleted); in the network form
+a queue ordered by error is prioritized replay of the term's pairs, with stale priorities, importance weights,
+d = 0 pairs excluded and lasting model errors as cautions. It is the next refinement if the recursion is what
+helps.
+
+### 2026-11-27: question 4's graph out of order, and used when acting first
+
+The recursion helps (finding 40) but carries long routes slowly (finding 41). Question 4's first test, on recorded
+experience, showed the graph's exact recursion over the plain agent's own learned time bringing search to the
+person's level on `layout-01` in stage 1's condition by step 4,132 (finding 43). `APPROACH.md` had planning choose
+waypoints in training before acting; acting comes first now, since that is what the test measured and what the gate
+scores. Prioritized replay of the term waits: the graph does exactly what it would approximate.
+
+### 2026-11-27: smaller networks before fewer gradient steps
+
+A learner that acts over its own graph exceeds the reference level (1.29 × 10^9). Fitting it by a gradient step
+per 3 steps slowed seeing and missed the level in one seed of two; fitting it by layers of (200, 150) at a gradient
+step per 2 reached the level from 6,046 steps in both, at 5.0 × 10^8 (`experiments/gcrl-maze/README.md`, question
+4). So question 5's trade leans towards smaller networks for now, without a sweep; a measured split stays question 5. Superseded the same hour (finding 46): the agent fits at full size once it stops fitting the policy it never asks
+(`--no-policy-training`, 9.9 × 10^8, the same scores); the smaller networks stopped seeing `layout-02` in one seed.
+The full-size agent without a fitted policy is the configuration carried forward.
+
+
+### 2026-11-28: later difficulties checked from stage 1 on
+
+From the design research `later-stage-difficulties-check.md` (three rounds, decided 2026-11-28 on the owner's
+answers; *Decision* there), started on the owner's question for "an environment that models all problems the future
+gates might require to be solved" and their word "Run the research". New section *Later difficulties, checked from
+stage 1 on*: a register of the learner's assumptions; a catalogue of difficulties that grows; a probe per row,
+learned from scratch; a row passes within a fixed share of the plain world's score, or above a crippled learner where
+the plain world fails; pairs and all together; run time ranked by risk. The owner's own proposal, one world holding
+every difficulty, is kept as the all-together last check. A gate's use of the rows is a proposal for `PLAN.md`,
+made once the first rows exist.
+
+### 2026-11-28: ideas where the learner fails; the same place; room for seeing
+
+On the owner's word ("spend the large majority of time on exploration of ideas to make the agent better"; "Update
+the approach") after comparing the project with a plan another agent wrote from the problem statement alone (in the
+conversation, not kept). Changes:
+- Stage 1, after question 4, *Where ideas are tried*: ideas are tried where the learner fails (`layout-03`, the
+  failing rows, the headwind corridor), not on `layout-01`, where the level step sits at the bound of `learn_start`
+  and the first graph build (831 steps, pass 1); an idea answering several rows first (places by the learned time: the noise
+  mazes, the television, the embedding; own recent actions as input: a delay). Momentum shows its
+  velocity already, so a history is no remedy there; its goal asks for velocity 0, an exact goal. Why: the owner's priority; an idea cannot show on a saturated problem.
+- Question 3, *What counts as the same place*: early tries, excursions and untried directions judge places by raw
+  observation distance (`collection.local_tries`) and directions by the action, so noise, a partial view and moving
+  things break them; candidate: places and directions by the learned time and the step model. Why: the other plan's
+  point 5 (one question behind *Noise*, *Partial view* and *Others*, answered by control and not appearance), and
+  the code read on 2026-11-28; newness itself already uses the learned time.
+- Question 3, *How much room seeing leaves*: a ladder of explorers that lack one more thing each, without learning.
+  Why: the other plan's point 2 (check a target can be reached before designing for it); the gate's three times
+  the explorer was never split into what not knowing F costs and what is left for learning.
+- Later difficulties, run time: rows ranked first by the nearest gate that reads them; stage 2's rows built first as
+  wrappers on the maze. Why: the other plan's point 3; pass 1 had put them off to stage 2's games, and stage 2's gate
+  comes before stage 3's rows. The catalogue's risk column re-ranked the same day.
+- Stage 2: the state explorer's steps per game measured, beside one that must learn the dynamics, before a game's
+  gate is trusted; losing as an edge back to the start; *Noise*, *Partial view* and *Others* as one question. Why:
+  the other plan's points 2, 4 and 5.
+Not taken: "heavy planning, since 10^9 is generous" (the agent counts 9 × 10^8 already, and goal 1 now has a 1 ms
+real-time bound); settling F's grain for games (open for the owner in `GOALS.md`).
+
+### 2026-11-29: ideas for stage 2's gate, not yet taken up
+
+The owner asked for ideas outside the present line for stage 2 (the screen and the small games). Each builds on
+what stage 1 found tonight: learned smooth functions blur walls and doors, while the agent's own walked
+transitions hold them exactly (tangent T4, findings 301-304, 401), and "the same place" is sought in what the agent
+controls. None is started; each names its cheapest first test.
+
+| Idea | What it is | Difficulties it serves | Cheapest first test |
+|---|---|---|---|
+| The pixels I move | Find the screen's controllable part by which pixels change differently under different actions; its position becomes the moved coordinates, so stage 1's cells, sectors and graph work unchanged on a picture | maze as a picture, Noise, Others, Partial view | on recorded picture-maze steps: does the controllable mask locate the agent within a cell |
+| What blocks, by its look | Learn from pushes that went nowhere which colours stop the agent, then read walls never visited off the screen and plan on the visible map | Far, Skill (where it is a narrow way), maze as a picture | the share of a layout's walls named correctly after N failed pushes |
+| Curiosity about changed edges | Keep each walked edge's last test; an edge that newly opens or closes (a former wall now passable) marks the recent past as a cause, and the agent re-tests old edges where the world has changed before | Locked, Repeating | a door opened by a switch: steps to find it against novelty alone |
+| Practice where it half works | Per edge, the share of tries that landed; curiosity goes to edges with middling success, where practice still pays | Skill | a narrow ledge: success rate over time against plain curiosity |
+| A clock for others | Split the screen into what the agent moves and what moves by itself; give the graph a phase coordinate for periodic movers, found by autocorrelation | Others | a periodic obstacle: does the phase make blocked edges predictable |
+| Encode only what changed | A linear first layer over pixel differences: an embedding is updated by W times the changed pixels, at a cost proportional to them, within the per-step budget and the 1 ms bound | every game (budget) | operations per step on recorded games against a full encoder |
+| Same place by coming back | Merge two observations into one place when each is reached from the other within a step, and split look-alikes that are not | Noise, Partial view | on the noisy maze: places merged against the true cells |
+
+The owner's objection, the same night: several of these break in an egocentric game, where the view moves with the
+agent. There the agent's own pixels never move and every other pixel does, so no observed coordinate is moved by an
+action. What changes:
+
+| Idea | In an egocentric view | General form |
+|---|---|---|
+| The pixels I move | breaks: the agent is always at the centre | the transformation an action causes to the whole view (shift, turn), learned per action and integrated into an estimate of the agent's own position (odometry); that estimate, an inner state, takes the place of the moved coordinates |
+| Encode only what changed | breaks: every pixel changes with every move | encode by the shift: a shift-equivariant (convolutional) encoding of the new view is the old one shifted plus the newly revealed edge |
+| What blocks, by its look | partly: only what is in view | the same, with views placed on a map by the odometry |
+| Same place by coming back | survives, and becomes the key | it corrects the odometry's drift when a remembered view recurs (a loop closure) |
+| Changed edges, practise, a clock for others | survive if places do | they rest on the graph of places, so on the two rows above |
+
+So in an egocentric game "the same place" has to be built from the agent's own motion over time, not read from one
+observation. That is the *Partial view* game's question, and stage 1's no-hints row (K23) is its smallest form.
 
 ## Sources
 

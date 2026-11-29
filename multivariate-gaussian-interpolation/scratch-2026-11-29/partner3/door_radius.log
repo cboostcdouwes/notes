@@ -1,0 +1,26 @@
+20261128-231918-one-way-door-now at 4000: 256 landmarks, scale 1.255, edges 3540
+acting radius 1.0, smooth (as trained): stored graph J^record 0.0400; walked edges (K 4) 0.0414
+acting radius 1.0, smooth, untrusted 20: stored graph J^record 0.0467; walked edges (K 4) 0.0483
+acting radius 1.0, nearest T: stored graph J^record 0.0440; walked edges (K 4) 0.0447
+acting radius 0.5, smooth (as trained): stored graph J^record 0.0437; walked edges (K 4) 0.0430
+acting radius 0.5, smooth, untrusted 20: stored graph J^record 0.1489; walked edges (K 4) 0.1546
+acting radius 0.5, nearest T: stored graph J^record 0.0447; walked edges (K 4) 0.0454
+20261128-233923-door-12k at 12000: 256 landmarks, scale 1.283, edges 3825
+acting radius 1.0, smooth (as trained): stored graph J^record 0.0264; walked edges (K 4) 0.0267
+acting radius 1.0, smooth, untrusted 20: stored graph J^record 0.0307; walked edges (K 4) 0.0299
+acting radius 1.0, nearest T: stored graph J^record 0.0300; walked edges (K 4) 0.0295
+acting radius 0.5, smooth (as trained): stored graph J^record 0.0276; walked edges (K 4) 0.0275
+acting radius 0.5, smooth, untrusted 20: stored graph J^record 0.0722; walked edges (K 4) 0.0702
+acting radius 0.5, nearest T: stored graph J^record 0.0305; walked edges (K 4) 0.0298
+acting radius 1.0, smooth (as trained): stored graph J^record 0.0400; walked edges (K 4) 0.0414
+acting radius 1.0, smooth, untrusted 20: stored graph J^record 0.0467; walked edges (K 4) 0.0483
+acting radius 1.0, nearest T: stored graph J^record 0.0440; walked edges (K 4) 0.0447
+acting radius 0.5, smooth (as trained): stored graph J^record 0.0437; walked edges (K 4) 0.0430
+acting radius 0.5, smooth, untrusted 20: stored graph J^record 0.1489; walked edges (K 4) 0.1546
+acting radius 0.5, nearest T: stored graph J^record 0.0447; walked edges (K 4) 0.0454
+acting radius 1.0, smooth (as trained): stored graph J^record 0.0264; walked edges (K 4) 0.0267
+acting radius 1.0, smooth, untrusted 20: stored graph J^record 0.0307; walked edges (K 4) 0.0299
+acting radius 1.0, nearest T: stored graph J^record 0.0300; walked edges (K 4) 0.0295
+acting radius 0.5, smooth (as trained): stored graph J^record 0.0276; walked edges (K 4) 0.0275
+acting radius 0.5, smooth, untrusted 20: stored graph J^record 0.0722; walked edges (K 4) 0.0702
+acting radius 0.5, nearest T: stored graph J^record 0.0305; walked edges (K 4) 0.0298

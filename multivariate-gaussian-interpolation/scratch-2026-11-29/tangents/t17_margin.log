@@ -1,0 +1,4 @@
+20261128-235038-untrusted20-01 at step 4000, mean over members (J^record per member):
+  as trained                       J 0.009  J^record 0.008  cycling 0/50  sharp turns 0.092  away after arrival 0.000  (0.008)
+  graph_cells=0.5,graph_cells_margin=1 J 0.050  J^record 0.015  cycling 9/50  sharp turns 0.186  away after arrival 0.007  (0.015)
+  graph_cells=0.5,graph_cells_margin=3 J 0.038  J^record 0.008  cycling 7/50  sharp turns 0.130  away after arrival 0.008  (0.008)

@@ -1,0 +1,20 @@
+step 1314: at [11.7 10.5] goal [10. 10.]: true 43.7, learned 3.5, graph 2.8 (in learned steps over the scale); moved 1.1 steps in the next 25
+step 1364: at [11.   9.4] goal [10. 10.]: true 41.4, learned 2.8, graph 2.2 (in learned steps over the scale); moved 4.1 steps in the next 25
+step 1414: at [10. 11.] goal [10. 10.]: true 46.7, learned 2.6, graph 2.0 (in learned steps over the scale); moved 3.4 steps in the next 25
+step 1464: at [11.   9.5] goal [10. 10.]: true 41.6, learned 2.7, graph 2.1 (in learned steps over the scale); moved 1.2 steps in the next 25
+step 1514: at [11.   9.8] goal [10. 10.]: true 42.3, learned 2.2, graph 1.7 (in learned steps over the scale); moved 2.4 steps in the next 25
+step 1564: at [11.5  9.3] goal [10. 10.]: true 41.2, learned 3.6, graph 2.9 (in learned steps over the scale); moved 5.5 steps in the next 25
+step 1614: at [11.   9.1] goal [10. 10.]: true 40.9, learned 3.2, graph 2.8 (in learned steps over the scale); moved 4.3 steps in the next 25
+step 1664: at [11.   9.9] goal [10. 10.]: true 42.5, learned 2.2, graph 1.6 (in learned steps over the scale); moved 3.2 steps in the next 25
+step 1714: at [10.4 11. ] goal [10. 10.]: true 45.7, learned 2.6, graph 2.0 (in learned steps over the scale); moved 3.3 steps in the next 25
+step 1764: at [11.  10.9] goal [10. 10.]: true 44.4, learned 2.7, graph 2.1 (in learned steps over the scale); moved 0.8 steps in the next 25
+step 1814: at [11.2  9.5] goal [10. 10.]: true 41.7, learned 2.9, graph 2.2 (in learned steps over the scale); moved 2.3 steps in the next 25
+step 1864: at [ 9.7 11. ] goal [10. 10.]: true 47.3, learned 2.8, graph 2.2 (in learned steps over the scale); moved 3.2 steps in the next 25
+step 1914: at [11.  10.4] goal [10. 10.]: true 43.3, learned 2.3, graph 1.7 (in learned steps over the scale); moved 1.9 steps in the next 25
+step 1964: at [11.4 10.1] goal [10. 10.]: true 42.8, learned 2.8, graph 2.0 (in learned steps over the scale); moved 2.0 steps in the next 25
+step 2014: at [11.   9.9] goal [10. 10.]: true 42.5, learned 2.2, graph 1.6 (in learned steps over the scale); moved 2.2 steps in the next 25
+step 2064: at [11.  10.1] goal [10. 10.]: true 42.8, learned 2.2, graph 1.6 (in learned steps over the scale); moved 4.0 steps in the next 25
+step 2114: at [11.  10.5] goal [10. 10.]: true 43.6, learned 2.3, graph 1.7 (in learned steps over the scale); moved 1.9 steps in the next 25
+step 2164: at [11.4  8.9] goal [10. 10.]: true 40.5, learned 4.0, graph 3.3 (in learned steps over the scale); moved 1.3 steps in the next 25
+step 2214: at [ 9.5 11. ] goal [10. 10.]: true 47.6, learned 3.1, graph 2.8 (in learned steps over the scale); moved 3.7 steps in the next 25
+step 2264: at [11.5 10. ] goal [10. 10.]: true 42.6, learned 3.0, graph 2.2 (in learned steps over the scale); moved 1.2 steps in the next 25

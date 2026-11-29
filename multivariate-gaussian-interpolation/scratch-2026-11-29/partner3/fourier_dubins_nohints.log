@@ -1,0 +1,8 @@
+20261129-000841-dubins-areas-u20: dubins, variant plain, 3999 transitions, 750 gradient steps
+ValueError: operands could not be broadcast together with shapes (20000,6) (20000,2) 
+20261128-231456-no-hints-now: layout-01, variant no-hints, 3999 transitions, 750 gradient steps
+f0 s2          free nan  cut (20000) 0.092 / beyond 0.09  ops per call 2.45e+05
+f64 s2         free nan  cut (20000) 0.132 / beyond 0.12  ops per call 3.46e+05
+20261129-000841-dubins-areas-u20: dubins, variant plain, 3999 transitions, 750 gradient steps
+f0 s2          free 0.098  cut (19331) 0.044 / beyond 0.00  ops per call 2.51e+05
+f64 s2         free 1.013  cut (19331) 0.513 / beyond 0.27  ops per call 3.49e+05

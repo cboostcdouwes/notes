@@ -1,0 +1,8 @@
+  closest approach median 0.00 steps, starts a median of 10.9 steps away, 0.00 of them inside; stood still 0.00 of the steps outside; runs ending outside are a median of 7.8 steps away
+mlp-products:traj rho 0.5 eta 3.14 5000: regret 0.031 (within 6 steps 0.043), J 0.244, J^record 0.018, within reach 1.00, inside 1.00 (18 s)
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside; stood still 0.00 of the steps outside; runs ending outside are a median of 3.3 steps away
+mlp-products:traj rho 2.0 eta 3.14 5000: regret 0.037 (within 6 steps 0.047), J 0.091, J^record 0.022, within reach 1.00, inside 1.00 (18 s)
+  closest approach median 0.00 steps, starts a median of 10.9 steps away, 0.00 of them inside; stood still 0.00 of the steps outside; runs ending outside are a median of 10.1 steps away
+iqe2-wide:traj rho 0.5 eta 3.14 5000: regret 0.266 (within 6 steps 0.165), J 0.388, J^record 0.102, within reach 0.90, inside 0.85 (43 s)
+  closest approach median 0.00 steps, starts a median of 7.9 steps away, 0.15 of them inside; stood still 0.00 of the steps outside; runs ending outside are a median of 4.0 steps away
+iqe2-wide:traj rho 2.0 eta 3.14 5000: regret 0.213 (within 6 steps 0.171), J 0.081, J^record 0.058, within reach 1.00, inside 1.00 (43 s)

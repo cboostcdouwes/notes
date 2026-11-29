@@ -1,0 +1,42 @@
+20261129-014401-mset-01 at step 820, mean over members (J^record per member):
+  as trained                       J 0.060  J^record 0.022  cycling 11/50  sharp turns 0.079  away after arrival 0.025  (0.022)
+  search_lengths=3                 J 0.060  J^record 0.022  cycling 11/50  sharp turns 0.079  away after arrival 0.025  (0.022)
+20261129-014401-mset-01 at step 1219, mean over members (J^record per member):
+  as trained                       J 0.045  J^record 0.021  cycling 9/50  sharp turns 0.088  away after arrival 0.006  (0.021)
+  search_lengths=3                 J 0.045  J^record 0.021  cycling 9/50  sharp turns 0.088  away after arrival 0.006  (0.021)
+20261129-014622-mbase-01 at step 820, mean over members (J^record per member):
+  as trained                       J 0.025  J^record 0.019  cycling 4/50  sharp turns 0.088  away after arrival 0.000  (0.019)
+  search_lengths=3                 J 0.025  J^record 0.019  cycling 4/50  sharp turns 0.088  away after arrival 0.000  (0.019)
+20261129-014622-mbase-01 at step 1219, mean over members (J^record per member):
+  as trained                       J 0.025  J^record 0.021  cycling 1/50  sharp turns 0.093  away after arrival 0.000  (0.021)
+  search_lengths=3                 J 0.025  J^record 0.021  cycling 1/50  sharp turns 0.093  away after arrival 0.000  (0.021)
+20261129-014401-mset-01 at 820: J 0.060 J^record 0.022; last 10 steps: mean distance 0.13 steps, runs ending within 0.1 step 0.80; model error of the straight action within a step of the goal 0.251
+20261129-014622-mbase-01 at 820: J 0.025 J^record 0.019; last 10 steps: mean distance 0.01 steps, runs ending within 0.1 step 0.98; model error of the straight action within a step of the goal 0.192
+[110 steps, first 820]   test states: median distance to the experience 0.236; 'seen' = the nearer half
+[110 steps, first 820]   plain         all 0.282  shortest third 0.307  rest 0.270  seen 0.273  unseen 0.291
+[110 steps, first 820]   gated         all 0.240  shortest third 0.266  rest 0.228  seen 0.222  unseen 0.258
+[110 steps, first 820]   gated10       all 0.266  shortest third 0.300  rest 0.249  seen 0.256  unseen 0.276
+[110 steps, first 820]   gated100      all 0.275  shortest third 0.309  rest 0.258  seen 0.269  unseen 0.281
+[300 steps, first 820]   test states: median distance to the experience 0.236; 'seen' = the nearer half
+[300 steps, first 820]   plain         all 0.259  shortest third 0.300  rest 0.239  seen 0.247  unseen 0.270
+[300 steps, first 820]   gated         all 0.217  shortest third 0.241  rest 0.205  seen 0.192  unseen 0.242
+[300 steps, first 820]   gated10       all 0.232  shortest third 0.263  rest 0.217  seen 0.214  unseen 0.251
+[300 steps, first 820]   gated100      all 0.252  shortest third 0.293  rest 0.233  seen 0.241  unseen 0.264
+20261129-014401-mset-01 at step 820, mean over members (J^record per member):
+  as trained                       J 0.060  J^record 0.022  cycling 11/50  sharp turns 0.079  away after arrival 0.025  (0.022)
+  near_goal=hint                   J 0.048  J^record 0.022  cycling 11/50  sharp turns 0.079  away after arrival 0.009  (0.022)
+  lrta=false                       J 0.055  J^record 0.022  cycling 13/50  sharp turns 0.077  away after arrival 0.016  (0.022)
+20261129-021722-mdefault-01 at step 820, mean over members (J^record per member):
+  as trained                       J 0.060  J^record 0.022  cycling 11/50  sharp turns 0.079  away after arrival 0.025  (0.022)
+  exact_step=true                  J 0.016  J^record 0.016  cycling 0/50  sharp turns 0.060  away after arrival 0.000  (0.016)
+20261129-021722-mdefault-01 at step 1219, mean over members (J^record per member):
+  as trained                       J 0.045  J^record 0.021  cycling 9/50  sharp turns 0.088  away after arrival 0.006  (0.021)
+  exact_step=true                  J 0.014  J^record 0.014  cycling 0/50  sharp turns 0.057  away after arrival 0.000  (0.014)
+[rate 0.0005, 110 steps]   plain         all 0.282  shortest third 0.307  rest 0.270  seen 0.273  unseen 0.291
+[rate 0.0005, 110 steps]   gated         all 0.240  shortest third 0.266  rest 0.228  seen 0.222  unseen 0.258
+[rate 0.002, 110 steps]   plain         all 0.269  shortest third 0.311  rest 0.249  seen 0.261  unseen 0.277
+[rate 0.002, 110 steps]   gated         all 0.221  shortest third 0.244  rest 0.210  seen 0.199  unseen 0.243
+[short actions, 110 steps]   plain         all 0.205  shortest third 0.203  rest 0.206  seen 0.197  unseen 0.213
+[short actions, 110 steps]   gated         all 0.225  shortest third 0.239  rest 0.219  seen 0.219  unseen 0.232
+[short actions, 2350 steps]   plain         all 0.290  shortest third 0.323  rest 0.274  seen 0.295  unseen 0.286
+[short actions, 2350 steps]   gated         all 0.249  shortest third 0.260  rest 0.243  seen 0.221  unseen 0.277

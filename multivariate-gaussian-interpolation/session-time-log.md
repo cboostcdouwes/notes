@@ -143,3 +143,85 @@ Start times were not taken with `date`; the rows give the order and rough minute
 | 8 | tools | `gcrl.checks`, `runs.experience`, the two commands; checked against the scratch scripts on `bound-rate-01` |
 | 9 | testing | nine tests (one expectation of mine wrong); the whole package with canaries (6.7 minutes) |
 | 3 | upkeep, writing | merge, tree removed, scratch scripts deleted, work list |
+
+## 2026-11-26, 23:21: stage 1, a session of four hours (theory with the user while runs go)
+
+Times from the session's transcript. From 00:22 to 14:19 nothing ran: the session waited for the user.
+
+| From | To | Activity | What |
+|---|---|---|---|
+| 23:21 | 23:23 | orientation | notes, work list, `APPROACH.md`, findings; how the policy is trained |
+| 23:23 | 23:48 | theory, waiting | which theory is most prudent next (the acting part); waiting for the user |
+| 23:48 | 23:52 | design | how it fits a four-hour session; `PLAN.md`'s *A session* |
+| 23:52 | 23:55 | runs | four `--per-travel` runs of 200,000 steps started (too many and too long: finding 36, memory) |
+| 23:55 | 00:03 | theory, waiting | theory while the runs went; a subagent refused by the permission check |
+| 00:03 | 00:05 | analysis, writing, upkeep | runs stopped on the user's word; per-travel dropped (finding 36); tree removed; commit |
+| 00:05 | 00:09 | writing | why four long runs were not needed; memory on run length; the subagent refused again |
+| 00:09 | 00:14 | tools, analysis | `gcrl acting` built and run on nine stored runs: the time-to-goal is the limit (finding 37) |
+| 00:14 | 00:16 | writing | question 1's table, finding 37, `APPROACH.md`, plan history |
+| 00:16 | 00:19 | tools, testing | the Fourier first layer (`--time-fourier`), its tests, canaries; commits; question 7's section |
+| 00:19 | 00:22 | runs, testing, theory | two Fourier runs (40,000 steps, 4.5 minutes each); the full suite (133 passed); a distribution policy and the cost of search |
+| 14:19 | 14:24 | writing | what the session achieved |
+| 14:24 | | upkeep, analysis, writing | the `Agent` permission; search scores of the Fourier runs; question 7's result; the gradient method recorded; work list; report |
+
+## 2026-11-27, 14:41: stage 1, a session of four hours (to 18:41): the time-to-goal taught through the step model
+
+| From | To | Activity | What |
+|---|---|---|---|
+| 14:28 | 14:41 | tools, testing | `runs wait` (the stuck wait of the last session), its tests; the full suite in the background |
+| 14:41 | 14:44 | orientation, design | the parts' wiring; the consistency term's design (target 1 + least next d, pairs with a target of at least 2) |
+| 14:44 | 14:47 | tools | `--model-consistency`; the parts' updates see every part's state |
+| 14:47 | 14:50 | testing | first test too slow (unjitted) and wrong: d = 0 for most toy pairs, no gradient; probes; rewritten as a comparison; canaries as stored |
+| 14:50 | 14:52 | runs | a control and weights 1 and 10 started (40,000 steps, layout-01, resets, seeds 0 and 1); `runs wait` then `gcrl acting` queued |
+| 14:52 | 15:00 | runs, testing | waiting on the runs; the package's tests (148 passed) |
+| 15:00 | 15:03 | tools, analysis, testing | `gcrl waste`: search over the plain network's time wastes 3 to 4 times as much with a wall in the way; tests |
+| 15:03 | 15:05 | analysis | the term's search scores: below the person's level at 40,000 steps (finding 39); its cost; waste halved behind walls |
+| 15:05 | 15:06 | runs | layout-03 control and term; 4 and 2 actions on layout-01 |
+| 15:06 | 15:11 | tools, testing | the owner's side ideas: `--model-bounds` (no recursion), its test (first premise wrong: steps start short; the push on); canaries |
+| 15:11 | 15:12 | runs, writing | the bounds arm started; README, finding 39, `APPROACH.md`, plan history |
+| 15:12 | 15:14 | runs | the term and a control in stage 1's condition on layout-01 |
+| 15:14 | 15:24 | tools, testing | `--act-by-search` (the searcher moved to `actions`; scores and stored act through the acting policy); a test premise wrong twice (goals within a step, random actions at 0.3); canaries |
+| 15:24 | 15:29 | tools, testing, runs | the owner's ring question: `--bound-by-length`, its test (a name clash fixed), canaries; its run started |
+| 15:29 | 15:30 | analysis | the term in stage 1's condition: search at 0.017 and 0.012 at 40,000 against 0.050 and 0.045, at 2.4 × 10^9 operations |
+| 15:30 | 15:31 | analysis, runs | the five runs: recursion helps, bounds alone do not, 4 actions suffice, layout-03 no gain at 40,000; the long layout-03 run and stage 1 acting by search started |
+| 15:31 | 15:32 | analysis, writing | the length bound does not help (finding 42); README, findings 40 to 42, `APPROACH.md` |
+| 15:32 | 15:36 | design, writing, analysis | prioritized replay sized (priorities per stored state, about an hour); work list; the stored layout-03 control scored at its evaluations |
+| 15:36 | 15:44 | runs | waiting on the long layout-03 run and stage 1 acting by search |
+| 15:44 | 15:46 | analysis | acting by search: the agent at the level by 40,000 steps; layout-03 at 120,000: no clear gain; long routes remain |
+| 15:46 | 15:52 | tools, testing, analysis | question 4's first test: `gcrl.graph`, `gcrl graph ID`; tests; search over the graph's time 0.010 on layout-03 |
+| 15:52 | 15:58 | analysis | the graph across runs, early evaluations, radii: layout-01 in stage 1's condition at the level by step 4,132 |
+| 15:58 | 16:02 | testing, writing | two tests out of memory beside another session's tests (GPU): the waste check in chunks; README, finding 43, `APPROACH.md`, plan history |
+| 16:02 | 16:08 | tools, testing | the graph as a part the learner keeps (`--graph-landmarks`, `--graph-every`), acting over it; a shadowed name fixed; tests; canaries |
+| 16:08 | 16:11 | runs, testing | first start failed (the scale stored without its member axis); fixed with a test through the storing path; record removed; started again |
+| 16:11 | 16:13 | writing | the run's stop criterion and prediction in the README |
+| 16:13 | 16:18 | runs | waiting on the graph agent on layout-01 |
+| 16:18 | 16:20 | analysis, runs | layout-01: the agent at the level by 3,939 and 4,676 steps as predicted; layouts 02 and 03 started |
+| 16:20 | 16:32 | tools, testing | the recorded 2.5e9 operations wrong: the build counted at every gradient step with its loops once; counted by hand (1.29e9); layout-03 died out of memory in scoring beside another session's work: scoring in chunks for graph actors; canaries |
+| 16:32 | 16:36 | runs, analysis | layout-02: level by 10,110 and 7,176 (seeing the limit); layout-03 restarted; counts of smaller agents; an at-budget agent (8.1e8) started |
+| 16:36 | 16:42 | runs, writing | waiting; README for layout-02 and the count |
+| 16:42 | 16:43 | analysis, runs | the at-budget agent: seed 0 misses (seeing slowed); smaller networks counted and started; layout-03: 0.33 and 0.29, seeing 85 and 79 % |
+| 16:43 | 16:45 | writing, upkeep | README; three working trees and branches removed |
+| 16:45 | 16:49 | runs, writing | waiting; findings 44 and 45 (the count's error, which records hold it) |
+| 16:49 | 16:52 | analysis, runs, writing | smaller networks: (200, 150) at the level from 6,046 in both seeds at 5.0e8; new seeds and layout-02 started; README |
+| 16:52 | 16:56 | writing, runs | `APPROACH.md`, plan history (smaller networks before fewer gradient steps); waiting |
+| 16:56 | 17:00 | analysis, runs, writing | new seeds: 3 of 4 at the level by 8,300; layout-02 seed 0 stalls seeing at 79 % (circling); small networks without the graph started; README |
+| 17:00 | 17:01 | analysis, writing | without the graph the small agent's seed 0 also stalls (72 %): the small networks, not the graph; work list |
+| 17:01 | 17:06 | tools, testing, runs | `--no-policy-training` (an agent acting by search never asks its policy): 9.9e8 at full size; test, canaries; layouts 01 and 02 started |
+| 17:06 | 17:23 | runs, writing | waiting on the no-policy runs (slow: the GPU shared); README |
+| 17:23 | 17:24 | analysis, runs | the no-policy runs repeat the graph runs to 6e-8 at 9.9e8 (finding 46); layout-03 for 40,000 steps started |
+| 17:24 | 17:30 | writing | close-out: README, findings 46, `APPROACH.md`, plan history, work list, machine time |
+| 17:30 | 17:48 | testing, runs | the package's tests (172 passed, 25 minutes beside the run and another session); waiting on layout-03 |
+| 17:48 | 17:51 | analysis, writing, upkeep | layout-03 at 40,000: 0.086 and 0.125 as predicted; README, work list; another session's uncommitted work in main left alone; the last working tree removed; report |
+
+Totals, 14:41 to 17:51 (minutes, mixed rows split evenly, rounded): tools 50, waiting on runs 45, analysis 30, testing 30,
+writing 25, design 5, upkeep 5. About 50 minutes of the four hours were left unused: the next item, seeing on
+layouts 02 and 03, is what another session was building in main at the same time (`goal_on_arrival`).
+
+## 2026-11-28, 22:20: ideas where the agent fails, a session to at least 12:00 (plan in `TODO.md`)
+
+| From | To | Activity | What |
+|---|---|---|---|
+| 22:20 | 22:24 | start, runs | records, fast tests twice (10.9 s warm), working tree `ideas`; batch 1 (plain, noise, layout-03); noise crashed |
+| 22:24 | 22:28 | tools, testing | the moved-coordinates fix, test first, merged; builder agents for own actions and the run queue |
+| 22:28 | 22:34 | analysis, tools | I5 offline: the time is the limit; capacity agent; I1 landing rule, search lengths, carried goal maps, learned places |
+| 22:34 | 22:43 | analysis, tools, runs | rescores; probes I2b, I4, layout-03 every step; guard narrowed; graph-free copy at launch; merges; area LRTA*; own actions under goal maps |

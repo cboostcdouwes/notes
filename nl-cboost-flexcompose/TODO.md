@@ -61,9 +61,12 @@ machine; the dev box in VS Code on Linux, then Windows.
   `~/.cache/polymx-release-dryrun` (not the real `release.sh`, which needs a commit and a tag): checkout, generate,
   the image built without an agent and with capped parallelism (`cboost-c-nas:5100/polymx-qc:0.0.0-dryrun`, 5 min 23
   s), and the app's simulated stack cycle (`scripts/simulate_stack_cycle.py`, 2 plates, recipe sled) passed in a
-  container started from the generated `compose.release.yaml` (73 s). Next: commit and tag (user), `./release.sh`
-  (about 17 GB free memory, or the parallelism cap below first; `make install` first: the installed `flexcompose`
-  1.2.0 still adds `ssh: [default]`), a run on the machine; VS Code on Linux, then Windows.
+  container started from the generated `compose.release.yaml` (73 s). Committed and tagged `v0.1.0-rc1` by the user
+  2026-11-26. The first `./release.sh` (user, 2026-11-26 11:34) ran out of memory with 10 GB available: a `cc1plus`
+  in the image build triggered the OOM killer, which killed VS Code; no bundle. Next: `./release.sh` again with
+  about 17 GB free, or the parallelism cap below first; `make install` (the installed `flexcompose` predates
+  bda5329 and still adds `target: release`, harmless for the app); a run on the machine; VS Code on Linux, then
+  Windows.
 - **PolyMX: what a real cycle on the cell still needs** (read from the app's docs and launch files 2026-11-26,
   nothing tried on hardware). The release runs `polymx_stack.launch.py` without arguments: real arm at
   `controller_ip` 127.0.0.1, gates closed, so the cell's values belong in the machine's override (`command:`). The
@@ -86,6 +89,13 @@ machine; the dev box in VS Code on Linux, then Windows.
   not a fixed list), and runs the check before `docker save`. Open: who owns `axis.toml` and `light-lift.toml`
   (measured on the machine; an edit there breaks the bundle's checksums), and the image name (0.0.5 is a local
   tag that two different builds carry).
+  Checksums and tuning on the machine (asked 2026-11-26): only `update.sh` checks `SHA256SUMS`, once, before
+  loading; an edit after that breaks only a second `update.sh` in that folder, and is lost at the next release.
+  Proposed, not decided: split by what a file follows. `machine.toml` follows the server version: in the bundle,
+  checksummed, changed through the repo. `axis.toml` and `light-lift.toml` follow the physical machine: outside
+  the release folders (next to the data), seeded from the bundle at the first install, kept across updates and
+  rollbacks, copied back to the repo by hand.
+  The integration repo is committed (556660f, 5ebe03e `chore: lock 0.1.0-rc1`) and `release-v0.1.0-rc1/` exists.
   `target: release` removed from the `release:build` fragment 2026-11-26 (uncommitted in the FlexCompose checkout,
   waiting for the user's commit). `build: .` now gets `BASE_IMAGE` in the long syntax (it was refused before).
   `BASE_IMAGE` injection, the other half of F2, stays.

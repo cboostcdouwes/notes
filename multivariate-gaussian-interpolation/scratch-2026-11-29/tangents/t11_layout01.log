@@ -1,0 +1,6 @@
+learned step true, continuous                   J 0.007 J^record 0.002 cycling 1/50 away after arrival 0.000
+learned step true at cell centres (0.5 step)    J 0.030 J^record 0.010 cycling 4/50 away after arrival 0.000
+learned step true at cell centres (0.25 step)   J 0.010 J^record 0.005 cycling 1/50 away after arrival 0.000
+true step    true, continuous                   J 0.001 J^record 0.001 cycling 0/50 away after arrival 0.000
+true step    true at cell centres (0.5 step)    J 0.032 J^record 0.010 cycling 2/50 away after arrival 0.000
+true step    true at cell centres (0.25 step)   J 0.009 J^record 0.004 cycling 1/50 away after arrival 0.000

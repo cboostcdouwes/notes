@@ -1,0 +1,43 @@
+Running as unit: run-p945868-i951786.scope; invocation ID: 01e4bd5d91c64fadb84ef618162b0628
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+run 20261128-222122-probe-plain: layout layout-01, hidden (400, 300), components 16, dimensions 8, fourier 0, learning rate 0.0005, step length 0.5; 10000 gradient steps, batch 256
+held-out pairs the door lengthens by more than 2 steps: 0
+held-out uniform pairs: true steps median 11.9, max 28.4, mean 11.9, finite True; near pairs: found 0.9988, true steps mean 2.95
+
+references (64 directions and the straight action, as `gcrl acting`):
+    (door-lengthened pairs: MSE 0.00)
+    (door-lengthened pairs: MSE 0.00)
+  stored learned time, true step     J 0.0646  J^record 0.0644   held-out MSE uniform 1.45, near 0.247
+  stored learned time, learned step  J 0.0628  J^record 0.0618
+  true time, learned step            J 0.0095  J^record 0.0012
+  true time, true step (floor)       J 0.0001  J^record 0.0001
+
+fit 'uniform' (near share 0.0):
+    (door-lengthened pairs: MSE 0.00)
+  step   2000  train MSE    2.534  held-out MSE uniform    0.206  near   0.101  | true step: J 0.0616  J^record 0.0613   (6 s)
+    (door-lengthened pairs: MSE 0.00)
+  step   4000  train MSE    0.189  held-out MSE uniform    0.159  near   0.062  | true step: J 0.0384  J^record 0.0381   (8 s)
+    (door-lengthened pairs: MSE 0.00)
+  step   6000  train MSE    0.147  held-out MSE uniform    0.121  near   0.064  | true step: J 0.0385  J^record 0.0383   (9 s)
+    (door-lengthened pairs: MSE 0.00)
+  step   8000  train MSE    0.116  held-out MSE uniform    0.101  near   0.060  | true step: J 0.0295  J^record 0.0294   (11 s)
+    (door-lengthened pairs: MSE 0.00)
+  step  10000  train MSE    0.097  held-out MSE uniform    0.079  near   0.043  | true step: J 0.0240  J^record 0.0240   (12 s)
+    (door-lengthened pairs: MSE 0.00)
+
+fit 'half near' (near share 0.5):
+    (door-lengthened pairs: MSE 0.00)
+  step   2000  train MSE    1.368  held-out MSE uniform    0.217  near   0.045  | true step: J 0.0827  J^record 0.0821   (8 s)
+    (door-lengthened pairs: MSE 0.00)
+  step   4000  train MSE    0.124  held-out MSE uniform    0.197  near   0.039  | true step: J 0.0733  J^record 0.0728   (13 s)
+    (door-lengthened pairs: MSE 0.00)
+  step   6000  train MSE    0.099  held-out MSE uniform    0.146  near   0.034  | true step: J 0.0650  J^record 0.0646   (18 s)
+    (door-lengthened pairs: MSE 0.00)
+  step   8000  train MSE    0.078  held-out MSE uniform    0.121  near   0.021  | true step: J 0.0575  J^record 0.0574   (22 s)
+    (door-lengthened pairs: MSE 0.00)
+  step  10000  train MSE    0.063  held-out MSE uniform    0.094  near   0.018  | true step: J 0.0479  J^record 0.0478   (25 s)
+    (door-lengthened pairs: MSE 0.00)
+
+summary (final):
+  fit uniform    MSE uniform    0.079 near   0.043 | true step J 0.0240  J^record 0.0240 | learned step J 0.0238  J^record 0.0230
+  fit half near  MSE uniform    0.094 near   0.018 | true step J 0.0479  J^record 0.0478 | learned step J 0.0292  J^record 0.0281

@@ -1,0 +1,23 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+16384 positions x 197 velocities = 3227648 cells
+successor table (3227648, 17), off the grid 0.00000
+20261129-023129-momentum-areas-4seeds member 0: 12000 steps, variant momentum, goal map position, model_consistency 4, push_up 0.1, learning rate 0.0005, 10000 gradient steps
+held-out: 19755 pairs over 40 areas, true time median 14.0
+stored towers: ratios 1-6 1.23  6-12 1.07  12-20 1.10  20-60 1.11
+
+stored step model:
+  step   2500  learned / true 1-6 1.65  6-12 1.14  12-20 1.00  20-60 0.95
+  step   5000  learned / true 1-6 1.68  6-12 1.31  12-20 1.21  20-60 1.19
+  step   7500  learned / true 1-6 1.55  6-12 1.19  12-20 1.11  20-60 1.06
+  step  10000  learned / true 1-6 1.64  6-12 1.09  12-20 0.98  20-60 0.92
+  final: 1-6 1.64  6-12 1.09  12-20 0.98  20-60 0.92 | acting with these towers J 0.145 J^record 0.100
+
+true step:
+  step   2500  learned / true 1-6 1.72  6-12 1.04  12-20 0.90  20-60 0.86
+  step   5000  learned / true 1-6 1.58  6-12 1.24  12-20 1.15  20-60 1.11
+  step   7500  learned / true 1-6 1.46  6-12 1.04  12-20 0.99  20-60 0.98
+  step  10000  learned / true 1-6 1.82  6-12 1.22  12-20 1.12  20-60 1.08
+  final: 1-6 1.82  6-12 1.22  12-20 1.12  20-60 1.08 | acting with these towers J 0.164 J^record 0.131
+
+as trained: J 0.133 J^record 0.085
+exit 0

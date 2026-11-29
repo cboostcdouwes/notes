@@ -1,0 +1,12 @@
+[750 steps] f0 p2          free 0.156  cut (3670) 0.318 / beyond 0.64  door 0.273 / past the line 0.46  ops per call 2.45e+05
+[750 steps] f0 p3          free 0.231  cut (3670) 0.291 / beyond 0.53  door 0.280 / past the line 0.44  ops per call 2.45e+05
+[750 steps] f0 p4          free 0.294  cut (3670) 0.277 / beyond 0.45  door 0.283 / past the line 0.42  ops per call 2.45e+05
+[750 steps] f64 p2         free 0.095  cut (3670) 0.164 / beyond 0.45  door 0.122 / past the line 0.46  ops per call 3.46e+05
+[750 steps] f64 p3         free 0.126  cut (3670) 0.167 / beyond 0.40  door 0.148 / past the line 0.52  ops per call 3.46e+05
+[750 steps] f64 p4         free 0.146  cut (3670) 0.184 / beyond 0.40  door 0.193 / past the line 0.64  ops per call 3.46e+05
+[2350 steps] f0 p2          free 0.125  cut (3670) 0.271 / beyond 0.57  door 0.236 / past the line 0.29  ops per call 2.45e+05
+[2350 steps] f0 p3          free 0.190  cut (3670) 0.249 / beyond 0.45  door 0.248 / past the line 0.28  ops per call 2.45e+05
+[2350 steps] f0 p4          free 0.252  cut (3670) 0.247 / beyond 0.40  door 0.267 / past the line 0.34  ops per call 2.45e+05
+[2350 steps] f64 p2         free 0.073  cut (3670) 0.122 / beyond 0.23  door 0.076 / past the line 0.04  ops per call 3.46e+05
+[2350 steps] f64 p3         free 0.089  cut (3670) 0.142 / beyond 0.33  door 0.080 / past the line 0.20  ops per call 3.46e+05
+[2350 steps] f64 p4         free 0.106  cut (3670) 0.152 / beyond 0.40  door 0.105 / past the line 0.43  ops per call 3.46e+05

@@ -1,0 +1,12 @@
+20261128-231918-one-way-door-now at 4000: 256 landmarks, scale 1.255, edges 3540
+as trained: stored graph J^record 0.0435; walked edges (K 4) 0.0398
+untrusted 20: stored graph J^record 0.0427; walked edges (K 4) 0.0408
+softness 0: stored graph J^record 0.0489; walked edges (K 4) 0.0397
+untrusted 20, softness 0: stored graph J^record 0.0514; walked edges (K 4) 0.0433
+nearest T: stored graph J^record 0.0434; walked edges (K 4) 0.0438
+20261128-233923-door-12k at 12000: 256 landmarks, scale 1.283, edges 3825
+as trained: stored graph J^record 0.0190; walked edges (K 4) 0.0293
+untrusted 20: stored graph J^record 0.0172; walked edges (K 4) 0.0270
+softness 0: stored graph J^record 0.0216; walked edges (K 4) 0.0325
+untrusted 20, softness 0: stored graph J^record 0.0206; walked edges (K 4) 0.0296
+nearest T: stored graph J^record 0.0295; walked edges (K 4) 0.0290

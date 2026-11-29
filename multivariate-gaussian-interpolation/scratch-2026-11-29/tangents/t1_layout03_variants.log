@@ -1,0 +1,35 @@
+== K 16 first x
+20261128-222123-probe-03 (layout-03, plain): 12000 positions, 1428 cells of 0.25, 6479 directed walked edges, resets 0
+  true 0-1000 (walled 13127, open 3334): learned d -0.02 |  0.99;  spectral plain  0.23 |  0.87;  spectral weighted  0.94 |  0.93;  hitting time  0.36 |  0.39;  walked path  1.00 |  0.96;  straight line  0.03 |  1.00
+  true 20-40 (walled 7913, open 26): learned d  0.09 |   -  ;  spectral plain  0.08 |   -  ;  spectral weighted  0.79 |   -  ;  hitting time  0.19 |   -  ;  walked path  0.98 |   -  ;  straight line  0.10 |   -  
+  true 40-1000 (walled 3004, open 0): learned d -0.18 |   -  ;  spectral plain  0.14 |   -  ;  spectral weighted  0.92 |   -  ;  hitting time  0.18 |   -  ;  walked path  0.98 |   -  ;  straight line -0.03 |   -  
+after one scale per measure (median true / measure over pairs with true >= 5): median |scaled - true| / true, walled | open
+  learned d 0.29 | 0.28;  spectral plain 0.27 | 1.66;  spectral weighted 0.16 | 0.65;  hitting time 0.61 | 0.72;  walked path 0.02 | 0.04;  straight line 0.29 | 0.54
+== K 8 first x
+20261128-222123-probe-03 (layout-03, plain): 12000 positions, 1428 cells of 0.25, 6479 directed walked edges, resets 0
+  true 0-1000 (walled 13127, open 3334): learned d -0.02 |  0.99;  spectral plain  0.27 |  0.93;  spectral weighted  0.93 |  0.93;  hitting time  0.36 |  0.39;  walked path  1.00 |  0.96;  straight line  0.03 |  1.00
+  true 20-40 (walled 7913, open 26): learned d  0.09 |   -  ;  spectral plain  0.11 |   -  ;  spectral weighted  0.77 |   -  ;  hitting time  0.19 |   -  ;  walked path  0.98 |   -  ;  straight line  0.10 |   -  
+  true 40-1000 (walled 3004, open 0): learned d -0.18 |   -  ;  spectral plain  0.12 |   -  ;  spectral weighted  0.86 |   -  ;  hitting time  0.18 |   -  ;  walked path  0.98 |   -  ;  straight line -0.03 |   -  
+after one scale per measure (median true / measure over pairs with true >= 5): median |scaled - true| / true, walled | open
+  learned d 0.29 | 0.28;  spectral plain 0.29 | 0.89;  spectral weighted 0.15 | 0.39;  hitting time 0.61 | 0.72;  walked path 0.02 | 0.04;  straight line 0.29 | 0.54
+== K 32 first x
+20261128-222123-probe-03 (layout-03, plain): 12000 positions, 1428 cells of 0.25, 6479 directed walked edges, resets 0
+  true 0-1000 (walled 13127, open 3334): learned d -0.02 |  0.99;  spectral plain  0.28 |  0.65;  spectral weighted  0.93 |  0.93;  hitting time  0.36 |  0.39;  walked path  1.00 |  0.96;  straight line  0.03 |  1.00
+  true 20-40 (walled 7913, open 26): learned d  0.09 |   -  ;  spectral plain  0.12 |   -  ;  spectral weighted  0.78 |   -  ;  hitting time  0.19 |   -  ;  walked path  0.98 |   -  ;  straight line  0.10 |   -  
+  true 40-1000 (walled 3004, open 0): learned d -0.18 |   -  ;  spectral plain  0.28 |   -  ;  spectral weighted  0.89 |   -  ;  hitting time  0.18 |   -  ;  walked path  0.98 |   -  ;  straight line -0.03 |   -  
+after one scale per measure (median true / measure over pairs with true >= 5): median |scaled - true| / true, walled | open
+  learned d 0.29 | 0.28;  spectral plain 0.27 | 1.71;  spectral weighted 0.16 | 0.71;  hitting time 0.61 | 0.72;  walked path 0.02 | 0.04;  straight line 0.29 | 0.54
+== K 16 first 4000
+20261128-222123-probe-03 (layout-03, plain): 4000 positions, 1229 cells of 0.25, 3286 directed walked edges, resets 0
+  true 0-1000 (walled 12860, open 3601): learned d -0.02 |  0.99;  spectral plain  0.14 |  0.85;  spectral weighted  0.85 |  0.95;  hitting time  0.40 |  0.43;  walked path  0.98 |  0.91;  straight line  0.02 |  1.00
+  true 20-40 (walled 8208, open 41): learned d  0.07 |  0.60;  spectral plain  0.05 |  0.14;  spectral weighted  0.60 |  0.14;  hitting time  0.22 |  0.09;  walked path  0.94 |  0.40;  straight line  0.07 |  0.99
+  true 40-1000 (walled 2626, open 0): learned d -0.18 |   -  ;  spectral plain  0.25 |   -  ;  spectral weighted  0.70 |   -  ;  hitting time  0.14 |   -  ;  walked path  0.94 |   -  ;  straight line -0.06 |   -  
+after one scale per measure (median true / measure over pairs with true >= 5): median |scaled - true| / true, walled | open
+  learned d 0.26 | 0.22;  spectral plain 0.28 | 1.59;  spectral weighted 0.18 | 0.50;  hitting time 0.31 | 0.69;  walked path 0.04 | 0.07;  straight line 0.26 | 0.47
+== K 16 first 2000
+20261128-222123-probe-03 (layout-03, plain): 2000 positions, 945 cells of 0.25, 1814 directed walked edges, resets 0
+  true 0-1000 (walled 13072, open 3655): learned d -0.09 |  0.99;  spectral plain -0.21 |  0.77;  spectral weighted  0.85 |  0.87;  hitting time  0.38 |  0.33;  walked path  0.96 |  0.83;  straight line -0.04 |  1.00
+  true 20-40 (walled 7856, open 54): learned d  0.06 |  0.68;  spectral plain -0.07 |  0.04;  spectral weighted  0.56 |  0.09;  hitting time  0.21 |  0.22;  walked path  0.88 |  0.21;  straight line  0.05 |  0.99
+  true 40-1000 (walled 3301, open 0): learned d -0.20 |   -  ;  spectral plain -0.14 |   -  ;  spectral weighted  0.68 |   -  ;  hitting time  0.18 |   -  ;  walked path  0.90 |   -  ;  straight line -0.06 |   -  
+after one scale per measure (median true / measure over pairs with true >= 5): median |scaled - true| / true, walled | open
+  learned d 0.30 | 0.26;  spectral plain 0.35 | 1.31;  spectral weighted 0.19 | 0.41;  hitting time 0.49 | 0.75;  walked path 0.06 | 0.12;  straight line 0.30 | 0.52

@@ -1,0 +1,16 @@
+layout-02: 20261128-203412-poses-2:0 vs 20261128-203412-poses-2:1; 272 free points, walled pairs 32952, open 28310
+scale (median d/true on open pairs): a 1.077, b 1.077; raw corr(Da, Db) all pairs 0.961
+  true  2- 5: walled 0, open 7604 (too few)
+  true  5-10: walled     44 |da-db| median 0.56 (mean 0.98); open  10896 median 0.35 (mean 0.44); ratio 1.61; mean d / true walled 1.12 open 1.01; AUC(gap tells walled from open) 0.68; walled under-estimate median -1.0 steps
+  true 10-20: walled   6404 |da-db| median 1.24 (mean 1.81); open   8042 median 0.47 (mean 0.54); ratio 2.64; mean d / true walled 1.03 open 1.00; AUC(gap tells walled from open) 0.77; walled under-estimate median -0.4 steps
+  true 20-40: walled 23612, open 12 (too few)
+  true 40-80: walled 2892, open 0 (too few)
+Spearman(|da-db|, under-estimate) all pairs 0.490; relative forms 0.433
+  a   : walled median d/true 0.842, open 1.000; walled corr with true 0.850
+  b   : walled median d/true 1.010, open 1.000; walled corr with true 0.952
+  max : walled median d/true 1.012, open 1.029; walled corr with true 0.953
+  mean: walled median d/true 0.921, open 1.001; walled corr with true 0.941
+pairs with true >= 5: 64312; under-estimated by >= max(3, 25 %): 1329; within 10 %: 44015
+  flag |da-db| >= 1.0: catches 92.93% of under-estimated, flags 37.79% of right ones; under-estimated share among flagged 4.01% (base 2.07%)
+  flag |da-db| >= 2.0: catches 87.21% of under-estimated, flags 20.13% of right ones; under-estimated share among flagged 5.52% (base 2.07%)
+  flag |da-db| >= 3.0: catches 78.56% of under-estimated, flags 13.87% of right ones; under-estimated share among flagged 5.99% (base 2.07%)

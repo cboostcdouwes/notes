@@ -1,0 +1,10 @@
+20261128-222123-probe-03 cell 0.25: 12000 steps, 1434 cells, 6517 walked edges, out-degree max 16, cells with more than 11 successors 16
+20261128-222123-probe-03 cell 0.125: 12000 steps, 3610 cells, 9197 walked edges, out-degree max 25, cells with more than 11 successors 35
+20261128-230356-probe-03-s1 cell 0.25: 12000 steps, 1433 cells, 5804 walked edges, out-degree max 16, cells with more than 11 successors 7
+20261128-230356-probe-03-s1 cell 0.125: 12000 steps, 3465 cells, 8195 walked edges, out-degree max 19, cells with more than 11 successors 32
+20261128-235003-untrusted20-02 cell 0.25: 12000 steps, 1229 cells, 7345 walked edges, out-degree max 17, cells with more than 11 successors 49
+20261128-235003-untrusted20-02 cell 0.125: 12000 steps, 3789 cells, 9880 walked edges, out-degree max 24, cells with more than 11 successors 53
+20261128-235038-untrusted20-01 cell 0.25: 4000 steps, 1177 cells, 3554 walked edges, out-degree max 11, cells with more than 11 successors 0
+20261128-235038-untrusted20-01 cell 0.125: 4000 steps, 2490 cells, 3884 walked edges, out-degree max 11, cells with more than 11 successors 0
+20261128-233923-door-12k cell 0.25: 12000 steps, 1239 cells, 6693 walked edges, out-degree max 16, cells with more than 11 successors 19
+20261128-233923-door-12k cell 0.125: 12000 steps, 3566 cells, 9209 walked edges, out-degree max 27, cells with more than 11 successors 35

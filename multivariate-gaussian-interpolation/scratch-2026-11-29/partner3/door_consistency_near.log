@@ -1,0 +1,5 @@
+20261129-003415-door-consistency-near: 3999 steps; rightward crossings 5 (at steps [ 155 1011 1285 2157 2641]); stopped on the line 200; within 1 unit of the door 439
+  g 0.25 left: learned 1.42, door 15.81, plain 1.00; back (g to s) learned 1.31, true 1.00; target learned step 1.89, true step 1.73
+  g 0.5 left: learned 2.16, door 15.69, plain 1.50; back (g to s) learned 1.98, true 1.50; target learned step 2.62, true step 2.47
+  g 1.0 left: learned 3.62, door 15.79, plain 2.50; back (g to s) learned 3.29, true 2.50; target learned step 4.06, true step 3.91
+  g 2.0 left: learned 6.49, door 16.58, plain 4.50; back (g to s) learned 5.77, true 4.50; target learned step 6.90, true step 6.74

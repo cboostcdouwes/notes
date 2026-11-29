@@ -1,0 +1,41 @@
+Running as unit: run-p822759-i828846.scope; invocation ID: 7d41b9c07c394aa89540a96094510640
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
+run 20261128-222123-probe-03: 12000 recorded steps; batch 256, push_up 0.1, model_consistency 4, consistency_weight 1.0, bound_rate 0.0, bound_by_length False, model_bounds 0; 10000 gradient steps, variants acdb
+held-out pairs per bin: 10-20: 1971, 20-40: 3280, 40-70: 1257
+
+stored learned time (run's last evaluation): ratios 10-20 1.106  20-40 0.813  40-70 0.301 | true step J 0.2846 J^rec 0.2631 | stored model J 0.3242 J^rec 0.2965
+copy of the update vs the part's own, 30 steps: largest weight difference 0.00e+00
+
+variant a  as is:
+  step   2500  ratios 10-20 1.052  20-40 0.784  40-70 0.288 | true step J 0.2868 J^rec 0.2650   (7 s)
+  step   5000  ratios 10-20 1.077  20-40 0.823  40-70 0.313 | true step J 0.2970 J^rec 0.2728   (16 s)
+  step   7500  ratios 10-20 1.103  20-40 0.852  40-70 0.330 | true step J 0.2852 J^rec 0.2641   (22 s)
+  step  10000  ratios 10-20 1.137  20-40 0.888  40-70 0.367 | true step J 0.2590 J^rec 0.2382   (30 s)
+  final: ratios 10-20 1.137  20-40 0.888  40-70 0.367 | true step J 0.2590 J^rec 0.2382 | stored model J 0.2861 J^rec 0.2544
+
+variant c  + oracle push behind walls:
+  step   2500  ratios 10-20 1.249  20-40 0.976  40-70 0.451 | true step J 0.2549 J^rec 0.2389   (11 s)
+  step   5000  ratios 10-20 1.232  20-40 0.994  40-70 0.578 | true step J 0.2429 J^rec 0.2292   (24 s)
+  step   7500  ratios 10-20 1.217  20-40 1.022  40-70 0.615 | true step J 0.2270 J^rec 0.2168   (35 s)
+  step  10000  ratios 10-20 1.251  20-40 1.028  40-70 0.661 | true step J 0.2240 J^rec 0.2136   (45 s)
+  final: ratios 10-20 1.251  20-40 1.028  40-70 0.661 | true step J 0.2240 J^rec 0.2136 | stored model J 0.2450 J^rec 0.2243
+
+variant d  + hard push, 4 least-time batch goals:
+  step   2500  ratios 10-20 1.240  20-40 0.889  40-70 0.358 | true step J 0.2561 J^rec 0.2388   (25 s)
+  step   5000  ratios 10-20 1.252  20-40 0.906  40-70 0.374 | true step J 0.2684 J^rec 0.2522   (52 s)
+  step   7500  ratios 10-20 1.289  20-40 0.956  40-70 0.401 | true step J 0.2642 J^rec 0.2494   (71 s)
+  step  10000  ratios 10-20 1.309  20-40 0.967  40-70 0.404 | true step J 0.2690 J^rec 0.2503   (89 s)
+  final: ratios 10-20 1.309  20-40 0.967  40-70 0.404 | true step J 0.2690 J^rec 0.2503 | stored model J 0.2992 J^rec 0.2708
+
+variant b  push-up x10:
+  step   2500  ratios 10-20 1.460  20-40 1.105  40-70 0.409 | true step J 0.2804 J^rec 0.2589   (10 s)
+  step   5000  ratios 10-20 1.435  20-40 1.084  40-70 0.402 | true step J 0.2801 J^rec 0.2599   (21 s)
+  step   7500  ratios 10-20 1.468  20-40 1.139  40-70 0.433 | true step J 0.2774 J^rec 0.2558   (27 s)
+  step  10000  ratios 10-20 1.514  20-40 1.173  40-70 0.453 | true step J 0.2721 J^rec 0.2492   (34 s)
+  final: ratios 10-20 1.514  20-40 1.173  40-70 0.453 | true step J 0.2721 J^rec 0.2492 | stored model J 0.3023 J^rec 0.2743
+
+summary (final):
+  a  as is                                   ratios 10-20 1.137  20-40 0.888  40-70 0.367 | true step J 0.2590 J^rec 0.2382 | stored model J 0.2861 J^rec 0.2544
+  c  + oracle push behind walls              ratios 10-20 1.251  20-40 1.028  40-70 0.661 | true step J 0.2240 J^rec 0.2136 | stored model J 0.2450 J^rec 0.2243
+  d  + hard push, 4 least-time batch goals   ratios 10-20 1.309  20-40 0.967  40-70 0.404 | true step J 0.2690 J^rec 0.2503 | stored model J 0.2992 J^rec 0.2708
+  b  push-up x10                             ratios 10-20 1.514  20-40 1.173  40-70 0.453 | true step J 0.2721 J^rec 0.2492 | stored model J 0.3023 J^rec 0.2743
