@@ -1,0 +1,28 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/sprite-screen/.venv` and will be ignored; use `--active` to target the active environment instead
+recorded tree-10: 21492 steps, cells seen 687 (23 s)
+oracle       false nn 0.002 (cells 786)
+    radius 0.5 median steps: landmarks  1523 merged 0.000 purity 0.84; split  1523 merged 0.000
+    radius 1 median steps: landmarks   585 merged 0.000 purity 0.65; split   586 merged 0.000
+    radius 2 median steps: landmarks   216 merged 0.001 purity 0.39; split   275 merged 0.001
+    radius 4 median steps: landmarks    70 merged 0.063 purity 0.15; split   213 merged 0.016
+  (3 s)
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/sprite-screen/.venv` and will be ignored; use `--active` to target the active environment instead
+recorded tree-10: 21492 steps, cells seen 687 (0 s)
+inverse      false nn 0.024 (cells 786)
+    radius 0.5 median steps: landmarks  2987 merged 0.004 purity 0.80; split  3044 merged 0.004
+    radius 1 median steps: landmarks   269 merged 0.027 purity 0.36; split   300 merged 0.024
+    radius 2 median steps: landmarks    39 merged 0.141 purity 0.13; split   201 merged 0.052
+    radius 4 median steps: landmarks     5 merged 0.257 purity 0.10; split   182 merged 0.094
+  (20 s)
+temporal     false nn 0.046 (cells 786)
+    radius 0.5 median steps: landmarks  8656 merged 0.000 purity 0.92; split  8656 merged 0.000
+    radius 1 median steps: landmarks  2950 merged 0.011 purity 0.71; split  3001 merged 0.011
+    radius 2 median steps: landmarks   335 merged 0.034 purity 0.28; split   337 merged 0.034
+    radius 4 median steps: landmarks    46 merged 0.127 purity 0.10; split    82 merged 0.103
+  (25 s)
+both         false nn 0.029 (cells 786)
+    radius 0.5 median steps: landmarks 11885 merged 0.000 purity 0.99; split 11885 merged 0.000
+    radius 1 median steps: landmarks  3801 merged 0.006 purity 0.79; split  3932 merged 0.006
+    radius 2 median steps: landmarks   384 merged 0.022 purity 0.34; split   402 merged 0.022
+    radius 4 median steps: landmarks    46 merged 0.123 purity 0.11; split   155 merged 0.063
+  (31 s)
