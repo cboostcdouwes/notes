@@ -79,6 +79,11 @@ lifts a rule, update it here in the same step.
   - How: the default test run is the fast set; tests that cannot be made fast enough are marked `slow` and run only
     on the user's word, and so do the canaries. This replaces "after a change to shared code the canaries must say
     as stored" for runs of my own.
+  - Sharpened by the user on 2026-12-01, after the fast set had grown to 34 s: "all the test must run on a single
+    core in 10s. Make it however fast is possible", fast tests only, the compile cache kept (chosen over removing
+    it, which made a cold run of `gcrl`'s fast tests 133 s), and only the tests a change touches run by default
+    (testmon, chosen from four options). So: every fast test, all suites in one process on one CPU core, within
+    10 s with the cache warm (`./tests.sh --all`); the default run is the touched ones.
   - Ends when the user says so.
 
 ## Temporary rules: experiment size
@@ -225,11 +230,13 @@ lifts a rule, update it here in the same step.
   `--plot-only` redraws a figure from the records without training; `--label NAME` keeps a try-out apart from the
   method's own runs; `--question NAME` ties a run to a question of the plan. From anywhere:
   `uv run gcrl train|sweep|figure METHOD NUMBER ...`. Runs with the same seed and settings repeat exactly.
-- **Tests:** `./tests.sh` in the project root runs the fast tests of all three suites side by side, about 9 s with
-  the compile cache warm (the 10-second rule above); `./tests.sh --slow` runs every test, the canaries included,
-  only on the user's word. The tests marked `slow` are each suite's dearest, left out so that the fast run keeps
-  the most tests within the time (chosen 2026-11-27 from every test's time); a new test that trains, or takes over
-  about 0.3 s, is marked `slow` (`./tests.sh` names a fast test over 2 s). After a change to the packages' code the
+- **Tests:** `./tests.sh` in the project root runs, in one process on the CPU pinned to one core, the fast tests
+  that the changes since its last run touch (testmon; about 3 s when nothing changed); `./tests.sh --all` runs every
+  fast test, within 10 s with the compile cache warm (the 10-second rule above), and names each over 0.1 s;
+  `./tests.sh --slow` runs every test on the GPU, the canaries included, only on the user's word. Before a merge:
+  `--all`. The tests marked `slow` are left out so that the fast run fits the time; a new test that trains, or
+  takes over about 0.05 s, is marked `slow`. Slow tests are dropped by the root `conftest.py`, not by `-m` (testmon
+  stops choosing when `-m` is given). The compile cache drops the entries used longest ago. After a change to the packages' code the
   first run takes longer: it compiles what changed and rebuilds the viewer tests' two runs (kept per state of the
   code in `~/.cache/multivariate-gaussian-interpolation/test-folders`). The canaries:
   `uv run python -m gcrl.canaries` (about 20 s warm), also on the user's word; a change meant to alter the numbers
