@@ -1,0 +1,27 @@
+# code_bench, branch work/pictures; one covering play (oracle planner); inverse code 20000 gradient steps, seed 0
+recorded layout-02 through picture-walls, mlp encoder: 7344 steps, cells seen 272 (62 s)
+oracle       false nn 0.000 (cells 272)
+    radius 0.5 median steps: landmarks   637 merged 0.000 purity 0.80; split   649 merged 0.000
+    radius 1 median steps: landmarks   208 merged 0.000 purity 0.56; split   326 merged 0.000
+    radius 2 median steps: landmarks    67 merged 0.000 purity 0.30; split   301 merged 0.000
+    radius 4 median steps: landmarks    21 merged 0.263 purity 0.13; split   294 merged 0.004
+  (3 s)
+screen       false nn 0.000 (cells 272)
+    radius 0.5 median steps: landmarks   802 merged 0.000 purity 0.79; split   808 merged 0.000
+    radius 1 median steps: landmarks   229 merged 0.000 purity 0.50; split   350 merged 0.000
+    radius 2 median steps: landmarks     1 merged 0.908 purity 0.02; split     1 merged 0.908
+    radius 4 median steps: landmarks     1 merged 0.908 purity 0.02; split     1 merged 0.908
+  (52 s)
+inverse      false nn 0.002 (cells 272)
+    radius 0.5 median steps: landmarks   643 merged 0.000 purity 0.79; split   654 merged 0.000
+    radius 1 median steps: landmarks   180 merged 0.050 purity 0.51; split   314 merged 0.035
+    radius 2 median steps: landmarks    21 merged 0.519 purity 0.15; split   266 merged 0.181
+    radius 4 median steps: landmarks     4 merged 0.720 purity 0.06; split   272 merged 0.199
+  (46 s)
+recorded layout-02 through picture-walls, conv encoder: 7344 steps, cells seen 272 (0 s)
+inverse      false nn 0.000 (cells 272)
+    radius 0.5 median steps: landmarks   669 merged 0.000 purity 0.79; split   676 merged 0.000
+    radius 1 median steps: landmarks   207 merged 0.000 purity 0.55; split   328 merged 0.000
+    radius 2 median steps: landmarks    38 merged 0.351 purity 0.23; split   288 merged 0.082
+    radius 4 median steps: landmarks     5 merged 0.728 purity 0.08; split   168 merged 0.402
+  (259 s)

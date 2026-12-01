@@ -1,0 +1,1 @@
+# coverage_learned, branch work/pictures (from d965aa7, before the lead's landmark change); layout-02, seeds 0-1, 3 steps per part (7344 steps), inverse code, radius 1, MLP encoder; compare plain 0.69 / sprite 0.48 / random 0.54 (4 seeds, findings 516-518)

@@ -1,0 +1,32 @@
+# Stage 2 item 2: the maze as a picture (branch work/pictures)
+
+## The screens (gcrl.difficulties picture-agent, picture-walls)
+Pixel = one step (0.5 units); picture covers the bounds plus half the agent square (1 pixel) on each side:
+layout-02 30 x 30 = 900 values, tree-10 44 x 44 = 1936. Agent: filled 2 x 2 pixel square, each pixel the share it covers
+(area anti-aliasing); walls (picture-walls) at 0.5, floor 0, agent 1 opaque over walls. No noise: the question is the
+picture itself (exact position, a layout drawn); noise is the sprite's question, one change at a time.
+
+picture_design.py (free positions, 20000 pairs per distance; screen distance = L2 over pixels in [0, 1]):
+layout-02 picture-agent 30x30: 1 step apart least 1.192, 1st pct 1.227; 2 steps least 1.937; read-back error <= 9.5e-07 units
+layout-02 picture-walls 30x30: 1 step apart least 0.982, 1st pct 1.100; 2 steps least 1.670; read-back <= 1.9e-06
+tree-10   picture-agent 44x44: 1 step apart least 1.192, 1st pct 1.229; 2 steps least 1.938; read-back <= 2.9e-06
+tree-10   picture-walls 44x44: 1 step apart least 0.899, 1st pct 1.006; 2 steps least 1.632; read-back <= 2.9e-06
+(Disjoint squares differ by 2.83: distances saturate after about 2 steps, as the blob's did after a few widths.)
+
+## Predictions (written before the runs)
+Offline, code_bench.py, one covering play (oracle planner), inverse code 20000 gradient steps, layout-02 (7344 steps) and
+tree-10 (21492 steps), compared to: tree-10 sprite MLP inverse false nn 0.024, radius-1 landmarks 269 merged 0.027
+(scratch-2026-11-29/code_bench_sprite.log).
+- picture-agent, MLP: like the sprite (exact position, no noise): false nn 0.02-0.05, merged at radius 1 under 0.05.
+  The MLP is enough.
+- picture-agent, conv: about the MLP's numbers, at most slightly better; no decisive gain, since the MLP already has
+  exact positions and the play covers every place it is asked about.
+- picture-walls vs picture-agent: the walls are a constant background, so to either encoder they are a fixed input
+  offset (to the MLP's first layer exactly a bias change, apart from the pixels the agent covers over a wall). The
+  inverse loss ignores them: false nn and merged within seed noise of picture-agent. A reconstruction-style code would
+  spend capacity on them; none is run here.
+- screen itself as a code: false nn near 0 on both pictures (exact screens, a step a pixel).
+Online, coverage_learned.py, layout-02, 2 seeds, 3 steps per part (7344 steps), same code for all screens:
+- plain about 0.69 (as before, unless the lead's landmark change is in this tree: it is not, this branch is from d965aa7);
+  picture-agent MLP 0.50-0.65 (like the sprite 0.48 or better, as there is no noise); picture-walls within 0.03 of
+  picture-agent.

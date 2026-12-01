@@ -1,0 +1,6 @@
+doorkey-8x8  symbolic learned-moving0 states   696 parts   964 horizon  2892: area 0.319 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.170, 0.314, 0.357, 0.371; steps to 0.95: -; to all: -; 21.7 ms per step; places seen 48 of 120, object changes 2 of 4; screen 192 values, landmarks 78 (true states 696), purity 0.68, inverse loss 1.11
+2632 nearest calls, 149 new landmarks between rebuilds; radii [1.2771 2.3565 2.796  2.8438 3.3149 3.4666 3.6473 3.6051 3.9532 2.5939
+ 3.4426 3.615 ]
+doorkey-8x8  rgb      learned-moving0 states   696 parts   964 horizon  2892: area 0.319 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.187, 0.279, 0.361, 0.388; steps to 0.95: -; to all: -; 17.9 ms per step; places seen 48 of 120, object changes 2 of 4; screen 12288 values, landmarks 64 (true states 696), purity 0.63, inverse loss 1.32
+2632 nearest calls, 94 new landmarks between rebuilds; radii [2.2457 2.6227 2.8698 2.5027 3.1228 3.1049 3.5113 3.8103 3.8678 3.5273
+ 3.7942 3.8107]
