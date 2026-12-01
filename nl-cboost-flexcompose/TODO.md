@@ -52,7 +52,9 @@ machine; the dev box in VS Code on Linux, then Windows.
      effect: Dev Containers copies the host's `~/.gitconfig`, including its github.com-specific
      `!/usr/bin/gh auth git-credential` helper. The box has no `gh`, so each HTTPS fetch prints
      `/usr/bin/gh: not found` twice before the forwarding helper succeeds. This is harmless noise; fix it in the base
-     image or the host config. Next: switch the URLs.
+     image or the host config. PolyMX switched to HTTPS 2026-12-01 (app fc95747, integration 27ee59f, relocked with
+     SSH disabled). Next: the starters (`templates/*/dependencies.repos`, their READMEs and devcontainer comments,
+     README, design §13, `private-clones` now verified for HTTPS too).
   3. PolyMX. The app: done 2026-11-24, uncommitted (`Dockerfile` two stages with the pip wheel paths under
      `src/deps/`, `.dockerignore`, two comments); its image built from the checkout without an agent
      (`polymx-qc:test-noclone`, 3.8 GB, 15 packages, the four libraries import, no compiled source), with capped
@@ -75,11 +77,11 @@ machine; the dev box in VS Code on Linux, then Windows.
   about 17 GB free, or the parallelism cap below first; `make install` (the installed `flexcompose` predates
   bda5329 and still adds `target: release`, harmless for the app); a run on the machine; VS Code on Linux, then
   Windows.
-- **PolyMX: relock after the app's rename** (2026-12-01). GitHub renamed the app to `nl-polymx-aqc-application`.
-  The integration repo's `dependencies.repos`, `flexcompose.yaml`, README and devcontainer now use the new name, and
-  the checkout folder is renamed. `lock.repos` still has the old name and hash, so `release.sh` refuses it.
-  `./lock.sh` needs `cdr` (nl-cboost-ros-tools), which is not installed here. The integration repo itself is now
-  `Cboostbv/nl-polymx-aqc` on GitHub, but its README clone URL and its folder still use the old name.
+- PolyMX repo renames (2026-12-01, done): GitHub renamed the app to `nl-polymx-aqc-application` and the integration
+  repo to `nl-polymx-aqc`. Both app checkouts, their boxes' project names and the notes folder follow; `cdr` is on
+  the host (`uv tool install`); relocked (27ee59f). The integration repo's local folder still has the old name
+  (renaming it gives its box a new project and an empty workspace volume). The lock changed after `v0.1.0-rc1`, so
+  the next release needs a new tag.
 - **PolyMX: what a real cycle on the cell still needs** (read from the app's docs and launch files 2026-11-26,
   nothing tried on hardware). The release runs `polymx_stack.launch.py` without arguments: real arm at
   `controller_ip` 127.0.0.1, gates closed, so the cell's values belong in the machine's override (`command:`). The
