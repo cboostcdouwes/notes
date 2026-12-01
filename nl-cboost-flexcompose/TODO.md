@@ -45,6 +45,14 @@ machine; the dev box in VS Code on Linux, then Windows.
      box through Dev Containers' credential sharing; SSH users map with `url."git@github.com:".insteadOf`. Until
      that check, `private-clones` (any git credential) is verified for SSH only; design §13 still says Dev
      Containers forwards the SSH agent.
+     **Checked 2026-12-01: HTTPS works.** In the PolyMX integration box (`nl-polymx-automated-qc-app-1`, VS Code
+     attached), with SSH disabled (`GIT_SSH_COMMAND=false`, no agent, no prompts), a private repo cloned over HTTPS
+     through Dev Containers' forwarding helper. That helper reaches the host's `gh auth git-credential`, and it only
+     works while a VS Code window is attached (a plain `docker exec` shell lacks `REMOTE_CONTAINERS_IPC`). Side
+     effect: Dev Containers copies the host's `~/.gitconfig`, including its github.com-specific
+     `!/usr/bin/gh auth git-credential` helper. The box has no `gh`, so each HTTPS fetch prints
+     `/usr/bin/gh: not found` twice before the forwarding helper succeeds. This is harmless noise; fix it in the base
+     image or the host config. Next: switch the URLs.
   3. PolyMX. The app: done 2026-11-24, uncommitted (`Dockerfile` two stages with the pip wheel paths under
      `src/deps/`, `.dockerignore`, two comments); its image built from the checkout without an agent
      (`polymx-qc:test-noclone`, 3.8 GB, 15 packages, the four libraries import, no compiled source), with capped
@@ -67,6 +75,11 @@ machine; the dev box in VS Code on Linux, then Windows.
   about 17 GB free, or the parallelism cap below first; `make install` (the installed `flexcompose` predates
   bda5329 and still adds `target: release`, harmless for the app); a run on the machine; VS Code on Linux, then
   Windows.
+- **PolyMX: relock after the app's rename** (2026-12-01). GitHub renamed the app to `nl-polymx-aqc-application`.
+  The integration repo's `dependencies.repos`, `flexcompose.yaml`, README and devcontainer now use the new name, and
+  the checkout folder is renamed. `lock.repos` still has the old name and hash, so `release.sh` refuses it.
+  `./lock.sh` needs `cdr` (nl-cboost-ros-tools), which is not installed here. The integration repo itself is now
+  `Cboostbv/nl-polymx-aqc` on GitHub, but its README clone URL and its folder still use the old name.
 - **PolyMX: what a real cycle on the cell still needs** (read from the app's docs and launch files 2026-11-26,
   nothing tried on hardware). The release runs `polymx_stack.launch.py` without arguments: real arm at
   `controller_ip` 127.0.0.1, gates closed, so the cell's values belong in the machine's override (`command:`). The
@@ -89,15 +102,14 @@ machine; the dev box in VS Code on Linux, then Windows.
   not a fixed list), and runs the check before `docker save`. Open: who owns `axis.toml` and `light-lift.toml`
   (measured on the machine; an edit there breaks the bundle's checksums), and the image name (0.0.5 is a local
   tag that two different builds carry).
-  Checksums and tuning on the machine (asked 2026-11-26): only `update.sh` checks `SHA256SUMS`, once, before
-  loading; an edit after that breaks only a second `update.sh` in that folder, and is lost at the next release.
-  Proposed, not decided: split by what a file follows. `machine.toml` follows the server version: in the bundle,
-  checksummed, changed through the repo. `axis.toml` and `light-lift.toml` follow the physical machine: outside
-  the release folders (next to the data), seeded from the bundle at the first install, kept across updates and
-  rollbacks, copied back to the repo by hand.
+  Configuration files (decided 2026-11-30, user: all files handled the same, a colored warning when changed): built
+  in the integration starter, uncommitted step. The bundle carries `config/`, `SHA256SUMS` covers every file;
+  `start.sh` keeps `releases/config/` (shared by all releases, what the services mount as `../config/...`) and
+  `releases/config.released/`; an edited file stays and gets a yellow warning at every start, an unedited one follows
+  the release, also on a rollback. e2e 53 checks pass. Next for PolyMX: a `config/` in the integration repo once the
+  server is a service of this machine; `--check-config` before `docker save` is still open.
   The integration repo is committed (556660f, 5ebe03e `chore: lock 0.1.0-rc1`) and `release-v0.1.0-rc1/` exists.
-  `target: release` removed from the `release:build` fragment 2026-11-26 (uncommitted in the FlexCompose checkout,
-  waiting for the user's commit). `build: .` now gets `BASE_IMAGE` in the long syntax (it was refused before).
+  `target: release` removed from the `release:build` fragment 2026-11-26 (committed, bda5329). `build: .` now gets `BASE_IMAGE` in the long syntax (it was refused before).
   `BASE_IMAGE` injection, the other half of F2, stays.
   The validated middleware (patched Fast DDS, rclpy backport, `scripts/with-validated-runtime.sh`) is not in the
   image. The ledger, datastore and captures are in `~/.local/state/polymx/` in the container: no volume, lost at
