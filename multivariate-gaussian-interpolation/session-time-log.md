@@ -236,3 +236,14 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 10:01 | 11:15 | coordination, tools, design | owner: generalize to higher dimensions, then "overfit on the maze"; box3/box4, n-D classes and search, curved/noisy/blob embeddings, local scale, landmark cells; viewer fix for boxes and embeddings; queue to 2 slots; offline slot wrapper |
 | 11:15 | 11:45 | wind-down | partners 1, 2, 4 stopped on the owner's word; last merges; 32 merged worktrees removed; blob probes (partner 3) |
 | 11:45 | 12:00 | writing | README outcome, `TODO.md`, time log, report |
+
+## 2026-12-01, evening to 2026-12-02 03:40: tests to 10 s, then stage 2 item 0 (a session of four hours from 23:39)
+
+| From | To | Kind | What |
+|---|---|---|---|
+| ~21:00 | 23:39 | planning, tools | session plan for goal 2; owner decisions (canaries rewritten, four closed); tests: one process on one core, testmon, the compile cache by last use, two partners' speed-ups, 143 tests to slow (8.0 s) |
+| 23:39 | 00:10 | start, coordination | working trees, three partners started (operation count, NAVIX, the maze as a picture) |
+| 00:10 | 00:50 | analysis, runs | the map under screen noise: diagnostics, hold margin and predictive code refuted |
+| 00:50 | 01:00 | tools | the owner's new rule: long commands on the live page (`gcrl.long_runs`), merged; partners told |
+| 01:00 | 02:20 | runs, merges | near tries, follow, inverse metric, refresh; generalisation to tree-10 and momentum fails; partners' reports, two of them blocked from committing; the count merged |
+| 02:20 | 03:40 | runs, writing | paired tree-10 checks at the cheap setting (refresh, radius); findings 520-525, README, `APPROACH.md`, this list |
