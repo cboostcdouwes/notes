@@ -11,6 +11,21 @@ cycle passes in the dev box), inference as an as-image service around
 `Dockerfile.serve`, `nl-polymx-automated-qc` as the integration repo; `./lock.sh`, a test release, a run on the
 machine; the dev box in VS Code on Linux, then Windows.
 
+- **Handover doc from the app's author (2026-12-02):** https://claude.ai/artifact/A5g3KasYepzbwrFBaSMfoE ("PolyMX
+  QC release handover"; read-only for us). It reviews PR #9 (our branch) as "right format, take the pins, versions and
+  launch line from this page". It conflicts with our state as follows:
+  - the stack environment needs `PYTHONNOUSERSITE=1`, which hides our uncommitted `pip install --user` in the app
+    `Dockerfile`; that change is not committed (merge itself is 00da84b);
+  - pins come by commit from app branch `feature/release-pins-20261202` (not pushed): HSE from
+    `Cboostbv/nl-cboost-yaskawa-hse` d003f46, no `nl-polymx-ethercat` checkout (its `setup.py` breaks colcon),
+    client cb78db28; robot pin moves to `feature/planner-package-modules-20261202` (planner wheel lacks
+    `prepared_stack_geometry`);
+  - laser-triangulation and pallet-cam with `--no-deps`, plus a 19-line constraints file;
+  - the run: `route_mode:=prepared` with a prepared bundle (v6, commissioned inside the release image), `/site`
+    files, two containers (qc + ai, shared IPC), `ROS_DOMAIN_ID` 219 (ours 215), io_address 10.72.1.85:50051;
+  - middleware: patch sources in app `middleware/fastdds/`, the built library only with the author; rclpy fix is in
+    stock rclpy 7.1.13;
+  - EtherCAT server on cboost-dd-test restart-looping since 10:16 UTC that day.
 - Done 2026-11-11/12, steps 1-5: base image `cboost-ros2-jazzy:0.3.0` (`nl-cboost-docker-ros2` 5d36715: `cdr`
   pinned by commit `ROS_TOOLS_REF`, `~/.colcon` the user's); FlexCompose imports (de2c8e5); `templates/service/`
   (49a4d2d); `templates/integration/` imports its services and releases from a lock (8ad532a, `feat!`; e2e 47
