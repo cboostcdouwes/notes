@@ -15,7 +15,11 @@ machine; the dev box in VS Code on Linux, then Windows.
   QC release handover"; read-only for us). It reviews PR #9 (our branch) as "right format, take the pins, versions and
   launch line from this page". It conflicts with our state as follows:
   - the stack environment needs `PYTHONNOUSERSITE=1`, which hides our uncommitted `pip install --user` in the app
-    `Dockerfile`; that change is not committed (merge itself is 00da84b);
+    `Dockerfile`; that change is not committed (merge itself is 00da84b). Reworked (uncommitted, 2026-12-02): app
+    `requirements-python.txt` (the kit's versions + pypylon 26.6), installed as root into `/usr/local` with
+    `--no-deps --ignore-installed`; image 4.59 GB, simulated cycle passed with `PYTHONNOUSERSITE=1`;
+  - base `cboost-ros2-jazzy:0.4.0` (local copy) still has rclpy 7.1.12 although 7.1.13 is in the apt repo since
+    2026-11-05: probably a cached `apt upgrade` layer; rebuild with `--no-cache` to get the rclpy fix;
   - pins come by commit from app branch `feature/release-pins-20261202` (not pushed): HSE from
     `Cboostbv/nl-cboost-yaskawa-hse` d003f46, no `nl-polymx-ethercat` checkout (its `setup.py` breaks colcon),
     client cb78db28; robot pin moves to `feature/planner-package-modules-20261202` (planner wheel lacks
@@ -26,6 +30,17 @@ machine; the dev box in VS Code on Linux, then Windows.
   - middleware: patch sources in app `middleware/fastdds/`, the built library only with the author; rclpy fix is in
     stock rclpy 7.1.13;
   - EtherCAT server on cboost-dd-test restart-looping since 10:16 UTC that day.
+  - Rev 12 (read 2026-12-02) adds: install the client from `requirements-ethercat.txt` (cb78db2, API 0.0.5) last with
+    `--force-reinstall --no-deps` (needs a GitHub token in the image build: every repo but packml is private; never
+    clone recursively, pallet-cam's submodules bring the EtherCAT checkout back); Fast DDS patch must be rebuilt for
+    2.14.7 (base 0.4.1 has rclpy 7.1.13, verified); the image bakes in stack, pip packages, commissioned v6 bundle
+    (commissioned after the final pip install, source root = the site-packages dir of `prepared_application.py`) and
+    launch script, only `/site` and `/runs` mounted; compose: `init: true`, `stop_signal: SIGINT`, grace 45 s/30 s,
+    ROS_HOME/ROS_LOG_DIR/XDG_CACHE_HOME under `/runs`; HMI is a third container via the HMI repo's
+    `deployment/polymx/docker/compose.yaml`; the AI bring-up image can't be rebuilt from Git (intermediate images only
+    on polymx-qc); `input-stacks.json` must be regenerated for v6 (Jacob offers). Jacob hands over recipe folders,
+    middleware binaries, pypylon wheel, environment.sh, cycle.sh, fastdds_startup_discovery.xml,
+    commission-capsule.sh, tools/kit_check.py.
 - Done 2026-11-11/12, steps 1-5: base image `cboost-ros2-jazzy:0.3.0` (`nl-cboost-docker-ros2` 5d36715: `cdr`
   pinned by commit `ROS_TOOLS_REF`, `~/.colcon` the user's); FlexCompose imports (de2c8e5); `templates/service/`
   (49a4d2d); `templates/integration/` imports its services and releases from a lock (8ad532a, `feat!`; e2e 47
@@ -68,8 +83,10 @@ machine; the dev box in VS Code on Linux, then Windows.
      `!/usr/bin/gh auth git-credential` helper. The box has no `gh`, so each HTTPS fetch prints
      `/usr/bin/gh: not found` twice before the forwarding helper succeeds. This is harmless noise; fix it in the base
      image or the host config. PolyMX switched to HTTPS 2026-12-01 (app fc95747, integration 27ee59f, relocked with
-     SSH disabled). Next: the starters (`templates/*/dependencies.repos`, their READMEs and devcontainer comments,
-     README, design §13, `private-clones` now verified for HTTPS too).
+     SSH disabled). The starters switched 2026-12-02, uncommitted: `templates/*/dependencies.repos`, the starters'
+     READMEs (prerequisites) and devcontainer comments, the GitHub label in both diagrams, design §11 and §13 and a
+     decision row (Git URLs), the e2e comment. REQUIREMENTS.md unchanged: `private-clones` and `fact-git-access`
+     already name any git credential; a verification row is the user's.
   3. PolyMX. The app: done 2026-11-24, uncommitted (`Dockerfile` two stages with the pip wheel paths under
      `src/deps/`, `.dockerignore`, two comments); its image built from the checkout without an agent
      (`polymx-qc:test-noclone`, 3.8 GB, 15 packages, the four libraries import, no compiled source), with capped
