@@ -95,3 +95,35 @@ about 3-4 ms a step of Python, dispatch and the world's step.
 - 10^7, memory (1 MB): not met at any setting: the stored play (64 float32 a screen: 1.85 MB on layout-02,
   5.4 MB on tree-10) and the planner's try table (LANDMARK_CAPACITY 20,000 x 8 bins x int64 = 1.28 MB, whatever
   the landmarks) each exceed it.
+
+## Follow-up on tree-10 sprite, seeds 0-3 paired (2026-12-02, logs `decoder_ops_tree10_fu_*.log`)
+
+Predictions in `decoder_ops_tree10_followup_predictions.md`. Seeds 0-1 of the defaults and of WIDTH 16 are the
+earlier runs (main's merge leaves the defaults' behaviour unchanged); seeds 2-3 of TRIES near + METRIC inverse ran on
+the CPU (the GPU was shared), the rest on the GPU.
+
+| setting | seeds 0, 1, 2, 3 | mean | mean ops a step | largest 100-step mean |
+|---|---|---|---|---|
+| defaults (WIDTH 256, BATCH 256, 2 steps) | 0.511, 0.306, 0.483, 0.452 | 0.438 | 8.1e8 | 8.5e8-8.6e8 |
+| defaults, 1 step a step | 0.397, 0.311, 0.409, 0.408 | 0.381 | 4.1e8 | 4.4e8-4.5e8 |
+| WIDTH 16, BATCH 32, 1 step | 0.442, 0.362, 0.476, 0.482 | 0.441 | 2.1e6-2.7e6 | 5.7e6-8.3e6 |
+| defaults, TRIES near, METRIC inverse | 0.336, 0.266, 0.423, 0.416 | 0.360 | 8.2e8 | 8.7e8-8.8e8 |
+| WIDTH 16 ..., TRIES near, METRIC inverse | 0.462, 0.481, 0.316, 0.403 | 0.416 | 2.7e6-3.9e6 | 9.4e6-1.67e7 |
+
+- (a) One gradient step a step against two at the defaults: -0.114, +0.005, -0.074, -0.044 (mean -0.057). The
+  layout-02 lead (+0.05) does not hold here: on the bed where the code counts, two steps are better at width 256.
+  Predicted +0.02 +- 0.05: wrong in sign.
+- (b) WIDTH 16, BATCH 32, 1 step against the defaults: -0.069, +0.056, -0.007, +0.030 (mean +0.003) at 300 times
+  fewer operations. Holds. Predicted within +-0.05: held.
+- (c) With TRIES near and METRIC inverse: the defaults lose (-0.175, -0.040, -0.060, -0.036; mean -0.078), WIDTH 16
+  is mixed (+0.020, +0.119, -0.160, -0.079; mean -0.025), and WIDTH 16 against the defaults is +0.055 (+0.126,
+  +0.215, -0.107, -0.013). Predicted both up by 0.05: wrong; the map options do not help on tree-10 sprite here.
+  Near tries raise WIDTH 16's 100-step window to 9.4e6-1.67e7, over 10^7 in 3 of 4 seeds (predicted about 1e7).
+
+Budget: the decoder agent runs at the 10^8 level with nothing lost (WIDTH 16, 1 step: 2-3e6 a step, window under
+1e7, memory 6.9 MB). The 10^7 level holds in computation for the plain map on this play length only: the window is
+the last rebuild (n L), which grows with the play, and near tries push it over. The 1 MB level is not met.
+- (d) WIDTH 16, BATCH 32 with 2 steps: 0.447, 0.380, 0.344, 0.453 (0.406; 2.9e6-3.5e6 a step, window 6.5e6-7.9e6);
+  1 step minus 2: -0.005, -0.018, +0.132, +0.029 (mean +0.035). Predicted 2 steps ahead by 0.03: wrong. With (a)
+  the step count's effect changes sign with width (-0.057 at 256, +0.035 at 16) and its pairs spread by 0.1-0.15:
+  no rule on gradient steps a step follows from four seeds.

@@ -649,6 +649,12 @@ the decoder agent's own open questions (the code merging places; novelty on the 
 one-step map dropping slow change; the operation count), before the problems of `PLAN.md`. The forms of curiosity of
 *The learner* belong to stage 1's learner and are not carried into stage 2.
 
+### 2026-12-02: the decoder agent's operations counted
+
+`APPROACH.md`, *Stage 2: the decoder approach*, *A budget per step*: "The decoder agent's operations are not counted
+yet" replaced by what the count found (finding 523). Why: the count was built this session; the sentence was no
+longer true.
+
 ## Sources
 
 From the literature review of 2026-11-24; the survey before stage 1 is in `stage-1-survey.md`, and three labels

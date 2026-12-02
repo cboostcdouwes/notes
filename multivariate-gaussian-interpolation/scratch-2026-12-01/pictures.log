@@ -87,3 +87,36 @@ Prediction: offline the walls raise the conv's inverse loss (by 0.1-0.3, as onli
 merged both near 0 for both pictures: the cost is in how readily the code learns, not in what it can separate. If the
 inverse losses are equal offline, the online cost is about learning from little data early (walls as a distractor
 while the play is short), and the online run should test that.
+Result (b1) (code_bench_walls_check.log), layout-02 conv inverse, last-1000-step inverse loss / false nn / radius-1
+landmarks merged / random pairs in median steps:
+  training seed 0: picture-agent 1.542 / 0.000 / 205 0.000 / 3.8;  picture-walls 1.575 / 0.000 / 204 0.000 / 3.6
+  training seed 1: picture-agent 1.532 / 0.000 / 208 0.003 / 4.0;  picture-walls 1.565 / 0.001 / 203 0.001 / 3.5
+Against the prediction: the walls raise the offline inverse loss by only 0.033 (both seeds alike), not 0.1-0.3, and
+separate nothing worse. Trained to the end on a whole covering play, the conv code with walls is as good as without.
+So the online cost (0.04 area, inverse loss 0.59 -> 0.88) comes from learning online: early, on a short play of the
+agent's own, while the code's landmarks already steer the play. That is the second branch of the prediction; the online
+test of it (e.g. the area and landmarks at 0.1 and 0.25 of the horizon, or more gradient steps early) is not run:
+the time went to (a).
+(a) tree-10 picture-walls online, conv, seeds 0-1, 21492 steps, inverse code, radius 1; compared to tree-10 picture-agent
+conv 0.507 ± 0.071 (same code), plain 0.509. Prediction: walls cost about as on layout-02 (0.04): 0.44-0.48 each
+seed, landmarks and purity a little below picture-agent's (1593, 0.74), inverse loss above its 0.81.
+Result (a) (coverage_pictures_tree_walls_conv.log), tree-10 picture-walls conv, 21492 steps:
+  seed 0: area 0.428, end 0.612, landmarks 770, purity 0.70, merged 0.011, inverse loss 1.00
+  seed 1: area 0.525, end 0.725, landmarks 1023, purity 0.73, merged 0.007, inverse loss 0.89
+  mean 0.477 ± 0.049 against picture-agent conv 0.507 ± 0.071 (per-seed areas of that run not printed) and plain 0.509.
+Against the prediction (0.44-0.48 each seed): the mean falls in it, seed 0 below and seed 1 above; walls cost about
+0.03, inside the seed spread, with fewer landmarks (about 900 vs 1593) and a higher inverse loss (0.95 vs 0.81), as on
+layout-02. Same direction on both worlds, small, not settled with 2 seeds.
+(b2) one online probe of "the walls cost is in learning early": layout-02 picture-walls conv, seed 0, 4 gradient steps
+per step instead of 2 (TRAIN_PER_STEP), 7344 steps; compared to picture-walls conv at 2 (0.656 ± 0.008, seeds 0-1) and
+picture-agent conv (0.697 ± 0.013). Prediction: if the cost is in learning early, doubling the gradient steps brings
+walls to 0.68 or more; if it is not, it stays at 0.665 or less. (Doubling steps may also help without walls: a rise
+says more gradient steps help, not that the cost is only the walls.)
+Result (b2) (coverage_walls_train4.log): layout-02 picture-walls conv, 4 gradient steps per step, seed 0: area 0.646,
+end 0.934, landmarks 275, purity 0.59, merged 0.020, inverse loss 0.61.
+Against the prediction: no gain (0.646, within the 0.665-or-less branch), while the inverse loss fell to the
+picture-agent level (0.61 vs 0.59). So the inverse loss gap online was not the cause: with the loss matched the walls
+picture still scores 0.05 below picture-agent. Neither offline (b1) nor online does the code separate places worse
+with walls (merged 0.00-0.04). The cost lies elsewhere in the agent's map, a candidate being how the walls change the
+code's step lengths and with them the landmark radius (275 landmarks here vs 212 at 2 steps and 308 for picture-agent);
+one seed, not tested.

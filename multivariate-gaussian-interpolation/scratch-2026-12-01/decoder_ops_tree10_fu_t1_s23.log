@@ -1,2 +1,5 @@
 # follow-up: decoder_operations.py tree-10:sprite --set TRAIN_PER_STEP=1 --run --seeds 2,3, full horizon 21492, on the live page; predictions in decoder_ops_tree10_followup_predictions.md
 tree-10 sprite seed 2, {'TRAIN_PER_STEP': 1} (played): area 0.409, landmarks 603, purity 0.63, merged 0.008
+  operations per step on tree-10 sprite: mean 4.11e+08, largest 100-step mean 4.45e+08, worst step 4.65e+09, acting worst 5.34e+05; gradient steps 4.02e+08, encode 1.73e+05, nearest <= 1.85e+04, search <= 3.43e+05 (run in 56% of steps), rebuild 8.43e+06 a step (worst 4.25e+09); memory 7.96 MB (parameters 0.37, optimiser 0.74, screens 5.41, map 1.43; rebuild scratch 92.62); fits 1e+09
+tree-10 sprite seed 3, {'TRAIN_PER_STEP': 1} (played): area 0.408, landmarks 761, purity 0.63, merged 0.015
+  operations per step on tree-10 sprite: mean 4.12e+08, largest 100-step mean 4.47e+08, worst step 4.78e+09, acting worst 5.88e+05; gradient steps 4.02e+08, encode 1.73e+05, nearest <= 2.75e+04, search <= 3.88e+05 (run in 55% of steps), rebuild 8.77e+06 a step (worst 4.38e+09); memory 8.00 MB (parameters 0.37, optimiser 0.74, screens 5.41, map 1.47; rebuild scratch 137.38); fits 1e+09

@@ -10,3 +10,5 @@ unchanged: `Planner.arrived` is `cell == expected` unless FOLLOW is set).
 (c) with TRIES near and METRIC inverse: both settings higher than without, by about 0.05; the gap between them
     stays within +-0.05. Count: near adds a history comparison per step (L (3 LATENT + 1)) and at each rebuild
     (n L (3 LATENT + 1) + 2 n L bins), so the 100-step window at WIDTH 16 rises from about 6e6 to about 1e7.
+
+(d, added 02:28) WIDTH 16, BATCH 32 with 2 gradient steps a step against 1 (0.441), tree-10 seeds 0-3 on the GPU: does (a)'s reversal hold at width 16? Prediction: 2 steps ahead by about 0.03 (as at width 256), count 2e6 more a step.
