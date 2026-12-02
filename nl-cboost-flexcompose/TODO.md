@@ -83,7 +83,23 @@ machine; the dev box in VS Code on Linux, then Windows.
   (renaming it gives its box a new project and an empty workspace volume). The lock changed after `v0.1.0-rc1`, so
   the next release needs a new tag.
 - **PolyMX: what a real cycle on the cell still needs** (read from the app's docs and launch files 2026-11-26,
-  nothing tried on hardware). The release runs `polymx_stack.launch.py` without arguments: real arm at
+  rechecked 2026-12-02, nothing tried on hardware; the release-check hook was dropped by the user 2026-12-02: not
+  needed now). Steps 1 and 3 done 2026-12-02 (uncommitted, integration repo `flexcompose.release.yaml`): the
+  30 Sep cell values, gates open, `motion_speed_limit_vj_pct:=1`, release gap default 3 mm, `ROS_DOMAIN_ID=215`,
+  `restart: "no"` (user's answers). Calibration mode runs from the same image with `docker compose run`; it needs
+  `kit_dir` on a volume (step 2). Step 2 done 2026-12-02 in the app repo (uncommitted; integration override
+  committed as 4369fd5): the Dockerfile makes `~/.local/state` as cboost-user, the app's `flexcompose.release.yaml`
+  mounts the named volume `polymx-state` there. Without the mkdir a volume at a path missing from the image is
+  root-owned and unwritable (tried). Then: push, `./lock.sh` in the integration repo, commit, tag, release.
+  Steps, 2026-12-02: (1) the cell's launch command (user has it) into the integration override's
+  `command:`, per-cell files (`input_stacks_file`, `destinations_file`, `kit_dir`, `planner_model_file`) into
+  `config/`; (2) a volume for `~/.local/state/polymx/`; (3) `restart: "no"` for PolyMX (`start-on-boot-choice`
+  says polymx must not start unattended; the app template has `restart: always`); (4) stage the validated
+  middleware in the app's Dockerfile and run through `with-validated-runtime.sh` (needs the validated
+  `libfastrtps.so.2.14.6`, not in the repo); (5) the server on cboost-dd-test must match the locked client
+  (faf82d9); the app's deployment doc wants the server on the same host (ML-52, lease 200 ms); (6) the IPC: Docker,
+  NVIDIA toolkit, DISPLAY/Xauthority for rviz, disk; (7) tag, `release.sh`, copy, `update.sh`, the cell checklist
+  of the app's BUILD_AND_RUN.md. The release runs `polymx_stack.launch.py` without arguments: real arm at
   `controller_ip` 127.0.0.1, gates closed, so the cell's values belong in the machine's override (`command:`). The
   EtherCAT server: for now it runs on a separate machine, `cboost-dd-test:50051` (user, 2026-11-26), so the app
   gets `io_address:=cboost-dd-test:50051` and the machine needs no server service yet. If it becomes one: a
@@ -110,6 +126,18 @@ machine; the dev box in VS Code on Linux, then Windows.
   config lines, `start.sh` warns per edited file from `SHA256SUMS`. An edit stays in its release (also on a
   rollback); a new release brings its own files. Next for PolyMX: `config/ethercat/` in the integration repo once
   the server is a service of this machine; `--check-config` before `docker save` is still open.
+  Server as a dependency of the app, config in the integration repo (asked 2026-12-02, generate tried in
+  `~/.cache/polymx-config-spike/tree2`): the app's `flexcompose.release.yaml` declares a release-only service
+  `ethercat` with `build.context: ./deps/nl-polymx-ethercat` (rebased to `./nl-polymx-aqc-application/deps/...`);
+  the integration override adds `command:` (interface) and `./config/ethercat:/app/config:ro` (not rebased, so the
+  bundle's folder). No FlexCompose change needed. The app repo is now `nl-polymx-aqc-application`, cloned over
+  HTTPS (integration repo 1f5292a, 27ee59f).
+  Config in the dev boxes (asked 2026-12-02): the integration template can't change an imported service (generate
+  refuses a service named in both). Works without FlexCompose (tried in tree2 with `docker compose config`): a
+  committed plain `compose.devbox.yaml` in the integration repo adds `./config:...` to `app`, and
+  `.devcontainer/app/devcontainer.json` lists both files in `dockerComposeFile`; relative paths resolve against the
+  first file's folder, the repo root. Cost: unchecked by FlexCompose, and the CLI `up` needs `-f` twice. Proper
+  form, if more machines need it: a `flexcompose.devbox.yaml` override for the devbox targets, as for releases.
   The integration repo is committed (556660f, 5ebe03e `chore: lock 0.1.0-rc1`) and `release-v0.1.0-rc1/` exists.
   `target: release` removed from the `release:build` fragment 2026-11-26 (committed, bda5329). `build: .` now gets `BASE_IMAGE` in the long syntax (it was refused before).
   `BASE_IMAGE` injection, the other half of F2, stays.
