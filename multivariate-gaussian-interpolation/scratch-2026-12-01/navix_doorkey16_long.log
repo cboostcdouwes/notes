@@ -1,0 +1,2 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/navix/.venv` and will be ignored; use `--active` to target the active environment instead
+doorkey-16x16: 79128 true states, 728 places, 5828 parts, screen 768 values; enumerated in 24 s

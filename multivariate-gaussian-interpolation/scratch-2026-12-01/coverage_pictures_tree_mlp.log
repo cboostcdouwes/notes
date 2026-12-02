@@ -1,0 +1,1 @@
+# coverage_learned, branch work/pictures; tree-10 picture-agent, seeds 0-1, 3 steps per part (21492 steps), inverse code, radius 1, encoder mlp; compare tree-10 plain 0.509, sprite 0.438, blob 0.264, random 0.357 (4 seeds, earlier logs)

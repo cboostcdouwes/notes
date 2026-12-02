@@ -1,0 +1,3 @@
+# decoder_operations.py tree-10:sprite --run --seeds 1 at the defaults, full horizon 21492: second seed for the tree-10 comparison with WIDTH=32,BATCH=64,TRAIN_PER_STEP=1 (seed 0: defaults 0.511, cheap 0.409). Prediction: area 0.45-0.55.
+tree-10 sprite seed 1, defaults (played): area 0.306, landmarks 385, purity 0.63, merged 0.008
+  operations per step on tree-10 sprite: mean 8.13e+08, largest 100-step mean 8.45e+08, worst step 4.84e+09, acting worst 4.25e+05; gradient steps 8.05e+08, encode 1.73e+05, nearest <= 1.56e+04, search <= 2.37e+05, rebuild 8.19e+06 a step (worst 4.04e+09); memory 7.90 MB (parameters 0.37, optimiser 0.74, screens 5.41, map 1.38; rebuild scratch 78.25); fits 1e+09

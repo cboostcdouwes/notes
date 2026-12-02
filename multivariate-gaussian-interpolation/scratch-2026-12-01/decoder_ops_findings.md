@@ -1,0 +1,73 @@
+# The decoder agent's operations per step (2026-12-01/02, branch work/decoder-ops)
+
+Counted by `experiments/gcrl-maze/decoder/decoder_operations.py` (`PLAN.md`, *Measures*: compiled parts by
+`cost_analysis()`, numpy map and Python planner by hand; the search is an upper bound, a whole-graph Dijkstra at
+every step). Sprite screen (64 floats), 8 bins, one environment. Logs: `decoder_ops_*.log` in this folder.
+
+Prediction before measuring: the gradient steps dominate. Held: 4.02e8 a gradient step, 8.05e8 of 8.08e8 a step.
+
+## Defaults (LATENT 8, WIDTH 256, BATCH 256, TRAIN_PER_STEP 2, REBUILD_EVERY 250), seed 0
+
+| | layout-02 (7,344 steps) | tree-10 (21,492 steps) |
+|---|---|---|
+| mean a step | 8.08e8 | 8.16e8 |
+| largest 100-step mean | 8.18e8 | 8.56e8 |
+| worst step (the last rebuild) | 2.15e9 | 5.89e9 |
+| acting alone, worst step | 3.2e5 | 7.2e5 |
+| gradient steps | 8.05e8 | 8.05e8 |
+| rebuild, a step on average / worst | 2.8e6 / 1.35e9 | 1.0e7 / 5.1e9 |
+| memory (params, Adam, screens, map) | 4.3 MB | 8.1 MB |
+| rebuild's temporary (not in memory) | 51 MB | 258 MB |
+
+Fits (10^9, 256 MB) only. The rebuild's worst step is mostly re-encoding every screen of the play
+(n x 1.7e5); the rest is assigning every code to every landmark (n L 25).
+
+## Cheaper settings, layout-02 sprite, full horizon (area by seed; mean count a step)
+
+| setting | area seeds 0-3 (mean) | mean a step | largest 100-step mean |
+|---|---|---|---|
+| defaults | 0.598, 0.426, 0.434, 0.453 (0.478) | 8.1e8 | 8.2e8 |
+| WIDTH 64, BATCH 64 | 0.569, 0.462 (seeds 0-1: 0.516; defaults 0.512) | 2.3e7 | 2.4e7 |
+| WIDTH 32, BATCH 64, TRAIN_PER_STEP 1 | 0.605, 0.552, 0.556, 0.421 (0.534) | 4.9e6 | 5.9e6 |
+| WIDTH 16, BATCH 32, TRAIN_PER_STEP 1 | 0.535, 0.542, 0.499, 0.650 (0.557) | 1.3e6 | 1.9e6 |
+| WIDTH 8, BATCH 16, TRAIN_PER_STEP 1 | 0.584, 0.434, 0.592, 0.598 (0.552) | 5.2e5 | 1.2e6 |
+
+No loss of coverage on layout-02 down to 5e5 a step (1,500 times fewer operations); the cheaper settings are if
+anything ahead (0.53-0.56 against 0.48, within about two standard errors of four seeds). The code does get worse:
+purity 0.60 at the defaults, 0.52 at WIDTH 16, 0.42 at WIDTH 8; merged 0.01, 0.04, 0.06. On this bed the area does
+not follow the code's quality over this range, so the code is not what limits it here. At WIDTH 8 the planner's
+search bound (1.5e5) is half the gradient step's count (2.6e5): below this the acting dominates.
+
+## tree-10 sprite, WIDTH 32, BATCH 64, TRAIN_PER_STEP 1
+
+| setting | area seed 0, 1 (mean) | mean a step | largest 100-step mean | worst step |
+|---|---|---|---|---|
+| defaults | 0.511, 0.306 (0.409) | 8.2e8, 8.1e8 | 8.6e8, 8.5e8 | 5.9e9, 4.8e9 |
+| WIDTH 32, BATCH 64, TRAIN_PER_STEP 1 | 0.409, 0.364 (0.387) | 5.9e6, 5.7e6 | 1.05e7, 9.8e6 | 5.8e8, 5.1e8 |
+
+| WIDTH 16, BATCH 32, TRAIN_PER_STEP 1 | 0.442, 0.362 (0.402) | 2.4e6, 2.1e6 | 6.9e6, 5.7e6 | 5.5e8, 4.5e8 |
+TREE10W8
+
+No clear loss (the defaults' seeds differ by 0.2). At WIDTH 16 the gradient step is 1e6 of the 2.1e6-2.4e6 mean:
+the rest is the rebuild (assigning every code of the play to every landmark), the search bound and the nearest
+landmark, and the 100-step window (6e6-7e6) is set by the last rebuild alone. The 100-step window sits at the 10^7 line: the last rebuilds
+(5e8 to 6e8 in one step) add 5e6 to 6e6 to it, and they grow with the length of the play.
+
+## Time on one CPU core (layout-02, 1000 steps, `decoder_ops_time.log`)
+
+Defaults 30-37 ms a step (38-46 ps a counted operation); WIDTH 64/BATCH 64 6-9 ms (280-390 ps); WIDTH 32 4-6 ms
+(900-1250 ps). A gradient step alone: 21 ms (52 ps an operation), 2.1 ms (190 ps), 1.9 ms (420 ps). Time does not
+follow the count below about 1e7 operations a step: a gradient step has a floor of about 1.8 ms and the play
+about 3-4 ms a step of Python, dispatch and the world's step.
+
+## What stops each level
+
+- 10^9: met at the defaults (compute and memory), on both worlds; the rebuild's temporary on tree-10 (258 MB) is
+  above 256 MB if working memory were counted.
+- 10^8: met with WIDTH 64, BATCH 64 (2.4e7 window) or smaller; memory 3-7 MB.
+- 10^7, compute: WIDTH 32, BATCH 64, TRAIN_PER_STEP 1 fits on layout-02 (5.9e6) but not on tree-10 (window
+  1.05e7): the late rebuilds (5.7e8 in one step) alone add 5.7e6 to a 100-step window and grow with the play.
+  A rebuild spread over the steps between rebuilds, or one that re-encodes only new screens, would hold it.
+- 10^7, memory (1 MB): not met at any setting: the stored play (64 float32 a screen: 1.85 MB on layout-02,
+  5.4 MB on tree-10) and the planner's try table (LANDMARK_CAPACITY 20,000 x 8 bins x int64 = 1.28 MB, whatever
+  the landmarks) each exceed it.

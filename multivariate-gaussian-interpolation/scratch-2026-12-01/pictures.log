@@ -30,3 +30,37 @@ Online, coverage_learned.py, layout-02, 2 seeds, 3 steps per part (7344 steps), 
 - plain about 0.69 (as before, unless the lead's landmark change is in this tree: it is not, this branch is from d965aa7);
   picture-agent MLP 0.50-0.65 (like the sprite 0.48 or better, as there is no noise); picture-walls within 0.03 of
   picture-agent.
+- (added after the layout-02 offline results, before the online conv run) online conv vs MLP on layout-02: within 0.03 of
+  each other, since offline both separate layout-02's places at radius 1 (merged 0.000 conv, 0.014 / 0.050 MLP).
+- (added before the tree-10 online runs, after tree-10 offline: picture-agent MLP false nn 0.036, radius-1 landmarks 94
+  merged 0.148; conv false nn 0.063, radius-1 landmarks 3 merged 0.281, the conv code's steps as large as its spread)
+  tree-10 picture-agent online, seeds 0-1, 21492 steps, against plain 0.51, sprite 0.44, random 0.36 (4 seeds):
+  MLP 0.35-0.45 (below the sprite, as its offline code merges more); conv 0.30-0.40 (its offline code gives the
+  landmarks no scale), unless the longer online training (2 steps per step, 43000) changes the code.
+
+## Results
+Offline (code_bench_pictures.log; layout-02 picture-agent lines from runs before that log, same code): inverse code,
+false nn / radius-1 landmarks (cells) merged; oracle and the screen itself for reference.
+| bed, screen | oracle | screen | MLP | conv |
+| layout-02 picture-agent | 0.000 / 208 (272) 0.000 | 0.000 / 253 0.000 | 0.001 / 195 0.014 | 0.000 / 201 0.000 |
+| layout-02 picture-walls | same | 0.000 / 229 0.000 | 0.002 / 180 0.050 | 0.000 / 207 0.000 |
+| tree-10 picture-agent | 0.002 / 585 (786) 0.000 | 0.004 / 688 0.000 | 0.036 / 94 0.148 | 0.063 / 3 0.281 |
+(tree-10 sprite MLP, for comparison: 0.024 / 269 0.027.) The screen itself is an exact code up to radius 1 and merges
+everything at radius 2: its distances saturate after two steps.
+Online, layout-02, seeds 0-1, 7344 steps (coverage_pictures_mlp.log, coverage_pictures_conv.log): area ± sd
+| screen | MLP | conv |
+| plain | 0.694 ± 0.010 (landmarks 218, merged 0.000, inverse loss 1.78) | - |
+| picture-agent | 0.627 ± 0.028 (166, merged 0.083, loss 1.44) | 0.697 ± 0.013 (308, merged 0.007, loss 0.59) |
+| picture-walls | 0.657 ± 0.025 (194, merged 0.034, loss 1.52) | 0.656 ± 0.008 (212, merged 0.036, loss 0.88) |
+Against the predictions: picture-agent with the MLP lies between the sprite (0.48) and plain, as predicted (0.50-0.65),
+but the conv code reaches plain (0.70), so the MLP is not quite enough: it merges more (0.083 online). Walls: offline
+neither encoder minds them on layout-02; online the conv code loses 0.04 with walls (0.697 -> 0.656) and its inverse
+loss rises (0.59 -> 0.88), against the prediction that the inverse loss is unaffected: to a conv the walls are no
+constant offset, its features near a wall differ. With the MLP the walls change nothing beyond seed noise.
+Offline, tree-10, more (code_bench_pictures.log):
+| tree-10 picture-walls | (oracle as above) | 0.006 / 804 0.000 | 0.240 / 4 0.267 | 0.017 / 153 0.054 |
+So on tree-10 each encoder collapsed on one of the two pictures (MLP on walls, conv on agent-only): the code's steps
+grow as large as its spread and the radius-1 landmarks fall to a handful, while on the other picture the same encoder
+is fine. With one training seed each this reads as instability of the offline training on tree-10 (20000 steps on
+the 21492-step play), not as an effect of the walls or of the encoder. Not settled: needs 2-3 training seeds per cell.
+code_bench.py now also prints how many median steps apart two screens at random lie (collapse = few), from the next run on.

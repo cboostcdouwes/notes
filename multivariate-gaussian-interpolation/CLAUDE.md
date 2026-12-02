@@ -85,6 +85,15 @@ lifts a rule, update it here in the same step.
     (testmon, chosen from four options). So: every fast test, all suites in one process on one CPU core, within
     10 s with the cache warm (`./tests.sh --all`); the default run is the touched ones.
   - Ends when the user says so.
+- **Long-running commands must be visible in the live viewer.**
+  - Set by the user on 2026-12-02 ("long running commands must be visible in the live viewer. If a run does not have
+    a visualizer, this type of run has been done before, and making one would slow it down by less than 10%, make a
+    visualizer for it").
+  - My reading: "long" is a run of about a minute or more, mine or a partner's; "visible" is its progress and what
+    it measures, updated while it runs, on the live page (`experiments/gcrl-maze/viewer/live.py`), which therefore
+    has to be running during such runs. A new kind of run gets a visualizer once it is run a second time, unless that
+    would cost it 10 % or more of its time (then say so).
+  - Ends when the user says so.
 
 ## Temporary rules: experiment size
 

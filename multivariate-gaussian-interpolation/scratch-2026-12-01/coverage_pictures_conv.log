@@ -1,0 +1,3 @@
+# coverage_learned, branch work/pictures; layout-02, seeds 0-1, 3 steps per part (7344 steps), inverse code, radius 1, CONV encoder (picture_encoder); same code as coverage_pictures_mlp.log
+layout-02           picture-agent conv inverse  radius 1 parts   2448 horizon   7344: area 0.697 ± 0.013; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.227, 0.517, 0.832, 0.963; landmarks 308 (cells 272), purity 0.60, merged 0.007, flicker 0.68, inverse loss 0.59; 671 s
+layout-02           picture-walls conv inverse  radius 1 parts   2448 horizon   7344: area 0.656 ± 0.008; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.198, 0.427, 0.786, 0.952; landmarks 212 (cells 272), purity 0.57, merged 0.036, flicker 0.62, inverse loss 0.88; 918 s
