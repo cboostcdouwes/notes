@@ -36,11 +36,44 @@ machine; the dev box in VS Code on Linux, then Windows.
   app's override sets `ROS_HOME`/`ROS_LOG_DIR` under `/runs`, `init`, `stop_signal: SIGINT`, 45 s grace, `cap_drop: ALL`.
   The integration repo took the starter's `config/` support (release.sh, bundle start/update, `.gitignore`). Step 2's
   launch line passes `/runs/state/...` for the data. Seen in a plain simulated launch, with and without these settings:
-  rviz2/stack_settings die without a display, `machinestate_bridge_node` exits 1 (cause unknown).
+  rviz2/stack_settings die without a display, `machinestate_bridge_node` exits 1: it can't reach the EtherCAT server (the test container has no network).
+- Naming (user, 2026-12-02): the planner's prepared bundle is "the planner's precomputed motions" (its motion catalogue, wait
+  table and runtime capsule, identified by five hashes); not "v6", not "bundle" (FlexCompose's release folder is the
+  bundle). The real name is settled later. The app's own argument names (prepared_bundle_path) stay as they are.
+- **Step 2 (2026-12-02):** the integration override's command is the kit's cycle.sh launch line at its speeds (user
+  chose the handover's speeds, no extra caps), `/site` and `/runs/state` paths, `prepared_pickup_descent_blend:=false`,
+  `inspection_enabled:=false` until the AI node (user), inspection arguments kept. Missing until the planner's
+  precomputed motions arrive: `prepared_bundle_path` and the five hashes. All 99 arguments are declared (12 via
+  constants); the launch accepts them.
+- **For Jacob (2026-12-02, user): rename `prepared_bundle_path`** and the planner's "bundle" vocabulary, together with
+  settling the name of the precomputed motions. It originates in the robot repo's planner (`cfc90d0`,
+  `prepared_application.create_provider` declares the ROS parameter on the robot controller) and the app (`617cfac`,
+  `polymx_qc.launch.py:405`/`:894`, `commissioning/prepared_session.py:246`/`:270`); the kit's cycle.sh passes it.
+  Ask for the old name to keep working for a while. Until then the release's launch line must use the old name.
+- **Handover rev 16 (read 2026-12-02):** no recipe folders or binaries are handed over; each kit folder is replaced
+  (image/ by base 0.4.1 + install steps, image-laser/ by the laser repo's SDK, image-ai-shm/ gone, image-ai-lights-off/
+  by the AI repo's Dockerfile.gpu-ros at 1abe7bd, hmi-image/ by the HMI repo's Dockerfile at 9e1b3b5). Still from
+  Jacob: the planner's precomputed motions + hashes, input-stacks.json for them; two kit files without a repository
+  (fastdds_startup_discovery.xml, needed on Fast DDS; tools/kit_check.py, an offline pre-start check). AI gap:
+  Dockerfile.gpu-ros copies unpinned `dependencies/`; a colcon-uv build from the pinned pyproject avoids it, but
+  needs the GPU runtime pins only that Dockerfile has (onnxruntime-gpu[cuda,cudnn]==1.23.2, nvidia-cudnn-cu12>=9.7,
+  nvidia-cublas-cu12>=12.8, ensemble-boxes). Commissioning needs no kit script: the planner's
+  `polymx_planner.runtime_capsule.commission_runtime_capsule(catalogue, wait, capsule_out, commissioning_out,
+  source_root=<dist-packages>, 3 expected hashes)` in a RUN after the pip install (pins planner sources, dependency
+  versions, Python build); the capsule and commissioning hashes come out of the build, so the launch needs them from
+  a file in the image (a launch script). Open: where the build gets the precomputed motions (out of git, by hash).
+- **Decided 2026-12-02 (user): Zenoh instead of Fast DDS** (no exact replica of the validated setup needed), router
+  in the app's container: the image's entry point starts `rmw_zenohd` (listening on localhost only through
+  `ZENOH_CONFIG_OVERRIDE` for the router alone) unless one answers on localhost:7447. Simulated cycle passes (51 s vs
+  48 s). Drops the Fast DDS patch/backport and `fastdds_startup_discovery.xml`. Open: Zenoh SHM is off by default
+  (0.2.13): check the AI's 37 MB responses in the AI step; the HMI must use Zenoh and this router; a stationary soak
+  before a cell day. Found: on Zenoh the five driver nodes exit 1 at stop (after releasing their IO): orchestrator-ros2
+  `driver/node.py:141` `rclpy.try_shutdown()` races the SIGINT handler's shutdown ("rcl_shutdown already called").
+- **Goal (user, 2026-12-02): a test run of the real cycle without AI** once all its parts are in.
 - **Steps to a cycle on the cell** (2026-12-02; app 3d5ea49 committed the Python install): ours now: base 0.4.1 in the
   app (done, bc45d88); laser SDK in the app image (done, uncommitted: stage `laser-sdk`, SDK's aravis 0.8.35 lean + libmescan + pylinllt, +10 MB; release image only, the dev box has no SDK: a real scanner reports scanner_unavailable there; `PYTHONNOUSERSITE` dropped for now, add back when something breaks; its Dockerfile parts are marked "Laser scanner:" so it can still become its own service: for crash restarts `respawn` in the app launch is the cheap option, for C memory bugs the gain of a second container is the Fast DDS shared-memory path (maybe closable with a laser-only profile, unverified) and exploit containment); release environment (domain 219, localhost, Fast DDS profile, NPY/OPENBLAS, /runs);
   compose (init, SIGINT, grace, IPC/shm, cap_drop, /site = config/, /runs); handover launch line at low speed. Waiting on
-  Jacob: pins branch + robot fix (EtherCAT client cb78db2: token or checkout); v6 bundle, commissioning in the image,
+  Jacob: pins branch + robot fix (EtherCAT client cb78db2: token or checkout); the planner's precomputed motions (new set), commissioned in the image,
   input-stacks.json; Fast DDS 2.14.7 rebuild or Zenoh (soak either way); AI image. Then site files from polymx-qc,
   lock/tag/release, host prep, EtherCAT server back (owner, image from 2324133), kit_check, slow first run. A first
   cycle with `inspection_enabled:=false` skips the AI, the laser and the HMI.
@@ -58,7 +91,7 @@ machine; the dev box in VS Code on Linux, then Windows.
     client cb78db28; robot pin moves to `feature/planner-package-modules-20261202` (planner wheel lacks
     `prepared_stack_geometry`);
   - laser-triangulation and pallet-cam with `--no-deps`, plus a 19-line constraints file;
-  - the run: `route_mode:=prepared` with a prepared bundle (v6, commissioned inside the release image), `/site`
+  - the run: `route_mode:=prepared` with the planner's precomputed motions (new set, commissioned inside the release image), `/site`
     files, two containers (qc + ai, shared IPC), `ROS_DOMAIN_ID` 219 (ours 215), io_address 10.72.1.85:50051;
   - middleware: patch sources in app `middleware/fastdds/`, the built library only with the author; rclpy fix is in
     stock rclpy 7.1.13;
@@ -69,12 +102,12 @@ machine; the dev box in VS Code on Linux, then Windows.
   - Rev 12 (read 2026-12-02) adds: install the client from `requirements-ethercat.txt` (cb78db2, API 0.0.5) last with
     `--force-reinstall --no-deps` (needs a GitHub token in the image build: every repo but packml is private; never
     clone recursively, pallet-cam's submodules bring the EtherCAT checkout back); Fast DDS patch must be rebuilt for
-    2.14.7 (base 0.4.1 has rclpy 7.1.13, verified); the image bakes in stack, pip packages, commissioned v6 bundle
+    2.14.7 (base 0.4.1 has rclpy 7.1.13, verified); the image bakes in stack, pip packages, commissioned precomputed motions
     (commissioned after the final pip install, source root = the site-packages dir of `prepared_application.py`) and
     launch script, only `/site` and `/runs` mounted; compose: `init: true`, `stop_signal: SIGINT`, grace 45 s/30 s,
     ROS_HOME/ROS_LOG_DIR/XDG_CACHE_HOME under `/runs`; HMI is a third container via the HMI repo's
     `deployment/polymx/docker/compose.yaml`; the AI bring-up image can't be rebuilt from Git (intermediate images only
-    on polymx-qc); `input-stacks.json` must be regenerated for v6 (Jacob offers). Jacob hands over recipe folders,
+    on polymx-qc); `input-stacks.json` must be regenerated for the new precomputed motions (Jacob offers). Jacob hands over recipe folders,
     middleware binaries, pypylon wheel, environment.sh, cycle.sh, fastdds_startup_discovery.xml,
     commission-capsule.sh, tools/kit_check.py.
 - **Decided 2026-12-02 (user): aqc-ai is a node in the app service** (same image and container; replaces the
