@@ -91,6 +91,21 @@ machine; the dev box in VS Code on Linux, then Windows.
   committed as 4369fd5): the Dockerfile makes `~/.local/state` as cboost-user, the app's `flexcompose.release.yaml`
   mounts the named volume `polymx-state` there. Without the mkdir a volume at a path missing from the image is
   root-owned and unwritable (tried). Then: push, `./lock.sh` in the integration repo, commit, tag, release.
+  Communicated cell-run branches (2026-12-02, user; list in the session, scratch clones in ~/.cache/polymx-branches):
+  app feature/cell-run-fixes-20261202 (40e3755), robot, yaskawa-ros2 driver, yaskawa_hse_driver fork (same pip
+  package as nl-cboost-yaskawa-hse), pallet-cam (ROS pkgs the app depends on), laser-triangulation (Python lib the
+  app imports, pmx_laser_trian), aqc-ai (app needs polymx_aqc_ai_interfaces), state manager, orchestrator-ros2, HMI.
+  Decided: the user merges the cell-run branch into feat/flexcompose-integration (only dependencies.repos conflicts);
+  then I resolve deps + Dockerfile (laser wheel, hse fork path); then the HMI as a service of the machine (its
+  deployment/polymx/docker/Dockerfile builds on BASE_IMAGE = the cell runtime image and needs frontend/dist built
+  first; message packages could come from the app image's /opt/app instead of a /kit mount). All the override's
+  launch arguments still exist on the cell-run branch (checked). The lock edc943a is superseded by the merge.
+  Merge resolved 2026-12-02 (uncommitted in the app): dependencies.repos with the communicated branches; Dockerfile
+  and bootstrap.sh install laser-triangulation, pallet-cam's root library, the HSE fork and the robot repo's
+  `source/prepared_planner` (polymx_planner, prepared_*; tesseract-robotics, numpy==2.5.4) with pip `--user` as
+  cboost-user (root pip can't remove Ubuntu's psutil/numpy). Test image 5.9 GB; simulated stack cycle passed (74 s).
+  Open: the app's BUILD_AND_RUN.md "Five Python dependencies" table lacks pmx_pallet_cam and the planner; the
+  Dockerfile is in its own build context (COPY . src), so any Dockerfile change rebuilds the build stage (11 min).
   Steps, 2026-12-02: (1) the cell's launch command (user has it) into the integration override's
   `command:`, per-cell files (`input_stacks_file`, `destinations_file`, `kit_dir`, `planner_model_file`) into
   `config/`; (2) a volume for `~/.local/state/polymx/`; (3) `restart: "no"` for PolyMX (`start-on-boot-choice`
