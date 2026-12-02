@@ -11,8 +11,17 @@ cycle passes in the dev box), inference as an as-image service around
 `Dockerfile.serve`, `nl-polymx-automated-qc` as the integration repo; `./lock.sh`, a test release, a run on the
 machine; the dev box in VS Code on Linux, then Windows.
 
+- **Decided 2026-12-02 (user): private git dependencies reach the app image's build through one HTTPS token, a
+  BuildKit secret `github_token`**, used per `RUN` step via `GIT_CONFIG_COUNT/KEY_0/VALUE_0` (`url.https://x-access-token:
+  TOKEN@github.com/.insteadOf https://github.com/`), never in a layer; pip and uv both go through git. Covers the
+  EtherCAT client of `requirements-ethercat.txt` (app PR #27: cb78db2, no checkout in `dependencies.repos`) and later the
+  AI node's cbt2 0847f4b, inference 744b072, EtherCAT client 648fa56. SSH agent rejected (67adfdc removed it). To check:
+  FlexCompose passing Compose `build.secrets` and a top-level `secrets:` (`environment: GH_TOKEN`) through, and the
+  integration `release.sh` / dev box supplying the token (`gh auth token`). Next after step 3: merge app #27 (head
+  e42fe8b, robot pin 6706365 = robot #25, the planner `prepared_stack_geometry` fix), take its `dependencies.repos`,
+  HSE folder `deps/nl-cboost-yaskawa-hse`.
 - **Steps to a cycle on the cell** (2026-12-02; app 3d5ea49 committed the Python install): ours now: base 0.4.1 in the
-  app (done, uncommitted: image 4.57 GB with rclpy 7.1.13, simulated cycle passed); laser SDK in the app image; release environment (domain 219, localhost, Fast DDS profile, NPY/OPENBLAS, /runs);
+  app (done, bc45d88); laser SDK in the app image (done, uncommitted: stage `laser-sdk`, SDK's aravis 0.8.35 lean + libmescan + pylinllt, +10 MB; release image only, the dev box has no SDK: a real scanner reports scanner_unavailable there; `PYTHONNOUSERSITE` dropped for now, add back when something breaks; its Dockerfile parts are marked "Laser scanner:" so it can still become its own service: for crash restarts `respawn` in the app launch is the cheap option, for C memory bugs the gain of a second container is the Fast DDS shared-memory path (maybe closable with a laser-only profile, unverified) and exploit containment); release environment (domain 219, localhost, Fast DDS profile, NPY/OPENBLAS, /runs);
   compose (init, SIGINT, grace, IPC/shm, cap_drop, /site = config/, /runs); handover launch line at low speed. Waiting on
   Jacob: pins branch + robot fix (EtherCAT client cb78db2: token or checkout); v6 bundle, commissioning in the image,
   input-stacks.json; Fast DDS 2.14.7 rebuild or Zenoh (soak either way); AI image. Then site files from polymx-qc,
@@ -37,6 +46,9 @@ machine; the dev box in VS Code on Linux, then Windows.
   - middleware: patch sources in app `middleware/fastdds/`, the built library only with the author; rclpy fix is in
     stock rclpy 7.1.13;
   - EtherCAT server on cboost-dd-test restart-looping since 10:16 UTC that day.
+  - Fast DDS shared-memory fix (2026-12-02, user): upstream in Fast DDS 3.6.3, waiting on a backport. Jazzy's
+    rmw_fastrtps 8.4.x needs it in a 2.14 release (`ros-jazzy-fastrtps`); then rebuild the base `--no-cache`, bump the
+    app, and drop the patched-library route. Until then stock 2.14.7: slow first run and a soak.
   - Rev 12 (read 2026-12-02) adds: install the client from `requirements-ethercat.txt` (cb78db2, API 0.0.5) last with
     `--force-reinstall --no-deps` (needs a GitHub token in the image build: every repo but packml is private; never
     clone recursively, pallet-cam's submodules bring the EtherCAT checkout back); Fast DDS patch must be rebuilt for
