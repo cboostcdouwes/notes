@@ -395,6 +395,16 @@ stays without a budget; `APPROACH.md`'s first stage 2 assumption became *A budge
 learns within c operations per step and m of memory, at `PLAN.md`'s budget levels. (Stage 1's held-out run of `layout-13` to
 `layout-20` was made before the close, finding 403.)
 
+### 2026-12-03: stage 2's gate per game, a step limit the owner sets
+
+The gate's "within ten times the steps of the state explorer" became "within that game's step limit". The owner asked
+whether the 10× could be dropped entirely, then ("The file is unlocked. Change it to a per-environment arbitrary
+limit"), and on who sets the limits: "I will ask for and update limits on demand, the intention stays max 10x the
+optimal explorer." Why it came up: on DoorKey the true-state planner (then called the oracle planner) needed
+5.4-5.9 times the state explorer's steps, which under `APPROACH.md`'s rule sent the game or the gate to the owner;
+the owner noted that the gate is meant against the optimal explorer, of which the state explorer's greedy walk is
+only an upper bound. The coverage area's horizon still takes the state explorer's steps as τ*.
+
 ## Changes to `APPROACH.md`
 
 ### 2026-11-24: after the survey before stage 1
@@ -677,6 +687,42 @@ goals reached and, scoring only, its shortfall. *Stage 2: the order*, item 0: th
 information gain against counts, then the whole agent against the landmark agent and its operation count, each judged
 also on box3 or the car. This undoes the 2026-11-29 entry's "the forms of curiosity of *The learner* … are not
 carried into stage 2".
+
+### 2026-12-03: stage 2's parts named by their role, implementations as instances
+
+On the owner's remark that "the definitions in the approach are too narrow for the potential implementations that
+could be tried": Definitions 2 to 7 of *Stage 2: the decoder approach* had each fixed one implementation (the
+multi-step inverse loss, Gaussian ensemble heads, the maximum over sampled actions, `quasimetric-model`, radius
+landmarks, 50-step stretches with a weight λ). Each now states what the part must deliver and the quantity it aims
+at (the controllable grouping; a belief over kernels on the code that is defined at untried actions; the expected
+information gain; a goal-reaching policy with its time-to-goal; a memory of reachable places with a frontier; a rule
+between going to a goal and acting on the score), with the implementations that fit it, the first listed tried
+first. Visit counts are listed as the information gain under a tabular Dirichlet belief, which places the landmark
+agent inside the same definitions as their tabular case. The conjecture is stated on the parts' properties. The
+assumption *Screens as vectors* became *Screens as arrays* (the conv encoder, finding 525).
+
+### 2026-12-03: continuous memories in Definition 6
+
+On the owner's word ("Just add the continuous methods; I want as little restrictions on the search space as
+possible"): Definition 6 lists a density model of the codes seen with a frontier region found by sampling or
+gradient ascent, subgoals found through the time-to-goal itself, and stored codes as anchors for continuous goals.
+No reachability condition was added to the definition, on the same word.
+
+### 2026-12-03: a game's step limit asked for, not judged against ten times
+
+Stage 2, item 3: before a learner is built for a game, the state explorer's and the learning explorer's steps are
+measured and the owner is asked for the game's step limit with both numbers (`PLAN.md`'s gate change of the same
+day), in place of putting the game or the gate to the owner when the learning explorer needs most of ten times.
+
+### 2026-12-03: fewer restrictions in stage 2's definitions
+
+On the owner's word ("Apply 1-4 and 6"), of seven restrictions listed: the parts are roles that one network may
+share and an agent may leave out; Definition 1 holds on histories where one screen does not fix the state, and a
+graded form (a similarity or quasimetric) serves; Definition 2's code reads histories, may be stochastic and keep a
+running state; Definition 3 is a belief over any predictive quantity (one step on the code first; several steps, the
+screen, the time-to-goal, reachability); Definition 5's goals are any testable condition on the code or the screen,
+with d_t where it helps. Not applied: curiosity's other targets (5) and acting without the two modes (7), put to the
+owner with the question whether they serve goal 1.
 
 ## Sources
 
