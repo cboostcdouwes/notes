@@ -38,6 +38,22 @@ purity 0.60 at the defaults, 0.52 at WIDTH 16, 0.42 at WIDTH 8; merged 0.01, 0.0
 not follow the code's quality over this range, so the code is not what limits it here. At WIDTH 8 the planner's
 search bound (1.5e5) is half the gradient step's count (2.6e5): below this the acting dominates.
 
+Gradient steps a step against width (layout-02 sprite, seeds 0-3, `decoder_ops_t1.log`, `decoder_ops_w16_t2.log`):
+
+| | TRAIN_PER_STEP 2 | TRAIN_PER_STEP 1 | paired difference (1 - 2) |
+|---|---|---|---|
+| WIDTH 256, BATCH 256 | 0.478 | 0.592, 0.482, 0.481, 0.546 (0.525) | -0.006, +0.056, +0.047, +0.093 |
+| WIDTH 16, BATCH 32 | 0.515, 0.368, 0.484, 0.531 (0.475) | 0.557 | +0.020, +0.174, +0.015, +0.119 |
+
+The width does not matter; one gradient step a step beats two in 7 of 8 seed pairs (+0.05 and +0.08). A
+hypothesis, not tested: two steps move the code more between rebuilds, so the landmarks placed between rebuilds and
+the nearest-landmark lookups drift against codes made at the last rebuild.
+
+No learning at all (TRAIN_PER_STEP 0, the encoder as initialised, `decoder_ops_t0.log`): 0.500, 0.444, 0.558,
+0.621 (0.531), with purity 0.20-0.25 and half the screens merged (0.47-0.51), against the trained defaults' 0.478
+and random movement's 0.54. On layout-02 sprite the area does not see the code: an agent with a meaningless map
+covers as much as random movement and as much as the trained ones. This bed cannot show what computation buys.
+
 ## tree-10 sprite, WIDTH 32, BATCH 64, TRAIN_PER_STEP 1
 
 | setting | area seed 0, 1 (mean) | mean a step | largest 100-step mean | worst step |
@@ -46,9 +62,17 @@ search bound (1.5e5) is half the gradient step's count (2.6e5): below this the a
 | WIDTH 32, BATCH 64, TRAIN_PER_STEP 1 | 0.409, 0.364 (0.387) | 5.9e6, 5.7e6 | 1.05e7, 9.8e6 | 5.8e8, 5.1e8 |
 
 | WIDTH 16, BATCH 32, TRAIN_PER_STEP 1 | 0.442, 0.362 (0.402) | 2.4e6, 2.1e6 | 6.9e6, 5.7e6 | 5.5e8, 4.5e8 |
-TREE10W8
+| WIDTH 8, BATCH 16, TRAIN_PER_STEP 1 | 0.417, 0.325 (0.371) | 1.5e6, 1.2e6 | 5.8e6, 4.2e6 | 5.1e8, 3.7e8 |
 
-No clear loss (the defaults' seeds differ by 0.2). At WIDTH 16 the gradient step is 1e6 of the 2.1e6-2.4e6 mean:
+At WIDTH 8 seed 0 merges a fifth of its screens (merged 0.21) and the mean is a little below; the planner searched
+in 72-75 % of the steps (the merged code with main's choice counts), so its search, bounded at 3e5-4e5, is now as
+large as the gradient step (2.6e5).
+
+| untrained (TRAIN_PER_STEP 0), WIDTH 256 | 0.345, 0.192 (0.269); purity 0.15-0.19, merged 0.52-0.74 | | | |
+
+Here the code does count: the untrained encoder is 0.17 and 0.11 below the defaults on the same seeds and below
+random movement (0.357, four seeds, earlier log), and every trained setting down to WIDTH 8 (2.6e5 a gradient step)
+stays above it. Between the trained settings there is no clear loss (the defaults' seeds differ by 0.2). At WIDTH 16 the gradient step is 1e6 of the 2.1e6-2.4e6 mean:
 the rest is the rebuild (assigning every code of the play to every landmark), the search bound and the nearest
 landmark, and the 100-step window (6e6-7e6) is set by the last rebuild alone. The 100-step window sits at the 10^7 line: the last rebuilds
 (5e8 to 6e8 in one step) add 5e6 to 6e6 to it, and they grow with the length of the play.

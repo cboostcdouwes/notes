@@ -64,3 +64,26 @@ grow as large as its spread and the radius-1 landmarks fall to a handful, while 
 is fine. With one training seed each this reads as instability of the offline training on tree-10 (20000 steps on
 the 21492-step play), not as an effect of the walls or of the encoder. Not settled: needs 2-3 training seeds per cell.
 code_bench.py now also prints how many median steps apart two screens at random lie (collapse = few), from the next run on.
+Online, tree-10 picture-agent, seeds 0-1, 21492 steps (coverage_pictures_tree_mlp.log): MLP 0.466 ± 0.028 (landmarks 658,
+merged 0.034, inverse loss 1.28), above the predicted 0.35-0.45 and the sprite (0.44), below plain (0.51). The online
+code did not collapse as the offline one did on tree-10's walls picture.
+Online, tree-10 picture-agent conv, seeds 0-1 (coverage_pictures_tree_conv.log): 0.507 ± 0.071 (landmarks 1593, purity
+0.74, merged 0.013, inverse loss 0.81; 3377 s), as plain (0.509), against the predicted 0.30-0.40: the offline collapse
+did not happen online. Conv costs about 3.5x the MLP's wall time here and about 8x its operations per screen (layout-02
+2.3 M vs 0.30 M multiply-adds per screen encoding; tree-10 4.6 M vs 0.56 M).
+
+## Decision for the next step
+The conv encoder is the better one on the picture: online it equals the plain screen on layout-02 (0.697 vs 0.694) and
+tree-10 (0.507 vs 0.509), where the MLP falls 0.04-0.07 short. Walls cost the conv 0.04 on layout-02 (2 seeds); tree-10
+walls online not run. Offline single-training-seed collapses on tree-10 make code_bench numbers there untrustworthy
+without more training seeds.
+
+## Follow-up (coordinator's card, 01:45): why walls cost the conv on layout-02; tree-10 walls online
+Runs reported on the live page through a copy of main's LongRun in a wrapper (this tree is not merged).
+Check (b1), offline, code_bench.py, layout-02, conv inverse code, picture-agent vs picture-walls on their own recorded
+covering plays (the oracle planner plays both alike: same keys, same cells), training seeds 0 and 1 (initial weights),
+20000 gradient steps; new: the inverse loss over the last 1000 steps.
+Prediction: offline the walls raise the conv's inverse loss (by 0.1-0.3, as online 0.59 -> 0.88), with false nn and
+merged both near 0 for both pictures: the cost is in how readily the code learns, not in what it can separate. If the
+inverse losses are equal offline, the online cost is about learning from little data early (walls as a distractor
+while the play is short), and the online run should test that.

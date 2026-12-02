@@ -103,3 +103,37 @@ planner and explorer 4-24 ms (their Python searches over up to 1036 states).
   from main (21e8454) byte for byte, since this tree could not merge main with uncommitted work.
 - DoorKey-16x16: 79128 true states, 5828 parts (walk ~3 min). The first explorer run reached 1.0 before 6337 steps;
   rerun with the explorer no longer searching once all is seen (it was doing a whole walk each step after that).
+- DoorKey-16x16 (symbolic screen; the agents here do not read it), 50000 steps, 2 seeds: explorer tau* = 6308
+  (0.95 at 5834; 1.08 steps per part, 5 ms per step). Oracle planner: area 0.729, 0.769 from a quarter of the
+  run on and never more: it never opens the door (560 of 728 places, 2 of 4 object changes) in 7.9 tau*. Prediction
+  (0.95 at 7-10 tau*) wrong: the 79128 true states (mostly where a dropped key lies) x 7 untried actions hold it in
+  the first room. Counts and random not run here.
+
+## Exact-screen matching (follow-up card, 01:15)
+Rule: between rebuilds a screen seen before goes to the landmark it had (a dictionary of screen hash -> landmark,
+refilled at every rebuild from the play's assignment); only a new screen goes by the code; the radius is R times the
+median of the steps that change the code. Black box? It assumes only that the same screen means the same place; it
+uses no layout, dimension or control meaning. It fails under screen noise (no screen repeats, so it falls back to
+the code every step) and under aliasing (two places with one screen are joined; a partial view).
+Predictions, DoorKey-8x8 rgb, seed 0, 11030 steps (radius 0: 0.95 at 9276; oracle planner: 5920 / 5901):
+- exact, R = 1 (the coordinator's setting): the rebuild still merges neighbours within one step (purity ~0.7), so
+  the planner still cannot carry out key -> door: stays near 0.40 like learned-moving, never 0.95. The dictionary
+  only fixes revisits, not the merging.
+- exact, R = 0.01: one landmark per screen and revisits found between rebuilds: close to the oracle planner,
+  0.95 at 6000-7500 steps.
+Results (DoorKey-8x8 rgb, seed 0, 11030 steps; navix_learned_exact_doorkey8.log):
+- exact, R = 1: area 0.351, 0.383 at the end, never 0.95; 23 landmarks, purity 0.57; 48 of 120 places, door never
+  opened. Prediction held: the dictionary fixes revisits but the one-step radius still merges states whose actions
+  differ.
+- exact, R = 0.01: area 0.748, 0.95 at 6014, all parts at 6094; 696 landmarks = the 696 true states, purity 1.00;
+  54.7 ms per step. Oracle planner 5920 / 5901 (all at 6002 / 6022); radius 0 without the dictionary 9276.
+  Prediction (6000-7500) held. Coverage at 0.1 / 0.25 / 0.5 of the run: 0.396 / 0.581 / 0.872 (oracle 0.494 /
+  0.641 / 0.675, radius 0 0.344 / 0.400 / 0.575).
+- (before the run) DoorKey-6x6, exact R = 0.01, 4380 steps: 0.95 near the oracle's 2555-2563.
+- DoorKey-6x6 exact R = 0.01, 4380 steps: 0.95 at 2699, all at 2727 (oracle 2555 / 2563); 323 landmarks for 304
+  states, purity 1.00; 34 ms per step. Prediction held (5 % slower than the oracle).
+What it decides: from NAVIX's picture the decoder agent covers DoorKey as fast as the oracle planner once (a) a
+landmark is one screen (radius well under one step: R = 0.01 of the moving-step median) and (b) a screen seen again
+finds its landmark between rebuilds. The code itself is not the limit on these games; the gap to tau* is the
+oracle's own (grouping finer than the parts). The rule leans on screens repeating exactly, so it does not carry to
+the noisy screens of the maze beds; there (b) needs landmark codes kept current instead.

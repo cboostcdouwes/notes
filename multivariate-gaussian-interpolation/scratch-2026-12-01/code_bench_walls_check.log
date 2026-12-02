@@ -1,0 +1,29 @@
+# layout-02 picture-agent conv inverse, training seed 0
+recorded layout-02 through picture-agent, conv encoder: 7344 steps, cells seen 272 (0 s)
+inverse: inverse loss 1.542 over the last 1000 gradient steps
+inverse      false nn 0.000 (cells 272); two screens at random lie 3.8 median steps apart
+    radius 0.5 median steps: landmarks   672 merged 0.000 purity 0.79; split   678 merged 0.000
+    radius 1 median steps: landmarks   205 merged 0.000 purity 0.55; split   323 merged 0.000
+    radius 2 median steps: landmarks    42 merged 0.208 purity 0.24; split   286 merged 0.049
+    radius 4 median steps: landmarks     6 merged 0.667 purity 0.07; split   131 merged 0.419
+  (339 s)
+# layout-02 picture-walls conv inverse, training seed 0
+recorded layout-02 through picture-walls, conv encoder: 7344 steps, cells seen 272 (0 s)
+inverse: inverse loss 1.575 over the last 1000 gradient steps
+inverse      false nn 0.000 (cells 272); two screens at random lie 3.6 median steps apart
+    radius 0.5 median steps: landmarks   664 merged 0.000 purity 0.79; split   670 merged 0.000
+    radius 1 median steps: landmarks   204 merged 0.000 purity 0.55; split   324 merged 0.000
+    radius 2 median steps: landmarks    35 merged 0.352 purity 0.21; split   294 merged 0.098
+    radius 4 median steps: landmarks     6 merged 0.684 purity 0.08; split   193 merged 0.348
+  (358 s)
+# layout-02 picture-agent conv inverse, training seed 1
+recorded layout-02 through picture-agent, conv encoder: 7344 steps, cells seen 272 (0 s)
+inverse: inverse loss 1.532 over the last 1000 gradient steps
+inverse      false nn 0.000 (cells 272); two screens at random lie 4.0 median steps apart
+    radius 0.5 median steps: landmarks   713 merged 0.000 purity 0.81; split   721 merged 0.000
+    radius 1 median steps: landmarks   208 merged 0.003 purity 0.55; split   327 merged 0.003
+    radius 2 median steps: landmarks    44 merged 0.228 purity 0.25; split   284 merged 0.076
+    radius 4 median steps: landmarks     6 merged 0.699 purity 0.06; split   161 merged 0.378
+  (328 s)
+# layout-02 picture-walls conv inverse, training seed 1
+recorded layout-02 through picture-walls, conv encoder: 7344 steps, cells seen 272 (0 s)

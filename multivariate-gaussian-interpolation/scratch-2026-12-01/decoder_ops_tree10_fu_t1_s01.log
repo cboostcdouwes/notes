@@ -1,0 +1,2 @@
+# follow-up: decoder_operations.py tree-10:sprite --set TRAIN_PER_STEP=1 --run --seeds 0,1, full horizon 21492, on the live page; predictions in decoder_ops_tree10_followup_predictions.md
+tree-10 sprite seed 0, {'TRAIN_PER_STEP': 1} (played): area 0.397, landmarks 685, purity 0.65, merged 0.023
