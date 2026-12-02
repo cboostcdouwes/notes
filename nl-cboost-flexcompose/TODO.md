@@ -65,8 +65,14 @@ machine; the dev box in VS Code on Linux, then Windows.
 - **Decided 2026-12-02 (user): Zenoh instead of Fast DDS** (no exact replica of the validated setup needed), router
   in the app's container: the image's entry point starts `rmw_zenohd` (listening on localhost only through
   `ZENOH_CONFIG_OVERRIDE` for the router alone) unless one answers on localhost:7447. Simulated cycle passes (51 s vs
-  48 s). Drops the Fast DDS patch/backport and `fastdds_startup_discovery.xml`. Open: Zenoh SHM is off by default
-  (0.2.13): check the AI's 37 MB responses in the AI step; the HMI must use Zenoh and this router; a stationary soak
+  48 s). Drops the Fast DDS patch/backport and `fastdds_startup_discovery.xml`. Zenoh SHM (off in rmw_zenoh 0.2.13)
+  on through the image's `ZENOH_CONFIG_OVERRIDE=transport/shared_memory/enabled=true` (2026-12-02): 48 MiB pool per
+  process, which it mlocks, so the app's release override sets `ulimits: memlock: -1` (Docker's 8 MiB gives "OS error
+  12" and a silent TCP fallback) and `rtprio: 1` (its watchdog threads, SCHED_FIFO 1; SYS_NICE alone didn't help);
+  /dev/shm 4 GB from enable_shared_memory. Timed: simulated cycle 50.2 s with or without SHM; a 37 MB Image between
+  two Python processes 210 ms vs 225 ms (rclpy's conversion dominates). Open for the AI step: its 37 MB responses are
+  replies, which Zenoh's comment says can hit an in-transit watchdog race under high CPU load (zenoh#2628; workaround:
+  drop query/reply from transport_optimization.messages), and a pool of 48 MiB holds one such message; the HMI must use Zenoh and this router; a stationary soak
   before a cell day. Found: on Zenoh the five driver nodes exit 1 at stop (after releasing their IO): orchestrator-ros2
   `driver/node.py:141` `rclpy.try_shutdown()` races the SIGINT handler's shutdown ("rcl_shutdown already called").
 - **Goal (user, 2026-12-02): a test run of the real cycle without AI** once all its parts are in.
