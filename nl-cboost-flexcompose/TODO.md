@@ -11,6 +11,13 @@ cycle passes in the dev box), inference as an as-image service around
 `Dockerfile.serve`, `nl-polymx-automated-qc` as the integration repo; `./lock.sh`, a test release, a run on the
 machine; the dev box in VS Code on Linux, then Windows.
 
+- **Steps to a cycle on the cell** (2026-12-02; app 3d5ea49 committed the Python install): ours now: base 0.4.1 in the
+  app (done, uncommitted: image 4.57 GB with rclpy 7.1.13, simulated cycle passed); laser SDK in the app image; release environment (domain 219, localhost, Fast DDS profile, NPY/OPENBLAS, /runs);
+  compose (init, SIGINT, grace, IPC/shm, cap_drop, /site = config/, /runs); handover launch line at low speed. Waiting on
+  Jacob: pins branch + robot fix (EtherCAT client cb78db2: token or checkout); v6 bundle, commissioning in the image,
+  input-stacks.json; Fast DDS 2.14.7 rebuild or Zenoh (soak either way); AI image. Then site files from polymx-qc,
+  lock/tag/release, host prep, EtherCAT server back (owner, image from 2324133), kit_check, slow first run. A first
+  cycle with `inspection_enabled:=false` skips the AI, the laser and the HMI.
 - **Handover doc from the app's author (2026-12-02):** https://claude.ai/artifact/A5g3KasYepzbwrFBaSMfoE ("PolyMX
   QC release handover"; read-only for us). It reviews PR #9 (our branch) as "right format, take the pins, versions and
   launch line from this page". It conflicts with our state as follows:
@@ -41,6 +48,23 @@ machine; the dev box in VS Code on Linux, then Windows.
     on polymx-qc); `input-stacks.json` must be regenerated for v6 (Jacob offers). Jacob hands over recipe folders,
     middleware binaries, pypylon wheel, environment.sh, cycle.sh, fastdds_startup_discovery.xml,
     commission-capsule.sh, tools/kit_check.py.
+- **Decided 2026-12-02 (user): aqc-ai is a node in the app service** (same image and container; replaces the
+  separate ai container of the handover and step 9's stopgap). Notes from before the decision: **aqc-ai as a ROS node in the release** (asked 2026-12-02; not in the plan yet, which still says "inference as an
+  as-image service around `Dockerfile.serve`"). The AI repo already is a ROS package built by colcon-uv into its own
+  venv (`install/polymx_aqc_ai/venv`), and its dev box builds it that way; Jacob's ai image (`docker/Dockerfile.gpu-ros`)
+  doesn't: pip into `/opt/ai-venv`, colcon only for the interfaces and PackML. The app image builds only
+  `polymx_aqc_ai_interfaces`. Proposed: the AI repo as its own service (Dockerfile + release override), a separate
+  container. Open: PyPI colcon-uv (0.5.2 in the base) "ignores the dependency on the interfaces package" per the
+  README, the repo ships a patched 0.5.1; private git sources (cbt2 0847f4b, inference 744b072, ethercat client
+  648fa56) need a token or checkouts + `tools/checkouts.gitconfig`; pyproject lacks onnxruntime-gpu/CUDA, which the
+  Dockerfile adds by hand; no `uv.lock`; model weights' location unknown (asked Jacob).
+- **Later: the app's Python dependencies as one uv project** (asked 2026-12-02, deferred): a `pyproject.toml` in the app
+  with the libraries as path dependencies, `uv.lock`, one `--system-site-packages` venv whose site-packages is on
+  `PYTHONPATH` (ROS nodes run `/usr/bin/python3`), `uv sync --frozen` in the image and the dev box; replaces
+  `requirements-python.txt`. Not one venv per library: they share processes (one numpy). Needs: laser-triangulation
+  and pallet-cam to declare `opencv-python-headless` and drop open3d (else `override-dependencies`); a token or path
+  source for the EtherCAT client; a fixed venv path for commissioning. Base 0.4.1 has uv 0.13.8 and colcon-uv 0.5.2.
+  Offer `research:design` when picked up.
 - Done 2026-11-11/12, steps 1-5: base image `cboost-ros2-jazzy:0.3.0` (`nl-cboost-docker-ros2` 5d36715: `cdr`
   pinned by commit `ROS_TOOLS_REF`, `~/.colcon` the user's); FlexCompose imports (de2c8e5); `templates/service/`
   (49a4d2d); `templates/integration/` imports its services and releases from a lock (8ad532a, `feat!`; e2e 47
