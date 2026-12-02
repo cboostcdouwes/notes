@@ -20,6 +20,23 @@ machine; the dev box in VS Code on Linux, then Windows.
   integration `release.sh` / dev box supplying the token (`gh auth token`). Next after step 3: merge app #27 (head
   e42fe8b, robot pin 6706365 = robot #25, the planner `prepared_stack_geometry` fix), take its `dependencies.repos`,
   HSE folder `deps/nl-cboost-yaskawa-hse`.
+- **App #27 merged** (8656e2f, 2026-12-02); adaptations checked (uncommitted at writing): HSE from
+  `deps/nl-cboost-yaskawa-hse`, EtherCAT client cb78db2 as a wheel from `requirements-ethercat.txt` with the build
+  secret, dev box `--force-reinstall` of the client last, `build.secrets` + top-level `secrets: github_token`
+  (`environment: GH_TOKEN`) in the app's release override; FlexCompose passes them, Compose accepts both files
+  without a token. Token found nowhere (build log, history, files). Seen once in 3 runs at shutdown, after a passed
+  cycle: `[polymx_machine] The following exception was never retrieved: cannot use Destroyable because destruction
+  was requested` (a shutdown race in the app, harmless so far). Build speed-ups proposed: `.dockerignore` of
+  Dockerfile/bootstrap/flexcompose*/docs, and a BuildKit cache mount on colcon's build folder (also the starter).
+- **Build speed-ups measured (2026-12-02):** `.dockerignore` of non-image files + ccache cache mount: Dockerfile-only
+  change 2 s, app-code change 230 s (colcon 97 s) vs 706 s cold; image files identical. ccache helps only on a builder
+  that persists (local, persistent CI runner); cache mounts are not exported by `--cache-to`.
+- **Decided 2026-12-02 (user): output to a host folder at `/runs`** (handover), replacing the named volume of edc943a:
+  integration mounts `../runs` (= `releases/runs`, `create_host_path: false`, uid 1000) and `./config:/site:ro`; the
+  app's override sets `ROS_HOME`/`ROS_LOG_DIR` under `/runs`, `init`, `stop_signal: SIGINT`, 45 s grace, `cap_drop: ALL`.
+  The integration repo took the starter's `config/` support (release.sh, bundle start/update, `.gitignore`). Step 2's
+  launch line passes `/runs/state/...` for the data. Seen in a plain simulated launch, with and without these settings:
+  rviz2/stack_settings die without a display, `machinestate_bridge_node` exits 1 (cause unknown).
 - **Steps to a cycle on the cell** (2026-12-02; app 3d5ea49 committed the Python install): ours now: base 0.4.1 in the
   app (done, bc45d88); laser SDK in the app image (done, uncommitted: stage `laser-sdk`, SDK's aravis 0.8.35 lean + libmescan + pylinllt, +10 MB; release image only, the dev box has no SDK: a real scanner reports scanner_unavailable there; `PYTHONNOUSERSITE` dropped for now, add back when something breaks; its Dockerfile parts are marked "Laser scanner:" so it can still become its own service: for crash restarts `respawn` in the app launch is the cheap option, for C memory bugs the gain of a second container is the Fast DDS shared-memory path (maybe closable with a laser-only profile, unverified) and exploit containment); release environment (domain 219, localhost, Fast DDS profile, NPY/OPENBLAS, /runs);
   compose (init, SIGINT, grace, IPC/shm, cap_drop, /site = config/, /runs); handover launch line at low speed. Waiting on
