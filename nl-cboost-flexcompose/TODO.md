@@ -104,12 +104,12 @@ machine; the dev box in VS Code on Linux, then Windows.
   not a fixed list), and runs the check before `docker save`. Open: who owns `axis.toml` and `light-lift.toml`
   (measured on the machine; an edit there breaks the bundle's checksums), and the image name (0.0.5 is a local
   tag that two different builds carry).
-  Configuration files (decided 2026-11-30, user: all files handled the same, a colored warning when changed): built
-  in the integration starter, uncommitted step. The bundle carries `config/`, `SHA256SUMS` covers every file;
-  `start.sh` keeps `releases/config/` (shared by all releases, what the services mount as `../config/...`) and
-  `releases/config.released/`; an edited file stays and gets a yellow warning at every start, an unedited one follows
-  the release, also on a rollback. e2e 53 checks pass. Next for PolyMX: a `config/` in the integration repo once the
-  server is a service of this machine; `--check-config` before `docker save` is still open.
+  Configuration files (decided 2026-12-02, user: simpler than a shared folder; all files the same, edited per
+  release, a colored warning): uncommitted step in the integration starter. The bundle carries `config/`, the
+  services mount `./config/...` from the release folder, `SHA256SUMS` covers every file; `update.sh` skips the
+  config lines, `start.sh` warns per edited file from `SHA256SUMS`. An edit stays in its release (also on a
+  rollback); a new release brings its own files. Next for PolyMX: `config/ethercat/` in the integration repo once
+  the server is a service of this machine; `--check-config` before `docker save` is still open.
   The integration repo is committed (556660f, 5ebe03e `chore: lock 0.1.0-rc1`) and `release-v0.1.0-rc1/` exists.
   `target: release` removed from the `release:build` fragment 2026-11-26 (committed, bda5329). `build: .` now gets `BASE_IMAGE` in the long syntax (it was refused before).
   `BASE_IMAGE` injection, the other half of F2, stays.

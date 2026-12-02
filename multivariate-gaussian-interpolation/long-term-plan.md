@@ -655,6 +655,29 @@ one-step map dropping slow change; the operation count), before the problems of 
 yet" replaced by what the count found (finding 523). Why: the count was built this session; the sentence was no
 longer true.
 
+### 2026-12-02: the decoder agent gets a goal-reaching controller and information gain; the landmark agent becomes a check
+
+On the owner's word ("Make the changes as proposed with a goal-reaching controller, as that also works towards goal
+1"), after the owner pointed out that the landmark-and-bin agent "does not work for higher action dimensions and
+cannot make use of generalisation in the world model to model curiosity", and that it was not the approach laid out
+at the start of the stage 2 design (`decoder-approach.md` as first written on 2026-11-29 18:14: an ensemble's
+information gain as curiosity, a map with a frontier, acting by a learned value or planning toward the frontier).
+The review of that evening had put visit counts first and planning on the map in place of a value function, with
+information gain held back until it earned its cost; the owner agreed then. The cost now named: the bins grow as
+3^d − 1 per landmark, and a table of counts carries nothing from one pair to a similar one. No bed so far had more
+than two continuous action dimensions, so it had not shown.
+
+`APPROACH.md`, *Stage 2: the decoder approach*: Definitions 1 and 2 (the code) stay. New: Definition 3, an ensemble
+of forward densities on the code, trained against a slowly updated copy of it; Definition 4, curiosity as the
+ensemble's expected information gain, over sampled actions (no bins); Definition 5, stage 1's goal-reaching learner
+run on codes as the controller; Definition 6, the map, giving the controller its goals (the frontier) and subgoals,
+counting nothing for acting; Definition 7, the agent in stretches of "goal, then curiosity". The former agent is
+kept as a check, the *landmark agent*, the tabular reference. Checks and diagnostics gain the controller's share of
+goals reached and, scoring only, its shortfall. *Stage 2: the order*, item 0: the controller on the code, then
+information gain against counts, then the whole agent against the landmark agent and its operation count, each judged
+also on box3 or the car. This undoes the 2026-11-29 entry's "the forms of curiosity of *The learner* … are not
+carried into stage 2".
+
 ## Sources
 
 From the literature review of 2026-11-24; the survey before stage 1 is in `stage-1-survey.md`, and three labels
