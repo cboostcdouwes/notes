@@ -267,13 +267,15 @@ Reviewed (2026-12-03: user, "looks right")
 - Rebuild v3's info-data CoE indexes are not known until the server runs against it (it logs every entry).
 - R9 (won't): records are lost on restart.
 
+**Changes after the review (2026-12-03).** The safety project's owner (from the project file, not read from the device): each block is one 24-bit `INFODATA_FB_3` entry in PDO 0x1BF8 (State bits 0–7, Diag bits 8–23), entries 0x7000:01–07, the same index as the standard inputs in 0x1BF0; address them as "PDO 0x1BF8, entry n". This overturns open question 6's answer (separate State and Diag entries, from the old bench project) and H4. The choice (C1 + C7) stands; the table changes shape: each `[[safety.block]]` names its entry number in the `[safety]` table's PDO (user: "explicit entry per block"). The standard signals are now found inside PDOs 0x1BF0/0x17F0 (user), and the start-up log lists each assigned PDO with its raw mapping values, as the owner asked.
+
 **Open child decisions.** None. A server-side verdict (C8) or device-side first-out (X5) can be added on top later.
 
 Decision checklist:
 - [x] Stop condition: no new requirements, no ranking change, nothing deciding left unverified (H11 is a known gap by the user's choice)
 - [x] Why and Rejected: each on a requirement the user confirmed; confirmed by the user
 - [x] Known gaps and open child decisions: listed in *Decision*
-- [ ] Documentation: updated where the rule takes effect; overstated requirements corrected; commit message proposed (with plan step 1: `docs/guide/machine-toml.md`)
+- [x] Documentation: updated where the rule takes effect; overstated requirements corrected; commit message proposed (plan step 1: `docs/guide/machine-toml.md`, with R6 as "so a project change is a change to this file" and gap H10 stated)
 - [x] Out of scope: noted where open work is kept
 - [x] Overview: choice, pros and cons, rejected, gaps, plan, files
 - [x] Review: in open chat; nothing implemented before it

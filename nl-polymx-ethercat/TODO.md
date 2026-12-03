@@ -118,7 +118,7 @@
 - [x] Bench, EK1960 alone on `enp66s0` (2026-11-18, scratch program running the lib engine with only this driver):
       OP, 8 outputs at bit 0, 10 s at 10 ms with 0 faults; wrong `inputs`/`outputs` refused naming the object.
       Outputs held at 0 throughout
-- [ ] Bench: which `F788` bit does what (needs the TwinSAFE project or its ENI export)
+- [x] Dropped 2026-12-03, the bench setup no longer exists (user). Was: bench: which `F788` bit does what (needs the TwinSAFE project or its ENI export)
 - [ ] The server can't run a ring without every `Input` enum value on a real input device (`signals.rs`), so the
       EK1960 alone could only be tested with a scratch program. Part of the generic/PolyMX split
 - [ ] Local safe I/O over PDO when the safety project maps it (user, 2026-11-18). Needs the project to enable the
@@ -139,7 +139,7 @@
         the cycle: `Ek1960::update` held the input read guard while taking the output write guard (ethercrab's
         PDI views share one spin lock per device). Fixed in `take_inputs` (`d819982`)
   - On hold (user, 2026-11-24): the steps below wait until a signal outside F688 is actually needed
-  - [ ] Bench: log the full mapping with the current project; enable "Internal I/O" info data and read it again
+  - [x] Dropped 2026-12-03, the bench setup no longer exists (user). Was: bench: log the full mapping with the current project; enable "Internal I/O" info data and read it again
   - [ ] Machine file binds signals to EK1960 entries (and bits), beyond 32 bits and beyond the proto enums
   - [ ] Non-bit values (CRC, serial, state bytes) as a signal kind; generic writes to RxPDO entries if any appear
 - [x] Server tests failed on `feature/beckhoff-ek1960` (`config/machine.toml` lacked the `PalletAt*` inputs); fixed by
@@ -147,11 +147,17 @@
 - [x] Docs: the EK1960 and its `inputs`/`outputs` fields in `docs/guide/machine-toml.md` (2026-11-18)
 - [x] Safety project rebuild v3 (2026-12-03): PDI_LEN 256 (`4087c13`); standard signals as 1-bit entries of
       0x7000 (29 in) / 0x6000 (3 out), `inputs = 29`, `outputs = 3` (`73d3126`)
-- [ ] The 29 status bits and 3 commands as named signals (spec artifact HPAG7bjk1NaUUDipXbMXH4; user, 2026-12-03)
+- [x] The 29 status bits and 3 commands as named signals (`2521abe`); Safety inputs folded in the panel (`c4ba39d`)
 - [ ] Function-block status plane (`safety-function-block-status.md`, decided 2026-12-03: C1 + C7):
-  - [ ] Step 1: machine file `[safety]` table (device, trigger signal, blocks with State/Diag entries), checked
-        against the read mapping at start-up; docs in `docs/guide/machine-toml.md`
-  - [ ] Step 2: driver builds the cycle-stamped block table; stop record on the trigger's fall (latest only,
+  - [x] Step 1: machine file `[safety]` table (device, trigger signal, blocks with State/Diag entries), checked
+        against the read mapping at start-up; docs in `docs/guide/machine-toml.md` (2026-12-03, awaiting commit).
+        No table in the shipped `machine.toml` yet: the safety project's owner supplies the entries (TwinCAT, EK1960
+        process data / ENI), cross-checked against the server's start-up log
+  - [x] Fix (2026-12-03, owner's message): standard signals found inside PDOs 0x1BF0/0x17F0, since the info data
+        shares index 0x7000; start-up log lists each PDO with raw mapping values (`b1dc4ae`)
+  - [x] Step 1b (`d827e9a`): `[safety]` table names each block's entry number in PDO 0x1BF8 (one 24-bit INFODATA_FB_3 entry,
+        State bits 0-7, Diag 8-23); replace index:subindex lookup with PDO + entry
+  - [x] Step 2 (awaiting commit): driver builds the cycle-stamped block table; stop record on the trigger's fall (latest only,
         sequence number); UNDEFINED from the bus status while not exchanging; server log lines
   - [ ] Step 3: `server/proto/safety.proto` (Get, Watch, GetStop, WatchStops), service, API_VERSION bump
   - [ ] Step 4: Python client wrapper, fake client, tests
