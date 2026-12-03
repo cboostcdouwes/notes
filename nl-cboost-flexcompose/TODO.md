@@ -137,7 +137,36 @@ machine; the dev box in VS Code on Linux, then Windows.
   while the release project (nl-polymx-automated-qc-release) or the kit (pallet-camera-qc*) runs, runs the release's
   own line + set args + slow speeds via `docker compose run`. Tested in simulation on the PC: later args win (checked
   with ros2 param get), input_stacks_file from the handoff, no planner refusal. lock.repos rewritten (identical to the
-  release test's); waiting for the user's commit + tag v0.1.0-rc2, then release.sh with the memory guard.
+  release test's); the user committed and tagged v0.1.0-rc2.
+- **First real cycle from a release: done 2026-12-03 (v0.1.0-rc2, slow speeds).** release.sh 78 s, lowest
+  MemAvailable 12.6 GB; on polymx-qc in ~/flexcompose-release-test (release-v0.1.0-rc2, handoff/, commissioned/,
+  runs/ with the logs rc2-first-cycle-*.log). Photo → pick → scan A → flip → scan B → place in ~110 s; the second
+  plate went on from the look-ahead photo. What it took:
+  - Servo power refused (0x3450) on the first reset: the cell, not the release; the next reset energized it.
+  - The far stack's plates measure 377.5 mm wide: size_margin_mm 2.0 (template) rejected them, the kit has used 4.0
+    since 2026-11-20. Fixed in the integration repo's config (to commit); edited by hand in the installed rc2's
+    config on polymx-qc, so the next rc carries it.
+  - A transient far-stack ILR reading (+572 mm, at 17:58 in the first run) latched an inventory disagreement in
+    runs/state/plates/batch.json, which refuses every START across restarts. Cleared with the operator command
+    `ros2 action send_goal /polymx_machine/logic polymx_qc_msgs/action/LogicCommand "{op: new_batch}"` in the app
+    container (machine at rest; outputs and holders confirmed empty by the user). The HMI isn't on this stack's
+    Zenoh yet, so this is the only way to send it.
+  - Every reset logs FAILED_PRECONDITION "health reset refused: an abandoned output has not been reclaimed" from
+    the EtherCAT server for gripper, slide and flipper; resets complete anyway. Cause unknown (ask the EtherCAT
+    server's owner).
+  - The camera is at 10.0.1.10, config says ip 10.0.1.20: harmless (same subnet, opened by serial), low.
+  - A Stop during output_to_home (plate 2 placed, arm on its way home) left the plate journaled `picked` and the arm
+    off HOME. Plate: taken off output2_1 by hand, then `{op: remove_picked, plate_uuid: …}` on the same action.
+    Arm: Reset declines (RETURN_TO_START_NEEDS_PLANNER_SUPPORT for an interrupted output_to_home) and Start refuses
+    off HOME; the pendant is the way back. Test-run procedure: STOPPED → Reset (releases the controller's command
+    hold, `release_stop_hold`, only called from RESETTING) → no Start/Stop → pendant TEACH, to HOME → REMOTE → Reset
+    → Start. A Stop or Hold re-engages the hold. HOME = catalogue home_pose_words [488638, -571127, -63446, 1800000,
+    0, -440970].
+  - Jacob released the hold this time with a script of his own: not on polymx-qc (history, recent files); probably
+    run from his PC over the office network. Ask him for it.
+  - For Jacob (medium): Reset's return home doesn't cover an interrupted output_to_home (and maybe other stages).
+  - Full speed not run yet (user asked; advised: more slow plates, then e.g. MOVJ 30 / MOVL 500 / contact 20, then
+    the release's own speeds; motion_speed_limit_mms launch default 100.0). The user ended the test as successful.
 - **GUI on polymx-qc (user, 2026-12-03): keep enable_gui, rviz later; for now `touch ~/.Xauthority` there so up
   passes.** The machine auto-logs in to GNOME on Wayland: Xwayland :0 with its cookie in
   /run/user/1000/.mutter-Xwaylandauth.<random> (XAUTHORITY, new name per login), no ~/.Xauthority; FlexCompose's Linux
