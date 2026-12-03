@@ -76,6 +76,14 @@ machine; the dev box in VS Code on Linux, then Windows.
   before a cell day. Found: on Zenoh the five driver nodes exit 1 at stop (after releasing their IO): orchestrator-ros2
   `driver/node.py:141` `rclpy.try_shutdown()` races the SIGINT handler's shutdown ("rcl_shutdown already called").
 - **Goal (user, 2026-12-02): a test run of the real cycle without AI** once all its parts are in.
+- **Decided 2026-12-03 (user): the kit's config and scripts are largely temporary fixes; don't take them as they
+  are.** Site files for the run without AI: `pallet_camera.params.yaml` = pallet_cam_ros's template (pinned 058884d)
+  with only the placeholders, camera network and EtherCAT address filled in (template's size_margin_mm 2.0, kit had
+  4.0), `calibration-turned-20261119.json` as measured, `destinations.json` (kept because the launch line names it);
+  input-stacks.json comes from Jacob with the precomputed motions; laser/AI files with inspection; ilr-references and
+  the kit's other calibration files are read by nothing. Launch line: left as is (99 args; 46 equal the launch
+  defaults, 53 differ, ~26 of them behaviour flags only Jacob can classify). No XDG_CACHE_HOME (HSE re-reads the axis
+  parameters per start). polymx-qc's disk was cleared by the user (783 GB free).
 - **polymx-qc checked over SSH (2026-12-03, read-only):** current kit `~/pallet-camera-qc-2026-11-24-deckproof`
   (cycle.sh 2026-12-01 14:59). Its `site/` has the eight README files (plus calibration/provenance files the app doesn't
   read: calibration-codex, charuco, hand_eye_seed, historical-intrinsics (only a dev tool reads the calibration's

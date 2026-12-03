@@ -164,6 +164,9 @@
         existing client
   - [x] Step 4 (awaiting commit): Python client wrapper, fake client, tests
   - [ ] Step 5: debug panel view of the blocks and the last stop
+  - [x] Fix after the rig's first start (2026-12-03, awaiting commit): the device maps 0xF688 (32 bits) / 0xF788 (8 bits)
+        and separate state/diag entries 0xF188/0xF18C:0E-14, not the owner's layout; PDO addressing dropped; table and
+        counts follow the device; `[safety]` table shipped with the assumed block order
   - [ ] Step 6: rig with rebuild v3: fill in the entry indexes from the start-up log; check H11 (does a block's State
         change land in the edge frame?) and the outage path (H7); then ask what using it showed
   - Open, out of scope: server-side stop verdict (C8), device-side first-out (X5), a post-window if H11 shows lag
