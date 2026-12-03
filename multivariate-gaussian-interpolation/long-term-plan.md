@@ -724,6 +724,36 @@ screen, the time-to-goal, reachability); Definition 5's goals are any testable c
 with d_t where it helps. Not applied: curiosity's other targets (5) and acting without the two modes (7), put to the
 owner with the question whether they serve goal 1.
 
+### 2026-12-03: curiosity's targets and acting without a command, lifted
+
+On the owner's word ("Apply both"), after the question whether the other forms of curiosity serve goal 1 and whether
+goal 1's exploring and commanded phases need Definition 7: Definition 4 is any score of what remains unknown or
+unseen (of an action, a code or a plan), information gain about the dynamics aimed at first; the list adds gain about
+the time-to-goal or reachability (what a command uses, second for goal 1), learning progress, a plan's gain in
+imagination, entropy of the codes visited, and empowerment, the last ones aiming at where to be rather than at what is
+unknown. Definition 7 becomes *acting*: a command, when given, goes to the controller; without one, any rule built
+from the parts that raises the score over the steps to come, the stretches of *The learner* tried first. The split
+between exploring and commanded phases is goal 1's, not Definition 7's two modes.
+
+### 2026-12-03: actions through a 16-dimensional unknown map on every bed
+
+The owner: "The action embedding should be 16D and always applied to prevent overfitting." `APPROACH.md`, stage 2's
+choices, gains *Actions through an unknown map, always*: every bed gives the agent 16-dimensional actions through
+`curved-actions` (the decoder probes of 2026-11-29 used it with 4 dimensions; the coverage scripts since had dropped
+it). Bins of the agent's actions are out of reach (3^16 − 1), so tabular checks count over a fixed sample of actions.
+The owner also called DoorKey's gate settled (2026-12-03).
+Discrete games, the owner the same day: "Discrete actions should be derived from the output of the embedding with a
+random threshold", then, correcting my first reading (one number cut at n − 1 thresholds): "an output the size of
+the total number of actions, the discrete ones thresholded". The map gives one output per action of the world; a
+continuous action takes its output, a discrete one is on when its output passes its own threshold, drawn once.
+
+### 2026-12-03: the per-step budget's hard limit is 1 ms of wall-clock
+
+The owner: "the budget could be relaxed as long as it stays within the 1ms hard realtime bound." `APPROACH.md`,
+*A budget per step*: the hard limit is goal 1's real-time bound, about 1 ms of wall-clock per environment step for
+acting and learning together; `PLAN.md`'s operation levels are a guide. Consequence: imagination-based methods
+(the explorer-achiever design note) are judged by their time per step, measured, not by operation counts alone.
+
 ## Sources
 
 From the literature review of 2026-11-24; the survey before stage 1 is in `stage-1-survey.md`, and three labels

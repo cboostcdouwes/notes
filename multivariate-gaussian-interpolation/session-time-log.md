@@ -247,3 +247,10 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 00:50 | 01:00 | tools | the owner's new rule: long commands on the live page (`gcrl.long_runs`), merged; partners told |
 | 01:00 | 02:20 | runs, merges | near tries, follow, inverse metric, refresh; generalisation to tree-10 and momentum fails; partners' reports, two of them blocked from committing; the count merged |
 | 02:20 | 03:40 | runs, writing | paired tree-10 checks at the cheap setting (refresh, radius); findings 520-525, README, `APPROACH.md`, this list |
+
+## 2026-12-03, 01:25 onward: stage 2 item 0 under the 16-D action map, then literature methods (a session of four hours)
+
+| From | To | Kind | What |
+|---|---|---|---|
+| 01:25 | 01:32 | start, tools, coordination | queue started; `curved-actions` at 16 dimensions on every coverage agent (26 sampled actions for tabular agents, mechanics by world action), merged; 0a queued; agents: 0c coverage score, literature survey (done), 0b information gain, Latent Go-Explore |
+| 01:32 | 01:48 | runs, analysis, merges | baselines under the map (tabular agents collapse); 0c merged (`gcrl coverage`); 0a: stage 1's learner fails as controller on both screens, sprite freezes on one action (agent: root cause); owner: 1 ms bound, A-3PO; design note |
