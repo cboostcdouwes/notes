@@ -1,0 +1,47 @@
+syntax = "proto3";
+package Safety;
+
+// Function-block status of the safety PLC, by the names the machine file gives the blocks.
+// Not safety-rated: display, sequencing and logging only.
+service Safety {
+  // Every block's current state and diagnosis, from one cycle.
+  rpc Get (Empty) returns (Blocks) {}
+  // A message whenever any block's state or diagnosis changes; the first is the current table.
+  // Changes between two messages may be merged: a client sees the latest table, not every step.
+  rpc Watch (Empty) returns (stream Blocks) {}
+  // The record captured in the cycle the trigger signal fell; empty (sequence 0) before the first.
+  rpc GetStop (Empty) returns (Stop) {}
+  // A message for every new stop record; the first is the latest record.
+  rpc WatchStops (Empty) returns (stream Stop) {}
+}
+
+message Empty {}
+
+enum State {
+  UNDEFINED = 0;  // no data: the device is not exchanging, or not yet initialised
+  RUN = 1;
+  STOP = 2;
+  SAFE = 3;
+  ERROR = 4;
+  RESET = 5;
+  START = 6;
+}
+
+message Block {
+  string name = 1;  // as the machine file names it, e.g. "FB_EStop_S11"
+  State state = 2;
+  uint32 diag = 3;  // bit 0: the device's two channels disagree
+}
+
+message Blocks {
+  uint64 cycle = 1;
+  int64 acquired_mono_ms = 2;
+  repeated Block blocks = 3;  // in the machine file's order
+}
+
+message Stop {
+  uint64 sequence = 1;  // 1 for the first stop since start-up; a gap means a record was replaced
+  Blocks at_edge = 2;   // the cycle in which the trigger fell
+  // That cycle's standard input bits, by the signal names the machine file binds them to.
+  map<string, bool> signals = 3;
+}

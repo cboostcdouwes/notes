@@ -1,0 +1,11 @@
+# Draft: function blocks of the EK1960 at ring position 9. Entries are as the server's start-up log
+# lists them; the server refuses to start if one is not mapped or has the wrong width.
+[safety]
+device = 9
+trigger = "SafetyActive"   # the stop record is captured in the cycle this signal falls
+
+[[safety.block]]
+name = "FB_EStop_S11"
+state = "0xF188:01"   # 8 bits
+diag = "0xF18C:01"    # 16 bits
+# ... one table per block, in execution order
