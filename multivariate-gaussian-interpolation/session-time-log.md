@@ -272,3 +272,4 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 04:01 | 04:23 | merges, writing | card 11 merged (robust novelty forms fail on tree-10); finding 543; card 12 (steer on the picture maze) |
 | 04:23 | 04:55 | merges, writing | card 12 merged (picture maze 0.05 below plain with an MLP encoder; conv runs still going, their stop refused); findings 544; wrap-up merged (FINDINGS 527-544, `APPROACH.md`, README); TODO, change log, archive |
 | 04:55 | 05:25 | waiting, report | read the conv runs at 05:20 (step 2,150 of 7,344: coverage 0.534 agent, 0.509 walls); session report |
+| 08:30 | 08:50 | wrap-up | conv runs found finished at 07:24 (0.656, 0.608), recorded in finding 544 and README; 26 stale wait loops (`pgrep -f` matched itself) and 3 finished agents stopped; TODO updated |
