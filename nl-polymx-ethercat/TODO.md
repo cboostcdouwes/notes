@@ -205,6 +205,22 @@
       (written and tested 2026-11-23, awaiting commit)
 - [x] Mark the *JAT ECOMODUL axis* item on measuring `home_below_sled_base_um` as superseded
 
+## Client test speed (branch `fix/client-test-speedup`)
+
+Measured 2026-12-03: 66 s for the suite, about 35 s of it timers.
+
+- [x] Step 1: one helper to start the simulated server, free port, ready when the port accepts. Saves the 1 s
+      gRPC reconnect backoff per start (66 s → 37 s) (`f229a72`)
+- [x] Step 2: io/signals teardown polls for the rest state instead of `sleep(SETTLE_S)` (37 s → 26 s); io
+      teardown now also lowers Yellow and Red (`754a6f9`)
+- [x] Step 3: sled-reset panel fake gets `get_light_lift_state_stream`; without it the link reads down until
+      the 1 s output poll (26 s → 24 s) (`477a51b`)
+- [x] Step 4: headless `button_position` waits for the banner to hide instead of 3 s (web-panel test 7.5 s →
+      4.3 s). The browser tab keeps its 3 s sleep: fixing the banner's height was rejected 2026-12-03 (too much
+      impact on real use) (`e161784`)
+- [ ] Step 5: `pytest-xdist==3.8.0` in the `dev` extra, `-n auto --dist loadfile` in the README (23 s → 11 s on
+      12 cores). Written and tested 2026-12-03, awaiting commit
+
 ## Small fixes
 
 - [ ] Stale `SLED_AXIS_CONFIG` references: README *Sled travel limits* says the limits live in

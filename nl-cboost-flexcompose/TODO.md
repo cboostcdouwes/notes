@@ -103,6 +103,41 @@ machine; the dev box in VS Code on Linux, then Windows.
   refuses the old set: PLANNER_IMPLEMENTATION_CHANGED_REPREPARATION_REQUIRED, tested); Jacob will fix the process for
   the precomputed motions later. A simulated robot with real IO is refused by polymx_stack.launch.py on purpose
   (simulate and io_simulate must match).
+- **Release test 2026-12-03:** throwaway clone ~/.cache/polymx-release-test (user committed lock.repos 4a9c068 and
+  tagged v0.1.0-dryrun.1 there; my git hook blocks git writes even in scratch). First release.sh: image built (4.6 GB),
+  then the PC (31 GB + 4 GB zram) hit OOM during `docker save` (17:38): VS Code 7 GB, tmpfs 6.7 GB, dockerd 2.7 GB,
+  rust-analyzer 1.2 GB; the OOM killer took VS Code, then the PC went down. Rerun with a MemAvailable < 2 GB guard on
+  docker save. Out of scope (FlexCompose starter release.sh, low): the locked checkout goes to `mktemp -d` = /tmp,
+  which is tmpfs here (~0.7 GB for PolyMX, 576 MB of it hse).
+  Rerun: release.sh 73 s, lowest MemAvailable 15 GB; bundle 4.4 GB, checksums ok. On polymx-qc
+  (~/flexcompose-release-test, runs/ beside it, `touch ~/.Xauthority` done): scp 115 s (no rsync there), SHA256SUMS ok,
+  docker load 17 s (9.57 GB listed). Simulated cycle via `docker compose -f compose.release.yaml run` passed, 46.6 s,
+  one Zenoh router, no SHM/priority warnings (only "DISPLAY not set" over SSH). Read-only EtherCAT check: API 0.0.5 on
+  both sides, ILR 2120 / 2102 / 1580 mm (valid), Sled NOT_HOMED with safe torque off. Not tested: start.sh with the
+  real line (would reach live IO); possible later with the EtherCAT server stopped.
+- **Handoff of the new precomputed motions (Downloads/release-handoff-2026-12-03.zip, 2026-12-03):** artifact 867a5257,
+  prepared 2026-11-30, offline kit check passed, not run on the cell; input-stacks.json bound to it; planner pin 6706365
+  (ours); cycle.sh.reference = the kit's line for it. Kept out of git (user): transferred by hand for the test.
+  Commissioning in the release image works (10 s) but is NOT deterministic (two runs: capsule 1f267210 / 37c9bf9f),
+  so the capsule/commissioning hashes come from the image or machine where it's commissioned. The planner and app
+  enforce no slow first run (physical_geometry_qualified=false is read by nothing at run time; the app's first-run
+  values MOVJ 10 %, MOVL 150, contact 4 mm/s are only prepared_trial's): slow = our launch overrides. Launch line now
+  = the reference (descent blend true, no motion_speed_limit_mms) except /site,/runs, io 127.0.0.1, inspection off.
+  test/run_prepared_start_ros.py with the set in the release-test image: passed, preflight checked_without_actuation
+  (14.5 s). Out of scope (app, medium): test/run_prepared_session_ros.py:459 mocks GetDistanceResponse with
+  timestamp_ms, which the pinned client's proto (API 0.0.5: acquired_mono_ms, age_ms) lacks, so its --full-cycle run
+  fails before any motion.
+- **Real-cycle test (user, 2026-12-03):** the machine-side script stays out of git (vault/scratch): commission the
+  hand-copied set in the loaded release image, then `docker compose run` the release's compose with the set mounted,
+  input-stacks.json over /site, its five hashes and slow overrides = the app's first-run values
+  (prepared_movj_speed_percent 10, prepared_movl_speed_mm_s 150, prepared_contact_speed_mm_s 4,
+  motion_speed_limit_vj_pct 10, motion_speed_limit_mms 150). Release: user locks, tags (v0.1.0-rc2), release.sh.
+  Script: vault `polymx-run-with-set.sh <release folder> <handoff folder> [NAME:=VALUE ...]`; commissions once per
+  release image + artifact into ../commissioned/<image id>-<artifact> (temp folder renamed when complete), refuses
+  while the release project (nl-polymx-automated-qc-release) or the kit (pallet-camera-qc*) runs, runs the release's
+  own line + set args + slow speeds via `docker compose run`. Tested in simulation on the PC: later args win (checked
+  with ros2 param get), input_stacks_file from the handoff, no planner refusal. lock.repos rewritten (identical to the
+  release test's); waiting for the user's commit + tag v0.1.0-rc2, then release.sh with the memory guard.
 - **GUI on polymx-qc (user, 2026-12-03): keep enable_gui, rviz later; for now `touch ~/.Xauthority` there so up
   passes.** The machine auto-logs in to GNOME on Wayland: Xwayland :0 with its cookie in
   /run/user/1000/.mutter-Xwaylandauth.<random> (XAUTHORITY, new name per login), no ~/.Xauthority; FlexCompose's Linux
