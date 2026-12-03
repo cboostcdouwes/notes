@@ -270,3 +270,5 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 03:47 | 03:52 | merges, writing | spread rebuild merged (stall ended, 0.008 area); findings 527-541 in the wrap-up tree; card 10 (novelty of predicted displacement) running |
 | 03:52 | 04:01 | merges, writing, tests | card 10 merged (displacement novelty: momentum and tree-10 up, sprite down); findings 542; `APPROACH.md`, README, TODO, change log written; fast tests 8.4 s at load 1.4 (10-17 s under the night's load); card 11 (novelty against landmarks) |
 | 04:01 | 04:23 | merges, writing | card 11 merged (robust novelty forms fail on tree-10); finding 543; card 12 (steer on the picture maze) |
+| 04:23 | 04:55 | merges, writing | card 12 merged (picture maze 0.05 below plain with an MLP encoder; conv runs still going, their stop refused); findings 544; wrap-up merged (FINDINGS 527-544, `APPROACH.md`, README); TODO, change log, archive |
+| 04:55 | 05:25 | waiting, report | read the conv runs at 05:20 (step 2,150 of 7,344: coverage 0.534 agent, 0.509 walls); session report |

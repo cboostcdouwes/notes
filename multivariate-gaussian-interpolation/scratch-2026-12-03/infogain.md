@@ -543,3 +543,24 @@ seeds 0-1, 7,344 steps; `--encoder mlp` (the screen as a vector) and `--encoder 
 With the MLP encoder the picture screens lose 0.05 against the plain screen and stay far above random (+0.21). The
 controller reaches few goals on them (42-74 of 292, most dropped): steering on a code of a picture where one pixel
 moves per step is harder than on the plain screen's position; the coverage comes mostly from acting on the score.
+
+The conv encoder runs at about 1.47 s per step (2 seeds together, after the first stretch's 2 s of compiling): the
+heads train on the play's screens read through the current code (2 Adam steps × 5 heads × 64 transitions × 2 screens
+= 1,280 conv passes per seed and step), which is cheap with the MLP and not with the conv net on the CPU. The full
+horizon (7,344 steps) takes about 3 hours; the reading below is at step 1,050 (seeds 0-1 mean, from the live
+records). The two conv runs were still going at 04:53 (stopping them was refused by the permission check); their
+logs `infogain-c12-picture-*-conv.log` get the full areas if they finish.
+
+| Agent | step 550 | step 1,050 |
+|---|---|---|
+| steer, picture-agent, conv | 0.186 | 0.324 |
+| steer, picture-walls, conv | 0.179 | 0.314 |
+| steer, picture-agent, MLP | 0.152 | 0.268 |
+| steer, picture-walls, MLP | 0.167 | 0.282 |
+| steer, plain, MLP (card 4) | 0.178 | 0.293 |
+| random (seeds 0-1) | 0.164 | 0.212 |
+
+Early in the play the conv encoder covers more than the MLP on both picture screens (+0.03 to +0.06 at step 1,050)
+and more than the plain screen; whether it keeps that over the horizon is open. To finish such runs within the
+budget, the heads should train on stored codes refreshed now and then (as the landmarks are), not on screens
+re-encoded at every Adam step.
