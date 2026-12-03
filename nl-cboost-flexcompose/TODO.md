@@ -67,8 +67,8 @@ machine; the dev box in VS Code on Linux, then Windows.
   `ZENOH_CONFIG_OVERRIDE` for the router alone) unless one answers on localhost:7447. Simulated cycle passes (51 s vs
   48 s). Drops the Fast DDS patch/backport and `fastdds_startup_discovery.xml`. Zenoh SHM (off in rmw_zenoh 0.2.13)
   on through the image's `ZENOH_CONFIG_OVERRIDE=transport/shared_memory/enabled=true` (2026-12-02): 48 MiB pool per
-  process, which it mlocks, so the app's release override sets `ulimits: memlock: -1` (Docker's 8 MiB gives "OS error
-  12" and a silent TCP fallback) and `rtprio: 1` (its watchdog threads, SCHED_FIFO 1; SYS_NICE alone didn't help);
+  process, which it mlocks, so the app's template sets the feature `enable_ulimits` (memlock -1; Docker's 8 MiB gives "OS
+  error 12" and a silent TCP fallback) and its release override `ulimits: rtprio: 1` (its watchdog threads, SCHED_FIFO 1; SYS_NICE alone didn't help);
   /dev/shm 4 GB from enable_shared_memory. Timed: simulated cycle 50.2 s with or without SHM; a 37 MB Image between
   two Python processes 210 ms vs 225 ms (rclpy's conversion dominates). Open for the AI step: its 37 MB responses are
   replies, which Zenoh's comment says can hit an in-transit watchdog race under high CPU load (zenoh#2628; workaround:
@@ -76,6 +76,20 @@ machine; the dev box in VS Code on Linux, then Windows.
   before a cell day. Found: on Zenoh the five driver nodes exit 1 at stop (after releasing their IO): orchestrator-ros2
   `driver/node.py:141` `rclpy.try_shutdown()` races the SIGINT handler's shutdown ("rcl_shutdown already called").
 - **Goal (user, 2026-12-02): a test run of the real cycle without AI** once all its parts are in.
+- **polymx-qc checked over SSH (2026-12-03, read-only):** current kit `~/pallet-camera-qc-2026-11-24-deckproof`
+  (cycle.sh 2026-12-01 14:59). Its `site/` has the eight README files (plus calibration/provenance files the app doesn't
+  read: calibration-codex, charuco, hand_eye_seed, historical-intrinsics (only a dev tool reads the calibration's
+  absolute `intrinsics` path), laser-baseplate-rig, level-survey, pallet_camera.params.yaml.before-turned-stacks).
+  input-stacks.json is bound to the old set's artifact 3502272c. cycle.sh vs the release line: tilt edge `right` and
+  `vacuum_loss_reads:=15` match; `laser_scan_duration_s` is 10.0 there, 1.8 in Jacob's handover copy (ask Jacob;
+  inspection off for now). The kit compose set `XDG_CACHE_HOME` under /runs: HSE's controller axis-parameter cache
+  (`hse/paramcache.py`), else lost per container. The new precomputed motions (867a5257) are not on the machine; the
+  old set is in kit/bundle with its hashes in kit/bundle.env. Host: **root disk full (19 MB free of 98 GB;** Docker
+  images 30.8 GB, build cache 9.7 GB, home 45 GB) - a 4.6 GB release can't load; Docker 29.1.3, user in docker group,
+  nvidia runtime + CDI, RTX 5070, 14 GB RAM, 16 cores, Vimba X present; no `~/.Xauthority` (GNOME on Wayland, Xwayland
+  auth in /run/user/1000/.mutter-Xwaylandauth.*), which enable_gui mounts; quad NIC profiles enp2s0f0 10.0.1.1/24,
+  f1 10.0.2.1/24, f2 10.0.3.1/24 + 169.254.170.1/16, MTU 9000, all without carrier; controller 10.72.2.1, camera and
+  laser don't answer (cell off?); cboost-dd-test up, 50051 closed. HMI container polymx-hmi running (Fast DDS).
 - **Steps to a cycle on the cell** (2026-12-02; app 3d5ea49 committed the Python install): ours now: base 0.4.1 in the
   app (done, bc45d88); laser SDK in the app image (done, uncommitted: stage `laser-sdk`, SDK's aravis 0.8.35 lean + libmescan + pylinllt, +10 MB; release image only, the dev box has no SDK: a real scanner reports scanner_unavailable there; `PYTHONNOUSERSITE` dropped for now, add back when something breaks; its Dockerfile parts are marked "Laser scanner:" so it can still become its own service: for crash restarts `respawn` in the app launch is the cheap option, for C memory bugs the gain of a second container is the Fast DDS shared-memory path (maybe closable with a laser-only profile, unverified) and exploit containment); release environment (domain 219, localhost, Fast DDS profile, NPY/OPENBLAS, /runs);
   compose (init, SIGINT, grace, IPC/shm, cap_drop, /site = config/, /runs); handover launch line at low speed. Waiting on
