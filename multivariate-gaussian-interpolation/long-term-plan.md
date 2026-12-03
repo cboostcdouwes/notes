@@ -754,6 +754,18 @@ The owner: "the budget could be relaxed as long as it stays within the 1ms hard 
 acting and learning together; `PLAN.md`'s operation levels are a guide. Consequence: imagination-based methods
 (the explorer-achiever design note) are judged by their time per step, measured, not by operation counts alone.
 
+### 2026-12-03: stage 2's item 0 answered; its next steps
+
+From findings 527 to 541 (the session of 2026-12-03, all through the 16-D action map). `APPROACH.md`, *Where it
+stands*: the first instance of Definitions 2 to 7 that knows nothing of the world, the steering agent (inverse code,
+an ensemble's information gain, the code's landmarks as memory, a controller steering on the heads' predictions),
+leads on layout-02 and tree-10 and beats random on box3, not under momentum; the landmark agent and the tabular
+checks lose most to the map. *Stage 2: the order*, item 0: parts a to c marked answered (stage 1's learner fails as
+controller on screens; information gain earns its cost through the steering controller); next: a score that sees
+which way an action goes (momentum's mechanics), the 1 ms bound by a compiled step with a spread rebuild and the
+regressed code, the screen's noise where it limits goals, then the explorer-achiever design. Reason: the results;
+no change to the definitions.
+
 ## Sources
 
 From the literature review of 2026-11-24; the survey before stage 1 is in `stage-1-survey.md`, and three labels

@@ -244,3 +244,208 @@ Seeds 2-3: goals 624 / 858 reached (40 dropped). Planner on true cells 0.415.
 box3 19.1 ms mean, worst stretch 141 ms (late in the run about 137 ms per step: the landmark rebuild over 30,000
 screens and thousands of landmarks); momentum 16.7 ms (worst 124); tanh features 8.6-11.0 ms (worst 79-102); tree-10
 seeds 2-3 13.0 ms (worst 81); random 2.3-2.4 ms. The landmark map's full rebuild in Python dominates.
+
+## Card 6: a multi-step controller, and the regressed inverse code (commit 003e3d8)
+
+Logs `infogain-c6-reach.log`, `infogain-c6-reach-box3.log`, `infogain-c6-regressed.log`,
+`infogain-c6-momentum-cells.log`. Seeds 0-1, full horizons, landmarks of the learned code unless stated; random
+paired by start (cards 3 and 5).
+
+`infogain-reach`: toward the next waypoint, each step, 32 sequences of 5 steps: a random unit action held for k
+steps (k uniform on 1-4), then for half of them its reverse (to brake or turn back) and for the other half another
+random unit action; each rolled out through the heads' mean prediction; score = the nearest the rollout comes to the
+waypoint at any of its 5 steps (min over the rollout); act by the first action of the best; replanned every step.
+
+### 1. Multi-step controller
+
+| Bed | steer (one step) | reach (5-step rollouts) | random, paired | goals reached, steer → reach |
+|---|---|---|---|---|
+| layout-02-momentum | 0.561 (0.618, 0.505) | 0.604 (0.615, 0.592) | 0.632 (0.644, 0.621) | 19 → 20 of 292 |
+| tree-10 | 0.311 (0.365, 0.256) | 0.318 (0.303, 0.333) | 0.189 (0.238, 0.139) | 610 → 516 of 858 |
+| box3 | 0.233 (0.215, 0.251) | 0.248 (0.248, 0.248) | 0.207 (0.202, 0.211) | 769 → 562 of 1,198 |
+
+Momentum, true cells as memory and oracle code (arrival = being in the waypoint's cell, so the velocity plays no
+part in arriving): steer 0.530 (0.560, 0.501), goals 43 / 292; reach 0.542 (0.528, 0.556), goals 24 / 292.
+
+- On momentum the rollouts raise the area (+0.043) but do not reach goals any better (20 of 292), and stay below
+  random (−0.028). Even with true cells, where arriving needs no matching velocity, both controllers reach under
+  15 % of their goals: the landmarks' velocity is not the main cause. The heads' mean rollouts on this world do not
+  give a usable controller; whether they predict the velocity's carry badly, or 5 steps are too few, is not
+  separated.
+- On tree-10 and box3 the rollouts cost nothing (0.318 against 0.311; 0.248 against 0.233, +0.041 over random),
+  with fewer goals reached (516 against 610; 562 against 769).
+
+### 2. Regressed inverse head under steer (landmarks of φ, classifier code from card 4 as the reference)
+
+| Bed (seeds 0-1) | classifier code | regressed code | goals reached, classifier → regressed |
+|---|---|---|---|
+| layout-02 sprite | 0.552 (0.533, 0.571) | 0.600 (0.552, 0.648) | 103 → 164 of 292 |
+| tree-10 plain | 0.311 (0.365, 0.256) | 0.275 (0.285, 0.265) | 610 → 655 of 858 |
+
+Final inverse squared error 0.95-0.98 (chance 1, the actions being unit vectors): the regressed head also learns
+little online at the cheap setting. On the sprite screen the regressed code is better (+0.048, and 61 more goals
+reached), on tree-10 plain worse in area (−0.036) though it reaches more goals; at 2 seeds and these spreads, no
+clear difference.
+
+### Time per step (2 seeds together, compiling stretches apart)
+
+reach: momentum 16.0 ms (worst stretch 123), tree-10 14.2 ms (worst 87), box3 23.5 ms (worst 171); regressed steer: sprite 5.6 ms (worst 20),
+tree-10 11.6 ms (worst 78); oracle-cell momentum runs 3.7-4.5 ms. The rollouts add about 1-2 ms over steer; the
+landmark rebuilds still dominate.
+
+## Card 7: why steering fails under momentum, and regressed against classifier at 4 seeds (commit a542fd0)
+
+### 1. Momentum: heads, code or horizon?
+
+Probe `infogain_rollouts.py` (log `infogain-c7-rollouts.log`): 7,000 steps of random unit actions through the map,
+the heads and code learning as in the agents; on the last 2,000 steps, the heads' mean rolled out k steps with the
+actions taken, against the true code k steps later (both by the final code). Errors in squared one-step moves of the
+code; "stay" = predicting no change. Seeds 0-1.
+
+| World, code | k = 1 | k = 2 | k = 5 | k = 10 | velocity from code, R² |
+|---|---|---|---|---|---|
+| layout-02, oracle | 0.05 / 1.0 | 0.11 / 2.0 | 0.33 / 4.6 | 0.74 / 8.5 | — |
+| layout-02, learned | 0.04 / 1.0 | 0.09 / 1.9 | 0.24 / 4.4 | 0.52 / 8.2 | — |
+| momentum, oracle | 0.28 / 1.0 | 0.57 / 2.2 | 1.22 / 6.0 | 2.13 / 11.8 | 1.000 |
+| momentum, learned | 0.08 / 1.0 | 0.23 / 3.2 | 1.23 / 16.4 | 5.37 / 52.2 | 0.887, 0.984 |
+
+(heads / stay, mean of seeds 0-1.) The heads predict 5 and 10 steps ahead at 7-20 % of the no-change error on both
+worlds, momentum included; the learned code holds the velocity (linear R² 0.89-0.98). So neither the heads nor the
+code's content is what breaks the controller.
+
+Controller variants on momentum, oracle code, true cells as memory, seeds 0-1 (log
+`infogain-c7-momentum-horizon.log`; one-off runs from `python -c` with module constants changed):
+
+| Variant | area | goals reached / dropped of 292 |
+|---|---|---|
+| reach, 5-step rollouts, LOST 10 (card 6) | 0.542 | 24 / 231 |
+| reach, 5-step rollouts, LOST 30 | 0.538 | 42 / 186 |
+| reach, 10-step rollouts, LOST 20 | 0.560 | 51 / 192 |
+| reach, 10-step rollouts, LOST 20, distance on the position coordinates only (diagnostic) | 0.562 | 159 / 8 |
+| random (paired) | 0.632 | — |
+
+Decision: the code as a target. The waypoint is the code stored for a cell, velocity included, and the controller
+minimises the distance to all of it: it tries to arrive at the velocity the cell was first seen with, which it
+rarely can. Measuring the distance on the position alone triples the goals reached (159 against 51) and drops
+almost none. A longer horizon helps a little (51 against 24). The position-only distance is a diagnostic only (it
+uses which coordinates are the velocity, which the agent may not know). An agent-side remedy has to make the goal
+ignore what the agent cannot hold, e.g. a distance read through what the actions control (the inverse head's
+metric), or a goal as a set of codes rather than one.
+
+Reaching goals does not raise the area here: 0.562 with 159 goals reached against 0.560 with 51, both below random
+(0.632) on this bed, where random play under momentum already covers well. (The 0.560 and 0.562 runs show the same
+area for both seeds to three decimals; not checked further.)
+
+### 2. Regressed against classifier inverse head under steer with landmarks, seeds 0-3
+
+Seeds 2-3 in `infogain-c7-sprite.log` (with random on layout-02 seeds 2-3) and `infogain-c7-tree.log`; seeds 0-1
+from cards 4 and 6; tree-10 classifier seeds 2-3 from card 5.
+
+| Bed, seed | classifier | regressed | difference | random |
+|---|---|---|---|---|
+| layout-02 sprite, 0 | 0.533 | 0.552 | +0.019 | 0.328 |
+| 1 | 0.571 | 0.648 | +0.077 | 0.342 |
+| 2 | 0.416 | 0.584 | +0.168 | 0.424 |
+| 3 | 0.504 | 0.500 | −0.004 | 0.292 |
+| mean | 0.506 | 0.571 | +0.065 (3 of 4) | 0.347 |
+| tree-10 plain, 0 | 0.365 | 0.285 | −0.080 | 0.238 |
+| 1 | 0.256 | 0.265 | +0.009 | 0.139 |
+| 2 | 0.292 | 0.321 | +0.029 | 0.181 |
+| 3 | 0.323 | 0.349 | +0.026 | 0.155 |
+| mean | 0.309 | 0.305 | −0.004 (3 of 4 above) | 0.178 |
+
+Goals reached, classifier → regressed: sprite 228 → 298 of 584, tree-10 1,234 → 1,292 of 1,716. The regressed head
+helps on the sprite screen (+0.065, more goals reached) and is level on tree-10 plain (one seed −0.08, three
+slightly above). Both are above random in every seed on both beds. Final inverse squared error 0.97-0.99 (chance 1).
+Time per step, seeds 2-3: sprite 5.8-6.1 ms (worst stretch 25-27), tree-10 regressed 12.7 ms (worst 121).
+
+## Card 8: seeding check, and goals that do not chase what the agent cannot hold (commits 171d0be, 9e1d9bd)
+
+### 1. The momentum runs with the same area per seed: not a fault
+
+Rerun of `infogain-reach`, oracle code, true cells, rollouts 10, give up 20, seeds 0-1: areas 0.56026 and 0.56047,
+and the two seeds' coverage curves differ at 99.5 % of steps (largest gap 0.040). The seeds differ; the areas agree
+to three decimals by chance. No change made.
+
+### 2. Goals on layout-02-momentum (regressed code, infogain-reach, rollouts 10, give up 20, seeds 0-1)
+
+Goal variants (`--goal`): point (one stored code per waypoint, as before); inverse (steering distance, arrival and
+radius in the inverse head's metric, `coverage_learned.inverse_metric`; radius rescaled by the median code step in
+that metric over the plain one, last 1,000 steps); set (a waypoint = up to 16 screens assigned to its landmark, its
+own first; steer toward the nearest member, reached within the radius of any); heads (point, plus the waypoint
+headed for counts as reached where the heads predict one of 32 sampled actions brings the code within the radius).
+Logs `infogain-c8-momentum-*.log`.
+
+| Memory, goal | area (per seed) | goals reached / dropped of 292 |
+|---|---|---|
+| landmarks of φ, point | 0.615 (0.610, 0.620) | 35 / 75 |
+| landmarks of φ, inverse metric | 0.604 (0.591, 0.617) | 25 / 84 |
+| landmarks of φ, set of members | 0.605 (0.595, 0.615) | 52 / 59 |
+| landmarks of φ, heads' view | 0.604 (0.590, 0.618) | 55 / 44 |
+| true cells, point | 0.620 (0.634, 0.607) | 84 / 120 |
+| true cells, inverse metric | 0.594 (0.608, 0.580) | 69 / 143 |
+| reference: oracle code, true cells, point (card 7) | 0.560 | 51 / 192 |
+| reference: oracle code, position-only distance (diagnostic, card 7) | 0.562 | 159 / 8 |
+| random, paired | 0.632 (0.644, 0.621) | — |
+
+- None of the agent-side goals comes near the diagnostic's 159 goals. Sets of members and the heads' view reach a
+  little more than one point (52 and 55 against 35) and drop fewer; the inverse head's metric reaches fewer (25 and
+  69) — at the cheap setting the inverse head is near chance (squared error ≈ 1.0), so its metric carries little.
+- Areas are level (0.594-0.620) and all below random (0.632). The regressed code itself does better than the oracle
+  code here (0.615-0.620 against 0.560), as on the other beds.
+- So on momentum, reaching goals is not what limits the area, and no agent-side goal tried fixes reaching either.
+
+### 3. Point against set on the maze beds (regressed code, landmarks, infogain-reach, rollouts 10, give up 20, seeds 0-1)
+
+| Bed | point | set | goals reached, point → set | steer (one step), regressed, point (cards 6-7) | random |
+|---|---|---|---|---|---|
+| layout-02 sprite | 0.545 (0.533, 0.557) | 0.534 (0.543, 0.526) | 122 → 158 of 292 | 0.600 | 0.335 |
+| tree-10 plain | 0.240 (0.176, 0.303) | 0.293 (0.292, 0.294) | 600 → 524 of 858 | 0.275 | 0.189 |
+
+Logs `infogain-c8-layout-02-*.log`, `infogain-c8-tree-10-*.log`. The set goal costs nothing against the point goal
+(−0.011 on sprite, +0.053 on tree-10, within the seeds' spread there). The 10-step rollout controller itself costs
+against one-step steer on these beds (sprite 0.545 against 0.600, tree-10 0.240 against 0.275 at the point goal).
+
+Time per step, 2 seeds together, compiling stretches apart: momentum landmarks 18-19 ms (worst stretch 92-113),
+momentum true cells 6.7-7.5 ms, sprite 11.8-12.4 ms (worst 31), tree-10 13.0-14.1 ms (worst 55-60).
+
+## Card 9: what limits momentum, and box3 at 4 seeds (commit c91aae9)
+
+### 1. Places against mechanics on layout-02-momentum (seeds 0-1; `infogain_momentum_split.py`, log `infogain-c9-momentum-split.log`)
+
+Places are at most 272 / 2,448 = 0.111 of the parts; the rest are (cell, world bin) mechanics.
+
+| Agent | area | places part | mechanics part | places at 0.1/0.25/0.5/1 | mechanics at 0.1/0.25/0.5/1 | steps faster than random's median | pressed against a wall |
+|---|---|---|---|---|---|---|---|
+| random | 0.632 | 0.100 | 0.533 | .070/.102/.110/.111 | .194/.394/.596/.775 | 0.50 | 0.00 |
+| steer, landmarks, regressed code | 0.596 | 0.096 | 0.500 | .062/.092/.106/.110 | .197/.367/.556/.728 | 0.62 | 0.01 |
+| planner on true cells (4-seed run, seeds 0-1 shown) | 0.474 | 0.072 | 0.402 | .029/.058/.084/.101 | .127/.277/.445/.632 | — | — |
+
+Diagnosis: under momentum every agent sees almost all places early (random by a quarter of the horizon, steer by
+half), so the area is decided by the mechanics, the eight world-action directions tried in each cell. Random's lead
+over steer is almost all mechanics (0.533 against 0.500; places 0.100 against 0.096), equal at the first tenth and
+growing to 0.047 at the end: random keeps drawing every direction in every cell, while steer's actions are chosen
+by the gain and by steering toward waypoints, which repeats directions, and it moves faster (62 % of steps above
+random's median speed against 50 %), so it spends fewer steps in each cell to try them. Wall contact plays no part
+(at most 1 % of steps). The goals and the reaching worked on in cards 6-8 aim at places, which are not what is
+missing here; what is missing is the variety of actions within places already reached. The planner, which tries the
+untried (cell, bin) pairs but needs many steps to get anywhere under momentum, is worse still on both parts. No
+one-line fix is obvious; a candidate is a score that counts the world bins the gain cannot see (the heads score the
+next code, and two different world actions from the same cell may lead to codes the heads predict equally well).
+
+### 2. box3, steer with landmarks of the regressed code, seeds 0-3, paired with random (30,000 steps)
+
+Logs `infogain-c9-box3-regressed01.log` (seeds 0-1), `infogain-c9-box3.log` (seeds 2-3 and random 2-3); random
+seeds 0-1 from card 5.
+
+| Seed | steer, regressed code | random | difference |
+|---|---|---|---|
+| 0 | 0.266 | 0.202 | +0.064 |
+| 1 | 0.254 | 0.211 | +0.043 |
+| 2 | 0.249 | 0.197 | +0.052 |
+| 3 | 0.239 | 0.262 | −0.023 |
+| mean | 0.252 | 0.218 | +0.034 (3 of 4 above) |
+
+Goals reached: seeds 0-1 764 / 1,198, seeds 2-3 803 / 1,198. The classifier code's seeds 0-1 (card 5) were 0.215
+and 0.251. Planner on true cells 0.128. Time per step, 2 seeds together: 26.3 ms mean, worst stretch 253-271 ms (the
+landmark rebuilds over 30,000 screens); random 1.6 ms.

@@ -261,3 +261,10 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 02:20 | 02:31 | merges, coordination | card 4 merged: steer over landmarks of φ 0.590/0.552/0.311 (layout-02 plain/sprite, tree-10); tanh embedding explains learned > oracle; card 5 (box3, momentum, tanh features, tree-10 seeds 2-3) |
 | 02:31 | 02:39 | merges | inverse code under the map measured and merged: it learns (kNN R² 0.97 sprite) but keeps noise at about half a move; default setting memorises noise; regression helps offline only |
 | 02:39 | 02:47 | merges, writing | findings drafted (527-533); card 5 merged (tree-10 4/4 seeds above random, box3 above, momentum below; tanh features worse); card 6 (multi-step controller, regressed head) |
+| 02:47 | 02:57 | writing, merges | `APPROACH.md` standing and README prepared (`wrapup-1203`); step timing merged: steer's step fits 1 ms compiled, the map's rebuild does not |
+| 02:57 | 03:05 | coordination, merges | map-upkeep agent started; card 6 merged (rollout controller does not rescue momentum; regressed code undecided); card 7 (momentum prediction, regressed seeds 2-3) |
+| 03:05 | 03:17 | merges, coordination | card 7 merged (momentum: the goal code carries velocity; regressed code leads on sprite over 4 seeds); card 8 (goals that ignore velocity, seeding check) |
+| 03:17 | 03:23 | merges, coordination | map upkeep merged (bounded upkeeps lose coverage on tree-10; full rebuild stays); next: rebuild spread over steps |
+| 03:23 | 03:32 | merges, coordination | card 8 merged (no goal form rescues momentum; reaching is not the limit there); card 9 (what limits momentum; box3 seeds 2-3) |
+| 03:32 | 03:47 | merges, writing | card 9 merged (momentum: random leads in mechanics; box3 3 of 4 seeds above random) |
+| 03:47 | 03:52 | merges, writing | spread rebuild merged (stall ended, 0.008 area); findings 527-541 in the wrap-up tree; card 10 (novelty of predicted displacement) running |
