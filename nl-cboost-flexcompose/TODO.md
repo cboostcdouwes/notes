@@ -84,6 +84,31 @@ machine; the dev box in VS Code on Linux, then Windows.
   the kit's other calibration files are read by nothing. Launch line: left as is (99 args; 46 equal the launch
   defaults, 53 differ, ~26 of them behaviour flags only Jacob can classify). No XDG_CACHE_HOME (HSE re-reads the axis
   parameters per start). polymx-qc's disk was cleared by the user (783 GB free).
+- **EtherCAT server now on polymx-qc itself (user, 2026-12-03):** container polymx-ethercat-server:0.0.5 (+ panel),
+  host network, 0.0.0.0:50051; the release's io_address and the camera's depth_address are 127.0.0.1:50051. The
+  "server back on cboost-dd-test" step is gone. calibration-turned-20261119.json fetched (status "candidate", hash
+  b725f7cf, matches).
+- **The new precomputed motions are not on polymx-qc (searched 2026-12-03):** no text file anywhere mentions
+  867a5257 (a set's artifact hash is text in its runtime-commission.json, `artifact_sha256`, not a file hash); the only
+  catalogue newer than 2026-11-24 is the old set in the deckproof kit/bundle (artifact 3502272c); no archive holds a
+  set; no Docker image built since 2026-11-24 except EtherCAT 0.0.5. Jacob has to hand them over.
+  The container pallet-camera-qc-deckproof (image polymx-pallet-cycle-runtime:2026-11-24-laser) holds no kit: it
+  bind-mounts ~/pallet-camera-qc-2026-11-24-deckproof/{kit,site,runs}; the image has no /kit and no set, and the
+  container's own layer only adds the /kit mount point. So its kit is the old set (3502272c).
+- **Release test without the robot (user OK 2026-12-03, after the site-files commit):** (1) throwaway clone in
+  ~/.cache: lock.sh, commit lock.repos, local tag v0.1.0-dryrun.1 (never pushed), release.sh; (2) on polymx-qc: copy
+  bundle, runs/, touch ~/.Xauthority, update.sh; (3) docker compose run of the simulated cycle (scripts/ isn't in the
+  image: mount it); (4) read-only EtherCAT check from the image (hello, 3 ILR distances, sled state). Not start.sh with
+  the real line. The 12-01 configuration's code is in no commit (kit planner = b4fe579 + 3 modules; the release planner
+  refuses the old set: PLANNER_IMPLEMENTATION_CHANGED_REPREPARATION_REQUIRED, tested); Jacob will fix the process for
+  the precomputed motions later. A simulated robot with real IO is refused by polymx_stack.launch.py on purpose
+  (simulate and io_simulate must match).
+- **GUI on polymx-qc (user, 2026-12-03): keep enable_gui, rviz later; for now `touch ~/.Xauthority` there so up
+  passes.** The machine auto-logs in to GNOME on Wayland: Xwayland :0 with its cookie in
+  /run/user/1000/.mutter-Xwaylandauth.<random> (XAUTHORITY, new name per login), no ~/.Xauthority; FlexCompose's Linux
+  GUI feature mounts $HOME/.Xauthority (create_host_path: false). Options when rviz is needed: the feature mounts
+  ${XAUTHORITY:-$HOME/.Xauthority} (FlexCompose fix for any GNOME/Wayland host; over SSH export DISPLAY=:0 and
+  XAUTHORITY), or polymx-qc-only autostart (xauth merge into ~/.Xauthority, or xhost +SI:localuser:cboost-admin).
 - **polymx-qc checked over SSH (2026-12-03, read-only):** current kit `~/pallet-camera-qc-2026-11-24-deckproof`
   (cycle.sh 2026-12-01 14:59). Its `site/` has the eight README files (plus calibration/provenance files the app doesn't
   read: calibration-codex, charuco, hand_eye_seed, historical-intrinsics (only a dev tool reads the calibration's
