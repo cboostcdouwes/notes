@@ -268,3 +268,5 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 03:23 | 03:32 | merges, coordination | card 8 merged (no goal form rescues momentum; reaching is not the limit there); card 9 (what limits momentum; box3 seeds 2-3) |
 | 03:32 | 03:47 | merges, writing | card 9 merged (momentum: random leads in mechanics; box3 3 of 4 seeds above random) |
 | 03:47 | 03:52 | merges, writing | spread rebuild merged (stall ended, 0.008 area); findings 527-541 in the wrap-up tree; card 10 (novelty of predicted displacement) running |
+| 03:52 | 04:01 | merges, writing, tests | card 10 merged (displacement novelty: momentum and tree-10 up, sprite down); findings 542; `APPROACH.md`, README, TODO, change log written; fast tests 8.4 s at load 1.4 (10-17 s under the night's load); card 11 (novelty against landmarks) |
+| 04:01 | 04:23 | merges, writing | card 11 merged (robust novelty forms fail on tree-10); finding 543; card 12 (steer on the picture maze) |

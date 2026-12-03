@@ -449,3 +449,97 @@ seeds 0-1 from card 5.
 Goals reached: seeds 0-1 764 / 1,198, seeds 2-3 803 / 1,198. The classifier code's seeds 0-1 (card 5) were 0.215
 and 0.251. Planner on true cells 0.128. Time per step, 2 seeds together: 26.3 ms mean, worst stretch 253-271 ms (the
 landmark rebuilds over 30,000 screens); random 1.6 ms.
+
+## Card 10: a score for which way an action goes, beside the gain (commit 4b69a45)
+
+`--novelty` (in the acting on the score only, not in steering): each of the 16 sampled actions scores its
+information gain over the mean gain of the 16, plus the novelty of the code displacement the heads predict for it:
+the distance to the nearest displacement z' − z recorded from a code within the typical code step of z (an
+exponential average of step lengths, rate 0.01; all of the play's steps, codes as computed when recorded), over that
+step, capped at 1 (1 where nothing was recorded near z). Both terms are about 1 for an ordinary action, so they
+weigh equally; no tuning. "Per landmark" is taken as "within one code step of here", which needs no landmark on the
+device. Agent: infogain-steer, landmarks of the regressed code, seeds as stated; references are the same agent
+without novelty (cards 6-9) and random paired by start. Logs `infogain-c10-*.log`; the momentum split from
+`infogain_momentum_split.py --novelty` (the run here used the same calls from a one-off file).
+
+| Bed | steer + move novelty | steer (no novelty) | random |
+|---|---|---|---|
+| layout-02-momentum, seeds 0-1 | 0.625 (0.622, 0.628) | 0.596 (0.591, 0.601) | 0.632 (0.644, 0.621) |
+| layout-02 sprite, seeds 0-3 | 0.463 (0.567, 0.364, 0.486, 0.433) | 0.571 (0.552, 0.648, 0.584, 0.500) | 0.347 |
+| tree-10 plain, seeds 0-3 | 0.350 (0.376, 0.385, 0.351, 0.289) | 0.305 (0.285, 0.265, 0.321, 0.349) | 0.178 |
+| box3, seeds 0-1 | 0.244 (0.246, 0.242) | 0.260 (0.266, 0.254) | 0.207 (0.202, 0.211) |
+
+Momentum split: area 0.625 = places 0.098 + mechanics 0.527 (steer 0.096 + 0.500, random 0.100 + 0.533); mechanics at
+0.1/0.25/0.5/1 of the horizon .184/.387/.594/.763 (steer .197/.367/.556/.728, random .194/.394/.596/.775); mean speed
+0.531, pressed 1 %. Goals reached: momentum 23 / 292, sprite 172 + 183 of 584, tree-10 699 + 688 of 1,716, box3
+854 / 1,198.
+
+- Momentum: the novelty closes most of the gap to random (0.625 against 0.596 and 0.632), all of it in the mechanics
+  (0.527 against 0.500; random 0.533), as card 9's diagnosis predicted. Paired with random: −0.022, +0.007.
+- tree-10 plain: a gain, 0.350 against 0.305 over 4 seeds (+0.091, +0.120, +0.030, −0.060), with more goals reached;
+  seeds 0-1 alone looked larger (0.381 against 0.275).
+- box3: a small loss, 0.244 against 0.260 (−0.020, −0.012), still above random (+0.044, +0.031).
+- layout-02 sprite: a loss, 0.463 against 0.571 over 4 seeds (−0.108; one seed +0.015, three −0.07 to −0.28). On the
+  sprite screen a step that stays has a code that moves by a large share of a step (the noise found in item 0 of the
+  decoder README), so the displacements recorded near z are noise as much as moves, and the novelty rewards actions
+  for noise. Not tested.
+- So the move novelty helps where the code is clean and the actions' variety is what is missing (momentum, the
+  tree), costs a little on box3 and clearly on the noisy sprite screen. Not a default as it stands; with a code
+  whose stayed steps do not move (or novelty measured in the inverse head's metric once that head learns) it may be.
+
+Time per step, 2 seeds together, compiling stretches apart: momentum 18.8 ms (worst stretch 78), sprite 5.0-12.2 ms
+(worst 15-30), tree-10 11.8-15.4 ms (worst 70-74), box3 24.0 ms (worst 214). The novelty's search over all recorded
+steps adds little next to the landmark rebuilds.
+
+## Card 11: making the move novelty robust to screen noise (commits b2a613d, 53b695c)
+
+Variants of card 10's move novelty (`--novelty here`):
+- `landmark` (a): displacements recorded and predicted from the code of the landmark nearest the step's start
+  (z' − c_L), compared with those recorded from the same landmark (anchors within half the landmark radius), on the
+  landmark radius as the scale; the landmark codes and radius are handed to the device each stretch.
+- `floor` (b, agent-computable): as `here`, less a floor: the running average (rate 0.01) of |z' − heads' mean
+  prediction|, what the heads do not predict of a step's code change (on the sprite screen mostly the code's
+  jitter); a displacement that differs from recorded ones by less than the floor is not novel.
+
+Agent: steer, landmarks of the regressed code. Logs `infogain-c11-*.log`.
+
+| Bed | no novelty | here (card 10) | landmark | floor | random |
+|---|---|---|---|---|---|
+| layout-02 sprite, seeds 0-3 | 0.571 (0.552, 0.648, 0.584, 0.500) | 0.463 (0.567, 0.364, 0.486, 0.433) | 0.511 (0.578, 0.473, 0.437, 0.555) | 0.514 (0.462, 0.618, 0.381, 0.596) | 0.347 |
+| layout-02-momentum, seeds 0-1 | 0.596 | 0.625 | 0.611 (0.601, 0.622) | 0.620 (0.621, 0.619) | 0.632 |
+| tree-10 plain, seeds 0-1 | 0.275 (0.285, 0.265) | 0.381 (0.376, 0.385) | 0.285 (0.299, 0.271) | 0.252 (0.281, 0.222) | 0.189 |
+| box3, seeds 0-1 | 0.260 (0.266, 0.254) | 0.244 (0.246, 0.242) | 0.268 (0.269, 0.267) | 0.269 (0.278, 0.260) | 0.207 |
+
+Momentum split (places + mechanics): no novelty 0.096 + 0.500; here 0.098 + 0.527; landmark 0.098 + 0.514; floor
+0.098 + 0.521; random 0.100 + 0.533. Goals reached on sprite (of 584): landmark 268, floor 254 (here 355, none 298);
+momentum (of 292): landmark 38, floor 30.
+
+Both variants halve the sprite loss of card 10 (−0.060 and −0.057 against −0.108, over 4 seeds) and keep most of the
+momentum gain (+0.015 and +0.024 against +0.029), but neither removes the sprite loss: per seed they still range from
+−0.20 to +0.10 against no novelty. Robust to the noise they are not. And both lose card 10's gain on tree-10 plain
+(0.285 and 0.252 against 0.381 for `here`, 0.275 without novelty): the landmark anchor is too coarse there (a whole
+landmark's displacements count as one place's), and the floor, set by what the heads do not predict on a maze
+where walls stop moves, swallows the differences between directions. On box3 both variants are a little above no novelty
+(landmark 0.268, floor 0.269, against 0.260 without and 0.244 for `here`). No variant is better than no novelty on all four beds; `here` is
+the best on momentum and tree-10, none is the best on the sprite screen.
+
+Goals reached: tree-10 landmark 656 / 858, floor 637 / 858; box3 landmark 723 / 1,198, floor 738 / 1,198. Time per
+step, 2 seeds together, compiling stretches apart: landmark variant 17-33 ms (worst stretch up to 233 ms; the
+nearest-landmark search over all landmark codes each step adds to the rebuilds), floor 11-25 ms (worst up to 145).
+
+## Card 12: the maze as a picture (commit b22db17)
+
+Steer with landmarks of the regressed code, no novelty, layout-02 `picture-agent` and `picture-walls` screens,
+seeds 0-1, 7,344 steps; `--encoder mlp` (the screen as a vector) and `--encoder conv` (`picture_encoder`, finding
+525), both at the cheap width 16. Logs `infogain-c12-*.log`. Random (paired, seeds 0-1) 0.335; layout-02 plain
+(card 4, learned code, landmarks) 0.590.
+
+| Screen, encoder | area (per seed) | coverage at 0.1/0.25/0.5/1 | goals reached / dropped of 292 | ms per step |
+|---|---|---|---|---|
+| picture-agent, MLP | 0.544 (0.568, 0.519) | .201/.398/.586/.859 | 74 / 193 | 19.8 (worst stretch 40) |
+| picture-walls, MLP | 0.538 (0.562, 0.513) | .218/.366/.556/.807 | 42 / 208 | 19.7 (worst 38) |
+| plain, MLP (card 4) | 0.590 (0.593, 0.587) | .230/.415/.691/.841 | 229 / 3 | 8.1 |
+
+With the MLP encoder the picture screens lose 0.05 against the plain screen and stay far above random (+0.21). The
+controller reaches few goals on them (42-74 of 292, most dropped): steering on a code of a picture where one pixel
+moves per step is harder than on the plain screen's position; the coverage comes mostly from acting on the score.
