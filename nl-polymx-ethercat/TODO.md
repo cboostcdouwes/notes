@@ -157,10 +157,12 @@
         shares index 0x7000; start-up log lists each PDO with raw mapping values (`b1dc4ae`)
   - [x] Step 1b (`d827e9a`): `[safety]` table names each block's entry number in PDO 0x1BF8 (one 24-bit INFODATA_FB_3 entry,
         State bits 0-7, Diag 8-23); replace index:subindex lookup with PDO + entry
-  - [x] Step 2 (awaiting commit): driver builds the cycle-stamped block table; stop record on the trigger's fall (latest only,
+  - [x] Step 2 (`2f3acec`): driver builds the cycle-stamped block table; stop record on the trigger's fall (latest only,
         sequence number); UNDEFINED from the bus status while not exchanging; server log lines
-  - [ ] Step 3: `server/proto/safety.proto` (Get, Watch, GetStop, WatchStops), service, API_VERSION bump
-  - [ ] Step 4: Python client wrapper, fake client, tests
+  - [x] Step 3 (`8f41715`): `server/proto/safety.proto` (Get, Watch, GetStop, WatchStops), service. API_VERSION
+        stays 0.0.5: an added service breaks no client, and a 0.x bump would refuse writes from every
+        existing client
+  - [x] Step 4 (awaiting commit): Python client wrapper, fake client, tests
   - [ ] Step 5: debug panel view of the blocks and the last stop
   - [ ] Step 6: rig with rebuild v3: fill in the entry indexes from the start-up log; check H11 (does a block's State
         change land in the edge frame?) and the outage path (H7); then ask what using it showed
