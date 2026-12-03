@@ -145,6 +145,20 @@
 - [x] Server tests failed on `feature/beckhoff-ek1960` (`config/machine.toml` lacked the `PalletAt*` inputs); fixed by
       rebasing onto `origin/development` (2026-11-24, rebased tip `4b6e550`: 324 lib + 152 server tests pass)
 - [x] Docs: the EK1960 and its `inputs`/`outputs` fields in `docs/guide/machine-toml.md` (2026-11-18)
+- [x] Safety project rebuild v3 (2026-12-03): PDI_LEN 256 (`4087c13`); standard signals as 1-bit entries of
+      0x7000 (29 in) / 0x6000 (3 out), `inputs = 29`, `outputs = 3` (`73d3126`)
+- [ ] The 29 status bits and 3 commands as named signals (spec artifact HPAG7bjk1NaUUDipXbMXH4; user, 2026-12-03)
+- [ ] Function-block status plane (`safety-function-block-status.md`, decided 2026-12-03: C1 + C7):
+  - [ ] Step 1: machine file `[safety]` table (device, trigger signal, blocks with State/Diag entries), checked
+        against the read mapping at start-up; docs in `docs/guide/machine-toml.md`
+  - [ ] Step 2: driver builds the cycle-stamped block table; stop record on the trigger's fall (latest only,
+        sequence number); UNDEFINED from the bus status while not exchanging; server log lines
+  - [ ] Step 3: `server/proto/safety.proto` (Get, Watch, GetStop, WatchStops), service, API_VERSION bump
+  - [ ] Step 4: Python client wrapper, fake client, tests
+  - [ ] Step 5: debug panel view of the blocks and the last stop
+  - [ ] Step 6: rig with rebuild v3: fill in the entry indexes from the start-up log; check H11 (does a block's State
+        change land in the edge frame?) and the outage path (H7); then ask what using it showed
+  - Open, out of scope: server-side stop verdict (C8), device-side first-out (X5), a post-window if H11 shows lag
 - [ ] RxPDO `17FE` (the AND gate on safe outputs) stays unassigned: assigning it means writing `1C12`, against the
       no-CoE-writes decision. Revisit only if the project enables "Standard Outputs active"
 - [x] The EL6224, iX7NH and ECOMODUL `init` bodies return `Err` naming the object on SDO failures, through

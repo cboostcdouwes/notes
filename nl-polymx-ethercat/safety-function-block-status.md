@@ -55,6 +55,8 @@ entries from the bus, but no client can see them.
 | R2 | A client gets each block's name in the safety project with its values, without a client-side list of blocks | Logs and HMI messages must name the device; an added or renamed block must show up without a client change | user, 2026-12-03 ("names from the server"); spec *HMI summary* | should | yes |
 | R4 | For the cycle in which `saf_run_enabled` falls, a client can see the block states and diagnosis exactly as they were in that cycle, alongside that cycle's live status bits | The stop cause must be judged on the edge cycle's values; client latency (12–20 ms, gaps to 560 ms) means a later read may show changed values | user, 2026-12-03 ("exact edge cycle"); spec *Finding the cause* | must | yes |
 | R5b | While the block data is absent (EK1960 not exchanging, before init), a client can tell "no data" from a real state and never sees a stale one; the spec's state 0 (undefined) is an accepted encoding | A stale RUN would hide a stop; the spec's state 0 already means "no data", so nothing beyond it is needed | user, 2026-12-03 ("state 0 is enough"), replaces R5; spec *General rules* | should | yes |
+| R8 | A client can tell when a stop record it has not read was replaced by a newer one; only the latest record is kept | A stop, restart, stop within one client gap would otherwise hide the first stop | user, 2026-12-03 ("latest only") | should | yes |
+| R9 | A stop record survives a server restart | The QC app and the server log already record the cause | user, 2026-12-03 ("in memory is fine"); comes back if a restart before anyone reads the cause becomes a real loss | won't | yes |
 | R6 | A change of the safety project (blocks added, removed, renamed or moved) needs no server code change | The project is unverified and will change during commissioning | user, 2026-12-03 ("try to design around no code changes; a should"); spec status | should | yes |
 
 ## Options
@@ -74,15 +76,15 @@ entries from the bus, but no client can see them.
 | A3 | Triggered disturbance recorder with pre/post-trigger ring (COMTRADE / TwinCAT Scope): ring of the last N cycles; the run-enabled edge or any block to SAFE/ERROR | | | | merged into C3: same frozen pre/post window |
 | A4 | Delivery: OPC UA-style Alarms & Conditions per block, a machine-stopped event with associated values, ConditionRefresh | R1, R4, R5b; one alarm vocabulary for HMI and log | Retain/ack/refresh semantics; a server-side 'ack' next to the safety PLC's ErrorAcknowledgement invites confusion; medium-high | costly | trailing (tie on requirements, broken by cost) |
 | A5 | Delivery: birth certificate (names, types, aliases) plus report-by-exception stream (Sparkplug B) | R1, R2, R5b | No edge capture: a stalled or merged stream loses the edge cycle (R4) unless buffered (= A2) or held (= C1); low-medium | costly | trailing (R4) |
-| A6 | Naming: load an engineering export (Safety Editor XML or ENI) and join names to the read mapping | R2, R6 (drop in the new export) | XML parser; export format unverified; the export must ship with every rebuild; low-medium | cheap | runner-up (naming); wins if the team ships an export with every rebuild anyway |
+| A6 | Naming: load an engineering export (Safety Editor XML or ENI) and join names to the read mapping | R2, R6 (drop in the new export) | XML parser; export format unverified; the export must ship with every rebuild; low-medium | cheap | trailing (tie with C7 on requirements, broken by cost: no export ships with a rebuild, user 2026-12-03) |
 | A7 | Naming: read names from the device (CoE SDO Information) | R6 (nothing to maintain) | Unverified; the EK1960 and TwinSAFE manuals show FB info-data names only in TwinCAT's I/O tree (`docs/devices/ek1960/twinsafe-logic-fb_en.pdf` §3.2.4), no CoE index for them | cheap | trailing (R2 unknown) |
 | A8 | Delivery, inverted: read the EK1960's Diagnosis History (0x10F3) by SDO after the edge | Device timestamps independent of cycle and client latency | Unverified that FB trips appear there; not block state/diag (R1); acyclic SDO reads, ETG.1020 decoding; medium | cheap | trailing (R1) |
-| C1 | Delivery: dedicated block-status service: cycle-stamped Get/Watch of every block's name, state, diag; a latched stop record captured in the cycle of the falling edge (block values + that cycle's 29 status bits + cycle + sequence number), held until the next edge; the server logs both. Joins A1 (PackML StopReason) and B1 (COMTRADE trip record): same in-cycle latched record, C1 adds the live view | R1, R4, R5b; R2/R6 with a naming option | New proto + service impl + driver capture + Python wrapper + panel view; medium (size of the distancesensor plane) | costly (QC app code depends on it; lockstep releases allowed) | leading (tied with C2b and C6b on requirements; no requirement separates them: question 9) |
-| C2 | Delivery: blocks as a third value kind on the Signal plane (Describe lists them, Watch streams them); best variant C2b adds a held stop record served on the plane | R1, R5b; R4 only with the held record (C2b) | Adds a value kind and a cycle stamp to signal.proto (wire-compatible in proto3: a third `oneof` field and `Kind` value); every client that branches on kind must handle the new one; medium-small | costly | leading (as C2b; tied with C1 and C6b: question 9) |
+| C1 | Delivery: dedicated block-status service: cycle-stamped Get/Watch of every block's name, state, diag; a latched stop record captured in the cycle of the falling edge (block values + that cycle's 29 status bits + cycle + sequence number), held until the next edge; the server logs both. Joins A1 (PackML StopReason) and B1 (COMTRADE trip record): same in-cycle latched record, C1 adds the live view | R1, R4, R5b; R2/R6 with a naming option | New proto + service impl + driver capture + Python wrapper + panel view; medium (size of the distancesensor plane) | costly (QC app code depends on it; lockstep releases allowed) | leading (tied with C2b and C6b on requirements; chosen by the user, 2026-12-03) |
+| C2 | Delivery: blocks as a third value kind on the Signal plane (Describe lists them, Watch streams them); best variant C2b adds a held stop record served on the plane | R1, R5b; R4 only with the held record (C2b) | Adds a value kind and a cycle stamp to signal.proto (wire-compatible in proto3: a third `oneof` field and `Kind` value); every client that branches on kind must handle the new one; medium-small | costly | runner-up (as C2b; tied with C1 on requirements; user preferred C1, 2026-12-03) |
 | C3 | Delivery: post-mortem ring of the last ~1 s of the EK1960 image, frozen around the edge into numbered dumps. Joins A3 (disturbance recorder) and B3 (post-mortem buffer): same frozen pre/post window | R4 with margin; context before/after the edge | No live view (R1 needs another plane); ring, dump store, bulk RPC; medium-large | costly | trailing (R1) |
 | C4 | Delivery: blocks as faults in the existing fault history; the edge as a LIFECYCLE_EVENT carrying the cycle's image | R4; reuses Faults.GetFaults and the log path | Current state only implied by Active/Cleared, STOP/START not faults; absence needs `stale`; small-medium | cheap-costly | trailing (R1, R5b) |
 | C5 | Delivery: generic raw process-image plane (entry catalog + cycle-stamped image stream); clients decode | R1, R2 (best variant: the catalog carries names); generic for any device | Every consumer incl. the server log needs a decoder; names joined client-side; small server, medium client | costly | trailing (R4) |
-| C6 | Delivery: Diagnostics.Read sections `twinsafe.fb` (live) and `twinsafe.trip` (held edge copy) | R4, R5b; reuses device inventory; best variant C6b serves the live and held copies outside the permit, which bounds bus traffic and is not needed for copies of the cyclic image (R1) | As is: reads share one permit and concurrent reads are refused (`diagnostic_request.rs:194`, `Error::Busy`), so polling clients collide. C6b: no proto change (Value carries raw bytes + text), but poll only (no Watch), raw bytes clients decode, and a cyclic source inside a plane documented as on-demand acquisition; small | cheap | leading (as C6b; tied with C1 and C2b: question 9) |
+| C6 | Delivery: Diagnostics.Read sections `twinsafe.fb` (live) and `twinsafe.trip` (held edge copy) | R4, R5b; reuses device inventory; best variant C6b serves the live and held copies outside the permit, which bounds bus traffic and is not needed for copies of the cyclic image (R1) | As is: reads share one permit and concurrent reads are refused (`diagnostic_request.rs:194`, `Error::Busy`), so polling clients collide. C6b: no proto change (Value carries raw bytes + text), but poll only (no Watch), raw bytes clients decode, and a cyclic source inside a plane documented as on-demand acquisition; small | cheap | runner-up (as C6b; tied with C1 on requirements; user preferred C1, 2026-12-03) |
 | C7 | Naming: block names from the safety project, not code: a block table in the machine file (each block's name with its state and diag entries), cross-checked against the read PDO mapping at init; variant C7-XML loads a Safety Editor XML export (see A6). Joins B8 (self-describing config with version stamp) for the TOML variant | R2, R6 (config change and restart only) | Small for TOML; the table must be kept in step with each project rebuild by hand | cheap (internal config format) | leading (naming) |
 | C8 | Delivery, inverted: the server judges the stop cause (first-out) and publishes a verdict record | R4 by construction; one verdict for all consumers | Moves the QC app's cause logic into the server; no live block table (R1 needs another plane); can be added later on top of C1 | cheap | trailing (R1) |
 | X1 | Do nothing / change the process: commissioning uses TwinCAT's online view of the info data; the QC app shows only the status bits | Nothing to build | QC app, panel and server log cannot see block states (R1) | cheap | not applicable (R1, must) |
@@ -187,12 +189,12 @@ Ties on requirements are broken only by cost, said as such.
 3. Answered 2026-12-03: yes, exact edge cycle (R4 must).
 4. Answered 2026-12-03: needed for commissioning.
 5. Answered 2026-12-03 via R6: design for no code change on project changes (should).
-6. Is each block one 24-bit info-data entry, or separate State and Diag entries, in the rig's mapping? Decides the machine-file table's shape (H4).
-7. Keep only the latest stop record, or the last few? Decides H1.
-8. Must a stop record survive a server restart? Decides H3.
-9. Which plane: a new typed safety plane (C1), the Signal plane extended (C2b), or Diagnostics sections with no proto change (C6b)? They tie on every requirement; decides the leader.
-10. Does the safety team export the project (Safety Editor XML or ENI) with each rebuild? Decides C7 vs A6.
-11. Does a block's State change land in the same frame as the fall of `saf_run_enabled`? Should R4 stay "exactly the edge cycle", or become "the stop cause is judged on values from before anything reset, the same for every client" (bias check)? Decides X5 and a post-window variant.
+6. Answered 2026-12-03: separate State (8-bit) and Diag (16-bit) entries per block, as on the bench (H4 settled: the table names both). Was: is each block one 24-bit info-data entry, or separate State and Diag entries, in the rig's mapping? Decides the machine-file table's shape (H4).
+7. Answered 2026-12-03: latest only, with a sequence number (R8).
+8. Answered 2026-12-03: in memory is fine (R9 won't).
+9. Answered 2026-12-03: C1, a new typed Safety service (user's preference among three options tied on requirements). Was: which plane: a new typed safety plane (C1), the Signal plane extended (C2b), or Diagnostics sections with no proto change (C6b)? They tie on every requirement; decides the leader.
+10. Answered 2026-12-03: no export ships with a rebuild, so C7 leads naming. Was: does the safety team export the project (Safety Editor XML or ENI) with each rebuild? Decides C7 vs A6.
+11. Answered 2026-12-03: keep R4 as "exactly the edge cycle"; H11 stays a known gap (a post-window can be added if the State lags). Was: does a block's State change land in the same frame as the fall of `saf_run_enabled`? Should R4 stay "exactly the edge cycle", or become "the stop cause is judged on values from before anything reset, the same for every client" (bias check)? Decides X5 and a post-window variant.
 (R3, R7 dropped and R5 replaced by R5b on 2026-12-03; see rounds file.)
 
 ## Sources
@@ -208,6 +210,7 @@ Ties on requirements are broken only by cost, said as such.
 
 ## Rounds
 - Round 1 (2026-12-03): 3 generators, 24 options + 6 own; leader first C1 + C7, then after the rejection check a three-way tie C1 / C2b / C6b on requirements (question 9); naming C7 leads, A6 runner-up; bias check added X5, X6, split B8, H10, H11.
+- Round 2 (2026-12-03): answers only; R8 (should) and R9 (won't) added, no option's cells change; C1 chosen among the tie, C7 leads naming (A6 trails: no export). No new requirement that moves the ranking: stop condition reached.
 
 ## Round checklist
 Checklist:
@@ -232,3 +235,45 @@ Checklist:
 - [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings
 - [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last (Q9, Q11, Q6 first; Q7, Q8, Q10 follow-up)
 - [x] Pushback: if the user picked a worse option, asked what makes it better (n/a: no pick yet)
+
+## Decision
+Reviewed (2026-12-03: user, "looks right")
+
+**Choice.** C1 + C7: a new `Safety` gRPC service serving the EK1960 function blocks by name, with a held stop record, and the block names in a table in the machine file.
+- The machine file declares the safety blocks: the EK1960's ring position, the trigger signal (the input whose fall starts a stop record; `SafetyActive` today), and per block its name and its State (8-bit) and Diag (16-bit) entries. At start-up the driver checks every entry against the mapping it reads and refuses to start, naming the block, if one is missing or the wrong width.
+- Every complete cycle the driver builds the block table (cycle, time, per block name/state/diag). In the cycle in which the trigger signal falls, it copies that table and the cycle's standard input bits (by their signal names) into the stop record, numbered from 1 since start-up; a newer record replaces it.
+- While the bus is not exchanging, or before init, the service reports every block as UNDEFINED (from the bus status, not the driver's last table).
+- `Safety.Get`/`Watch` serve the table (Watch may merge changes); `GetStop`/`WatchStops` serve the record. The server logs every block state change and every stop record.
+
+**Why** (each on a requirement the user confirmed):
+- R1 (must): one plane serves the QC app, the debug panel, and the server log reads the same table in-process.
+- R4 (must): the copy is made in the server's cycle, so client latency (12–20 ms, gaps to 560 ms) cannot change it.
+- R8 (should): the sequence number shows a replaced record.
+- R5b (should): UNDEFINED from the bus status covers H8.
+- R2, R6 (should): names come from the machine file, so a project change is a config change and a restart.
+- Among C1, C2b and C6b, which tie on every requirement: the user's preference for a separate typed plane (2026-12-03).
+
+**Rejected.**
+- C2b (Signal plane) and C6b (Diagnostics sections): tied on requirements; the user preferred C1.
+- A2, A4, B4, X2: tied on requirements, more costly (per-client queues; alarm ack semantics; replay in every client; a second protocol).
+- C3, C4, C8, B2 (~ R1, must): no current block table. A8 (✗ R1). C5, A5, B6, B7, X5 (~/✗ R4 as worded). X6 (✗ R4). X1 (✗ R1, must).
+- Naming: A6 (no export ships with a rebuild), A7 (names not on the device per the manuals), X4 (✗ R2). B8's version stamp left out: no client caches names.
+
+**Known gaps.**
+- H10: info data is outside the project CRC, so a rebuild that renames or reorders blocks but keeps the layout serves the old names; the table must be updated with every rebuild, by hand.
+- H11: unverified whether a block's State change lands in the same frame as the trigger's fall; R4 stays "exactly the edge cycle" (user); check on the rig.
+- H7: when the EK1960 drops out no stop record is made; "safety PLC offline" comes from the bus status (`Bus.WatchStatus`).
+- H9: the record's status bits carry names only once the separate I/O work binds them in the machine file.
+- Rebuild v3's info-data CoE indexes are not known until the server runs against it (it logs every entry).
+- R9 (won't): records are lost on restart.
+
+**Open child decisions.** None. A server-side verdict (C8) or device-side first-out (X5) can be added on top later.
+
+Decision checklist:
+- [x] Stop condition: no new requirements, no ranking change, nothing deciding left unverified (H11 is a known gap by the user's choice)
+- [x] Why and Rejected: each on a requirement the user confirmed; confirmed by the user
+- [x] Known gaps and open child decisions: listed in *Decision*
+- [ ] Documentation: updated where the rule takes effect; overstated requirements corrected; commit message proposed (with plan step 1: `docs/guide/machine-toml.md`)
+- [x] Out of scope: noted where open work is kept
+- [x] Overview: choice, pros and cons, rejected, gaps, plan, files
+- [x] Review: in open chat; nothing implemented before it
