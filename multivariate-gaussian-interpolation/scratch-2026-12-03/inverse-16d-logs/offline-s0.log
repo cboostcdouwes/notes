@@ -1,0 +1,35 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/inverse-16d/.venv` and will be ignored; use `--active` to target the active environment instead
+layout-02 plain: 7344 steps of random 16-D play, cells seen 140, world bins taken [868, 864, 889, 971, 997, 852, 867, 1036] (8 s)
+  code                   seed  R2 lin  R2 kNN   near  false  noise   inverse (chance)
+  position (ceiling)        -   1.000   0.980  0.996  0.000    nan                   
+  untrained cheap           0   0.993   0.980  0.996  0.000    nan                   
+  choice cheap              0   0.997   0.980  0.996  0.000    nan      3.208 (3.233)
+    (8 s)
+  regressed cheap           0   0.991   0.978  0.996  0.000    nan      0.982 (1.000)
+    (8 s)
+  world cheap               0   0.999   0.979  0.996  0.000    nan      1.932 (2.077)
+    (7 s)
+  untrained default         0   0.973   0.977  0.995  0.000    nan                   
+  choice default            0   0.917   0.868  0.996  0.000    nan      3.047 (3.233)
+    (61 s)
+  regressed default         0   0.986   0.978  0.995  0.000    nan      0.980 (1.000)
+    (56 s)
+  world default             0   0.950   0.979  0.996  0.000    nan      1.794 (2.077)
+    (59 s)
+layout-02 sprite: 7344 steps of random 16-D play, cells seen 140, world bins taken [868, 864, 889, 971, 997, 852, 867, 1036] (9 s)
+  code                   seed  R2 lin  R2 kNN   near  false  noise   inverse (chance)
+  position (ceiling)        -   1.000   0.980  0.996  0.000  0.000                   
+  untrained cheap           0   0.405   0.464  0.415  0.328  0.958                   
+  choice cheap              0   0.735   0.967  0.974  0.006  0.452      3.189 (3.233)
+    (6 s)
+  regressed cheap           0   0.820   0.962  0.976  0.008  0.358      0.980 (1.000)
+    (6 s)
+  world cheap               0   0.789   0.933  0.975  0.009  0.393      1.928 (2.077)
+    (6 s)
+  untrained default         0   0.653   0.832  0.478  0.237  0.975                   
+  choice default            0   0.643   0.873  0.960  0.012  1.054      0.692 (3.233)
+    (81 s)
+  regressed default         0   0.692   0.859  0.955  0.019  0.855      0.647 (1.000)
+    (92 s)
+  world default             0   0.508   0.771  0.989  0.002  0.736      0.238 (2.077)
+    (91 s)

@@ -1,0 +1,5 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/inverse-16d/.venv` and will be ignored; use `--active` to target the active environment instead
+landmark agent layout-02 sprite cheap regressed seed 0: area 0.151; coverage at 0.1, 0.25, 0.5, 1: 0.065, 0.100, 0.155, 0.235; landmarks 116; purity 0.68; merged 0.000; inverse loss 0.928
+landmark agent layout-02 sprite cheap regressed seed 1: area 0.187; coverage at 0.1, 0.25, 0.5, 1: 0.130, 0.145, 0.195, 0.253; landmarks 107; purity 0.66; merged 0.004; inverse loss 0.919
+landmark agent layout-02 sprite cheap inverse   seed 0: area 0.170; coverage at 0.1, 0.25, 0.5, 1: 0.075, 0.116, 0.188, 0.249; landmarks 124; purity 0.69; merged 0.001; inverse loss 2.996
+landmark agent layout-02 sprite cheap inverse   seed 1: area 0.183; coverage at 0.1, 0.25, 0.5, 1: 0.116, 0.137, 0.184, 0.275; landmarks 149; purity 0.69; merged 0.001; inverse loss 3.000

@@ -1,0 +1,18 @@
+warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/inverse-16d/.venv` and will be ignored; use `--active` to target the active environment instead
+layout-02 sprite: 7344 steps of random 16-D play, cells seen 140, world bins taken [868, 864, 889, 971, 997, 852, 867, 1036] (0 s)
+  code                   seed  R2 lin  R2 kNN   near  false  noise   inverse (chance)
+  position (ceiling)        -   1.000   0.980  0.996  0.000  0.000                   
+  untrained cheap           1   0.407   0.473  0.384  0.393  0.955                   
+  choice cheap              1   0.592   0.968  0.973  0.011  0.477      3.191 (3.233)
+    (6 s)
+  regressed cheap           1   0.738   0.970  0.976  0.011  0.387      0.981 (1.000)
+    (6 s)
+  world cheap               1   0.870   0.959  0.978  0.004  0.436      1.940 (2.077)
+    (6 s)
+  untrained default         1   0.491   0.585  0.451  0.290  0.976                   
+  choice default            1   0.507   0.815  0.964  0.008  1.084      0.739 (3.233)
+    (69 s)
+  regressed default         1   0.623   0.846  0.948  0.022  0.872      0.640 (1.000)
+    (58 s)
+  world default             1   0.756   0.842  0.985  0.003  0.754      0.239 (2.077)
+    (61 s)

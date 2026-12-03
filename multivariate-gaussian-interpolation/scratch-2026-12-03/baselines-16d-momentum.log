@@ -1,0 +1,2 @@
+layout-02-momentum  random   parts   2448 horizon   7344: area 0.622 ± 0.009; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.249, 0.486, 0.702, 0.873; places seen 0.997
+layout-02-momentum  planner  parts   2448 horizon   7344: area 0.425 ± 0.134; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.146, 0.312, 0.472, 0.637; places seen 0.819
