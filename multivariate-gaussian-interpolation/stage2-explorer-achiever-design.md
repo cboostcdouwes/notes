@@ -56,6 +56,27 @@ sample. Imagination at paper sizes costs 2 × 10^10 to 2 × 10^11 per update, so
 Total about 10^8 per step with the code's training (8 × 10^8 at the default setting, about 300 times less at the
 cheap one). Counted with `decoder_operations.py`'s method before any claim.
 
+## Owner's requirements (2026-12-03)
+
+- **Commanded means purely goal-oriented.** When commanded, the agent acts only toward the goal. The achiever is
+  trained on the goal reward alone, with no exploration bonus mixed in, even one that is switched off at command
+  time. Owner: "I'm not sure exploring while reaching a goal wouldn't have some residual impact while the reward is
+  off." Explorer and achiever stay separate policies, as in LEXA.
+- **The rate of the acting path is open.** A hierarchy is allowed: a slow agent picks subgoals, and a fast,
+  learned, goal-conditioned policy closes the fastest loop and reaches them. The fast policy is learned like the rest
+  and assumes nothing about the controls.
+
+## Combinations to try (owner: "good experiments")
+
+1. One temporal-distance code (CE2/TLDR) as the code, the achiever's reward and the memory's metric.
+2. Goal choice swapped on one agent: the most informative landmark, LGE's low-density goal, PEG's explorer value
+   along the achiever's imagined path.
+3. The steering controller collects data while the achiever trains asynchronously; hand over once the achiever
+   reaches more goals.
+4. The ensemble's disagreement also steers the achiever away from paths the heads disagree on.
+5. Hierarchy: a slow goal chooser over a fast learned goal-conditioned policy (Director-style), if the best agent
+   does not fit the fastest loop.
+
 ## Build order (each a commit, each checked before the next)
 
 1. The ensemble and its information gain on the learned code, greedy acting (no imagination). This is item 0b's
