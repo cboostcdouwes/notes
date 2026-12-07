@@ -273,3 +273,15 @@ layouts 02 and 03, is what another session was building in main at the same time
 | 04:23 | 04:55 | merges, writing | card 12 merged (picture maze 0.05 below plain with an MLP encoder; conv runs still going, their stop refused); findings 544; wrap-up merged (FINDINGS 527-544, `APPROACH.md`, README); TODO, change log, archive |
 | 04:55 | 05:25 | waiting, report | read the conv runs at 05:20 (step 2,150 of 7,344: coverage 0.534 agent, 0.509 walls); session report |
 | 08:30 | 08:50 | wrap-up | conv runs found finished at 07:24 (0.656, 0.608), recorded in finding 544 and README; 26 stale wait loops (`pgrep -f` matched itself) and 3 finished agents stopped; TODO updated |
+
+## 2026-12-04, 00:24 onward: stage 2 item 0, cards T, A, B, C (session `item0-1204`, four hours)
+
+| From | To | Kind | What |
+|---|---|---|---|
+| 00:24 | 00:27 | start, planning | rules read; session named; fast tests; plan cards T, A, B, C; agent rules; three agents started in their own working trees |
+| 00:27 | 00:31 | tools | card T: `runs queue wait` (tests first), merged a5995bc |
+| 00:31 | 01:29 | waiting | agents run; the hook refuses the agents' commits (left uncommitted for the owner) |
+| 01:29 | 02:05 | coordination | A (noise share set by InfoNCE batch; no encoder rescues novelty) → A2 (running latent state, direction novelty: no) → A3 (8 seeds: finding 542 is noise; seed clamp fixed); C (imagined explorer fails, 0.033) → C2 (imagined-return goals tie) |
+| 02:05 | 03:24 | coordination | A4 (momentum gap diagnosed: uneven steps over cells); C3/C4 (LGE density goals beat steer or tie on all six development environments, 8 seeds); B (acting in one compiled call 0.44–0.50 ms with learning apart) |
+| 03:24 | 03:53 | coordination | B2 (density goals in the compiled acting call, +0.05 ms); A5 (count bonus over latent state and own action: small); B3, C5, A6 started |
+| 03:53 | 04:25 | writing, wrap-up | B3 (skip unused ensemble scoring: −0.04 ms; coverage gap unsettled), C5 (density beats steer on headwind; dubins pending); findings draft 545–551; TODO; commit messages saved; run session ended; dubins and box3 seeds left running |

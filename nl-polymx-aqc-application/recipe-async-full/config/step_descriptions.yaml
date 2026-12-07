@@ -1,0 +1,186 @@
+# What the operator HMI shows while each recipe step runs. Keys are the step names as the step
+# log prints them, scopes included; every step needs a text in every listed language.
+languages: [en, nl]
+
+steps:
+  # ---- RESETTING ----
+  await_modules_reset:
+    en: "Waiting for the robot, Sled and Flipper to finish resetting"
+    nl: "Wachten tot robot, slede en flipper klaar zijn met resetten"
+  confirm_arm_empty_at_home:
+    en: "Checking that the empty robot arm is parked at HOME"
+    nl: "Controleren of de lege robotarm in HOME staat"
+  return_unpicked_plate_to_input:
+    en: "Returning the plate that was never picked to its input stack"
+    nl: "Niet opgepakte plaat terugzetten op de invoerstapel"
+  await_input_stacks_remeasured:
+    en: "Re-measuring the input stacks"
+    nl: "Invoerstapels opnieuw meten"
+
+  # ---- STARTING ----
+  begin_batch:
+    en: "Starting the batch"
+    nl: "Batch starten"
+
+  # ---- EXECUTING ----
+  await_input_stacks_measured:
+    en: "Waiting for the input stack measurement"
+    nl: "Wachten op de meting van de invoerstapel"
+  check_plates_left:
+    en: "Checking for plates left on the input stacks"
+    nl: "Controleren of er nog platen op de invoerstapels liggen"
+  plan_pickup_from_previous_photo:
+    en: "Planning the pickup from the previous photo"
+    nl: "Oppakken plannen met de vorige foto"
+  photograph_pallet:
+    en: "Photographing the input pallet"
+    nl: "Foto maken van de invoerpallet"
+  check_photo_usable:
+    en: "Checking the pallet photo"
+    nl: "Foto van de pallet controleren"
+  plan_pickup_from_new_photo:
+    en: "Planning the pickup from the new photo"
+    nl: "Oppakken plannen met de nieuwe foto"
+  pickup_to_sled:
+    en: "Picking the plate and carrying it to the Sled"
+    nl: "Plaat oppakken en naar de slede brengen"
+  record_plate_picked:
+    en: "Recording the picked plate"
+    nl: "Opgepakte plaat registreren"
+  remeasure_input_stack:
+    en: "Re-measuring the input stack after the pickup"
+    nl: "Invoerstapel opnieuw meten na het oppakken"
+  await_input_stack_remeasured:
+    en: "Waiting for a stable measurement of the input stack"
+    nl: "Wachten op een stabiele meting van de invoerstapel"
+
+  update_planning_scene_before_sled_to_wait_a:
+    en: "Updating the robot's view of the cell"
+    nl: "Celmodel van de robot bijwerken"
+  sled_to_wait_a:
+    en: "Robot leaving the plate on the Sled and moving to waiting position A"
+    nl: "Robot laat de plaat op de slede en gaat naar wachtpositie A"
+  photograph_pallet_for_next_plate:
+    en: "Photographing the input pallet for the next plate"
+    nl: "Foto maken van de invoerpallet voor de volgende plaat"
+
+  scan_a/prepare_laser:
+    en: "Preparing the laser for side A"
+    nl: "Laser voorbereiden voor zijde A"
+  scan_a/move_sled_to_scan_start:
+    en: "Sled moving to the scan start, side A"
+    nl: "Slede gaat naar het scanbegin, zijde A"
+  scan_a/ai_inspection:
+    en: "Camera inspection of side A"
+    nl: "Camera-inspectie van zijde A"
+  scan_a/return_sled_through_laser:
+    en: "Sled returning through the laser, side A"
+    nl: "Slede keert terug door de laser, zijde A"
+  scan_a/await_sled_at_scan_start:
+    en: "Laser waiting for the Sled at the scan start, side A"
+    nl: "Laser wacht op de slede bij het scanbegin, zijde A"
+  scan_a/await_scan_window:
+    en: "Laser waiting for the scan window, side A"
+    nl: "Laser wacht op het scanvenster, zijde A"
+  scan_a/check_scan_window_not_missed:
+    en: "Checking that the laser can still scan side A"
+    nl: "Controleren of de laser zijde A nog kan scannen"
+  scan_a/start_laser_scan:
+    en: "Laser scanning side A"
+    nl: "Laser scant zijde A"
+  scan_a/finish_laser_scan:
+    en: "Saving the laser scan of side A"
+    nl: "Laserscan van zijde A opslaan"
+  scan_a/hold_fault_until_robot_at_wait_a:
+    en: "Scan of side A failed: waiting for the robot to reach waiting position A"
+    nl: "Scan van zijde A mislukt: wachten tot de robot op wachtpositie A staat"
+
+  await_robot_at_wait_a_and_sled_home:
+    en: "Waiting for the robot at position A and the Sled back at the load end"
+    nl: "Wachten tot de robot op positie A staat en de slede terug is bij het laadpunt"
+  lower_flipper:
+    en: "Lowering the Flipper onto the plate"
+    nl: "Flipper zakt op de plaat"
+  flipper_vacuum_on:
+    en: "Flipper vacuum on"
+    nl: "Vacuüm van de flipper aan"
+  start_sled_blow_off:
+    en: "Sled blowing the plate loose for the Flipper"
+    nl: "Slede blaast de plaat los voor de flipper"
+  lift_flipper:
+    en: "Flipper lifting the plate off the Sled"
+    nl: "Flipper tilt de plaat van de slede"
+  stop_sled_blow_off:
+    en: "Sled blow-off stopped"
+    nl: "Afblazen door de slede gestopt"
+  update_planning_scene_before_wait_a_to_flipper_pickup:
+    en: "Updating the robot's view of the cell"
+    nl: "Celmodel van de robot bijwerken"
+  wait_a_to_flipper_pickup:
+    en: "Robot taking the plate from the Flipper"
+    nl: "Robot neemt de plaat over van de flipper"
+  update_planning_scene_before_flipper_to_sled:
+    en: "Updating the robot's view of the cell"
+    nl: "Celmodel van de robot bijwerken"
+  flipper_to_sled:
+    en: "Robot placing the turned plate on the Sled"
+    nl: "Robot legt de gekeerde plaat op de slede"
+  update_planning_scene_before_sled_to_wait_b:
+    en: "Updating the robot's view of the cell"
+    nl: "Celmodel van de robot bijwerken"
+  sled_to_wait_b:
+    en: "Robot moving to waiting position B"
+    nl: "Robot gaat naar wachtpositie B"
+
+  scan_b/prepare_laser:
+    en: "Preparing the laser for side B"
+    nl: "Laser voorbereiden voor zijde B"
+  scan_b/move_sled_to_scan_start:
+    en: "Sled moving to the scan start, side B"
+    nl: "Slede gaat naar het scanbegin, zijde B"
+  scan_b/ai_inspection:
+    en: "Camera inspection of side B"
+    nl: "Camera-inspectie van zijde B"
+  scan_b/return_sled_through_laser:
+    en: "Sled returning through the laser, side B"
+    nl: "Slede keert terug door de laser, zijde B"
+  scan_b/await_sled_at_scan_start:
+    en: "Laser waiting for the Sled at the scan start, side B"
+    nl: "Laser wacht op de slede bij het scanbegin, zijde B"
+  scan_b/await_scan_window:
+    en: "Laser waiting for the scan window, side B"
+    nl: "Laser wacht op het scanvenster, zijde B"
+  scan_b/check_scan_window_not_missed:
+    en: "Checking that the laser can still scan side B"
+    nl: "Controleren of de laser zijde B nog kan scannen"
+  scan_b/start_laser_scan:
+    en: "Laser scanning side B"
+    nl: "Laser scant zijde B"
+  scan_b/finish_laser_scan:
+    en: "Saving the laser scan of side B"
+    nl: "Laserscan van zijde B opslaan"
+
+  update_planning_scene_before_wait_b_to_sled_pickup:
+    en: "Updating the robot's view of the cell"
+    nl: "Celmodel van de robot bijwerken"
+  wait_b_to_sled_pickup:
+    en: "Robot taking the plate from the Sled"
+    nl: "Robot pakt de plaat van de slede"
+  update_planning_scene_before_sled_to_output:
+    en: "Updating the robot's view of the cell"
+    nl: "Celmodel van de robot bijwerken"
+  sled_to_output:
+    en: "Robot placing the plate on the output stack"
+    nl: "Robot legt de plaat op de uitvoerstapel"
+  update_planning_scene_with_next_pickup:
+    en: "Updating the robot's view of the cell and planning the next pickup"
+    nl: "Celmodel van de robot bijwerken en volgende oppakbeweging plannen"
+  output_to_home:
+    en: "Robot returning to HOME"
+    nl: "Robot keert terug naar HOME"
+  record_plate_placed:
+    en: "Recording the placed plate"
+    nl: "Geplaatste plaat registreren"
+  close_batch:
+    en: "Closing the batch"
+    nl: "Batch afsluiten"

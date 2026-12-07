@@ -25,6 +25,14 @@ Most important first.
   - Open: what makes a frontier design "most promising" without an agent ranking them; whether unknown cells on
     frontier options must be filled before the rounds may stop.
 
+- **`programming` plugin, added 2026-12-06 from another session's review plugin with every name changed** (user
+  chose them: coder, main agent, review/accept/reject/defer, draft/ + .drafts/, update/branch-changed,
+  preview/test-pending/cleanup, variant, batch/brief/queued, "implementation", drafts.sh, permissions.py).
+  - Skill name is a placeholder: "something like programming:implement", to be decided later.
+  - Done 2026-12-06: skill README with flowchart and file table, third-person description, step numbering,
+    `tests/test_drafts.py` and `tests/test_permissions.py` (temporary repos only).
+  - Not yet tested in a fresh session on a real task, as this repo's CLAUDE.md asks.
+
 - **The design skill's description is 1,030 characters**, over the Agent Skills limit of 1,024. It loads in Claude
   Code, which cuts the listing at 1,536, but would fail on claude.ai or the Skills API. Low urgency; trim it in the
   next change to `research/skills/design/SKILL.md`.
