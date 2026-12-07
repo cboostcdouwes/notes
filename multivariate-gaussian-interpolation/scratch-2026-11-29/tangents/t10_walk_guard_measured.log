@@ -1,7 +1,0 @@
-run 20261128-222123-probe-03: 12000 recorded steps; batch 256, push_up 0.1, model_consistency 4, consistency_weight 1.0, bound_rate 0.0, bound_by_length False, model_bounds 0; 10000 gradient steps, variants MD
-walk guard: 1434 cells, learned full step 1.332
-  step model of 20261129-014711-mset-03: {'model_fourier': 64, 'model_fourier_scale': 2.0, 'model_fourier_measured': True, 'hidden': (400, 300)}
-
-variant M  D (measured-Fourier) walk-guarded:
-  step   2500  ratios 10-20 1.234  20-40 0.937  40-70 0.369 | true step J 0.3076 J^rec 0.2869
-  step   5000  ratios 10-20 1.294  20-40 1.052  40-70 0.440 | true step J 0.2875 J^rec 0.2669

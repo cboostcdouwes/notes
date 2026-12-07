@@ -1,1 +1,0 @@
-graph_every 100, gradient_every 5, capacity 2048: one build of the cells 3.61e+10, per environment step 7.21e+07

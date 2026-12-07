@@ -1,7 +1,0 @@
-hints withheld (2 coordinates)       dO = W a: R^2 0.905, W+ o vs position 1.000 | a = dO V: R^2 0.905, o V vs position 1.000
-noise maze (position + noise)        dO = W a: R^2 0.008, W+ o vs position 0.935 | a = dO V: R^2 0.879, o V vs position 1.000
-embedding, 16 linear coordinates     dO = W a: R^2 0.882, W+ o vs position 1.000 | a = dO V: R^2 0.882, o V vs position 1.000
-tanh embedding, 16 coordinates, x0.1 dO = W a: R^2 0.897, W+ o vs position 1.000 | a = dO V: R^2 0.905, o V vs position 1.000
-tanh embedding, 16 coordinates, x0.3 dO = W a: R^2 0.824, W+ o vs position 0.994 | a = dO V: R^2 0.905, o V vs position 1.000
-tanh embedding, 16 coordinates, x1.0 dO = W a: R^2 0.513, W+ o vs position 0.944 | a = dO V: R^2 0.899, o V vs position 1.000
-Dubins car (cos/sin pose)            dO = W a: R^2 0.000, W+ o vs position 0.207 | a = dO V: R^2 -0.223, o V vs position 0.406

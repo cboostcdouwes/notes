@@ -1,5 +1,0 @@
-doorkey-5x5: 52 true states, 16 places, 132 parts, screen 4800 values; enumerated in 10 s
-doorkey-5x5  rgb      random   states    52 parts   132 horizon   396: area 0.463 ± 0.123; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.197, 0.352, 0.496, 0.621; steps to 0.95: -, -; to all: -, -; 11.2 ms per step
-doorkey-5x5  rgb      counts   states    52 parts   132 horizon   396: area 0.601 ± 0.021; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.258, 0.462, 0.659, 0.826; steps to 0.95: -, -; to all: -, -; 5.7 ms per step
-doorkey-5x5  rgb      planner  states    52 parts   132 horizon   396: area 0.668 ± 0.014; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.326, 0.572, 0.792, 0.886; steps to 0.95: -, -; to all: -, -; 5.2 ms per step
-doorkey-5x5  rgb      explorer states    52 parts   132 horizon   396: area 0.837 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.348, 0.765, 1.000, 1.000; steps to 0.95: 152, 152; to all: 159, 159; 5.8 ms per step

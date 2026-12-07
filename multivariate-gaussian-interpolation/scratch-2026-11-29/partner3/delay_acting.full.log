@@ -1,7 +1,0 @@
-warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-member 0: 96778 pairs, fit error 0.334 steps^2
-  as trained: J 0.135 J^record 0.058; entered 1.00, first entry median 15, after entry outside 0.37 (runs leaving 0.74), standing before entry 0.26; J^record of runs that enter 0.058, that never do 0.000 (0 runs)
-  fitted: J 0.130 J^record 0.063; entered 1.00, first entry median 14, after entry outside 0.30 (runs leaving 0.68), standing before entry 0.26; J^record of runs that enter 0.063, that never do 0.000 (0 runs)
-member 1: 96594 pairs, fit error 0.318 steps^2
-  as trained: J 0.160 J^record 0.076; entered 0.90, first entry median 12, after entry outside 0.38 (runs leaving 0.80), standing before entry 0.27; J^record of runs that enter 0.056, that never do 0.252 (5 runs)
-  fitted: J 0.137 J^record 0.069; entered 0.96, first entry median 14, after entry outside 0.32 (runs leaving 0.67), standing before entry 0.27; J^record of runs that enter 0.059, that never do 0.312 (2 runs)

@@ -1,4 +1,0 @@
-doorkey-8x8: 696 true states, 120 places, 964 parts, screen 12288 values; enumerated in 6 s
-doorkey-8x8  rgb      random   states   696 parts   964 horizon 11030: area 0.636 ± 0.047; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.303, 0.527, 0.716, 0.839; steps to 0.95: -, -; to all: -, -; 3.7 ms per step; places seen 114, 111 of 120, object changes 4, 4 of 4
-doorkey-8x8  rgb      counts   states   696 parts   964 horizon 11030: area 0.691 ± 0.085; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.467, 0.580, 0.691, 0.826; steps to 0.95: -, -; to all: -, -; 3.5 ms per step; places seen 111, 114 of 120, object changes 4, 4 of 4
-doorkey-8x8  rgb      planner  states   696 parts   964 horizon 11030: area 0.776 ± 0.042; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.494, 0.641, 0.675, 1.000; steps to 0.95: 5920, 5901; to all: 6002, 6022; 13.4 ms per step; places seen 120, 120 of 120, object changes 4, 4 of 4

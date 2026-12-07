@@ -138,6 +138,11 @@ machine; the dev box in VS Code on Linux, then Windows.
   own line + set args + slow speeds via `docker compose run`. Tested in simulation on the PC: later args win (checked
   with ros2 param get), input_stacks_file from the handoff, no planner refusal. lock.repos rewritten (identical to the
   release test's); the user committed and tagged v0.1.0-rc2.
+- **Next (user, 2026-12-07): the full package.** First the AI node and the laser scanner (AI build per the 2026-12-02
+  decision, no research:design; user wants to try the programming:implement skill for it), then the HMI and the
+  EtherCAT server as services of the integration repo. Decided: the EtherCAT server runs in the same Compose project
+  as the app, as the customer runs it; components are turned on and off by hand (`docker compose stop/start
+  <service>`) where an app restart must not drop the outputs, since start.sh/stop.sh act on all of them.
 - **First real cycle from a release: done 2026-12-03 (v0.1.0-rc2, slow speeds).** release.sh 78 s, lowest
   MemAvailable 12.6 GB; on polymx-qc in ~/flexcompose-release-test (release-v0.1.0-rc2, handoff/, commissioned/,
   runs/ with the logs rc2-first-cycle-*.log). Photo → pick → scan A → flip → scan B → place in ~110 s; the second

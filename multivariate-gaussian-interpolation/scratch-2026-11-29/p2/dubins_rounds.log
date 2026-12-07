@@ -1,4 +1,0 @@
-warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-12000 as trained {'J': [0.483, 0.485], 'J^record': [0.403, 0.411]}
-12000 search_rounds=2 {'J': [0.482, 0.484], 'J^record': [0.405, 0.415]}
-exit 0

@@ -1,8 +1,0 @@
-f0 lr0.0005    free 0.156  cut (3670) 0.318 / beyond 0.64  door 0.273 / past the line 0.46  ops per call 2.45e+05
-f0 lr0.001     free 0.129  cut (3670) 0.326 / beyond 0.68  door 0.256 / past the line 0.39  ops per call 2.45e+05
-f0 lr0.002     free 0.143  cut (3670) 0.296 / beyond 0.59  door 0.252 / past the line 0.31  ops per call 2.45e+05
-f0 lr0.004     free 0.140  cut (3670) 0.271 / beyond 0.53  door 0.224 / past the line 0.33  ops per call 2.45e+05
-f64 lr0.0005   free 0.095  cut (3670) 0.164 / beyond 0.45  door 0.122 / past the line 0.46  ops per call 3.46e+05
-f64 lr0.001    free 0.093  cut (3670) 0.147 / beyond 0.34  door 0.089 / past the line 0.12  ops per call 3.46e+05
-f64 lr0.002    free 0.082  cut (3670) 0.129 / beyond 0.25  door 0.098 / past the line 0.41  ops per call 3.46e+05
-f64 lr0.004    free 0.088  cut (3670) 0.124 / beyond 0.20  door 0.090 / past the line 0.57  ops per call 3.46e+05

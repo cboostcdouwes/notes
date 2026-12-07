@@ -1,1 +1,0 @@
-layout-02:plain infogain-steer learned code seeds [0, 1] parts 2448 horizon 7344: area 0.565 ± 0.018 (per seed 0.583, 0.546); coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.241, 0.442, 0.641, 0.797; ms per step (all seeds together) mean 3.43, worst stretch 4.85, compiling stretches 116.7, 7.5; goals 292, arrived 222, dropped 35; final inverse loss 3.24 (chance 3.26)

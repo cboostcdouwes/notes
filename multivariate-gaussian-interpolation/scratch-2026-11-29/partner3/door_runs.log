@@ -1,7 +1,0 @@
-20261128-231918-one-way-door-now at 4000: J 0.0458 J^record 0.0435
-door lengthens the task: 4 runs, their share of J^record 0.79, mean 0.4291, reached 0.00, steps by the door's line 22.5 of 40
-it does not: 46 runs, their share of J^record 0.21, mean 0.0099, reached 1.00, steps by the door's line 0.9 of 40
-  run 0: start [10.08  8.78] goal [1.86 6.49] door 22.5 plain 18.8; J^record 0.436, reached False, by the line 23, closest 17.3 steps, end [6.   7.31]
-  run 35: start [5.6  7.66] goal [ 5.49 10.41] door 10.0 plain 6.7; J^record 0.416, reached False, by the line 23, closest 3.3 steps, end [7.   9.93]
-  run 41: start [7.8  8.08] goal [4.   8.87] door 11.2 plain 8.3; J^record 0.500, reached False, by the line 24, closest 11.3 steps, end [5.5  7.58]
-  run 49: start [10.68  3.4 ] goal [ 1.8 10.9] door 26.8 plain 24.5; J^record 0.365, reached False, by the line 20, closest 15.9 steps, end [5.5 7. ]

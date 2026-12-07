@@ -1,5 +1,0 @@
-20261128-222123-probe-03 at step 12000, mean over members (J^record per member):
-  as trained                       J 0.242  J^record 0.224  cycling 24/50  sharp turns 0.351  away after arrival 0.000  (0.224)
-  graph_untrusted=20               J 0.242  J^record 0.224  cycling 24/50  sharp turns 0.351  away after arrival 0.000  (0.224)
-  graph_cells=0.5                  J 0.060  J^record 0.037  cycling 17/50  sharp turns 0.221  away after arrival 0.039  (0.037)
-  graph_cells=1.0                  J 0.124  J^record 0.103  cycling 18/50  sharp turns 0.198  away after arrival 0.040  (0.103)

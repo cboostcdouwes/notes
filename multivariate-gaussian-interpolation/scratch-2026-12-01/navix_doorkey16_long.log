@@ -1,4 +1,0 @@
-warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.worktrees/navix/.venv` and will be ignored; use `--active` to target the active environment instead
-doorkey-16x16: 79128 true states, 728 places, 5828 parts, screen 768 values; enumerated in 24 s
-doorkey-16x16 symbolic explorer states 79128 parts  5828 horizon 50000: area 0.944 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.837, 1.000, 1.000, 1.000; steps to 0.95: 5834, 5834; to all: 6308, 6308; 5.0 ms per step; places seen 728, 728 of 728, object changes 4, 4 of 4
-doorkey-16x16 symbolic planner  states 79128 parts  5828 horizon 50000: area 0.729 ± 0.007; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.671, 0.760, 0.769, 0.769; steps to 0.95: -, -; to all: -, -; 2.7 ms per step; places seen 560, 560 of 728, object changes 2, 2 of 4

@@ -1,4 +1,0 @@
-step 500: scale 1.00; edges 15642, wormholes 0; passages known 1.00 (collector 1.00); contradicted now 0: wormholes 0, true edges 0; true edges' passages p50 1.0, learned p50 0.00 full steps
-step 1000: scale 1.46; edges 5253, wormholes 239; passages known 0.71 (collector 0.71); contradicted now 363: wormholes 0, true edges 363; true edges' passages p50 1.0, learned p50 1.91 full steps
-step 1500: scale 1.33; edges 4309, wormholes 233; passages known 0.67 (collector 0.67); contradicted now 310: wormholes 0, true edges 310; true edges' passages p50 1.0, learned p50 1.95 full steps
-step 2000: scale 1.29; edges 4068, wormholes 183; passages known 0.70 (collector 0.70); contradicted now 276: wormholes 32, true edges 244; true edges' passages p50 1.0, learned p50 1.91 full steps

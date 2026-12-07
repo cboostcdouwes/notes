@@ -1,4 +1,0 @@
-doorkey-5x5: 52 true states, 16 places, 132 parts, screen 4800 values; enumerated in 4 s
-doorkey-5x5  rgb      learned0 states    52 parts   132 horizon   396: area 0.436 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.189, 0.371, 0.386, 0.621; steps to 0.95: -; to all: -; 40.3 ms per step; screen 4800 values, landmarks 26 (true states 52), purity 1.00, inverse loss 1.62
-doorkey-5x5: 52 true states, 16 places, 132 parts, screen 75 values; enumerated in 6 s
-doorkey-5x5  symbolic learned0 states    52 parts   132 horizon   396: area 0.436 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.189, 0.371, 0.386, 0.621; steps to 0.95: -; to all: -; 37.2 ms per step; screen 75 values, landmarks 25 (true states 52), purity 1.00, inverse loss 1.66

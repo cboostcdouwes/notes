@@ -1,8 +1,0 @@
-20261129-033403-base-03-s0-p3 (layout-03, plain) at 12000: inverse fit R^2 0.664; J^record per member as trained [0.125]; legs, hinted [0.121]; legs, learned [0.121]
-jax.errors.JaxRuntimeError: RESOURCE_EXHAUSTED: Out of memory while trying to allocate 1.51GiB with allocator GPU_0_bfc on device 0. [tf-allocator-allocation-error=''] [executable_name='jit__lambda']
-20261129-040352-joined-cleanup4-03 (layout-03, plain) at 12000: inverse fit R^2 0.854; J^record per member as trained [0.077, 0.087, 0.092]; legs, hinted [0.02, 0.02, 0.038]; legs, learned [0.02, 0.02, 0.038]
-20261129-022759-mdefault-no-hints-main-s0 (layout-01, no-hints) at 4000: inverse fit R^2 0.905; J^record per member as trained [0.017]; legs, learned [0.022]
-20261128-231456-embedded-now (layout-01, embedded) at 4000: inverse fit R^2 0.883; J^record per member as trained [0.01]; legs, learned [0.424]
-20261128-231456-embedded-now (layout-01, embedded) at 4000: inverse fit R^2 0.883; J^record per member as trained [0.01]; legs, learned [0.424]; legs, true projection [0.006]
-20261128-231456-embedded-now (layout-01, embedded) at 4000: inverse fit R^2 0.882; J^record per member as trained [0.01]; legs, learned [0.006]; legs, true projection [0.006]
-jax.errors.JaxRuntimeError: RESOURCE_EXHAUSTED: Out of memory while trying to allocate 1.51GiB with allocator GPU_0_bfc on device 0. [executable_name='jit__lambda'] [tf-allocator-allocation-error='']

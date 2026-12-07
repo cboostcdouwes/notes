@@ -1,4 +1,0 @@
-measured fourier       free 0.063  cut (4253) 0.095 / beyond 0.11  ops per call 3.49e+05
-ray-marched, 1 cycles  free 0.080  cut (4253) 0.113 / beyond 0.21  ops per call 2.47e+06
-measured fourier       free 0.063  cut (4253) 0.095 / beyond 0.11  ops per call 3.49e+05
-ray-marched, 4 cycles  free 0.085  cut (4253) 0.128 / beyond 0.21  ops per call 2.47e+06

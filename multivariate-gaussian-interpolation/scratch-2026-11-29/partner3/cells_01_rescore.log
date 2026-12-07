@@ -1,4 +1,0 @@
-20261129-040657-cells-01-s012 at step 4000, mean over members (J^record per member):
-  as trained                       J 0.079  J^record 0.021  cycling 35/150  sharp turns 0.208  away after arrival 0.049  (0.020, 0.022, 0.020)
-  graph_cells=0.0                  J 0.011  J^record 0.004  cycling 4/150  sharp turns 0.060  away after arrival 0.000  (0.004, 0.004, 0.005)
-  graph_cells=0.25                 J 0.078  J^record 0.071  cycling 22/150  sharp turns 0.254  away after arrival 0.000  (0.076, 0.067, 0.070)

@@ -1,8 +1,0 @@
-warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-20261128-235038-untrusted20-01 at 4000: as trained             J 0.009 J^record 0.008 cycling 0
-20261128-235038-untrusted20-01 at 4000: cells, interpolated    J 0.112 J^record 0.021 cycling 21
-20261128-222123-probe-03 at 12000: as trained             J 0.242 J^record 0.224 cycling 24
-20261128-222123-probe-03 at 12000: cells, interpolated    J 0.060 J^record 0.029 cycling 17
-20261128-235003-untrusted20-02 at 12000: as trained             J 0.010 J^record 0.006 cycling 0
-20261128-235003-untrusted20-02 at 12000: cells, interpolated    J 0.044 J^record 0.010 cycling 7
-exit 0

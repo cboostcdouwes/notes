@@ -1,6 +1,0 @@
-[400,300 probe-03]   gated         all 0.081  shortest third 0.108  rest 0.069  seen 0.075  unseen 0.088
-[400,300 door-12k]   gated         all 0.064  shortest third 0.092  rest 0.050  seen 0.064  unseen 0.063
-[128,128 probe-03]   gated         all 0.096  shortest third 0.124  rest 0.082  seen 0.088  unseen 0.104
-[128,128 door-12k]   gated         all 0.075  shortest third 0.103  rest 0.062  seen 0.075  unseen 0.075
-[64,64 probe-03]   gated         all 0.113  shortest third 0.141  rest 0.100  seen 0.105  unseen 0.122
-[64,64 door-12k]   gated         all 0.094  shortest third 0.123  rest 0.079  seen 0.094  unseen 0.093

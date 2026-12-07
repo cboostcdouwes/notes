@@ -1,3 +1,0 @@
-# coverage_learned, branch work/pictures; tree-10 picture-walls, conv, inverse code, radius 1, 21492 steps, one seed per line; compare tree-10 picture-agent conv 0.507 ± 0.071, plain 0.509
-tree-10 picture-walls conv seed 0: area 0.428, coverage at end 0.612, landmarks 770, purity 0.70, merged 0.011, flicker 0.69, inverse loss 1.00
-tree-10 picture-walls conv seed 1: area 0.525, coverage at end 0.725, landmarks 1023, purity 0.73, merged 0.007, flicker 0.71, inverse loss 0.89

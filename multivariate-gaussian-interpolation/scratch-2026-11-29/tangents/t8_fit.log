@@ -1,6 +1,0 @@
-20261128-222123-probe-03: pools 60000 / 6000 pairs in 3 s; true median 17.4
-iqe          : train MSE   0.151, held-out MSE   0.155; walled pairs (3388) median |error| / true 0.008; far ratio 40-70 (641) 1.001; operations per call 6.75e+05; 543 s
-cones64      : train MSE   0.844, held-out MSE   0.751; walled pairs (3388) median |error| / true 0.012; far ratio 40-70 (641) 1.004; operations per call 2.06e+05; 173 s
-cones256     : train MSE   0.933, held-out MSE   0.875; walled pairs (3388) median |error| / true 0.014; far ratio 40-70 (641) 0.999; operations per call 3.21e+05; 272 s
-attention256 : train MSE   0.098, held-out MSE   0.096; walled pairs (3388) median |error| / true 0.007; far ratio 40-70 (641) 0.997; operations per call 5.36e+05; 74 s; keys within 0.25 of a wall 57.03% (stored positions 69.80%)
-attention1024: train MSE   0.103, held-out MSE   0.131; walled pairs (3388) median |error| / true 0.008; far ratio 40-70 (641) 0.998; operations per call 1.74e+06; 825 s; keys within 0.25 of a wall 67.09% (stored positions 70.45%)

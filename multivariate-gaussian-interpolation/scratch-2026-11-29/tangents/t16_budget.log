@@ -1,5 +1,0 @@
-20261128-222123-probe-03: cells built by the networks of step 12000 (the search's: 12000): J 0.048 J^record 0.024
-20261128-222123-probe-03: cells built by the networks of step 6902 (the search's: 12000): J 0.290 J^record 0.262
-20261129-040126-cells-03-s0123 at step 12000, mean over members (J^record per member):
-  as trained                       J 0.039  J^record 0.018  cycling 19/200  sharp turns 0.125  away after arrival 0.012  (0.019, 0.016, 0.016, 0.023)
-done

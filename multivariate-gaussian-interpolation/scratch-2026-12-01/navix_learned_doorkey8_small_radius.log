@@ -1,2 +1,0 @@
-doorkey-8x8: 696 true states, 120 places, 964 parts, screen 12288 values; enumerated in 5 s
-doorkey-8x8  rgb      learned-moving-0.010 states   696 parts   964 horizon 11030: area 0.614 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.344, 0.400, 0.575, 0.968; steps to 0.95: 9623; to all: -; 32.8 ms per step; places seen 120 of 120, object changes 4 of 4; screen 12288 values, landmarks 477 (true states 696), purity 1.00, inverse loss 1.68

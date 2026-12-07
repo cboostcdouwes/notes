@@ -1,4 +1,0 @@
-doorkey-8x8: 696 true states, 120 places, 964 parts, screen 12288 values; enumerated in 5 s
-doorkey-8x8  rgb      learned0 states   696 parts   964 horizon  2892: area 0.321 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.159, 0.273, 0.376, 0.400; steps to 0.95: -; to all: -; 20.7 ms per step; screen 12288 values, landmarks 244 (true states 696), purity 1.00, inverse loss 1.68
-doorkey-8x8: 696 true states, 120 places, 964 parts, screen 192 values; enumerated in 7 s
-doorkey-8x8  symbolic learned0 states   696 parts   964 horizon  2892: area 0.321 ± 0.000; coverage at 0.1, 0.25, 0.5, 1 of the horizon: 0.159, 0.273, 0.376, 0.400; steps to 0.95: -; to all: -; 17.2 ms per step; screen 192 values, landmarks 244 (true states 696), purity 1.00, inverse loss 1.53

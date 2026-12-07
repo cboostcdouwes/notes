@@ -1,7 +1,0 @@
-20261128-222123-probe-03: 12000 steps; scale 1.281
-steps before an arrival (after the first evaluation): 613; excess (R >= 2 D, R - D >= 5): 162
-  of the excess: d too short (T >= 1.5 D) 78.40%; walk wasted (R >= 1.5 T) 91.36%; both 69.75%
-  medians on the excess: R 20.0, D 2.3, T 7.0
-  where d rose most on excess walks where d was short (12): within a step (0.5) of a wall 100.00%, within 0.2 of a wall 83.33%; within a step of a jutting corner 16.67%, within two steps 66.67%; corner distance median 0.86
-  all positions before arrivals (613): within a step (0.5) of a wall 95.92%, within 0.2 of a wall 61.66%; within a step of a jutting corner 21.21%, within two steps 50.90%; corner distance median 1.00
-  the rise of d at those places: median 0.85 steps, 90 % 0.99

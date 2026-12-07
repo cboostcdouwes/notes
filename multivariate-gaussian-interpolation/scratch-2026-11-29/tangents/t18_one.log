@@ -1,4 +1,0 @@
-warning: `VIRTUAL_ENV=/home/cboost/Cboost/Experiments/multivariate-gaussian-interpolation/.venv` does not match the project environment path `.venv` and will be ignored; use `--active` to target the active environment instead
-20261129-040352-joined-cleanup4-03 at step 12000, mean over members (J^record per member):
-  as trained                       J 0.030  J^record 0.026  cycling 6/150  sharp turns 0.116  away after arrival 0.001  (0.020, 0.020, 0.038)
-  graph_cells=0.5,graph_cells_margin=3 J 0.019  J^record 0.014  cycling 5/150  sharp turns 0.103  away after arrival 0.004  (0.012, 0.013, 0.018)
