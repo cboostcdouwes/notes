@@ -160,3 +160,8 @@ row but O2, with its rule reworded; K6's D8b and K4's D5 and D8b to ✓; add-ons
 `frontier.py`: 7 on the frontier, 5 dominated; O2 dominated by O1.
 
 No web search in this step.
+
+Walkthrough of the spike's interface (2026-12-14, in the chat). The user's remark: "It seems like the device driver
+shouldn't know about the signal names? That smells like improper separation of concerns". Recorded as misfit 11 of
+*The spike*. Not yet asked: whether this is a requirement (signal names stay out of device code) or a remark on
+this interface.

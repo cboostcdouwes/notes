@@ -104,7 +104,7 @@ model and matches on no value or kind. Rules keep the `Rule` interface.
   write, process image layout, SAFE-OP and OP as separate steps), and one loop rule nobody had listed: a device
   can declare a command it takes while the exchange fails, so that a Stop is in the first image after the failure.
   For the three families after it the realtime crate was not edited, but the agents porting them were not allowed
-  to; where it did not fit they worked around it in the device. Ten such misfits are listed in the log; the ones
+  to; where it did not fit they worked around it in the device. The misfits are listed in the log; the ones
   that ask for a core change: a device that learns its image layout at startup defeats the size check, the
   interface does not say whether a device steps its state machine at decode or at encode (the two drives differ),
   a condition has no parameter (per-axis and per-port codes are spelled out), startup can't raise a condition,

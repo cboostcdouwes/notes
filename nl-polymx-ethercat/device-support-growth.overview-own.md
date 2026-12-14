@@ -60,7 +60,7 @@ machine files. Nothing ran on hardware. The log's section *The spike* has the li
    every design but O2, which has ✗). Each family of this machine needed an edit of the port. This is the kinds
    child decision, now with evidence.
 2. **The core was edited for the first drive, and is owed edits for the next three.** Those three were ported
-   without touching the realtime crate because the agents were not allowed to; four of the ten misfits are
+   without touching the realtime crate because the agents were not allowed to; four of the misfits are
    workarounds inside a device. "A core that will not have to be changed beyond a certain point" is not reached
    after four families.
 3. **The split's port can't carry part of what the 0.0.5 drivers offer** (a time per reading, the EK1960's stop

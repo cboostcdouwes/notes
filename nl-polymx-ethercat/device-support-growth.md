@@ -372,7 +372,7 @@ How firm the frontier is:
   shared code when the class brings a new kind of target, and this machine's classes each did. D1 no longer
   separates the interface designs from the data-driven ones; the frontier's members did not change with it.
 - The lists in the seam grow: the moments, the start-up operations, and since the spike a method for commands
-  during a bus failure; five of the ten misfits ask for another addition.
+  during a bus failure; five of the misfits ask for another addition.
 - Two places rest on few cells. K5 is there through D6 alone, and H2 through D6 and D12; D6 is a could
   that the user wants only at low cost, and both pay for it with D13 ✗.
 - Two verdicts turned on a reading the user settled in round 2: D13 counts all shared period code, so F3 stays
@@ -555,6 +555,14 @@ behaviour against a manual: each report lists what its simulated device assumes.
    realtime crate, so a device crate depends on the crate that can pull in EtherCrab.
 10. The IO-Link sensor belongs to another manufacturer than its master: a crate per manufacturer works through a
     sensor trait the master's crate publishes.
+11. A factory sees each signal's name (`machine.rs:33-41`, `Signal.name` is public). From the user, on the
+    walkthrough: "It seems like the device driver shouldn't know about the signal names? That smells like improper
+    separation of concerns". Checked in the spike: the device object of the period holds no name, only its own
+    target numbers. The factories use the name for error texts, and the EK1960 compares names to find the signal
+    its table's `stop_trigger` key names (`ek1960.rs:469-471`). No driver branches on a particular name, but
+    nothing in the interface prevents it, and that would be machine knowledge in a generic driver (D2). Neither
+    use needs the name: the binder can prefix error texts itself, and the trigger can be a key on the signal, as
+    `at_stop` is. Not changed in the spike.
 
 **Lost function** (what the 0.0.5 drivers offer and the split's port has no place for; the same for every design
 of the seam, so it scores in no row, and it is the finding that weighs most for the split itself)
