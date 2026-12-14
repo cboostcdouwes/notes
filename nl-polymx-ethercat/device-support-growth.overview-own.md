@@ -1,6 +1,6 @@
 # Device support growth: frontier at a glance
 
-2026-12-14, after round 2. Nothing chosen. Tables and records are in `device-support-growth.md` (the log); this page
+2026-12-14, after round 2 and the spike. Nothing chosen. Tables and records are in `device-support-growth.md` (the log); this page
 only says where to look and what the choice turns on.
 
 ## Where things are
@@ -10,6 +10,9 @@ only says where to look and what the choice turns on.
 | Requirements D1 to D15 with your answers | log, *Requirements* |
 | Scores per design, and the scoring rules | log, *Matrix* |
 | Frontier verdicts and what each design trades | log, *The frontier and the records (round 2)* |
+| The spike: what ran, per requirement, where the interface did not fit, lost function | log, *The spike* |
+| The spike's code, its hand-over and the three porting reports | `device-support-growth.spike/` (`HANDOFF.md`, `porting/`) |
+| What the checks on the spike changed | log, *Independent checks (after the spike)* |
 | Harms and reversibility per frontier design | log, *Harms ...*, *Reversibility* |
 | First draft (O1's interface), run | `device-support-growth.draft/src/core_seam.rs`, `src/devices/`, `tests/run.rs` |
 | Second draft (F3, bytes and call order), run | `device-support-growth.draft/src/blind_core.rs`, `src/parts.rs`, `tests/blind.rs` |
@@ -18,16 +21,18 @@ only says where to look and what the choice turns on.
 
 ## What the choice turns on
 
-Eight designs are on the frontier, in six positions. Each line is one way to weigh your shoulds:
+Seven designs are on the frontier, in five positions. Each line is one way to weigh your shoulds:
 
 | If you weigh | You get | And give up |
 |---|---|---|
-| D1 and D12 with the contract kept in the core | O3 (your leaning: all drivers in the generic repo), O1 once a machine repo must bring its own | D13 stays "about as large as now"; D9, D12 partly |
-| The same, with the ring fixed at build time | K6: no registry, a ring the compiler checks | A rebuild per ring change, a binary per machine. Not drafted, not checked |
-| Least work, and D5 as it runs today | O2, with the pin (F14) and the kit (K8) as add-ons | D1, D12, D13 |
-| D9 by making a model a file | F1 or H3 (same cells) | D1, D12 partly, D13: the core is edited per non-mapping class. Not run |
+| D12 with the contract kept in the core, and the one form that ran with every device | O3 (your leaning: all drivers in the generic repo), O1 once a machine repo must bring its own | D13 stays "about as large as now"; D1, D9, D12 partly |
+| The same, with the ring fixed at build time | K6: no registry, a ring the compiler checks | A rebuild per ring change, a binary per machine. Its ring type is not drafted; it stays on the frontier only through its unknown D9 |
+| D9 by making a model a file | F1 or H3 (same cells) | D12 partly, D13: the core is edited per non-mapping class. Not run |
 | D6 for all device code | H2 | D13; D6 is your "could, only if cheap". Not run |
 | D6 for part of the device code | K5 | D13. Not run |
+
+O2 (the prototype's closed enums) left the frontier with the spike: it was there through D5 alone, and the device
+interface now has a seam for simulated devices that ran.
 
 What your answers of round 2 settled:
 
@@ -46,17 +51,35 @@ an add-on (a pin and a test kit fit every design), and F3 and K3 dropped behind 
 with every device" is withdrawn: that mixed 0.0.5 (every device, not split) with the prototype (split, five
 terminal models). Details: log, *Independent checks (round 2)*.
 
+## What the spike showed
+
+Every device of the current machine runs behind the device interface in one simulated ring built from 0.0.5's
+machine files. Nothing ran on hardware. The log's section *The spike* has the list; what bears on the choice:
+
+1. **No design adds a device class without a shared edit when the class brings a new kind of target** (D1 is ~ for
+   every design but O2, which has ✗). Each family of this machine needed an edit of the port. This is the kinds
+   child decision, now with evidence.
+2. **The core was edited for the first drive, and is owed edits for the next three.** Those three were ported
+   without touching the realtime crate because the agents were not allowed to; four of the ten misfits are
+   workarounds inside a device. "A core that will not have to be changed beyond a certain point" is not reached
+   after four families.
+3. **The split's port can't carry part of what the 0.0.5 drivers offer** (a time per reading, the EK1960's stop
+   record, change notification, counters, raw values, fault texts, supervision and fallback). This holds for every
+   design of the seam, so it scores nowhere; it weighs on the split itself.
+
 ## What is still soft
 
-- No design has D8b ✓. O1, O3 and F3 ran as skeleton devices on a fake ring. Porting one real drive onto the
-  interface would settle it for O1 and O3; it is the one costly step this research proposes. Not started, needs your
-  go-ahead.
-- F1, H3, H2, K5 and K6 are scored from their descriptions. K6's return was not put to an independent check.
-- O2 is on the frontier through D5 alone, K5 through D6 alone.
+- D5 ✓ and D8b ✓ for O1, O3 and K4 (D8b for K6) rest on simulated devices. Three of the four families' simulated
+  devices had no manual behind them; I checked the three agents' ports by their tests and diffs, not line by line.
+- The EtherCrab bus compiles against the staged start-up and never ran.
+- F1, H3, H2, K5 and K6's ring type are scored from their descriptions.
+- K5 is on the frontier through D6 alone, K6 through its unknown D9 alone.
+- D8b names "terminals with startup SDO configuration"; no plain terminal in 0.0.5 has any (open question 11, yours
+  to confirm).
 - D12: the bias check counted most branch meetings in 0.0.5's gRPC handlers and `server/src/main.rs`, outside this
   seam (its count, not re-run). The proposal's single `Machine` service removes those for devices of an existing
   kind; a new kind is the kinds child.
 - D7's gap ("Can't say yet") and the two child decisions without a log: kinds for a capability no kind covers, shared
   axis logic.
-- The add-ons (K8, K9, K10, K16, H16, A1, P1, F4, K3 as a library) are undecided and independent of the seam.
+- The add-ons (K8, K9, K10, K16, H16, A1, A2, A3, P1, F4, K3 as a library) are undecided and independent of the seam.
 - The Beckhoff scenario's facts come from one fact-finding pass, not cross-checked.

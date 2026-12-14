@@ -361,6 +361,45 @@ version = "0.1.0"
 dependencies = [
  "ethercat-port",
  "ethercat-realtime",
+ "ethercat-testkit",
+ "log",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "ethercat-devices-jat"
+version = "0.1.0"
+dependencies = [
+ "ethercat-port",
+ "ethercat-realtime",
+ "ethercat-testkit",
+ "log",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "ethercat-devices-ls"
+version = "0.1.0"
+dependencies = [
+ "ethercat-devices-beckhoff",
+ "ethercat-port",
+ "ethercat-realtime",
+ "ethercat-testkit",
+ "log",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "ethercat-devices-micro-epsilon"
+version = "0.1.0"
+dependencies = [
+ "ethercat-devices-beckhoff",
+ "ethercat-port",
+ "ethercat-realtime",
+ "ethercat-testkit",
  "serde",
  "toml",
 ]
@@ -387,6 +426,14 @@ dependencies = [
  "log",
  "serde",
  "toml",
+]
+
+[[package]]
+name = "ethercat-testkit"
+version = "0.1.0"
+dependencies = [
+ "ethercat-port",
+ "ethercat-realtime",
 ]
 
 [[package]]
@@ -792,6 +839,21 @@ dependencies = [
  "pin-project-lite",
  "rustix 1.1.6",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "polymx-machine"
+version = "0.1.0"
+dependencies = [
+ "ethercat-devices-beckhoff",
+ "ethercat-devices-jat",
+ "ethercat-devices-ls",
+ "ethercat-devices-micro-epsilon",
+ "ethercat-port",
+ "ethercat-realtime",
+ "ethercat-testkit",
+ "serde",
+ "toml",
 ]
 
 [[package]]

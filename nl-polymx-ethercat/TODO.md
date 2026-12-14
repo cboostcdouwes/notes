@@ -53,9 +53,15 @@
       (`device-support-growth.overview-{own,ethercat,wide}.md`), two drafts (`device-support-growth.draft/`), the
       all-Beckhoff finding (`beckhoff-catalogue-coverage.md`). Round 2's answers recorded (D14b: wiring from the machine file, ring
       may be static; D16: machine-brought devices not needed now; D13 counts all shared period code). Next: pick a
-      design in the discussion; go-ahead or not for porting one real drive onto the interface; K6's return is not
-      drafted and not checked. Open children without a log: kinds for a capability no
+      design in the discussion; K6's return is not drafted. Open children without a log: kinds for a capability no
       kind covers; shared axis logic
+      Spike (`device-support-growth.spike/`, 2026-12-14, simulated ring only): every device of the machine ported
+      onto the device interface, whole ring in one test, 224 tests pass; results in the log's section *The spike*,
+      the frontier re-scored after two independent checks (O2 now dominated; D1 partly for every other design);
+      the three overviews updated. Open from it: a run on the rig; the places where the interface
+      did not fit; what the split's port can't carry (a time per reading, the EK1960 stop record, change
+      notification, counters, raw values, fault texts, supervision and fallback); the kinds child decision now
+      has evidence (a port edit per device family).
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 

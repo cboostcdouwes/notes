@@ -39,6 +39,9 @@ pub struct TargetInfo {
     pub group: Option<String>,
     /// The accepted command range, for analog outputs.
     pub range: Option<(i16, i16)>,
+    /// The unit of the target's values where its kind doesn't fix one: an axis's length unit
+    /// (speeds are that per second), a measurement's unit.
+    pub unit: Option<&'static str>,
 }
 
 /// The closed set of capabilities a target can have.
@@ -51,11 +54,21 @@ pub enum TargetKind {
     HeldGuard,
     /// A positioning axis: reads as [`Value::Axis`], takes [`Value::AxisCommand`].
     Axis,
+    /// A measured quantity with the sensor's own grading of it. Read-only.
+    Measurement,
+    /// One function block of a safety controller's logic. Read-only.
+    SafetyBlock,
 }
 
 impl TargetKind {
     pub fn writable(self) -> bool {
-        !matches!(self, TargetKind::DigitalIn)
+        matches!(
+            self,
+            TargetKind::DigitalOut
+                | TargetKind::AnalogOut
+                | TargetKind::HeldGuard
+                | TargetKind::Axis
+        )
     }
 
     /// Whether a command with this value can be meant for a target of this kind.
@@ -75,6 +88,8 @@ impl TargetKind {
             TargetKind::AnalogOut => "analog_out",
             TargetKind::HeldGuard => "held_guard",
             TargetKind::Axis => "axis",
+            TargetKind::Measurement => "measurement",
+            TargetKind::SafetyBlock => "safety_block",
         }
     }
 }
@@ -96,6 +111,35 @@ pub enum Value {
     Axis(AxisReading),
     /// What an axis is told to do. Never a reading.
     AxisCommand(AxisCommand),
+    /// `None` while the sensor exchanges but has no measurement.
+    Measurement(Option<Measurement>),
+    SafetyBlock(BlockStatus),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Measurement {
+    /// In the target's unit.
+    pub value: i32,
+    pub quality: Quality,
+}
+
+/// How usable the sensor itself considers a measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Insufficient,
+    Acceptable,
+    Good,
+    Excellent,
+    Unknown,
+}
+
+/// A safety function block as the safety logic reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockStatus {
+    /// 0 undefined (no data), 1 RUN, 2 STOP, 3 SAFE, 4 ERROR, 5 RESET, 6 START.
+    pub state: u8,
+    /// The block's diagnosis word.
+    pub diag: u16,
 }
 
 impl Value {
@@ -123,6 +167,8 @@ impl Value {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisState {
+    /// The power stage is off and stays off until it is enabled.
+    Disabled,
     NotHomed,
     Idle,
     Homing,
@@ -133,10 +179,12 @@ pub enum AxisState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AxisReading {
     pub state: AxisState,
-    pub position_mm: i32,
-    pub speed_mm_s: i32,
-    /// In 0.1% of rated torque.
-    pub torque: i32,
+    /// In the target's unit.
+    pub position: i32,
+    /// In the target's unit per second.
+    pub speed: i32,
+    /// In 0.1% of rated torque; `None` when the drive doesn't report it.
+    pub torque: Option<i32>,
     /// A hold was asked for; true while decelerating and while standing held.
     pub held: bool,
     /// The drive's alarm code while it reports a fault; `None` without a fault, or when the
@@ -149,9 +197,9 @@ pub struct AxisReading {
 impl AxisReading {
     pub const INITIAL: AxisReading = AxisReading {
         state: AxisState::NotHomed,
-        position_mm: 0,
-        speed_mm_s: 0,
-        torque: 0,
+        position: 0,
+        speed: 0,
+        torque: None,
         held: false,
         fault_code: None,
         safe_torque_off: None,
@@ -161,25 +209,31 @@ impl AxisReading {
 /// A speed change at an absolute position on the way to the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SpeedChange {
-    pub position_mm: i32,
-    pub speed_mm_s: u32,
+    pub position: i32,
+    pub speed: u32,
 }
 
 pub const MAX_SPEED_CHANGES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisCommand {
+    /// Switch the power stage on, for a drive that doesn't do so by itself.
+    Enable,
+    /// Switch the power stage off.
+    Disable,
     Home,
+    /// Position in the target's unit, speed and acceleration in that unit per second and per
+    /// second squared. `None` asks for the speed or acceleration the drive is configured with.
     MoveTo {
-        position_mm: i32,
-        speed_mm_s: u32,
-        acceleration_mm_s2: u32,
+        position: i32,
+        speed: Option<u32>,
+        acceleration: Option<u32>,
     },
     /// One final target with speed changes on the way; the first `changes_len` entries count.
     MoveProfile {
-        position_mm: i32,
-        speed_mm_s: u32,
-        acceleration_mm_s2: u32,
+        position: i32,
+        speed: u32,
+        acceleration: u32,
         changes: [SpeedChange; MAX_SPEED_CHANGES],
         changes_len: u8,
     },

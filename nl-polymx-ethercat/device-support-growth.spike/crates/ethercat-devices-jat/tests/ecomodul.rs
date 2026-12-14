@@ -1,0 +1,545 @@
+//! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
+//! moving, stops, faults, machine file errors and a bus failure.
+
+use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
+use ethercat_port::{AxisCommand, AxisReading, AxisState, Outcome, Reason, Value};
+use ethercat_realtime::{Devices, RuleKinds, StartError};
+use ethercat_testkit::{CountingAllocator, Rig};
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+const LIGHTS: &str = include_str!("machines/lights.toml");
+const MODULE: u16 = 0;
+const LIGHT: [&str; 2] = ["Light1", "Light2"];
+/// Each axis's slice of the output image: Controlword(2) + Target Position(4) + Mode(1).
+const RX_BYTES: usize = 7;
+
+const ENABLE_OPERATION: u16 = 0x0F;
+const QUICK_STOP: u16 = 0x0B;
+const FAULT_RESET: u16 = 0x80;
+
+fn devices() -> Devices {
+    Devices::new().with(EcomodulFactory)
+}
+
+fn kinds() -> RuleKinds {
+    RuleKinds::builtin()
+}
+
+fn module<R>(rig: &Rig, f: impl FnOnce(&mut SimEcomodul) -> R) -> R {
+    rig.sim.with_device::<SimEcomodul, _>(MODULE, f)
+}
+
+fn started_on(machine: &str, prepare: impl FnOnce(&mut SimEcomodul)) -> Rig {
+    let mut rig = Rig::prepared(machine, &devices(), &kinds(), |sim| {
+        sim.with_device::<SimEcomodul, _>(MODULE, prepare)
+    })
+    .expect("the machine starts");
+    rig.steps(2);
+    rig
+}
+
+fn started(prepare: impl FnOnce(&mut SimEcomodul)) -> Rig {
+    started_on(LIGHTS, prepare)
+}
+
+fn start_error(machine: &str, prepare: impl FnOnce(&mut SimEcomodul)) -> StartError {
+    Rig::prepared(machine, &devices(), &kinds(), |sim| {
+        sim.with_device::<SimEcomodul, _>(MODULE, prepare)
+    })
+    .err()
+    .expect("the start fails")
+}
+
+/// Axis `axis` (1 or 2).
+fn axis(rig: &Rig, axis: usize) -> AxisReading {
+    match rig.reading(LIGHT[axis - 1]).value {
+        Value::Axis(reading) => reading,
+        other => panic!("the axis reads {other:?}"),
+    }
+}
+
+fn command(rig: &mut Rig, axis: usize, command: AxisCommand) -> Option<Outcome> {
+    rig.command(LIGHT[axis - 1], Value::AxisCommand(command))
+}
+
+fn move_to(position: i32) -> AxisCommand {
+    AxisCommand::MoveTo {
+        position,
+        speed: None,
+        acceleration: None,
+    }
+}
+
+fn enable(rig: &mut Rig, number: usize) {
+    assert_eq!(command(rig, number, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| {
+        axis(rig, number).state != AxisState::Disabled
+    });
+}
+
+fn home(rig: &mut Rig, number: usize) {
+    assert_eq!(command(rig, number, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig, number).state == AxisState::Idle);
+}
+
+/// Both axes enabled and homed, idle.
+fn homed() -> Rig {
+    let mut rig = started(|_| ());
+    for number in [1, 2] {
+        enable(&mut rig, number);
+        home(&mut rig, number);
+    }
+    rig
+}
+
+/// Homed, with axis 1 on its way to 300 000 at full speed.
+fn moving() -> Rig {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 1, move_to(300_000)), Some(Outcome::Applied));
+    rig.step_until("axis 1 picks up speed", 200, |rig| axis(rig, 1).speed >= 20_000);
+    rig
+}
+
+fn controlword(image: &[u8], axis: usize) -> u16 {
+    let at = (axis - 1) * RX_BYTES;
+    u16::from_le_bytes([image[at], image[at + 1]])
+}
+
+fn start_message(error: StartError) -> String {
+    match error {
+        StartError::Bus(message) => message,
+        other => panic!("expected a bus error, got {other:?}"),
+    }
+}
+
+fn assert_config_error(machine: &str) {
+    let error = start_error(machine, |_| ());
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+// -- startup --
+
+#[test]
+fn each_axis_gets_its_input_switch_behind_the_axis_switch() {
+    let machine: toml::Table = toml::from_str(LIGHTS).unwrap();
+    let rig = started(|_| ());
+    for number in [1, 2] {
+        let switch = &machine["device"][0]["axis"][number.to_string().as_str()]["inputs"]
+            ["positive_limit"];
+        let input = switch["input"].as_integer().unwrap() as u32;
+        let normally_closed = switch["normally_closed"].as_bool().unwrap();
+        // Function 3 is the positive limit switch (manual 5.3.8), one nibble per input.
+        assert_eq!(
+            module(&rig, |m| m.switched(number, 0x2169, 1)),
+            3 << ((input - 1) * 4)
+        );
+        assert_eq!(
+            module(&rig, |m| m.switched(number, 0x2170, 1)),
+            u32::from(normally_closed) << (input - 1)
+        );
+    }
+}
+
+#[test]
+fn a_module_with_another_axis_count_stops_the_start_naming_the_device() {
+    let message = start_message(start_error(LIGHTS, |m| m.set_axis_count(4)));
+    assert!(message.contains(&format!("position {MODULE}")), "{message}");
+    assert!(message.contains("0x3000"), "{message}");
+}
+
+#[test]
+fn an_unverified_quick_stop_option_starts_and_blocks_motion_on_that_axis_only() {
+    let mut rig = started(|m| m.refuse_write(0x685A, 0));
+    enable(&mut rig, 2);
+    assert_eq!(
+        command(&mut rig, 2, AxisCommand::Home),
+        Some(Outcome::Rejected(Reason::Device("setup_unverified")))
+    );
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+}
+
+#[test]
+fn an_input_function_the_module_does_not_keep_starts_and_blocks_motion() {
+    let mut rig = started(|m| m.forget(0x2169, 1));
+    for number in [1, 2] {
+        assert_eq!(
+            command(&mut rig, number, AxisCommand::Home),
+            Some(Outcome::Rejected(Reason::Device("setup_unverified")))
+        );
+    }
+}
+
+#[test]
+fn a_position_scale_the_module_does_not_keep_starts_and_blocks_motion() {
+    let mut rig = started(|m| m.forget(0x608F, 1));
+    assert_eq!(
+        command(&mut rig, 1, AxisCommand::Home),
+        Some(Outcome::Rejected(Reason::Device("setup_unverified")))
+    );
+}
+
+#[test]
+fn a_refused_profile_velocity_stops_the_start_naming_the_device() {
+    let message = start_message(start_error(LIGHTS, |m| m.refuse_write(0x6881, 0)));
+    assert!(message.contains(&format!("position {MODULE}")), "{message}");
+    assert!(message.contains("0x6881"), "{message}");
+}
+
+#[test]
+fn an_axis_reads_nothing_before_the_first_exchange() {
+    let mut rig = Rig::new(LIGHTS, &devices(), &kinds());
+    rig.sim.set_failing(true);
+    rig.step();
+    assert_eq!(rig.reading(LIGHT[0]).fresh_at, None);
+}
+
+#[test]
+fn an_axis_without_a_signal_is_never_powered_and_still_raises_its_fault() {
+    let (with_axis_1, _) = LIGHTS.split_once("[device.axis.2]").unwrap();
+    let (signals_1, _) = LIGHTS
+        .split_once("[signal.Light1]")
+        .map(|(_, rest)| (rest, ()))
+        .unwrap();
+    let (light_1, _) = signals_1.split_once("[signal.Light2]").unwrap();
+    let machine = format!("{with_axis_1}\n[signal.Light1]{light_1}");
+    let mut rig = started_on(&machine, |_| ());
+    assert!(rig.port.description.target(LIGHT[1]).is_none());
+    enable(&mut rig, 1);
+    rig.steps(10);
+    assert_eq!(controlword(&rig.sim.outputs(MODULE), 2), 0);
+    assert!(!module(&rig, |m| m.powered(2)));
+    module(&rig, |m| m.inject_fault(2, 0x2320));
+    rig.steps(2);
+    assert_eq!(rig.condition_edges(MODULE, "axis_2_drive_fault"), (1, 0));
+}
+
+// -- machine file --
+
+#[test]
+fn a_signal_on_an_axis_the_module_does_not_have_is_refused_before_the_bus_is_touched() {
+    assert_config_error(&LIGHTS.replace("axis = 2", "axis = 3"));
+}
+
+#[test]
+fn an_axis_table_for_an_axis_the_module_does_not_have_is_refused() {
+    assert_config_error(&LIGHTS.replace("[device.axis.2]", "[device.axis.3]").replace(
+        "[device.axis.2.",
+        "[device.axis.3.",
+    ));
+}
+
+#[test]
+fn two_signals_on_one_axis_are_refused() {
+    assert_config_error(&LIGHTS.replace("axis = 2", "axis = 1"));
+}
+
+#[test]
+fn an_axis_table_without_a_signal_is_refused() {
+    let (without_light_2, _) = LIGHTS.split_once("[signal.Light2]").unwrap();
+    assert_config_error(without_light_2);
+}
+
+#[test]
+fn an_invalid_axis_table_is_refused() {
+    assert_config_error(&LIGHTS.replacen("speed = 40000", "speed = 0", 1));
+}
+
+#[test]
+fn an_unknown_key_in_an_axis_table_is_refused() {
+    assert_config_error(&LIGHTS.replacen("speed = 40000", "sped = 40000", 1));
+}
+
+// -- motion --
+
+#[test]
+fn both_axes_home_and_move_independently() {
+    let mut rig = homed();
+    assert_eq!(axis(&rig, 1).position, 0);
+    assert_eq!(command(&mut rig, 1, move_to(30_000)), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, 2, move_to(50_000)), Some(Outcome::Applied));
+    rig.step_until("both moves end", 500, |rig| {
+        axis(rig, 1).state == AxisState::Idle && axis(rig, 2).state == AxisState::Idle
+    });
+    assert_eq!(axis(&rig, 1).position, 30_000);
+    assert_eq!(axis(&rig, 2).position, 50_000);
+    assert_eq!(module(&rig, |m| m.position(2)), 50_000);
+}
+
+#[test]
+fn a_home_requested_before_enable_runs_once_the_axis_is_enabled() {
+    let mut rig = started(|_| ());
+    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
+    rig.steps(20);
+    assert!(!module(&rig, |m| m.powered(1)));
+    assert_eq!(command(&mut rig, 1, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+}
+
+#[test]
+fn a_queued_command_shows_before_the_drive_takes_it() {
+    let mut rig = started(|_| ());
+    rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Home));
+    rig.step();
+    assert_eq!(axis(&rig, 1).state, AxisState::Homing);
+}
+
+#[test]
+fn a_move_before_enable_is_refused() {
+    let mut rig = started(|_| ());
+    assert_eq!(
+        command(&mut rig, 1, move_to(1000)),
+        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+    );
+}
+
+#[test]
+fn a_move_before_homing_is_refused() {
+    let mut rig = started(|_| ());
+    enable(&mut rig, 1);
+    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
+    assert_eq!(
+        command(&mut rig, 1, move_to(1000)),
+        Some(Outcome::Rejected(Reason::Device("not_homed")))
+    );
+}
+
+#[test]
+fn a_move_outside_the_travel_limits_is_refused() {
+    let mut rig = homed();
+    assert_eq!(
+        command(&mut rig, 1, move_to(-1)),
+        Some(Outcome::Rejected(Reason::OutOfRange))
+    );
+}
+
+#[test]
+fn a_move_during_a_move_is_refused() {
+    let mut rig = moving();
+    assert_eq!(
+        command(&mut rig, 1, move_to(1000)),
+        Some(Outcome::Rejected(Reason::Device("busy")))
+    );
+}
+
+#[test]
+fn a_move_with_its_own_speed_or_acceleration_is_refused() {
+    let mut rig = homed();
+    for (speed, acceleration) in [(Some(1000), None), (None, Some(1000))] {
+        let outcome = command(
+            &mut rig,
+            1,
+            AxisCommand::MoveTo {
+                position: 1000,
+                speed,
+                acceleration,
+            },
+        );
+        assert_eq!(outcome, Some(Outcome::Rejected(Reason::Device("fixed_speed"))));
+    }
+}
+
+#[test]
+fn hold_resume_and_profile_moves_are_refused() {
+    let mut rig = homed();
+    let profile = AxisCommand::MoveProfile {
+        position: 1000,
+        speed: 1000,
+        acceleration: 1000,
+        changes: Default::default(),
+        changes_len: 0,
+    };
+    for refused in [AxisCommand::Hold, AxisCommand::Resume, profile] {
+        assert_eq!(
+            command(&mut rig, 1, refused),
+            Some(Outcome::Rejected(Reason::Device("unsupported")))
+        );
+    }
+}
+
+#[test]
+fn a_stop_brakes_with_quick_stop_stays_powered_and_does_not_resume() {
+    let mut rig = moving();
+    rig.sim.record();
+    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    let quick_stops = rig
+        .sim
+        .recorded()
+        .iter()
+        .filter(|images| controlword(&images[usize::from(MODULE)], 1) == QUICK_STOP)
+        .count();
+    assert!(quick_stops > 0);
+    assert_eq!(controlword(&rig.sim.outputs(MODULE), 1), ENABLE_OPERATION);
+    assert!(module(&rig, |m| m.powered(1)));
+    let stopped_at = module(&rig, |m| m.position(1));
+    assert!(stopped_at < 300_000);
+    rig.steps(200);
+    assert_eq!(module(&rig, |m| m.position(1)), stopped_at);
+    assert_eq!(command(&mut rig, 1, move_to(10_000)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_stopped_homing_run_leaves_the_axis_unhomed() {
+    let mut rig = started(|_| ());
+    enable(&mut rig, 1);
+    command(&mut rig, 1, AxisCommand::Home);
+    rig.steps(5);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("homing stops", 100, |rig| axis(rig, 1).state != AxisState::Homing);
+    rig.step_until("the axis stands", 100, |rig| axis(rig, 1).state != AxisState::Moving);
+    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
+}
+
+#[test]
+fn disable_drops_the_power_stage_and_keeps_the_reference() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.step();
+    assert!(!module(&rig, |m| m.powered(1)));
+    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
+    assert!(module(&rig, |m| m.powered(2)));
+    enable(&mut rig, 1);
+    assert_eq!(axis(&rig, 1).state, AxisState::Idle);
+}
+
+#[test]
+fn a_power_stage_lost_unasked_is_raised_until_the_axis_is_enabled_again() {
+    let mut rig = homed();
+    module(&rig, |m| m.drop_power(1));
+    rig.steps(5);
+    assert_eq!(rig.condition_edges(MODULE, "axis_1_power_lost"), (1, 0));
+    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
+    assert!(!module(&rig, |m| m.powered(1)));
+    enable(&mut rig, 1);
+    rig.step();
+    assert_eq!(rig.condition_edges(MODULE, "axis_1_power_lost"), (1, 1));
+    assert_eq!(axis(&rig, 1).state, AxisState::Idle);
+}
+
+#[test]
+fn a_homing_error_is_raised_leaves_the_axis_unhomed_and_clears_when_homing_starts_again() {
+    let mut rig = started(|m| m.fail_next_homing(2));
+    enable(&mut rig, 2);
+    assert_eq!(command(&mut rig, 2, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig, 2).state != AxisState::Homing);
+    rig.step();
+    assert_eq!(axis(&rig, 2).state, AxisState::NotHomed);
+    assert_eq!(rig.condition_edges(MODULE, "axis_2_homing_failed"), (1, 0));
+    home(&mut rig, 2);
+    assert_eq!(rig.condition_edges(MODULE, "axis_2_homing_failed"), (1, 1));
+}
+
+// -- faults --
+
+#[test]
+fn a_fault_on_one_axis_leaves_the_other_moving_is_raised_once_with_its_code_and_is_reset() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 2, move_to(400_000)), Some(Outcome::Applied));
+    rig.step_until("axis 2 picks up speed", 200, |rig| axis(rig, 2).speed > 0);
+    module(&rig, |m| m.inject_fault(1, 0x7305));
+    rig.steps(10);
+    assert_eq!(axis(&rig, 1).state, AxisState::Error);
+    assert_eq!(axis(&rig, 1).fault_code, Some(0x7305));
+    assert_eq!(rig.condition_edges(MODULE, "axis_1_drive_fault"), (1, 0));
+    assert_eq!(rig.condition_edges(MODULE, "axis_2_drive_fault"), (0, 0));
+    assert_eq!(axis(&rig, 2).state, AxisState::Moving);
+    assert_eq!(
+        command(&mut rig, 1, AxisCommand::Enable),
+        Some(Outcome::Rejected(Reason::Device("faulted")))
+    );
+
+    rig.sim.record();
+    assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(10);
+    let pulses = rig
+        .sim
+        .recorded()
+        .iter()
+        .filter(|images| controlword(&images[usize::from(MODULE)], 1) & FAULT_RESET != 0)
+        .count();
+    assert_eq!(pulses, 1);
+    assert_eq!(rig.condition_edges(MODULE, "axis_1_drive_fault"), (1, 1));
+    assert_eq!(axis(&rig, 1).fault_code, None);
+    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
+    rig.step_until("axis 2's move ends", 1000, |rig| axis(rig, 2).state == AxisState::Idle);
+    assert_eq!(axis(&rig, 2).position, 400_000);
+    enable(&mut rig, 1);
+    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
+}
+
+#[test]
+fn a_reset_without_a_fault_is_refused() {
+    let mut rig = homed();
+    assert_eq!(
+        command(&mut rig, 1, AxisCommand::ResetFault),
+        Some(Outcome::Rejected(Reason::Device("not_faulted")))
+    );
+}
+
+// -- bus failure --
+
+#[test]
+fn a_failed_exchange_keeps_the_outputs_takes_commands_and_acts_on_them_once_the_module_reports() {
+    let mut rig = moving();
+    let carried = rig.sim.outputs(MODULE);
+    let fresh = rig.reading(LIGHT[0]).fresh_at;
+    rig.sim.set_failing(true);
+    rig.step();
+    let disable = rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Disable));
+    rig.steps(3);
+    assert_eq!(rig.reading(LIGHT[0]).fresh_at, fresh);
+    assert_eq!(rig.outcome(disable), None);
+
+    rig.sim.record();
+    rig.sim.set_failing(false);
+    rig.steps(3);
+    let images = rig.sim.recorded();
+    // The first exchange carries what the outputs were before the failure.
+    assert_eq!(
+        controlword(&images[0][usize::from(MODULE)], 1),
+        controlword(&carried, 1)
+    );
+    assert_eq!(controlword(&images[2][usize::from(MODULE)], 1), 0);
+    assert_eq!(rig.outcome(disable), Some(Outcome::Applied));
+    assert!(!module(&rig, |m| m.powered(1)));
+}
+
+// -- invariant, not a behaviour: the device's period code doesn't allocate --
+
+#[test]
+fn periods_with_enable_homing_moves_a_stop_a_fault_and_a_reset_dont_allocate() {
+    let mut rig = started(|_| ());
+    let mut allocations = 0;
+    let script = [
+        (0, 1, AxisCommand::Enable),
+        (0, 2, AxisCommand::Enable),
+        (10, 1, AxisCommand::Home),
+        (10, 2, AxisCommand::Home),
+        (60, 1, move_to(100_000)),
+        (60, 2, move_to(50_000)),
+        (120, 1, AxisCommand::Stop),
+        (250, 2, AxisCommand::ResetFault),
+    ];
+    for period in 0..300 {
+        for (at, number, command) in script {
+            if at == period {
+                rig.send(LIGHT[number - 1], Value::AxisCommand(command));
+            }
+        }
+        if period == 200 {
+            module(&rig, |m| m.inject_fault(2, 0x2310));
+        }
+        rig.sim.set_failing(period % 97 == 96);
+        allocations += rig.step_counting_allocations();
+    }
+    assert_eq!(allocations, 0);
+    let applied = rig
+        .outcomes
+        .values()
+        .filter(|(outcome, _)| *outcome == Outcome::Applied)
+        .count();
+    assert_eq!(applied, script.len(), "{:?}", rig.outcomes);
+}

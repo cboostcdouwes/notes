@@ -138,3 +138,25 @@ Answers to round 2's question call (2026-12-14), in the user's words:
 
 Not asked: the scope edge (answered from the proposal, open question 9) and the go-ahead for porting a real drive
 (put to the user in the chat).
+
+## After round 2: the spike (2026-12-14)
+
+The user's go-ahead, in their words: "yes, port the iX7NH onto the interface", then, while it was being built,
+"Implement the others too, I want a full stress test of the design." Later: "restart the agents on opus" (the three
+porting agents).
+
+What was built and run: the log's section *The spike*; the workspace is `device-support-growth.spike/`, the three
+porting reports are in its `porting/` folder as the agents returned them.
+
+Decisions the researcher took for the ports, none put to the user: one axis kind for both drives, widened (a unit
+per target, enable and disable, a disabled state, optional speed and torque) instead of a second kind; a
+measurement kind and a safety-block kind in the port; the EK1960's stop record as extra targets that keep the
+blocks' status as of the last stop, with a `stop` condition; the IO-Link sensor as a trait the master's crate
+publishes; the ECOMODUL's axes in increments, with the light lift's coordination left above the port.
+
+Scoring change: O1 and O3, D5 and D8b to ✓, with the two scoring rules reworded so that they say what ✓ needs.
+After the two independent checks on that (the log's *Independent checks (after the spike)*): D1 to ~ for every
+row but O2, with its rule reworded; K6's D8b and K4's D5 and D8b to ✓; add-ons A2 and A3; open question 11.
+`frontier.py`: 7 on the frontier, 5 dominated; O2 dominated by O1.
+
+No web search in this step.

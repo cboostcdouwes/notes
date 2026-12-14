@@ -684,6 +684,8 @@ fn fingerprint(targets: &[TargetInfo]) -> u64 {
             .chain([0])
             .chain(target.kind.name().bytes())
             .chain([0])
+            .chain(target.unit.unwrap_or("").bytes())
+            .chain([0])
         {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);

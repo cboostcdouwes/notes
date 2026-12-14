@@ -153,6 +153,7 @@ impl Binder<'_> {
             device: None,
             group: None,
             range: None,
+            unit: None,
         });
         self.guard = Some(id);
         Guard(id)

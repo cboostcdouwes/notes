@@ -6,7 +6,7 @@
 
 use crate::bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 use async_io::block_on;
-use ethercrab::subdevice_group::{Op, PreOp};
+use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
     DefaultLock, MainDevice, MainDeviceConfig, PduStorage, SubDeviceGroup, Timeouts,
     std::ethercat_now,
@@ -25,14 +25,49 @@ const MAX_SDO_LEN: usize = 64;
 
 static PDU_STORAGE: PduStorage<MAX_FRAMES, MAX_PDU_DATA> = PduStorage::new();
 
-type PreOpGroup = SubDeviceGroup<MAX_SUBDEVICES, PDI_LEN, DefaultLock, PreOp>;
-type OpGroup = SubDeviceGroup<MAX_SUBDEVICES, PDI_LEN, DefaultLock, Op>;
+type GroupIn<State> = SubDeviceGroup<MAX_SUBDEVICES, PDI_LEN, DefaultLock, State>;
+type OpGroup = GroupIn<Op>;
 
+/// The ring's group in the state the start-up has reached.
 #[derive(Clone)]
 enum Group {
     Undiscovered,
-    PreOp(Arc<PreOpGroup>),
+    PreOp(Arc<GroupIn<PreOp>>),
+    /// PRE-OP with the process image laid out.
+    Mapped(Arc<GroupIn<PreOpPdi>>),
+    SafeOp(Arc<GroupIn<SafeOp>>),
     Op(Arc<OpGroup>),
+}
+
+/// Runs `$body` on the device at `$position`, whatever state the group is in.
+macro_rules! with_device {
+    ($bus:expr, $position:expr, |$device:ident| $body:expr) => {{
+        let position = usize::from($position);
+        match &$bus.group {
+            Group::Undiscovered => Err(MailboxError::NoSuchDevice),
+            Group::PreOp(group) => group
+                .subdevice($bus.main, position)
+                .map_err(|_| MailboxError::NoSuchDevice)
+                .map(|$device| $body),
+            Group::Mapped(group) => group
+                .subdevice($bus.main, position)
+                .map_err(|_| MailboxError::NoSuchDevice)
+                .map(|$device| $body),
+            Group::SafeOp(group) => group
+                .subdevice($bus.main, position)
+                .map_err(|_| MailboxError::NoSuchDevice)
+                .map(|$device| $body),
+            Group::Op(group) => group
+                .subdevice($bus.main, position)
+                .map_err(|_| MailboxError::NoSuchDevice)
+                .map(|$device| $body),
+        }
+    }};
+}
+
+/// Takes the group out of its `Arc` for a state change. The mailbox is handed out only in OP.
+fn sole<T>(group: Arc<T>) -> T {
+    Arc::into_inner(group).unwrap_or_else(|| panic!("the group is shared before the ring is in OP"))
 }
 
 pub struct EthercrabBus {
@@ -122,14 +157,78 @@ impl Bus for EthercrabBus {
         Ok(identities)
     }
 
-    fn go_operational(&mut self) -> Result<(), BusError> {
-        let Group::PreOp(group) = std::mem::replace(&mut self.group, Group::Undiscovered) else {
-            return Err(BusError("going to OP before discovery".into()));
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
+        with_device!(self, position, |device| block_on(
+            device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)
+        ))?
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| MailboxError::Bus(error.to_string()))
+    }
+
+    fn sdo_write(
+        &mut self,
+        position: u16,
+        index: u16,
+        sub: u8,
+        data: &[u8],
+    ) -> Result<(), MailboxError> {
+        with_device!(self, position, |device| block_on(
+            device.sdo_write(index, sub, data)
+        ))?
+        .map_err(|error| MailboxError::Bus(error.to_string()))
+    }
+
+    fn register_write(
+        &mut self,
+        position: u16,
+        address: u16,
+        data: &[u8],
+    ) -> Result<(), BusError> {
+        // EtherCrab's register write takes a sized value; registers are 1, 2 or 4 bytes.
+        macro_rules! write {
+            ($len:literal) => {{
+                let value: [u8; $len] = data.try_into().expect("matched on the length");
+                with_device!(self, position, |device| block_on(
+                    device.register_write(address, value)
+                ))
+                .map(|result| result.map(drop))
+            }};
+        }
+        let written = match data.len() {
+            1 => write!(1),
+            2 => write!(2),
+            4 => write!(4),
+            other => return Err(BusError(format!("a register write of {other} bytes"))),
         };
-        let group =
-            Arc::into_inner(group).expect("the mailbox is handed out only after going to OP");
+        written
+            .map_err(|_| BusError(format!("no device at position {position}")))?
+            .map_err(error)
+    }
+
+    fn map_process_data(&mut self) -> Result<(), BusError> {
+        let Group::PreOp(group) = std::mem::replace(&mut self.group, Group::Undiscovered) else {
+            return Err(BusError("laying out the process image before discovery".into()));
+        };
+        let group = block_on(sole(group).into_pre_op_pdi(self.main)).map_err(error)?;
+        self.group = Group::Mapped(Arc::new(group));
+        Ok(())
+    }
+
+    fn go_safe_op(&mut self) -> Result<(), BusError> {
+        let Group::Mapped(group) = std::mem::replace(&mut self.group, Group::Undiscovered) else {
+            return Err(BusError("going to SAFE-OP before the process image is laid out".into()));
+        };
+        let group = block_on(sole(group).into_safe_op(self.main)).map_err(error)?;
+        self.group = Group::SafeOp(Arc::new(group));
+        Ok(())
+    }
+
+    fn go_op(&mut self) -> Result<(), BusError> {
+        let Group::SafeOp(group) = std::mem::replace(&mut self.group, Group::Undiscovered) else {
+            return Err(BusError("going to OP before SAFE-OP".into()));
+        };
+        let group = sole(group);
         let group = block_on(async {
-            let group = group.into_safe_op(self.main).await?;
             // Feeds the SyncManager watchdogs before the switch to OP.
             group.tx_rx(self.main).await?;
             group.into_op(self.main).await
@@ -140,11 +239,21 @@ impl Bus for EthercrabBus {
     }
 
     fn image_sizes(&self, position: u16) -> (usize, usize) {
-        let device = self
-            .op()
-            .subdevice(self.main, usize::from(position))
-            .expect("the topology check covers every position");
-        (device.inputs_raw().len(), device.outputs_raw().len())
+        let position = usize::from(position);
+        macro_rules! sizes {
+            ($group:expr) => {{
+                let device = $group
+                    .subdevice(self.main, position)
+                    .expect("the topology check covers every position");
+                (device.inputs_raw().len(), device.outputs_raw().len())
+            }};
+        }
+        match &self.group {
+            Group::Mapped(group) => sizes!(group),
+            Group::SafeOp(group) => sizes!(group),
+            Group::Op(group) => sizes!(group),
+            _ => panic!("image sizes before the process image is laid out"),
+        }
     }
 
     fn exchange(&mut self) -> Result<(), ExchangeError> {
@@ -187,24 +296,11 @@ impl Bus for EthercrabBus {
 
 impl BusMailbox for EthercrabMailbox {
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        let position = usize::from(position);
-        let read = match &self.group {
-            Group::Undiscovered => return Err(MailboxError::NoSuchDevice),
-            Group::PreOp(group) => {
-                let device = group
-                    .subdevice(self.main, position)
-                    .map_err(|_| MailboxError::NoSuchDevice)?;
-                block_on(device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub))
-            }
-            Group::Op(group) => {
-                let device = group
-                    .subdevice(self.main, position)
-                    .map_err(|_| MailboxError::NoSuchDevice)?;
-                block_on(device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub))
-            }
-        };
-        read.map(|bytes| bytes.to_vec())
-            .map_err(|error| MailboxError::Bus(error.to_string()))
+        with_device!(self, position, |device| block_on(
+            device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)
+        ))?
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| MailboxError::Bus(error.to_string()))
     }
 }
 

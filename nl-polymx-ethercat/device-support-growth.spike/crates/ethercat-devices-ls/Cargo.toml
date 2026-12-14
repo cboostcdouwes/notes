@@ -14,3 +14,4 @@ log.workspace = true
 
 [dev-dependencies]
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
+ethercat-testkit = { path = "../ethercat-testkit" }

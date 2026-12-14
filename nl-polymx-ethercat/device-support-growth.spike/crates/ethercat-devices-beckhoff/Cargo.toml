@@ -10,3 +10,7 @@ ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 serde.workspace = true
 toml.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+ethercat-testkit = { path = "../ethercat-testkit" }

@@ -1,0 +1,78 @@
+# A test machine: an EK1960 running the rig's safety project v5, and a lamp its run bit gates.
+
+machine = "safety"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EK1960-0000"
+inputs = 40
+outputs = 8
+stop_trigger = "SafetyActive"
+
+[[device]]
+position = 2
+model = "EL2008"
+
+# saf_run_enabled
+[signal.SafetyActive]
+device = 1
+channel = 0
+group = "Safety"
+
+# saf_door_locked
+[signal.SafetyDoorLocked]
+device = 1
+channel = 29
+group = "Safety"
+
+# saf_lock_fault
+[signal.SafetyLockFault]
+device = 1
+channel = 32
+group = "Safety"
+
+[signal.SafetyReset]
+device = 1
+channel = 0
+kind = "digital_out"
+
+[signal.SafetyAck]
+device = 1
+channel = 7
+kind = "digital_out"
+
+[signal.FB_EStop_S11]
+device = 1
+state = "0xF188:0F"
+diag = "0xF18C:0F"
+
+[signal.FB_LightCurtain]
+device = 1
+state = "0xF188:14"
+diag = "0xF18C:14"
+
+[signal.FB_EStop_S11_AtStop]
+device = 1
+state = "0xF188:0F"
+diag = "0xF18C:0F"
+at_stop = true
+
+[signal.FB_LightCurtain_AtStop]
+device = 1
+state = "0xF188:14"
+diag = "0xF18C:14"
+at_stop = true
+
+[signal.Lamp]
+device = 2
+channel = 0
+
+[rule.LampNeedsSafety]
+kind = "output_needs_input"
+input = "SafetyActive"
+output = "Lamp"

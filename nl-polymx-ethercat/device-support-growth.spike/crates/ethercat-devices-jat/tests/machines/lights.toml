@@ -1,0 +1,50 @@
+# A test machine: the two lights of a light lift, one ECOMODUL axis each, homing on the
+# positive limit switch. Positions in the drive's increments.
+
+machine = "lights"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "ECOMODUL"
+
+[device.axis.1]
+increments_per_revolution = 8000
+min_position = 0
+max_position = 600000
+speed = 40000
+acceleration = 400000
+
+[device.axis.1.homing]
+method = 18
+switch_speed = 40000
+zero_speed = 800
+acceleration = 400000
+
+[device.axis.1.inputs]
+positive_limit = { input = 1, normally_closed = false }
+
+[device.axis.2]
+increments_per_revolution = 8000
+min_position = 0
+max_position = 600000
+speed = 40000
+acceleration = 400000
+
+[device.axis.2.homing]
+method = 18
+switch_speed = 40000
+zero_speed = 800
+acceleration = 400000
+
+[device.axis.2.inputs]
+positive_limit = { input = 3, normally_closed = true }
+
+[signal.Light1]
+device = 0
+kind = "axis"
+axis = 1
+
+[signal.Light2]
+device = 0
+axis = 2

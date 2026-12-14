@@ -1,6 +1,7 @@
 # Device support in the split server: the options on the table
 
-Status 2026-12-14: the options are laid out and scored; nothing is chosen. Written for the discussion that picks a
+Status 2026-12-14: the options are laid out and scored, and the open device interface has been tried with every
+device of the current machine on a simulated ring; nothing is chosen. Written for the discussion that picks a
 direction. The full record (requirements with sources, all options, the scoring rules, the checks) is the research
 log `device-support-growth.md`; IDs in brackets refer to it.
 
@@ -42,41 +43,44 @@ drivers, in a crate of their own or one per manufacturer).
 
 ## The frontier
 
-Twelve designs of the seam were scored. Eight are on the Pareto frontier: no other design is at least as good on
-every requirement and better on one. They take six distinct positions, since two pairs score the same.
+Twelve designs of the seam were scored. Seven are on the Pareto frontier: no other design is at least as good on
+every requirement and better on one. They take five distinct positions, since two pairs score the same.
 
 <!-- scores: generated from the log's Matrix -->
 | Design | D1 | D4 | D5 | D6 | D7 | D8b | D9 | D10 | D12 | D13 | D14b |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Open device interface (O1) | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ~ | ✓ |
-| The same, not published yet (O3) | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ~ | ✓ |
-| The prototype's closed enums (O2) | ✗ | ✓ | ✓ | ✗ | ✓ | ~ | ~ | ✓ | ✗ | ✗ | ✓ |
+| Open device interface (O1) | ~ | ✓ | ✓ | ✗ | ✓ | ✓ | ~ | ✓ | ~ | ~ | ✓ |
+| The same, not published yet (O3) | ~ | ✓ | ✓ | ✗ | ✓ | ✓ | ~ | ✓ | ~ | ~ | ✓ |
 | Devices as data (F1) | ~ | ✓ | ~ | ~ | ✓ | ? | ✓ | ✓ | ~ | ✗ | ✓ |
 | Kind engines with descriptors (H3) | ~ | ✓ | ~ | ~ | ✓ | ? | ✓ | ✓ | ~ | ✗ | ✓ |
-| Bounded programs (H2) | ✓ | ✓ | ~ | ✓ | ✓ | ? | ? | ? | ✓ | ✗ | ✓ |
-| Sequencer beside the cycle thread (K5) | ✓ | ✓ | ~ | ~ | ✓ | ? | ~ | ✓ | ~ | ✗ | ✓ |
-| The ring as a Rust type (K6) | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ? | ✓ | ~ | ~ | ✓ |
-| *Off the frontier as scored:* device-blind core (F3) | ✓ | ~ | ~ | ✗ | ~ | ~ | ~ | ✓ | ~ | ~ | ~ |
+| Bounded programs (H2) | ~ | ✓ | ~ | ✓ | ✓ | ? | ? | ? | ✓ | ✗ | ✓ |
+| Sequencer beside the cycle thread (K5) | ~ | ✓ | ~ | ~ | ✓ | ? | ~ | ✓ | ~ | ✗ | ✓ |
+| The ring as a Rust type (K6) | ~ | ✓ | ~ | ✗ | ✓ | ✓ | ? | ✓ | ~ | ~ | ✓ |
+| *Off the frontier as scored:* the prototype's closed enums (O2) | ✗ | ✓ | ✓ | ✗ | ✓ | ~ | ~ | ✓ | ✗ | ✗ | ✓ |
+| *Off the frontier as scored:* device-blind core (F3) | ~ | ~ | ~ | ✗ | ~ | ~ | ~ | ✓ | ~ | ~ | ~ |
 <!-- /scores -->
 
 ✓ met, ~ partly, ✗ not met, ? unknown. D2 and D3 are ✓ in every row and left out. How to read the columns that
 separate the designs:
 
-- D1: ✓ the loop is edited only for a new startup operation, moment or master feature; ~ per device class; ✗ per
-  model.
-- D5: ✓ only where simulated devices already plug in.
+- D1: ✓ shared code is edited only for a new startup operation, moment or master feature; ~ also per device class,
+  or for a new kind of target or a loop rule a class brings; ✗ per model. Since the trial below no design has ✓:
+  each device family of this machine brought a kind of target the port did not have.
+- D5: ✓ where simulated devices plug in below the real driver code and that ran.
 - D6: what the design prevents by construction. Tests fit every design and score nothing here.
-- D8b: no design runs every current device in the split form yet. ~ means the device is ordinary Rust code with the
-  access under which skeletons of all five device shapes ran, or that part of the real devices run; ? means nothing
-  was tried.
+- D8b: ✓ where the driver logic of every current device ran in the split form (on a simulated ring; nothing ran on
+  hardware); ~ where part of the devices ran, or only skeletons; ? where nothing was tried.
 - D13: against the open device interface's core, counting everything every machine's period runs through.
 
 How firm it is:
 
-- The prototype's enums are on the frontier through D5 alone, and the sequencer design through D6 alone.
-- Devices as data, kind engines, bounded programs, the sequencer design and the ring as a Rust type were scored from
+- The ✓ on D5 and D8b rest on simulated devices. The iX7NH's follows CiA-402 and the rig notes of its driver; the
+  EK1960's, the EL6224's and the ILR1040's were written without a manual. Three of the four ports were made by
+  agents and checked by their tests and diffs, not line by line.
+- The ring as a Rust type is on the frontier only through one unknown cell (D9), the sequencer design only through
+  D6.
+- Devices as data, kind engines, bounded programs, the sequencer design and the ring type of K6 were scored from
   their descriptions. Nothing ran for them.
-- The ring as a Rust type came back after the last change to D14b and has not been through an independent check.
 
 ### Open device interface (O1), and the same not published yet (O3)
 
@@ -87,15 +91,29 @@ model and matches on no value or kind. Rules keep the `Rule` interface.
 
 - Adding a device: a new crate, and one line in the list of factories a server binary links.
 - In the core: the loop, the startup sequence, rules, command outcomes, forces, the machine loader.
-- Shown: a draft (`device-support-growth.draft/src/core_seam.rs`, `src/devices/`) ran five skeleton devices shaped
-  after the current machine's needs through one interface, with no allocation in a thousand periods: a terminal with
-  a startup SDO; a single-axis drive with an optional mapping, a register write before SAFE-OP and a phase machine;
-  a two-axis drive with a startup read that can stop the start; a safety PLC whose layout is read from the device;
-  an IO-Link master with its own sensor registry.
-- Not shown: any real driver (the skeletons are about a twentieth of the three hard drivers' size), rules, outcomes,
-  a failed exchange, a device that rejoins, where a model's simulated device plugs in.
-- What still grows in the core: startup moments and startup operations. A device needing a new one is a core
-  change; the others are unaffected.
+- Shown, first as a draft with five skeleton devices (`device-support-growth.draft/`), then as a trial with the
+  real drivers (`device-support-growth.spike/`, a changed copy of the prototype): the 0.0.5 driver logic of the
+  terminals, the iX7NH, the ECOMODUL, the EK1960 and the EL6224 with the ILR1040 behind this interface, each with
+  a simulated device below it, in one ring built from 0.0.5's machine files. Sled homing and moves, both lights,
+  a sensor reading, an interlock, a safety stop that halts the sled in the same period, a signal rewired by
+  editing the machine file, no allocation over 900 periods of the whole ring. What ran and what was checked: the
+  log's section *The spike*.
+- Not shown: anything on hardware. The EtherCrab bus compiles against the staged startup and never ran. The gRPC
+  part is not in the trial.
+- What the trial changed in the core. For the first drive: startup in stages on the bus (SDO write, register
+  write, process image layout, SAFE-OP and OP as separate steps), and one loop rule nobody had listed: a device
+  can declare a command it takes while the exchange fails, so that a Stop is in the first image after the failure.
+  For the three families after it the realtime crate was not edited, but the agents porting them were not allowed
+  to; where it did not fit they worked around it in the device. Ten such misfits are listed in the log; the ones
+  that ask for a core change: a device that learns its image layout at startup defeats the size check, the
+  interface does not say whether a device steps its state machine at decode or at encode (the two drives differ),
+  a condition has no parameter (per-axis and per-port codes are spelled out), startup can't raise a condition,
+  rules have no handle for a measurement or a safety block, and there is no command to several targets at once
+  (the light lift's both-or-neither move).
+- What the trial changed in the port: an axis vocabulary, its widening for the second drive, a measurement kind
+  and a safety-block kind. One port edit per device family. Closed kinds hold only if that is accepted.
+- What still grows in the core: startup moments and operations, and by the trial's evidence the interface's own
+  method list.
 - Evidence from 0.0.5, which has this shape one level up (one driver trait over one enum): adding the EK1960, the
   ECOMODUL and the EL6224 left the period file `ethercat.rs` untouched and edited `machine.rs`, `profile.rs`,
   `subdevice.rs` and `server/src/main.rs`. A factory with its own config table takes the loader and profile edits;
@@ -106,19 +124,6 @@ model and matches on no value or kind. Rules keep the `Rule` interface.
   holds all device drivers, in a crate of their own or one per manufacturer. That is O3, and it keeps the interface
   correctable after real drivers have shown what it lacks.
 - Reversibility: O1 is close to one-way once machine repos depend on the interface. O3 is cheap until published.
-
-### The prototype's closed enums as they are (O2)
-
-A model is an enum variant with match arms in the realtime crate.
-
-- Adding a device: a variant and arms in shared code, in the loop.
-- For it: no work, and it is the one structure whose simulated devices plug in today. That is its only cell ahead of
-  the open interface, and the open interface lacks it only because that seam is not designed yet.
-- Against it: the loop changes with every model (D1, D13) and parallel work meets in the enums (D12). The prototype
-  has five terminal models; the drives, the safety PLC and the IO-Link master are not in it.
-- With a core version pin per machine and a conformance kit (both add-ons below) this is the route "make a core
-  change safe instead of rare". The pin keeps a change away from a machine until it upgrades; the upgrade then
-  carries every change since the pin.
 
 ### Devices as data (F1), and kind engines with descriptors (H3)
 
@@ -153,27 +158,35 @@ hand-over.
 The ring (which device type at which position) is a type in each machine's binary, composed at build time; signal
 names and channels are read from the machine file. Device code is as under the open interface.
 
-- Gain, none of it scored by a requirement: no registry, no dynamic call, a ring the compiler checks.
+- Gain, none of it scored by a requirement: no registry, no dynamic call, a ring the compiler checks. Its device
+  side is the trial's; its ring type is not drafted.
 - Trade: a ring change is a rebuild (allowed by D14b), every machine has its own binary, and the gRPC part needs a
   wire form per kind that is not generic over the machine.
-- Scores as the open interface on every known cell. Whether a kind stays stated once (D9) when targets are wired by
+- Scores as the open interface on every known cell but D5, where its own form has not run. Whether a kind stays stated once (D9) when targets are wired by
   name from a file is not known. Not drafted.
 - The same idea inside the open interface: a core generic over a device set that the binary declares.
 
 ## Scored and off the frontier
 
+- **The prototype's closed enums as they are (O2).** A model is an enum variant with match arms in the realtime
+  crate. It was on the frontier as the one structure whose simulated devices plug in; the trial gave the open
+  interface that seam, and the open interface is now at least as good everywhere and better on D1, D12 and D13.
+  Its best form, one trait and one enum line per model as 0.0.5 has with `enum_dispatch`, still edits shared code
+  per model. A core version pin per machine and a conformance kit (add-ons below) fit any design.
 - **Device-blind core of wired parts (F3).** The core exchanges images, calls parts in a fixed order in three phases
   and owns a table of named points; devices, rules and the client side are all parts. A second draft
   (`src/blind_core.rs`, `src/parts.rs`) ran the same five shapes and one rule; its core is about 60% of the first
   draft's. But a command, its refusal, a kind and a rule's override then exist only as conventions between parts, or
   as standard parts every machine runs, which are shared code again. The core is counted as all shared period
-  code, so it is not smaller, and the open interface is at least as good everywhere and better on D4, D7 and D14b.
+  code, so it is not smaller, and the open interface is at least as good everywhere and better on D4, D5, D7, D8b
+  and D14b.
   Against using EtherCrab directly it adds the call order, image ownership, startup moments, the checked point
   table and a period without allocation.
 - **Entries and plans in the core (K3)**: layouts read from the device and startup as data, with an entry table and a
   plan runner in the core. As a seam it has no cell ahead of the open interface and a larger core. As a library a
   device crate may use, it is an add-on.
-- **A device tree in the core (K4)**: the first draft handled the IO-Link master and the two-axis drive without one.
+- **A device tree in the core (K4)**: the trial handled the IO-Link master with its sensors and the two-axis drive
+  without one.
 - **No shared loop (F8)**: a loop per machine. Its bugs are worked out per machine.
 - Replacing the stack (`ros2_control`) is the open decision in `library-replacement.md`, not a design of this seam.
 
@@ -192,6 +205,8 @@ They combine with any design above and need no decision with it.
 | Registration at link or build time (K9) | No list line that two device branches both edit | A linker mechanism (`linkme`) or a build script |
 | Entries and plans as a library (K3) | Layouts read from the device; startup as data that can be logged and run again on a rejoin | A library to write |
 | Generating device code from ESI or IODD files (F4) | The vendor file as the source of layouts | A generator, plus a correction file for vendor errors |
+| The device interface in a crate of its own (A2) | A device crate no longer depends on the crate that can pull in EtherCrab | One more crate |
+| Rule handles that come with a kind (A3) | A new kind of target needs no edit of the rule interface. Belongs with the open decision on kinds | Not drafted |
 | Short-lived device branches (P1) | Fewer and smaller meetings in shared files, without a design change | Half-finished device work has to be able to live on the main line |
 
 ## Growth test: the whole Beckhoff catalogue
@@ -209,15 +224,12 @@ missing in EtherCrab 0.7.1 as its docs read. The current server uses none. Table
 |---|---|
 | The loop stops changing per device, and the server's contract stays guaranteed by the core | The open device interface: O3 as things stand, O1 once a machine repo must bring its own devices |
 | The same, with the ring checked at build time and no registry | K6, or its form inside the open interface |
-| Least work now, and what runs under simulation today | The prototype's enums, with the pin and the kit |
 | A model is a file, not code | F1 or H3; K10 gives this for simple terminals under any design |
 | A device's mistake can't stop the machine | H2, or K5 for part of it; A1, H16 and K16 give the tested part under any design |
 
 ## Not known
 
-1. Whether the real drivers fit the open device interface. Porting one real drive and the prototype's cycle with rules
-   and outcomes onto it, in a scratch copy of the prototype, would show it or show what the interface lacks. Not
-   started.
+1. Whether the open device interface holds on the rig. The trial ran on a simulated ring only.
 2. What it implies that the generic repo holds all device drivers. The answer so far is a leaning, not a decision.
 3. Whether the ring as a Rust type keeps what it promises once wiring comes from the machine file. Not drafted.
 4. How much of the collisions this seam removes. A count over the repo's merges found most of them in 0.0.5's gRPC
@@ -228,3 +240,9 @@ missing in EtherCrab 0.7.1 as its docs read. The current server uses none. Table
    a log; a new kind is a shared edit under every design.
 6. Whether the two drives share one axis state machine. Open decision without a log; H3 depends on it.
 7. Which master features a future machine needs.
+8. Where what the 0.0.5 drivers offer goes in the split. The proposal's port has no place for: a time of
+   acquisition per reading (the state carries a period number, and age computed from periods is the method
+   `docs/knowledge/ilr-acquisition-timestamps.md` records as disproven), the EK1960's stop record, notification on
+   change, counters, raw and diagnostic values, fault texts, `supervised` and `fallback` on outputs. This is the
+   same under every design of the seam and bears on the split proposal itself. List: the log, *The spike*, "Lost
+   function".

@@ -235,9 +235,15 @@ impl<'a> DeviceBinder<'a> {
                 device: Some(self.position),
                 group: signal.group.clone(),
                 range,
+                unit: None,
             },
             initial,
         });
         Ok((self.declared.len() - 1) as Local)
+    }
+
+    /// States the unit of a declared target's values.
+    pub fn unit(&mut self, target: Local, unit: &'static str) {
+        self.declared[usize::from(target)].info.unit = Some(unit);
     }
 }

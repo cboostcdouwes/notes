@@ -358,7 +358,7 @@ impl Ix7nh {
         if !self.drive_fault.active {
             return Err(Refusal::NotFaulted);
         }
-        if self.status.speed_mm_s != 0 || self.inner.reset_requested {
+        if self.status.speed != 0 || self.inner.reset_requested {
             return Err(Refusal::Busy);
         }
         let inner = &mut self.inner;
@@ -592,16 +592,16 @@ fn validate_profile(
     };
     let mut previous = start;
     for (i, point) in points.iter().enumerate() {
-        if point.speed_mm_s == 0 || i64::from(point.speed_mm_s) > maximum {
+        if point.speed == 0 || i64::from(point.speed) > maximum {
             return Err(Refusal::InvalidSpeed);
         }
-        if point.position_mm < config.min_position_mm()
-            || point.position_mm > config.max_position_mm()
+        if point.position < config.min_position_mm()
+            || point.position > config.max_position_mm()
         {
             return Err(Refusal::OutOfRange);
         }
         let position = config
-            .mm_to_uu(point.position_mm)
+            .mm_to_uu(point.position)
             .ok_or(Refusal::OutOfRange)?;
         if !(if profile.increasing {
             previous < position && position < target
@@ -612,7 +612,7 @@ fn validate_profile(
         }
         profile.transitions[i] = EncoderTransition {
             position_uu: position,
-            speed_uu: (i64::from(point.speed_mm_s) * config.uu_per_mm) as u32,
+            speed_uu: (i64::from(point.speed) * config.uu_per_mm) as u32,
         };
         previous = position;
     }
@@ -1160,9 +1160,9 @@ impl Device for Ix7nh {
 
         self.status = AxisReading {
             state: reported_state(fault, inner),
-            position_mm: self.config.uu_to_mm(position_actual),
-            speed_mm_s: self.config.uu_to_mm(velocity_actual),
-            torque: i32::from(torque_actual),
+            position: self.config.uu_to_mm(position_actual),
+            speed: self.config.uu_to_mm(velocity_actual),
+            torque: Some(i32::from(torque_actual)),
             held: inner.held_target.is_some(),
             fault_code: if fault { alarm.map(u32::from) } else { None },
             safe_torque_off: sto_open,
@@ -1178,15 +1178,23 @@ impl Device for Ix7nh {
     fn apply(&mut self, _target: Local, value: Value, io: &mut Io) -> Result<(), Reason> {
         match value.axis_command()? {
             AxisCommand::Home => self.home()?,
+            // This drive has no configured speed or acceleration to fall back on.
             AxisCommand::MoveTo {
-                position_mm,
-                speed_mm_s,
-                acceleration_mm_s2,
-            } => self.accept_move(position_mm, speed_mm_s, acceleration_mm_s2, None)?,
+                position,
+                speed,
+                acceleration,
+            } => self.accept_move(
+                position,
+                speed.ok_or(Refusal::InvalidSpeed)?,
+                acceleration.ok_or(Refusal::InvalidSpeed)?,
+                None,
+            )?,
+            // The drive powers its stage by itself once the ring runs.
+            AxisCommand::Enable | AxisCommand::Disable => return Err(Reason::Device("unsupported")),
             AxisCommand::MoveProfile {
-                position_mm,
-                speed_mm_s,
-                acceleration_mm_s2,
+                position: position_mm,
+                speed: speed_mm_s,
+                acceleration: acceleration_mm_s2,
                 changes,
                 changes_len,
             } => {
@@ -1278,12 +1286,13 @@ impl Factory for Ix7nhFactory {
             ));
         };
         signal.config::<NoWiring>()?;
-        binder.target(
+        let axis = binder.target(
             signal,
             TargetKind::Axis,
             Value::Axis(AxisReading::INITIAL),
             None,
         )?;
+        binder.unit(axis, "mm");
         Ok(Box::new(Ix7nh::new(config)))
     }
 
