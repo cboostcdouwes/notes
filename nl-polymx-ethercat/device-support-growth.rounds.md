@@ -1,0 +1,111 @@
+# Device support growth: rounds
+
+## Replaced requirements
+| # | Requirement | Reason | Source | Replaced by (round) |
+|---|---|---|---|---|
+| D8 | Every device of the current machine is supported without a special case for it in the shared code: two kinds of axis drive (one with several axes per device), a safety PLC whose layout is read from the device at startup, an IO-Link master with sensors behind its ports, terminals with startup SDO configuration | PolyMX is the first machine on the generic part (D2); a special case is shared code changed for one device (D1) | user, 2026-12-14. Asked: "Must every one of them be supported without a special case for it in the shared code?", with the option "Yes, all of them: a design that needs a special case in shared code for any of them fails". Answer: "All of them, but try to keep the shared core extremely small." Read here as: a variant or match arm per device in shared code is such a special case; this reading is the researcher's and is put to the user in the round 1 report | D8b (round 1) |
+
+## Dropped requirements
+| # | Requirement | Why it isn't one (user's reason) | Source | Round |
+|---|---|---|---|---|
+
+## Round 0 (problem formulation, 2026-12-14)
+
+Three question calls. Answers, in the user's words:
+- What goes wrong when shared code changes: "A risk to other machines, A cost per change, Code change in the cycle
+  thread; I was thinking that it would be nice to have an ethernet core that is \"done\" at some point, for stability."
+- For which machines: "The current machine, but also future machines with unknown capabilities."
+- Who writes device support: "Probably only me (or the people that own ethercat), but work on different devices may
+  be in parallel (as has happened in polymx)."
+- A capability no kind covers: "Can't say yet".
+- Isolation: "Prevented would be nice if there is a cheap way, but tests and reviews are absolutely fine."
+- Freeze point: "No fixed point".
+- Parallel work in PolyMX: "It caused real trouble".
+- Current devices: "All of them, but try to keep the shared core extremely small."
+- The problem as written back: "Confirmed".
+
+## Round 1 (2026-12-14)
+
+Discovery: four generators, each given only the title, *Problem* and *Requirements* and a lens. Reports in
+`device-support-growth.discovery/`: `r1-automation-field.md` (F), `r1-other-engineering.md` (H), `r1-far-fields.md`
+(J), `r1-project.md` (K). 90 options; each is a row in *Options*.
+
+Design-space map. Axes: where device behaviour runs (on the cycle thread as code; on the cycle thread as data or
+bytecode; beside the cycle), and what the core knows (devices by name; an interface; nothing but bytes and order).
+
+| | Core knows devices by name | Core knows an interface | Core knows bytes and order only |
+|---|---|---|---|
+| Code on the cycle thread | O2 | O1, K9, K4, K16, K6 | F3 |
+| Data or bytecode on the cycle thread | | F1, K10, K3, F4, H2 | |
+| Beside the cycle | | K5 | (H1, J5: merged into K5) |
+
+Empty cells: "devices by name" with data or beside the cycle is 0.0.5 with profiles, covered by O2 and K10; "bytes
+only" with data is F3 with configuration-only modules, not generated separately. No further generator was run.
+
+Outside the map: K8 (process), F19 (replace the stack), K21 (fewer shapes), and the two child decisions.
+
+Categories of Phase 3: do nothing (O2); the user's proposal (O1); the documented route (the field's practice is a
+unit per device behind a fixed interface with its own registration, and configuration for simple devices: O1 with
+K10; EtherCAT's own description files: F1, F4); existing libraries (`linkme`, `inventory`, `ethercat-esi`,
+`assert_no_alloc`, the realtime sanitizer: in K9, F4, K8; whole frameworks: F19); how others solved it (the four
+reports); the standard library and what the project has (the `Rule` and `RuleKinds` pattern, `SimDevice`: O1); what
+was built to judge (the draft is O1's seam); the simplest thing (O2, then O1 with a plain list); radically different
+framings (F3, K6, K5, K8, K21).
+
+Draft and run: see *Evaluation* in the log.
+
+Searches: the researcher ran no web search; the four generators did, and each report lists its queries and what
+they turned up (F: 34, H and J: in their reports, K: 13 web and four code and notes passes). The researcher read
+the prototype (`cycle.rs`, `driver.rs`, `model.rs`, `rules.rs`, `bus.rs`, `runtime.rs`, `types.rs`), the proposal,
+`capability-set-options.md`, `generic-polymx-split.md`, `library-replacement.md`, and checked `git log` of
+`server/lib/src/subdevice.rs` and commits `7b2c864`, `3af1fcb`, `4087c13`.
+
+Checks: both ran on extracts of the log (`log-sections.py`), without the chat. Their findings and what changed are
+in the log's *Independent checks (round 1)*. Ranking before the checks: O1 leading, F3 runner-up, K6 trailing.
+After: O3 (added), O1, F3, K6 level; O3 first on reversibility.
+
+Answers to round 1's first question call (2026-12-14), in the user's words:
+- Which counts as a special case: "Neither is a must".
+- What a small core should give: "A combination: reviewable, few reasons to change, the bugs can be worked out of the
+  core once, and there is little to re-test. Make a draft of the bytes and call order either way, although I don't
+  know how it would differ from using ethercat directly."
+- Where the PolyMX branches met: "Shared Rust device code, gRPC handlers and protos, Python client and panel".
+- Remarks: "I would like the pareto frontier of options instead of a single decision; this will be discussed later
+  and I need a good overview of the options available."
+
+Answers to round 1's second question call (2026-12-14), in the user's words:
+- Widen the problem to the layers above the server's device code: "Keep it to the server".
+- What a change to the shared core costs: "Re-testing on the rig, Review of risky code, Upgrades to machines would
+  have to be checked more carefully for failures caused by the shared core".
+- A ring or wiring change: "Machine file only".
+- Remarks: "Consider this: if I were to ask to implement all beckhoff ethercat devices, would that be possible
+  without growing the core significantly?"
+
+Answers to round 1's third question call (2026-12-14), in the user's words:
+- Windows: "Nice to have".
+- One source per device fact: "Once, sim is separate".
+- Who reads the overview: "Make all three, I'll pick the right ones based on what seems appropriate".
+- Remarks: "This may be separate from this decision: it would be nice for the simulated drivers to be able to talk
+  to a digital twin of sorts, some kind of simulation program of the full machine".
+
+## Round 2 (2026-12-14)
+
+Requirements: D8 replaced by D8b; D13, D9, D10, D1's cost verified; D14 added (must); D15 recorded as a won't for
+now. Scope unchanged (the server). Deliverable: an overview of the Pareto frontier in three versions, no decision.
+
+Work:
+- Second draft, F3 (`device-support-growth.draft/src/blind_core.rs`, `parts.rs`, `tests/blind.rs`), run with
+  `cargo test --offline -- --test-threads=1`.
+- Matrix re-scored with the changed requirements and with the scoring made even across designs; `frontier.py` run on
+  it, and run again after the scenario below with the same result.
+- Growth scenario for the whole Beckhoff catalogue: one fact-finding agent
+  (`device-support-growth.discovery/r2-beckhoff-catalogue.md`, which lists its pages), read against the prototype and
+  the drafts by the researcher; the finding is `beckhoff-catalogue-coverage.md`, saved as its own file on the user's
+  request ("Save the beckhoff catalogue finding in a file for later reference."). The researcher checked one claim
+  itself: a search of the 0.0.5 server's `server/` for EtherCrab's DC calls and for AoE found none.
+- Harms written for every frontier design; reversibility rated per frontier design.
+
+Searches: the researcher ran no web search this round. The fact-finding agent's pages are in its report; they were
+read through a summarising fetch tool, with generic terms only.
+
+Options: none added this round.

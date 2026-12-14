@@ -49,7 +49,8 @@
       integrity), then a read-only start on the bench
 - [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
 - [ ] Design research on device support growth (`device-support-growth.md`, started 2026-12-14; proposal known
-      limit 11): problem not confirmed yet, situation questions asked
+      limit 11): problem confirmed; round 1 done, its questions asked (draft in `device-support-growth.draft/`).
+      Open children without a log: kinds for a capability no kind covers; shared axis logic
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 
