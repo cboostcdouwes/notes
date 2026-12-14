@@ -62,6 +62,8 @@
       did not fit; what the split's port can't carry (a time per reading, the EK1960 stop record, change
       notification, counters, raw values, fault texts, supervision and fallback); the kinds child decision now
       has evidence (a port edit per device family).
+      Raised on the walkthrough (2026-12-14): requirement D17 (device code holds only what the hardware and the
+      guards need), not scored yet; its reach is open question 12 in the log.
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 

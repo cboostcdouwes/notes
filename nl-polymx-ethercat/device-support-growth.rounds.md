@@ -163,5 +163,17 @@ No web search in this step.
 
 Walkthrough of the spike's interface (2026-12-14, in the chat). The user's remark: "It seems like the device driver
 shouldn't know about the signal names? That smells like improper separation of concerns". Recorded as misfit 11 of
-*The spike*. Not yet asked: whether this is a requirement (signal names stay out of device code) or a remark on
-this interface.
+*The spike*. Asked whether this is a requirement or a remark on this interface. The user: "All abstraction that is unnecessary
+for the proper operation of the hardware with the guards should go into the binder. Guards were originally
+conceived as lambdas defined in the machine implementation, how does that map to the current proposal (O3)?"
+Recorded as requirement D17 (not scored, reach open: open question 12) and add-on A4. The mapping of guards was
+answered in the chat from `layered-refactor.md:236-281` and the spike's `rules.rs`.
+
+The user, after that answer: "My gut feeling with this design is that it should be able to be simplified in some
+radical or tangential ways, while other parts could become unified". Candidates from reading the spike for parallel
+structures, added to *Options* as U1 to U3 and S1 to S3, none judged, no generator agents run for them, no web
+search.
+
+The user, on those candidates: "The proposal has an events queue, couldn't that be used to pass watched change
+events? The simulated devices should probably be buit in the test, as mainly the full integration test would use
+simulated devices." Recorded in the rows U2 and S2 of *Options*.
