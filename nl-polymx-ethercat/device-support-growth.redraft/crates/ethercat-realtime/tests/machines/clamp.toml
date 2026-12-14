@@ -1,0 +1,57 @@
+# A small test machine: a clamp with two valves and two end switches, a lamp and a light.
+
+machine = "clamp"
+period_us = 1000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL1008"
+
+[[device]]
+position = 2
+model = "EL2008"
+
+[[device]]
+position = 3
+model = "EL4002"
+
+[signal.Closed]
+device = 1
+channel = 0
+
+[signal.Opened]
+device = 1
+channel = 1
+active_low = true
+
+[signal.Close]
+device = 2
+channel = 0
+group = "Clamp"
+
+[signal.Open]
+device = 2
+channel = 1
+group = "Clamp"
+
+[signal.Lamp]
+device = 2
+channel = 7
+
+[signal.Light]
+device = 3
+kind = "analog_out"
+channel = 1
+
+[rule.ClampValves]
+kind = "mutually_exclusive"
+members = ["Close", "Open"]
+
+[rule.KeepClosed]
+kind = "held_guard"
+require = { Close = true, Closed = true }
+refuse = ["Close", "Open"]

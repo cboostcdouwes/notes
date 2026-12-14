@@ -1,0 +1,2075 @@
+//! The JAT ECOMODUL-EtherCAT two-axis servo amplifier. Ported from 0.0.5's
+//! `drivers/ecomodul.rs`; the motion logic is that file's, the edges (startup, readings,
+//! commands, conditions) are the device interface's.
+//!
+//! Each axis is one signal of the device (`axis = 1` or `axis = 2`) and one [`TargetKind::Axis`]
+//! target, in the drive's increments. An axis without a signal is mapped and read but never
+//! powered.
+
+use ethercat_port::{AxisCommand, AxisReading, AxisState, Reason, TargetKind, Value};
+use ethercat_realtime::{Binder, Device, Factory, Identity, Io, Local, Moment, Startup};
+use log::{error, info};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+/// The model's profile, read from the 0.0.5 server's source so it is stated once.
+const PROFILE: &str = include_str!(
+    "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/ecomodul.toml"
+);
+
+#[derive(Deserialize)]
+struct Profile {
+    identity: ProfileIdentity,
+}
+
+#[derive(Deserialize)]
+struct ProfileIdentity {
+    name: String,
+}
+
+fn profile() -> &'static Profile {
+    static PARSED: OnceLock<Profile> = OnceLock::new();
+    PARSED.get_or_init(|| toml::from_str(PROFILE).expect("the ECOMODUL profile parses"))
+}
+
+/// The name the module reports on the ring.
+pub(crate) fn bus_name() -> &'static str {
+    &profile().identity.name
+}
+
+/// Axes of the 2-axis ECOMODUL, the only variant this driver maps. Startup confirms it against
+/// the module's own axis count (0x3000:00) before writing any mapping.
+pub const AXES: usize = 2;
+
+/// Axis n uses the CiA-402 objects at 0x6000 + (n - 1) * 0x800 (manual 5.2.31.2).
+const AXIS_OBJECT_OFFSET: u16 = 0x800;
+
+/// Axis n uses RxPDO 0x1600 + (n - 1) * 0x10 and TxPDO 0x1A00 + (n - 1) * 0x10, one synchronous
+/// PDO each per axis (manual 5.2.31.5 and 5.2.31.6).
+const AXIS_PDO_OFFSET: u16 = 0x10;
+
+/// One PDO mapping entry as axis 1 sees it: object index, subindex and width in bits.
+type MappingEntry = (u16, u8, u8);
+
+/// Master -> drive, per axis: Controlword(2) + Target Position(4) + Modes of Operation(1),
+/// little-endian. Speeds and accelerations never change, so they are written once at startup
+/// rather than carried every cycle.
+const RX_ENTRIES: [MappingEntry; 3] = [(0x6040, 0, 16), (0x607A, 0, 32), (0x6060, 0, 8)];
+const RX_BYTES: usize = mapped_bytes(&RX_ENTRIES);
+
+/// Drive -> master, per axis: Statusword(2) + Mode Display(1) + Position Actual(4) + Velocity
+/// Actual(4) + Error Code(2), little-endian. The error code is cyclic so a fault says which
+/// fault an axis has without a mailbox read inside the cycle.
+const TX_ENTRIES: [MappingEntry; 5] = [
+    (0x6041, 0, 16),
+    (0x6061, 0, 8),
+    (0x6064, 0, 32),
+    (0x606C, 0, 32),
+    (0x603F, 0, 16),
+];
+const TX_BYTES: usize = mapped_bytes(&TX_ENTRIES);
+
+/// The bytes a mapping's entries take in the process image.
+const fn mapped_bytes(entries: &[MappingEntry]) -> usize {
+    let mut bytes = 0;
+    let mut at = 0;
+    while at < entries.len() {
+        bytes += entries[at].2 as usize / 8;
+        at += 1;
+    }
+    bytes
+}
+
+/// Controlword commands (CiA-402).
+const DISABLE_VOLTAGE: u16 = 0x00;
+const SHUTDOWN: u16 = 0x06;
+const SWITCH_ON: u16 = 0x07;
+const ENABLE_OPERATION: u16 = 0x0F;
+/// Enable Operation with bit 2 cleared.
+const QUICK_STOP: u16 = 0x0B;
+/// Rising edge clears a fault.
+const FAULT_RESET: u16 = 0x80;
+/// Bit 4: New Setpoint in profile position mode, Homing Start in homing mode.
+const START: u16 = 1 << 4;
+/// Bit 5: a new setpoint replaces the current one at once.
+const CHANGE_IMMEDIATELY: u16 = 1 << 5;
+
+/// Statusword bits whose meaning depends on the mode (manual 0x6041).
+const TARGET_REACHED: u16 = 1 << 10;
+/// Setpoint Acknowledge in profile position mode, Homing Attained in homing mode.
+const ACKNOWLEDGE: u16 = 1 << 12;
+const HOMING_ERROR: u16 = 1 << 13;
+
+/// Modes of Operation (0x6060).
+const PROFILE_POSITION: i8 = 1;
+const HOMING: i8 = 6;
+
+/// Quick Stop Option Code (0x605A) 5: brake on the profile deceleration (0x6084) and keep the
+/// power stage on. Every Halt option (0x605D) switches it off, so `stop` uses Quick Stop.
+const QUICK_STOP_STAYS_ENABLED: i16 = 5;
+
+/// Largest velocity value both 0x6081 and 0x6099 take (the latter's range is the smaller), in
+/// the drive's unit of inc/64 s. Accelerations need no ceiling: any u32 divided by 16 is below
+/// the 2^29 - 1 that 0x6083, 0x6084 and 0x609A take.
+const MAX_VELOCITY_VALUE: u32 = (1 << 29) - 1;
+
+/// The drive's value for a velocity in increments per second: its unit is inc/64 s (manual
+/// 0x6081: at 8000 inc/rev, 1000 rpm is 8 533 333).
+fn velocity_value(increments_per_second: u32) -> u32 {
+    increments_per_second * 64
+}
+
+/// A velocity the drive reports (0x606C) in increments per second. Taken to be in the same
+/// inc/64 s as the profile velocity, the CiA-402 velocity unit both objects share.
+fn increments_per_second(velocity: i32) -> i32 {
+    velocity / 64
+}
+
+/// The drive's value for an acceleration in increments per second²: its unit is 16 inc/s²
+/// (manual 0x6083).
+fn acceleration_value(increments_per_second2: u32) -> u32 {
+    increments_per_second2 / 16
+}
+
+/// How one axis finds its reference, written to the drive at startup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HomingConfig {
+    /// Homing method (0x6098): 1..=34, or JAT's -18..=-1. -1/-2 and -17/-18 home on a
+    /// mechanical end stop by motor current.
+    pub method: i8,
+    /// Speed while searching the switch or end stop (0x6099:01), in increments/s.
+    pub switch_speed: u32,
+    /// Speed while searching the reference point after the switch (0x6099:02), in
+    /// increments/s. Required by every method that uses it, refused by the others; see
+    /// [`uses_zero_speed`].
+    pub zero_speed: Option<u32>,
+    /// Homing acceleration and deceleration (0x609A), in increments/s².
+    pub acceleration: u32,
+    /// When the end stop counts as found. Required by the end stop methods, refused by the
+    /// others; see [`uses_end_stop`].
+    pub end_stop: Option<EndStopCurrent>,
+}
+
+/// When an end stop homing method counts the end stop as found (0x2699).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndStopCurrent {
+    /// Motor current (0x2699:01), in the drive's current scale (0..=16383, see 0x6078 in the
+    /// manual).
+    pub current: u16,
+    /// How long that current must flow (0x2699:02), in ms.
+    pub time_ms: u16,
+}
+
+/// Whether homing `method` moves at the reference point search speed (0x6099:02). Every
+/// method does except homing on the end stop without index pulse (-17, -18) and on the
+/// actual position (34) (manual 5.14.1). The manual names no speed for the index-pulse-only
+/// methods 32 and 33; they count as using it, so the speed is never left to chance.
+fn uses_zero_speed(method: i8) -> bool {
+    !matches!(method, -18 | -17 | 34)
+}
+
+/// Whether homing `method` finds a mechanical end stop by motor current (manual 5.14.5).
+fn uses_end_stop(method: i8) -> bool {
+    matches!(method, -18 | -17 | -2 | -1)
+}
+
+/// The digital inputs 0x2169 assigns functions to: one nibble each in its 32 bits.
+const INPUTS: u8 = 8;
+
+/// A switch wired to one of the drive's digital inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputSwitch {
+    /// The input, numbered across the whole module as the drive and ECOSTUDIO number them
+    /// (1..=8), not per axis: the bench's axis 2 has its first input at 3.
+    pub input: u8,
+    /// Normally closed rather than normally open (0x2170).
+    pub normally_closed: bool,
+}
+
+/// The switches wired to one axis's inputs. Startup writes them to the axis's input functions
+/// (0x2169:01) and polarity (0x2170:01) and reads them back, because the drive may not keep
+/// the input functions across a power cycle (the manual does not mark 0x2169 as stored). Every
+/// input not named here gets no function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputSwitches {
+    pub positive_limit: Option<InputSwitch>,
+    pub negative_limit: Option<InputSwitch>,
+    /// The reference (home) switch.
+    pub reference: Option<InputSwitch>,
+}
+
+impl InputSwitches {
+    /// Each configured switch with its name and its function code in 0x2169 (manual 5.3.8).
+    fn assigned(&self) -> impl Iterator<Item = (&'static str, u32, InputSwitch)> {
+        [
+            ("positive_limit", 3, self.positive_limit),
+            ("negative_limit", 4, self.negative_limit),
+            ("reference", 5, self.reference),
+        ]
+        .into_iter()
+        .filter_map(|(name, function, switch)| Some((name, function, switch?)))
+    }
+
+    /// The input functions value (0x2169:01): input n's function in nibble n - 1.
+    fn functions(&self) -> u32 {
+        self.assigned()
+            .map(|(_, function, switch)| function << ((u32::from(switch.input) - 1) * 4))
+            .fold(0, |value, nibble| value | nibble)
+    }
+
+    /// The input polarity value (0x2170:01): bit n - 1 set for a normally closed input n.
+    fn polarity(&self) -> u32 {
+        self.assigned()
+            .filter(|(_, _, switch)| switch.normally_closed)
+            .map(|(_, _, switch)| 1 << (switch.input - 1))
+            .fold(0, |value, bit| value | bit)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let mut used: Vec<(u8, &str)> = Vec::new();
+        for (name, _, switch) in self.assigned() {
+            if !(1..=INPUTS).contains(&switch.input) {
+                return Err(format!(
+                    "{name} input {} is outside 1..={INPUTS}",
+                    switch.input
+                ));
+            }
+            if let Some((_, other)) = used.iter().find(|(input, _)| *input == switch.input) {
+                return Err(format!(
+                    "{name} and {other} are both on input {}",
+                    switch.input
+                ));
+            }
+            used.push((switch.input, name));
+        }
+        Ok(())
+    }
+
+    /// A switch homing `method` uses that is not configured, by name (manual 5.14.1; 17..=30
+    /// are 1..=14 without the index pulse): 1 homes on the negative limit switch, 2 on the
+    /// positive, 3..=6 on the reference switch, 7..=10 on the reference switch and the
+    /// positive limit switch, 11..=14 on the reference switch and the negative one.
+    fn missing_for(&self, method: i8) -> Option<&'static str> {
+        let reference = ("reference", self.reference);
+        let positive_limit = ("positive_limit", self.positive_limit);
+        let negative_limit = ("negative_limit", self.negative_limit);
+        let used = match method {
+            1 | 17 => vec![negative_limit],
+            2 | 18 => vec![positive_limit],
+            3..=6 | 19..=22 => vec![reference],
+            7..=10 | 23..=26 => vec![reference, positive_limit],
+            11..=14 | 27..=30 => vec![reference, negative_limit],
+            _ => vec![],
+        };
+        used.into_iter()
+            .find(|(_, switch)| switch.is_none())
+            .map(|(name, _)| name)
+    }
+}
+
+/// What one axis needs to move: its `[device.axis.<n>]` table in the machine file. Properties
+/// of the mechanics the drive is bolted to; all positions in increments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AxisConfig {
+    /// The drive's position scale: increments per motor revolution (0x608F:01), written at
+    /// startup and read back.
+    pub increments_per_revolution: u32,
+    pub homing: HomingConfig,
+    #[serde(default)]
+    pub inputs: InputSwitches,
+    /// Travel limits. A move refuses targets outside them, and they also become the drive's
+    /// own software limits (0x607D) as a backstop.
+    pub min_position: i32,
+    pub max_position: i32,
+    /// Profile velocity of every move (0x6081), in increments/s.
+    pub speed: u32,
+    /// Acceleration and deceleration of every move, and the Quick Stop ramp (0x6083, 0x6084),
+    /// in increments/s².
+    pub acceleration: u32,
+}
+
+impl AxisConfig {
+    /// Every value must fit the drive's object, after unit conversion, and be one it acts on.
+    pub fn validate(&self) -> Result<(), String> {
+        let velocity = |name: &str, value: u32| {
+            if value == 0 || value > MAX_VELOCITY_VALUE / 64 {
+                Err(format!(
+                    "{name} {value} inc/s is outside 1..={}",
+                    MAX_VELOCITY_VALUE / 64
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let acceleration = |name: &str, value: u32| {
+            // Below 16 the drive's value would be 0, which it does not take.
+            if value < 16 {
+                Err(format!("{name} {value} inc/s² is below 16"))
+            } else {
+                Ok(())
+            }
+        };
+        // The manual gives 0x608F:01 a signed range despite its unsigned type.
+        if self.increments_per_revolution == 0 || self.increments_per_revolution > i32::MAX as u32 {
+            return Err(format!(
+                "increments_per_revolution {} is outside 1..={}",
+                self.increments_per_revolution,
+                i32::MAX
+            ));
+        }
+        if self.min_position >= self.max_position {
+            return Err(format!(
+                "min_position {} is not below max_position {}",
+                self.min_position, self.max_position
+            ));
+        }
+        velocity("speed", self.speed)?;
+        acceleration("acceleration", self.acceleration)?;
+        let homing = &self.homing;
+        if !matches!(homing.method, 1..=34 | -18..=-1) {
+            return Err(format!(
+                "homing method {} is not one the ECOMODUL has",
+                homing.method
+            ));
+        }
+        velocity("homing switch_speed", homing.switch_speed)?;
+        match (uses_zero_speed(homing.method), homing.zero_speed) {
+            (true, Some(speed)) => velocity("homing zero_speed", speed)?,
+            (true, None) => {
+                return Err(format!("homing method {} needs zero_speed", homing.method));
+            }
+            (false, Some(_)) => {
+                return Err(format!(
+                    "homing method {} does not use zero_speed",
+                    homing.method
+                ));
+            }
+            (false, None) => {}
+        }
+        acceleration("homing acceleration", homing.acceleration)?;
+        match (uses_end_stop(homing.method), homing.end_stop) {
+            (true, Some(end_stop)) => {
+                if end_stop.current > 16383 {
+                    return Err(format!(
+                        "homing end stop current {} is outside 0..=16383",
+                        end_stop.current
+                    ));
+                }
+                if end_stop.time_ms > 1023 {
+                    return Err(format!(
+                        "homing end stop time_ms {} is outside 0..=1023",
+                        end_stop.time_ms
+                    ));
+                }
+            }
+            (true, None) => {
+                return Err(format!(
+                    "homing method {} needs an end stop current",
+                    homing.method
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(format!(
+                    "homing method {} does not use an end stop current",
+                    homing.method
+                ));
+            }
+            (false, None) => {}
+        }
+        self.inputs.validate()?;
+        if let Some(switch) = self.inputs.missing_for(homing.method) {
+            return Err(format!(
+                "homing method {} needs a {switch} input",
+                homing.method
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The CiA-402 state an axis reports in its statusword.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DriveState {
+    NotReadyToSwitchOn,
+    SwitchOnDisabled,
+    ReadyToSwitchOn,
+    SwitchedOn,
+    OperationEnabled,
+    QuickStopActive,
+    FaultReactionActive,
+    Fault,
+}
+
+impl DriveState {
+    /// Decode the state bits of a statusword, or `None` for a bit pattern CiA-402 does not
+    /// define.
+    fn from_statusword(statusword: u16) -> Option<DriveState> {
+        // Two masks, because the first three states leave bit 5 (Quick Stop) undefined.
+        match (statusword & 0x4F, statusword & 0x6F) {
+            (0x00, _) => Some(DriveState::NotReadyToSwitchOn),
+            (0x40, _) => Some(DriveState::SwitchOnDisabled),
+            (0x0F, _) => Some(DriveState::FaultReactionActive),
+            (0x08, _) => Some(DriveState::Fault),
+            (_, 0x21) => Some(DriveState::ReadyToSwitchOn),
+            (_, 0x23) => Some(DriveState::SwitchedOn),
+            (_, 0x27) => Some(DriveState::OperationEnabled),
+            (_, 0x07) => Some(DriveState::QuickStopActive),
+            _ => None,
+        }
+    }
+
+    fn is_fault(self) -> bool {
+        matches!(self, DriveState::Fault | DriveState::FaultReactionActive)
+    }
+}
+
+/// What one axis reported in the last exchange.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AxisStatus {
+    /// Statusword (0x6041), kept raw beside the decoded state: its mode-specific bits (Target
+    /// Reached, Setpoint Acknowledge, Following Error) are not part of the state.
+    statusword: u16,
+    /// Modes of Operation Display (0x6061).
+    mode: i8,
+    /// Position Actual Value (0x6064), in encoder increments.
+    position: i32,
+    /// Velocity Actual Value (0x606C), in the drive's raw unit.
+    velocity: i32,
+    /// Error Code (0x603F): the DS402 code of the axis's fault, which the profile's fault rows
+    /// explain.
+    error_code: u16,
+}
+
+impl AxisStatus {
+    /// The CiA-402 state, or `None` for a statusword that does not encode one.
+    fn state(&self) -> Option<DriveState> {
+        DriveState::from_statusword(self.statusword)
+    }
+
+    /// Whether the axis is in Fault or Fault Reaction Active.
+    fn is_faulted(&self) -> bool {
+        self.state().is_some_and(DriveState::is_fault)
+    }
+}
+
+/// Decode one axis's slice of the input image, or `None` if the image is too short to hold
+/// it. Bounds-checked rather than indexed, so a short image cannot panic inside the cycle.
+fn decode_axis(image: &[u8]) -> Option<AxisStatus> {
+    let bytes: &[u8; TX_BYTES] = image.get(..TX_BYTES)?.try_into().ok()?;
+    Some(AxisStatus {
+        statusword: u16::from_le_bytes([bytes[0], bytes[1]]),
+        mode: bytes[2] as i8,
+        position: i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]),
+        velocity: i32::from_le_bytes([bytes[7], bytes[8], bytes[9], bytes[10]]),
+        error_code: u16::from_le_bytes([bytes[11], bytes[12]]),
+    })
+}
+
+/// What the master sends one axis in a cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Command {
+    controlword: u16,
+    target: i32,
+    mode: i8,
+}
+
+impl Command {
+    /// Power stage off; the target is ignored outside Operation Enabled.
+    const DISABLED: Command = Command {
+        controlword: DISABLE_VOLTAGE,
+        target: 0,
+        mode: PROFILE_POSITION,
+    };
+
+    /// Write this axis's slice of the output image. Bounds-checked like `decode_axis`.
+    fn encode(&self, image: &mut [u8]) {
+        let Some(bytes) = image.get_mut(..RX_BYTES) else {
+            return;
+        };
+        bytes[0..2].copy_from_slice(&self.controlword.to_le_bytes());
+        bytes[2..6].copy_from_slice(&self.target.to_le_bytes());
+        bytes[6] = self.mode as u8;
+    }
+}
+
+/// A mapping entry as the drive takes it: index, subindex and width packed into one u32,
+/// with the index moved to the given axis's copy of the object.
+fn mapping_value((index, subindex, bits): MappingEntry, axis: usize) -> u32 {
+    let index = index + axis as u16 * AXIS_OBJECT_OFFSET;
+    (u32::from(index) << 16) | (u32::from(subindex) << 8) | u32::from(bits)
+}
+
+/// Why an axis refused a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MotionError {
+    /// A setting startup must verify could not be written and read back; the log names which.
+    /// The Quick Stop option, without which `stop` would not be known to brake while keeping
+    /// the axis powered; the position scale, without which every position would be off by an
+    /// unknown factor; or the input functions and polarity, without which homing would search
+    /// for a switch the drive does not read.
+    SetupUnverified,
+    Faulted,
+    /// A fault reset requires a fault the drive itself reports.
+    NotFaulted,
+    NotEnabled,
+    NotHomed,
+    /// A homing run or move is queued or in progress.
+    Busy,
+    /// The target lies outside the axis's travel limits.
+    OutOfRange,
+}
+
+impl From<MotionError> for Reason {
+    fn from(error: MotionError) -> Reason {
+        match error {
+            MotionError::OutOfRange => Reason::OutOfRange,
+            MotionError::SetupUnverified => Reason::Device("setup_unverified"),
+            MotionError::Faulted => Reason::Device("faulted"),
+            MotionError::NotFaulted => Reason::Device("not_faulted"),
+            MotionError::NotEnabled => Reason::Device("not_enabled"),
+            MotionError::NotHomed => Reason::Device("not_homed"),
+            MotionError::Busy => Reason::Device("busy"),
+        }
+    }
+}
+
+/// What an axis is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Idle,
+    Homing,
+    Moving,
+    Stopping,
+}
+
+/// The motion state of one axis, beside what the drive reports in [`AxisStatus`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Motion {
+    /// Whether the power stage has been requested on.
+    enabled: bool,
+    /// Whether the requested power stage has reached Operation Enabled, so a move is
+    /// accepted.
+    powered: bool,
+    homed: bool,
+    activity: Activity,
+    /// The last homing run ended in the drive's homing error (statusword bit 13).
+    homing_failed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Request {
+    Home,
+    Move(i32),
+}
+
+/// One step of a homing run or move per cycle; each waits on a statusword bit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    /// Homing mode requested; waiting for the mode display to show it.
+    HomingArm,
+    /// Homing Start held high. `started` is set once Homing Attained has read low, so an
+    /// attained bit left high by an earlier run cannot end this one at once.
+    HomingRun {
+        started: bool,
+    },
+    /// Homing Start dropped for one cycle before the mode goes back to profile position.
+    HomingRelease,
+    /// Profile position mode requested; waiting for it and for Setpoint Acknowledge low.
+    MoveArm,
+    /// New Setpoint held high until the drive acknowledges it.
+    MoveSetpoint,
+    MoveRunning,
+    /// Quick Stop held until the axis stands still.
+    Stopping,
+}
+
+impl Phase {
+    fn is_homing(self) -> bool {
+        matches!(
+            self,
+            Phase::HomingArm | Phase::HomingRun { .. } | Phase::HomingRelease
+        )
+    }
+
+    fn activity(self) -> Activity {
+        match self {
+            Phase::Idle => Activity::Idle,
+            Phase::HomingArm | Phase::HomingRun { .. } | Phase::HomingRelease => Activity::Homing,
+            Phase::MoveArm | Phase::MoveSetpoint | Phase::MoveRunning => Activity::Moving,
+            Phase::Stopping => Activity::Stopping,
+        }
+    }
+}
+
+/// Motion control of one configured axis. Commands only queue a request; `step` carries it
+/// out over the following cycles, one handshake step per cycle.
+#[derive(Debug, Clone, Copy)]
+struct Control {
+    config: AxisConfig,
+    /// Set at startup once the Quick Stop option, the position scale and the inputs read back
+    /// as written.
+    setup_verified: bool,
+    enabled: bool,
+    /// Operation Enabled has been reached since `enable`, so a later drop out of it is a loss.
+    operational: bool,
+    /// Kept across loss of power: the axis drives a worm screw, which cannot move unpowered.
+    /// A fault reset discards it, so the axis is homed again before it moves.
+    homed: bool,
+    homing_failed: bool,
+    /// The power stage dropped out of Operation Enabled unasked; cleared by `enable`.
+    power_lost: bool,
+    pending: Option<Request>,
+    phase: Phase,
+    target: i32,
+    /// One Fault Reset pulse asked for by `reset_fault`. The next cycle takes it whatever the
+    /// drive's state and sends Fault Reset only if the drive is still in Fault, so a request
+    /// never waits to fire later. The drive acts on the bit's rising edge.
+    reset_requested: bool,
+}
+
+impl Control {
+    fn new(config: AxisConfig) -> Control {
+        Control {
+            config,
+            setup_verified: false,
+            enabled: false,
+            operational: false,
+            homed: false,
+            homing_failed: false,
+            power_lost: false,
+            pending: None,
+            phase: Phase::Idle,
+            target: 0,
+            reset_requested: false,
+        }
+    }
+
+    fn motion(&self) -> Motion {
+        let activity = match self.pending {
+            Some(Request::Home) if self.phase == Phase::Idle => Activity::Homing,
+            Some(Request::Move(_)) if self.phase == Phase::Idle => Activity::Moving,
+            _ => self.phase.activity(),
+        };
+        Motion {
+            enabled: self.enabled,
+            powered: self.operational,
+            homed: self.homed,
+            activity,
+            homing_failed: self.homing_failed,
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        self.pending.is_some() || self.phase != Phase::Idle
+    }
+
+    /// Abandon whatever is queued or in progress. An interrupted homing run leaves no
+    /// reference.
+    fn cancel(&mut self) {
+        if self.phase.is_homing() {
+            self.homed = false;
+        }
+        self.pending = None;
+        self.phase = Phase::Idle;
+    }
+
+    /// The power stage is off, requested or not; it comes back on only through `enable`.
+    fn drop_enable(&mut self) {
+        self.cancel();
+        self.enabled = false;
+        self.operational = false;
+    }
+
+    /// Switch the power stage on. The drive is walked up to Operation Enabled over the next
+    /// cycles; a faulted axis must be reset with `reset_fault` first.
+    fn enable(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+        if status.is_some_and(|status| status.is_faulted()) {
+            return Err(MotionError::Faulted);
+        }
+        self.enabled = true;
+        self.power_lost = false;
+        Ok(())
+    }
+
+    /// Switch the power stage off at once, abandoning anything queued or running. The axis
+    /// is not braked first; it keeps its reference.
+    fn disable(&mut self) {
+        self.drop_enable();
+    }
+
+    /// Find the axis's reference with its configured homing method. May be requested before
+    /// `enable`; it runs once the axis reaches Operation Enabled.
+    fn home(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+        if !self.setup_verified {
+            return Err(MotionError::SetupUnverified);
+        }
+        if status.is_some_and(|status| status.is_faulted()) {
+            return Err(MotionError::Faulted);
+        }
+        if self.is_busy() {
+            return Err(MotionError::Busy);
+        }
+        self.pending = Some(Request::Home);
+        Ok(())
+    }
+
+    /// Move to `position` (increments) at the configured speed and acceleration.
+    fn move_to(&mut self, status: Option<AxisStatus>, position: i32) -> Result<(), MotionError> {
+        if !self.setup_verified {
+            return Err(MotionError::SetupUnverified);
+        }
+        if !(self.config.min_position..=self.config.max_position).contains(&position) {
+            return Err(MotionError::OutOfRange);
+        }
+        if status.is_some_and(|status| status.is_faulted()) {
+            return Err(MotionError::Faulted);
+        }
+        if !self.enabled || !self.operational {
+            return Err(MotionError::NotEnabled);
+        }
+        if !self.homed {
+            return Err(MotionError::NotHomed);
+        }
+        if self.is_busy() {
+            return Err(MotionError::Busy);
+        }
+        self.pending = Some(Request::Move(position));
+        Ok(())
+    }
+
+    /// Ask for one Fault Reset pulse at standstill. The axis loses its reference and anything
+    /// queued or interrupted, and is never resumed: enable and home it before it moves again.
+    /// Only a fault the drive itself reports qualifies.
+    fn reset_fault(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+        let Some(status) = status.filter(AxisStatus::is_faulted) else {
+            return Err(MotionError::NotFaulted);
+        };
+        if status.velocity != 0 || self.reset_requested {
+            return Err(MotionError::Busy);
+        }
+        self.drop_enable();
+        self.homed = false;
+        self.reset_requested = true;
+        Ok(())
+    }
+
+    /// Brake on the configured deceleration and stay powered. Abandons a queued request; an
+    /// interrupted homing run leaves the axis unhomed. With nothing running it does nothing.
+    fn stop(&mut self) {
+        let running = self.phase != Phase::Idle;
+        self.cancel();
+        if running {
+            self.phase = Phase::Stopping;
+        }
+    }
+
+    fn step(&mut self, status: AxisStatus) -> Command {
+        let reset_requested = std::mem::take(&mut self.reset_requested);
+        let state = status.state();
+        if state.is_some_and(DriveState::is_fault) {
+            self.drop_enable();
+            // The fault stays latched until the application asks for a reset.
+            let controlword = if reset_requested && state == Some(DriveState::Fault) {
+                FAULT_RESET
+            } else {
+                DISABLE_VOLTAGE
+            };
+            return Command {
+                controlword,
+                ..Command::DISABLED
+            };
+        }
+        if !self.enabled {
+            return Command::DISABLED;
+        }
+        let powered = matches!(
+            state,
+            Some(DriveState::OperationEnabled | DriveState::QuickStopActive)
+        );
+        if self.operational && !powered {
+            // Enable it again to continue.
+            self.power_lost = true;
+            self.drop_enable();
+            return Command::DISABLED;
+        }
+        let controlword = match state {
+            Some(DriveState::SwitchOnDisabled) => SHUTDOWN,
+            Some(DriveState::ReadyToSwitchOn) => SWITCH_ON,
+            Some(DriveState::SwitchedOn) => ENABLE_OPERATION,
+            Some(DriveState::OperationEnabled) => {
+                self.operational = true;
+                self.operate(status)
+            }
+            Some(DriveState::QuickStopActive) => self.leave_quick_stop(status),
+            _ => DISABLE_VOLTAGE,
+        };
+        let mode = if self.phase.is_homing() {
+            HOMING
+        } else {
+            PROFILE_POSITION
+        };
+        Command {
+            controlword,
+            target: self.target,
+            mode,
+        }
+    }
+
+    /// One cycle at Operation Enabled: start a queued request, or advance the one running.
+    fn operate(&mut self, status: AxisStatus) -> u16 {
+        // A request's first cycle only arms it: the mode and target reach the drive a cycle
+        // before the start edge that acts on them.
+        if self.phase == Phase::Idle {
+            match self.pending.take() {
+                Some(Request::Home) => {
+                    self.homing_failed = false;
+                    self.phase = Phase::HomingArm;
+                    return ENABLE_OPERATION;
+                }
+                Some(Request::Move(target)) => {
+                    self.target = target;
+                    self.phase = Phase::MoveArm;
+                    return ENABLE_OPERATION;
+                }
+                None => {}
+            }
+        }
+        let statusword = status.statusword;
+        let acknowledged = statusword & ACKNOWLEDGE != 0;
+        let reached = statusword & TARGET_REACHED != 0;
+        let (phase, controlword) = match self.phase {
+            Phase::Idle => (Phase::Idle, ENABLE_OPERATION),
+            Phase::HomingArm if status.mode == HOMING => (
+                Phase::HomingRun { started: false },
+                ENABLE_OPERATION | START,
+            ),
+            Phase::HomingArm => (Phase::HomingArm, ENABLE_OPERATION),
+            Phase::HomingRun { .. } if statusword & HOMING_ERROR != 0 => {
+                self.homing_failed = true;
+                self.homed = false;
+                (Phase::HomingRelease, ENABLE_OPERATION)
+            }
+            Phase::HomingRun { started } => {
+                let started = started || !acknowledged;
+                if started && acknowledged && reached {
+                    self.homed = true;
+                    (Phase::HomingRelease, ENABLE_OPERATION)
+                } else {
+                    (Phase::HomingRun { started }, ENABLE_OPERATION | START)
+                }
+            }
+            Phase::HomingRelease => (Phase::Idle, ENABLE_OPERATION),
+            Phase::MoveArm if status.mode == PROFILE_POSITION && !acknowledged => (
+                Phase::MoveSetpoint,
+                ENABLE_OPERATION | START | CHANGE_IMMEDIATELY,
+            ),
+            Phase::MoveArm => (Phase::MoveArm, ENABLE_OPERATION),
+            Phase::MoveSetpoint if acknowledged => (Phase::MoveRunning, ENABLE_OPERATION),
+            Phase::MoveSetpoint => (
+                Phase::MoveSetpoint,
+                ENABLE_OPERATION | START | CHANGE_IMMEDIATELY,
+            ),
+            // Target Reached is cleared when the drive takes a new setpoint, which it has
+            // acknowledged by now, so it cannot be left over from the previous move.
+            Phase::MoveRunning if reached => (Phase::Idle, ENABLE_OPERATION),
+            Phase::MoveRunning => (Phase::MoveRunning, ENABLE_OPERATION),
+            Phase::Stopping => (Phase::Stopping, QUICK_STOP),
+        };
+        self.phase = phase;
+        controlword
+    }
+
+    /// Hold Quick Stop until the axis stands still, then return to Operation Enabled, which
+    /// option 5 allows without switching the power stage off.
+    fn leave_quick_stop(&mut self, status: AxisStatus) -> u16 {
+        if self.phase == Phase::Stopping && status.velocity != 0 {
+            return QUICK_STOP;
+        }
+        self.phase = Phase::Idle;
+        ENABLE_OPERATION
+    }
+}
+
+/// An axis's reading from what it reported and what its motion control is doing. A fault
+/// outranks every activity; an idle axis is Disabled while its power stage is off, whether or
+/// not it keeps its reference.
+fn reading(status: AxisStatus, motion: Motion) -> AxisReading {
+    let faulted = status.is_faulted();
+    let state = if faulted {
+        AxisState::Error
+    } else {
+        match motion.activity {
+            Activity::Homing => AxisState::Homing,
+            Activity::Moving | Activity::Stopping => AxisState::Moving,
+            Activity::Idle if !motion.powered => AxisState::Disabled,
+            Activity::Idle if !motion.homed => AxisState::NotHomed,
+            Activity::Idle => AxisState::Idle,
+        }
+    };
+    AxisReading {
+        state,
+        position: status.position,
+        speed: increments_per_second(status.velocity),
+        torque: None,
+        held: false,
+        fault_code: (faulted && status.error_code != 0).then_some(u32::from(status.error_code)),
+        safe_torque_off: None,
+    }
+}
+
+/// States a condition's level: raised while `present`.
+fn state(io: &mut Io, condition: Local, present: bool) {
+    if present {
+        io.raise(condition);
+    } else {
+        io.clear(condition);
+    }
+}
+
+/// The axis reports a fault in its statusword.
+const DRIVE_FAULT: &str = "drive_fault";
+/// The last homing run ended in the drive's homing error, until the next run starts.
+const HOMING_FAILED: &str = "homing_failed";
+/// The power stage left Operation Enabled unasked, until the axis is enabled again.
+const POWER_LOST: &str = "power_lost";
+
+/// The conditions of an axis with a signal, declared on its target.
+#[derive(Debug, Clone, Copy)]
+struct Conditions {
+    drive_fault: Local,
+    homing_failed: Local,
+    power_lost: Local,
+}
+
+/// What the driver keeps of an axis's signal: its target and the conditions declared on it.
+#[derive(Debug, Clone, Copy)]
+struct Wired {
+    target: Local,
+    conditions: Conditions,
+}
+
+/// One axis: what it reported, its motion control if it has a signal, and its target.
+#[derive(Debug)]
+struct Axis {
+    /// `None` until the axis's process data has been read at least once, and while the image
+    /// is too short to hold it.
+    status: Option<AxisStatus>,
+    /// `None` for an axis without a signal, which is never powered.
+    control: Option<Control>,
+    target: Option<Local>,
+    /// `None` for an axis without a signal.
+    conditions: Option<Conditions>,
+    /// The drive fault of an axis without a signal, declared on the module under the axis's
+    /// number.
+    unwired_fault: Option<Local>,
+    /// What the next exchange carries.
+    command: Command,
+}
+
+struct Ecomodul {
+    axes: [Axis; AXES],
+    /// Process data bytes `(inputs, outputs)` the ring granted. The driver works with any
+    /// size: an axis whose slice the inputs don't hold is unread, one whose slice the outputs
+    /// don't hold is not commanded.
+    image: (usize, usize),
+    /// Inputs were decoded at least once: before that the image stays zero.
+    seen: bool,
+    /// Inputs were decoded since the last encode. Without, the outputs repeat: the motion
+    /// control steps only on what the drive reported.
+    decoded: bool,
+}
+
+impl Ecomodul {
+    fn new(axes: [(Option<AxisConfig>, Option<Wired>, Option<Local>); AXES]) -> Ecomodul {
+        Ecomodul {
+            axes: axes.map(|(config, wired, unwired_fault)| Axis {
+                status: None,
+                control: config.map(Control::new),
+                target: wired.map(|wired| wired.target),
+                conditions: wired.map(|wired| wired.conditions),
+                unwired_fault,
+                command: Command::DISABLED,
+            }),
+            image: (AXES * TX_BYTES, AXES * RX_BYTES),
+            seen: false,
+            decoded: false,
+        }
+    }
+
+    /// Mapping, assignment and the configured axes' parameters, in PRE-OP.
+    fn init(&mut self, bus: &mut dyn Startup) -> Result<(), String> {
+        // The ring name does not tell the 2-, 4- and 8-axis variants apart (see the profile),
+        // and the mapping below is laid out for exactly AXES axes, so the count is confirmed
+        // before anything is written.
+        let axes: u8 = read(bus, 0x3000, 0)
+            .map_err(|error| format!("reading the axis count 0x3000:00: {error}"))?;
+        if usize::from(axes) != AXES {
+            return Err(format!(
+                "this ECOMODUL has {axes} axes (0x3000:00); the driver maps {AXES}"
+            ));
+        }
+
+        // The bench unit shipped with both mappings empty (0x1600:00 = 0x1A00:00 = 0), and
+        // the manual gives them no default, so every entry is written here.
+        for axis in 0..AXES {
+            let pdo_offset = axis as u16 * AXIS_PDO_OFFSET;
+            write_mapping(bus, 0x1600 + pdo_offset, &RX_ENTRIES, axis)?;
+            write_mapping(bus, 0x1A00 + pdo_offset, &TX_ENTRIES, axis)?;
+        }
+        // The bench unit listed 0x1600/0x1610 and 0x1A00/0x1A10 already, but with a count of
+        // 8 over two existing subindices, so the count is rewritten rather than trusted.
+        write_assignment(bus, 0x1C12, 0x1600)?;
+        write_assignment(bus, 0x1C13, 0x1A00)?;
+        info!(
+            "ECOMODUL: mapped {AXES} axes, {} B out and {} B in",
+            AXES * RX_BYTES,
+            AXES * TX_BYTES
+        );
+
+        let configs = self
+            .axes
+            .each_ref()
+            .map(|axis| axis.control.map(|control| control.config));
+        if configs.iter().all(Option::is_none) {
+            return Ok(());
+        }
+        // The homing current (0x2699) and the input functions and polarity (0x2169, 0x2170)
+        // lie outside the 0x6000 range, so they have no per-axis copy: the axis switch
+        // (0x3001) selects which axis they address, by the axis's node ID from 0x3000 (manual
+        // 5.2.31.2).
+        let mut nodes = [0_u8; AXES];
+        for (axis, node) in nodes.iter_mut().enumerate() {
+            let subindex = axis as u8 + 1;
+            let id: u16 = read(bus, 0x3000, subindex).map_err(|error| {
+                format!("reading axis {subindex}'s node ID 0x3000:{subindex:02X}: {error}")
+            })?;
+            *node = id as u8;
+        }
+        let mut verified = [false; AXES];
+        for (axis, config) in configs.iter().enumerate() {
+            let Some(config) = config else { continue };
+            verified[axis] = configure_axis(bus, axis, config)?;
+            write(bus, 0x3001, 0, nodes[axis])?;
+            if let Some(end_stop) = config.homing.end_stop {
+                write(bus, 0x2699, 1, end_stop.current)?;
+                write(bus, 0x2699, 2, end_stop.time_ms)?;
+            }
+            write_inputs(bus, axis, &config.inputs);
+        }
+        // Read back only once every axis is written: should the module keep one input
+        // assignment for all axes rather than one each, a later axis's write shows here as
+        // an earlier axis's mismatch, rather than the earlier axis homing on the wrong input.
+        for (axis, config) in configs.iter().enumerate() {
+            let Some(config) = config else { continue };
+            write(bus, 0x3001, 0, nodes[axis])?;
+            verified[axis] &= inputs_verified(bus, axis, &config.inputs);
+        }
+        write(bus, 0x3001, 0, nodes[0])?;
+        for (axis, verified) in self.axes.iter_mut().zip(verified) {
+            if let Some(control) = axis.control.as_mut() {
+                control.setup_verified = verified;
+            }
+        }
+        Ok(())
+    }
+
+    /// The reading of axis `number` from its last status, if it has a target and has reported.
+    fn publish(&self, number: usize, io: &mut Io) {
+        let axis = &self.axes[number];
+        if let (Some(target), Some(status), Some(control)) = (axis.target, axis.status, axis.control)
+        {
+            io.set(target, Value::Axis(reading(status, control.motion())));
+        }
+    }
+}
+
+/// An SDO value as the drive takes it: little-endian, of its object's width.
+trait Wire: Copy + std::fmt::Debug {
+    fn bytes(self) -> Vec<u8>;
+    fn from_bytes(bytes: &[u8]) -> Option<Self>;
+}
+
+macro_rules! wire {
+    ($($type:ty),*) => {$(
+        impl Wire for $type {
+            fn bytes(self) -> Vec<u8> {
+                self.to_le_bytes().to_vec()
+            }
+            fn from_bytes(bytes: &[u8]) -> Option<Self> {
+                Some(<$type>::from_le_bytes(bytes.try_into().ok()?))
+            }
+        }
+    )*};
+}
+
+wire!(u8, i8, u16, i16, u32, i32);
+
+fn write<T: Wire>(bus: &mut dyn Startup, index: u16, subindex: u8, value: T) -> Result<(), String> {
+    bus.sdo_write(index, subindex, &value.bytes())
+        .map_err(|error| format!("writing {index:#06X}:{subindex:02X} = {value:?}: {error}"))
+}
+
+fn read<T: Wire>(bus: &mut dyn Startup, index: u16, subindex: u8) -> Result<T, String> {
+    let bytes = bus
+        .sdo_read(index, subindex)
+        .map_err(|error| error.to_string())?;
+    T::from_bytes(&bytes).ok_or_else(|| {
+        format!(
+            "{} bytes where a {} was expected",
+            bytes.len(),
+            std::any::type_name::<T>()
+        )
+    })
+}
+
+/// Map `entries` into the PDO at `pdo` for `axis`. The count goes to 0 first, because a
+/// mapping object takes entry writes only while it declares none.
+fn write_mapping(
+    bus: &mut dyn Startup,
+    pdo: u16,
+    entries: &[MappingEntry],
+    axis: usize,
+) -> Result<(), String> {
+    write(bus, pdo, 0, 0_u8)?;
+    for (subindex, entry) in (1_u8..).zip(entries) {
+        write(bus, pdo, subindex, mapping_value(*entry, axis))?;
+    }
+    write(bus, pdo, 0, entries.len() as u8)
+}
+
+/// Assign one PDO per axis, starting at `first_pdo`, to the sync manager whose assignment
+/// object is `assign`.
+fn write_assignment(bus: &mut dyn Startup, assign: u16, first_pdo: u16) -> Result<(), String> {
+    write(bus, assign, 0, 0_u8)?;
+    for axis in 0..AXES {
+        let pdo = first_pdo + axis as u16 * AXIS_PDO_OFFSET;
+        write(bus, assign, axis as u8 + 1, pdo)?;
+    }
+    write(bus, assign, 0, AXES as u8)
+}
+
+/// Write `config`'s 0x6000-range objects into `axis`'s copy of them, and set and verify the
+/// position scale and the Quick Stop option `stop` relies on. Returns whether both are
+/// verified, or the first of the other writes the drive refused.
+fn configure_axis(bus: &mut dyn Startup, axis: usize, config: &AxisConfig) -> Result<bool, String> {
+    let offset = axis as u16 * AXIS_OBJECT_OFFSET;
+    // First, because every position and speed below is in the increments it defines.
+    let scale_verified = set_scale(bus, axis, config.increments_per_revolution);
+    write(bus, 0x6081 + offset, 0, velocity_value(config.speed))?;
+    write(bus, 0x6083 + offset, 0, acceleration_value(config.acceleration))?;
+    write(bus, 0x6084 + offset, 0, acceleration_value(config.acceleration))?;
+    write(bus, 0x607D + offset, 1, config.min_position)?;
+    write(bus, 0x607D + offset, 2, config.max_position)?;
+    let homing = &config.homing;
+    write(bus, 0x6098 + offset, 0, homing.method)?;
+    write(bus, 0x6099 + offset, 1, velocity_value(homing.switch_speed))?;
+    if let Some(zero_speed) = homing.zero_speed {
+        write(bus, 0x6099 + offset, 2, velocity_value(zero_speed))?;
+    }
+    write(bus, 0x609A + offset, 0, acceleration_value(homing.acceleration))?;
+
+    // Tolerated rather than failing the start, as for the iX7NH's Halt option: the axis stays
+    // readable, and `home` and `move_to` refuse until this is verified.
+    let written = bus.sdo_write(0x605A + offset, 0, &QUICK_STOP_STAYS_ENABLED.to_le_bytes());
+    let readback = read::<i16>(bus, 0x605A + offset, 0);
+    let stop_verified = written.is_ok() && readback == Ok(QUICK_STOP_STAYS_ENABLED);
+    if !stop_verified {
+        error!(
+            "ECOMODUL axis {} motion blocked: Quick Stop option 0x605A write={written:?}, \
+             readback={readback:?}; expected {QUICK_STOP_STAYS_ENABLED}",
+            axis + 1
+        );
+    }
+    Ok(scale_verified && stop_verified)
+}
+
+/// Set `axis`'s position scale (0x608F) to `increments_per_revolution` and verify it.
+/// Subindex 2 (motor revolutions) is not checked: the manual (§5.11.8) gives subindex 1 on the
+/// ECOMODUL as increments per one revolution, and the bench confirmed it on an axis whose
+/// subindex 2 reads 2. Tolerated like the Quick Stop option rather than failing the start.
+fn set_scale(bus: &mut dyn Startup, axis: usize, increments_per_revolution: u32) -> bool {
+    let index = 0x608F + axis as u16 * AXIS_OBJECT_OFFSET;
+    let written = bus.sdo_write(index, 1, &increments_per_revolution.to_le_bytes());
+    let increments = read::<u32>(bus, index, 1);
+    let verified = written.is_ok() && increments == Ok(increments_per_revolution);
+    if !verified {
+        error!(
+            "ECOMODUL axis {} motion blocked: position scale 0x{index:04X} write={written:?}, \
+             increments={increments:?}; expected {increments_per_revolution} increments per \
+             revolution",
+            axis + 1
+        );
+    }
+    verified
+}
+
+/// Write `inputs` to the input functions (0x2169:01) and polarity (0x2170:01) of the axis the
+/// axis switch selects. A refusal is logged and left to `inputs_verified` to block motion,
+/// like the position scale, so the axis stays readable.
+fn write_inputs(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) {
+    for (index, value) in [(0x2169, inputs.functions()), (0x2170, inputs.polarity())] {
+        if let Err(error) = bus.sdo_write(index, 1, &value.to_le_bytes()) {
+            error!(
+                "ECOMODUL axis {}: writing 0x{index:04X}:01 = {value:#010x} failed: {error:?}",
+                axis + 1
+            );
+        }
+    }
+}
+
+/// Whether the axis the axis switch selects reads back `inputs`' functions and polarity.
+fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -> bool {
+    let functions = read::<u32>(bus, 0x2169, 1);
+    let polarity = read::<u32>(bus, 0x2170, 1);
+    let verified = functions == Ok(inputs.functions()) && polarity == Ok(inputs.polarity());
+    if !verified {
+        error!(
+            "ECOMODUL axis {} motion blocked: input functions 0x2169:01={functions:?}, \
+             polarity 0x2170:01={polarity:?}; expected {:#010x} and {:#010x}",
+            axis + 1,
+            inputs.functions(),
+            inputs.polarity()
+        );
+    }
+    verified
+}
+
+impl Device for Ecomodul {
+    fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
+        match moment {
+            Moment::PreOp => self.init(bus),
+            // Any granted size is taken; see `image`.
+            Moment::BeforeSafeOp => {
+                self.image = bus.image_sizes();
+                Ok(())
+            }
+            Moment::Op => {
+                // The image the module actually granted; a short one leaves an axis unread
+                // rather than panicking, so say so where it can be seen.
+                info!(
+                    "ECOMODUL in OP: {} B out, {} B in",
+                    self.image.1, self.image.0
+                );
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn decode(&mut self, inputs: &[u8], io: &mut Io) {
+        for number in 0..AXES {
+            let axis = &mut self.axes[number];
+            let status = inputs.get(number * TX_BYTES..).and_then(decode_axis);
+            axis.status = status;
+            if let (Some(conditions), Some(control)) = (axis.conditions, axis.control) {
+                // An axis without process data keeps its last level: unknown is not
+                // fault-free.
+                if let Some(status) = status {
+                    state(io, conditions.drive_fault, status.is_faulted());
+                }
+                // What the motion control's last step left.
+                state(io, conditions.homing_failed, control.homing_failed);
+                state(io, conditions.power_lost, control.power_lost);
+            }
+            if let (Some(fault), Some(status)) = (axis.unwired_fault, status) {
+                state(io, fault, status.is_faulted());
+            }
+            self.publish(number, io);
+        }
+        self.seen = true;
+        self.decoded = true;
+    }
+
+    fn apply(&mut self, target: Local, value: Value, io: &mut Io) -> Result<(), Reason> {
+        let number = self
+            .axes
+            .iter()
+            .position(|axis| axis.target == Some(target))
+            .expect("the cycle applies only to declared targets");
+        let axis = &mut self.axes[number];
+        let status = axis.status;
+        let control = axis
+            .control
+            .as_mut()
+            .expect("an axis with a target has motion control");
+        match value.axis_command()? {
+            AxisCommand::Enable => control.enable(status)?,
+            AxisCommand::Disable => control.disable(),
+            AxisCommand::Home => control.home(status)?,
+            AxisCommand::MoveTo {
+                position,
+                speed: None,
+                acceleration: None,
+            } => control.move_to(status, position)?,
+            // The drive's speed and acceleration are written once at startup.
+            AxisCommand::MoveTo { .. } => return Err(Reason::Device("fixed_speed")),
+            AxisCommand::Stop => control.stop(),
+            AxisCommand::ResetFault => control.reset_fault(status)?,
+            AxisCommand::Hold | AxisCommand::Resume | AxisCommand::MoveProfile { .. } => {
+                return Err(Reason::Device("unsupported"));
+            }
+        }
+        // A queued request shows before the cycle takes it.
+        self.publish(number, io);
+        Ok(())
+    }
+
+    /// The driver takes every command while the exchange fails, against the last status it
+    /// read; the motion control acts on it once the drive reports again.
+    fn accepts_without_exchange(&self, _target: Local, _value: &Value) -> bool {
+        true
+    }
+
+    fn encode(&mut self, outputs: &mut [u8]) {
+        if !self.seen {
+            return;
+        }
+        let stepping = std::mem::take(&mut self.decoded);
+        for (number, axis) in self.axes.iter_mut().enumerate() {
+            if stepping {
+                axis.command = match (axis.control.as_mut(), axis.status) {
+                    (Some(control), Some(status)) => control.step(status),
+                    _ => Command::DISABLED,
+                };
+            }
+            if let Some(image) = outputs.get_mut(number * RX_BYTES..) {
+                axis.command.encode(image);
+            }
+        }
+    }
+}
+
+/// The model `ECOMODUL`.
+pub struct EcomodulFactory;
+
+/// The device's table: one `[device.axis.<n>]` table per axis that has a signal.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeviceTable {
+    #[serde(default)]
+    axis: BTreeMap<String, AxisConfig>,
+}
+
+/// A signal's table: which axis it is.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AxisWiring {
+    axis: usize,
+}
+
+impl Factory for EcomodulFactory {
+    fn models(&self) -> Vec<&'static str> {
+        vec!["ECOMODUL"]
+    }
+
+    fn is(&self, _model: &str, found: &Identity) -> bool {
+        found.name == bus_name()
+    }
+
+    fn bind(&self, _model: &str, binder: &mut Binder) -> Result<Box<dyn Device>, String> {
+        let table: DeviceTable = binder.config()?;
+        let mut configs: [Option<AxisConfig>; AXES] = [None; AXES];
+        for (key, config) in table.axis {
+            let number = key
+                .parse::<usize>()
+                .ok()
+                .filter(|number| (1..=AXES).contains(number))
+                .ok_or_else(|| format!("axis.{key}: the ECOMODUL has axes 1..={AXES}"))?;
+            config
+                .validate()
+                .map_err(|problem| format!("ECOMODUL axis {number}: {problem}"))?;
+            configs[number - 1] = Some(config);
+        }
+        let mut wired: [Option<Wired>; AXES] = [None; AXES];
+        for entry in binder.entries() {
+            let AxisWiring { axis: number } = entry.config()?;
+            if !(1..=AXES).contains(&number) {
+                return Err(entry.error(format_args!(
+                    "axis {number} is not one of the ECOMODUL's axes 1..={AXES}"
+                )));
+            }
+            if wired[number - 1].is_some() {
+                return Err(entry.error(format_args!("axis {number} already has a signal")));
+            }
+            if configs[number - 1].is_none() {
+                return Err(entry.error(format_args!(
+                    "axis {number} has no [device.axis.{number}] table"
+                )));
+            }
+            let target = binder.target(
+                entry,
+                TargetKind::Axis,
+                Value::Axis(AxisReading::INITIAL),
+                None,
+            )?;
+            binder.unit(target, "inc");
+            let conditions = Conditions {
+                drive_fault: binder.condition_of(target, DRIVE_FAULT),
+                homing_failed: binder.condition_of(target, HOMING_FAILED),
+                power_lost: binder.condition_of(target, POWER_LOST),
+            };
+            wired[number - 1] = Some(Wired { target, conditions });
+        }
+        for number in 1..=AXES {
+            if configs[number - 1].is_some() && wired[number - 1].is_none() {
+                return Err(format!(
+                    "axis {number} has a [device.axis.{number}] table but no signal"
+                ));
+            }
+        }
+        let unwired: [Option<Local>; AXES] = std::array::from_fn(|axis| {
+            wired[axis]
+                .is_none()
+                .then(|| binder.condition(&format!("axis_{}.{DRIVE_FAULT}", axis + 1)))
+        });
+        Ok(Box::new(Ecomodul::new(std::array::from_fn(|axis| {
+            (configs[axis], wired[axis], unwired[axis])
+        }))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> AxisConfig {
+        AxisConfig {
+            increments_per_revolution: 8000,
+            homing: HomingConfig {
+                method: -17,
+                switch_speed: 4000,
+                zero_speed: None,
+                acceleration: 80_000,
+                end_stop: Some(EndStopCurrent {
+                    current: 2000,
+                    time_ms: 100,
+                }),
+            },
+            inputs: InputSwitches::default(),
+            min_position: 0,
+            max_position: 100_000,
+            speed: 16_000,
+            acceleration: 160_000,
+        }
+    }
+
+    // -- input switches --
+
+    const fn switch(input: u8, normally_closed: bool) -> Option<InputSwitch> {
+        Some(InputSwitch {
+            input,
+            normally_closed,
+        })
+    }
+
+    /// Every switch wired, so a homing method is never refused for a missing one.
+    const EVERY_SWITCH: InputSwitches = InputSwitches {
+        positive_limit: switch(1, false),
+        negative_limit: switch(2, false),
+        reference: switch(3, false),
+    };
+
+    /// Homing on the positive limit switch, wired to `input`.
+    fn homing_on_positive_limit(input: u8) -> AxisConfig {
+        AxisConfig {
+            homing: HomingConfig {
+                method: 18,
+                zero_speed: Some(800),
+                end_stop: None,
+                ..config().homing
+            },
+            inputs: InputSwitches {
+                positive_limit: switch(input, false),
+                ..InputSwitches::default()
+            },
+            ..config()
+        }
+    }
+
+    #[test]
+    fn each_switch_puts_its_function_in_its_inputs_nibble() {
+        let inputs = InputSwitches {
+            positive_limit: switch(1, false),
+            negative_limit: switch(2, false),
+            reference: switch(8, false),
+        };
+        assert_eq!(inputs.functions(), 0x5000_0043);
+        // The bench's axis 2: its positive limit switch on the module's input 3.
+        let axis_2 = InputSwitches {
+            positive_limit: switch(3, false),
+            ..InputSwitches::default()
+        };
+        assert_eq!(axis_2.functions(), 0x0000_0300);
+    }
+
+    #[test]
+    fn only_normally_closed_switches_set_their_polarity_bit() {
+        let inputs = InputSwitches {
+            positive_limit: switch(1, false),
+            negative_limit: switch(2, true),
+            reference: switch(5, true),
+        };
+        assert_eq!(inputs.polarity(), 0b1_0010);
+    }
+
+    #[test]
+    fn inputs_nobody_names_get_no_function() {
+        assert_eq!(InputSwitches::default().functions(), 0);
+        assert_eq!(InputSwitches::default().polarity(), 0);
+    }
+
+    #[test]
+    fn homing_on_a_limit_switch_needs_that_switch() {
+        assert!(homing_on_positive_limit(1).validate().is_ok());
+        let unwired = AxisConfig {
+            inputs: InputSwitches::default(),
+            ..homing_on_positive_limit(1)
+        };
+        let error = unwired.validate().unwrap_err();
+        assert!(error.contains("positive_limit"), "{error}");
+    }
+
+    #[test]
+    fn homing_on_the_reference_switch_needs_it_and_not_a_limit_switch() {
+        let on_reference = AxisConfig {
+            homing: HomingConfig {
+                method: 19,
+                ..homing_on_positive_limit(1).homing
+            },
+            ..homing_on_positive_limit(1)
+        };
+        let error = on_reference.validate().unwrap_err();
+        assert!(error.contains("reference"), "{error}");
+        let wired = AxisConfig {
+            inputs: InputSwitches {
+                reference: switch(2, false),
+                ..InputSwitches::default()
+            },
+            ..on_reference
+        };
+        assert!(wired.validate().is_ok());
+    }
+
+    #[test]
+    fn an_input_the_drive_does_not_have_is_refused() {
+        for input in [0, INPUTS + 1] {
+            let error = homing_on_positive_limit(input).validate().unwrap_err();
+            assert!(error.contains("input"), "input {input}: {error}");
+        }
+    }
+
+    #[test]
+    fn two_switches_on_one_input_are_refused() {
+        let shared = AxisConfig {
+            inputs: InputSwitches {
+                positive_limit: switch(1, false),
+                reference: switch(1, false),
+                ..InputSwitches::default()
+            },
+            ..homing_on_positive_limit(1)
+        };
+        let error = shared.validate().unwrap_err();
+        assert!(
+            error.contains("positive_limit") && error.contains("reference"),
+            "{error}"
+        );
+    }
+
+    // -- configuration --
+
+    #[test]
+    fn speeds_and_accelerations_convert_to_the_drives_units() {
+        // Manual 0x6081: at 8000 inc/rev, 1000 rpm (133 333 inc/s) is about 8 533 333.
+        assert_eq!(velocity_value(133_333), 8_533_312);
+        // Manual 0x6083: 80 000 is about 1000 rad/s² at 8000 inc/rev, i.e. 1 273 239 inc/s².
+        assert_eq!(acceleration_value(1_280_000), 80_000);
+    }
+
+    #[test]
+    fn a_configuration_the_drive_cannot_take_is_refused() {
+        let cases: [(&str, fn(&mut AxisConfig)); 12] = [
+            ("scale", |c| c.increments_per_revolution = 0),
+            ("scale", |c| {
+                c.increments_per_revolution = i32::MAX as u32 + 1
+            }),
+            ("limits", |c| c.max_position = c.min_position),
+            ("speed", |c| c.speed = 0),
+            ("speed", |c| c.speed = MAX_VELOCITY_VALUE / 64 + 1),
+            ("acceleration", |c| c.acceleration = 15),
+            ("method", |c| c.homing.method = 35),
+            ("end stop current", |c| {
+                c.homing.end_stop.as_mut().unwrap().current = 16384
+            }),
+            ("end stop time", |c| {
+                c.homing.end_stop.as_mut().unwrap().time_ms = 1024
+            }),
+            ("zero_speed set for an end stop method", |c| {
+                c.homing.zero_speed = Some(1000)
+            }),
+            ("zero_speed missing for a switch method", |c| {
+                c.homing.method = 17;
+                c.homing.end_stop = None
+            }),
+            ("zero_speed", |c| {
+                c.homing.method = 17;
+                c.homing.end_stop = None;
+                c.homing.zero_speed = Some(0)
+            }),
+        ];
+        for (what, break_it) in cases {
+            let mut broken = config();
+            break_it(&mut broken);
+            assert!(broken.validate().is_err(), "a bad {what} was accepted");
+        }
+        assert!(config().validate().is_ok());
+    }
+
+    #[test]
+    fn only_homing_methods_that_search_the_reference_point_take_a_zero_speed() {
+        let with_zero_speed = |method| {
+            let mut config = config();
+            config.inputs = EVERY_SWITCH;
+            config.homing.method = method;
+            config.homing.zero_speed = Some(1000);
+            if !uses_end_stop(method) {
+                config.homing.end_stop = None;
+            }
+            config.validate().is_ok()
+        };
+        for method in [1, 17, 32, -1] {
+            assert!(
+                with_zero_speed(method),
+                "method {method} refused zero_speed"
+            );
+        }
+        for method in [-17, -18, 34] {
+            assert!(!with_zero_speed(method), "method {method} took zero_speed");
+        }
+    }
+
+    #[test]
+    fn only_end_stop_homing_methods_take_an_end_stop_current() {
+        let with_end_stop = |method, end_stop| {
+            let mut config = config();
+            config.inputs = EVERY_SWITCH;
+            config.homing.method = method;
+            config.homing.zero_speed = uses_zero_speed(method).then_some(1000);
+            config.homing.end_stop = end_stop;
+            config.validate().is_ok()
+        };
+        let current = Some(EndStopCurrent {
+            current: 2000,
+            time_ms: 100,
+        });
+        for method in [-1, -2, -17, -18] {
+            assert!(with_end_stop(method, current), "method {method} refused it");
+            assert!(
+                !with_end_stop(method, None),
+                "method {method} ran without it"
+            );
+        }
+        for method in [1, 18, 34] {
+            assert!(with_end_stop(method, None), "method {method} needed it");
+            assert!(!with_end_stop(method, current), "method {method} took it");
+        }
+    }
+
+    // -- process data --
+
+    /// One axis's input image: statusword, mode display, position, velocity, error code.
+    fn image(statusword: u16, mode: i8, position: i32, velocity: i32, error_code: u16) -> Vec<u8> {
+        let mut bytes = statusword.to_le_bytes().to_vec();
+        bytes.push(mode as u8);
+        bytes.extend(position.to_le_bytes());
+        bytes.extend(velocity.to_le_bytes());
+        bytes.extend(error_code.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn the_statuswords_read_off_the_bench_unit_decode_to_their_states() {
+        // Axis 1 was in an encoder fault (E00) and axis 2 idle when scanned, 2026-11-04.
+        assert_eq!(DriveState::from_statusword(0x0018), Some(DriveState::Fault));
+        assert_eq!(
+            DriveState::from_statusword(0x0031),
+            Some(DriveState::ReadyToSwitchOn)
+        );
+    }
+
+    #[test]
+    fn every_cia402_state_decodes_whatever_its_undefined_bits_hold() {
+        let cases = [
+            (0x0000, DriveState::NotReadyToSwitchOn),
+            (0x0040, DriveState::SwitchOnDisabled),
+            (0x0021, DriveState::ReadyToSwitchOn),
+            (0x0023, DriveState::SwitchedOn),
+            (0x0027, DriveState::OperationEnabled),
+            (0x0007, DriveState::QuickStopActive),
+            (0x000F, DriveState::FaultReactionActive),
+            (0x0008, DriveState::Fault),
+        ];
+        for (statusword, state) in cases {
+            // Bits 7 and up (warning, remote, target reached, ...) are not state bits.
+            assert_eq!(
+                DriveState::from_statusword(statusword | 0xFF90),
+                Some(state),
+                "{statusword:#06x}"
+            );
+        }
+        assert_eq!(DriveState::from_statusword(0x0001), None);
+    }
+
+    #[test]
+    fn each_axis_reads_its_own_slice_of_the_input_image() {
+        let mut inputs = image(0x0027, 1, -1234, 64, 0);
+        inputs.extend(image(0x0031, 0, 8000, 0, ENCODER_A));
+        let first = decode_axis(&inputs).unwrap();
+        assert_eq!(first.state(), Some(DriveState::OperationEnabled));
+        assert_eq!((first.mode, first.position, first.velocity), (1, -1234, 64));
+        let second = decode_axis(&inputs[TX_BYTES..]).unwrap();
+        assert_eq!(second.state(), Some(DriveState::ReadyToSwitchOn));
+        assert_eq!((second.position, second.error_code), (8000, ENCODER_A));
+        assert_eq!(first.error_code, 0);
+    }
+
+    #[test]
+    fn an_axis_the_image_is_too_short_for_reads_nothing_rather_than_panicking() {
+        let inputs = image(0x0031, 0, 0, 0, 0);
+        assert!(decode_axis(&inputs).is_some());
+        assert!(decode_axis(&inputs[TX_BYTES..]).is_none());
+        assert!(decode_axis(&inputs[..TX_BYTES - 1]).is_none());
+    }
+
+    #[test]
+    fn the_second_axis_maps_its_own_copy_of_each_object() {
+        assert_eq!(mapping_value((0x6041, 0, 16), 0), 0x6041_0010);
+        assert_eq!(mapping_value((0x6064, 0, 32), 1), 0x6864_0020);
+    }
+
+    const ENCODER_A: u16 = 0x7305;
+
+    #[test]
+    fn a_code_without_a_fault_is_not_a_fault_code() {
+        let status = decode_axis(&image(SWITCH_ON_DISABLED, 0, 0, 0, ENCODER_A)).unwrap();
+        let reading = reading(status, Control::new(config()).motion());
+        assert_eq!(reading.fault_code, None);
+    }
+
+    // -- motion control, one axis --
+
+    const OPERATION_ENABLED: u16 = 0x0027;
+    const FAULT: u16 = 0x0018;
+    const SWITCH_ON_DISABLED: u16 = 0x0040;
+
+    /// One axis's motion control and the status it last read, as the driver holds them.
+    struct TestAxis {
+        control: Control,
+        status: Option<AxisStatus>,
+    }
+
+    impl TestAxis {
+        /// A cycle in which the axis reports `statusword`; returns what the driver sends it.
+        fn cycle(&mut self, statusword: u16, mode: i8, velocity: i32) -> Command {
+            let status = decode_axis(&image(statusword, mode, 0, velocity, 0)).unwrap();
+            self.status = Some(status);
+            self.control.step(status)
+        }
+
+        fn enable(&mut self) -> Result<(), MotionError> {
+            self.control.enable(self.status)
+        }
+
+        fn home(&mut self) -> Result<(), MotionError> {
+            self.control.home(self.status)
+        }
+
+        fn move_to(&mut self, position: i32) -> Result<(), MotionError> {
+            self.control.move_to(self.status, position)
+        }
+
+        fn reset_fault(&mut self) -> Result<(), MotionError> {
+            self.control.reset_fault(self.status)
+        }
+
+        fn motion(&self) -> Motion {
+            self.control.motion()
+        }
+    }
+
+    /// An axis whose setup startup has verified.
+    fn movable() -> TestAxis {
+        let mut control = Control::new(config());
+        control.setup_verified = true;
+        TestAxis {
+            control,
+            status: None,
+        }
+    }
+
+    /// Enabled and walked to Operation Enabled.
+    fn enabled() -> TestAxis {
+        let mut axis = movable();
+        axis.enable().unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis
+    }
+
+    /// Enabled and homed, idle.
+    fn homed() -> TestAxis {
+        let mut axis = enabled();
+        axis.home().unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis.cycle(OPERATION_ENABLED, HOMING, 0);
+        axis.cycle(OPERATION_ENABLED, HOMING, 0);
+        axis.cycle(OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE, HOMING, 0);
+        axis.cycle(OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE, HOMING, 0);
+        axis
+    }
+
+    #[test]
+    fn the_power_stage_stays_off_until_enabled() {
+        let mut axis = movable();
+        assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
+    }
+
+    #[test]
+    fn enable_walks_the_drive_up_to_operation_enabled() {
+        let mut axis = movable();
+        axis.enable().unwrap();
+        assert_eq!(axis.cycle(0x0040, 0, 0).controlword, SHUTDOWN);
+        assert_eq!(axis.cycle(0x0021, 0, 0).controlword, SWITCH_ON);
+        assert_eq!(axis.cycle(0x0023, 0, 0).controlword, ENABLE_OPERATION);
+        assert!(!axis.motion().powered, "powered before Operation Enabled");
+        assert_eq!(
+            axis.cycle(OPERATION_ENABLED, 0, 0).controlword,
+            ENABLE_OPERATION
+        );
+        assert!(axis.motion().powered);
+    }
+
+    #[test]
+    fn motion_is_refused_until_the_setup_is_verified() {
+        let mut control = Control::new(config());
+        assert_eq!(control.home(None), Err(MotionError::SetupUnverified));
+        assert_eq!(control.move_to(None, 10), Err(MotionError::SetupUnverified));
+    }
+
+    #[test]
+    fn a_home_requested_before_enable_runs_once_the_axis_is_enabled() {
+        let mut axis = movable();
+        axis.home().unwrap();
+        assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
+        axis.enable().unwrap();
+        let command = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        assert_eq!(command.mode, HOMING);
+    }
+
+    #[test]
+    fn homing_starts_once_the_drive_shows_homing_mode_and_ends_homed() {
+        let mut axis = enabled();
+        axis.home().unwrap();
+        let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        assert_eq!((arm.mode, arm.controlword & START), (HOMING, 0));
+        let start = axis.cycle(OPERATION_ENABLED, HOMING, 0);
+        assert_eq!(start.controlword & START, START);
+        let running = axis.cycle(OPERATION_ENABLED, HOMING, 0);
+        assert_eq!(running.controlword & START, START);
+        let done = axis.cycle(OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE, HOMING, 0);
+        assert_eq!(done.controlword & START, 0, "Homing Start was not dropped");
+        let after = axis.cycle(OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE, HOMING, 0);
+        assert_eq!(after.mode, PROFILE_POSITION);
+        let motion = axis.motion();
+        assert!(motion.homed);
+        assert_eq!(motion.activity, Activity::Idle);
+    }
+
+    #[test]
+    fn a_homing_attained_bit_left_high_does_not_end_a_new_homing_run_at_once() {
+        let mut axis = enabled();
+        axis.home().unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        let stale = OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE;
+        axis.cycle(stale, HOMING, 0);
+        axis.cycle(stale, HOMING, 0);
+        assert!(!axis.motion().homed, "a stale Homing Attained ended the run");
+    }
+
+    #[test]
+    fn a_homing_error_leaves_the_axis_unhomed_and_says_so() {
+        let mut axis = enabled();
+        axis.home().unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis.cycle(OPERATION_ENABLED, HOMING, 0);
+        axis.cycle(OPERATION_ENABLED | HOMING_ERROR, HOMING, 0);
+        let motion = axis.motion();
+        assert!(!motion.homed);
+        assert!(motion.homing_failed);
+    }
+
+    #[test]
+    fn a_move_is_refused_until_the_axis_is_enabled_and_homed() {
+        assert_eq!(movable().move_to(10), Err(MotionError::NotEnabled));
+        assert_eq!(enabled().move_to(10), Err(MotionError::NotHomed));
+        assert_eq!(homed().move_to(10), Ok(()));
+    }
+
+    #[test]
+    fn a_target_outside_the_travel_limits_is_refused() {
+        let mut axis = homed();
+        assert_eq!(axis.move_to(-1), Err(MotionError::OutOfRange));
+        assert_eq!(axis.move_to(100_001), Err(MotionError::OutOfRange));
+        assert_eq!(axis.move_to(100_000), Ok(()));
+    }
+
+    #[test]
+    fn a_second_command_while_one_is_queued_is_refused() {
+        let mut axis = homed();
+        axis.move_to(10).unwrap();
+        assert_eq!(axis.move_to(20), Err(MotionError::Busy));
+        assert_eq!(axis.home(), Err(MotionError::Busy));
+    }
+
+    #[test]
+    fn a_move_sends_its_setpoint_once_and_ends_at_target_reached() {
+        let mut axis = homed();
+        axis.move_to(5000).unwrap();
+        let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        assert_eq!(arm.target, 5000);
+        assert_eq!(arm.controlword & START, 0, "setpoint sent before arming");
+        let send = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        assert_eq!(send.controlword & START, START);
+        let acked = axis.cycle(OPERATION_ENABLED | ACKNOWLEDGE, PROFILE_POSITION, 100);
+        assert_eq!(
+            acked.controlword & START,
+            0,
+            "New Setpoint not dropped after the acknowledge"
+        );
+        assert_eq!(axis.motion().activity, Activity::Moving);
+        axis.cycle(OPERATION_ENABLED | TARGET_REACHED, PROFILE_POSITION, 0);
+        assert_eq!(axis.motion().activity, Activity::Idle);
+    }
+
+    #[test]
+    fn stop_brakes_with_quick_stop_and_returns_to_operation_enabled_still_homed() {
+        let mut axis = homed();
+        axis.move_to(5000).unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis.cycle(OPERATION_ENABLED | ACKNOWLEDGE, PROFILE_POSITION, 100);
+        axis.control.stop();
+        assert_eq!(
+            axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 100).controlword,
+            QUICK_STOP
+        );
+        assert_eq!(
+            axis.cycle(0x0007, PROFILE_POSITION, 50).controlword,
+            QUICK_STOP
+        );
+        assert_eq!(
+            axis.cycle(0x0007, PROFILE_POSITION, 0).controlword,
+            ENABLE_OPERATION
+        );
+        let motion = axis.motion();
+        assert!(motion.enabled && motion.homed);
+        assert_eq!(motion.activity, Activity::Idle);
+    }
+
+    #[test]
+    fn stopping_an_idle_axis_does_nothing() {
+        let mut axis = homed();
+        axis.control.stop();
+        assert_eq!(
+            axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0).controlword,
+            ENABLE_OPERATION
+        );
+    }
+
+    #[test]
+    fn stopping_a_homing_run_leaves_the_axis_unhomed() {
+        let mut axis = enabled();
+        axis.home().unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis.control.stop();
+        assert!(!axis.motion().homed);
+    }
+
+    #[test]
+    fn a_fault_stays_latched_and_needs_a_new_enable() {
+        let mut axis = homed();
+        let controlwords: Vec<u16> = (0..4).map(|_| axis.cycle(FAULT, 0, 0).controlword).collect();
+        assert_eq!(controlwords, [DISABLE_VOLTAGE; 4]);
+        assert!(!axis.motion().enabled, "a fault left the axis enabled");
+        assert_eq!(axis.enable(), Err(MotionError::Faulted), "enabled while faulted");
+    }
+
+    #[test]
+    fn an_explicit_reset_sends_one_pulse_and_discards_the_reference() {
+        let mut axis = homed();
+        axis.cycle(FAULT, 0, 0);
+        axis.reset_fault().unwrap();
+        assert_eq!(axis.reset_fault(), Err(MotionError::Busy));
+        let controlwords: Vec<u16> = (0..3).map(|_| axis.cycle(FAULT, 0, 0).controlword).collect();
+        assert_eq!(controlwords, [FAULT_RESET, DISABLE_VOLTAGE, DISABLE_VOLTAGE]);
+        let motion = axis.motion();
+        assert!(!motion.homed, "a reset kept the reference");
+        assert_eq!(motion.activity, Activity::Idle);
+    }
+
+    #[test]
+    fn a_reset_without_a_drive_fault_is_refused_and_keeps_the_reference() {
+        let mut axis = homed();
+        assert_eq!(axis.reset_fault(), Err(MotionError::NotFaulted));
+        assert!(axis.motion().homed);
+        assert_eq!(movable().reset_fault(), Err(MotionError::NotFaulted));
+    }
+
+    #[test]
+    fn a_reset_is_refused_while_the_axis_still_moves() {
+        let mut axis = homed();
+        axis.cycle(FAULT, 0, 120);
+        assert_eq!(axis.reset_fault(), Err(MotionError::Busy));
+        assert!(axis.motion().homed);
+    }
+
+    #[test]
+    fn a_reset_the_drive_no_longer_needs_sends_no_pulse_later() {
+        let mut axis = homed();
+        axis.cycle(FAULT, 0, 0);
+        axis.reset_fault().unwrap();
+        assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
+        assert_eq!(axis.cycle(FAULT, 0, 0).controlword, DISABLE_VOLTAGE);
+    }
+
+    #[test]
+    fn losing_the_power_stage_unasked_disables_the_axis_but_keeps_its_reference() {
+        let mut axis = homed();
+        axis.cycle(0x0040, 0, 0);
+        let motion = axis.motion();
+        assert!(!motion.enabled);
+        assert!(motion.homed);
+        assert!(axis.control.power_lost);
+        assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
+    }
+
+    #[test]
+    fn disable_switches_off_at_once_and_keeps_the_reference() {
+        let mut axis = homed();
+        axis.move_to(5000).unwrap();
+        axis.control.disable();
+        assert_eq!(
+            axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0).controlword,
+            DISABLE_VOLTAGE
+        );
+        let motion = axis.motion();
+        assert!(motion.homed);
+        assert!(!motion.powered);
+        assert_eq!(motion.activity, Activity::Idle);
+    }
+}

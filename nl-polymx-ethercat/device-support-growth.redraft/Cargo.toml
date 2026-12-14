@@ -1,0 +1,19 @@
+# Spike: the prototype's port and realtime crates with an open device interface, and the
+# current machine's drivers ported onto it. Throwaway; see ../device-support-growth.md.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+ethercat-port = { path = "crates/ethercat-port" }
+ethercat-realtime = { path = "crates/ethercat-realtime", default-features = false }
+rtrb = "0.4.1"
+triple_buffer = "9.0.1"
+serde = { version = "1.0", features = ["derive"] }
+toml = { version = "0.8", features = ["preserve_order"] }
+log = "0.4"

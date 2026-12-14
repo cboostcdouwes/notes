@@ -1,0 +1,16 @@
+[package]
+name = "ethercat-devices-beckhoff"
+description = "Beckhoff devices behind the device interface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+serde.workspace = true
+toml.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+ethercat-testkit = { path = "../ethercat-testkit" }

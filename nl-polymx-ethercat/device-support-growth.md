@@ -207,12 +207,12 @@ why. Rows marked *other decision* are not judged here; see *Related decisions*.
 | P1 | Process (from round 2's bias check): short-lived device branches, merged to the main line before the next device branch starts from it | D12's reason without a design change: fewer and smaller meetings in shared files | Needs a main line that half-finished device work can live on (a feature flag or an unlisted device). Not measured; the check counted `feature/beckhoff-ek1960` merged into the deploy branch at least four times | cheap | add-on to any seam: open |
 | A2 | The device interface in a crate of its own (from the spike and the bias check after it): device crates depend on it and on the port, not on the realtime crate | Keeps a device crate from depending on the crate that can pull in EtherCrab; a smaller thing to review when the interface changes | One more crate; the simulated ring's device trait has to move with it | cheap | add-on to O1, O3, K4, K6; not built |
 | A3 | Rule handles that come with a kind (from the bias check after the spike): the crate that defines a kind of target supplies the rules' handle and view for it | A new kind then needs no edit of the rule interface (misfit 6); belongs with the kinds child decision | The port's value type is still edited per kind unless that child decides otherwise | costly | add-on, open with the kinds child; not drafted |
-| A4 | **The user's proposal (2026-12-14):** the binder takes everything a factory doesn't need for the hardware. A factory gets, per signal, only the device's own keys and returns what the channel is (kind, initial value, range, unit); the binder holds the name and the group, makes the target and prefixes error texts | D17 for names and groups; D2 | A cross-reference between a device's table and one of its signals (the EK1960's stop trigger) becomes a key on the signal. Does not cover the port's kinds and value types in device code | cheap | not judged yet; add-on to O1, O3, K4, K6 |
-| U1 | One binding seam for devices and rules (researcher, 2026-12-14, after the user's "some parts could become unified"): one registry of kinds by name, one binder that both declares targets and resolves them by name, one call for a command to a target whoever owns it (a rule's held guard today has a path of its own: `Binding::Guard`, `Rule::may_apply`) | D13 (two registries, two binders and two command paths become one each); D17 (one place that knows names) | A device and a rule keep different calls in the period (a device has a process image and a start-up, a rule reads other parts' targets). Not F3: kinds, outcomes and the rules' precedence stay in the core | costly | not judged yet; variant of O1, O3 |
-| U2 | Conditions as targets, events as changes of targets (researcher, 2026-12-14): a device's fault is a digital target it declares at binding; the port reports a change of any target | Removes `raise` and `clear` and the condition codes (misfits 4, 5); a rule can read a device's fault; change notification, which the port lacks (*Lost function*), comes by the same means | A target no signal of the machine file names needs a naming rule; the event queue's size with many changing targets; the bus's and the rules' own conditions need a home. **The user (2026-12-14):** "The proposal has an events queue, couldn't that be used to pass watched change events?" It can: a change event is droppable as a condition is (the state buffer holds the current value, `events_lost` says when to read it again), outcomes keep their reserved slots. A value that changes every period (a position in a move, a distance) must not be watched or the queue fills. Open: whether the watched set is fixed by kind or chosen by a client | one-way once clients use it (port and wire form) | not judged yet; variant of O1, O3 |
+| A4 | **The user's proposal (2026-12-14):** the binder takes everything a factory doesn't need for the hardware. A factory gets, per signal, only the device's own keys and returns what the channel is (kind, initial value, range, unit); the binder holds the name and the group, makes the target and prefixes error texts | D17 for names and groups; D2 | A cross-reference between a device's table and one of its signals (the EK1960's stop trigger) becomes a key on the signal. Does not cover the port's kinds and value types in device code | cheap | not judged yet; add-on to O1, O3, K4, K6; drafted with U1 (*The redraft*) |
+| U1 | One binding seam for devices and rules (researcher, 2026-12-14, after the user's "some parts could become unified"): one registry of kinds by name, one binder that both declares targets and resolves them by name, one call for a command to a target whoever owns it (a rule's held guard today has a path of its own: `Binding::Guard`, `Rule::may_apply`) | D13 (two registries, two binders and two command paths become one each); D17 (one place that knows names) | A device and a rule keep different calls in the period (a device has a process image and a start-up, a rule reads other parts' targets). Not F3: kinds, outcomes and the rules' precedence stay in the core | costly | not judged yet; variant of O1, O3; drafted (*The redraft*) |
+| U2 | Conditions as targets, events as changes of targets (researcher, 2026-12-14): a device's fault is a digital target it declares at binding; the port reports a change of any target | Removes `raise` and `clear` and the condition codes (misfits 4, 5); a rule can read a device's fault; change notification, which the port lacks (*Lost function*), comes by the same means | A target no signal of the machine file names needs a naming rule; the event queue's size with many changing targets; the bus's and the rules' own conditions need a home. **The user (2026-12-14):** "The proposal has an events queue, couldn't that be used to pass watched change events?" It can: a change event is droppable as a condition is (the state buffer holds the current value, `events_lost` says when to read it again), outcomes keep their reserved slots. A value that changes every period (a position in a move, a distance) must not be watched or the queue fills. Open: whether the watched set is fixed by kind or chosen by a client | one-way once clients use it (port and wire form) | not judged yet; variant of O1, O3; drafted with the watched set fixed by kind (*The redraft*) |
 | U3 | A command is a set of writes taken in one period or not at all (researcher, 2026-12-14) | Misfit 7: the light lift's both-or-neither move, a masked write of several outputs | One outcome per set; admission across several devices | costly | not judged yet; add-on |
-| S1 | A device does not declare its image sizes: it gets the sizes the ring granted before SAFE-OP and refuses the start there if it can't work with them (researcher, 2026-12-14) | Removes `Device::image_sizes` and the cycle's comparison, which two devices switch off for themselves (misfit 1) | The check moves into every device | cheap | not judged yet; add-on to O1, O3, K4, K6 |
-| S2 | Simulated devices out of the device factory, in a registry of their own (researcher, 2026-12-14) | Removes `Factory::simulated` and misfit 3; D9's "written from the manual, not from its driver" becomes a separate place | A second list per test or binary. **The user (2026-12-14):** "The simulated devices should probably be buit in the test, as mainly the full integration test would use simulated devices." So no registry: whoever wants a simulated ring builds it (`SimBus::with_ring` exists). The ring is then stated twice per test (machine file, list of simulated devices), and a simulated device no longer takes the device's table from the machine file. Checked against the spike: the simulated devices are used by the tests of every device crate, not mainly by the whole-machine test, and the proposal has a simulated server for the Python end-to-end tests (`ethercat-server-split-architecture-proposal.md:616`), which needs the same list from the machine's crate | cheap | not judged yet; add-on |
+| S1 | A device does not declare its image sizes: it gets the sizes the ring granted before SAFE-OP and refuses the start there if it can't work with them (researcher, 2026-12-14) | Removes `Device::image_sizes` and the cycle's comparison, which two devices switch off for themselves (misfit 1) | The check moves into every device | cheap | not judged yet; add-on to O1, O3, K4, K6; drafted (*The redraft*) |
+| S2 | Simulated devices out of the device factory, in a registry of their own (researcher, 2026-12-14) | Removes `Factory::simulated` and misfit 3; D9's "written from the manual, not from its driver" becomes a separate place | A second list per test or binary. **The user (2026-12-14):** "The simulated devices should probably be buit in the test, as mainly the full integration test would use simulated devices." So no registry: whoever wants a simulated ring builds it (`SimBus::with_ring` exists). The ring is then stated twice per test (machine file, list of simulated devices), and a simulated device no longer takes the device's table from the machine file. Checked against the spike: the simulated devices are used by the tests of every device crate, not mainly by the whole-machine test, and the proposal has a simulated server for the Python end-to-end tests (`ethercat-server-split-architecture-proposal.md:616`), which needs the same list from the machine's crate | cheap | not judged yet; add-on; drafted in the user's form (*The redraft*) |
 | S3 | Flat points instead of composite kinds (researcher, 2026-12-14, for the user's "simplified in some radical or tangential ways"): the port carries scalars (a level, an integer, an enumerated state); an axis is a named group of points and a move is a set of writes (U3) | No port edit per device family, which the spike needed for every family (D7 item of *The spike*); rule handles shrink to the scalar types (misfit 6) | Reopens the closed-kinds decision of 2026-11-11 (D7): what an axis is moves from a Rust type to a schema or a convention, and client typing has to come from that schema | one-way (port, wire form, clients) | not judged yet; belongs to the kinds child decision |
 | K17 | Sandboxed drivers with metered execution (WebAssembly with fuel). Unlikely: latency and tooling.. Merged into H2: the same, as WebAssembly | as H2 | as H2 | as H2 | merged into H2 |
 | K18 | A process per device group, joined to the cycle by shared-memory images (the proposal's "two processes" alternative, moved down a level). Unlikely.. Merged into K5: the same with a process per device group | as K5 | as K5 | as K5 | merged into K5 |
@@ -597,6 +597,96 @@ of the seam, so it scores in no row, and it is the finding that weighs most for 
 form (K6's ring type, K4's device tree, the data-driven and interpreter designs); that the simulated devices
 behave as the real ones do.
 
+### The redraft: the spike with one binder, no declared sizes, test-built rings and change events (after the spike)
+
+With the user's go-ahead ("redraft the spike with all four"), the spike's interface changed in four ways and every
+device ported again: A4 with U1, S1, S2 in the user's form (no registry), and U2 with the watched set fixed by
+kind. Composite kinds stay (S3 not built); a command to several targets (U3) not built. Where:
+`device-support-growth.redraft/` (`README.md`; the brief and the three porting reports in `porting/`). A copy of
+the spike, changed; the spike is as it was.
+
+**What ran** (2026-12-14, by the researcher, in the merged workspace):
+`cargo test --offline --workspace --no-default-features`: 234 tests, none failed. `cargo build --offline
+--workspace` (the EtherCrab bus included): compiles. Nothing ran on hardware. Five mutations, each restored
+afterwards, each failed a test: no change events; conditions not stamped every period; the terminal not checking
+its image; a rule's stated condition dropped; the machine file translated without the stop trigger.
+
+**What changed in the interface**
+
+| Item | Before (spike) | After (redraft) |
+|---|---|---|
+| One binder (A4, U1) | A list of factories and a separate `RuleKinds`; a factory got `Signal`s with name, kind and group; a rule had a binder of its own; a held guard had a command path of its own | One list, `Parts` (`bind.rs`), holds device factories and rule kinds. One `Binder` is given to both. A device walks `entries()`: per signal its own keys and nothing else, and declares the entry's target (kind, initial value, range, unit); the binder holds name and group and prefixes errors (`Entry::error`). A rule resolves targets by name and may declare targets of its own. One command path: the cycle's checks, then `apply` of the part that owns the target |
+| No declared sizes (S1) | `Device::image_sizes`, compared by the cycle | Gone. A device reads the granted sizes at `Moment::BeforeSafeOp` and refuses the start there (`Startup::expect_image` for the exact case) |
+| Simulated rings built by tests (S2) | `Factory::simulated` built a simulated device from the machine file's table; the IO-Link sensor trait had `simulated` too | Gone. A test lists its simulated devices (`ring![..]`, `SimBus::with_ring`) and prepares them as plain values before the start |
+| Change events (U2) | `Event::Condition` with a source and a code; `raise` and `clear` as edges, each device with its own latch | A condition is a read-only digital target (`TargetKind::Condition`) declared at binding, set as a level every period. The cycle compares every target with what it last reported and sends `Event::Changed`; what counts as a change is `Value::changed` in the port (a level, a state, a code; not a position, a speed or a measured value). Dropped and counted as a condition was. The cycle's own `bus.exchange_failed` and a rule's condition are targets like a device's |
+
+**The spike's misfits after it**
+
+- Closed: 1 (no size to echo back), 3 (no simulated device built before `bind`), 4 (a condition belongs to a
+  target or carries a name built at binding: the literal per-port and per-axis tables are gone, and with them
+  the EL6224's limit of eight ports), 8 (the EK1960 tells an output by the signal's own `output` key).
+- 11 closed for what the interface shows: no device source reads a signal's name, kind or group. Left: the text
+  `Entry::error` returns contains the name, and the EK1960 keeps such a text per block to name the signal in
+  start-up errors after binding (`ek1960.rs:596`), so a driver could still read a name out of it. An error about
+  two signals can name only one (`ek1960.rs:494`).
+- Unchanged: 2 (`encode` without readings), 5 (`Startup` can't state a condition), 6 (no rule handle for a
+  measurement or a safety block), 7 (no command to several targets), 9 (the interface lives in the realtime
+  crate), 10 (a sensor of another manufacturer than its master).
+
+**What the redraft brought that did not fit** (from the ports and the reports)
+
+1. A reference from one signal to another can't be a key any more: the EK1960's stop trigger became `stop_trigger
+   = true` on the trigger's own input, with "at most one" checked by the driver, and the machine-file
+   translation moves it there.
+2. A part's target numbers follow the order of declaration, so a condition must be declared after all entries'
+   targets (`ek1960.rs:502`); a driver that mixes both has to keep that order by hand.
+3. The ring is stated twice in a test: in the machine file and as the list of simulated devices. The
+   whole-machine test derives the list from the machine file's models (`ring` in
+   `polymx-machine/tests/machine.rs`); a simulated server for the Python end-to-end tests
+   (`ethercat-server-split-architecture-proposal.md:616`) needs that function in the machine's crate.
+4. The test kit's `Rig::start` gives no handle on the simulated ring when the start fails, so two ports call
+   `build` directly to assert that the bus was not touched. Forcing a wrong image size takes a wrapping simulated
+   device of about 30 lines.
+5. Two ports first lost a report, because a condition's code had to be a literal: an ECOMODUL axis without a
+   signal and a populated IO-Link port without a signal no longer reported their fault. Fixed in the binder (a
+   name built at binding), both behaviours and their tests are back. It is the one core edit the ports forced.
+6. The watched set is code in the port. A digital input that toggles every period produces an event every
+   period and fills the droppable part of the queue; a measured value is never reported as a change. Changing
+   either is a port edit.
+7. The ECOMODUL takes any granted size, as in 0.0.5: a wired axis on a short image never powers and nothing
+   says so. Since S1 that is the driver's own choice, no longer a check it switches off.
+
+**Per requirement, beyond the spike**
+
+- D17. Met for names and groups, apart from the error text above. Not touched: device code still sets and takes
+  the port's kinds and values (open question 12).
+- D13. Fewer concepts in the core: one list of parts for two, one binder for two, one command path for two,
+  conditions without an event type, a source type and code tables of their own. Not fewer lines: the realtime
+  crate's source without the EtherCrab bus went from 2213 to 2306 lines, the port's from 654 to 678.
+- D1. The redraft itself is a core edit in four places, plus item 5. After that the three agent-ported families
+  needed no further edit of the realtime or port crate (`diff -rq` against the copy they started from: only
+  their own crates' files), under the same limit as in the spike: they were told not to edit shared code.
+- D4. The rule and outcome tests keep their assertions; the bus-failure test now reads the changes of
+  `bus.exchange_failed`. New: a rule reads a condition another part declared, so a rule can act on a device's
+  fault (`a_rule_acts_on_a_condition_another_part_declared`).
+- D5. The seam is `SimBus::with_ring`; the real drivers and the sensor trait no longer know of a simulator.
+- D7. The port was edited again (a kind, an event). The change event is one-way once clients use it.
+- *Lost function*: notification on change now exists for levels, states and codes. The other items stand.
+- Cost of a period, whole ring, simulated bus included, release build, five runs each in one session: 2.9 to
+  3.0 µs, against 2.2 to 2.6 µs for the spike. The cycle compares every target with its last reported value.
+
+**How it was made, and what that is worth.** The core, the terminals, the iX7NH and the whole-machine crate: by
+the researcher. The ECOMODUL, the EK1960 and the EL6224 with the ILR1040: one agent each, in its own copy, with a
+brief. Checked by the researcher: each copy's diff against the base, every test run again after merging, the
+five mutations. Not checked: the agents' code line by line, and their own checks (the EL6224 agent's mutation of
+its image test, the EK1960 agent's reading of each refusal's reason).
+
+**What it does not show.** What *The spike* does not show; and a consumer of change events: the gRPC part does
+not exist here, so the queue's size under a real machine's changes and the wire form are untested.
+
+**Scoring.** Not scored: A4, U1, U2, S1 and S2 are variants and add-ons of O1 and O3 with a draft now, D17 has
+no column, and no check ran on this section. `frontier.py` reads as before.
+
 ### Growth scenario: the whole Beckhoff catalogue (round 2)
 
 The user's question (round 1 remarks): "if I were to ask to implement all beckhoff ethercat devices, would that be
@@ -787,7 +877,8 @@ Answered in round 1: D8's clause (not a must: D8b), D13's meaning, where the Pol
 rebuild (D14), D10, D9, the scope (the server), what the research delivers (a frontier overview).
 
 1. Done for O1 and O3 (*The spike*): every device of the machine ported onto the interface, simulated ring only.
-   Open after it: a run on the rig; the ten places where the interface did not fit; and, for the split as a whole,
+   Open after it: a run on the rig; the places where the interface did not fit (*The spike*, and *The redraft* for what a
+   second version closed); and, for the split as a whole,
    what the port can't carry (a time per reading, a record latched at an edge, change notification, counters, raw
    values, texts, supervision and fallback).
 2. D7 is unverified in this log, and its known gap stands: whether a capability no existing kind covers may change
@@ -816,6 +907,10 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
     `Reason`), and the rules read and act through the same kinds. Asked 2026-12-14: do names, groups and
     presentation stay out of device code, or the port's kinds as well. The second is another design of the seam
     (a driver with its own typed state, mapped to kinds outside it), not an add-on.
+13. The redraft is not scored. To settle in a next round: a column for D17, cells for A4, U1, U2, S1 and S2, and
+    the two independent checks on *The redraft*.
+14. Change events: the redraft fixes what is reported by kind, in the port. Open whether a client chooses what
+    it watches, and what an input that toggles every period should do to the queue.
 
 ## Sources
 
@@ -834,6 +929,7 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
 | The 0.0.5 server uses no distributed clocks and no AoE | search of `server/` for the EtherCrab DC calls and for AoE/ADS, 2026-12-14 | 2026-12-14 | run by the researcher |
 | Every device family of the current machine runs its 0.0.5 driver logic behind one device interface, in one simulated ring built from the machine's real files; the three families ported after the first drive needed no edit of the realtime or port crate | `device-support-growth.spike/`: `cargo test --offline --workspace --no-default-features` (224 tests), `diff -rq` of the two crates against the copy the porting agents started from | 2026-12-14 | tests and diffs run by the researcher; three of the four ports written by one agent each and not reviewed line by line; simulated devices partly assumed (`porting/report-*.md`); no hardware |
 | What the 0.0.5 drivers offer that the split's port has no place for | `device-support-growth.spike/porting/report-ek1960.md`, `report-el6224.md`, `report-ecomodul.md`, sections 5 and 6 | 2026-12-14 | each from one porting agent reading the driver and its gRPC consumer; the time-per-reading and stop-record items match what the researcher read in `ilr1040.rs` and `ek1960.rs`; the rest not re-read |
+| The same devices run with one binder for devices and rules, without declared image sizes, on simulated rings the tests build, with conditions as targets and change events; no device source reads a signal's name | `device-support-growth.redraft/`: `cargo test --offline --workspace --no-default-features` (234 tests), five mutations, `diff -rq` of each agent's copy against its base, a search of the device crates' sources for a signal's name, kind and group | 2026-12-14 | tests, mutations, diffs and search run by the researcher; three of the ports rewritten by one agent each and not reviewed line by line; no hardware; not scored and not put to the independent checks |
 | Five device shapes fit one interface; a thousand periods allocate nothing | `device-support-growth.draft/`, `cargo test -- --test-threads=1` | 2026-12-14 | run by the researcher; skeleton devices on a fake ring, no real device |
 
 ## Round checklist
@@ -864,6 +960,10 @@ Checklist:
 - [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked
 
 ## Rounds
+
+- After the redraft (2026-12-14): the spike rebuilt with A4 and U1 (one binder), S1, S2 and U2 on the user's
+  "redraft the spike with all four" (*The redraft*). No requirement, cell or verdict changed; scoring it is open
+  question 13.
 
 - After the spike (2026-12-14): every device of the current machine ported onto the device interface and run on a
   simulated ring (*The spike*). O1 and O3: D5 and D8b to ✓. After two independent checks on this update: D1 to ~

@@ -1,18 +1,19 @@
 # Device support growth: frontier at a glance
 
-2026-12-14, after round 2 and the spike. Nothing chosen. Tables and records are in `device-support-growth.md` (the log); this page
+2026-12-14, after round 2, the spike and its redraft. Nothing chosen. Tables and records are in `device-support-growth.md` (the log); this page
 only says where to look and what the choice turns on.
 
 ## Where things are
 
 | What | Where |
 |---|---|
-| Requirements D1 to D15 with your answers | log, *Requirements* |
+| Requirements with your answers | log, *Requirements* |
 | Scores per design, and the scoring rules | log, *Matrix* |
 | Frontier verdicts and what each design trades | log, *The frontier and the records (round 2)* |
 | The spike: what ran, per requirement, where the interface did not fit, lost function | log, *The spike* |
 | The spike's code, its hand-over and the three porting reports | `device-support-growth.spike/` (`HANDOFF.md`, `porting/`) |
 | What the checks on the spike changed | log, *Independent checks (after the spike)* |
+| The redraft: the spike with your four changes, what they closed and what they brought | log, *The redraft*; `device-support-growth.redraft/` (`README.md`, `porting/`) |
 | Harms and reversibility per frontier design | log, *Harms ...*, *Reversibility* |
 | First draft (O1's interface), run | `device-support-growth.draft/src/core_seam.rs`, `src/devices/`, `tests/run.rs` |
 | Second draft (F3, bytes and call order), run | `device-support-growth.draft/src/blind_core.rs`, `src/parts.rs`, `tests/blind.rs` |
@@ -66,6 +67,19 @@ machine files. Nothing ran on hardware. The log's section *The spike* has the li
 3. **The split's port can't carry part of what the 0.0.5 drivers offer** (a time per reading, the EK1960's stop
    record, change notification, counters, raw values, fault texts, supervision and fallback). This holds for every
    design of the seam, so it scores nowhere; it weighs on the split itself.
+
+## What the redraft showed
+
+The spike rebuilt on your "redraft the spike with all four", every device ported again, all tests pass, simulated
+only. Not scored and not put to the independent checks (open question 13). What bears on the choice:
+
+1. **D17 holds for names and groups.** No device source reads a signal's name, kind or group; the one leak left is
+   the error text the binder hands back. Whether D17 also means the port's kinds is still open question 12.
+2. **The core got fewer concepts, not fewer lines**: one list of parts, one binder, one command path, conditions
+   as targets. The realtime crate grew slightly.
+3. **Four of the spike's misfits closed, six stand**, and the redraft brought its own (a reference between two
+   signals can't be a key; the ring is stated twice per test; what counts as a change is code in the port).
+4. **Change notification is no longer lost function**, for levels, states and codes.
 
 ## What is still soft
 

@@ -57,6 +57,9 @@ the lights move, the sensors read, a safety stop halts the sled. What that showe
 - The shared part was not finished after the first device. The first drive needed changes to it, and the next
   three families showed more places where it falls short. "Changes less and less" looks reachable; "stops
   changing" is not there after four families.
+- A second version of the trial tidied the interface: device code no longer sees what a signal is called on the
+  machine, and a device's faults reach the clients as change messages. Some of the shortcomings went away, most
+  remain, and the shared part did not get smaller.
 - Each new kind of device (a drive, a distance sensor, a safety block) needed new words in the part the clients
   talk to. That holds for every option on this page.
 - Everything ran in simulation. Nothing ran on the machine, and the simulated devices are partly based on

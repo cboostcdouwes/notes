@@ -177,3 +177,18 @@ search.
 The user, on those candidates: "The proposal has an events queue, couldn't that be used to pass watched change
 events? The simulated devices should probably be buit in the test, as mainly the full integration test would use
 simulated devices." Recorded in the rows U2 and S2 of *Options*.
+
+The user, on the four candidates the researcher listed as worth building together (one binder for devices and
+rules with names, groups and error context only in it; no declared image sizes; no simulated devices from the
+factory; change events on the events queue with conditions folded in and the watched set fixed by kind):
+"redraft the spike with all four". Built and run: the log's section *The redraft*; the workspace is
+`device-support-growth.redraft/`, the three porting reports are in its `porting/` folder as the agents returned
+them, each with what the researcher changed afterwards.
+
+Decisions the researcher took for the redraft, none put to the user: composite kinds stay; a device is labelled
+`<model>@<position>` and a rule by its name; a condition is named `<label>.<code>` or `<target>.<code>`; what
+counts as a change is fixed per kind in the port (`Value::changed`); the EK1960's stop trigger is a key on the
+trigger's own input signal and its outputs carry `output = true`; the exchange failure is a condition target of
+the cycle; a target name used twice stops the start.
+
+Not scored, no independent checks, no web search in this step (the log's open question 13).

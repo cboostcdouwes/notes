@@ -110,6 +110,16 @@ model and matches on no value or kind. Rules keep the `Rule` interface.
   a condition has no parameter (per-axis and per-port codes are spelled out), startup can't raise a condition,
   rules have no handle for a measurement or a safety block, and there is no command to several targets at once
   (the light lift's both-or-neither move).
+- A second version of the trial (`device-support-growth.redraft/`, the log's section *The redraft*) changes four
+  things and ports every device again; simulated ring only, not scored. One binder serves devices and rules, and
+  a device no longer sees a signal's name, kind or group, only the keys it defines itself. A device no longer
+  declares its image sizes: it checks what the ring granted before SAFE-OP. Tests build their simulated ring
+  themselves. A fault or refusal is a read-only digital target, and the loop sends an event when a level, a state
+  or a code changes, on the events queue, dropped and counted when the queue is full. That closes four of the
+  misfits above (the size check, per-axis and per-port codes, and two not listed here); the step at decode or
+  encode, a condition from startup, rule handles for the new kinds and a command to several targets stand. New
+  with it: a signal can't refer to another signal by a key, and what counts as a change is fixed per kind in the
+  port.
 - What the trial changed in the port: an axis vocabulary, its widening for the second drive, a measurement kind
   and a safety-block kind. One port edit per device family. Closed kinds hold only if that is accepted.
 - What still grows in the core: startup moments and operations, and by the trial's evidence the interface's own
@@ -243,6 +253,6 @@ missing in EtherCrab 0.7.1 as its docs read. The current server uses none. Table
 8. Where what the 0.0.5 drivers offer goes in the split. The proposal's port has no place for: a time of
    acquisition per reading (the state carries a period number, and age computed from periods is the method
    `docs/knowledge/ilr-acquisition-timestamps.md` records as disproven), the EK1960's stop record, notification on
-   change, counters, raw and diagnostic values, fault texts, `supervised` and `fallback` on outputs. This is the
+   change (the second version of the trial adds it for levels, states and codes), counters, raw and diagnostic values, fault texts, `supervised` and `fallback` on outputs. This is the
    same under every design of the seam and bears on the split proposal itself. List: the log, *The spike*, "Lost
    function".

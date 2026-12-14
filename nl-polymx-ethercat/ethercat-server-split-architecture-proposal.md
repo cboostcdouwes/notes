@@ -775,6 +775,35 @@ Answered: what the split is for (2026-11-11, see Q1).
 
     If the last level is wanted: the plant is a trait, so an in-process model and a bridge to an external simulator can be swapped, and the bridge lives in its own crate used only by the sim binary. Whether the whole cell runs on wall-clock time or on one simulated clock (`/clock`, `use_sim_time`, the pacer stepping `Cycle::step()` on it) is still open. The Rust tests stay on the in-process path either way, and so does Windows (Q3).
 
+    **Gazebo spike (2026-12-14).** `~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike` (not a repository; its `README.md` covers running it and its limits) runs the PolyMX cell in Gazebo Harmonic, without the EtherCAT server:
+    - **What it runs:** the GP8L arm, the sled, the flipper and the light lift as kinematic primitives, plus a plate with physics.
+    - **Who drives it:** a Python script runs one plate through the taught routes, and the plate ends upside down on the output stack.
+    - **Result:** it shows the third level is feasible. It doesn't make that level settled.
+
+    How the spike would sit behind `SimBus`:
+
+    | Machine part | `SimBus` side | Gazebo side in the spike |
+    | --- | --- | --- |
+    | Flipper cylinder | EL2008 valve output | Stroke over the measured time (script) |
+    | Flipper reed switches | EL1008 inputs | Hinge angle to FlipperAtUp/Down (script) |
+    | Vacuum circuits | EL2008 output, EL1008 "present" input | Detachable joint, gripping only when the plate lies against the cups |
+    | Sled, light lift | iX7NH and ECOMODUL models, giving the position each period | Joint position commands |
+    | Distance sensors | EL6224 with ILR1040 model | Not in the spike |
+    | Arm | Not on the ring | Follows `/yrc1000/joint_states` |
+
+    What connecting it would need:
+    - **Script logic moves into models.** The spike's sled profile and cylinder timing live in its script and would move into the simulated devices and the bridge. The commands would then come from the real stack: the QC application, the gRPC part, and the realtime part on `SimBus`.
+    - **Plant trait.** The plant trait with typed field-side signals, as above. The bridge's table of signals to topics is keyed on the IO names in the machine file.
+    - **Drive models.** The C1 models, because the sled and the light lift are otherwise simulated above the bus.
+    - **Clock: lockstep proposed.**
+      - How it works: Gazebo runs paused, and each `SimBus::exchange` advances the world by one period. The ROS side then runs on Gazebo's `/clock`.
+      - Why: this keeps `SimBus` free of a clock, makes runs repeatable, and runs faster than real time when the physics allows.
+      - Not yet checked: whether the QC application and the robot driver's simulation work on `use_sim_time`.
+      - Rejected, wall clock: it works with less effort, but exchange-time IPC jitter costs determinism and causes overruns.
+    - **Bridge language: open.** No maintained Rust client for Gazebo's transport is known. Two options:
+      - `ros_gz_bridge` with a Rust ROS client such as r2r.
+      - A small Python sidecar, like the spike's, reached over a socket.
+
 ## Prototype (2026-11-18)
 
 A full prototype of this proposal, built from scratch by Claude in `~/Cboost/nl-cboost-ethercat-lib` (not a git repo yet; nothing committed). Generic only: no PolyMX names; a demo machine (`machines/demo.toml`) and a demo machine crate with its own rule kind (`examples/demo-machine`). 68 tests pass; clippy and rustfmt are clean. Its `README.md` describes the layout, the machine file, the rule API and the protocol.

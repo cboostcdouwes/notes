@@ -1,0 +1,16 @@
+[package]
+name = "ethercat-devices-jat"
+description = "JAT devices behind the device interface: the ECOMODUL two-axis servo amplifier"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+serde.workspace = true
+toml.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+ethercat-testkit = { path = "../ethercat-testkit" }

@@ -64,6 +64,11 @@
       has evidence (a port edit per device family).
       Raised on the walkthrough (2026-12-14): requirement D17 (device code holds only what the hardware and the
       guards need), not scored yet; its reach is open question 12 in the log.
+      Redraft (`device-support-growth.redraft/`, 2026-12-14, simulated ring only): the spike with one binder for
+      devices and rules, no declared image sizes, test-built simulated rings, and conditions as targets with
+      change events; every device ported again, all tests pass; results in the log's section *The redraft*, the
+      three overviews updated. Open from it: scoring it and the two independent checks (open question 13); who
+      chooses what is watched for changes (open question 14).
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 
