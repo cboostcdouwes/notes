@@ -192,3 +192,17 @@ trigger's own input signal and its outputs carry `output = true`; the exchange f
 the cycle; a target name used twice stops the start.
 
 Not scored, no independent checks, no web search in this step (the log's open question 13).
+
+The user (2026-12-15), after asking what would block drivers for the most common Beckhoff devices: "How would
+drivers for io-link or serial devices be made? Could they become an abstraction layer at the non-realtime end?"
+Recorded as add-on A5 in *Options*, not judged. Answered in the chat from the redraft's EL6224 and ILR1040, the
+port's channels and the proposal's section *IO-Link sensors*; the serial terminal's handshake detail is from the
+researcher's memory, unverified. Asked back: whether a protection rule must ever act within the period on a
+value from such a device.
+
+The user (2026-12-15), on A5's stream channel: "Would a bounded stream channel have the same dropping issue? Is
+there a more general solution to prevent seeped events?" Answered in the chat, nothing built or run: a stream can
+refuse bytes and push the wait back to the terminal, a change can't be made to wait; for changes, a change counter
+and the period of the last change per target in the state, latching until acknowledged for what must be seen, and
+a queue sized from the target count. Not recorded as an option row: the user asked a question and proposed
+nothing.
