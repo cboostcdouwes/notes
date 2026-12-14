@@ -76,8 +76,8 @@ machine repo that needs one waits for a generic release.
 - `library-replacement.md`: the `ros2_control` decision is open there ("separate decision; spike first"); option F19
   belongs to it.
 - **Open child, no log yet: kinds for a capability no existing kind covers.** What changes in the port, the protocol
-  and the client when a device has a capability outside the closed kinds (D7's known gap). Twenty generated options
-  wait for it, marked *other decision* in *Options* (K7, H5, F5, J2, J4, J7, K2, K13 and others). The loop of
+  and the client when a device has a capability outside the closed kinds (D7's known gap). The generated options that
+  wait for it are marked *other decision* in *Options* (K7, H5, F5, J2, J4, J7, K2, K13 and others). The loop of
   this log's leading options moves values without reading them, so the seam can be built first. It is not
   independent for D12: a new kind is an edit in the port crate, the rule interface, the protocol and the client, and
   the draft needed four new value variants for the current machine alone.
@@ -102,8 +102,9 @@ the choice.
 | D9 | A fact about a device model is stated in one place on the driver side. The simulated device is a deliberate second statement, written from the manual, that checks the first | A second copy drifts; a simulated device derived from the driver would share its misreadings | user's standing instruction; user, round 1: "Once, sim is separate" | should | yes (2026-12-14) |
 | D10 | The server, device code and its tests also build and run on Windows | Testing without the Linux target | proposal Q3 (user, 2026-11-11); user, round 1: "Nice to have" | could | yes (2026-12-14) |
 | D12 | Work on two different devices at the same time doesn't meet in the same code | In PolyMX devices were worked on in parallel and "it caused real trouble": branches met in the same code (user). Where: "Shared Rust device code, gRPC handlers and protos, Python client and panel" (user, round 1); not in config and machine files | user, 2026-12-14 | should, weighs as much as D1 | yes (2026-12-14) |
-| D13 | The shared core is small enough to be reviewable, has few reasons to change, lets its bugs be worked out once, and leaves little to re-test | The user's words (2026-12-14): "A combination: reviewable, few reasons to change, the bugs can be worked out of the core once, and there is little to re-test." | user, 2026-12-14 ("try to keep the shared core extremely small"; meaning given in round 1) | should | yes (2026-12-14) |
-| D14 | A change to one machine's ring or wiring (a device added, a signal renamed) is a change to the machine file only, without a rebuild of the server | Not stated | user, round 1: "Machine file only" | must | yes (2026-12-14) |
+| D13 | The shared core is small enough to be reviewable, has few reasons to change, lets its bugs be worked out once, and leaves little to re-test | The user's words (2026-12-14): "A combination: reviewable, few reasons to change, the bugs can be worked out of the core once, and there is little to re-test." | user, 2026-12-14 ("try to keep the shared core extremely small"; meaning given in round 1) The core counts "All shared period code" (user, round 2) | should | yes (2026-12-14) |
+| D14b | A wiring change (which signal sits on which channel, a signal's name) is a change to the machine file only, without a rebuild of the server. Which device sits at which ring position may be fixed when the server is built | "The wiring could be changed on site (possibly to fix a defect or something similar), the ring positions could be left static if that helps" (user, round 2) | user, round 2; replaces D14 (old row in the rounds file) | must | yes (2026-12-14) |
+| D16 | A machine's own repo adds support for a device without a release of the generic part | Not needed as far as the user sees now | user, round 2: "I'm unsure of the implications of the choice. My gut feeling is that it's fine for the generic repo to hold all device drivers, possibly in a separate crate or a crate per manufacturer." | won't for now | no (a gut feeling; implications explained after the answer) |
 | D15 | The simulated devices can be driven by a simulation of the whole machine (a digital twin) | "it would be nice for the simulated drivers to be able to talk to a digital twin of sorts, some kind of simulation program of the full machine" | user, round 1: "This may be separate from this decision" | won't for now; comes back with a decision on machine simulation. The design should not block it: whatever sets a simulated device's inputs from a test must be reachable from another program | yes (2026-12-14) |
 | D11 | Runtime-loadable drivers | No machine needs them | `generic-polymx-split.md` W1 (assumption) | won't | no |
 
@@ -115,18 +116,18 @@ why. Rows marked *other decision* are not judged here; see *Related decisions*.
 
 | # | Summary | Fits | Costs | Reversibility | Verdict |
 |---|---|---|---|---|---|
-| O1 | **The user's proposal (2026-12-14) in its best form:** a core that stops changing, with extension points for drivers and guards. Worked out: an open device interface. A device crate supplies a factory (models it supports, its own config table, the targets it declares) and a device object the period calls at decode, apply and encode, plus `startup` at the ring's state-machine moments. The period loop and the startup name no model and never match on a value or a target's kind. Guards keep the existing `Rule` interface, whose typed handles are per kind (`rules.rs:94-126`, `:195-232`), so a new kind still adds to the rule interface. Each server binary lists the factories it links. Draft: `device-support-growth.draft/` | D1, D2, D3, D7 as decided, D10. D8 and D4 only as far as the draft goes: five skeleton devices ran through one seam; no real driver, no rules | Every device repeats the check that a value is of a kind it takes (D9 ~). One line per device in a binary's list (D12 ~). The core still holds rules, outcomes, forces and the machine loader (D13 ~). A device needing a new startup moment or a new way to report is a core change, and a new value variant is an edit in the port crate (the same kind of rare growth as H2's helper calls and K3's plan steps). D6 rests on tests and review. Simulated devices need the same kind of seam (today `sim.rs` builds them from `Model`). A device that rejoins needs startup writes while the cycle runs, which this interface does not have yet | frontier, level with O3 |
-| O2 | **Do nothing:** drivers stay variants of one enum in the realtime crate, as in the prototype (hand-written match arms per device). Its best form, one trait with the enum as the only line per device as 0.0.5 has with `enum_dispatch`, is O3 | D2, D4, D5, D7, D10; no work | Every device is a variant and match arms in shared code (D1, D8, D12, D13) | dominated by K8 (D1, D6): the same structure with a pin and a conformance kit |
-| O3 | **Staged (from the bias check, round 1):** O1's device interface, kept private to the realtime crate for now. The real drivers are ported onto it as a closed set: one trait, and one line per device in one enum or list. The interface is published for other repos when a second machine or repo needs it | As O1 on D1, D2, D4, D7, D8, D10. D3 as M4 words it (the generic and the machine parts can move apart; a device driver holds device knowledge, not machine knowledge). The interface can still change, compiler-checked, after real drivers have shown what it lacks | As O1, and: a machine repo can't bring a device of its own until the interface is published | frontier, level with O1; ahead of it only on reversibility, which no requirement covers |
+| O1 | **The user's proposal (2026-12-14) in its best form:** a core that stops changing, with extension points for drivers and guards. Worked out: an open device interface. A device crate supplies a factory (models it supports, its own config table, the targets it declares) and a device object the period calls at decode, apply and encode, plus `startup` at the ring's state-machine moments. The period loop and the startup name no model and never match on a value or a target's kind. Guards keep the existing `Rule` interface, whose typed handles are per kind (`rules.rs:94-126`, `:195-232`), so a new kind still adds to the rule interface. Each server binary lists the factories it links. Draft: `device-support-growth.draft/` | D1, D2, D3, D7 as decided, D10. D8 and D4 only as far as the draft goes: five skeleton devices ran through one seam; no real driver, no rules | Every device repeats the check that a value is of a kind it takes (D9 ~). One line per device in a binary's list (D12 ~). The core still holds rules, outcomes, forces and the machine loader (D13 ~). A device needing a new startup moment or a new way to report is a core change, and a new value variant is an edit in the port crate (the same kind of rare growth as H2's helper calls and K3's plan steps). D6 rests on tests and review. Simulated devices need the same kind of seam (today `sim.rs` builds them from `Model`). A device that rejoins needs startup writes while the cycle runs, which this interface does not have yet | frontier, level with O3 in the cells; its publication serves D16, a won't for now |
+| O2 | **Do nothing:** drivers stay variants of one enum in the realtime crate, as in the prototype (hand-written match arms per device). Its best form, one trait with the enum as the only line per device as 0.0.5 has with `enum_dispatch`, is O3 | D2, D4, D5, D7, D10; no work | Every device is a variant and match arms in shared code (D1, D12, D13) | frontier through D5 alone: the one structure whose simulated devices plug in today |
+| O3 | **Staged (from the bias check, round 1):** O1's device interface, kept private to the realtime crate for now. The real drivers are ported onto it as a closed set: one trait, and one line per device in the server binary's list, as in O1. The interface is published for other repos when a second machine or repo needs it. The user's leaning (round 2): the generic repo holds all device drivers, in a separate crate or a crate per manufacturer; that is this row with device crates inside the generic repo | As O1 on D1, D2, D4, D7, D8, D10. D3 as M4 words it (the generic and the machine parts can move apart; a device driver holds device knowledge, not machine knowledge). The interface can still change, compiler-checked, after real drivers have shown what it lacks | As O1, and: a machine repo can't bring a device of its own until the interface is published | frontier, level with O1 in the cells; fits the user's leaning (D16 a won't for now) and keeps the interface correctable, which no requirement scores |
 | O4 | **Core generic over the device set (from the bias check, round 1):** `Cycle<D: Device>` with the set declared by the binary, static calls, no registry. Merged into O1: the same interface and the same cells; static or dynamic calls is a detail no requirement separates | as O1 | as O1 | as O1 | merged into O1 |
-| F1 | Devices as data: one interpreter in the core, a description file per model | D9 and D12 (a file per model), D13 for the loop itself | Behaviour that is not a mapping (drive phase machines, a layout read from the device, sensors behind ports) becomes a built-in behaviour of the interpreter: a case in shared code per such device (D8, D1) | frontier with unknowns (D8b ?) |
+| F1 | Devices as data: one interpreter in the core, a description file per model | D9 and D12 (a file per model), D13 for the loop itself | Behaviour that is not a mapping (drive phase machines, a layout read from the device, sensors behind ports) becomes a built-in behaviour of the interpreter: a case in shared code per such device (D8, D1) | frontier with unknowns (D8b ?); same cells as H3 |
 | F2 | Self-registering driver unit behind a fixed cycle interface. Merged into O1: the same interface; its link-time registry is K9 | as O1 | as O1 | as O1 | merged into O1 |
-| F3 | Device-blind core: image exchange plus port-mapped modules | D1 and D12 (the core knows no device and no kind), D13 for the loop itself, D4 (rules are modules) | Drafted in round 2 (`src/blind_core.rs`, `src/parts.rs`). A command, its refusal, a kind and a rule's override exist only as conventions between parts (D7 ~). The per-machine list of parts and of client-writable points was code in the draft; in a machine file it needs a registry and a wiring section (D14 ~). What the proposal defines as the server's contract (named targets, command outcomes, rules that have the last word) is outside the core, in parts every machine would still run | frontier: trades D7, D14 and D4 (each ~) for D13. Drafted in round 2 |
+| F3 | Device-blind core: image exchange plus port-mapped modules | D1 (the core knows no device and no kind), D13 for the blind layer itself | Drafted in round 2 (`src/blind_core.rs`, `src/parts.rs`). A command, its refusal, a kind and a rule's override exist only as conventions between parts (D7 ~). The per-machine list of parts and of client-writable points was code in the draft; in a machine file it needs a registry and a wiring section (D14 ~). What the proposal defines as the server's contract (named targets, command outcomes, rules that have the last word) is outside the core, in parts every machine would still run | dominated by O1 (D4, D7, D14b): D13 counts all shared period code (user, round 2). Drafted in round 2 |
 | F4 | Drivers and clients generated from the device descriptions | D9 (vendor file as the source), D12 | A generator to write and keep; vendor files have errors, so an annotation file carries corrections; a layout known only at run time and the drives' behaviour are written by hand in the device crate. `library-replacement.md:127` found the ESI crate unmaintained | cheap: it stays inside device crates | add-on: a way to write a device crate under any seam, not a seam; no decision needed now |
 | F5 | Capabilities as versioned feature definitions, kinds stay closed per feature | | | | other decision: kinds for a capability no kind covers (open child) |
 | F6 | Device code off the cycle thread, on a deadline-watched copy of the image. Merged into K5: device code off the cycle thread with a deadline | as K5 | as K5 | as K5 | merged into K5 |
 | F7 | Device tree with connectors: a gateway device is a bus for its children. Merged into K4: the same tree, from the field's practice | as K4 | as K4 | as K4 | merged into K4 |
-| F8 | No shared loop: each machine owns its period, the generic part is a toolkit | D1 and D13 by removing their subject: no loop is shared. D12 | Every machine carries and tests its own period: the order of the steps, rule evaluation when the exchange fails, command outcomes. Unless the toolkit provides the loop as a part, which is then the shared code again in a smaller form (the F report's own cost line). Not drafted (D8 ?) | not applicable (D14, must) |
+| F8 | No shared loop: each machine owns its period, the generic part is a toolkit | D1 and D13 by removing their subject: no loop is shared. D12 | Every machine carries and tests its own period: the order of the steps, rule evaluation when the exchange fails, command outcomes. Unless the toolkit provides the loop as a part, which is then the shared code again in a smaller form (the F report's own cost line). Not drafted (D8 ?) | dominated by O1 (D4, D13) |
 | F9 | One driver per profile, a parameter file per model (CiA 402, MDP module profile numbers, IO-Link smart sensor profiles): https://icube-robotics.github.io/etherc | | | | other decision: shared axis logic (open child); such a driver is an ordinary device under any seam |
 | F10 | Fixed layout catalogue: remap every device at startup to one of a few standard process-data layouts per kind, as PROFIdrive standard telegrams do: https://www.p | | | | other decision: shared axis logic (open child); rests on whether the devices allow remapping, not known |
 | F11 | Small set of primitive typed interfaces (integer, float, digital, octet, axis) that drivers implement and kinds compose, as EPICS asyn does: https://epics.anl.g | | | | other decision: kinds for a capability no kind covers (open child) |
@@ -141,8 +142,8 @@ why. Rows marked *other decision* are not judged here; see *Related decisions*.
 | F20 | Push the behaviour into the devices: choose and parameterise devices (drive-internal profile modes, safety logic in the safety PLC, sensor profiles) so the serv. Merged into K21: behaviour pushed into the devices | as K21 | as K21 | as K21 | merged into K21 |
 | F21 | Per-device startup scripts in a hardware library: a model is a script of configuration commands selected by name in the machine config, as ecmccfg does: https:/. Merged into K3: startup scripts per model are K3's plans | as K3 | as K3 | as K3 | merged into K3 |
 | H1 | Fixed fast path with a rule table; device logic off the cycle thread. Merged into K5: device logic off the cycle thread; the cycle keeps a rule table | as K5 | as K5 | as K5 | merged into K5 |
-| H2 | Device support as a verified, bounded program run by a fixed interpreter | D6 by construction, D5, D12 | A language, a verifier and an interpreter become the core (D13). The helper-call set grows with devices, as O1's moments do. Startup logic needs host code anyway (D8 ?). Device authors lose Rust's types and debugger in the period. D6 is wanted only at low cost | frontier with unknowns (D8b, D9, D10 ?): trades D13 for D6 |
-| H3 | Descriptor-interpreting class engines: per-model data, no per-model code. One engine per kind reads a descriptor per model; a model that deviates gets an entry in a quirks table; a descriptor can be built at run time from what the device reports | D9, D12 (a descriptor per model); D7 (one engine per kind gives one client behaviour); the layout-read device and the sensors behind ports fit as descriptors | Whether one axis engine covers both drives is not known (D8 ?): `library-replacement.md:134` says the drivers "encode hardware-specific behavior that no library knows". A quirk entry per drive is a case for that device in code all devices of the kind share. The engine question is the open child *shared axis logic* | frontier with unknowns (D8b ?); its engine part belongs to the child decision |
+| H2 | Device support as a verified, bounded program run by a fixed interpreter | D6 by construction, D12. D9 and D10 depend on the language chosen | A language, a verifier and an interpreter become the core (D13). The helper-call set grows with devices, as O1's moments do. Startup logic needs host code anyway (D8 ?). Device authors lose Rust's types and debugger in the period. D6 is wanted only at low cost | frontier with unknowns (D8b, D9, D10 ?): trades D13 for D6 and D12 |
+| H3 | Descriptor-interpreting class engines: per-model data, no per-model code. One engine per kind reads a descriptor per model; a model that deviates gets an entry in a quirks table; a descriptor can be built at run time from what the device reports | D9, D12 (a descriptor per model); D7 (one engine per kind gives one client behaviour); the layout-read device and the sensors behind ports fit as descriptors | Whether one axis engine covers both drives is not known (D8 ?): `library-replacement.md:134` says the drivers "encode hardware-specific behavior that no library knows". A quirk entry per drive is a case for that device in code all devices of the kind share. The engine question is the open child *shared axis logic* | frontier with unknowns (D8b ?); same cells as F1; its engine part belongs to the child decision |
 | H4 | Bus, driver and class objects with nested buses, multi-function cells and link-time registration. Merged into K4: its nested buses are K4; its registration is K9; the rest is O1 | as K4 | as K4 | as K4 | merged into K4 |
 | H5 | Named, versioned extension interfaces with a promotion path | | | | other decision: kinds for a capability no kind covers (open child) |
 | H6 | Time- and space-partitioned drivers with a health monitor. Merged into K5: the same with a partition per device | as K5 | as K5 | as K5 | merged into K5 |
@@ -187,13 +188,13 @@ why. Rows marked *other decision* are not judged here; see *Related decisions*.
 | J23 | Certified to the rule then in force (metre-class yachts): a device package is pinned to the core version it was certified against, and the core keeps old rule v. Merged into F14: the pin, with old core versions kept alive | as F14 | as F14 | as F14 | merged into F14 |
 | K1 | Open device trait, registered by model the way rule kinds are. Merged into O1: the same interface, from the project side | as O1 | as O1 | as O1 | merged into O1 |
 | K2 | Flat table of named typed points; kinds are point schemas outside the core | | | | other decision: kinds for a capability no kind covers (open child) |
-| K3 | Entries and plans: device code binds object entries and declares startup as data | D9 (layouts come from the device, no byte offsets in device code); startup as data can be logged, served as diagnostics and run again when a device rejoins | About 300 lines of entry-table code and a plan interpreter move into the core (D13). The plan's step list grows with devices, as O1's moments do. Not verified that every device on the current ring answers the assignment objects (D8 ?) | frontier: trades D13 for D9. Also usable as a library beside O1 without a decision |
+| K3 | Entries and plans: device code binds object entries and declares startup as data | D9 (layouts come from the device, no byte offsets in device code); startup as data can be logged, served as diagnostics and run again when a device rejoins | About 300 lines of entry-table code and a plan interpreter move into the core (D13). The plan's step list grows with devices, as O1's moments do. Not verified that every device on the current ring answers the assignment objects (D8 ?) | as a seam dominated by O1 (D13); as a library an add-on to O1 or O3, no decision needed |
 | K4 | Devices behind devices: a ring position can carry slots with drivers of their own | D8 for devices behind devices and several axes per device, with the master's code naming no sensor model | A second level in the core's machine file, ring check, description and simulation (D13). The draft met the same two shapes without it: the IO-Link master keeps its own sensor registry and a drive declares several targets | dominated by O1 (D13) |
-| K5 | Codec on the cycle thread, sequencer beside it | D6 by structure: a stalled or panicking sequencer costs its own device. D1, D12 | A second thread and a wait-free hand-over per device, miss accounting, and "Applied" needing the sequencer's acknowledgement, all in the core (D13). Tests need the sequencer steppable inline. D6 is wanted only at low cost | frontier with unknowns (D8b ?): trades D13 and D10 for D6 |
-| K6 | The machine is a Rust type: the ring is composed at build time | D1, D9, D12 (no registry, no list, no dynamic call); typed commands per device. D7 as decided, when devices implement shared kind traits for the wire form | A change to a machine's ring is a rebuild. The gRPC part is not generic over the machine, so each device's command and state types need a wire form (shared kind traits). The generic binary keeps only built-in terminals. Not drafted (D8 ?) | not applicable (D14, must) |
+| K5 | Codec on the cycle thread, sequencer beside it | D6 by structure: a stalled or panicking sequencer costs its own device; the codec stays on the cycle thread. D1 | A second thread and a wait-free hand-over per device, miss accounting, and "Applied" needing the sequencer's acknowledgement, all in the core (D13). Tests need the sequencer steppable inline. D6 is wanted only at low cost | frontier through D6 alone, with D8b unknown: trades D13 for part of D6 |
+| K6 | The machine is a Rust type: the ring is composed at build time | D1, D9, D12 (no registry, no list, no dynamic call); typed commands per device. D7 as decided, when devices implement shared kind traits for the wire form | A change to a machine's ring is a rebuild. The gRPC part is not generic over the machine, so each device's command and state types need a wire form (shared kind traits). The generic binary keeps only built-in terminals. Not drafted (D8 ?) | back after D14b (round 2's answers), in the variant with the ring as a type and the wiring read from the machine file: level with O1 on every known cell, D9 unknown. Not drafted, not independently checked |
 | K7 | A kind is a vertical slice with its own lane through port, protocol and client | | | | other decision: kinds for a capability no kind covers (open child) |
-| K8 | Make a core change safe instead of rare: conformance kit, recordings, pinned core | D1's reason (risk and cost of a core change for other machines): each machine builds against the core version it was checked with; a conformance kit and recordings make a core change cheap to check. D6 by test | D1 as worded is not met (changes don't get rarer) and D12 not at all. Several core versions are in the field; recordings need a recorder and upkeep | frontier: the structure of today, proven with every device (D8b, D5), with a pin and a conformance kit |
-| K9 | Link-time self-registration: each driver file submits itself to a distributed slice, so no shared list exists (`linkme`; the LinuxCNC driver's `ADD_TYPES`). | As O1, and D12 in full: no list that two device branches both edit. Variants: a linker-collected slice (`linkme`), or a build script that scans a drivers directory (H19) | A dependency with a linker mechanism (reported linker breakages; a crate linked only for its registration can be dropped), or a build script. The order of devices in the list is undefined. A machine's binary still names its device crates as dependencies | cheap | add-on to O1: open, question 3 |
+| K8 | Make a core change safe instead of rare: conformance kit, recordings, pinned core | D1's reason (risk and cost of a core change for other machines): each machine builds against the core version it was checked with; a conformance kit and recordings make a core change cheap to check. D6 by test | D1 as worded is not met (changes don't get rarer) and D12 not at all. Several core versions are in the field; recordings need a recorder and upkeep | add-on to any seam (round 2's rejection check): the kit and the pin work under every row. With O2 it is "make a core change safe instead of rare" |
+| K9 | Link-time self-registration: each driver file submits itself to a distributed slice, so no shared list exists (`linkme`; the LinuxCNC driver's `ADD_TYPES`). | As O1, without the one list line that two device branches both edit. Variants: a linker-collected slice (`linkme`), or a build script that scans a drivers directory (H19) | A dependency with a linker mechanism (reported linker breakages; a crate linked only for its registration can be dropped), or a build script. The order of devices in the list is undefined. A machine's binary still names its device crates as dependencies | cheap | add-on to O1: open, question 3 |
 | K10 | One data-driven terminal driver: simple terminals become profile rows with a bit and word layout (`N/library-replacement.md:132-136`; the generic slave types fo | Simple terminals become rows; a new terminal model is data. In the draft as `devices/terminal.rs`, an ordinary device under O1 | One generic device to write; rows of one table are a small shared list (one file per profile avoids it) | cheap | add-on to O1: taken into the draft |
 | K11 | Drivers and rules as one "part" trait: the core is exchange plus ordered parts over images and a shared table of values.. Merged into F3: drivers and rules as one part over images and a value table | as F3 | as F3 | as F3 | merged into F3 |
 | K12 | Capability lookup by type (`device.get::<dyn Axis>()`) in place of one `as_<kind>` method per kind on the enum (`subdevice.rs:186-211`).. Merged into O1: only relevant to 0.0.5's `as_<kind>` methods, which the interface removes | as O1 | as O1 | as O1 | merged into O1 |
@@ -201,42 +202,56 @@ why. Rows marked *other decision* are not judged here; see *Related decisions*.
 | K14 | One CiA 402 axis core with a quirk table per drive, shared by the iX7NH and the ECOMODUL. | One axis state machine for both drives | `library-replacement.md:134`: the iX7NH and EL6224 drivers "encode hardware-specific behavior that no library knows". It is about what device crates share with each other, not about the seam |  | other decision: shared axis logic (open child) |
 | K15 | Generate profiles and entry tables from vendor files (ESI, IODD) at build time (`N/layered-refactor.md:181-188`).. Merged into F4: the same generator | as F4 | as F4 | as F4 | merged into F4 |
 | K16 | Time budget and quarantine per device: the core times each device's step, catches a panic, skips that device and drives its fallback. | The cheap part of D6: the core times each device's calls and names the device that overran; a panic in a device is caught and that device is taken out | Two clock reads per device per period. A long loop is detected, not cut off. After a caught panic the device's state can't be trusted, so it needs a defined safe output and stays out until restart | cheap | add-on to O1: open, later round |
+| A1 | Allocation counter in the simulated run (from round 2's checks): a counting global allocator fails a test when a period allocates. The prototype has `tests/no_alloc.rs`; the drafts use one | The allocation part of D6 by test, on every platform (D10) | Catches allocation only, not a lock or a long loop | cheap | add-on to any seam; exists in the prototype |
+| P1 | Process (from round 2's bias check): short-lived device branches, merged to the main line before the next device branch starts from it | D12's reason without a design change: fewer and smaller meetings in shared files | Needs a main line that half-finished device work can live on (a feature flag or an unlisted device). Not measured; the check counted `feature/beckhoff-ek1960` merged into the deploy branch at least four times | cheap | add-on to any seam: open |
 | K17 | Sandboxed drivers with metered execution (WebAssembly with fuel). Unlikely: latency and tooling.. Merged into H2: the same, as WebAssembly | as H2 | as H2 | as H2 | merged into H2 |
 | K18 | A process per device group, joined to the cycle by shared-memory images (the proposal's "two processes" alternative, moved down a level). Unlikely.. Merged into K5: the same with a process per device group | as K5 | as K5 | as K5 | merged into K5 |
 | K19 | Take an existing realtime device layer (LinuxCNC's, or ros2_control with its EtherCAT driver) and keep only port, gRPC and client. Unlikely: D5 and a kernel-mod. Merged into F19: the same | as F19 | as F19 | as F19 | merged into F19 |
 | K20 | Vendored core: each machine copies the core's source at a version, so nothing is shared at run time. Unlikely: drift against D2.. Merged into F14: the pin by copying the source | as F14 | as F14 | as F14 | merged into F14 |
-| K21 | A purchasing rule: only devices that fit an existing kind or standard profile are bought, so new shapes don't arrive. | No new shape, no core change | The current machine's devices are already bought and need support (D8). The user expects future machines with capabilities nobody can name (2026-12-14) | cheap | not applicable as a replacement (D8, must); a purchasing preference is the user's to add |
+| K21 | A purchasing rule: only devices that fit an existing kind or standard profile are bought, so new shapes don't arrive. | No new shape, no core change | The current machine's devices are already bought and need support (D8). The user expects future machines with capabilities nobody can name (2026-12-14) | cheap | not a design of the seam: the current machine's devices are bought (D8b); a purchasing preference is the user's to add |
 | K22 | A rate per device: a device declares the period it needs (the ECOMODUL, known limit 1) instead of the core's one period changing for it. | | | | out of scope: the machine keeps one period (proposal Q4, user, 2026-11-11) |
 | K23 | Diagnostics owned by the driver: SDO read list, code texts and capability names are data the driver publishes, which empties `ethercat.rs:380-480`, `diagnostic_. Merged into O1: diagnostics as data the device publishes is one more default method | as O1 | as O1 | as O1 | merged into O1 |
 | K24 | A table of optional phase functions per device (init, read, write, reinit) instead of a trait, so a new moment is a new optional column.. Merged into O1: optional phase functions are the interface's default method bodies | as O1 | as O1 | as O1 | merged into O1 |
 
 ## Matrix
 
-One row per design of the seam; add-ons (K9, K10, K16, H16, F14, F4) combine with any row and are not rows. D11 and
-D15 are won'ts and have no column. Scoring rules, the same for every row:
-- D4 is ✓ where the prototype's rule step stays as it is (its tests cover it), ~ where rules move elsewhere.
-- D5 is ✓ only where simulated devices already plug in; an open design needs a seam for them that is not designed (~).
-- D8b is ✓ only where every current device runs today, ~ where skeleton devices ran in a draft, ? otherwise.
-- D12 is scored for the server only (the problem's scope).
-- D13 is scored against O1's core: ✓ smaller with fewer reasons to change, ~ about the same, ✗ adds mechanism to it
-  or changes with every device.
+One row per design of the seam. Add-ons combine with any row and are not rows: K8 (conformance kit, recordings),
+F14 (version pin), K9, K10, K16, H16, A1, P1, F4, and K3 as a library. D11 and D15 are won'ts and have no column.
+Scoring rules, the same for every row; made even after round 2's checks:
+- D1: ✓ where a device of any class is added outside the code the period runs through, and that code is edited only
+  for a new startup operation, moment or master feature; ~ where it is edited per device class; ✗ per model.
+- D4: ✓ where the prototype's rule step stays as it is (its tests cover it), ~ where rules move elsewhere.
+- D5: ✓ only where simulated devices already plug in; an open design needs a seam for them that is not designed (~).
+- D6 counts what the design prevents by construction: ✓ for all device code, ~ for part of it, ✗ where only tests and
+  review stand in the way. Tests (A1, K8's kit, H16, K16) can be added to every row and score nothing here. What
+  prevention costs shows in D13.
+- D8b: no design runs every current device in the split form, so no row has ✓. ~ where a device is ordinary Rust
+  code with the startup and image access under which the five shapes ran as skeletons, or where part of the real
+  devices run; ? where device behaviour has to fit a format, an engine, a language or a thread split nothing has
+  tried.
+- D9: ~ where a target's kind is stated where the device declares it and again where it matches the value (designs
+  with device code in Rust against the port's values), or a model's facts sit in several match arms; ✓ where a
+  model is one file of data or the kind is in a type.
+- D12, for the server only (the problem's scope): ✓ no shared edit for any device; ~ one shared line, or a shared
+  edit for some device classes; ✗ shared arms per device.
+- D13 against O1's core, counting everything every machine's period runs through (the user's reading, round 2): ✓ smaller with fewer reasons to
+  change; ~ about the same; ✗ adds mechanism to it, changes per device or class, or is not shared.
 
-| Option | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8b | D9 | D10 | D12 | D13 | D14 | ✗ or ~ |
+| Option | D1 | D2 | D3 | D4 | D5 | D6 | D7 | D8b | D9 | D10 | D12 | D13 | D14b | ✗ or ~ |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | *priority, verified* | should, yes | must, yes | must, yes | must, yes | must, yes | could, yes | should, no | must, yes | should, yes | could, yes | should, yes | should, yes | must, yes | |
-| O1 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ~ | ✓ | ✗ D6; ~ D5, D8b (skeleton devices), D9 (value check and target bookkeeping per device), D12 (one line per device in a binary's list), D13 (baseline) |
-| O3 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ~ | ✓ | as O1 |
-| O2 | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ D1, D6, D12, D13 (the core changes with every device); ~ D9 (a model's facts in several match arms) |
-| K8 | ~ | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ D12, D13; ~ D1 (its reason at the upgrade, not its wording), D6 (by test), D9 |
-| K4 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ✗ | ✓ | as O1, with D13 ✗ |
-| K3 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ? | ✓ | ✓ | ~ | ✗ | ✓ | ✗ D6, D13; ~ D5, D12; ? D8b (not verified that every device answers the assignment reads) |
-| F1 | ~ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ? | ✓ | ✓ | ✓ | ~ | ✓ | ~ D1 (the interpreter is edited for each device that is not a mapping), D5, D6, D13; ? D8b |
-| H3 | ~ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ? | ✓ | ✓ | ✓ | ~ | ✓ | ✗ D6; ~ D1 (an engine is edited when a model deviates beyond a quirk), D5, D13; ? D8b (one axis engine for both drives) |
-| H2 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ? | ? | ? | ✓ | ✗ | ✓ | ✗ D13; ~ D5, D6 (met, not at low cost); ? D8b, D9, D10 |
-| K5 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ? | ~ | ~ | ~ | ✗ | ✓ | ✗ D13; ~ D5, D6 (met, not at low cost), D9, D10, D12; ? D8b |
-| F3 | ✓ | ✓ | ✓ | ~ | ~ | ✗ | ~ | ~ | ~ | ✓ | ~ | ✓ | ~ | ✗ D6; ~ D4 (one rule ran in a draft; a failed exchange and "the rule has the last word" rest on the order of parts), D5, D7 (kinds are naming conventions), D8b (skeleton devices), D9 (point names repeated in the wiring), D12, D14 (the part list and wiring were code in the draft) |
-| F8 | ✓ | ✓ | ✓ | ~ | ~ | ✗ | ✓ | ? | ~ | ✓ | ✓ | ~ | ✗ | ✗ D6, D14 (a machine's period is written or generated per machine); ~ D4, D5, D9, D13 (nothing is worked out once) |
-| K6 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ? | ✓ | ✓ | ✓ | ~ | ✗ | ✗ D6, D14 (a ring change is a rebuild); ~ D5, D13; ? D8b |
+| O1 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ~ | ✓ | ~ D12: one line per device in a binary's list; D13 is the baseline |
+| O3 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ~ | ✓ | as O1: in its best form the device list sits in the server binary; the interface is not published |
+| O2 | ✗ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ~ | ~ | ✓ | ✗ | ✗ | ✓ | ~ D8b: five terminal models run in the prototype (`model.rs:8-14`), the drives, the safety PLC and the IO-Link master don't; 0.0.5 runs every device in a closed set, unsplit and with stand-in simulation |
+| K4 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ✗ | ✓ | as O1, with a device tree in the core |
+| K3 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ✗ | ✓ | as a seam. ~ D8b with a static entry table for a device that doesn't answer the assignment reads; ~ D9: its device code keeps the value match |
+| F1 | ~ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ? | ✓ | ✓ | ~ | ✗ | ✓ | ~ D1, D12 and ✗ D13: the interpreter is edited for each class that is not a mapping, and those are the devices whose branches met; ~ D6: a device that is only data can't misbehave |
+| H3 | ~ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ? | ✓ | ✓ | ~ | ✗ | ✓ | as F1, with an engine per kind where F1 has an interpreter; ? D8b: one axis engine for both drives |
+| H2 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ? | ? | ? | ✓ | ✗ | ✓ | ✗ D13: a language, a verifier and an interpreter in the core; ? D9, D10: depend on the language chosen |
+| K5 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ? | ~ | ✓ | ~ | ✗ | ✓ | ~ D6: the sequencer is contained, the codec stays on the cycle thread; ✗ D13: a second thread and a hand-over in the core |
+| F3 | ✓ | ✓ | ✓ | ~ | ~ | ✗ | ~ | ~ | ~ | ✓ | ~ | ~ | ~ | ~ D13 with the standard parts every machine runs counted (✓ for the blind layer alone); ~ D4, D7, D14b: see its record |
+| F8 | ✓ | ✓ | ✓ | ~ | ~ | ✗ | ✓ | ~ | ~ | ✓ | ~ | ✗ | ✓ | a loop per machine; D14b allows its device list in code. ~ D12: two devices of one machine meet in that machine's loop; ✗ D13: not shared |
+| K6 | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ~ | ? | ✓ | ~ | ~ | ✓ | variant: the ring is a type per machine binary, the wiring is read from the machine file. ? D9: whether a kind stays stated once when targets are wired by name from a file is not known; ~ D12: two devices of one machine each add a line to that machine's ring type, as O1's list line |
 
 ## Evaluation
 
@@ -318,52 +333,88 @@ ships as standard parts, and then the pair of core and standard parts is about O
 
 ### The frontier and the records (round 2)
 
-`frontier.py` on the matrix, 2026-12-14: 13 designs, 9 on the frontier, 2 dominated, 2 not applicable.
+`frontier.py` on the matrix, 2026-12-14, after round 2's checks made the scoring even: 12 designs, 7 on the
+frontier, 4 dominated, 1 not applicable. After round 2's answers (D14 replaced by D14b): 8 on the frontier, 4
+dominated, none not applicable; the table below is in that state. Before the checks it gave 9, 2 and 2 of 13; what moved is in *Independent
+checks (round 2)*.
 
 | Design | Verdict | What it trades |
 |---|---|---|
-| O1, O3 | frontier, level with each other | The middle: no device knowledge in the loop, the contract stays in the core. ~ on D5, D8b, D9, D12, D13 |
-| K8 | frontier | Today's structure with a pin and a conformance kit: the only design proven with every device (D8b ✓, D5 ✓); ✗ on D12 and D13 |
-| F3 | frontier | The smallest core (D13 ✓) for conventions instead of a contract (D7, D4, D14 ~) |
-| K3 | frontier | Layouts and startup as data in the core (D9 ✓) for a larger core (D13 ✗) |
-| F1 | frontier, with D8b unknown | A file per model (D9, D12 ✓) for an interpreter that is edited per non-mapping device (D1 ~) |
-| H3 | frontier, with D8b unknown | A descriptor per model and one engine per kind (D9, D12 ✓); rests on one axis engine fitting both drives |
-| H2 | frontier, with D8b, D9, D10 unknown | Isolation by construction (D6 ~) for a language and verifier in the core (D13 ✗) |
-| K5 | frontier, with D8b unknown | Isolation by structure (D6 ~) for a second thread and hand-over in the core (D13 ✗, D10 ~) |
-| O2 | dominated by K8 (D1, D6) | The same structure without the pin and the kit |
+| O1, O3 | frontier, level with each other | No device knowledge in the loop, the contract stays in the core. ~ on D5, D8b, D9, D12, D13; ✗ on D6 |
+| O2 | frontier, through D5 alone | The prototype as it is: the one structure whose simulated devices plug in today. ✗ on D1, D12, D13. With the pin (F14) and the kit (K8) it is "make a core change safe instead of rare" |
+| F1, H3 | frontier, same cells, D8b unknown | A model is a file (D9 ✓) and a device that is only data can't misbehave (D6 ~), for an interpreter or engines in the core that are edited per device class (D1 ~, D13 ✗) |
+| H2 | frontier, with D8b, D9, D10 unknown | Device mistakes prevented for all device code (D6 ✓) and no shared edit (D12 ✓), for a language, a verifier and an interpreter in the core (D13 ✗) |
+| K5 | frontier through D6 alone, D8b unknown | Part of the device code contained (D6 ~) for a second thread and a hand-over in the core (D13 ✗) |
+| F3 | dominated by O1 (D4, D7, D14b) | D13 counts all shared period code (user, round 2): see its record |
+| K3 | dominated by O1 (D13) as a seam | An add-on as a library beside O1 or O3 |
 | K4 | dominated by O1 (D13) | The same interface with a device tree added to the core |
-| K6 | not applicable (D14, must) | |
-| F8 | not applicable (D14, must) | |
+| F8 | dominated by O1 (D4, D13) | A loop per machine |
+| K6 | frontier, level with O1 on known cells, D9 unknown | The ring as a type per machine binary, wiring from the machine file: no registry and no dynamic call, for a rebuild per ring change, which D14b allows. Not drafted |
 
-The frontier follows from the cells alone. Four of the nine are on it partly because cells are unknown (F1, H3,
-H2, K5): nothing ran for them. What no requirement covers, and so is not in the cells: the work each design takes,
-and reversibility (O3 against O1).
+How firm the frontier is:
+- Three places rest on few cells. O2 is there through D5 alone, a seam for simulated devices that the open designs
+  lack only because it is not designed yet. K5 is there through D6 alone, and H2 through D6 and D12; D6 is a could
+  that the user wants only at low cost, and both pay for it with D13 ✗.
+- Two verdicts turned on a reading the user settled in round 2: D13 counts all shared period code, so F3 stays
+  dominated; D14's reason is wiring changed on site and the ring may be static, so K6 is no longer ruled out.
+- K6's return is scored from its description after that answer and was not put to an independent check.
+- F1, H3, H2 and K5 have unknown cells: nothing ran for them.
+- O1 against O3: no requirement separates them. The candidate is "a machine repo brings a device of its own without
+  a release of the generic part". The notes read M4 both ways: the proposal's limit 11
+  (`ethercat-server-split-architecture-proposal.md:749`) and `capability-set-options.md:72` tie it to M4, while
+  `generic-polymx-split.md:66` puts one driver per model in the generic part. With it as a requirement O1 is ahead;
+  without it O3 is ahead on reversibility, which no requirement covers either. The user's answer (round 2): unsure of
+  the implications, "My gut feeling is that it's fine for the generic repo to hold all device drivers, possibly in a
+  separate crate or a crate per manufacturer". Recorded as D16, a won't for now: nothing asks for O1's publication
+  yet, and O3 with device crates inside the generic repo is the form that matches.
+- Not in the cells, because no requirement covers it: the work each design takes, and reversibility.
 
-**K6 the machine is a Rust type: not applicable (D14, must, verified 2026-12-14).**
-- Requirement as worded: "A change to one machine's ring or wiring (a device added, a signal renamed) is a change
-  to the machine file only, without a rebuild of the server".
-- Scenario: a terminal is added to the ring. The machine's ring type changes, so its binary is rebuilt.
-- Against the other requirements: none accepts a rebuild.
-- Best variant: the type generated from the machine file by the build; still a rebuild. A set of device types
-  declared by the binary with the ring read from the machine file is O4, merged into O1.
-- Against O1: K6 is better on D9 and D12.
+**F3 device-blind core: dominated by O1 (D4, D7, D14b).**
+- Requirement as worded (D13): "The shared core is small enough to be reviewable, has few reasons to change, lets
+  its bugs be worked out once, and leaves little to re-test".
+- Scenario: a machine on F3 needs named targets, command outcomes and rules that have the last word. They are
+  conventions each part follows, and then the bugs in them are not worked out once; or they are standard parts every
+  machine runs, and then they are shared code that every machine's period runs through, about O1's core in two
+  layers. The copy between two devices' images and the DC time are core in both (growth scenario).
+- Scored with everything every machine runs counted, D13 is ~ and O1 is at least as good everywhere and better on
+  D4, D7 and D14b. Scored for the blind layer alone, D13 would be ✓. The user's answer (round 2) to what counts as
+  the core: "All shared period code". So the verdict stands.
+- Best variant: the blind layer inside O1's core, as its lowest layer, without making it the published interface.
+  That is O1 with a layered core, not another row.
 
-**F8 no shared loop: not applicable (D14, must, verified 2026-12-14).**
-- Scenario: a device is added to one machine. That machine's package, which writes or generates its period, is
-  edited and rebuilt.
-- Best variant: the toolkit provides the loop as a part configured from the machine file. That is F3.
-
-**O2 do nothing: dominated by K8 (D1, D6).** K8 is O2's structure plus a version pin (which follows from D3) and a
-conformance kit. No cell is worse; D1 is ~ against ✗ because the pin keeps a change away from a machine until it
-upgrades, D6 ~ against ✗ because the kit tests for it. O2 is no longer ruled out by a must: D8 was replaced by D8b
-after the user's answer.
+**K3 entries and plans: dominated by O1 (D13) as a seam.** Its device code keeps the value match, so D9 is ~ as
+O1's; what it adds (layouts read from the device, startup as data) is covered by no requirement. With the entry
+table and the plan runner in the core, D13 is ✗. As a library that a device crate may use, it costs the core
+nothing: an add-on.
 
 **K4 device tree in the core: dominated by O1 (D13).** The first draft's IO-Link master and two-axis drive fit O1
 without a tree in the core, so K4 adds mechanism to the core for no cell.
 
-**Not designs of the seam, so not rows:** K21 (a purchasing preference; the user expects capabilities nobody can
-name), F19 (the open `ros2_control` decision in `library-replacement.md`), F4 (a way to write a device crate),
-and the add-ons K9, K10, K16, H16, F14.
+**F8 no shared loop: dominated by O1 (D4, D13).**
+- Each machine's package holds its own period. Under D14 it was not applicable as generated (a device added was a
+  rebuild); D14b allows that, and a loop that reads its wiring from the machine file meets it.
+- The loop is not shared, so its bugs are worked out per machine (D13 ✗, against "lets its bugs be worked out
+  once"), rules run in each machine's loop (D4 ~), and two devices of one machine still meet in that machine's loop
+  (D12 ~).
+- Against the other requirements: D2 accepts a toolkit as the generic part; D13 does not accept an unshared loop.
+
+**K6 the machine is a Rust type: back on the frontier after D14b.**
+- It was not applicable on D14 ("a device added" had to be a machine-file change). The user's reason for D14 is
+  wiring changed on site, and "the ring positions could be left static if that helps": D14b.
+- Variant scored: the ring (which device type at which position) is a type in the machine's binary; signal names
+  and channels come from the machine file. A ring change is a rebuild; a wiring change is not.
+- Cells: as O1 on every known cell. D9 is ? where O1 has ~: typed targets state a kind once, but whether that
+  survives wiring by name from a file is not known. D12 is ~ as O1: a line per device in the machine's ring type.
+- What it adds over O1 that no requirement covers: no registry, no dynamic call, a ring checked by the compiler. What
+  it costs that no requirement covers: every machine has its own binary, and the gRPC part needs a wire form per
+  kind that is not generic over the machine.
+- O4 (a core generic over the device set, merged into O1) is the same idea inside O1's interface; a static ring
+  being allowed makes it cheaper.
+- Not drafted. Not put to an independent check.
+
+**Not designs of the seam, so not rows:** K8 (a kit and a pin work under every row), K21 (a purchasing preference;
+the user expects capabilities nobody can name), F19 (the open `ros2_control` decision in `library-replacement.md`),
+F4 (a way to write a device crate), and the add-ons K9, K10, K16, H16, A1, P1, F14.
 
 ### Growth scenario: the whole Beckhoff catalogue (round 2)
 
@@ -374,9 +425,9 @@ frontier design, is in `beckhoff-catalogue-coverage.md`; its facts are in
 
 - The core grows with the number of master features, not with the number of devices. The features are a short list
   known in advance, and every design carries them: no cell changes and the frontier stands.
-- What differs per design is where data-only devices and class code land, which D1 and D13 already score: K8 edits
-  shared enums per model and per class, F1 and H3 edit the core per class, O1, O3, F3 and K5 edit nothing in the
-  core for either.
+- What differs per design is where data-only devices and class code land, which D1 and D13 score: O2 edits shared
+  enums per model and per class, F1 and H3 edit the core per class, O1, O3, F3 and K5 edit nothing in the core for
+  either.
 - It adds two facts to the designs' records. F3: a copy between two devices' images and the DC time are core
   features even in a device-blind core, since a part sees one device's image. K5: a drive class that computes a
   setpoint every period needs that in the codec, not in the sequencer beside the cycle.
@@ -384,6 +435,59 @@ frontier design, is in `beckhoff-catalogue-coverage.md`; its facts are in
   and D7's gap, not the seam.
 - Five of the features are missing in EtherCrab 0.7.1 as its docs read: that weighs on the open library decision in
   `library-replacement.md`.
+
+### Independent checks (round 2)
+
+Two fresh subagents, each given only its extract of this log and pointers to the code. Claims of theirs that the
+researcher re-ran are marked.
+
+Adopted:
+- **K8 is not a design** (rejection 1). Its row said "keep any device seam, add a kit", and the pin holds under
+  every option, so both cells in which it beat O2 were add-on credit. K8 is an add-on now and O2 is the row.
+- **D8b ✓ came from two code bases** (rejection 4, bias 9). O2 and K8 had D8b ✓ from 0.0.5 and D5 ✓ from the
+  prototype. Re-ran: the prototype's `Model` has five terminal models (`model.rs:8-14`). No row has D8b ✓ now, and
+  "the only design proven with every device" is withdrawn.
+- **D6 was scored three ways** (rejection 2, 3; bias 7). One rule now: what is prevented by construction. Tests score
+  nothing, since they fit every row. H2 ✓, K5 ~ (its codec stays on the cycle thread), F1 and H3 ~ (devices that are
+  only data), the rest ✗.
+- **D13 for F1 and H3** (rejection 6): an interpreter or engines edited per class is ✗, as for K3, K4 and H2.
+- **D13 for F3** (rejection 5): ~ with the standard parts counted, which takes F3 off the frontier; the reading
+  under which it stays is in its record.
+- **K3's D9** (rejection 8): ✓ scored byte offsets, which D9 does not ask for; ~ as O1. K3 is an add-on as a
+  library.
+- **F1 and H3 on D12**: ~, by the rule that made their D1 ~. The devices whose branches met are the ones that are
+  not a mapping.
+- **F8** (rejection 10): judged in its best variant, which passes D14 and is dominated.
+- **K5's D10 ~ and D12, H2's D5** (rejection 13): rows and cells made to agree; K5's D10 had no reason and is ✓.
+- **K21** cited the retired D8 (rejection 11). **Reversibility** corrected for F3, H2 and K3; an unsourced claim
+  about recordings removed (rejection 12).
+- **O1 against O3 lacks its separating requirement** (bias 1): open question 7.
+- **D14's reason is "Not stated"** and it alone rules out K6 (bias 6): open question 8.
+- **D12 reaches further than the seam** (bias 4). The check counted, over 119 merges, the files changed on both
+  sides most often: `server/src/io_impl.rs`, `server/src/main.rs`, `subdevice.rs`, `grpc_server.rs`, single driver
+  files, `ethercat.rs` (its count, not re-run). The seam covers two of those; two branches in one driver file are
+  solved by no design; whether the gRPC handlers inside the server are in "Keep it to the server" is open question
+  9. P1 (short-lived branches) added as an add-on; K9's "D12 in full" reworded.
+- **0.0.5 already has O3's shape one level up** (bias 2). Re-ran `git show --stat` on `ecc8391`, `b75cca0`,
+  `6f53a2e`: adding the EK1960, the ECOMODUL and the EL6224 left the period file `ethercat.rs` untouched and edited
+  `machine.rs`, `profile.rs`, `subdevice.rs` and `server/src/main.rs`. Under O1 and O3 a factory with its own config
+  table takes the loader and profile edits; the line in the binary and the gRPC side remain.
+- **A1** (bias 8): a counting allocator catches allocation on every platform; H16 is needed only for locks.
+
+Not adopted, with the reason:
+- **O1's D1 to ~** (bias 3) and **K3's and H2's D1 to ~** (rejection 7): a new startup operation or moment edits the
+  core under O1, K3 and H2 alike (a `Startup` call, a plan step, a helper call). The three-step scale can't show it,
+  so the D1 rule names it and all three keep ✓. The harm text that said otherwise for K3 is corrected.
+- **O3's D1 to ~** (rejection 9): holds for a device enum in the realtime crate; O3's best form keeps the list in the
+  server binary, as O1. The row says so now.
+- **D1 reworded to its reason** (bias 5): "a core that is done" is the user's own wish (round 0), not only a means.
+  Read by its reason alone, O2 with the pin would meet D1.
+- **O1's D8b to ?** (bias 9): the rule states what ~ means; the check's driver sizes did not match `wc -l` (the three
+  hard drivers are 1,375 to 2,363 lines).
+- **O1's D9 to ✓** (bias 12): the kind stated at declaration and again at the match is a device fact stated twice;
+  kept ~ with that reason. With ✓, nothing moves.
+- **K18 and H11 as rows** (bias 10): a process or wire boundary scores as K5 on D6, D10 and D13 under the rules
+  above. J5's variant (guards inside the device unit) is worse than K5 on D4.
 
 ### Independent checks (round 1)
 
@@ -414,7 +518,7 @@ changed:
 
 ### Harms a few steps ahead, for O1 and O3
 
-The other frontier designs follow under *Harms of the other frontier designs*.
+The other designs follow under *Harms of the other scored designs*.
 
 - **The interface is wrong for a device nobody has yet.** A future device needs something at a moment, or reports
   something in a way, the interface lacks. Adding a method with a default body leaves existing devices untouched,
@@ -432,17 +536,16 @@ The other frontier designs follow under *Harms of the other frontier designs*.
 - **Duplication by copying.** Device authors copy target bookkeeping and value checks from the nearest device.
   Helpers offered by the port crate would hold them once.
 
-### Harms of the other frontier designs
+### Harms of the other scored designs
 
-- **K8.** The pin keeps a core change away from a machine until it upgrades; the upgrade then carries every change
-  since the pin at once, which is the cost the user named for D1 ("Upgrades to machines would have to be checked
-  more carefully"). Two devices in parallel still meet in the shared enums (D12 ✗). The kit's recordings age when a
-  device's firmware changes.
+- **O2, with the pin and the kit.** The pin keeps a core change away from a machine until it upgrades; the upgrade
+  then carries every change since the pin at once, which is the cost the user named for D1 ("Upgrades to machines
+  would have to be checked more carefully"). Two devices in parallel still meet in the shared enums (D12 ✗).
 - **F3.** Named targets, command outcomes, the rules' last word and conditions are conventions among parts. A part
   that skips one compiles and runs; the fault shows at a client. The point table's values are one integer type, so
   a structured value is several points that can be half-updated by a part that writes them in two phases.
-- **K3.** Each new startup need is a new plan step in the core, so the core changes by device class after all, and
-  the reason D13 ✗ stands grows with the catalogue.
+- **K3 as a seam.** A new kind of startup operation is a new plan step in the core, as it is a new `Startup` call
+  under O1; the entry table and the plan runner are in the core on top of that.
 - **F1 and H3.** The first device that doesn't fit the format gets an escape hatch into code, and from then on
   there are two ways to write a device. H3 depends on one axis engine fitting both drives (child decision).
 - **H2.** A language, a verifier and an interpreter have to be chosen or built, and then they are the core: every
@@ -457,14 +560,14 @@ The other frontier designs follow under *Harms of the other frontier designs*.
 | Design | Rating | Why |
 |---|---|---|
 | O1 | costly, one-way once machine repos depend on the interface | every device crate is written against it |
-| O3 | cheap until published, then as O1 | the same interface, private to one crate |
-| K8 | cheap | today's structure; the pin and the kit are additions |
-| F3 | costly | every device and rule is rewritten as a part; the conventions spread into every part |
-| K3 | costly | devices are split over core data and code outside |
-| F1, H3 | one-way for the file format once machine repos ship device files | a stored format |
-| H2 | one-way | a language others write programs in |
+| O3 | cheap until published, then as O1 | the same interface, not published |
+| O2 | cheap | the prototype as it is |
+| F1, H3 | one-way for the file format once device files exist outside the generic repo | a stored format |
+| H2 | one-way once devices are written in the language | every device is a program in it |
 | K5 | costly | the threading model changes under every device |
-| K4, O2, K6, F8 | not rated: off the frontier | |
+| F3 | costly, one-way once parts and machine-file wiring exist outside the generic repo | as O1: an interface plus a stored format |
+| K3 | costly as a seam, cheap as a library | |
+| K4, F8, K6 | not rated: off the frontier | |
 
 The one-way designs (O1 once published, F1, H3, H2) get a stress test on a real device before any is chosen: open
 question 1. This round's drafts are skeleton devices on a fake ring.
@@ -486,6 +589,14 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
    and five are missing in the bus library.
 6. F1, H3, H2 and K5 are on the frontier with unknown cells: nothing ran for them. A draft of each would settle
    D8b; not made, since each is a costly draft.
+7. Answered in round 2: a machine repo bringing its own device is not needed as far as the user sees (D16, a won't
+   for now, on a gut feeling).
+8. Answered in round 2: D14's reason is wiring changed on site; the ring may be static (D14b).
+9. Not asked; answered from the proposal: its gRPC part is one `Machine` service over the closed kinds
+   (`ethercat-server-split-architecture-proposal.md:796`), so a device of an existing kind adds no handler and no
+   proto. The meetings the bias check counted in 0.0.5's handlers are removed by the split itself for existing
+   kinds, and belong to the kinds child for a new kind.
+10. K6's variant with a static ring is scored from its description. A draft would settle its D9.
 
 ## Sources
 
@@ -509,33 +620,39 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
 Round 2 (2026-12-14).
 
 Checklist:
-- [ ] Log (first round): its path in the report; new or resumed, and what was outdated
-- [ ] Problem (first round): confirmed by the user (the line in *Problem*)
-- [ ] Scope: split, widened or unchanged
-- [ ] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified
-- [ ] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column
-- [ ] Written requirements: evidence found for each (commit, decision log)
-- [ ] Deciding unverified requirements: asked this round, or assumptions after "can't answer"
-- [ ] Options: added, by the categories of Phase 3
-- [ ] Searches: recorded in the round's entry; or "no web search", said in the report
-- [ ] Deciding claims: cross-checked against a second source, or marked unverified
-- [ ] Matrix: updated
-- [ ] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared)
-- [ ] Harms: scenarios for the leading option
-- [ ] Reversibility: every option rated; one-way means extra stress-testing, said in the report
-- [ ] Draft and stress test: of the leading option; the draft's path in the report
-- [ ] Bias check: findings in the log and the report; or "not independent"
-- [ ] Rejection check: findings in the log and the report; verdicts corrected
-- [ ] Ranking change: recorded
-- [ ] Report: what changed, recommendation, runner-up, must rejections, the checks' findings
-- [ ] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last
-- [ ] Pushback: if the user picked a worse option, asked what makes it better
+- [x] Log (first round): its path in the report; new or resumed, and what was outdated — n/a: round 2
+- [x] Problem (first round): confirmed by the user (the line in *Problem*) — n/a: round 2; the line stands
+- [x] Scope: split, widened or unchanged — unchanged (the server); its edge is question 9
+- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — D13, D9, D10, D1's cost verified; D14 added; D15 a won't for now
+- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — D8 to D8b; old row in the rounds file; cells re-checked
+- [x] Written requirements: evidence found for each (commit, decision log) — n/a: none new this round
+- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — asked: questions 7, 8, 9; D7 stays a known gap after "Can't say yet"
+- [x] Options: added, by the categories of Phase 3 — A1, P1 added; K8 and K3-as-library moved to add-ons
+- [x] Searches: recorded in the round's entry; or "no web search", said in the report — in the rounds file; the researcher ran no web search
+- [x] Deciding claims: cross-checked against a second source, or marked unverified — in *Sources*; the catalogue and EtherCrab claims are marked unverified
+- [x] Matrix: updated — re-scored twice, the second time with even rules after the checks
+- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared) — F3, K3, K4, F8, K6
+- [x] Harms: scenarios for the leading option — O1/O3 and every other scored design
+- [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report — table; the one-way designs are named, stress test is question 1
+- [x] Draft and stress test: of the leading option; the draft's path in the report — two drafts in `device-support-growth.draft/`, both run
+- [x] Bias check: findings in the log and the report; or "not independent" — *Independent checks (round 2)*
+- [x] Rejection check: findings in the log and the report; verdicts corrected — *Independent checks (round 2)*; verdicts corrected
+- [x] Ranking change: recorded — 9 to 7 on the frontier; in *Rounds*
+- [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings — frontier overview in three versions, no recommendation by the user's choice of deliverable
+- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — 7, 8, 9 and the spike's go-ahead
+- [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked
 
 ## Rounds
 
-- Round 2 (2026-12-14): matrix re-scored with D8b, D13 (verified), D9, D10, D14 (new, must) and even scoring
-  rules; F3 drafted. `frontier.py`: O1 and O3 (level), K8, F3, K3, F1, H3, H2, K5 on the frontier; O2 dominated by
-  K8, K4 by O1; K6 and F8 not applicable (D14).
+- Round 2 (2026-12-14): matrix re-scored with D8b, D13 (verified), D9, D10, D14 (new, must); F3 drafted; the
+  all-Beckhoff scenario added. Before the checks `frontier.py` gave O1 and O3 (level), K8, F3, K3, F1, H3, H2, K5.
+  After the checks made the scoring even: O1 and O3 (level), O2, F1 and H3 (same cells), H2, K5 on the frontier; F3,
+  K3, K4 and F8 dominated by O1; K6 not applicable (D14); K8 an add-on.
+
+- After round 2's answers (2026-12-14): D13 counts all shared period code, so F3 stays dominated. D14 replaced by D14b
+  (wiring from the machine file; the ring may be static), so K6 is back, level with O1 on known cells. D16 (a machine
+  repo brings its own device) recorded as a won't for now, which fits O3 with device crates in the generic repo.
+  `frontier.py`: 8 on the frontier, 4 dominated. No checks were run on this update.
 
 - After round 1's first answers (2026-12-14): D8 replaced by D8b (the no-special-case clause is not a must), so O2, F1
   and K8 are no longer not applicable; D13 verified with its meaning; D12 reaches the gRPC handlers, protos, client

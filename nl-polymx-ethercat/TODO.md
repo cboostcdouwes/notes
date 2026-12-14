@@ -49,8 +49,13 @@
       integrity), then a read-only start on the bench
 - [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
 - [ ] Design research on device support growth (`device-support-growth.md`, started 2026-12-14; proposal known
-      limit 11): problem confirmed; round 1 done, its questions asked (draft in `device-support-growth.draft/`).
-      Open children without a log: kinds for a capability no kind covers; shared axis logic
+      limit 11): round 2 done, no decision yet. Delivered for the discussion: the frontier overviews
+      (`device-support-growth.overview-{own,ethercat,wide}.md`), two drafts (`device-support-growth.draft/`), the
+      all-Beckhoff finding (`beckhoff-catalogue-coverage.md`). Round 2's answers recorded (D14b: wiring from the machine file, ring
+      may be static; D16: machine-brought devices not needed now; D13 counts all shared period code). Next: pick a
+      design in the discussion; go-ahead or not for porting one real drive onto the interface; K6's return is not
+      drafted and not checked. Open children without a log: kinds for a capability no
+      kind covers; shared axis logic
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 

@@ -1,0 +1,92 @@
+//! Everything the realtime part uses from the ring. Devices and the cycle see only this, never an
+//! EtherCrab type, so a simulated ring can stand in for the real one below the real device code.
+
+pub use ethercat_port::MailboxError;
+
+/// What a device on the ring says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    pub name: String,
+    pub vendor: u32,
+    pub product: u32,
+    pub revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusError(pub String);
+
+impl std::fmt::Display for BusError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BusError {}
+
+/// Why an exchange failed. Plain data, so a failed exchange doesn't allocate on the cycle thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExchangeError {
+    /// No frame came back in time.
+    NoResponse,
+    /// The frame came back, but not every device processed it.
+    Incomplete,
+    /// Any other bus error.
+    Bus,
+}
+
+/// The ring is brought up in steps, so each device can configure itself at the step it needs:
+/// [`discover`](Bus::discover) leaves it in PRE-OP with mailbox access,
+/// [`map_process_data`](Bus::map_process_data) lays out the process image from what the devices
+/// then declare, [`go_safe_op`](Bus::go_safe_op) and [`go_op`](Bus::go_op) follow.
+pub trait Bus: Send + 'static {
+    type Mailbox: BusMailbox;
+
+    /// What is on the ring, in ring order. Leaves the ring in PRE-OP.
+    fn discover(&mut self) -> Result<Vec<Identity>, BusError>;
+
+    /// Startup only, blocking.
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+
+    /// Startup only, blocking.
+    fn sdo_write(
+        &mut self,
+        position: u16,
+        index: u16,
+        sub: u8,
+        data: &[u8],
+    ) -> Result<(), MailboxError>;
+
+    /// Startup only, blocking.
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8])
+    -> Result<(), BusError>;
+
+    /// Lays out the process image from the mappings the devices declare now. Still PRE-OP.
+    fn map_process_data(&mut self) -> Result<(), BusError>;
+
+    /// A device can refuse, and the error names it.
+    fn go_safe_op(&mut self) -> Result<(), BusError>;
+
+    fn go_op(&mut self) -> Result<(), BusError>;
+
+    /// Process data bytes `(inputs, outputs)` the device at `position` exchanges. Valid after
+    /// [`map_process_data`](Bus::map_process_data).
+    fn image_sizes(&self, position: u16) -> (usize, usize);
+
+    /// One process data exchange with the whole ring. An exchange that not every device
+    /// acknowledged is an error. Must not allocate.
+    fn exchange(&mut self) -> Result<(), ExchangeError>;
+
+    /// Copies the inputs of the last exchange.
+    fn read_inputs(&mut self, position: u16, into: &mut [u8]);
+
+    /// Sets the outputs for the next exchange.
+    fn write_outputs(&mut self, position: u16, from: &[u8]);
+
+    /// SDO access for the mailbox thread, usable while the cycle runs.
+    fn mailbox(&self) -> Self::Mailbox;
+}
+
+/// SDO access outside the cycle. Blocking.
+pub trait BusMailbox: Send + 'static {
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+}

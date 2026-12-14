@@ -109,3 +109,32 @@ Searches: the researcher ran no web search this round. The fact-finding agent's 
 read through a summarising fetch tool, with generic terms only.
 
 Options: none added this round.
+
+Checks (round 2): both ran on extracts of the log, without the chat. Before them `frontier.py` gave nine designs on
+the frontier (O1 and O3 level, K8, F3, K3, F1, H3, H2, K5). They found the scoring uneven (D6 three ways, D13, D8b
+from two code bases, K8 scored as a design). With even rules: seven on the frontier (O1 and O3 level, O2, F1 and H3
+with the same cells, H2, K5); F3, K3, K4 and F8 dominated by O1; K6 not applicable; K8 an add-on. What was adopted,
+what was not and why: the log's *Independent checks (round 2)*. Re-run by the researcher: the prototype's `Model`
+list, `wc -l` of the 0.0.5 drivers, `git show --stat` of `ecc8391`, `b75cca0`, `6f53a2e`. Not re-run: the bias
+check's count of files changed on both sides of 119 merges.
+
+Options added in round 2 after the checks: A1 (allocation counter), P1 (short-lived device branches).
+
+Overviews written: `device-support-growth.overview-own.md`, `-ethercat.md`, `-wide.md`. The score table in the
+second is generated from the log's *Matrix* and is a snapshot of 2026-12-14.
+
+Replaced requirement (round 2's answers), old row:
+
+| D14 | A change to one machine's ring or wiring (a device added, a signal renamed) is a change to the machine file only, without a rebuild of the server | Not stated | user, round 1: "Machine file only" | must | yes (2026-12-14) |
+
+Answers to round 2's question call (2026-12-14), in the user's words:
+- Must a machine's own repo be able to add a device without a release of the generic part: "I'm unsure of the
+  implications of the choice. My gut feeling is that it's fine for the generic repo to hold all device drivers,
+  possibly in a separate crate or a crate per manufacturer."
+- What counts as the core: "All shared period code".
+- Why a ring or wiring change may not need a rebuild: "The wiring could be changed on site (possibly to fix a defect
+  or something similar), the ring positions could be left static if that helps."
+- Remarks: "No remarks".
+
+Not asked: the scope edge (answered from the proposal, open question 9) and the go-ahead for porting a real drive
+(put to the user in the chat).

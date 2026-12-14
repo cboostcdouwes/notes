@@ -67,17 +67,18 @@ What this means:
 
 ## Per design on the frontier
 
-Where layers 1 and 2 land; layer 3 is the same for all.
+Where layers 1 and 2 land; layer 3 is the same for all. Which of these designs are on the frontier is in the log; the
+rows here are the designs that were scored when the scenario was written.
 
 | Design | Data-only devices | Class code | Core edits as the catalogue is added |
 |---|---|---|---|
 | O1 / O3 open device interface | rows in one data-driven terminal unit (add-on K10) | a device crate per class | the master features only |
 | F3 device-blind core | the same, as a part | a part per class | the master features; the copy table and DC time are core even here, since a part sees one device's image |
-| K8 today's structure, pinned and tested | a `Model` variant and match arms per model, unless K10 is added | arms in the shared enums | per model and per class, plus the master features |
-| K3 entries and plans in the core | rows; the core's data grows, not its code | outside | the master features, plus a new plan step per new startup need |
+| O2 the prototype's closed enums (with or without the pin and the kit) | a `Model` variant and match arms per model, unless K10 is added | arms in the shared enums | per model and per class, plus the master features |
+| K3 entries and plans in the core | rows; the core's data grows, not its code | outside | the master features; a new kind of startup operation is a plan step here where it is a `Startup` call under O1 |
 | F1 devices as data | a file per model: the best fit | the interpreter grows per class | per class, plus the master features |
 | H3 kind engines with descriptors | a descriptor per model | an engine per class | per class if engines live in the core, plus the master features |
-| H2 bounded programs | a program per model | programs; the language grows when a class needs an operation it lacks | per missing operation, plus the master features |
+| H2 bounded programs | a program per model | programs | the master features; a new kind of operation is a helper call here where it is a `Startup` call under O1 |
 | K5 codec on the cycle thread, sequencer beside it | as O1 | as O1 | the master features; a drive class that computes a setpoint every period needs that in the codec, so the line between codec and sequencer is drawn per class (the researcher's reading, not from the report) |
 
 No cell of the research's matrix changes: every design carries layer 3, and the differences in layers 1 and 2 are the

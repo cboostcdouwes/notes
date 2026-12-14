@@ -751,7 +751,7 @@ Found in review on 2026-11-11. The first three are settled by Q4, Q5 and Q6.
 
 ## Open questions
 
-Questions 1, 2 and 7 to 13 come from this proposal. The rest are open in `generic-api-proposals.md` and shape the port's types.
+Questions 1, 2 and 7 to 14 come from this proposal. The rest are open in `generic-api-proposals.md` and shape the port's types.
 
 Answered: what the split is for (2026-11-11, see Q1).
 
@@ -768,6 +768,12 @@ Answered: what the split is for (2026-11-11, see Q1).
 11. **Releasing a client-held guard whose holder never returns:** is an operator release needed, for example from the debug panel?
 12. **What is a client's identity?** This proposal picks an id the client sends in `Hello` and keeps across reconnects.
 13. **Another rule that forces an output a client-held guard protects:** which one wins?
+14. **Medium to long term: how far does simulation go beyond the devices?** `SimBus` simulates devices, not the machine between them. Three levels, each needing the one before:
+    - **Plant model.** A per-machine step inside `SimBus::exchange` that turns field-side outputs into field-side inputs (cylinder strokes, vacuum, an axis seen by a distance sensor). Runs in-process, stepped by `period`, deterministic. Needs typed field-side signals per simulated device and the C1 models, since a driver's `new_simulated` mode sits above the bus.
+    - **Physics of the machine.** A physics library in the plant step (for example Rapier or MuJoCo). Still in-process and deterministic.
+    - **Robot arm in the same world.** The YRC1000 isn't on the ring. The QC application drives it over ROS 2 and already simulates it in its own process (`simulate`). One shared world then means a separate physics process (for example Gazebo with `ros_gz`) that both `SimBus` and the robot simulation attach to.
+
+    If the last level is wanted: the plant is a trait, so an in-process model and a bridge to an external simulator can be swapped, and the bridge lives in its own crate used only by the sim binary. Whether the whole cell runs on wall-clock time or on one simulated clock (`/clock`, `use_sim_time`, the pacer stepping `Cycle::step()` on it) is still open. The Rust tests stay on the in-process path either way, and so does Windows (Q3).
 
 ## Prototype (2026-11-18)
 

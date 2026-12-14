@@ -1,0 +1,10 @@
+[package]
+name = "ethercat-port"
+description = "The interface between the realtime part and a front end: plain data and wait-free channels"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+rtrb.workspace = true
+triple_buffer.workspace = true
