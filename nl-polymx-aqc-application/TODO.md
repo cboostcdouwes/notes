@@ -120,3 +120,57 @@
   the cell, Zenoh on the cell.
 - Cell before first start: old stack and `polymx-hmi` container stopped; `docker compose down` in
   `~/Software/nl-polymx-ethercat` (server and panel); `releases/runs` owned by uid 1000; confirm `enp6s0`.
+
+## Cell check for v0.1.0-rc3 (polymx-qc, read-only over SSH, 2026-12-14 13:30 UTC)
+
+- BLOCKER: no NVIDIA driver loaded. The cell booted today into kernel 7.0.0-48 (installed by unattended upgrade
+  2026-12-10); `linux-modules-nvidia-595-open-generic` is still at 7.0.0-44.44 (candidate 7.0.0-48.48 available).
+  `nvidia-smi` fails; the app's service asks for `runtime: nvidia` and a GPU. Unattended upgrades are on.
+- To do there: stop `polymx-hmi` (ports 8080, 9090) and the old EtherCAT compose project (server 50051 and the bus,
+  panel 8000); `~/releases` does not exist yet (cboost-admin is uid 1000, so `runs` needs no chown).
+- Fine: Docker 29.1.3, Compose 2.40.3, Docker on boot, nvidia runtime and toolkit 1.20.1 registered; 755 GB free,
+  14 GB RAM; `~/.Xauthority` and `/dev/dri` exist; `enp6s0` up; robot controller 10.72.2.1 answers; scanner
+  169.254.170.77 answers on `enp2s0f2`.
+- EtherCAT: the cell already runs `3af1fcb`, and its three config files have the same hashes as `config/ethercat`.
+  So the safety program v5 question is settled.
+- Site files: the release's equal the cell's except for the intended changes (IO address 127.0.0.1 instead of
+  10.72.1.85, which is another host; light names Side/Top, where VisionLight1 = Top and VisionLight2 = Side; the
+  motions' revision). The cell's last live runs (2026-12-10, `runs/localhost-ethercat`) used the same address and
+  light names as the release.
+- Risk: 169.254.0.0/16 is on both `enp6s0` (metric 101) and `enp2s0f2` (104), so the kernel routes the scanner's
+  address out of the EtherCAT interface; a plain ping fails. Whether the scanner library is affected is unknown.
+- The cell has a newer test kit, `~/fast-ring-slow-2026-12-10` (newer planner and catalogue `9a1af2d4`, slow
+  speeds, another output order). The release carries the 2026-12-03 handoff's motions, not that kit's.
+- Not checked: the AI camera's reachability, the kiosk browser.
+- Re-check after the user's driver install and reboot (2026-12-14 13:37 UTC): driver 595.112.07 loaded on kernel
+  7.0.0-48, `nvidia-smi` lists the RTX 5070, `nvidia-container-cli info` reads it (toolkit now 1.20.2);
+  `~/releases/runs` exists, owned by cboost-admin. The old EtherCAT server and panel and `polymx-hmi` came back up
+  with the boot and hold 50051, 8000, 8080 and 9090 again. No test container was run (read-only).
+
+## First start of v0.1.0-rc3 on the cell (2026-12-14 13:45 UTC, user ran `update.sh`)
+
+- Start: bus in OP on `enp6s0`, all app processes up, pallet and AI camera opened, the planner's precomputed
+  motions loaded, AI models on the GPU, PackML manager started after about 37 s, state STOPPED.
+- BLOCKER: RESET (13:49) ended in ABORTED. `laser_detector`: "connecting to scanner failed (code -301)".
+  Cause: `169.254.0.0/16` is on `enp6s0` (EtherCAT port, NetworkManager profile `netplan-enp6s0`,
+  `ipv4.method=link-local`, set from the desktop on 2026-12-10 18:17) and on `enp2s0f2` (scanner port). The port
+  that activates first gets the lower route metric; since the boots of 2026-12-14 that is `enp6s0`, so the connect
+  goes out of the EtherCAT port (`ip neigh`: `169.254.170.77 dev enp6s0 FAILED`). On 2026-12-10 `enp6s0` was
+  re-activated after `enp2s0f2`, which is why the laser worked that evening.
+  Fix (user, on the cell): `ipv4.method disabled` on `netplan-enp6s0`. Not applied yet.
+- Known, not blocking: "health reset refused: an abandoned output has not been reclaimed…" from gripper, slide
+  and flip at RESET is OI-X-028 (`deps/nl-yaskawa-ros2-driver/docs/OPEN_ITEMS.md`), SR-08 in the EtherCAT repo's
+  `docs/knowledge/session-recovery.md`; there the RESET still completed. Not yet seen completing on rc3.
+- Open: `ECOMODUL axis 1/2: Fault, statusword 0xc018` at server start; mailbox error on SubDevice 0x100b; 33 s in
+  the AI node between "models loaded" and "all lights off"; no error catalogue entries for `laser_detector`,
+  `ai_detector`, `ai_node`.
+- Correction (2026-12-14 14:00 UTC): the laser worked on 2026-12-10 not because of the activation order but
+  because `enp6s0` was given `10.99.99.99/0` from the desktop at 18:17:49 that day. netplan refuses that prefix
+  ("invalid prefix length in address '10.99.99.99/0'"), so the address lives in memory only and every boot falls
+  back to link-local. The user set the same address again today at 13:57: route to the scanner now goes out of
+  `enp2s0f2`, plain ping answers, the EtherCAT server logged nothing during the change. Still to do on the cell:
+  a prefix netplan accepts (or `ipv4.method disabled`), else the next reboot brings the fault back. RESET not
+  retried yet.
+- Restart 14:00 UTC, RESET 14:02 UTC: all 9 equipment modules completed RESETTING, the laser detector connected
+  to the scanner (0.08 s), the slide homed, state IDLE after 6.7 s. The health-reset refusal (OI-X-028) came
+  again on a freshly started server and did not block the RESET. No cycle run yet.
