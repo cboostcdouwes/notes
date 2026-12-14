@@ -105,3 +105,18 @@
   to be moved together with the copies, and `release.sh` runs the release's server with `--check-config` on them
   (lines tried in a scratch folder: passes with the cell's files, fails on an unknown terminal model). It does not
   catch a valid but outdated file. Going back to the image's own files is removing the mount.
+
+## Release v0.1.0-rc3 (built 2026-12-14, integration `5c5c18b`)
+
+- First full `./lock.sh` and `./release.sh` with the capsule step, the EtherCAT check and both services. Bundle:
+  `nl-polymx-automated-qc/release-v0.1.0-rc3/` (8.9 GB `images.tar`, both images at `0.1.0-rc3`).
+- Checked on the PC: checksums; lock and config equal the commit's; the capsule loads in the release image with
+  the bundle's hashes; the release's exact launch line, offline, against the release's EtherCAT server simulated:
+  all 15 processes start, the planner loads the capsule, the IO clients connect, the page's bridge starts,
+  `flip_controller` no longer exits with -11. Only `ai_node` exits (no camera `DEV_000F315ECFD9`), and startup
+  readiness then waits on it alone.
+- So on the cell a camera that is off or unreachable keeps the whole machine from becoming ready.
+- Not checked anywhere: the real bus on `enp6s0` with safety program v5, camera, scanner, lights, robot, GPU on
+  the cell, Zenoh on the cell.
+- Cell before first start: old stack and `polymx-hmi` container stopped; `docker compose down` in
+  `~/Software/nl-polymx-ethercat` (server and panel); `releases/runs` owned by uid 1000; confirm `enp6s0`.

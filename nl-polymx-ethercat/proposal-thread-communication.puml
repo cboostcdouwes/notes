@@ -1,0 +1,478 @@
+' How the threads of the split architecture proposal communicate.
+' Read from: ethercat-server-split-architecture-proposal.md (this folder) and its prototype,
+' ~/Cboost/nl-cboost-ethercat-lib: crates/ethercat-port/src/{channels,mailbox}.rs,
+' crates/ethercat-realtime/src/{runtime,cycle,ethercrab_bus,sim}.rs,
+' crates/ethercat-grpc/src/{lib,ledger,service}.rs, crates/ethercat-server/src/lib.rs.
+' Where the proposal names only a piece (pump, ledger, gate), the primitive is the prototype's.
+' Where the two differ, the prototype is drawn: the mailbox uses std channels (text: two rings),
+' frames go through a TX/RX thread (text: an executor private to the cycle thread), and there is
+' one Machine service (text: Machine, Signal, Axis, Distance, Telemetry, Diagnostics).
+' Same colours and line styles as current-thread-communication.puml, for comparison.
+' Render: plantuml -tsvg proposal-thread-communication.puml
+
+@startuml proposal-thread-structure
+title Split proposal: threads, shared state and data flow\nArrows point the way the data moves; the label names the mechanism
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 210
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+
+rectangle "Clients (separate processes)\nPython client package, debug panel" as CL #FFFFFF
+
+package "Server process" {
+  package "gRPC part: ethercat-grpc" as GP {
+    package "Tokio runtime, worker threads" as RT {
+      component "Machine service call handlers\none future per call (tonic)" as H
+      component "Stream tasks\none spawned per open Watch or Conditions stream" as ST
+      component "blocking pool thread\nwaits for one SDO reply" as BP
+    }
+    package "State of the gRPC part: none of it is visible to the realtime part" as GS {
+      database "hellos\nstd Mutex\n\nper client: may it write" as HEL
+      database "Ledger\nstd Mutex\n\ncommand ids and outcomes per client,\nguard holders, the Commands producer" as LED
+      database "Outcome slot, one per command\ntokio watch" as SLOT
+      database "Latest state\ntokio watch of Arc<State>" as SW
+      database "Conditions\ntokio broadcast" as COND
+    }
+    component "Pump thread (ethercat-pump)\nthe only caller of updates.wait()" as PUMP
+  }
+
+  package "Port: ethercat-port. Only owned plain data crosses; one owner per end" as PORT {
+    database "Description\nArc, fixed for the process" as DESC
+    database "Commands\nbounded SPSC ring" as CMD
+    database "Events\nbounded SPSC ring,\none slot reserved per popped command;\ncounter of dropped conditions" as EVT
+    database "State\ntriple buffer, latest period" as STATE
+    database "Wake\nthread unpark, once per period" as WAKE
+    database "Mailbox\nbounded request queue,\none reply channel per request" as MBX
+  }
+
+  package "Realtime part: ethercat-realtime" as RP {
+    component "Cycle thread (ethercat-cycle)\nowns the bus, the drivers, the rules and the command state outright;\nevery period: exchange, decode, commands, rules, encode, publish" as CY
+    component "Mailbox thread (ethercat-mailbox)\nSDO requests, one at a time" as MB
+    database "ethercrab MainDevice + PDU storage" as PDU
+    component "TX/RX thread (ethercat-txrx)" as TXRX
+  }
+  component "main thread\nstart(), block_on(serve()), stop(), join()" as MAIN
+}
+
+rectangle "EtherCAT ring\nor SimBus with simulated devices" as RING #FFFFFF
+
+' Every edge is declared upper layer first; the arrowhead gives the direction.
+
+' --- clients
+CL <==> H : gRPC over any AsyncRead + AsyncWrite:\nTCP, Unix socket, in-memory pipe
+CL <=[#1F6FB2]= ST : bounded mpsc ->\nReceiverStream ->\ngRPC server stream
+H .[#1F6FB2]> ST : tokio::spawn
+
+' --- command path
+H <-[#C0392B]-> HEL : Hello stores,\nWrite checks
+H -[#C0392B]-> LED : Write: lock, submit().\nA known command id returns its slot\nand queues nothing
+LED -[#C0392B]-> CMD : push, never blocks.\nFull: the command is refused
+CMD -[#C0392B]-> CY : step 3: pop, a bounded number per period,\nonly when an event slot is reserved
+EVT <-[#C0392B]- CY : outcome of every popped command;\nconditions, dropped and counted\nwhen only reserved slots are free
+PUMP <-[#C0392B]- EVT : every event,\nin order
+LED <-[#C0392B]- PUMP : record(outcome):\nlock, update holders
+LED -[#C0392B]-> SLOT : send_replace,\nledger lock held
+H <.[#C0392B]. SLOT : wait_for(outcome),\nwith a deadline
+
+' --- observation path
+STATE <-[#1F6FB2]- CY : step 6: publish
+WAKE <.[#1F6FB2]. CY : unpark
+PUMP <.[#1F6FB2]. WAKE : park until\na newer period
+PUMP <-[#1F6FB2]- STATE : the latest period;\nearlier ones may be skipped
+SW <-[#1F6FB2]- PUMP : send_replace(Arc<State>)
+H <-[#1F6FB2]- SW : borrow()\nfor Read
+ST <.[#1F6FB2]. SW : changed() wakes\nWatch
+COND <-[#7D3C98]- PUMP : send(condition)
+ST <.[#7D3C98]. COND : recv() wakes\nConditions
+H <-[#1F6FB2]- DESC : names to target ids,\nfingerprint, boot id
+
+' --- mailbox and the bus
+H -[#1E8449]-> MBX : ReadSdo: try_send.\nFull: the request is refused
+MBX -[#1E8449]-> MB : recv
+BP <-[#1E8449]- MBX : recv_timeout\non the reply channel
+H <.[#1E8449]. BP : reply
+MB <-[#1E8449]-> PDU : SDO frames
+CY <-[#1E8449]-> PDU : exchange(): one process\ndata frame per period
+PDU <-[#1E8449]-> TXRX : queued frames,\nwakers
+TXRX <=[#1E8449]=> RING : raw socket
+
+' --- lifetime
+MAIN .[#7F8C8D].> CY : stop flag (atomic),\nthen join
+
+legend bottom left
+  |= Line |= Meaning |
+  | <color:#C0392B>red</color> | command path: handler -> ledger -> Commands ring -> cycle thread -> Events ring -> pump -> outcome slot -> handler |
+  | <color:#1F6FB2>blue</color> | observation path: cycle thread -> State buffer -> pump -> watch -> handler or stream task -> client |
+  | <color:#7D3C98>purple</color> | conditions: fault raised or cleared |
+  | <color:#1E8449>green</color> | bus frames and mailbox reads |
+  | solid | data read or written through a lock, an atomic, a queue or a call |
+  | dotted | wake-up or task start: unpark, watch changed(), broadcast recv(), tokio::spawn |
+  | bold | leaves the process: network or bus |
+  The cycle thread takes no lock that another thread takes: every port operation on its end is wait-free.
+  Every lock is inside the gRPC part and is taken only by tokio workers and the pump thread.
+  On SimBus the simulated ring sits behind one std Mutex that the cycle thread, the mailbox thread and a test's SimHandle share.
+endlegend
+@enduml
+
+@startuml proposal-thread-sequence
+title Split proposal: one command, one period, one observation, one mailbox read\nEach activation on the Ledger is one hold of its mutex
+
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam wrapWidth 230
+skinparam maxMessageSize 230
+skinparam sequence {
+  ParticipantBackgroundColor #F0F5FC
+  ParticipantBorderColor #406EA3
+  LifeLineBorderColor #506580
+  ArrowColor #344966
+}
+
+participant "Client" as CL
+box "gRPC part: tokio runtime" #F7FAFE
+  participant "Handler\n(call future)" as H
+  participant "Stream task" as ST
+end box
+box "gRPC part: its own state" #FFF7EB
+  participant "Ledger\n(mutex)" as LED
+  participant "State watch,\nconditions broadcast" as FAN
+end box
+box "gRPC part" #F7FAFE
+  participant "Pump thread" as PUMP
+end box
+box "Port" #FDF2E9
+  participant "Commands, Events,\nState, Wake" as PORT
+  participant "Mailbox queue" as MBX
+end box
+box "Realtime part" #EFF7F4
+  participant "Cycle thread" as CY
+  participant "Mailbox thread" as MB
+end box
+participant "Ring" as RING
+
+== A command (Machine.Write) ==
+CL -> H : Write(client id, command id, name, value)
+H -> H : hellos (own mutex): may this client write?
+H -> LED ++ : submit(write)
+LED -> LED : a known command id returns its recorded slot; a release by a client that is not the holder is refused
+LED -> PORT : Commands: push
+note right of LED
+  Full: nothing is recorded, the client gets RESOURCE_EXHAUSTED and the command does not take effect.
+end note
+LED --> H -- : outcome slot (watch)
+H -> H : wait_for(outcome), with a deadline
+
+== One period on the cycle thread ==
+CY -> RING : 1 exchange
+RING --> CY : inputs
+CY -> CY : 2 decode the inputs into the drivers
+CY -> PORT : 3 Commands: pop, a bounded number, each only when an event slot is reserved
+CY -> CY : rules admit or refuse; an admitted command goes to its driver
+CY -> PORT : Events: outcome. Rejected at once; Applied after the exchange that carried the command
+CY -> CY : 4 protection rules, also when the exchange failed\n5 encode the outputs
+CY -> PORT : 6 State: write the buffer, publish
+CY -->> PUMP : Wake: unpark
+note over PORT, CY
+  Every call the cycle thread makes on the port is wait-free and allocation-free. A stalled reader costs skipped periods and dropped, counted conditions; never an outcome, never a delayed period.
+end note
+
+== The pump, once per published period ==
+PUMP -> PORT : updates.wait(): the latest State, every Event since the last call, the count of dropped conditions
+PUMP -> FAN : state watch: send_replace(Arc<State>)
+PUMP -> LED ++ : record(command id, outcome)
+LED -> LED : update the guard holders; send_replace on the command's slot
+LED --> PUMP --
+LED -->> H : wait_for resolves
+H --> CL : Applied: OK with the period. Rejected: FAILED_PRECONDITION with the reason
+note right of CL
+  If the deadline passes first the client is told the outcome is unknown. The outcome still reaches the ledger, and the same command id returns it.
+end note
+PUMP -> FAN : conditions broadcast: send
+
+== An observation (Machine.Watch) ==
+CL -> H : open a server stream
+H -> ST ** : tokio::spawn(watch::Receiver, mpsc::Sender)
+H --> CL : ReceiverStream as the response
+FAN -->> ST : changed(), once the pump republished
+ST -> FAN : borrow_and_update(): the latest state
+ST -> CL : send().await into the bounded mpsc, then the gRPC stream
+note right of ST
+  A slow client parks only its own task. The pump's watch send waits only for the channel's internal value lock; the cycle thread is not involved at all.
+end note
+
+== A mailbox read (Machine.ReadSdo) ==
+CL -> H : ReadSdo(device, index, sub)
+H -> MBX : try_send(request carrying its own reply sender)
+note right of H
+  Full: the request is refused with RESOURCE_EXHAUSTED.
+end note
+MBX -> MB : recv, one request at a time
+MB -> RING : SDO upload, blocking, outside the cycle
+RING --> MB
+MB --> H : reply channel; a blocking pool thread waits on it with a timeout
+H --> CL : data, error or deadline exceeded
+@enduml
+
+@startuml proposal-thread-primitives
+title Split proposal: who touches which shared primitive\nFrom left to right: gRPC handlers and tasks, the gRPC part's own state, the pump thread, the port, the realtime threads.\nOne block per shared field, as built in the prototype. Which of these are held together is in the lock-order diagram.
+
+left to right direction
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 11
+skinparam ArrowFontSize 10
+skinparam nodesep 14
+skinparam ranksep 130
+skinparam componentStyle rectangle
+hide stereotype
+skinparam package {
+  BorderColor #8395A7
+  FontColor #254F84
+  FontSize 11
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+  FontStyle bold
+}
+skinparam rectangle {
+  BorderColor #5D6D7E
+  BackgroundColor #FFFFFF
+}
+skinparam rectangle<<mutex>> {
+  BackgroundColor #F5B7B1
+}
+skinparam rectangle<<spin>> {
+  BackgroundColor #F8C471
+}
+skinparam rectangle<<watch>> {
+  BackgroundColor #AED6F1
+}
+skinparam rectangle<<chan>> {
+  BackgroundColor #ABEBC6
+}
+skinparam rectangle<<wf>> {
+  BackgroundColor #A3E4D7
+  BorderThickness 2
+}
+skinparam rectangle<<atomic>> {
+  BackgroundColor #EAECEE
+}
+skinparam rectangle<<once>> {
+  BackgroundColor #FFFFFF
+}
+
+rectangle "Clients" as CL
+rectangle "EtherCAT ring" as RING
+rectangle "Machine.Watch\nbounded mpsc" <<chan>> as M_WATCH
+rectangle "Machine.Conditions\nbounded mpsc" <<chan>> as M_COND
+component "Machine.Watch\nstream task" as T_WATCH
+component "Machine.Conditions\nstream task" as T_COND
+component "Hello\nhandler" as H_HELLO
+component "Describe, Read\nhandlers" as H_READ
+component "Write\nhandler" as H_WRITE
+component "ReadSdo\nhandler" as H_SDO
+component "blocking pool thread\nwaits for one SDO reply" as BP
+component "serve task\nshutdown and grace" as SERVE
+component "main thread\nstart, stop, join" as MAIN
+component "Pump thread" as PUMP
+component "Cycle thread" as CY
+component "Mailbox thread" as MB
+component "TX/RX thread" as TXRX
+package "gRPC part: ethercat-grpc" {
+  rectangle "Shared.hellos\nstd Mutex" <<mutex>> as G_HEL
+  rectangle "Shared.ledger\nstd Mutex, holds the Commands producer" <<mutex>> as G_LED
+  rectangle "Entry.outcome, one per command\nwatch" <<watch>> as G_OUT
+  rectangle "Shared.state\nwatch" <<watch>> as G_STATE
+  rectangle "Shared.conditions\nbroadcast" <<chan>> as G_COND
+  rectangle "stop\natomic" <<atomic>> as G_STOP
+  rectangle "last_error\nstd Mutex, serve task only" <<mutex>> as G_ERR
+  rectangle "shut_down\nwatch, serve task only" <<watch>> as G_SHUT
+}
+package "Port: ethercat-port" {
+  rectangle "Description\nArc, immutable" <<once>> as P_DESC
+  rectangle "Commands\nSPSC ring" <<wf>> as P_CMD
+  rectangle "Events\nSPSC ring" <<wf>> as P_EVT
+  rectangle "State\ntriple buffer" <<wf>> as P_ST
+  rectangle "lost\natomic" <<atomic>> as P_LOST
+  rectangle "reader\nOnceLock<Thread>, park and unpark" <<once>> as P_WAKE
+  rectangle "Mailbox requests\nstd sync_channel" <<chan>> as P_MBQ
+  rectangle "SDO reply, one per request\nstd sync_channel" <<chan>> as P_MBR
+}
+package "Realtime part: ethercat-realtime" {
+  rectangle "CycleThread.stop\natomic" <<atomic>> as R_STOP
+  rectangle "ready\nstd sync_channel, startup only" <<chan>> as R_READY
+  rectangle "PDU_STORAGE + MainDevice\nframe slots and wakers" <<chan>> as R_PDU
+  rectangle "SubDeviceGroup process image\nspin RwLock, cycle thread only" <<spin>> as R_PDI
+  rectangle "SimBus World\nstd Mutex, simulated ring only" <<mutex>> as R_WORLD
+}
+' response streams
+CL <-[#148F77]- M_WATCH
+M_WATCH <-[#148F77]- T_WATCH
+CL <-[#148F77]- M_COND
+M_COND <-[#148F77]- T_COND
+' handlers and tasks on the tokio runtime; k = woken by the block
+T_WATCH <.[#148F77]. G_STATE
+T_WATCH <-[#148F77]- P_DESC
+T_COND <.[#148F77]. G_COND
+H_HELLO <-[#1F6FB2]-> G_HEL
+H_HELLO <-[#1F6FB2]- P_DESC
+H_READ <-[#1F6FB2]- G_STATE
+H_READ <-[#1F6FB2]- P_DESC
+H_WRITE <-[#1F6FB2]-> G_HEL
+H_WRITE <-[#1F6FB2]-> G_LED
+H_WRITE <.[#1F6FB2]. G_OUT
+H_WRITE <-[#1F6FB2]- P_DESC
+H_SDO -[#1F6FB2]-> P_MBQ
+BP <-[#7F8C8D]- P_MBR
+SERVE -[#7F8C8D]-> G_STOP
+SERVE <-[#7F8C8D]-> G_ERR
+SERVE <-[#7F8C8D]-> G_SHUT
+MAIN -[#7F8C8D]-> R_STOP
+MAIN <-[#7F8C8D]- R_READY
+' the pump: gRPC state on its left, the port on its right
+G_LED <-[#7D3C98]-> PUMP
+G_OUT <-[#7D3C98]- PUMP
+G_STATE <-[#7D3C98]- PUMP
+G_COND <-[#7D3C98]- PUMP
+G_STOP -[#7D3C98]-> PUMP
+PUMP <-[#7D3C98]- P_ST
+PUMP <-[#7D3C98]- P_EVT
+PUMP <-[#7D3C98]-> P_LOST
+PUMP <-[#7D3C98]-> P_WAKE
+PUMP <-[#7D3C98]- P_DESC
+' the ledger pushes into the Commands ring while its mutex is held
+G_LED -[#000000]-> P_CMD
+PUMP -[hidden]-> P_CMD
+' realtime threads: the port on their left, the bus on their right
+P_CMD -[#C0392B]-> CY
+P_EVT <-[#C0392B]- CY
+P_ST <-[#C0392B]- CY
+P_LOST <-[#C0392B]- CY
+P_WAKE <.[#C0392B]. CY
+R_STOP -[#C0392B]-> CY
+R_READY <-[#C0392B]- CY
+CY <-[#C0392B]-> R_PDU
+CY <-[#C0392B]-> R_PDI
+CY <-[#C0392B]-> R_WORLD
+P_MBQ -[#A04000]-> MB
+P_MBR <-[#A04000]- MB
+MB <-[#A04000]-> R_PDU
+MB <-[#A04000]-> R_WORLD
+R_PDU <-[#1E8449]-> TXRX
+TXRX <=[#1E8449]=> RING
+
+legend bottom left
+  |= Block colour |= Primitive |= A waiting thread |
+  |<#F5B7B1> | std Mutex | sleeps until the holder releases; a panic while held poisons it for every later user |
+  |<#F8C471> | spin lock | busy-waits; there is no owner, so a descheduled holder stalls the waiter |
+  |<#AED6F1> | tokio watch | send and borrow() take an internal value lock; changed() parks only the task |
+  |<#A3E4D7> | SPSC ring, triple buffer (thick border) | neither end ever waits: a full ring refuses the push, the buffer is overwritten |
+  |<#ABEBC6> | mpsc, broadcast, std channel, frame slots | a full mpsc parks only the sending task; the mailbox queue refuses when full |
+  |<#EAECEE> | atomic | never waits |
+  |<#FFFFFF> | OnceLock, Arc of immutable data | written once at startup |
+
+  |= Arrow |= Meaning |
+  | into a block | write |
+  | out of a block | read |
+  | both ends | lock, or read and write |
+  | dotted | wake-up: unpark, watch changed() or wait_for(), broadcast recv() |
+  | black | the ledger pushes a command while its mutex is held; the push never waits |
+  | <color:#1F6FB2>blue</color> / <color:#148F77>teal</color> / <color:#7F8C8D>grey</color> | handlers / stream tasks / serve task, main thread, blocking pool |
+  | <color:#7D3C98>purple</color> | pump thread |
+  | <color:#C0392B>red</color> / <color:#A04000>brown</color> / <color:#1E8449>green</color> | cycle thread / mailbox thread / bus frames |
+  Every handler is called by a client over gRPC; those arrows are left out.
+  The cycle thread owns the drivers, the rules and the command state itself, so they are not shared and have no block.
+endlegend
+@enduml
+
+@startuml proposal-thread-lock-order
+title Split proposal: lock order\nAn arrow from A to B: some thread takes B while it holds A. A cycle would be a deadlock.
+
+top to bottom direction
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam nodesep 25
+skinparam ranksep 70
+hide stereotype
+skinparam package {
+  BorderColor #8395A7
+  FontColor #254F84
+}
+skinparam rectangle {
+  BorderColor #5D6D7E
+  BackgroundColor #FFFFFF
+}
+skinparam rectangle<<mutex>> {
+  BackgroundColor #F5B7B1
+}
+skinparam rectangle<<spin>> {
+  BackgroundColor #F8C471
+}
+skinparam rectangle<<watch>> {
+  BackgroundColor #AED6F1
+}
+skinparam rectangle<<chan>> {
+  BackgroundColor #ABEBC6
+}
+skinparam rectangle<<wf>> {
+  BackgroundColor #A3E4D7
+  BorderThickness 2
+}
+skinparam rectangle<<atomic>> {
+  BackgroundColor #EAECEE
+}
+skinparam rectangle<<once>> {
+  BackgroundColor #FFFFFF
+}
+
+rectangle "Shared.ledger\nstd Mutex" <<mutex>> as G_LED
+rectangle "Entry.outcome, one per command\nwatch" <<watch>> as G_OUT
+package "Taken alone, never while another is held" {
+  rectangle "Shared.hellos\nstd Mutex" <<mutex>> as G_HEL
+  rectangle "Shared.state\nwatch" <<watch>> as G_STATE
+  rectangle "last_error\nstd Mutex, serve task only" <<mutex>> as G_ERR
+  rectangle "shut_down\nwatch, serve task only" <<watch>> as G_SHUT
+  rectangle "SubDeviceGroup process image\nspin RwLock, cycle thread only" <<spin>> as R_PDI
+  rectangle "SimBus World\nstd Mutex, simulated ring only" <<mutex>> as R_WORLD
+}
+G_LED -[#7D3C98,bold]-> G_OUT : record(): send_replace
+
+legend bottom left
+  |= Block colour |= Primitive |= A waiting thread |
+  |<#F5B7B1> | std Mutex | sleeps until the holder releases; a panic while held poisons it for every later user |
+  |<#F8C471> | spin lock | busy-waits; there is no owner, so a descheduled holder stalls the waiter |
+  |<#AED6F1> | tokio watch | send and borrow() take an internal value lock; changed() parks only the task |
+  |<#A3E4D7> | SPSC ring, triple buffer (thick border) | neither end ever waits: a full ring refuses the push, the buffer is overwritten |
+  |<#ABEBC6> | mpsc, broadcast, std channel, frame slots | a full mpsc parks only the sending task; the mailbox queue refuses when full |
+  |<#EAECEE> | atomic | never waits |
+  |<#FFFFFF> | OnceLock, Arc of immutable data | written once at startup |
+
+  |= Arrow colour |= The thread that holds both |
+  | <color:#7D3C98>purple</color> | the pump thread only |
+
+  The cycle thread takes one lock on the real bus, the process image, and no other thread takes it.
+  On SimBus it takes the World mutex instead, which the mailbox thread and a test's SimHandle also take.
+  Everything else here is taken only by tokio workers and the pump thread.
+endlegend
+@enduml
