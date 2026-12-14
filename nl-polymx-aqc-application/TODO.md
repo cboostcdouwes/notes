@@ -174,3 +174,61 @@
 - Restart 14:00 UTC, RESET 14:02 UTC: all 9 equipment modules completed RESETTING, the laser detector connected
   to the scanner (0.08 s), the slide homed, state IDLE after 6.7 s. The health-reset refusal (OI-X-028) came
   again on a freshly started server and did not block the RESET. No cycle run yet.
+- START 14:02:36 UTC: cycle refused at the first pick, state SUSPENDED, robot did not move. `robot_controller`
+  `prepared_stage`: MEASURED_SHEET_XY_OUTSIDE_PREPARED_DOMAIN (`prepared_planner/.../routes.py:231`). The limit
+  is `position_correction_mm` / `yaw_correction_deg` in `config/motions/setup.json`, per slot axis. Pallet camera
+  centres from the log against the stack centres in `config/motions/model.json` (my calculation): input_middle
+  (-11.5, -0.7) mm, input_far (+16.0, +20.5) mm, input_near UNUSABLE. The 2026-12-10 kit on the cell has the
+  same stack centres, so the model is not what changed. Open: pallet position, or camera calibration; the log
+  does not say which stack was picked, and no earlier pallet measurements from the turned cell were found to
+  compare with. The error is reported as "unexpected error" without the measured offset or the stack's name.
+- Second RESET 14:07 UTC took 109 s, IDLE with alarm "planner scene unavailable: input_near: ILR inventory
+  disagreement: the stack top moved +210.0 mm ... (about 19 plates measured, 6 expected)". START 14:09 refused
+  (`begin_batch` → "stack cycle refused"), ABORTED, user CLEARed to STOPPED. The batch opened by the 14:02 START
+  is still open with its counts. The ledger's way out is `op: new_batch` on `/polymx_machine/logic`
+  (`machine_node.py:_confirm_new_batch`, valid in STOPPED/IDLE/COMPLETE/ABORTED, operator must have emptied
+  outputs and plate holders).
+- GAP for a customer run: the operator page has no control for `new_batch`, `remove_picked` or
+  `return_picked`; only `interface_map.yaml` names them. Without a shell there is no way out of an inventory
+  disagreement.
+- Third attempt 14:11 UTC (stacks changed by the user; RESET 2.2 s, no inventory alarm; START accepted):
+  refused again at the first pick, ACTUAL_SHEET_OUTSIDE_PREPARED_STOCK_FOOTPRINT (`routes.py:298`), SUSPENDED,
+  then stopped by the user. Camera centres against the model (my calculation, slot axes): input_near
+  (-25.0, -2.5) mm, input_middle (-7.0, +2.2) mm, input_far (-13.5, +20.8) mm. The ledger picks `input_near`
+  first (10 Dec `restacked-new-inventory.log`: `source_slot: input_near`); at 14:02 near was UNUSABLE so the
+  middle stack was tried. Footprint half-sizes from `stock_envelope.py` come to about 220.7 x 355.7 mm; near
+  needs about 228.5 mm along, far about 356.5 mm across. The 10 Dec kit had the same limits
+  (`kit/bundle/routes.json`), and its session logs are named "restacked-…", so the stacks were straightened
+  then. Not a release fault: stack placement on the pallet, or a wider correction domain from the planner.
+- 14:24 UTC, ninth START: after the user moved the stacks to within about 6 mm of their centres, the first
+  `prepared_stage` (pick from `input_near`) was accepted and completed. The hand calculation (camera centre
+  minus `model.json` stack centre, turned into the slot's axes) predicted every refusal and this acceptance.
+  For the operator the move in the camera image follows from `base_T_cam`: image right is the row from near to
+  far, image up is the robot's side.
+- First laser scan in the release (14:24 UTC, plate 77ebb782 top) completed, but the laser module at the pinned
+  commit `f867f8e` has no defect detection: `pmx_laser_trian_module/scanner.py:137` `_placeholder_detections`
+  returns random boxes seeded from the plate side. The release's laser verdicts are therefore not real. To
+  settle before a customer run: which laser commit has detection, or run the laser as measurement only.
+- Look-ahead photo after the first pick: `input_far` one plate lower and its new top plate about 55 mm from the
+  previous one (+39.3 / -38.8 mm in slot axes, yaw about 2.1 deg off). Cause not determined from the log.
+- FIRST COMPLETE PLATE on rc3 (14:24:00-14:25:03 UTC, plate 77ebb782): pick, laser scan top, flip, laser scan
+  bottom, AI inspection (three image sets in 2.0 s, lights check within 15 %, 5 defects in 468 ms), place on
+  output, robot home, `finish_place` ok. About 63 s for the plate. The second plate's pick was refused
+  (ACTUAL_SHEET_OUTSIDE_PREPARED_STOCK_FOOTPRINT), as the look-ahead photo of `input_far` predicted; SUSPENDED
+  with the robot at home and nothing in the gripper.
+- BLOCKER for continuous running, second plate 14:28:42 UTC: `slide_controller` `return_to_load` refused,
+  "slide reached the scan start off its slow speed: MOVING at 244mm, 454mm/s, window ... 456–504mm/s at 240mm";
+  machine ABORTED with the plate on the sled; robot alarm severity 4 "Trajectory stream refused or failed ...
+  prepared protected stop requires an idle healthy driver" (robot interrupted on its parallel track).
+  The band is `SCAN_SPEED_TOLERANCE` (`slide_controller/scan_window.py:24`) around `slide_slow_speed_mm_s`,
+  checked at the first sample at or past `slide_scan_window_start_mm` (`scan_window.py:118`). Two returns of
+  plate 1 passed, the third return failed by 2 mm/s. Same refusal with the same profile ended the 2026-12-10
+  session on the cell (`~/fast-ring-slow-2026-12-10/runs/ros/log/python3_44_1796929909139.log`: 451 mm/s at
+  240 mm, after two returns), so it is not new with the release. Open decision for the slide's owner: later
+  scan window start, wider band, gentler brake, or drive tuning.
+- 14:32 UTC: user called the integration test a success and asked for a clean shutdown. Release stopped on the
+  cell with `~/releases/current/stop.sh` (exit 0) from state ABORTED; no release container left, ports 50051,
+  8080, 9090, 8000 and 7447 free. Plate 2 (picked, scan A not finished) lies on the sled and is still open in
+  the ledger under `~/releases/runs`: the next start will ask for `remove_picked` or `return_picked`.
+  Left as they are on the cell: `10.99.99.99/0` on `enp6s0` (in memory only), the bundle in
+  `~/releases/release-v0.1.0-rc3`, the old stopped containers.

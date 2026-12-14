@@ -48,6 +48,8 @@
 - [ ] Before the prototype's `EthercrabBus` meets a ring: add the working-counter check (0.0.5's exchange
       integrity), then a read-only start on the bench
 - [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
+- [ ] Design research on device support growth (`device-support-growth.md`, started 2026-12-14; proposal known
+      limit 11): problem not confirmed yet, situation questions asked
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 
