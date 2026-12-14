@@ -81,3 +81,27 @@
 - Copies to keep in step by hand: `config/ethercat/*.toml` (source: nl-polymx-ethercat `config/`); the sled's
   travel, in `config/ethercat/axis.toml` and `config/hmi-gateway.yaml` (`sled_travel_mm`).
 - FlexCompose passes `BASE_IMAGE` to every build; the EtherCAT Dockerfile has no such argument, so it is unused.
+
+## 2026-12-14, later
+
+- EtherCAT service: changed the same day to live in the integration repo alone (its `flexcompose.yaml` holds
+  service `ethercat`, built from `./nl-polymx-ethercat` with `docker/server/Dockerfile`; pin `deploy/test-machine`),
+  because a branch in the EtherCAT repo must come off `development`, which lacks 19 commits of
+  `deploy/test-machine` (light and pallet sensor renames, `io.proto`, EK1960). No change in the EtherCAT repo; the
+  three template files written there earlier were removed. This supersedes the "local branch" line above.
+- `lock.sh` skips `cdr` for a service checkout without `dependencies.repos`, so it differs from the FlexCompose
+  integration starter. Run in a scratch folder: it locked `nl-polymx-ethercat` at `3af1fcb` and the app at `d566557`.
+- Later: move the `ethercat` service block into the EtherCAT repo as templates (cut and paste), once that fits its
+  branches; then `imports` it and drop the `lock.sh` skip.
+- The checkout `nl-polymx-automated-qc/nl-polymx-ethercat` is on a branch off `development` (the user's), so a dev
+  box builds development's server there; the release builds the locked `deploy/test-machine` commit.
+- Corrected 2026-12-14: the cell's bus interface is `enp6s0` (the running server's command, read from the cell
+  2026-12-07: `--interface enp6s0 --address 0.0.0.0:50051 ... --lease-ms 200`, `config/` mounted from its checkout,
+  whose tracked files were unmodified at `045d8f8`). `enp3s0f3`, which the lines above name, is the EtherCAT repo's
+  default for the bench. The cell also runs `polymx-ethercat-panel` from the same compose project; the release has
+  no panel.
+- Decided 2026-12-14: the three EtherCAT files stay in `config/ethercat/` because all of them, wiring included, may
+  have to be edited on the machine. Against drift: `dependencies.repos` pins the EtherCAT repo by commit (`3af1fcb`),
+  to be moved together with the copies, and `release.sh` runs the release's server with `--check-config` on them
+  (lines tried in a scratch folder: passes with the cell's files, fails on an unknown terminal model). It does not
+  catch a valid but outdated file. Going back to the image's own files is removing the mount.

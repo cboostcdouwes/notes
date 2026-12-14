@@ -1,0 +1,589 @@
+' How the threads of today's server communicate.
+' Read from: server/src/main.rs, server/src/grpc_server.rs, server/src/*_impl.rs,
+' server/lib/src/ethercat.rs, sessions.rs, bus_status.rs, faults.rs, continuous_faults.rs,
+' diagnostic_request.rs, pacer.rs and server/lib/src/drivers/*.rs.
+' Render: plantuml -tsvg current-thread-communication.puml
+
+@startuml current-thread-structure
+title Current server: threads, shared state and data flow\nArrows point the way the data moves; the label names the mechanism
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 210
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+
+rectangle "Clients (separate processes)\nPython client package, debug panel" as CL #FFFFFF
+
+package "Server process" {
+
+  package "Main tokio runtime, worker threads (#[tokio::main])" as RT {
+    component "gRPC call handlers\none future per call (tonic)" as H
+    component "Stream tasks\none spawned per open server stream" as ST
+    component "supervise_outputs\ninterval task" as SUP
+    component "faults_impl::sweep\ninterval task" as SW
+    component "main task\nselect! over the cycle outcome and grpc_server::run" as MAIN
+  }
+
+  package "Shared state: &'static references handed to every party, each type locks itself" as SH {
+    database "Sessions\nstd::sync::Mutex<State>\n\nowners, leases, output revisions,\nloss queue, health latch" as SES
+    package "Drivers (Devices registry)" as DRV {
+      database "Commanded outputs\natomics\n\nEL2008, EL4002, EK1960" as OUT
+      database "Axis control state\nspin::Mutex\n\niX7NH, ECOMODUL" as AX
+      database "Inputs and status\ntokio watch, latest value only\n\ninput levels, distances, axis status,\nsafety blocks, stop record" as INP
+      database "Fault latches, quality counters\natomics" as LAT
+    }
+    database "BusStatus\nwatch<cycle count> + atomic counters" as BUS
+    database "Faults\nstd::sync::Mutex history" as FLT
+    database "Diagnostics\nRwLock inventory holding the reader closure,\nSemaphore: one read at a time" as DIA
+    database "ethercrab MainDevice + PDU storage\nArc held by the cycle loop and by the reader closure" as PDU
+  }
+
+  package "ethercat-cycle OS thread, private current-thread tokio runtime" as CT {
+    component "Ethercat::run\nstartup, then the period loop,\npaced by a blocking sleep + spin" as CY
+    component "ethercrab tx_rx_task\nspawned on this thread's runtime,\nso it runs only while the loop awaits" as TXRX
+  }
+}
+
+rectangle "EtherCAT ring" as RING #FFFFFF
+
+' Every edge is declared upper layer first, so the layers stay in the order
+' clients, main runtime, shared state, cycle thread, ring. The arrowhead gives the direction.
+
+' --- clients
+CL <==> H : gRPC over TCP: unary calls,\nsession identity and\nreceipts in metadata
+CL <=[#1F6FB2]= ST : bounded mpsc ->\nReceiverStream ->\ngRPC server stream
+H .[#1F6FB2]> ST : tokio::spawn with a\nwatch::Receiver and\nan mpsc::Sender
+
+' --- command path
+H -[#C0392B]-> SES : command(authority, claims, closure),\nheartbeat, open, close
+SES -[#C0392B]-> OUT : closure, Sessions lock held:\ncommand write, or the\nfallback on lease expiry
+SES -[#C0392B]-> AX : closure: home, move,\nstop set a pending command
+OUT -[#C0392B]-> CY : load every period
+AX <-[#C0392B]-> CY : lock every period:\ntake the pending command,\nstore the decoded state
+
+' --- the cycle's use of the Sessions lock
+SES <-[#C0392B]-> CY : every period, lock held around:\nexpiry + copy outputs to the image,\nmark_transmitted(revision),\nexpiry + decode inputs in the drivers
+
+' --- read path
+INP <-[#1F6FB2]- CY : send_if_modified after\neach complete exchange
+H <-[#1F6FB2]- INP : borrow() for\nunary reads
+ST <.[#1F6FB2]. INP : changed()\nwakes the task
+BUS <-[#1F6FB2]- CY : advance() per good exchange,\nfault and overrun counters
+H <-[#1F6FB2]- BUS : cycle(),\ncounters
+ST <.[#1F6FB2]. BUS : changed() wakes\nWatchStatus
+LAT <-[#7D3C98]- CY : store
+
+' --- background tasks
+SUP <-[#7D3C98]-> SES : expire(), drain_losses(),\nupdate_health(closure writing\nthe health output)
+SUP <-[#7D3C98]-> FLT : raise and clear\nsupervision faults,\nany_active()
+SW <-[#7D3C98]- LAT : load
+SW <-[#7D3C98]- BUS : counters
+SW -[#7D3C98]-> FLT : observe()
+SW -[#7D3C98]-> DIA : drive sample\nfreshness
+H <-[#7D3C98]- FLT : capture() on the\nblocking pool, then\nmpsc -> stream
+
+' --- diagnostics and the bus
+DIA <-[#1E8449]- CY : install(inventory, reader)\nonce, after reaching OP
+H <-[#1E8449]-> DIA : Diagnostics.Read: the\nreader future runs on\nthe handler's task
+DIA <-[#1E8449]> PDU : SDO and\nregister frames
+PDU <-[#1E8449]-> CY : tx_rx(): one process\ndata frame per period
+PDU <-[#1E8449]-> TXRX : queued frames,\nwakers
+TXRX <=[#1E8449]=> RING : raw socket
+
+' --- lifetime
+MAIN <.[#7F8C8D]. CY : oneshot: why the cycle ended\n(the process then exits)
+
+legend bottom left
+  |= Line |= Meaning |
+  | <color:#C0392B>red</color> | command path: handler -> Sessions lock -> driver state -> cycle thread |
+  | <color:#1F6FB2>blue</color> | observation path: cycle thread -> watch -> handler or stream task -> client |
+  | <color:#7D3C98>purple</color> | lease supervision and fault collection |
+  | <color:#1E8449>green</color> | bus frames and diagnostic reads |
+  | solid | data read or written through a lock, an atomic or a call |
+  | dotted | wake-up or task start: watch changed(), oneshot, tokio::spawn |
+  | bold | leaves the process: network or bus |
+  The cycle thread waits on two kinds of lock that handler threads also take: the Sessions mutex and the axis drivers' spin locks.
+  A diagnostic read shares the cycle thread's tx_rx_task, so its frames move only while the period loop awaits its own exchange.
+  On a simulated machine there is no cycle thread: a tokio task (main.rs, loopback) copies outputs to inputs under the Sessions lock and advances BusStatus.
+endlegend
+@enduml
+
+@startuml current-thread-sequence
+title Current server: one command, one period, one observation\nEach activation on Sessions is one hold of its mutex
+
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam wrapWidth 230
+skinparam maxMessageSize 230
+skinparam sequence {
+  ParticipantBackgroundColor #F0F5FC
+  ParticipantBorderColor #406EA3
+  LifeLineBorderColor #506580
+  ArrowColor #344966
+}
+
+participant "Client" as CL
+box "Main tokio runtime" #F7FAFE
+  participant "gRPC handler\n(call future)" as H
+  participant "Stream task" as ST
+  participant "supervise_outputs" as SUP
+end box
+box "Shared state" #FFF7EB
+  participant "Sessions\n(mutex)" as SES
+  participant "Driver state\n(atomics, spin lock, watch)" as DRV
+  participant "BusStatus" as BUS
+  participant "Faults\n(mutex)" as FLT
+end box
+box "ethercat-cycle thread" #EFF7F4
+  participant "Ethercat::run" as CY
+end box
+participant "Ring" as RING
+
+== A command (Signal.Set, Io.SetOutput, Sled.Move, ...) ==
+CL -> H : unary call, session authority in metadata
+H -> SES ++ : command(authority, claims, closure)
+SES -> SES : expire stale leases, validate the authority and the claims
+SES -> DRV : closure: store the output level (atomic),\nor lock the axis and set a pending command
+SES -> SES : record ownership, bump desired_revision
+SES --> H -- : snapshot
+H --> CL : reply; metadata carries the desired and the transmitted revision
+note right of CL
+  The reply means "accepted". Whether it reached the wire shows in the transmitted revision of a later reply, and its effect in the state streams.
+end note
+
+== One period on the cycle thread ==
+CY -> SES ++ : prepare_if_ready(closure)
+SES -> DRV : expire stale leases: the fallback closure writes driver outputs
+SES -> DRV : closure: every driver copies its commanded outputs into the process image
+SES --> CY -- : desired_revision, if no axis command is still pending
+CY -> RING : tx_rx().await: one frame, through tx_rx_task
+RING --> CY : inputs, working counter
+alt complete exchange
+  CY -> SES ++ : mark_transmitted(revision)
+  SES --> CY --
+  CY -> SES ++ : prepare(closure)
+  SES -> DRV : closure: every driver decodes its inputs,\nwatch send_if_modified, latches stored
+  SES --> CY --
+  CY -> BUS : advance(): cycle count, watch send
+else failed or incomplete exchange
+  CY -> BUS : record_fault()
+  note over CY, BUS
+    Drivers are not run and the count stands still. Past the retry budget run() returns the error: oneshot to the main task, which ends the process.
+  end note
+end
+CY -> CY : pacer.wait(): blocks the thread until the next deadline
+CY -> BUS : set_overruns()
+
+== An observation (Signal.Watch, Sled.GetStateChange, ...) ==
+CL -> H : open a server stream
+H -> DRV : subscribe: watch::Receiver
+H -> ST ** : tokio::spawn(receiver, mpsc::Sender)
+H --> CL : ReceiverStream as the response
+DRV -->> ST : changed(), after a period that altered the value
+ST -> DRV : borrow_and_update(): the latest value;\nvalues in between are not seen
+ST -> CL : send().await into the bounded mpsc, then the gRPC stream
+note right of ST
+  A slow client fills the mpsc and parks only its own task. The cycle thread's watch send waits only for the channel's internal value lock, which a reader holds for the length of a borrow().
+end note
+
+== Lease supervision (interval task, runs while the bus is stalled too) ==
+SUP -> SES ++ : expire()
+SES -> DRV : fallback closure for every output of an expired session
+SES --> SUP --
+SUP -> SES ++ : drain_losses()
+SES --> SUP -- : loss events
+SUP -> FLT : raise one supervision fault per lost output
+SUP -> FLT : active supervision faults?
+SUP -> SES ++ : update_health(healthy, closure)
+SES -> DRV : closure: write the health output
+SES --> SUP --
+note over SUP, FLT
+  Faults and Sessions are never held together (main.rs, supervise_outputs). Lock order: Sessions, then driver state (sessions.rs).
+end note
+@enduml
+
+@startuml current-thread-primitives
+title Current server: one block per shared primitive\nLeft: tasks on the main tokio runtime. Right: the cycle thread. Middle: everything they share. Bold black arrows give the lock order.
+
+left to right direction
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 11
+skinparam ArrowFontSize 10
+skinparam nodesep 12
+skinparam ranksep 110
+skinparam componentStyle rectangle
+hide stereotype
+skinparam package {
+  BorderColor #8395A7
+  FontColor #254F84
+  FontSize 11
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+  FontStyle bold
+}
+skinparam rectangle {
+  BorderColor #5D6D7E
+  BackgroundColor #FFFFFF
+}
+skinparam rectangle<<mutex>> {
+  BackgroundColor #F5B7B1
+}
+skinparam rectangle<<spin>> {
+  BackgroundColor #F8C471
+}
+skinparam rectangle<<watch>> {
+  BackgroundColor #AED6F1
+}
+skinparam rectangle<<chan>> {
+  BackgroundColor #ABEBC6
+}
+skinparam rectangle<<sem>> {
+  BackgroundColor #D7BDE2
+}
+skinparam rectangle<<atomic>> {
+  BackgroundColor #EAECEE
+}
+skinparam rectangle<<once>> {
+  BackgroundColor #FFFFFF
+}
+
+rectangle "Clients" as CL
+rectangle "EtherCAT ring" as RING
+
+component "gRPC call handlers" as H
+component "Stream tasks" as ST
+component "supervise_outputs" as SUP
+component "faults_impl::sweep" as SW
+component "blocking pool thread\nFaults.GetFaults capture" as BP
+component "main task" as MAIN
+component "loopback task\nsimulated machine only" as LB
+component "Cycle thread\nEthercat::run" as CY
+component "tx_rx_task\non the cycle thread's runtime" as TXRX
+
+package "Response streams: one channel per open stream" {
+  rectangle "Io.GetInputChange\nbounded mpsc" <<chan>> as M_IO
+  rectangle "Signal.Watch\nbounded mpsc" <<chan>> as M_SIG
+  rectangle "Sled.GetStateChange\nbounded mpsc" <<chan>> as M_SLED
+  rectangle "LightLift.GetStateChange\nbounded mpsc" <<chan>> as M_LL
+  rectangle "DistanceSensor.GetDistanceChange\nbounded mpsc" <<chan>> as M_DIST
+  rectangle "Safety.Watch\nbounded mpsc" <<chan>> as M_SAFE
+  rectangle "Safety.WatchStops\nbounded mpsc" <<chan>> as M_STOP
+  rectangle "Bus.WatchStatus\nbounded mpsc" <<chan>> as M_BUS
+  rectangle "Faults.GetFaults\nbounded mpsc" <<chan>> as M_FLT
+}
+package "Sessions" {
+  rectangle "Sessions.state\nstd Mutex" <<mutex>> as SES
+  rectangle "Sessions.fallback\nOnceLock holding the fallback closure" <<once>> as SESFB
+}
+package "BusStatus" {
+  rectangle "cycle\nwatch" <<watch>> as B_CY
+  rectangle "consecutive_faults\natomic" <<atomic>> as B_CF
+  rectangle "total_faults\natomic" <<atomic>> as B_TF
+  rectangle "consecutive_incomplete\natomic" <<atomic>> as B_CI
+  rectangle "total_incomplete\natomic" <<atomic>> as B_TI
+  rectangle "overruns\natomic" <<atomic>> as B_OV
+}
+package "Faults and FaultsImpl" {
+  rectangle "Faults.producer\nstd Mutex" <<mutex>> as F_PROD
+  rectangle "History.state\nstd Mutex" <<mutex>> as HIST
+  rectangle "FaultsImpl.permits\nSemaphore" <<sem>> as F_PERM
+  rectangle "FaultsImpl.next_snapshot\natomic" <<atomic>> as F_NEXT
+}
+package "Diagnostics" {
+  rectangle "inventory\nstd RwLock, holds the reader closure" <<mutex>> as D_INV
+  rectangle "configured\nstd RwLock" <<mutex>> as D_CONF
+  rectangle "permit\nSemaphore" <<sem>> as D_PERM
+}
+package "ethercrab" {
+  rectangle "PDU_STORAGE + MainDevice\nframe slots and wakers, Arc" <<chan>> as PDU
+  rectangle "SubDeviceGroup process image\nspin RwLock, cycle thread only" <<spin>> as PDI
+}
+package "DigitalInputTerminal" {
+  rectangle "levels_tx\nwatch" <<watch>> as DI
+}
+package "El2008" {
+  rectangle "levels\natomic" <<atomic>> as E2
+}
+package "El4002" {
+  rectangle "counts\natomic" <<atomic>> as E4
+}
+package "El6224 with ILR1040" {
+  rectangle "readings\nwatch" <<watch>> as E6
+  rectangle "QualityStats per port\natomic counters" <<atomic>> as ILRQ
+}
+package "Ek1960" {
+  rectangle "input_levels\nwatch" <<watch>> as K_IL
+  rectangle "input_image\nwatch, no reader in the server" <<watch>> as K_II
+  rectangle "block_status\nwatch" <<watch>> as K_BS
+  rectangle "stop\nwatch" <<watch>> as K_ST
+  rectangle "output_levels\natomic" <<atomic>> as K_OL
+  rectangle "blocks_cycle\natomic" <<atomic>> as K_BC
+  rectangle "blocks_acquired_mono_ms\natomic" <<atomic>> as K_BM
+  rectangle "trigger_level\natomic, cycle thread only" <<atomic>> as K_TR
+  rectangle "stops\natomic, cycle thread only" <<atomic>> as K_SC
+  rectangle "layout\nOnceLock, set in init" <<once>> as K_LA
+  rectangle "catalog\nOnceLock, set in init" <<once>> as K_CA
+  rectangle "block_fields\nOnceLock, set in init" <<once>> as K_BF
+}
+package "Ix7nh" {
+  rectangle "inner\nspin Mutex" <<spin>> as X_IN
+  rectangle "startup_notices\nspin Mutex, cycle thread only" <<spin>> as X_NO
+  rectangle "status_tx\nwatch" <<watch>> as X_ST
+  rectangle "alarm_code\natomic" <<atomic>> as X_AC
+  rectangle "alarm_code_mapped\natomic" <<atomic>> as X_AM
+  rectangle "sto_open\natomic" <<atomic>> as X_SO
+  rectangle "sto_mapped\natomic" <<atomic>> as X_SM
+  rectangle "halt_option_verified\natomic" <<atomic>> as X_HV
+  rectangle "drive_fault\nEdgeLatch, atomics" <<atomic>> as X_DF
+  rectangle "safe_torque_off\nEdgeLatch, atomics" <<atomic>> as X_SL
+  rectangle "motion_interrupted\nEdgeLatch, atomics" <<atomic>> as X_MI
+}
+package "Ecomodul" {
+  rectangle "axes\nspin Mutex" <<spin>> as C_AX
+  rectangle "snapshots\nwatch" <<watch>> as C_SN
+  rectangle "faults per axis\nEdgeLatch, atomics" <<atomic>> as C_FA
+}
+package "LightLiftImpl" {
+  rectangle "offset\nwatch" <<watch>> as LLO
+}
+package "Simulated: simulated machine only" {
+  rectangle "input_levels\nwatch" <<watch>> as S_IN
+  rectangle "output_levels\natomic" <<atomic>> as S_OUT
+}
+rectangle "cycle_ended\noneshot" <<chan>> as ONE
+' clients and response streams
+CL <==> H
+CL <-[#148F77]- M_IO
+M_IO <-[#148F77]- ST
+CL <-[#148F77]- M_SIG
+M_SIG <-[#148F77]- ST
+CL <-[#148F77]- M_SLED
+M_SLED <-[#148F77]- ST
+CL <-[#148F77]- M_LL
+M_LL <-[#148F77]- ST
+CL <-[#148F77]- M_DIST
+M_DIST <-[#148F77]- ST
+CL <-[#148F77]- M_SAFE
+M_SAFE <-[#148F77]- ST
+CL <-[#148F77]- M_STOP
+M_STOP <-[#148F77]- ST
+CL <-[#148F77]- M_BUS
+M_BUS <-[#148F77]- ST
+CL <-[#148F77]- M_FLT
+M_FLT <-[#148F77]- ST
+' gRPC call handlers
+H <-[#1F6FB2]-> SES
+H <-[#1F6FB2]- SESFB
+H <-[#1F6FB2]- B_CY
+H <-[#1F6FB2]- B_CF
+H <-[#1F6FB2]- B_TF
+H <-[#1F6FB2]- B_OV
+H <-[#1F6FB2]-> F_PERM
+H <-[#1F6FB2]-> F_NEXT
+H <-[#1F6FB2]- D_INV
+H <-[#1F6FB2]- D_CONF
+H <-[#1F6FB2]-> D_PERM
+H <-[#1F6FB2]-> PDU
+H <-[#1F6FB2]- DI
+H <-[#1F6FB2]-> E2
+H <-[#1F6FB2]-> E4
+H <-[#1F6FB2]- E6
+H <-[#1F6FB2]- K_IL
+H <-[#1F6FB2]- K_BS
+H <-[#1F6FB2]- K_ST
+H <-[#1F6FB2]-> K_OL
+H <-[#1F6FB2]- K_BC
+H <-[#1F6FB2]- K_BM
+H <-[#1F6FB2]- K_CA
+H <-[#1F6FB2]- K_BF
+H <-[#1F6FB2]-> X_IN
+H <-[#1F6FB2]-> X_ST
+H <-[#1F6FB2]- X_SO
+H <-[#1F6FB2]- X_SM
+H <-[#1F6FB2]- X_HV
+H <-[#1F6FB2]- X_DF
+H <-[#1F6FB2]-> C_AX
+H <-[#1F6FB2]-> C_SN
+H <-[#1F6FB2]-> LLO
+H <-[#1F6FB2]- S_IN
+H <-[#1F6FB2]-> S_OUT
+' stream tasks
+ST <.[#148F77]. B_CY
+ST <-[#148F77]- B_CF
+ST <-[#148F77]- B_TF
+ST <-[#148F77]- B_OV
+ST -[#148F77]-> F_PERM
+ST <.[#148F77]. DI
+ST <.[#148F77]. E6
+ST <.[#148F77]. K_IL
+ST <.[#148F77]. K_BS
+ST <.[#148F77]. K_ST
+ST <-[#148F77]- K_BC
+ST <-[#148F77]- K_BM
+ST <-[#148F77]- K_BF
+ST <.[#148F77]. X_ST
+ST <.[#148F77]. C_SN
+ST <.[#148F77]. LLO
+ST <.[#148F77]. S_IN
+' supervise_outputs
+SUP <-[#7D3C98]-> SES
+SUP <-[#7D3C98]- SESFB
+SUP <-[#7D3C98]- B_CY
+SUP <-[#7D3C98]-> F_PROD
+SUP <-[#7D3C98]-> HIST
+SUP -[#7D3C98]-> E2
+SUP -[#7D3C98]-> K_OL
+' fault sweep
+SW <-[#A04000]- B_CY
+SW <-[#A04000]- B_CF
+SW <-[#A04000]- B_TF
+SW <-[#A04000]- B_CI
+SW <-[#A04000]- B_TI
+SW <-[#A04000]- B_OV
+SW <-[#A04000]-> HIST
+SW <-[#A04000]- D_INV
+SW <-[#A04000]-> D_CONF
+SW <-[#A04000]- ILRQ
+SW <-[#A04000]- X_AC
+SW <-[#A04000]- X_AM
+SW <-[#A04000]- X_DF
+SW <-[#A04000]- X_SL
+SW <-[#A04000]- X_MI
+SW <-[#A04000]-> C_AX
+SW <-[#A04000]- C_FA
+' blocking pool, main task, loopback
+BP <-[#7F8C8D]-> HIST
+MAIN -[#7F8C8D]-> SESFB
+MAIN -[#7F8C8D]-> D_CONF
+MAIN <.[#7F8C8D]. ONE
+LB <-[#7F8C8D]-> SES
+LB <-[#7F8C8D]- SESFB
+LB -[#7F8C8D]-> B_CY
+LB -[#7F8C8D]-> S_IN
+LB <-[#7F8C8D]- S_OUT
+' cycle thread
+SES <-[#C0392B]-> CY
+SESFB -[#C0392B]-> CY
+B_CY <-[#C0392B]-> CY
+B_CF <-[#C0392B]-> CY
+B_TF <-[#C0392B]- CY
+B_CI <-[#C0392B]- CY
+B_TI <-[#C0392B]- CY
+B_OV <-[#C0392B]- CY
+D_INV <-[#C0392B]- CY
+PDU <-[#C0392B]-> CY
+PDI <-[#C0392B]-> CY
+DI <-[#C0392B]- CY
+E2 -[#C0392B]-> CY
+E4 -[#C0392B]-> CY
+E6 <-[#C0392B]- CY
+ILRQ <-[#C0392B]- CY
+K_IL <-[#C0392B]- CY
+K_II <-[#C0392B]- CY
+K_BS <-[#C0392B]-> CY
+K_ST <-[#C0392B]- CY
+K_OL -[#C0392B]-> CY
+K_BC <-[#C0392B]- CY
+K_BM <-[#C0392B]- CY
+K_TR <-[#C0392B]-> CY
+K_SC <-[#C0392B]-> CY
+K_LA <-[#C0392B]-> CY
+K_CA <-[#C0392B]-> CY
+K_BF <-[#C0392B]-> CY
+X_IN <-[#C0392B]-> CY
+X_NO <-[#C0392B]-> CY
+X_ST <-[#C0392B]- CY
+X_AC <-[#C0392B]- CY
+X_AM <-[#C0392B]- CY
+X_SO <-[#C0392B]- CY
+X_SM <-[#C0392B]- CY
+X_HV <-[#C0392B]- CY
+X_DF <-[#C0392B]- CY
+X_SL <-[#C0392B]- CY
+X_MI <-[#C0392B]- CY
+C_AX <-[#C0392B]-> CY
+C_SN <-[#C0392B]- CY
+C_FA <-[#C0392B]- CY
+ONE <.[#C0392B]. CY
+PDU <-[#1E8449]-> TXRX
+TXRX <=[#1E8449]=> RING
+' held-while-taking: the first primitive is held while the second one is taken
+SES -[#000000,bold]-> X_IN : closures: commands,\nfallback, prepare, consume
+SES -[#000000,bold]-> C_AX : closures: commands,\nfallback, prepare, consume
+SES -[#000000,bold]-> PDI : cycle thread:\nprepare, consume
+SES -[#000000,bold]-> LLO : SetOffset closure
+SES -[#000000,bold]-> DI
+SES -[#000000,bold]-> E6
+SES -[#000000,bold]-> K_IL
+SES -[#000000,bold]-> K_II
+SES -[#000000,bold]-> K_BS
+SES -[#000000,bold]-> K_ST
+SES -[#000000,bold]-> X_ST
+SES -[#000000,bold]-> C_SN
+SES -[#000000,bold]-> S_IN
+PDI -[#000000,bold]-> X_IN : prepare_output
+PDI -[#000000,bold]-> C_AX : update
+PDI -[#000000,bold]-> E6
+PDI -[#000000,bold]-> K_IL
+PDI -[#000000,bold]-> K_II
+PDI -[#000000,bold]-> K_BS
+PDI -[#000000,bold]-> K_ST
+X_IN -[#000000,bold]-> X_ST : command methods
+C_AX -[#000000,bold]-> C_SN : command, exchange
+F_PROD -[#000000,bold]-> HIST : raise, clear
+F_PERM -[#000000,bold]-> HIST : permit held during capture\nand for the stream's life
+D_PERM -[#000000,bold]-> PDU : permit held across\nthe awaited frames
+' the fallback closure writes driver state with Sessions.state held
+SESFB -[#000000,dashed,norank]-> E2
+SESFB -[#000000,dashed,norank]-> E4
+SESFB -[#000000,dashed,norank]-> K_OL
+SESFB -[#000000,dashed,norank]-> X_IN
+SESFB -[#000000,dashed,norank]-> C_AX
+
+legend bottom left
+  |= Block colour |= Primitive |= A waiting thread |
+  |<#F5B7B1> | std Mutex or RwLock | sleeps until the holder releases; a panic while held poisons it for every later user |
+  |<#F8C471> | spin lock | busy-waits; there is no owner, so a descheduled holder stalls the waiter |
+  |<#AED6F1> | tokio watch | send and borrow() take an internal value lock; changed() parks only the task |
+  |<#ABEBC6> | mpsc, oneshot, frame slots | a full mpsc parks only the sending task |
+  |<#D7BDE2> | Semaphore | never waited on: try_acquire, refusal on failure |
+  |<#EAECEE> | atomic | never waits |
+  |<#FFFFFF> | OnceLock | written once at startup |
+
+  |= Arrow |= Meaning |
+  | into a block | write |
+  | out of a block | read |
+  | both ends | lock, or read and write |
+  | dotted | wake-up: watch changed(), oneshot |
+  | <b>black bold</b> | the primitive at the tail is held while the one at the head is taken |
+  | black dashed | the fallback closure writes this, on whichever thread expires a lease, with Sessions.state held |
+  | <color:#1F6FB2>blue</color> / <color:#148F77>teal</color> / <color:#7D3C98>purple</color> / <color:#A04000>brown</color> / <color:#7F8C8D>grey</color> | handlers / stream tasks / supervise_outputs / sweep / blocking pool, main task, loopback |
+  | <color:#C0392B>red</color> / <color:#1E8449>green</color> | cycle thread / bus frames |
+
+  The black bold arrows form no cycle in the code as read. What keeps it that way is convention, not the compiler:
+  * A closure handed to Sessions must not call Sessions: its mutex is not re-entrant (sessions.rs, module comment).
+  * Faults and Sessions are never held together (main.rs, supervise_outputs).
+  * One process-image guard at a time per thread: the spin RwLock is not re-entrant (ecomodul.rs, update).
+  * No watch borrow() result may be alive across a send on the same channel.
+endlegend
+@enduml
