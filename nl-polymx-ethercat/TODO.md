@@ -229,3 +229,12 @@ Measured 2026-12-03: 66 s for the suite, about 35 s of it timers.
       `client/debug_panel.py:62` cite the same constant. Low urgency; absorbed by P2 if P2 starts soon.
 - [ ] Unreachable name check at the start of `Ix7nh::init` (`server/lib/src/drivers/ix7nh.rs:1002`): the topology
       check has already run. Low urgency.
+
+## Single source of truth (`single-source-interdependencies.md`, 2026-12-08)
+
+- [ ] Decide which duplicated facts to fix and in what order (ranked list in the two audit reports)
+- [ ] Decide D10: `machine-simulated.toml` has `Stop` active-low and vision-light fallback 0; `machine.toml` has
+      normally-open and fallback 1000. Test hook or drift?
+- [ ] Fix stale copies: `light-lift-toml.md` positive_limit input 3 vs 2; NIC `enp0s31f6` vs `enp3s0f3`;
+      `SLED_AXIS_CONFIG` references; topology diagram; README slide-cycle defaults and debug panel address
+- [ ] API_VERSION single-source PR (split out of PR 105; PR 105 then only bumps to 0.0.6)

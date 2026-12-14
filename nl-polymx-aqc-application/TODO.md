@@ -1,0 +1,83 @@
+# TODO
+
+- colcon-uv installs a package editable (`uv pip install -e`) even without `--symlink-install`, so a release image's
+  venv points at the build stage's source. The Dockerfile reinstalls `polymx_aqc_ai` as a copy (step marked
+  TEMPORARY). Fix in colcon-uv (upstream PR or fork), pin it in nl-cboost-docker-ros2, then drop the step.
+- The AI node's venv has `onnxruntime-gpu` without the CUDA/cuDNN libraries, so the AI runs on the CPU (about 12 s
+  an inspection, health `AI_ON_CPU`). Add them in `nl-polymx-aqc-ai/polymx_aqc_ai/pyproject.toml`, as its
+  `docker/Dockerfile.gpu-ros` does, and repin.
+- `nl-polymx-aqc-ai` has no `uv.lock`: the node's PyPI dependencies are unpinned, so two builds of one commit can
+  differ. Postponed 2026-12-07. Verified route: `uv lock --python 3.12` in `polymx_aqc_ai` (with uv 0.13.8 it
+  resolves 37 packages), then in the app's Dockerfile `uv export --frozen --no-emit-project --no-hashes` and
+  `UV_CONSTRAINT` for `colcon build`, because colcon-uv's `uv pip install` does not read `uv.lock`.
+- `nl-polymx-aqc-ai` `inspection.py:222`: `if 1:` zeroes all four crops, so `crop_*` parameters do nothing.
+- `inspection_ai_node` renames the AI node and so its service, but `inspection_ai_service` keeps `/ai_node/inspect`.
+- Integration repo: `inspection_enabled:=true` and an `ai_node_params_file` in `flexcompose.release.yaml`, once the
+  node is verified on the cell (Vimba camera in the container, `VisionLight1`/`VisionLight2` on its EtherCAT server).
+- Integration repo (2026-12-07): `release.sh` makes the planner's runtime capsule in the release's image, from
+  `config/motions/`. Its lines were run in a scratch folder against that day's image; a full `./release.sh` from a
+  tag has not been run with them. The step is this machine's own, so `release.sh` now differs from the FlexCompose
+  integration starter: a hook for machine steps in the starter would let it follow the starter again.
+- Integration repo: `flexcompose.release.yaml`'s comment still says "no inspection until the AI node is in the
+  image"; the node is in the image since app `72fd29b`.
+- Integration repo: the EtherCAT server (`nl-polymx-ethercat`) and the HMI (`nl-polymx-aqc-hmi`) as services of the
+  release. Postponed 2026-12-07 until the release with inspection is done; open questions: branch of each, whether
+  an app release may restart the EtherCAT master, where the machine files live, HMI as its own image or in the app's.
+- Cell HMI (seen on polymx-qc 2026-12-07): container `polymx-hmi` (image `polymx-hmi:2026-11-24-previews`, source
+  `nl-polymx-aqc-hmi` branch `feature/polymx-hmi-kiosk`, folder `~/polymx-hmi-kiosk`) runs on Fast DDS only (no
+  `rmw_zenoh_cpp` in its image) and loads its message packages from the old cell kit mounted at `/kit`. It will not
+  see a Zenoh release. To fix with the HMI-as-service work: build it on the release image, run it on Zenoh.
+- EtherCAT versions (2026-12-07): the cell's server runs `045d8f8` (deploy/test-machine, lights `VisionLightSide`/
+  `VisionLightTop`); the AI node's client is pinned at `6d7d6f9` (20 commits behind), the app's at `cb78db2`
+  (70 behind, from before the light rename). Not tested together on the cell.
+- Offline launch of the release line (2026-12-07, no network): `flip_controller` exited with code -11 after the
+  EtherCAT server refused the connection; the other nodes exited with a Python error. Not looked into.
+
+## 2026-12-08
+
+- Done since the entries above: the AI node's CUDA/cuDNN libraries (AI repo `b7b7f12`, pinned), inspection on in the
+  integration repo with the AI node's and laser scanner's files in `config/`, the stale "no inspection" comment.
+- Operator page: decided 2026-12-08 to build it into the app (not a service of its own: `cdr` refuses a dependency
+  whose `dependencies.repos` overrides, as the app's does for `packml_ros2`). HMI repo: `launch/hmi.launch.py`
+  (gateway, rosbridge, rosapi, page server) and `config/rosbridge.yaml` in `polymx_hmi_gateway`. App: `with_hmi`,
+  `hmi_gateway_params_file`, a Node stage in the Dockerfile for the page. Verified in a local image with the
+  simulated launch. Open: HMI branch pushed, its hash in the app's `dependencies.repos` (now `PENDING`), then the
+  integration repo (`with_hmi:=true`, `config/hmi-gateway.yaml`), `./lock.sh`.
+- Operator page in the app: rosbridge's port is fixed at 9090 (the page's default without `bridge.json`); the page
+  and bridge listen on 127.0.0.1 only, so a kiosk browser must run on the cell itself.
+- `lock.repos` of the integration repo is stale (app at `81205b7`): `./lock.sh` before the next release.
+- The EtherCAT server is still not part of the release; on the cell it runs from `~/Software/nl-polymx-ethercat`.
+
+## 2026-12-10
+
+- Operator page: HMI `67a970f` (`feature/hmi-launch-20261210`, on top of HMI PR #3) and app `d566557` committed and
+  pushed; image built from the pin and verified with the simulated launch. Open: integration repo commit
+  (`with_hmi:=true`, `config/hmi-gateway.yaml`), `./lock.sh`, tag, first full `./release.sh`.
+- The sled's load position is in two places: the app's `slide_load_position_mm` default
+  (`polymx_qc.launch.py:707`) and `config/hmi-gateway.yaml` (`sled_load_position_mm`) in the integration repo, as
+  it was on the cell (`site/gateway.yaml`). A change to one leaves the page drawing the other. One source would
+  need the app to pass its value to the gateway, or the gateway to read the sled's.
+- The page is built in a Node stage of the app's Dockerfile, which knows the HMI's `frontend/` layout. Through
+  colcon instead would need a package in the HMI repo that builds it and Node 22 in the build stage (vite 7 needs
+  Node 20.19+/22.12+; the base image has none). Left as is 2026-12-10.
+- `nl-polymx-aqc-application/docs/BUILD_AND_RUN.md:7` restates the repositories of `dependencies.repos` by name.
+
+## 2026-12-14
+
+- EtherCAT server as a service of the release (decided 2026-12-14: tip of `deploy/test-machine`, `3af1fcb`; its
+  machine files in the integration repo's `config/ethercat/`; its image tagged with the release version, so every
+  update restarts the master with the app). Local branch `feature/flexcompose-service-20261214` in
+  `nl-polymx-automated-qc/nl-polymx-ethercat` adds `flexcompose.yaml`, `flexcompose.release.yaml` and an empty
+  `dependencies.repos` (lock.sh's `cdr` fails without the file). Integration repo: pin, import, cell override
+  (`--interface enp3s0f3`, `./config/ethercat:/app/config:ro`, app `depends_on`).
+- Checked locally: image builds; `--check-config` accepts `config/ethercat`; simulated, the app's client (`cb78db2`)
+  and the AI node's (`6d7d6f9`) both get `compatible=True` (API 0.0.5) and see `VisionLightSide`/`VisionLightTop`;
+  the app's simulated-robot launch with `io_simulate:=false` ran 45 s against it without IO errors. Not checked: the
+  real bus, and whether the cell's EK1960 runs safety program v5, which `3af1fcb` reads.
+- The server now answers on 127.0.0.1:50051 only (its own default); the cell's `docker-compose.yml` bound 0.0.0.0.
+- On the cell, before the first release with the server: `docker compose down` in `~/Software/nl-polymx-ethercat`
+  (its `restart: unless-stopped` would bring it back on boot, on the same bus and port), and compare its
+  `config/*.toml` there with `config/ethercat/` here for edits made on the cell.
+- Copies to keep in step by hand: `config/ethercat/*.toml` (source: nl-polymx-ethercat `config/`); the sled's
+  travel, in `config/ethercat/axis.toml` and `config/hmi-gateway.yaml` (`sled_travel_mm`).
+- FlexCompose passes `BASE_IMAGE` to every build; the EtherCAT Dockerfile has no such argument, so it is unused.

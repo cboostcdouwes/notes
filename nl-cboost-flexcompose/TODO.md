@@ -14,8 +14,7 @@ machine; the dev box in VS Code on Linux, then Windows.
 - **Decided 2026-12-02 (user): private git dependencies reach the app image's build through one HTTPS token, a
   BuildKit secret `github_token`**, used per `RUN` step via `GIT_CONFIG_COUNT/KEY_0/VALUE_0` (`url.https://x-access-token:
   TOKEN@github.com/.insteadOf https://github.com/`), never in a layer; pip and uv both go through git. Covers the
-  EtherCAT client of `requirements-ethercat.txt` (app PR #27: cb78db2, no checkout in `dependencies.repos`) and later the
-  AI node's cbt2 0847f4b, inference 744b072, EtherCAT client 648fa56. SSH agent rejected (67adfdc removed it). To check:
+  EtherCAT client of `requirements-ethercat.txt` (app PR #27: cb78db2, no checkout in `dependencies.repos`). SSH agent rejected (67adfdc removed it). To check:
   FlexCompose passing Compose `build.secrets` and a top-level `secrets:` (`environment: GH_TOKEN`) through, and the
   integration `release.sh` / dev box supplying the token (`gh auth token`). Next after step 3: merge app #27 (head
   e42fe8b, robot pin 6706365 = robot #25, the planner `prepared_stack_geometry` fix), take its `dependencies.repos`,
@@ -54,10 +53,7 @@ machine; the dev box in VS Code on Linux, then Windows.
   (image/ by base 0.4.1 + install steps, image-laser/ by the laser repo's SDK, image-ai-shm/ gone, image-ai-lights-off/
   by the AI repo's Dockerfile.gpu-ros at 1abe7bd, hmi-image/ by the HMI repo's Dockerfile at 9e1b3b5). Still from
   Jacob: the planner's precomputed motions + hashes, input-stacks.json for them; two kit files without a repository
-  (fastdds_startup_discovery.xml, needed on Fast DDS; tools/kit_check.py, an offline pre-start check). AI gap:
-  Dockerfile.gpu-ros copies unpinned `dependencies/`; a colcon-uv build from the pinned pyproject avoids it, but
-  needs the GPU runtime pins only that Dockerfile has (onnxruntime-gpu[cuda,cudnn]==1.23.2, nvidia-cudnn-cu12>=9.7,
-  nvidia-cublas-cu12>=12.8, ensemble-boxes). Commissioning needs no kit script: the planner's
+  (fastdds_startup_discovery.xml, needed on Fast DDS; tools/kit_check.py, an offline pre-start check). Commissioning needs no kit script: the planner's
   `polymx_planner.runtime_capsule.commission_runtime_capsule(catalogue, wait, capsule_out, commissioning_out,
   source_root=<dist-packages>, 3 expected hashes)` in a RUN after the pip install (pins planner sources, dependency
   versions, Python build); the capsule and commissioning hashes come out of the build, so the launch needs them from
@@ -138,8 +134,7 @@ machine; the dev box in VS Code on Linux, then Windows.
   own line + set args + slow speeds via `docker compose run`. Tested in simulation on the PC: later args win (checked
   with ros2 param get), input_stacks_file from the handoff, no planner refusal. lock.repos rewritten (identical to the
   release test's); the user committed and tagged v0.1.0-rc2.
-- **Next (user, 2026-12-07): the full package.** First the AI node and the laser scanner (AI build per the 2026-12-02
-  decision, no research:design; user wants to try the programming:implement skill for it), then the HMI and the
+- **Next (user, 2026-12-07): the full package.** First the AI node and the laser scanner, then the HMI and the
   EtherCAT server as services of the integration repo. Decided: the EtherCAT server runs in the same Compose project
   as the app, as the customer runs it; components are turned on and off by hand (`docker compose stop/start
   <service>`) where an app restart must not drop the outputs, since start.sh/stop.sh act on all of them.
@@ -232,16 +227,6 @@ machine; the dev box in VS Code on Linux, then Windows.
     on polymx-qc); `input-stacks.json` must be regenerated for the new precomputed motions (Jacob offers). Jacob hands over recipe folders,
     middleware binaries, pypylon wheel, environment.sh, cycle.sh, fastdds_startup_discovery.xml,
     commission-capsule.sh, tools/kit_check.py.
-- **Decided 2026-12-02 (user): aqc-ai is a node in the app service** (same image and container; replaces the
-  separate ai container of the handover and step 9's stopgap). Notes from before the decision: **aqc-ai as a ROS node in the release** (asked 2026-12-02; not in the plan yet, which still says "inference as an
-  as-image service around `Dockerfile.serve`"). The AI repo already is a ROS package built by colcon-uv into its own
-  venv (`install/polymx_aqc_ai/venv`), and its dev box builds it that way; Jacob's ai image (`docker/Dockerfile.gpu-ros`)
-  doesn't: pip into `/opt/ai-venv`, colcon only for the interfaces and PackML. The app image builds only
-  `polymx_aqc_ai_interfaces`. Proposed: the AI repo as its own service (Dockerfile + release override), a separate
-  container. Open: PyPI colcon-uv (0.5.2 in the base) "ignores the dependency on the interfaces package" per the
-  README, the repo ships a patched 0.5.1; private git sources (cbt2 0847f4b, inference 744b072, ethercat client
-  648fa56) need a token or checkouts + `tools/checkouts.gitconfig`; pyproject lacks onnxruntime-gpu/CUDA, which the
-  Dockerfile adds by hand; no `uv.lock`; model weights' location unknown (asked Jacob).
 - **Later: the app's Python dependencies as one uv project** (asked 2026-12-02, deferred): a `pyproject.toml` in the app
   with the libraries as path dependencies, `uv.lock`, one `--system-site-packages` venv whose site-packages is on
   `PYTHONPATH` (ROS nodes run `/usr/bin/python3`), `uv sync --frozen` in the image and the dev box; replaces
@@ -412,19 +397,6 @@ machine; the dev box in VS Code on Linux, then Windows.
   and `ament_python` (`nl-cboost-machine-state-manager` lists it as a dependency;
   it belongs in `<build_type>`); the middleware (patched Fast DDS, rclpy backport) is not staged in the image.
   Inference runs inside the app for now (user, 2026-11-12).
-- **`nl-polymx-aqc-ai` (the AI node, built by colcon-uv) in the app** (asked 2026-11-16, nothing built or changed).
-  Windows users use the cboost dev box, so no native Windows build is needed (user, 2026-11-16): plain colcon-uv
-  0.5.2 from PyPI can replace the repo's patched copy in `tools/colcon-uv` (the patch is Windows paths plus a
-  dependency-order fix that the app doesn't need). Read from source, not run:
-  - Dev box: `uv` 0.13.8 and `colcon-uv` 0.5.2 are in the base image's Dockerfile (2026-11-16, built and tried
-    locally with a toy package; no image released yet). Its three private git dependencies are HTTPS URLs in
-    `pyproject.toml`, while the boxes have only the SSH agent.
-  - Release image, three blockers: those git dependencies can't be fetched in stage build; colcon-uv installs the
-    package editable, so the venv points at source the release stage doesn't copy; the source check fails on the
-    `.h`/`.c` files of the wheels in the venv.
-  - Open: its pins (cbt2, inference, ethercat-client `9194de7` vs the app's `c966d7e`) are outside `cdr` and the
-    lock; Vimba X in the image, and the camera from a dev box on a Windows host, not checked.
-  - colcon-uv suits nodes, not the app's three pip libraries (each package gets its own venv, nothing can import it).
 - The ros-tools pin is a commit; a tag in `nl-cboost-ros-tools` (e.g. `v0.1.0`) could replace it in one `ARG` line.
 
 ## Release targets: open points
