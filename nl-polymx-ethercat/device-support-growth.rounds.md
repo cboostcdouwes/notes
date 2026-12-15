@@ -211,3 +211,17 @@ The user (2026-12-15): "Could it be handled by giving a buffer overrun error whe
 assume that if the queue is large enough it could always be handled in time." Recorded under open question 14
 with the measured bound (107 targets on the whole machine, 48 bytes per event). No option row: it is U2's drop
 and count with a size rule and an explicit error.
+
+The user (2026-12-15): "I suppose an overrun should trigger the safety fallback immediately, but there should
+maybe also be a mechanism to bubble up the error immediately so that other safety fallbacks can trigger. Would any
+of the existing mechanisms work, or would the hardware STO/PLC be enough to for example stop the robot arm?"
+Recorded as open question 15 with the decision it meets (the proposal's GA1) and what 0.0.5 does. Read for the
+answer: the proposal's requirement table and failure table, 0.0.5's `config/machine.toml` and `README.md`. Not
+read: the safety project, so whether the safety logic's stop includes the robot arm is not known here.
+
+From another session of the user ("Ethercat server higher-level abstractions", 2026-12-15), constraints it
+collected from the user's other chats, none put to the user: added to the rows A5 and U3 of *Options*, marked as
+such. Checked by the researcher: the per-command `admit` in the redraft's cycle, and which targets a rule owns.
+Not recorded here: that session's own topic, a composition layer between the port and the gRPC part (two axes as
+one target, the light's gamma curve, the lift offset); it belongs to the split proposal and is written nowhere in
+the vault.
