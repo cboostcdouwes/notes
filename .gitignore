@@ -2,3 +2,6 @@
 .obsidian/workspace*.json
 # Obsidian trash
 .trash/
+
+# Rust build directory
+target/

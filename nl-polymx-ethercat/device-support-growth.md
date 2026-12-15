@@ -912,6 +912,14 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
     the two independent checks on *The redraft*.
 14. Change events: the redraft fixes what is reported by kind, in the port. Open whether a client chooses what
     it watches, and what an input that toggles every period should do to the queue.
+    **The user (2026-12-15):** "Could it be handled by giving a buffer overrun error when the queue is full? I
+    would assume that if the queue is large enough it could always be handled in time." The redraft already drops
+    and counts (`events_lost`); the proposal adds a size that makes an overrun mean a broken consumer, and an
+    explicit error. The size has a hard bound: one change per target per period plus the outcomes of the commands
+    taken in it (`max_commands_per_period`), so a capacity is a number of worst-case periods. Measured in a
+    scratch copy of the redraft, whole machine: 107 targets, 48 bytes per event; the default capacity
+    (`Capacities::default`) holds about two worst-case periods. Asked back: whether any client needs every
+    change (a pulse counted, a complete fault history), since after an overrun only the current values are known.
 
 ## Sources
 

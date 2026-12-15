@@ -206,3 +206,8 @@ refuse bytes and push the wait back to the terminal, a change can't be made to w
 and the period of the last change per target in the state, latching until acknowledged for what must be seen, and
 a queue sized from the target count. Not recorded as an option row: the user asked a question and proposed
 nothing.
+
+The user (2026-12-15): "Could it be handled by giving a buffer overrun error when the queue is full? I would
+assume that if the queue is large enough it could always be handled in time." Recorded under open question 14
+with the measured bound (107 targets on the whole machine, 48 bytes per event). No option row: it is U2's drop
+and count with a size rule and an explicit error.
