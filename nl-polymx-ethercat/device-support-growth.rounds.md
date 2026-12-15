@@ -249,3 +249,39 @@ guard over an axis refuses a stop).
 From the session "Simulated bus digital twin feasibility" (2026-12-15), which is closing: the user parked
 simulation beyond the devices as a future extension point that other designs must not rule out. Checked: the
 entry is in `TODO.md`. Recorded as requirement D18, unverified here and not scored.
+
+The flipper interlock chat (2026-12-15) withdrew its proposed rule that a held guard over an axis must not refuse
+a stop: by its report the user rejected it as far too narrow for what guards are meant to be; what a guard
+refuses stays the guard's own logic. Item 8 of *The redraft* is no longer a misfit and no proposed rule; the
+fact about the built-in held guard stays as a note under the list. The user's words on this are not known here.
+
+The user (2026-12-15): "Create a high-level overview of the proposal for someone that only knows of the current
+0.0.5 code." Read as the split proposal. Written:
+`ethercat-server-split-architecture-proposal.overview-0.0.5.md`. Existing overviews found first: the proposal's
+own *Summary*, and the three overviews of this research, none for this reader.
+
+The user's statement on periodic values and edges (2026-12-15, in the debug-panel chat, relayed by that session):
+recorded word for word under open question 14, with what the redraft already has for it. Open: what "guard"
+means there.
+
+The user (2026-12-15): "I think there are several more fundamental design decisions that are central to this
+proposal or the derivations, start a list of the fundamental questions, I will choose the ones to focus on."
+Written: `split-design-fundamental-questions.md`, sixteen questions with their standing and sources. Found while
+reading for it: the generic split's assumption A1 (0.0.5's leases and fallback carry over) and a reversal of GA1
+noted as pending in `TODO.md` since the review of 2026-11-11; both bear on this log's open question 15.
+
+The user (2026-12-15): "For the design discussion I will have, I want to make a overview of the concrete
+high-level choices that have already been made by me, and the open points (I will review them and possibly
+reorder them) each with SHORT bullet point pros and cons, possibly with the plantuml architecture diagrams as a
+reference. I will also make more diagrams later such as for the driver interface." Written:
+`split-design-discussion.md`. Overlapping notes found first: `split-design-fundamental-questions.md` (the
+questions, without options) and the proposal overview for readers of 0.0.5.
+
+The user (2026-12-15), an aside on the proposal's thread-structure diagram, three requests: "in the proposal
+thread structure, make the ethercat ring and simbus two separate boxes inside one box to show their
+interchangability."; "Does the SimBus not have SDO reads/writes?"; "Both would go through a Bus trait instead as
+far as I can tell, could the two theads connect to the trait, then the trait to the two implementations?"
+Changed: `proposal-thread-communication.puml` (diagram `proposal-thread-structure`): cycle thread and mailbox
+thread connect to a `Bus` trait node, which connects to a box holding `EthercrabBus` and `SimBus`. Checked
+against the prototype's `bus.rs` and `sim.rs` (`Bus` with its `BusMailbox`, both implemented by each). SVGs
+rendered again.

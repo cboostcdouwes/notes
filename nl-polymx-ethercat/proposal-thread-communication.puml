@@ -65,13 +65,21 @@ package "Server process" {
   package "Realtime part: ethercat-realtime" as RP {
     component "Cycle thread (ethercat-cycle)\nowns the bus, the drivers, the rules and the command state outright;\nevery period: exchange, decode, commands, rules, encode, publish" as CY
     component "Mailbox thread (ethercat-mailbox)\nSDO requests, one at a time" as MB
-    database "ethercrab MainDevice + PDU storage" as PDU
-    component "TX/RX thread (ethercat-txrx)" as TXRX
+    component "Bus trait (an interface, not a thread)\ncycle thread's end: exchange(), read_inputs(), write_outputs()\nmailbox thread's end: its BusMailbox, sdo_read()" as BUSIF #FFFFFF
+    package "One of the two implementations, chosen at start" as IMPL {
+      package "EthercrabBus" as EB {
+        database "ethercrab MainDevice + PDU storage" as PDU
+        component "TX/RX thread (ethercat-txrx)" as TXRX
+      }
+      package "SimBus" as SB {
+        database "Simulated ring\none simulated device per model\nstd Mutex" as SIM
+      }
+    }
   }
   component "main thread\nstart(), block_on(serve()), stop(), join()" as MAIN
 }
 
-rectangle "EtherCAT ring\nor SimBus with simulated devices" as RING #FFFFFF
+rectangle "EtherCAT ring\nreal devices" as RING #FFFFFF
 
 ' Every edge is declared upper layer first; the arrowhead gives the direction.
 
@@ -108,8 +116,10 @@ H -[#1E8449]-> MBX : ReadSdo: try_send.\nFull: the request is refused
 MBX -[#1E8449]-> MB : recv
 BP <-[#1E8449]- MBX : recv_timeout\non the reply channel
 H <.[#1E8449]. BP : reply
-MB <-[#1E8449]-> PDU : SDO frames
-CY <-[#1E8449]-> PDU : exchange(): one process\ndata frame per period
+CY <-[#1E8449]-> BUSIF : exchange(), once per period;\ninputs and outputs per device
+MB <-[#1E8449]-> BUSIF : sdo_read()
+BUSIF <-[#1E8449]-> PDU : one process data frame\nper period; SDO frames
+BUSIF <-[#1E8449]-> SIM : direct calls,\neach locks the Mutex
 PDU <-[#1E8449]-> TXRX : queued frames,\nwakers
 TXRX <=[#1E8449]=> RING : raw socket
 

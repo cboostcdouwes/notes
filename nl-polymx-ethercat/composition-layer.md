@@ -65,8 +65,8 @@ driver directly and get an immediate refusal.
 Without the set of writes, the layer can only stop the axis that accepted after the other's refusal arrives, as
 `on_both_axes` in `server/src/light_lift_impl.rs` does today. Two commands are two queue entries: they can land in
 different periods (`max_commands_per_period`), and one can be rejected after the other was admitted. The stop itself
-is a command that goes through `admit`: a held guard over an axis that refuses a stop would defeat it. (flipper
-interlock chat)
+is a command that goes through `admit`, so a rule can refuse it as well: stop-after-refusal is not guaranteed.
+(Claude)
 
 ## Constraints on the layer
 
@@ -90,6 +90,17 @@ Collected from the other chats on 2026-12-15. None was put to the user.
   proposal and the prototype, and dropped change events in the redraft, the only place those exist
   (`device-support-growth.redraft/`). The outcome of a composed command
   depends on two lower outcomes, each with a reserved slot. (device-seam research)
+- **Periodic values go through `Watch`, edges through the event stream.** The user, 2026-12-15, in the debug panel
+  chat: "Periodic information through gRPC is handled with the `Watch` structure, while change events or edges would
+  go through the event stream, possibly with custom events provided by a user-specified guard." Recorded with the
+  panel chat's proposals under open question 14 of `device-support-growth.md`. For the layer (the panel chat's
+  proposal, not judged by the user): a rate or deadband per subscription belongs in the gRPC part, where per-client
+  state lives; the layer runs once per process, so it would give every client the same rate. The layer coalesces
+  only values it computes itself, such as the combined lift height. (debug panel chat, relayed by the device-seam
+  research)
+- **An edge on a value only the layer has is the layer's to detect, and late.** The cycle can't see such a value, so
+  the event comes a period or more after the fact and an excursion of one period can be missed. An edge that must
+  be seen in its period is a rule's condition on the real targets. (Claude, from the item above)
 - **The layer never waits on the gRPC part or a client**, and it hides a stalled gRPC part from the cycle unless it
   passes the stall down, because the layer is what drains the lower port. (device-seam research, with its open
   question 15)

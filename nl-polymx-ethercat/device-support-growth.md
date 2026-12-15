@@ -657,13 +657,13 @@ its image; a rule's stated condition dropped; the machine file translated withou
    either is a port edit.
 7. The ECOMODUL takes any granted size, as in 0.0.5: a wired axis on a short image never powers and nothing
    says so. Since S1 that is the driver's own choice, no longer a check it switches off.
-8. A held guard over an axis refuses a stop. The built-in held guard refuses every command to a target it
-   lists, and it may list any target, an axis too (`builtin.rs:94`, `:105-110`); its apply condition takes
-   digital levels only (`builtin.rs:81-88`). Right for two outputs, wrong for an axis: a client's stop and a stop
-   sent to undo half of a pair would be refused. Found by the flipper interlock chat (2026-12-15), checked in
-   the code by the researcher, no test. Proposed there and not put to the user: a held guard may refuse commands
-   that start or change motion and never a stop, and a held guard over an axis has "not commanded to move" in
-   its apply condition.
+
+Not a misfit, noted for whoever writes a guard over an axis: the built-in held guard refuses every command to a
+target it lists, a stop to an axis included (`builtin.rs:94`, `:105-110`), and its apply condition takes digital
+levels only (`builtin.rs:81-88`). Checked in the code, no test. The flipper interlock chat proposed an exemption
+for stops and withdrew it: by its report the user rejected that on 2026-12-15 as far too narrow for what guards
+are meant to be. What a guard refuses is the guard's own logic, and the generic mechanism gets no exemption per
+command. The researcher's reading: a guard over an axis is then a rule kind of its own with its own `admit`.
 
 **Per requirement, beyond the spike**
 
@@ -933,6 +933,17 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
     stream of the state and no event per change of a position. A target without a group goes into a panel by
     kind (`grouped`, `client/debug_panel.py:505`); a condition would land under "Inputs" until the panel knows
     the kind.
+    **The user (2026-12-15, in the debug-panel chat, relayed by that session at the user's request):** "Periodic
+    information through gRPC is handled with the `Watch` structure, while change events or edges would go through
+    the event stream, possibly with custom events provided by a user-specified guard." This is the redraft's
+    split: the event queue for edges, outcomes and codes, the state for what moves every period. A rule's own
+    event exists in the redraft: a rule of any kind, built-in or the machine's, declares a condition, states it
+    in the period, and its change is sent as an event
+    (`a_rule_states_a_condition_that_reads_as_a_target_and_is_reported_when_it_changes`); a rule reads an axis
+    through its handle, so a position crossing a threshold can become such a condition, which a sampled stream
+    would miss when it lasts one period. Not settled by it: whether "guard" means a client-held guard or any
+    rule, and whether a client chooses which edges it watches. Proposed by the panel chat, not judged: a `Watch`
+    in the gRPC part that takes a set of targets and a deadband or maximum rate per subscription.
 15. A stalled non-realtime part and the fallback. **The user (2026-12-15):** "I suppose an overrun should trigger
     the safety fallback immediately, but there should maybe also be a mechanism to bubble up the error
     immediately so that other safety fallbacks can trigger." Unverified, and it meets a recorded decision: the
