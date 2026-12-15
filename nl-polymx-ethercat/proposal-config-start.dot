@@ -1,0 +1,71 @@
+// How the machine file is applied when the server starts, in the split proposal.
+// Read from: the trial code, device-support-growth.redraft/crates/ethercat-realtime/src/
+// (machine.rs for the file's parts, build() and bring_up() in cycle.rs for the order), and
+// ethercat-server-split-architecture-proposal.md, section "Realtime part" (ring mismatch).
+// Positions are fixed by hand (Graphviz neato, pos in inches).
+// Render: neato -Tsvg proposal-config-start.dot -o proposal-config-start.svg
+
+digraph start {
+  layout=neato
+  splines=line
+  outputorder=nodesfirst
+  bgcolor=white
+  label="Split proposal: from the machine file to the first period\nGreen: runs before the bus is touched"
+  labelloc=t
+  fontname=Helvetica
+  fontsize=14
+  node [shape=box, style="filled", fontname=Helvetica, fontsize=11, fixedsize=true,
+        width=4.0, height=0.6, color="#406EA3", fillcolor="#F0F5FC"]
+  edge [fontname=Helvetica, fontsize=10, color="#333333"]
+
+  // Frames, drawn first so they lie behind
+  filebox [pos="-5.4,5.05!", width=3.3, height=3.0, fillcolor="#FFFFFF", color="#506580",
+           label="Machine file, edited on site", labelloc=t, fontcolor="#254F84"]
+  binbox  [pos="5.7,5.05!", width=3.6, height=1.4, fillcolor="#FFFFFF", color="#506580",
+           label="Server binary, built", labelloc=t, fontcolor="#254F84"]
+  seqbox  [pos="0,3.0!", width=4.5, height=7.3, fillcolor="#FFFFFF", color="#506580",
+           label="Start, in this order", labelloc=t, fontcolor="#254F84"]
+
+  // What goes in
+  node [width=2.9, fillcolor="#FFF7EB", color="#A7793F"]
+  devices [pos="-5.4,5.85!", label="Devices\nmodel, ring position, settings"]
+  signals [pos="-5.4,5.0!", height=0.75, label="Signals\nname, device, group,\nits own keys (the channel)"]
+  guards  [pos="-5.4,4.1!", label="Guards\nname, kind, parameters"]
+  parts   [pos="5.7,4.95!", height=0.75, label="List of parts\nthe device families and\nguard kinds compiled in"]
+
+  // The order
+  node [width=4.0, fillcolor="#E6F4E6", color="#3F8A4A"]
+  s1 [pos="0,6.0!", label="1 Read the machine file"]
+  s2 [pos="0,5.0!", height=0.75,
+      label="2 Bind each device\nits family finds the model and declares\none target per signal: kind, range, unit"]
+  s3 [pos="0,4.0!", height=0.75,
+      label="3 Bind each guard\nits kind resolves the names to targets\nand declares its conditions"]
+  s4 [pos="0,3.0!", label="4 Report every error together\nand stop if there is one"]
+  node [fillcolor="#F0F5FC", color="#406EA3"]
+  s5 [pos="0,2.0!", height=0.75,
+      label="5 Discover the ring, compare it with the file\na mismatch: the ring stays in PRE-OP,\nevery command is rejected"]
+  s6 [pos="0,1.0!", height=0.75,
+      label="6 Bring up each device\nat PRE-OP (mapping, parameters by SDO),\nbefore SAFE-OP (granted image), at OP"]
+  s7 [pos="0,0.0!", label="7 First period"]
+
+  s1 -> s2
+  s2 -> s3
+  s3 -> s4
+  s4 -> s5
+  s5 -> s6
+  s6 -> s7
+
+  // What comes out, and the bus
+  node [width=3.3]
+  desc [pos="5.7,3.2!", height=0.95, fillcolor="#FFF7EB", color="#A7793F",
+        label="Description\nevery target and guard,\nfixed for the process; given to the port,\nthe front end checks clients against it"]
+  bus  [pos="5.7,1.5!", height=0.6, fillcolor="#FFFFFF",
+        label="Bus\nthe EtherCAT ring, or the simulated ring"]
+
+  filebox -> s1
+  parts -> s2
+  parts -> s3
+  s3 -> desc
+  s5 -> bus [dir=both]
+  s6 -> bus [dir=both]
+}

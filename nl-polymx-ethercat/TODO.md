@@ -53,8 +53,11 @@
 - [ ] Before the prototype's `EthercrabBus` meets a ring: add the working-counter check (0.0.5's exchange
       integrity), then a read-only start on the bench
 - [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
-- [ ] Design discussion on the split: review and reorder `split-design-discussion.md` (choices made and open
-      points with pros and cons, 2026-12-15); diagrams still to make: the driver interface, the layer
+- [ ] Design discussion on the split: review `split-design-discussion.md` (reworked 2026-12-15 to the user's
+      list of review points, in sections from the shape down; blocks not on that list are in
+      `split-design-discussion.parked.md`); diagrams made 2026-12-15 as Graphviz files (`proposal-cycle.dot`,
+      `proposal-config-start.dot`, `proposal-driver-interface.dot`, `proposal-simulation.dot`,
+      `proposal-composition-layer.dot`)
 - [ ] Choose which fundamental questions under the split design to work on first
       (`split-design-fundamental-questions.md`, list started 2026-12-15; question 1, GA1, is contested)
 - [ ] Composition layer between the port and the gRPC part (`composition-layer.md`, 2026-12-15): Claude's proposal

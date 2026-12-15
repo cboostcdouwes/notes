@@ -1,0 +1,72 @@
+// The proposed composition layer between the port and the front end (nothing decided).
+// Read from: composition-layer.md (this folder), sections "Proposal", "What it needs from outside
+// itself", "Constraints on the layer" and "Limits".
+// Positions are fixed by hand (Graphviz neato, pos in inches).
+// Render: neato -Tsvg proposal-composition-layer.dot -o proposal-composition-layer.svg
+
+digraph layer {
+  layout=neato
+  splines=line
+  outputorder=nodesfirst
+  bgcolor=white
+  label="Composition layer above the port (proposed, nothing decided)\nA generic server has no layer: its front end takes the lower port directly"
+  labelloc=t
+  fontname=Helvetica
+  fontsize=14
+  node [shape=box, style="filled", fontname=Helvetica, fontsize=11, fixedsize=true,
+        width=3.5, height=0.75, color="#406EA3", fillcolor="#F0F5FC"]
+  edge [fontname=Helvetica, fontsize=10, color="#333333"]
+
+  // Frames, drawn first so they lie behind
+  upperbox [pos="0,6.2!", width=11.8, height=1.25, fillcolor="#FFFFFF", color="#506580",
+            label="Upper port, made by the layer", labelloc=t, fontcolor="#254F84"]
+  layerbox [pos="0,3.6!", width=11.8, height=3.5, fillcolor="#FFFFFF", color="#7A4FA3",
+            label="Composition layer: its own thread, machine-specific, not realtime", labelloc=t,
+            fontcolor="#5B3A7E"]
+  lowerbox [pos="0,1.0!", width=11.8, height=1.25, fillcolor="#FFFFFF", color="#506580",
+            label="Lower port, the realtime part's", labelloc=t, fontcolor="#254F84"]
+
+  // The two parts that stay as they are
+  frontend [pos="0,7.65!", width=11.8, height=0.6,
+            label="Front end, unchanged: serves whatever the port it is given describes"]
+  realtime [pos="0,-0.55!", width=11.8, height=0.75,
+            label="Realtime part, unchanged: cycle, drivers, guards\nGuards read and act on real targets only: nothing in the layer is protective"]
+
+  // The ports
+  node [fillcolor="#FFF7EB", color="#A7793F"]
+  cmdU  [pos="-3.95,6.1!", label="Commands\nto the layer's targets, and to real\ntargets that pass through"]
+  descU [pos="0,6.1!", height=0.9, label="Description\nthe layer's targets; the real ones under\nthem read-only, writable or left out\n(not decided)"]
+  stU   [pos="3.95,6.1!", label="State and events\nwith the layer's readings added;\nthe same period numbers"]
+  cmdL  [pos="-3.95,0.9!", label="Commands\nto real targets only"]
+  descL [pos="0,0.9!", label="Description\nreal targets and guards"]
+  stL   [pos="3.95,0.9!", label="State and events\nreal readings, the cycle's\nperiod numbers"]
+
+  // The layer
+  node [fillcolor="#F1E9F8", color="#7A4FA3"]
+  down   [pos="-3.95,3.55!", height=1.3,
+          label="Commands down\none command to a layer target becomes\none or more to real targets; their\noutcomes are merged into one.\nBoth-or-neither needs a group of writes,\nwhich the port doesn't have"]
+  up     [pos="3.95,3.55!", height=1.3,
+          label="Readings up\nat each update the layer computes its\ntargets' readings from the real ones.\nIt reacts a period or more late,\nand not at all when it stalls"]
+  curve  [pos="0,4.55!", label="Light curve\na light with its curve applied\nreplaces the uncurved one"]
+  offset [pos="0,3.55!", label="Lift offset\na target that reads the layer's own number;\na write changes it, nothing goes down"]
+  lights [pos="0,2.55!", label="Two light axes as one axis\na move becomes two moves;\nstate, fault and height are merged"]
+
+  mbx [pos="0,2.01!", shape=plaintext, style="", fixedsize=false, width=0, height=0, fontsize=10,
+       label="The port's mailbox (SDO) passes through the layer unchanged"]
+
+  // Invisible ends for the arrows into the two wide boxes
+  node [shape=point, width=0.01, height=0.01, style=invis, fixedsize=true, label=""]
+  a1 [pos="-3.95,7.35!"]
+  a2 [pos="-3.95,-0.175!"]
+  a3 [pos="3.95,-0.175!"]
+  a4 [pos="3.95,7.35!"]
+
+  a1 -> cmdU
+  cmdU -> down
+  down -> cmdL
+  cmdL -> a2
+  a3 -> stL
+  stL -> up
+  up -> stU
+  stU -> a4
+}

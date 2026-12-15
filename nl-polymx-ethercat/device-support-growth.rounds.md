@@ -285,3 +285,55 @@ Changed: `proposal-thread-communication.puml` (diagram `proposal-thread-structur
 thread connect to a `Bus` trait node, which connects to a box holding `EthercrabBus` and `SimBus`. Checked
 against the prototype's `bus.rs` and `sim.rs` (`Bus` with its `BusMailbox`, both implemented by each). SVGs
 rendered again.
+
+The user (2026-12-15) gave the list of points for the review, with the note "I will use "machine protection"
+instead of "safety"", and asked: "rework the split-design-decision document to be about these points in a
+logical top-down reading and discussion order, grouping the items into larger sections in the process."
+Done: `split-design-discussion.md` rewritten in sections (the shape, machine protection, what clients see,
+putting a machine together, devices, a composition layer, growth), each open question inside its section. Blocks
+of the first version that are not on the list: moved unchanged to `split-design-discussion.parked.md`. New points
+on the list that had no block before: front ends, a client waiting on a specified condition, the configuration
+at start, the 0.0.5 stop record and counters in the layer, raw values as a client option, exotic hardware; their
+options are the researcher's, not judged by the user. Three diagrams the list names are not drawn.
+
+From the chat "Ethercat server higher-level abstractions" (2026-12-15): three refinements to the sheet's section
+on the layer (a counter of every reading can't be built from change events; the layer has a time only for the
+periods it saw; a per-client view is the front end's work), checked against `ilr1040.rs` and
+`ilr-acquisition-timestamps.md` in 0.0.5 and applied. Reported by that chat as the user's question there: "With
+the frontend being swappable, would the current gRPC interface fit onto it, so that clients can use the new
+server architecture without much change?" Its answer (Claude's, not judged by the user) is summarised in the
+sheet's block on front ends and pointed at from fundamental question 16.
+
+The user (2026-12-15): "Make the cycle diagram a really simple graph with the loop shown and possibly where the
+guards would act and the communication to each subsystem in every part." Made: `proposal-cycle.dot`, rendered
+to `proposal-cycle.svg` with Graphviz neato and fixed positions (PlantUML's layout did not keep the steps in
+order); embedded in the sheet's block on guards in the realtime part. Content from the proposal's *Realtime
+part*, *The port* and *Mailbox channel*.
+
+From the chat "Ethercat server higher-level abstractions" (2026-12-15), as findings of the release-integration
+chat, not checked here: every client goes through the Python package `ethercat_client`, pinned in four places;
+clients branch on gRPC's error type and status codes. Added to the sheet's block on front ends as reported.
+
+The user (2026-12-15): "Make the other diagrams". Made, each a Graphviz file with fixed positions and its SVG,
+embedded in the sheet where its placeholder stood: `proposal-config-start.dot` (the machine file's parts and the
+start order, from `machine.rs` and `build` in the redraft's `cycle.rs`), `proposal-driver-interface.dot` (the
+parts list, binder, factory, device, guard kind, bus trait and simulated device, from the redraft's `bind.rs`,
+`device.rs`, `rules.rs`, `sim.rs`), `proposal-simulation.dot` (simulated devices, a plant step, a bridge, the
+Gazebo world and the robot simulation, from the proposal's open question 14; proposed parts dashed).
+
+The user (2026-12-15): "If possible add an image of the simulated gazebo world under the diagram". The spike
+folder held no picture. Rendered one: a copy of its generated world with a camera and the sensors system added,
+run headless (`gz sim -s -r --headless-rendering`, software rendering) in a container of its own from the
+spike's image, one saved frame; the container was removed and the spike folder not touched. The camera renders
+only while its topic has a subscriber. Saved as `proposal-simulation-gazebo-world.png`, embedded in the sheet
+under the simulation diagram.
+
+The user (2026-12-15): "Make a diagram of the draft of the composition layer too". Made:
+`proposal-composition-layer.dot` with its SVG, from `composition-layer.md` (*Proposal*, *What it needs from
+outside itself*, *Limits*), embedded in the sheet's block on the layer. The chat that owns the note was told.
+
+The user (2026-12-15): "Would it be possible in the current achitecture to have a debug switch to allow
+arbitrary SDO read/writes for diagnostic purposes?" Answered from the proposal's *Mailbox channel* and the
+prototype (`ReadSdo`, `sdo_read` in `ethercat-port/src/mailbox.rs`): reads of any object exist; the channel is
+designed with a write path (Q6) that the prototype leaves out; client writes are excluded by an assumption of
+the proposal, not by a decision of the user, and a planned test asserts it. Not recorded in the sheet.

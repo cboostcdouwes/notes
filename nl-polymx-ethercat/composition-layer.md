@@ -37,7 +37,8 @@ runtime.block_on(ethercat_grpc::serve(port, listen, stop));
 - **Thread:** the layer's thread calls `updates.wait()` on the lower port and holds the `CycleEnd` of the upper one.
   The prototype's `ethercat_port::port()` constructor is public, so the port crate allows this as it is.
 - **Description:** the upper port lists the layer's own targets. The real targets under them become read-only or are
-  left out (not decided which).
+  left out, or stay writable (open question 3).
+- **Mailbox:** passed through to the front end unchanged. The layer uses it itself only if drivers move into it (A5).
 - **Commands:** a command to a layer target becomes one or more commands on real targets. Their outcomes are merged
   into one.
 - **Readings:** each update, the layer computes its targets' readings from the real ones.
@@ -46,7 +47,7 @@ runtime.block_on(ethercat_grpc::serve(port, listen, stop));
 
 | Case | State | In the layer |
 |---|---|---|
-| Light curve | none | the light in counts is replaced by a target of the same name in per-mille; `server/lib/src/curve.rs` as it is |
+| Light curve | none | the light's uncurved target is replaced by one of the same name with the curve applied; `server/lib/src/curve.rs` as it is. Whether the uncurved value under it is counts or per-mille depends on where units are converted (open question 2) |
 | Lift offset (`light-lift-offset.md`) | one number, in memory | a target whose reading is the layer's own value; a write changes it and submits nothing |
 | Two ECOMODUL axes as one | the pending sub-commands | a move becomes two moves; state, fault and height merged as in `combined_state` of `server/src/light_lift_impl.rs` |
 
@@ -150,6 +151,42 @@ exactly the value a layer would put under a curve-applied target.
   The redraft adds a condition, a read-only level owned by a rule. Neither holds a number and neither is written by
   a front end.
 
+## The user's review items on the layer (2026-12-15)
+
+Given to the device-seam research chat for the design review, word for word:
+
+- "The possible composition layer"
+- "Where units are converted (combines with composition layer section)"
+- "The 0.0.5 stop record in the composition layer? Possibly the same for counters on events."
+- "Could the composition layer pass through raw values as a client option?"
+- "IO-Link or serial drivers in the composition layer?"
+
+The options with their pros and cons are in section 6 of `split-design-discussion.md`, which the user edits. The
+user says "machine protection" where the notes said "safety". What follows is only what each of the two new items
+means for the layer, and it is Claude's, not judged.
+
+**Stop record and counters in the layer**
+
+- The layer sees the state of some periods, not of all. A record latched at an edge needs the values of the
+  period in which the edge fell (`StopRecord` in `server/lib/src/drivers/ek1960.rs`); a later state can already
+  differ. So the layer can build it only from change events, which exist only in the redraft, and it is exact only
+  while none is lost.
+- A time for the record needs `State::at` of that period, which the layer has only for the periods whose state it
+  saw. A period number times the nominal period is the method `docs/knowledge/ilr-acquisition-timestamps.md`
+  records as disproven.
+- A counter of every reading can't be counted from change events, because an unchanged reading sends none. The
+  ILR1040 quality tally is such a counter (`QualityStats::observe` in `server/lib/src/drivers/ilr1040.rs`). From
+  events it can only be derived as spans of period numbers between changes.
+
+**Raw values as a client option**
+
+- The layer runs once per process and knows no client. A choice per client is therefore made in the front end: the
+  layer shows the real targets and its own in one description, with a mark per target, and the front end filters.
+- A writable real target is tolerable only if a layer target's reading is always computed from the real readings
+  and never from what the layer last commanded. Then a write that goes around the layer can't make its target lie.
+- A device-internal value (a statusword, a mapped entry of the EK1960) is not in the lower port, so the layer has
+  nothing to pass through.
+
 ## On A5 from this chat
 
 Claude's recommendation to the user, not judged: split by mechanism, not by "behind a terminal". Serial protocols and
@@ -174,3 +211,6 @@ it is a pure function over one exchange and rules can then read the value.
    curve-applied target replaces that for the panel is part of this question. From held guards: read-only or
    writable, not absent, unless the layer maps a rule's bound targets (see *Constraints on the layer*).
 4. Will a protection rule need a value from a sensor behind a terminal?
+
+Questions 2 and 3 and the user's own two new items (the stop record and counters, raw values as a client option) are
+laid out with options in section 6 of `split-design-discussion.md`.

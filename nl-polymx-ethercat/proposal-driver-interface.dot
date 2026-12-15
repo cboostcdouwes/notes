@@ -1,0 +1,92 @@
+// The driver extension point of the split proposal, as built in the trial: who calls whom, and when.
+// Read from: device-support-growth.redraft/crates/ethercat-realtime/src/ (bind.rs: Parts, Binder;
+// device.rs: Factory, Device, Startup; rules.rs: RuleKind, Rule; bus.rs, sim.rs: Bus, SimBus,
+// SimDevice) and crates/polymx-machine/src/lib.rs (parts()).
+// Positions are fixed by hand (Graphviz neato, pos in inches).
+// Render: neato -Tsvg proposal-driver-interface.dot -o proposal-driver-interface.svg
+
+digraph drivers {
+  layout=neato
+  splines=line
+  outputorder=nodesfirst
+  bgcolor=white
+  label="Split proposal: the driver extension point, as tried\nBlue: the generic core. Green: a device family. Yellow: a guard kind"
+  labelloc=t
+  fontname=Helvetica
+  fontsize=14
+  node [shape=box, style="filled", fontname=Helvetica, fontsize=11, fixedsize=true,
+        width=3.2, height=0.75, color="#406EA3", fillcolor="#F0F5FC"]
+  edge [fontname=Helvetica, fontsize=10, color="#333333"]
+
+  // Frames, drawn first so they lie behind
+  corebox   [pos="0,2.0!", width=4.3, height=7.0, fillcolor="#FFFFFF", color="#506580",
+             label="Generic realtime core", labelloc=t, fontcolor="#254F84"]
+  familybox [pos="7.4,1.9!", width=4.1, height=7.2, fillcolor="#FFFFFF", color="#506580",
+             label="A device family's crate, one per family", labelloc=t, fontcolor="#254F84"]
+  guardbox  [pos="-7.2,3.5!", width=3.7, height=3.4, fillcolor="#FFFFFF", color="#506580",
+             label="A guard kind: built in, or the machine's own", labelloc=t, fontcolor="#254F84"]
+
+  // What the core is given
+  node [fillcolor="#FFF7EB", color="#A7793F"]
+  file  [pos="-2.3,6.6!", width=3.2, label="Machine file\ndevices, signals, guards"]
+  parts [pos="2.3,6.6!", width=3.2, height=0.75,
+         label="List of parts, in the machine's crate\nwhich device families and guard kinds\nthis server has"]
+
+  // The core
+  node [fillcolor="#F0F5FC", color="#406EA3", width=3.6]
+  binder [pos="0,4.5!", height=0.95,
+          label="Binder, at start\ngives each part its own entries;\nkeeps names and groups to itself;\ncollects the declared targets"]
+  cycle  [pos="0,2.5!", height=0.75, label="Cycle, every period\nexchange, decode, commands, guards,\nencode, publish"]
+  bustr  [pos="0,0.6!", height=0.6, label="Bus trait\nexchange, images, SDO at start"]
+  node [width=1.7, height=0.6, fillcolor="#FFFFFF"]
+  ecb    [pos="-1.0,-0.9!", label="EtherCrab bus"]
+  simbus [pos="1.0,-0.9!", label="SimBus"]
+  ring   [pos="-1.0,-2.4!", label="EtherCAT ring\nreal devices"]
+
+  // A device family
+  node [fillcolor="#E6F4E6", color="#3F8A4A", width=3.6]
+  factory [pos="7.4,4.5!", height=0.75, label="Factory\nwhich models it serves;\nbinds a device from its entries"]
+  device  [pos="7.4,2.5!", height=1.15,
+           label="Device\nstartup: SDO and registers\ndecode: inputs to values\napply: a command\nencode: values to outputs"]
+  simdev  [pos="7.4,-0.9!", height=0.75,
+           label="Simulated device\nwritten from the manual, not from the driver;\nsame bytes and refusals as the real one"]
+
+  // A guard kind
+  node [fillcolor="#FFE9A8", color="#A7793F", width=3.2]
+  gbind [pos="-7.2,4.5!", height=0.75, label="bind\nresolves names to targets;\ndeclares its conditions"]
+  guard [pos="-7.2,2.5!", height=0.95,
+         label="Guard\nadmit: refuse a command\nevaluate: force an output, stop an axis,\nstate a condition"]
+
+  // The port
+  port [pos="-7.2,0.3!", fillcolor="#FFF7EB", color="#A7793F", height=0.6,
+        label="Port\ncommands in; state and events out"]
+
+  // Labels on the horizontal edges
+  node [shape=plaintext, style="", fixedsize=false, width=0, height=0, fontsize=10]
+  l1 [pos="3.7,4.72!", label="at start: bind"]
+  l2 [pos="3.7,4.3!", label="its entries in, its targets out"]
+  l3 [pos="3.7,2.72!", label="at start: startup"]
+  l4 [pos="3.7,2.3!", label="every period: decode, apply, encode"]
+  l5 [pos="-3.7,4.72!", label="at start: bind"]
+  l6 [pos="-3.7,2.72!", label="every period:"]
+  l7 [pos="-3.7,2.3!", label="admit per command, evaluate"]
+  l8 [pos="4.0,-0.68!", label="one per ring position,"]
+  l9 [pos="4.0,-1.1!", label="listed by the test"]
+  l10 [pos="7.95,3.55!", label="makes"]
+
+  file -> binder
+  parts -> binder
+  binder -> factory
+  factory -> device
+  binder -> gbind
+  gbind -> guard
+  cycle -> device
+  cycle -> guard
+  cycle -> port [dir=both]
+  binder -> cycle
+  cycle -> bustr [dir=both]
+  bustr -> ecb
+  bustr -> simbus
+  ecb -> ring [dir=both]
+  simbus -> simdev
+}

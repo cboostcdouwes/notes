@@ -125,6 +125,9 @@ Files: "proposal" is `ethercat-server-split-architecture-proposal.md`, "log" is 
     - Stands: *open*. The proposal's *Steps* and the generic split's *Migration* convert in place; the
       prototype, the spike and the redraft were built beside it.
     - Hangs on it: when 0.0.5's contracts break for the client, what the prototype is (a base or a study).
+    - Added 2026-12-15: whether 0.0.5's gRPC interface can stay as a front end on the port, so clients change
+      little, was asked by the user in the chat on the composition layer; the answer given there (Claude's, not
+      judged) is summarised in `split-design-discussion.md`, *Front ends can be swapped*.
 
 ## Added after the first list
 
