@@ -225,3 +225,27 @@ such. Checked by the researcher: the per-command `admit` in the redraft's cycle,
 Not recorded here: that session's own topic, a composition layer between the port and the gRPC part (two axes as
 one target, the light's gamma curve, the lift offset); it belongs to the split proposal and is written nowhere in
 the vault.
+
+The user (2026-12-15), asked whether the composition layer and its constraints should be written into the split
+proposal's notes: "Yes, write it in. Be sure to communicate with the other chats about the progress and
+orchestrate their work." Found before writing: the session "Ethercat server higher-level abstractions" had written
+`composition-layer.md` that afternoon. No second copy made. Added: open question 15 in the split proposal pointing
+at the note, and pointers from A5 and open question 15 of this log. The other sessions were told who writes which
+file.
+
+Replies from the other sessions (2026-12-15). Debug panel chat: no conflict; its two facts are under open question
+14. Simulation chat: the keying of a simulation bridge on machine-file names is proposed, not settled (A5's row
+reworded); "`SimBus` is not affected by the layer" was not its statement; repeatable runs under lockstep hold
+below the port only, with or without the layer, and it puts a rewording of the proposal's question 14 to the user
+in its own chat.
+
+Replies from the other sessions, continued (2026-12-15). Abstractions chat: `composition-layer.md` updated (status
+line, the division of files, the three refinements); the EL6224 writes its port settings in OP, not before it
+(checked: `Moment::Op` in the redraft, `op_init` in 0.0.5; the log never said otherwise, an answer in the chat
+did and was corrected there). Flipper interlock chat: the interlock names only real targets; the proposal's open
+question 13 is unchanged; one sequence added to U3's row; one finding recorded as item 8 of *The redraft* (a held
+guard over an axis refuses a stop).
+
+From the session "Simulated bus digital twin feasibility" (2026-12-15), which is closing: the user parked
+simulation beyond the devices as a future extension point that other designs must not rule out. Checked: the
+entry is in `TODO.md`. Recorded as requirement D18, unverified here and not scored.

@@ -19,6 +19,11 @@
       Answered 2026-11-11: the split is for timing isolation, testing, other front ends and separation of concerns
 - [ ] Review the *SimBus and simulated devices* section of the split proposal (added 2026-11-11 without a design
       run): the `Bus` and `SimDevice` sketches, rig recordings, and how the Python tests reach the `SimHandle`
+- [ ] Parked 2026-12-15: simulation beyond the devices (plant, physics, Gazebo with the robot) is a future
+      extension point; other designs must not rule it out. State and spike are in the split proposal's open
+      question 14; spike in `~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`. Not applied: Q14's lockstep bullet
+      claims "makes runs repeatable", which holds only below the port; a client in another process also needs the
+      simulation's clock
 - [ ] Split proposal, *Known limits and future snags* (2026-11-11): decide snag 4 (what the fingerprint covers) and
       snag 5 (transition log); design the rejoin sequence that uses the mailbox write path (Q6); confirm that
       client SDO requests stay read-only
@@ -48,6 +53,9 @@
 - [ ] Before the prototype's `EthercrabBus` meets a ring: add the working-counter check (0.0.5's exchange
       integrity), then a read-only start on the bench
 - [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
+- [ ] Composition layer between the port and the gRPC part (`composition-layer.md`, 2026-12-15): Claude's proposal
+      for combined axes, the light curve and the lift offset outside the realtime part; nothing decided, no design
+      run. The note is the shared state for the chats on the split design; its four open questions are the user's
 - [ ] Design research on device support growth (`device-support-growth.md`, started 2026-12-14; proposal known
       limit 11): round 2 done, no decision yet. Delivered for the discussion: the frontier overviews
       (`device-support-growth.overview-{own,ethercat,wide}.md`), two drafts (`device-support-growth.draft/`), the

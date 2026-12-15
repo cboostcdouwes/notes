@@ -751,7 +751,7 @@ Found in review on 2026-11-11. The first three are settled by Q4, Q5 and Q6.
 
 ## Open questions
 
-Questions 1, 2 and 7 to 14 come from this proposal. The rest are open in `generic-api-proposals.md` and shape the port's types.
+Questions 1, 2 and 7 to 15 come from this proposal. The rest are open in `generic-api-proposals.md` and shape the port's types.
 
 Answered: what the split is for (2026-11-11, see Q1).
 
@@ -803,6 +803,7 @@ Answered: what the split is for (2026-11-11, see Q1).
     - **Bridge language: open.** No maintained Rust client for Gazebo's transport is known. Two options:
       - `ros_gz_bridge` with a Rust ROS client such as r2r.
       - A small Python sidecar, like the spike's, reached over a socket.
+15. **Where does machine logic above the port go?** Combined axes, a light's curve, the lift offset, and drivers for devices behind a terminal (serial protocols, IO-Link parameter access). Proposed, with nothing decided and no design run: a composition layer in the server process between the port and the gRPC part. The proposal, its constraints and its own open questions are in `composition-layer.md`; the device side is add-on A5 and open questions 14 and 15 of `device-support-growth.md`. It would add a thread and a second port, and it meets GA1 where a stalled non-realtime part is to trigger a fallback.
 
 ## Prototype (2026-11-18)
 
