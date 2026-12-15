@@ -1,1 +1,2 @@
-pallets getting stuck before/inside machine
+~~pallets getting stuck before/inside machine~~
+
