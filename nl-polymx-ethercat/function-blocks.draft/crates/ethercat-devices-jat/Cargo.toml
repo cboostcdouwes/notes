@@ -1,0 +1,25 @@
+[package]
+name = "ethercat-devices-jat"
+description = "JAT devices behind the device interface: the ECOMODUL two-axis servo amplifier"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# The configuration types can be read from a machine file's tables.
+machine-file = []
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+serde.workspace = true
+toml.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+ethercat-machine-file.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+
+[[test]]
+name = "ecomodul"
+required-features = ["machine-file"]

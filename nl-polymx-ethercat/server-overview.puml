@@ -1,0 +1,171 @@
+' The overview diagrams of server-architecture.md.
+' Read from: for 0.0.5, old/ethercat-server-split-architecture-proposal.overview-0.0.5.md (In short);
+' for the crates, function-blocks.draft/crates/*/Cargo.toml and, for the front end, the prototype's
+' ~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc/Cargo.toml;
+' for the start, function-blocks.draft/crates/ethercat-machine-file/examples/clamp.rs.
+' Only what server-architecture.md states as settled is drawn.
+' Render: plantuml -tsvg server-overview.puml
+
+@startuml server-today
+title 0.0.5 today: the handlers and the cycle thread share the drivers
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 230
+skinparam nodesep 45
+skinparam ranksep 50
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+
+rectangle "Clients\nthe QC application, the panel" as CL #FFFFFF
+rectangle "Machine file\ndevices, signals, interlocks" as FILE #FFFFFF
+
+package "Server process" {
+  component "**gRPC handlers**\none service per device:\nIo, Sled, LightLift, DistanceSensor, Safety, ..." as H
+  database "**Sessions**\nleases, heartbeats;\nlocked" as SES
+  component "Coordinating task\nsessions, faults, health" as TASK
+  database "**Drivers**\neach locks its own state" as DRV
+  component "**Cycle thread**\nevery cycle: exchange,\nupdate() on every driver" as CY
+  component "EtherCrab" as EC #FFFFFF
+}
+
+rectangle "EtherCAT ring" as RING #FFFFFF
+
+CL <-down-> H : gRPC
+FILE .down.> DRV : read at the start
+H -down-> DRV : calls driver methods\ndirectly
+H -right-> SES
+TASK -left-> SES
+TASK -down-> DRV
+CY -up-> DRV : update()
+CY <-down-> EC
+EC <-down-> RING
+
+@enduml
+
+@startuml server-crates
+title The crates, and what a machine's server crate uses\nAn arrow reads "depends on". Dashed: in tests only. The crate names are provisional
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 230
+skinparam nodesep 45
+skinparam ranksep 50
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+
+package "Machine repo: one per machine" as MR {
+  component "**The machine's server crate**\n\nmain, the list of its device families,\nits function blocks, its machine file" as M #FFF7EB
+}
+
+package "Generic server: the same for every machine" as GEN {
+  component "**ethercat-machine-file**\nmachine file -> configuration" as MF
+  component "**Front end**\nserves clients from the port" as FE
+  component "**Device family crates**\none per vendor or device class\n\nper model: the driver\nand its simulated device" as DEV
+  component "**ethercat-testkit**\na test's rig: a configuration on\na simulated ring, stepped by the test" as TK
+  component "**ethercat-realtime**\nconfiguration, function blocks, start,\ncycle thread, the bus as an interface\nwith a real and a simulated ring" as RT
+  component "**ethercat-port**\nwhat crosses between the realtime\npart and a front end" as PORT
+}
+
+rectangle "EtherCrab" as EC #FFFFFF
+
+M --> MF
+M --> FE
+M --> DEV
+M --> RT
+M ..> TK
+MF --> RT
+DEV --> RT
+DEV ..> TK
+TK --> RT
+RT --> PORT
+FE --> PORT
+RT --> EC
+
+@enduml
+
+@startuml server-runtime
+title The split server: one path between a client and the ring\nNumbered and dashed: once, at the start, in the order main does it. Solid: while the server runs
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 230
+skinparam nodesep 45
+skinparam ranksep 50
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+
+rectangle "Clients\nthe QC application, the panel" as CL #FFFFFF
+rectangle "Machine file\ndevices, named signals\nand their wiring" as FILE #FFFFFF
+
+package "Server process" {
+  component "**main** of the machine's server crate\nowns everything below as local values" as MAIN #FFF7EB
+  component "Machine-file utility" as MF
+  database "**Configuration**\ndevices, signals,\nfunction blocks, virtual signals" as CFG
+
+  component "**Front end**\nthe protocol and the clients" as FE
+  database "**Port**\ncommands down;\nstate and events up;\nSDO reads" as PORT
+  package "Realtime part" as RP {
+    component "**Cycle thread**\nevery cycle: exchange, decode, commands,\nfunction blocks, encode, publish\n\nowns the drivers and the function blocks;\ntakes no lock" as CY
+    component "Mailbox thread\nSDO reads, off the cycle" as MB
+  }
+  component "**Bus** (an interface)\nthe real ring through EtherCrab,\nor a simulated ring" as BUS #FFFFFF
+}
+
+rectangle "EtherCAT ring\nor simulated devices" as RING #FFFFFF
+
+FILE .down.> MF : 1 read
+MF .down.> CFG : 1 gives
+MAIN .down.> CFG : 2 adds its\nfunction blocks
+MAIN .down.> BUS : 3 opens
+CFG .down.> RP : 4 start(configuration, bus)\nreturns the port
+MAIN .[norank].> FE : 5 hands over\nthe port
+
+CL <-down-> FE : the protocol
+FE <-down-> PORT
+PORT <-down-> CY
+PORT <-down-> MB
+CY <-down-> BUS : one exchange per cycle
+MB <-down-> BUS : SDO
+BUS <-down-> RING
+
+@enduml

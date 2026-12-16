@@ -1,0 +1,15 @@
+# Spike: one output of the real ring wired back to one input, to measure how long a write takes
+# to be read back and how late the cycle wakes. Throwaway; see README.md.
+[package]
+name = "ring-loopback"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ethercrab = "0.7.1"
+async-io = "2"
+libc = "0.2"
+
+[profile.release]
+debug = 1

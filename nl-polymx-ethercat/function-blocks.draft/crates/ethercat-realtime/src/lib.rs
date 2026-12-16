@@ -1,0 +1,29 @@
+//! The realtime part: everything that must happen every period. One cycle thread owns the bus,
+//! the device drivers and the machine's function blocks; a front end reaches it only through the
+//! [`ethercat_port::Port`] that [`start`] returns.
+
+mod bind;
+mod bus;
+mod config;
+mod cycle;
+mod device;
+#[cfg(feature = "ethercrab")]
+mod ethercrab_bus;
+mod functions;
+mod io;
+mod runtime;
+mod sim;
+
+pub use bind::{Binder, Entry, Signal};
+pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+pub use config::{Config, NewVirtual, Refusal};
+pub use cycle::{Cycle, MailboxServer, StartError, Started, build};
+pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup};
+#[cfg(feature = "ethercrab")]
+pub use ethercrab_bus::EthercrabBus;
+pub use functions::{held_guard, mutually_exclusive};
+pub use io::{
+    AnalogOutput, Axis, Input, Io, Measured, NextCycle, Output, Read, SequenceIo, Set, Virtual,
+};
+pub use runtime::{CycleThread, RealtimeConfig, start};
+pub use sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};

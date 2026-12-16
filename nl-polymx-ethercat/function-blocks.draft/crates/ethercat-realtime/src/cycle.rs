@@ -1,0 +1,566 @@
+//! One period of the machine, as a plain struct: `step` runs exchange, decode, commands, cycle
+//! functions, encode and publish once. The cycle thread calls it at every period; tests call it
+//! directly.
+
+use crate::RealtimeConfig;
+use crate::bus::{Bus, BusError, BusMailbox, Identity, MailboxError};
+use crate::config::{
+    CommandFunction, Config, CycleFunction, EXCHANGE_FAILED, EveryCycle, Refusal,
+};
+use crate::device::{DeviceIo, DeviceSlot, Moment, Startup};
+use crate::io::{Binding, Core, Io, Owner, SequenceIo};
+use ethercat_port::{
+    BusState, Command, CommandId, CycleEnd, Description, FunctionId, MailboxEnd, Origin, Outcome,
+    Port, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
+};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::{Context, Waker};
+use std::time::Instant;
+
+#[derive(Debug)]
+pub enum StartError {
+    /// The configuration doesn't hold together. Lists every problem.
+    Config(Vec<String>),
+    Bus(String),
+    Realtime(String),
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            StartError::Config(errors) => write!(
+                f,
+                "{} configuration problem(s): {}",
+                errors.len(),
+                errors.join("; ")
+            ),
+            StartError::Bus(error) => write!(f, "bus: {error}"),
+            StartError::Realtime(error) => write!(f, "realtime setup: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+/// Stays on the thread that built it: a sequence's future is not required to be `Send`.
+pub struct Cycle<B: Bus> {
+    bus: B,
+    port: CycleEnd,
+    /// The readings and the devices, shared with the `Io` of every function.
+    core: Rc<RefCell<Core>>,
+    /// What every function is called with.
+    io: Io,
+    /// In the order added. A sequence is one of them: a function that polls its future.
+    every_cycle: Vec<(FunctionId, CycleFunction)>,
+    every_command: Vec<(FunctionId, CommandFunction)>,
+    /// Per target, in description order.
+    kinds: Vec<TargetKind>,
+    /// Per target, the value the last change event or the description reported.
+    reported: Vec<Value>,
+    /// Commands handed to a driver whose exchange hasn't been acknowledged yet.
+    pending: Vec<Pending>,
+    period: u64,
+    ring_matches: bool,
+    bus_state: BusState,
+    max_commands: usize,
+}
+
+struct Pending {
+    id: CommandId,
+    target: TargetId,
+    value: Value,
+    period: u64,
+}
+
+/// What [`build`] returns: the cycle, the front end's port, and the mailbox server that
+/// answers the port's SDO requests.
+pub struct Started<B: Bus> {
+    pub cycle: Cycle<B>,
+    pub port: Port,
+    pub mailbox: MailboxServer<B::Mailbox>,
+}
+
+/// Serves SDO requests from the port's mailbox, one at a time, off the cycle thread.
+pub struct MailboxServer<M> {
+    bus: M,
+    end: MailboxEnd,
+}
+
+impl<M: BusMailbox> MailboxServer<M> {
+    /// Blocks until every [`ethercat_port::Mailbox`] is dropped.
+    pub fn serve(mut self) {
+        for request in self.end.requests.iter() {
+            let reply = self
+                .bus
+                .sdo_read(request.device, request.index, request.sub);
+            // The requester may have given up waiting; its reply then has no reader.
+            let _ = request.reply.send(reply);
+        }
+    }
+}
+
+/// Builds the cycle without starting a thread, on the thread that will step it: reports the
+/// configuration's problems, checks the ring against the configured devices and, when it
+/// matches, takes the declared devices to OP through every device's startup. On a mismatch the
+/// cycle still starts, in PRE-OP, rejecting every command.
+pub fn build<B: Bus>(
+    config: Config,
+    mut bus: B,
+    realtime: &RealtimeConfig,
+) -> Result<Started<B>, StartError> {
+    let Config {
+        name,
+        period,
+        mut devices,
+        targets,
+        initial,
+        bindings,
+        functions,
+        every_cycle,
+        every_command,
+        allow_undeclared,
+        mut errors,
+        ..
+    } = config;
+    let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+    for target in &targets {
+        *names.entry(&target.name).or_default() += 1;
+    }
+    errors.extend(
+        names
+            .into_iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(name, count)| format!("{count} targets are named {name}")),
+    );
+    if !errors.is_empty() {
+        return Err(StartError::Config(errors));
+    }
+
+    let declared: Vec<u16> = devices.iter().map(|device| device.position).collect();
+    let discovered = bus
+        .discover(&declared)
+        .map_err(|error| StartError::Bus(format!("discovering the ring: {error}")))?;
+    let mut ring_mismatches = ring_mismatches(&devices, &discovered);
+    let undeclared = undeclared(&devices, &discovered);
+    if allow_undeclared {
+        for device in &undeclared {
+            log::warn!("{device}; it stays in PRE-OP");
+        }
+    } else {
+        ring_mismatches.extend(undeclared);
+    }
+    let ring_matches = ring_mismatches.is_empty();
+    if ring_matches {
+        bring_up(&mut bus, &mut devices, &discovered)?;
+    }
+
+    let kinds: Vec<TargetKind> = targets.iter().map(|target| target.kind).collect();
+    let always_known: Vec<bool> = targets
+        .iter()
+        .map(|target| target.origin == Origin::Virtual)
+        .collect();
+    let readings: Vec<Reading> = initial
+        .iter()
+        .zip(&always_known)
+        .map(|(value, known)| Reading {
+            value: *value,
+            fresh_at: known.then_some(0),
+        })
+        .collect();
+    let description = Description {
+        machine: name,
+        boot_id: std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish(),
+        fingerprint: fingerprint(&targets),
+        period,
+        targets,
+        functions,
+        ring_mismatches,
+    };
+    let first = State {
+        period: 0,
+        at: Instant::now(),
+        bus: BusState::default(),
+        readings: readings.clone().into(),
+    };
+    let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, realtime.capacities);
+    let mailbox = MailboxServer {
+        bus: bus.mailbox(),
+        end: mailbox_end,
+    };
+
+    let core = Rc::new(RefCell::new(Core {
+        period: 0,
+        set_by: vec![None; bindings.len()],
+        readings,
+        bindings,
+        always_known,
+        devices,
+        running: 0,
+    }));
+    let every_cycle = every_cycle
+        .into_iter()
+        .map(|(id, function)| {
+            let function: CycleFunction = match function {
+                EveryCycle::Function(function) => function,
+                EveryCycle::Sequence(start) => {
+                    let mut future = Some(start(SequenceIo(Io { core: core.clone() })));
+                    Box::new(move |_| {
+                        let mut context = Context::from_waker(Waker::noop());
+                        if let Some(running) = &mut future
+                            && running.as_mut().poll(&mut context).is_ready()
+                        {
+                            future = None;
+                        }
+                    })
+                }
+            };
+            (id, function)
+        })
+        .collect();
+
+    let cycle = Cycle {
+        bus,
+        port: cycle_end,
+        io: Io { core: core.clone() },
+        core,
+        every_cycle,
+        every_command,
+        kinds,
+        reported: initial,
+        pending: Vec::with_capacity(realtime.capacities.events),
+        period: 0,
+        ring_matches,
+        bus_state: BusState::default(),
+        max_commands: realtime.max_commands_per_period,
+    };
+    Ok(Started {
+        cycle,
+        port,
+        mailbox,
+    })
+}
+
+/// A device's view of the bus during startup.
+struct BusStartup<'a, B: Bus> {
+    bus: &'a mut B,
+    position: u16,
+    identity: &'a Identity,
+    mapped: bool,
+}
+
+impl<B: Bus> Startup for BusStartup<'_, B> {
+    fn identity(&self) -> &Identity {
+        self.identity
+    }
+
+    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
+        self.bus.sdo_read(self.position, index, sub)
+    }
+
+    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
+        self.bus.sdo_write(self.position, index, sub, data)
+    }
+
+    fn register_write(&mut self, address: u16, data: &[u8]) -> Result<(), BusError> {
+        self.bus.register_write(self.position, address, data)
+    }
+
+    fn image_sizes(&self) -> (usize, usize) {
+        assert!(self.mapped, "the process image is laid out after Moment::PreOp");
+        self.bus.image_sizes(self.position)
+    }
+}
+
+/// Takes a matching ring to OP, calling every device at each [`Moment`]. Afterwards each
+/// device's images are the bytes the ring granted it.
+fn bring_up<B: Bus>(
+    bus: &mut B,
+    slots: &mut [DeviceSlot],
+    discovered: &[Identity],
+) -> Result<(), StartError> {
+    let call = |bus: &mut B, slots: &mut [DeviceSlot], moment: Moment| {
+        for slot in slots.iter_mut() {
+            let mut startup = BusStartup {
+                bus,
+                position: slot.position,
+                identity: &discovered[usize::from(slot.position)],
+                mapped: moment != Moment::PreOp,
+            };
+            slot.device.startup(moment, &mut startup).map_err(|error| {
+                StartError::Bus(format!(
+                    "position {} ({}) at {moment:?}: {error}",
+                    slot.position, slot.model
+                ))
+            })?;
+        }
+        Ok(())
+    };
+    call(bus, slots, Moment::PreOp)?;
+    bus.map_process_data()
+        .map_err(|error| StartError::Bus(format!("laying out the process image: {error}")))?;
+    call(bus, slots, Moment::BeforeSafeOp)?;
+    bus.go_safe_op()
+        .map_err(|error| StartError::Bus(format!("going to SAFE-OP: {error}")))?;
+    bus.go_op()
+        .map_err(|error| StartError::Bus(format!("going to OP: {error}")))?;
+    call(bus, slots, Moment::Op)?;
+
+    for slot in slots {
+        let (inputs, outputs) = bus.image_sizes(slot.position);
+        slot.inputs = vec![0; inputs].into();
+        slot.outputs = vec![0; outputs].into();
+    }
+    Ok(())
+}
+
+impl<B: Bus> Cycle<B> {
+    /// Runs one period. `missed` counts the deadlines that passed before this one.
+    pub fn step(&mut self, missed: u64) {
+        self.period += 1;
+        let period = self.period;
+        let at = Instant::now();
+        self.bus_state.overruns += missed;
+        {
+            let mut core = self.core.borrow_mut();
+            core.period = period;
+            core.set_by.fill(None);
+        }
+
+        if self.ring_matches {
+            self.exchange(period);
+        }
+        self.apply_commands(period);
+        self.run_cycle_functions(period);
+        if self.ring_matches {
+            self.encode();
+        }
+        self.publish(period, at);
+    }
+
+    /// Steps 1 and 2: exchange, and decode the inputs. A failed exchange leaves every reading's
+    /// `fresh_at` where it was.
+    fn exchange(&mut self, period: u64) {
+        let core = &mut *self.core.borrow_mut();
+        let failed = self.bus.exchange().is_err();
+        core.readings[EXCHANGE_FAILED].value = Value::Digital(failed);
+        self.bus_state.exchanging = !failed;
+        if failed {
+            self.bus_state.failed_exchanges += 1;
+            return;
+        }
+
+        for slot in &mut core.devices {
+            self.bus.read_inputs(slot.position, &mut slot.inputs);
+            let mut io = DeviceIo {
+                period,
+                decoding: true,
+                targets: &slot.targets,
+                readings: &mut core.readings,
+            };
+            slot.device.decode(&slot.inputs, &mut io);
+        }
+        // Commands applied in an earlier period went out in this exchange.
+        let port = &mut self.port;
+        self.pending.retain(|pending| {
+            let carried = pending.period < period;
+            if carried {
+                port.outcome(pending.id, Outcome::Applied, period);
+            }
+            !carried
+        });
+    }
+
+    /// Step 3: at most `max_commands` commands, each put to the `on_command` functions before
+    /// it reaches its target.
+    fn apply_commands(&mut self, period: u64) {
+        for _ in 0..self.max_commands {
+            let Some(command) = self.port.pop_command() else {
+                break;
+            };
+            match self.apply(&command) {
+                Ok(Carried::Now) => self.port.outcome(command.id, Outcome::Applied, period),
+                Ok(Carried::NextExchange) => self.pending.push(Pending {
+                    id: command.id,
+                    target: command.target,
+                    value: command.value,
+                    period,
+                }),
+                Err(reason) => self
+                    .port
+                    .outcome(command.id, Outcome::Rejected(reason), period),
+            }
+        }
+    }
+
+    /// A command passes the checks that hold for every target, then every `on_command` function
+    /// in the order added, and then goes to its target.
+    fn apply(&mut self, command: &Command) -> Result<Carried, Reason> {
+        if !self.ring_matches {
+            return Err(Reason::RingMismatch);
+        }
+        let target = usize::from(command.target);
+        let kind = *self.kinds.get(target).ok_or(Reason::UnknownTarget)?;
+        if !kind.writable() {
+            return Err(Reason::ReadOnly);
+        }
+        if !kind.takes(&command.value) {
+            return Err(Reason::WrongValueKind);
+        }
+        let owner = {
+            let core = self.core.borrow();
+            let Binding { owner, local } = core.bindings[target];
+            if let Owner::Device(device) = owner
+                && !self.bus_state.exchanging
+                && !core.devices[device]
+                    .device
+                    .accepts_without_exchange(local, &command.value)
+            {
+                return Err(Reason::NotExchanging);
+            }
+            owner
+        };
+        for (function, on_command) in &mut self.every_command {
+            self.core.borrow_mut().running = *function;
+            on_command(&self.io, command).map_err(|Refusal(why)| Reason::Refused {
+                function: *function,
+                why,
+            })?;
+        }
+        let core = &mut *self.core.borrow_mut();
+        core.write(command.target, command.value)?;
+        // The command stands over whatever a function set on its target before it.
+        core.set_by[target] = None;
+        Ok(match owner {
+            Owner::Device(_) => Carried::NextExchange,
+            Owner::Reading => Carried::Now,
+        })
+    }
+
+    /// Step 4: every cycle function, in the order added, also when the exchange failed. A
+    /// command applied in this period whose target a function then set to another value is
+    /// reported as overridden by that function.
+    fn run_cycle_functions(&mut self, period: u64) {
+        let started = Instant::now();
+        for (function, on_cycle) in &mut self.every_cycle {
+            self.core.borrow_mut().running = *function;
+            on_cycle(&self.io);
+        }
+        self.bus_state.functions_max = self.bus_state.functions_max.max(started.elapsed());
+
+        let core = self.core.borrow();
+        let port = &mut self.port;
+        self.pending.retain(|pending| {
+            if pending.period != period {
+                return true;
+            }
+            match core.set_by[usize::from(pending.target)] {
+                Some((value, function)) if value != pending.value => {
+                    port.outcome(
+                        pending.id,
+                        Outcome::Rejected(Reason::Overridden { function }),
+                        period,
+                    );
+                    false
+                }
+                _ => true,
+            }
+        });
+    }
+
+    /// Step 5: the outputs for the next exchange.
+    fn encode(&mut self) {
+        for slot in &mut self.core.borrow_mut().devices {
+            if !slot.outputs.is_empty() {
+                slot.device.encode(&mut slot.outputs);
+                self.bus.write_outputs(slot.position, &slot.outputs);
+            }
+        }
+    }
+
+    /// Step 6: the state, and a change event for every target whose value changed as
+    /// [`Value::changed`] defines it.
+    fn publish(&mut self, period: u64, at: Instant) {
+        let core = &mut *self.core.borrow_mut();
+        for (target, reading) in core.readings.iter_mut().enumerate() {
+            if core.always_known[target] {
+                reading.fresh_at = Some(period);
+            }
+            if reading.value.changed(&self.reported[target]) {
+                self.port.changed(target as TargetId, reading.value, period);
+            }
+            self.reported[target] = reading.value;
+        }
+        let state = self.port.state_mut();
+        state.period = period;
+        state.at = at;
+        state.bus = self.bus_state;
+        state.readings.copy_from_slice(&core.readings);
+        self.port.publish();
+    }
+}
+
+enum Carried {
+    /// Took effect in this step: a virtual signal.
+    Now,
+    NextExchange,
+}
+
+/// Every declared position that holds another device or none, so a shifted ring shows as a
+/// shift rather than as its first symptom.
+fn ring_mismatches(declared: &[DeviceSlot], discovered: &[Identity]) -> Vec<String> {
+    let mut mismatches = Vec::new();
+    for device in declared {
+        match discovered.get(usize::from(device.position)) {
+            Some(found) if (device.is)(found) => {}
+            Some(found) => mismatches.push(format!(
+                "position {}: declared {}, found {} (vendor {:#x}, product {:#x})",
+                device.position, device.model, found.name, found.vendor, found.product
+            )),
+            None => mismatches.push(format!(
+                "position {}: declared {}, but the ring has only {} devices",
+                device.position,
+                device.model,
+                discovered.len()
+            )),
+        }
+    }
+    mismatches
+}
+
+/// Every device on the ring that nothing declares.
+fn undeclared(declared: &[DeviceSlot], discovered: &[Identity]) -> Vec<String> {
+    let declares = |position| declared.iter().any(|device| usize::from(device.position) == position);
+    let found = discovered.iter().enumerate();
+    found
+        .filter(|(position, _)| !declares(*position))
+        .map(|(position, found)| {
+            format!("position {position}: found {}, but nothing declares it", found.name)
+        })
+        .collect()
+}
+
+/// FNV-1a over the interface: names and kinds. Calibration changes don't lock clients out.
+fn fingerprint(targets: &[TargetInfo]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for target in targets {
+        for byte in target
+            .name
+            .bytes()
+            .chain([0])
+            .chain(target.kind.name().bytes())
+            .chain([0])
+            .chain(target.unit.unwrap_or("").bytes())
+            .chain([0])
+        {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}

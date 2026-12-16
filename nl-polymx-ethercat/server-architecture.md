@@ -1,0 +1,705 @@
+# The split EtherCAT server
+
+The design of the next EtherCAT server, for readers who know the 0.0.5 server.
+
+This document holds only what is settled. A heading that starts with **TODO** stands for a part that is not
+settled yet; the working notes on those parts are in `server-architecture.unsettled.md`.
+
+The design runs in tests on a simulated ring. It has not run on the machine.
+
+Every name in the code is provisional, except the names a code block lists as settled. The blocks that
+define an interface carry a comment saying so; the examples use those names.
+
+## 1. In one page
+
+**Today.** In 0.0.5 the gRPC handlers call driver methods directly, while the cycle thread calls `update()` on
+the same drivers. Every driver therefore locks its own state, the sessions are a second locked store, and a
+task coordinates sessions, faults and health between them.
+
+![](server-today.svg)
+
+**The split.** Still one server process, now cut into parts that share nothing but one narrow interface.
+
+![](server-runtime.svg)
+
+- **The realtime part** runs one cycle thread. That thread owns the bus, every driver and the machine's
+  realtime logic, and takes no lock.
+- **The front end** serves the clients and never touches a driver. gRPC is one front end; another protocol is
+  another front end.
+- **The port** is the only thing between the two: commands go down, the machine's state and events come up.
+- **A generic server and a machine's server crate.** The generic server knows no machine. A machine adds one
+  small crate with its `main`, its realtime logic and its machine file.
+
+| | 0.0.5 | The split server |
+|---|---|---|
+| A slow or stuck client call | Can hold a driver lock the cycle thread waits for | Cannot reach the cycle thread |
+| Machine logic that must react within a cycle | `[[interlock]]` in the machine file | Function blocks: plain code that runs in the cycle |
+| A test without hardware | Runs the `Simulated` driver in place of the real drivers | Runs the real drivers against simulated devices |
+| Another machine | Changes the server | Writes its own server crate on the generic server |
+| Another protocol than gRPC | A second set of handlers on the drivers' locks | Another front end on the same port |
+
+What it costs:
+
+- The answer to a write comes about a cycle later, because the cycle thread gives it.
+- A handler can no longer ask a driver something directly. What a client can know is what the cycle publishes.
+- There is a boundary between the generic server and the machine's crate to keep, with versions on both sides.
+
+## 2. Why
+
+- **Realtime logic has no place in 0.0.5.** A rule that reads inputs and forces outputs in the same cycle would
+  be one more party to the drivers' locking. A client cannot do it either: measured against the 10 ms cycle,
+  a client's replies come 12 to 20 ms apart, with a worst scheduling gap of 560 ms (`decisions.md`,
+  2026-11-03).
+- **A handler that holds a driver lock delays the cycle thread.**
+- **A test does not run the real drivers.** The `Simulated` driver stands in for them.
+- **PolyMX knowledge is spread through the server**, so another machine cannot reuse it.
+
+The reasons for cutting the server in a realtime and a non-realtime part: timing isolation, testing, other
+front ends, and separation of concerns.
+
+## 3. Terms
+
+| Term | Meaning |
+|---|---|
+| Cycle, period | A cycle is one pass of the realtime loop. The period is its duration. |
+| Signal | A named input or output of the machine, as in 0.0.5's machine file. |
+| Target | What a command or a read names: a signal, an axis, a sensor. |
+| Function block | Code of the machine that runs in the cycle. It can do anything a client can, and more. |
+| Guard | A function block that can reject commands. Mostly for machine protection. |
+| Virtual signal | A signal that no terminal backs. It exists only in the server, and holds a value like any sensor or output does. |
+| Port | The interface between the realtime part and the front end. |
+| Front end | The part that serves clients over a protocol. |
+| Machine protection | What the server does to protect the machine and the process. Personnel safety is the wiring and the EK1960's program; no part of this design claims it. |
+
+## 4. The parts
+
+![](server-crates.svg)
+
+The crate names are provisional.
+
+| Part | What it is | Knows | Does not know |
+|---|---|---|---|
+| Machine's server crate | `main`, the machine's function blocks, its machine file | Its device families, its function blocks, which front end it uses | How a file is parsed, how the cycle runs |
+| Machine-file utility | Turns a machine file into a configuration | The file's format | What any machine is; the cycle |
+| Realtime part | The configuration, the start, the cycle thread, the mailbox thread | Devices at ring positions, named signals, function blocks, the bus as an interface | Files, clients, protocols, any device model |
+| Device family | A crate per vendor or device class: the drivers and their simulated devices | Its hardware | Signal names, the machine, the file |
+| Bus | The ring behind one interface, with a real and a simulated implementation | Frames and device states | What a device means |
+| Port | The one interface between the realtime part and a front end | Targets, values, commands | Clients |
+| Front end | One per server; serves clients over a protocol | Clients and the protocol | The bus, the drivers, the cycle's internals |
+
+What a machine's server crate takes from the generic server:
+
+| Crate | Used for |
+|---|---|
+| `ethercat-machine-file` (provisional name) | Turning its machine file into a configuration |
+| Device family crates | The families its machine file may name; in tests, their simulated devices |
+| `ethercat-realtime` (provisional name) | Adding function blocks to the configuration, opening the bus, starting the cycle |
+| A front end crate | Serving clients from the port |
+| `ethercat-testkit` (provisional name; tests only) | Running its configuration and function blocks on a simulated ring |
+
+What it writes itself: `main`, the list of its device families, its function blocks, its machine file, and the
+tests of those.
+
+## 5. Where each piece of 0.0.5 goes
+
+| In 0.0.5 | In the split server |
+|---|---|
+| A handler calls a driver method and gets its answer at once | The front end puts a command in the port; the cycle thread handles it and sends its outcome back |
+| Drivers lock their state: spin mutexes, atomics, watch channels | The cycle thread owns all driver state; the locks go |
+| Handlers read driver state through watch channels | The cycle thread publishes the machine's whole state every cycle; a read is answered from the latest one |
+| The cycle in `ethercat.rs` and the coordinating task | The cycle thread with its fixed steps; no coordinating task |
+| `[[interlock]]` in the machine file | Guards: function blocks that reject commands, written in code in the machine's server crate |
+| Drivers written against EtherCrab's types | Drivers reach the ring through the bus interface: EtherCrab, or a simulated ring |
+| The `Simulated` driver and `machine-simulated.toml` | A simulated device per model below the real driver, so the real driver is what runs in a test |
+| One gRPC service per device: `Io`, `Sled`, `LightLift`, ... | Named targets of a fixed set of kinds. The kinds are in the protocol; the names come from the machine |
+| The server reads the machine file | A utility reads it and gives the realtime part a configuration. Signal names and wiring stay in the file |
+| `server/lib` and `server/src` | Generic crates, and one server crate per machine |
+| Sessions, leases, heartbeats, outputs with a fallback, the health output | TODO: a client that goes quiet |
+| The `Diagnostics` handlers that hold the EtherCrab main device | An SDO read is a request through the port, served by the mailbox thread off the cycle. The rest: TODO, diagnostics and SDO access |
+| Machine logic in the handlers: the light lift as one axis, its offset, the lights' curve | TODO: machine logic above the port |
+| The gRPC services and the Python client | TODO: the front end and the client protocol |
+
+## 6. A machine's server: `main`
+
+The machine's `main` constructs the server as local values and starts it. Nothing calls `main`'s code back.
+
+1. Reads its arguments.
+2. Has the machine-file utility turn the file into a configuration, giving it the device families the file may
+   name. The bus is not touched.
+3. Adds its function blocks to the configuration, in code.
+4. Opens a bus: the real one on an interface, or a simulated ring.
+5. Starts the realtime part with the configuration and the bus. This returns the port and a handle on the
+   cycle thread.
+6. Hands the port to its front end, which serves until shutdown.
+7. Stops the cycle thread.
+
+```rust
+// Provisional names: everything the generic server provides here.
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = Args::parse();
+
+    // 2. Machine file -> configuration. No bus.
+    let mut config = ethercat_machine_file::load(&args.machine, &families())?;
+
+    // 3. Function blocks, in code.
+    function_blocks(&mut config);
+
+    // 4, 5. The bus, then the realtime part. The port and the cycle handle are local values.
+    let bus = EthercrabBus::open(&args.interface)?;
+    let (port, cycle) = start(config, bus, RealtimeConfig::default())?;
+
+    // 6. The front end takes the port and serves until shutdown.
+    front_end::serve(port, &args.listen)?;
+
+    // 7.
+    cycle.stop();
+    cycle.join();
+    Ok(())
+}
+
+/// The device families this machine's file may name.
+fn families() -> Families {
+    Families::new()
+        .family(Terminals)
+        .family(Ek1960Factory)
+        .family(El6224Factory::new().with_sensor(Ilr1040))
+        .family(EcomodulFactory)
+        .family(Ix7nhFactory)
+}
+```
+
+- A machine file is checked without a bus: steps 2 and 3 need none.
+- A test does the same with a simulated ring in step 4 and no front end.
+- The call that starts the front end is a placeholder here.
+
+### TODO: section about a ring that does not match the configuration
+
+## 7. Function blocks
+
+A function block is behaviour of the machine that has to run in the cycle, protective or not. It is code in the
+machine's server crate; nothing of it is in the machine file. It takes the place of 0.0.5's interlocks and of
+logic that a client is too slow for.
+
+A function block can do anything: whatever a client's command can do, on every kind of target, axes included,
+and it can set what a client cannot.
+
+A function block that can reject commands is a **guard**. Guards are mostly for machine protection.
+
+There are three ways to add one, and no trait to implement:
+
+| Call | Runs | May |
+|---|---|---|
+| `on_cycle` | Every cycle after the clients' commands, also when the exchange failed | Read and set any target |
+| `on_command` (a guard) | For every command of a client, before it reaches its target | Read and set any target; reject the command |
+| `sequence` | An `async` function, resumed once per cycle | The same as `on_cycle`, and wait for cycles or for a condition |
+
+```rust
+// Settled names: on_cycle, on_command, sequence, read, set, wait_cycles, until. The rest is provisional.
+impl Config {
+    pub fn on_cycle(&mut self, name: &str, function: impl FnMut(&Io) + Send + 'static);
+
+    pub fn on_command(
+        &mut self,
+        name: &str,
+        function: impl FnMut(&Io, &Command) -> Result<(), Refusal> + Send + 'static,
+    );
+
+    pub fn sequence<F, S>(&mut self, name: &str, start: F)
+    where
+        F: FnOnce(SequenceIo) -> S + Send + 'static,
+        S: Future<Output = ()> + 'static;
+
+    // Handles by name, for the functions.
+    pub fn input(&mut self, name: &str) -> Input;
+    pub fn output(&mut self, name: &str) -> Output;
+    pub fn analog_output(&mut self, name: &str) -> AnalogOutput;
+    pub fn axis(&mut self, name: &str) -> Axis;
+    pub fn measurement(&mut self, name: &str) -> Measured;
+    pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
+}
+
+impl Io {
+    pub fn read<H: Read>(&self, handle: H) -> H::Reading;
+    pub fn set<H: Set>(&self, handle: H, value: H::Value) -> H::Done;
+}
+
+/// The `Io` of a sequence: every call of `Io`, and the waits.
+impl SequenceIo {
+    pub async fn wait_cycles(&self, count: u32);
+    pub async fn until(&self, condition: impl Fn(&Io) -> bool);
+}
+```
+
+| Target | `io.read` gives | `io.set` takes |
+|---|---|---|
+| Digital input | `Option<bool>` | |
+| Digital output | `bool` | `bool` |
+| Analog output | `i16` | `i16` |
+| Axis | `Option<AxisReading>` | `AxisCommand` |
+| Measurement | `Option<Measurement>` | |
+| Virtual signal | its value | a value of its kind |
+
+**Every cycle:** the green lamp is on while a pallet is at input A.
+
+```rust
+let (pallet, green) = (config.input("PalletAtA"), config.output("Green"));
+config.on_cycle("GreenFollowsPallet", move |io| {
+    io.set(green, io.read(pallet) == Some(true));
+});
+```
+
+**Every command, a guard:** the clamp is not opened while the machine is in service.
+
+```rust
+let service = config.virtual_signal("Service", false).client_writable();
+let open = config.target("Open");
+config.on_command("NoOpeningInService", move |io, command| {
+    if command.target == open && io.read(service) {
+        return Err(Refusal("the machine is in service"));
+    }
+    Ok(())
+});
+```
+
+**A sequence:** an ejector on a sorter. A client sets `Eject` when the next item is to be rejected. The server
+waits until that item has passed the sensor, opens the air valve some cycles later, closes it again and clears
+the request. Its guard rejects a second request while one is pending.
+
+```rust
+fn ejector(config: &mut Config) {
+    let sensor = config.measurement("Distance0");
+    let valve = config.output("AirValve");
+    let request = config.virtual_signal("Eject", false).client_writable();
+
+    config.on_command("Ejector", move |io, command| {
+        let requests = command.target == request.id() && command.value == Value::Digital(true);
+        match requests && io.read(request) {
+            true => Err(Refusal("an eject is pending")),
+            false => Ok(()),
+        }
+    });
+
+    config.sequence("Ejector", async move |io: SequenceIo| {
+        loop {
+            // An item in front of the sensor, then gone. A distance that is not known is neither.
+            io.until(|io| io.read(sensor).is_some_and(|item| item.value < NEAR)).await;
+            io.until(|io| io.read(sensor).is_some_and(|item| item.value >= NEAR)).await;
+            if !io.read(request) {
+                continue;
+            }
+            io.wait_cycles(DELAY).await;
+            io.set(valve, true);
+            io.wait_cycles(BLAST).await;
+            io.set(valve, false);
+            io.set(request, false);
+        }
+    });
+}
+```
+
+**0.0.5's interlocks** become a function that adds such a guard:
+
+```rust
+// Provisional name.
+mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+```
+
+The rules:
+
+- **Order.** Within a cycle the clients' commands are handled first, each through the `on_command` functions
+  in the order they were added. Then the cycle functions and sequences run in the order they were added. The
+  last `set` in a cycle wins, so a function that must have the last word is added last. The configuration code
+  reads in the order it runs.
+- **Rejection.** A guard that rejects a command ends that command. The client gets the guard's name and its
+  reason as the command's outcome.
+- **A function's own `set` is not a command.** It passes no guard. Code that runs in the cycle is trusted.
+- **A read of a wired input gives nothing while the input is not known**, for instance after a failed exchange.
+  Each function decides what that means for it. An output and a virtual signal are always known.
+- **State** is kept in the variables a closure captures. Two functions share state through a virtual signal.
+- **Realtime rules.** A function runs on the cycle thread: it must not block, must not allocate, and does a
+  bounded amount of work per cycle. Nothing enforces this but review and tests.
+
+Function blocks are written with great care and kept few. Most work belongs in clients.
+
+## 8. Virtual signals
+
+A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
+other, and how two function blocks do. It holds a value like any sensor or output does: on or off, a number, a
+measurement. Its kind follows from its initial value.
+
+```rust
+// Settled names: virtual_signal, client_writable. The rest is provisional.
+impl Config {
+    pub fn virtual_signal<T: SignalValue>(&mut self, name: &str, initial: T) -> NewVirtual<'_, T>;
+}
+
+impl<T: SignalValue> NewVirtual<'_, T> {
+    pub fn read_only(self) -> Virtual<T>;         // functions set it; a client's write is rejected
+    pub fn client_writable(self) -> Virtual<T>;   // a client's write is a command
+}
+
+let service = config.virtual_signal("Service", false).client_writable();
+let near = config.virtual_signal("NearThreshold", 50_i16).client_writable();
+let ejected = config.virtual_signal("Ejected", 0_i16).read_only();
+```
+
+- A function reads and sets every virtual signal.
+- A client reads and watches every virtual signal. It can write one only when it was made client-writable; that
+  write is a command like any other and passes the guards.
+- To a client, a client-writable virtual signal looks like an output and a read-only one like an input, each
+  marked as virtual.
+- After a restart of the server every virtual signal is back at its initial value.
+
+A guard that a client switches on and off, here to keep every client from moving the flipper, is a
+client-writable virtual signal plus a guard that reads it:
+
+```rust
+fn flipper_hold(config: &mut Config) {
+    let moves = [config.target("FlipperUp"), config.target("FlipperDown")];
+    let hold = config.virtual_signal("FlipperHold", false).client_writable();
+    config.on_command("FlipperHold", move |io, command| {
+        match io.read(hold) && moves.contains(&command.target) {
+            true => Err(Refusal("the flipper is held")),
+            false => Ok(()),
+        }
+    });
+}
+```
+
+The server does not track who set such a signal. Any client may write it, the panel included; that one client
+writes a given signal is arranged between the clients.
+
+## 9. The machine file
+
+The machine file stays, and with it rewiring without a rebuild: which signal sits on which channel, and the
+signal's name, come from the file.
+
+What changes is who reads it. A utility of the generic server turns the file into a configuration, and the
+realtime part only ever sees that configuration:
+
+```rust
+// Provisional names.
+/// The families a machine file may name. A machine lists its own.
+impl Families {
+    pub fn new() -> Families;
+    pub fn family<F>(self, factory: F) -> Families;
+}
+
+pub fn load(path: &Path, families: &Families) -> Result<Config, LoadError>;
+```
+
+- The realtime part depends on no file format.
+- The configuration is built by code. The utility is one caller; `main` goes on to add to what it returns, and a
+  test can build a configuration without any file.
+- A device family has plain typed configuration types. Reading them from a machine file is a derive on those
+  types, behind a feature of the device crate, so the file's keys for a device are that type's field names:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
+pub struct Ek1960Config {
+    /// Standard signals this server reads from the safety logic.
+    pub inputs: usize,
+    /// Standard signals this server writes to the safety logic.
+    pub outputs: usize,
+}
+```
+
+- Function blocks are not in the file.
+
+### TODO: section about the machine file's format, and where the ring's devices are listed
+
+## TODO: section about the device family interface: how a driver is written and added
+
+## 10. The bus
+
+The realtime part reaches the ring through one interface with two implementations: the real ring through
+EtherCrab, and a simulated ring. Nothing outside the real implementation names an EtherCrab type.
+
+```rust
+// Provisional names.
+pub trait Bus: Send + 'static {
+    type Mailbox: BusMailbox;
+
+    /// What is on the ring, in ring order. Leaves the ring in PRE-OP.
+    fn discover(&mut self) -> Result<Vec<Identity>, BusError>;
+
+    // Start only, blocking.
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
+        -> Result<(), MailboxError>;
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError>;
+
+    /// Lays out the process image from the mappings the devices declare now. Still PRE-OP.
+    fn map_process_data(&mut self) -> Result<(), BusError>;
+    fn go_safe_op(&mut self) -> Result<(), BusError>;
+    fn go_op(&mut self) -> Result<(), BusError>;
+
+    /// Process data bytes (inputs, outputs) of the device at `position`.
+    fn image_sizes(&self, position: u16) -> (usize, usize);
+
+    /// One process data exchange with the whole ring. Must not allocate.
+    fn exchange(&mut self) -> Result<(), ExchangeError>;
+    fn read_inputs(&mut self, position: u16, into: &mut [u8]);     // of the last exchange
+    fn write_outputs(&mut self, position: u16, from: &[u8]);       // for the next exchange
+
+    /// SDO access for the mailbox thread, usable while the cycle runs.
+    fn mailbox(&self) -> Self::Mailbox;
+}
+
+pub trait BusMailbox: Send + 'static {
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+}
+```
+
+- The start is a fixed order: discover (the ring is in PRE-OP and the mailbox usable), lay out the process
+  image from what the devices then declare, SAFE-OP, OP.
+- SDO and register access through the bus is for the start only and may block.
+- One exchange per cycle moves the whole ring's process data. An exchange that not every device acknowledged is
+  an error. It must not allocate.
+- SDO access while the cycle runs goes through a separate handle, used by the mailbox thread and never by the
+  cycle thread.
+
+The two implementations, as `main` or a test opens them:
+
+```rust
+// Provisional names.
+let bus = EthercrabBus::open(interface)?;
+
+// `sim` stays with the test: it reaches the simulated devices while the cycle runs.
+let (bus, sim) = SimBus::with_ring(simulated_devices, config.period());
+```
+
+The real implementation has not met hardware yet.
+
+## 11. One cycle
+
+1. Exchange with the ring.
+2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known.
+3. Commands: each goes through the guards, then to its target.
+4. Cycle functions and sequences, in the order added, also when the exchange failed.
+5. Encode the outputs for the next exchange.
+6. Publish the state and the cycle's events to the port.
+
+A function block sees an input one exchange after it changed, and what it sets leaves with the next exchange.
+
+## 12. The port
+
+The port is the one interface between the realtime part and a front end. It has one owner on each side: the
+cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
+outcome to the client that sent the command, are that front end's work.
+
+What crosses:
+
+| Part of the port | Direction | Content |
+|---|---|---|
+| Description | out, fixed after the start | The machine's name, the period, a boot id that is new on every start, a fingerprint of the interface, every target with its name, kind, group, range, unit, the device it belongs to and whether it is wired or virtual, the function blocks by name, and every difference between the ring and the configuration |
+| Commands | in | A command: an id the sender chose, a target by number, a value |
+| State | out, every cycle | One complete cycle: its number, its time, the bus's state, one reading per target |
+| Events | out | A command's outcome with its cycle; a change of a target's value with its cycle |
+| Mailbox | in and out | A request to read an object of a device; one reply per accepted request |
+
+```rust
+// Provisional names.
+/// The front end's end of the port. Exactly one exists; it is not `Clone`.
+pub struct Port {
+    pub description: Arc<Description>,
+    pub commands: Commands,
+    pub updates: Updates,
+    pub mailbox: Mailbox,
+}
+
+pub struct Description {
+    pub machine: String,
+    pub boot_id: u64,                   // new on every start
+    pub fingerprint: u64,               // hash of target names, kinds and units
+    pub period: Duration,
+    pub targets: Vec<TargetInfo>,
+    pub functions: Vec<FunctionInfo>,   // the function blocks, in the order added
+    pub ring_mismatches: Vec<String>,   // not empty: the bus stays in PRE-OP, every command is rejected
+}
+
+pub struct TargetInfo {
+    pub name: String,
+    pub kind: TargetKind,
+    pub origin: Origin,                 // Wired or Virtual
+    pub device: Option<u16>,            // ring position; None for a virtual signal
+    pub group: Option<String>,
+    pub range: Option<(i16, i16)>,      // accepted command range, for analog outputs
+    pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
+}
+
+pub enum TargetKind { DigitalIn, DigitalOut, AnalogOut, Axis, Measurement, SafetyBlock }
+
+pub enum Value {
+    Digital(bool),
+    Analog(i16),                        // terminal counts
+    Axis(AxisReading),                  // what an axis reports
+    AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
+    Measurement(Option<Measurement>),   // None: the sensor exchanges but has no measurement
+    SafetyBlock(BlockStatus),
+}
+
+pub struct Command {
+    pub id: CommandId,                  // chosen by the sender, echoed in the outcome
+    pub target: TargetId,               // index into Description::targets
+    pub value: Value,
+}
+
+pub struct State {
+    pub period: u64,                    // counts cycles since the start
+    pub at: Instant,
+    pub bus: BusState,
+    pub readings: Box<[Reading]>,       // one per target, in Description::targets order
+}
+
+pub struct BusState {
+    pub exchanging: bool,               // false on a ring mismatch or after a failed exchange
+    pub failed_exchanges: u64,
+    pub overruns: u64,
+    pub functions_max: Duration,        // longest time the cycle functions took in one cycle
+}
+
+pub struct Reading {
+    pub value: Value,
+    pub fresh_at: Option<u64>,          // cycle of the last valid exchange that carried it; None: never
+}
+
+pub enum Event {
+    Outcome { id: CommandId, outcome: Outcome, period: u64 },
+    Changed { target: TargetId, value: Value, period: u64 },
+}
+
+pub enum Outcome {
+    Applied,
+    Rejected(Reason),
+}
+
+pub enum Reason {
+    Refused { function: FunctionId, why: &'static str },   // by a guard
+    Overridden { function: FunctionId },                   // a function set the target again in the same cycle
+    RingMismatch,
+    NotExchanging,
+    UnknownTarget,
+    ReadOnly,
+    WrongValueKind,
+    OutOfRange,
+    Device(&'static str),                                  // the device's own reason
+}
+```
+
+The channels:
+
+```rust
+// Provisional names.
+impl Commands {
+    /// Never blocks. `Full`: the command was not queued and will not take effect.
+    pub fn submit(&mut self, command: Command) -> Result<(), Full>;
+}
+
+impl Updates {
+    /// Blocks until a newer cycle is published. `None` once the cycle has ended.
+    /// Always called from the same thread.
+    pub fn wait(&mut self) -> Option<Update<'_>>;
+}
+
+pub struct Update<'a> {
+    pub state: &'a State,       // the latest cycle; earlier ones may have been skipped
+    pub events: Events<'a>,     // an iterator: every event since the previous call, in order
+    pub events_lost: u64,       // changes dropped since the previous call; outcomes never are
+}
+
+impl Mailbox {
+    /// Queues an SDO read without blocking. One reply per accepted request.
+    pub fn sdo_read(&self, device: u16, index: u16, sub: u8)
+        -> Result<Receiver<SdoReply>, MailboxError>;
+}
+```
+
+What the smallest front end does with it:
+
+```rust
+// Provisional names.
+let lamp = port.description.target("Lamp").ok_or("no target Lamp")?;
+let close = port.description.target("Close").ok_or("no target Close")?;
+
+port.commands.submit(Command { id: 1, target: close, value: Value::Digital(true) })?;
+
+while let Some(update) = port.updates.wait() {
+    let lamp = update.state.readings[usize::from(lamp)].value;
+    println!("period {}: Lamp = {lamp:?}", update.state.period);
+    for event in update.events {
+        println!("  {event:?}");   // the outcome of command 1 arrives here, once
+    }
+}
+```
+
+What each channel does when the other side is slow or gone:
+
+| Channel | Mechanism | When the other side is slow or gone |
+|---|---|---|
+| Commands | Bounded queue, one writer, one reader | Submitting returns "full"; the command is not queued |
+| State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
+| Events | Bounded queue; a slot is reserved for the outcome of every command taken from the queue | An outcome always has its slot. A change that finds only reserved slots is dropped and counted. When no slot can be reserved no further command is taken |
+| Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected |
+
+For the port as a whole:
+
+- Every operation on the cycle's end neither waits nor allocates.
+- Every command the cycle takes gets exactly one outcome. Nothing is retried on its own.
+- Loss is always visible: a full queue, a skipped cycle and a dropped change each have a signal.
+- Only owned, plain data crosses. The two sides share no lock, reference or callback.
+- Targets are numbers. The front end resolves a name once against the description.
+- A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
+  moves every cycle is not reported as changes; a client reads it from the state.
+
+## TODO: section about the front end, the client protocol and the Python client
+
+## TODO: section about a client that goes quiet: 0.0.5's sessions, leases and fallbacks
+
+## TODO: section about a stop path from machine protection to the hardware
+
+## TODO: section about failures and who notices them
+
+## TODO: section about machine logic above the port: the light lift as one axis, units, the stop record
+
+## TODO: section about diagnostics and SDO access beyond a read
+
+## 13. Testing without hardware
+
+The whole stack runs without hardware, on the real driver code. Per device model there is a simulated device
+below the driver, and the bus is an interface with the real ring and a simulated ring behind it.
+
+The generic server and a machine's function blocks are each tested alone. A test steps the cycle itself:
+
+```rust
+// Provisional names.
+let mut rig = Rig::new(config, ring![
+    SimTerminal::new("EK1100"),
+    SimTerminal::new("EL1008"),
+    SimTerminal::new("EL2008"),
+]);
+let lamp_bit = |rig: &Rig| rig.sim.outputs(LAMPS)[0] & (1 << GREEN) != 0;
+
+rig.sim.with_device::<SimTerminal, _>(INPUTS, |terminal| terminal.set_input(PALLET, true));
+rig.step();
+assert_eq!(rig.reading("Green").value, Value::Digital(true));
+assert!(!lamp_bit(&rig), "set in this cycle, exchanged in the next");
+rig.step();
+assert!(lamp_bit(&rig));
+```
+
+A command and its outcome, in a test:
+
+```rust
+// Provisional names.
+assert_eq!(rig.command("FlipperHold", Value::Digital(true)), Some(Outcome::Applied));
+let function = rig.function("FlipperHold");
+assert!(matches!(
+    rig.command("FlipperUp", Value::Digital(true)),
+    Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+));
+```
+
+## TODO: section about converting 0.0.5, step by step

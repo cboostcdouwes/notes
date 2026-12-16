@@ -1,0 +1,59 @@
+# polymx-demos
+
+Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring. Laid out as a
+machine's own server crate would be: a machine file (`config/machine.toml`), function blocks in the
+library, and one binary per demonstration whose `main` loads the file, adds its function blocks
+and starts. Never run on hardware so far.
+
+There is no front end yet. `src/console.rs` stands in for one: it holds the port, sends each typed
+line `<signal> on|off` as a command, and prints every outcome and every change of the signals the
+demonstration watches, with its cycle and the cycles since the change before it.
+
+## The demonstrations
+
+| Binary | Function block | What to type | What happens |
+|---|---|---|---|
+| `sorter` | `src/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
+| `comet` | `src/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
+
+The comet switches each lamp up to once per brightness frame (`FRAME` in `src/comet.rs`, in
+cycles). Whether the lamps take that is not checked.
+
+## On the simulated ring
+
+    cargo run --offline -p polymx-demos --bin sorter -- crates/polymx-demos/config/machine.toml --sim
+
+A line that names a wired input sets that input's level in place of the field wiring, so
+`PalletAtA on` and `PalletAtA off` let an item pass. The simulated ring has no loop wire: `LoopIn`
+does not follow `LoopOut` there.
+
+## On the rig
+
+The machine file declares five terminals and sets `allow_undeclared_devices`: every other device on
+the ring stays in PRE-OP. The terminals at ring positions 3 and 4 also carry valve and vacuum
+outputs. The file does not name them, so they stay off.
+
+1. Stop the production server: the demonstration is a second master.
+2. Keep the safety tripped.
+3. Build a static binary and copy it with the machine file:
+
+       cargo build --offline --release -p polymx-demos --target x86_64-unknown-linux-musl
+
+4. As a user that may open a raw socket, on the interface the production server is started with:
+
+       ./sorter machine.toml --interface <interface> [--priority <1-99>]
+
+   `--priority` runs the cycle thread under `SCHED_FIFO` with all memory locked, and needs the
+   rights for both.
+5. `quit` or Ctrl-C ends it: the closing commands are sent (the comet goes dark), the cycle stops,
+   and the terminals' own watchdogs switch off whatever output was still on.
+6. Start the production server again.
+
+The start prints the machine as the port describes it. A declared position that holds another
+device ends the demonstration before anything goes to OP.
+
+## Tests
+
+    cargo test --offline -p polymx-demos --no-default-features
+
+One test per rule of each function block, on the machine file's ring, simulated.

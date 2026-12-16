@@ -193,6 +193,13 @@ Claude's recommendation to the user, not judged: split by mechanism, not by "beh
 IO-Link parameter access go into the layer. The decode of IO-Link process data stays in the master's crate, because
 it is a pure function over one exchange and rules can then read the value.
 
+## Guards as realtime functions (A6): not applied to the layer
+
+The user stated a direction on guards on 2026-12-16 in the device-seam research chat, recorded there as option A6
+of `device-support-growth.md`. On what it would mean for this layer, the user, 2026-12-16, in the chat of this
+note: "This would not apply to the composition layer, disregard it for now". So nothing in this note follows
+from A6.
+
 ## Alternatives
 
 - **Client library:** fails R1 of `light-lift-offset.md` (the offset is server-held) and proposal Q7 (several

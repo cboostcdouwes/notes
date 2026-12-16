@@ -1,0 +1,21 @@
+[package]
+name = "ethercat-realtime"
+description = "The realtime part: cycle thread, device drivers, function blocks, Bus with EtherCrab and simulated buses"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["ethercrab"]
+# The real bus. Off, the crate builds with SimBus only.
+ethercrab = ["dep:ethercrab", "dep:heapless", "dep:async-io"]
+
+[dependencies]
+ethercat-port.workspace = true
+log.workspace = true
+ethercrab = { version = "0.7.1", optional = true }
+heapless = { version = "0.8", optional = true }
+async-io = { version = "2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

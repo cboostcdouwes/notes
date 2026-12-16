@@ -1,5 +1,9 @@
 # Device support growth: rounds
 
+> 2026-12-16: notes this log names were moved to `old/` (proposals, review sheets, diagrams, spikes, earlier
+> trials, the discovery reports). The log's paths are as they were written; a path that no longer resolves is
+> under `old/`.
+
 ## Replaced requirements
 | # | Requirement | Reason | Source | Replaced by (round) |
 |---|---|---|---|---|
@@ -337,3 +341,430 @@ arbitrary SDO read/writes for diagnostic purposes?" Answered from the proposal's
 prototype (`ReadSdo`, `sdo_read` in `ethercat-port/src/mailbox.rs`): reads of any object exist; the channel is
 designed with a write path (Q6) that the prototype leaves out; client writes are excluded by an assumption of
 the proposal, not by a decision of the user, and a planned test asserts it. Not recorded in the sheet.
+
+The user (2026-12-15): "The gRPC state is copied from the state tripple buffer, what advantages does that have
+over using the tripple buffer directly?" and "Would this keep stable immutable snapshots for the readers?"
+Answered from the prototype (`ethercat-grpc/src/lib.rs`, the pump; `service.rs`, `latest` and the watch stream):
+the buffer has one reader, the pump, which puts each period's state in a new `Arc<State>`; a handler clones the
+`Arc` and keeps that state unchanged while it holds it. Not recorded in the sheet.
+
+The user (2026-12-16): "The guards would become generic functions that run in the realtime part, with the
+user-defined guards becoming virtual outputs and conditions becoming virtual inputs." Recorded as option A6, not
+judged. Checked against the redraft: guards are kinds bound from the machine file and run in the period
+(`rules.rs`); a held guard and a condition are already targets, of the kinds `HeldGuard` and `Condition`
+(`ethercat-port/src/types.rs`); the cycle treats both as never stale (`own_state`). Asked the user what
+"user-defined" and "generic" mean here. Not recorded in the sheet.
+
+The user (2026-12-16): "Here is the direction I want to move in: "guards" are no longer just for machine
+protection, but instead for any behavior that must run in the realtime subsystem. What would be a better name
+for this system?" A direction, not yet a requirement of the log: it widens A6 from protection to any realtime
+behaviour. Names in use, checked: the proposal and the code say "rule" (`Rule`, `RuleKind`); the sheet says
+"guard"; "block" is the EK1960's (`TargetKind::SafetyBlock`, the sheet's "block table"); "function block"
+appears in neither the sheet, the proposal nor the layer note. Names weighed in the chat: function block, rule,
+behaviour, logic, controller, component. Open from the earlier answer: what "user-defined" means in A6. Asked:
+which behaviour that is not protection has to run in the period. The chat that owns the layer note was told, in
+the user's words.
+
+**Withdrawn by that chat, see the next entry.** From the chat "Ethercat server higher-level abstractions" (2026-12-16), its reading of the widened A6, not
+judged by the user and not checked here beyond the rule interface (`rules.rs`: `admit`, `evaluate`, `apply`,
+`may_apply`; `Actions` forces a level, forces analog counts, stops an axis). Recorded in `composition-layer.md`
+by that chat.
+- Below the port, as functions: two axes as one (a virtual axis target; both drives commanded in one step of
+  one period, so both-or-neither holds without U3 and a guard can name the combined axis), the light curve (a
+  virtual output that writes the real one), the lift offset (a virtual output holding a number; needs a kind
+  for a number), the stop record and counters (latched or counted in the period of the edge, shown as virtual
+  inputs; covers two items of *Lost function*).
+- Gone with the layer for these cases: the second port and its thread, the pass-through of period numbers and
+  `events_lost`, open question 15 (the layer hiding a stalled front end), which description a front end sees.
+- Missing in the rule interface: a command of any kind to a function's own target, with its own outcome;
+  actions per kind on other targets (move an axis: misfit 6, A3); readings of any kind on its own targets; a
+  defined order between functions, a protective one last.
+- Costs: more logic on the cycle thread, bounded by tests and review only (D6); it reverses the premise of the
+  user's question of 2026-12-14 that put such logic outside the realtime part, and the user has not said that
+  premise is dropped.
+- Stays above the port: work that may block or allocate (A5), anything per client, history that needs storage.
+
+From the chat "Ethercat server higher-level abstractions" (2026-12-16): it withdraws the reading above. Reported
+as the user's words in that chat, not heard here: "This would not apply to the composition layer, disregard it
+for now". So the layer's cases (two axes as one, the light's curve, the lift offset, the stop record and
+counters) are not read as realtime functions under A6; `composition-layer.md` says nothing follows from A6 for
+the layer. The same holds for this chat's own remark to the user that the direction "moves work out of the
+proposed composition layer". Which behaviours A6 is meant for stays asked here and unanswered.
+
+The user (2026-12-16): "Stop communicating for now, the communication seems to cause misunderstandings while I
+work on the draft." From here no messages to the other chats, and nothing relayed to them, until the user says
+otherwise; this replaces the instruction of 2026-12-15 to keep them informed.
+
+The user (2026-12-16): "I think function block would be a good name, let's adopt that. The function blocks and
+virtual in- and outputs would be specified in the main of the machine repo's server crate." The name is the
+user's decision: "function block" for what the proposal and the code call a rule and the sheet a guard. Whether
+"guard" stays as the name of a protective function block was proposed by the researcher and is not answered.
+The second sentence is the sheet's option "All in code" for function blocks (devices and signals stay in the
+machine file, decision of 2026-12-14). Checked against the redraft: the machine's list (`polymx-machine`,
+`parts()`) is a library function its tests call, there is no `main.rs`; a rule's own targets are named by the
+binder after the machine file's entry (`bind.rs`, `held_guard`, `condition`). Put to the user: a list written
+in `main.rs` itself is out of reach of tests and of a simulated server; a block's numbers are then compiled in;
+a check of the machine file needs the machine's own binary. Asked: whether any number of a block has to change
+on site without a build. Not sent to the other chats (the user's instruction of the same day). The sheet, the
+diagrams and the proposal still say guard and rule.
+
+The user (2026-12-16), on whether a function block's numbers have to change on site without a build: "For now
+they would be specified as code only". So function blocks, their virtual inputs and outputs and their numbers
+are code in the machine repo's server crate; nothing of them is in the machine file. "For now": not a
+requirement that they never move to the file.
+
+The user (2026-12-16): "With the safety triggered the machine should be completely safe, as the safety
+controller disables all moving parts. Could spikes be ran on the IPC with real hardware? For instance, I've
+connected output 6 at index 4 to input 6 at index 2 for a latency test." Answered, nothing run and nothing
+written. Read in the 0.0.5 repo (`config/machine.toml`, `docs/knowledge/drive-sto-and-homing.md`,
+`hardware-qualification.md`): the slide drive's STO on an e-stop is documented; the EK1960's program stops the
+cell when the server's output `SafetyEthercatSafe` reads false; what removes power from the light lift's
+amplifier and the flipper's air on a trip, and whether the trip stops the robot arm, is written nowhere read
+here. Every channel at index 4 is assigned in the machine file: counted from 0, channel 6 is
+`ResetButtonLight`; counted from 1, the sixth is `VisionLightSideEnable`. At index 2 both candidates are
+unassigned. Not checked on a datasheet in this session, from memory: the EL1008's input filter is 3 ms. Asked:
+which numbering, and whether a loopback spike is wanted.
+
+The user (2026-12-16): "A trip disables all motors (including the light lift), all air pressure through the
+safety valve, and the robot arm (with its safety stop). The vacuum and release valves would be ineffective
+without the air pressure. None of the safe systems can be reset or triggered without an explicit user reset
+(using the reset button), so any spike code run on the system should in theory be completely safe." This is
+the user's statement of what a trip covers, robot arm included (open until now). Checked in
+`config/machine.toml` of the 0.0.5 repo: the reset buttons are inputs of the EK1960 itself
+(`saf_reset1_pressed`, `saf_reset2_pressed`, a reset in steps), not signals the server passes on; the server
+writes three bits to the EK1960 (`ErrorAcknowledgement`, `saf_ethercat_safe`, `saf_cmd_dv_test`). Not read
+anywhere: what `saf_cmd_dv_test` does to the air while the cell is stopped. Outside motors and air: the
+`BarcodeLaser` output.
+
+The user (2026-12-16), correcting the loopback: "the indexes would be 2 and 5, with "6" being another mistake,
+it's 4 for both as shown on the EL*008, counted from 1". So: output 4 of the EL2008 at ring index 5 to input 4
+of the EL1008 at ring index 2; in the machine file's counting from 0 that is channel 3 on both. Checked in
+`config/machine.toml`: nothing is assigned at index 5, and at index 2 only channels 0 and 7 are. The remark
+above about `ResetButtonLight` and `VisionLightSideEnable` no longer applies.
+
+The user (2026-12-16): "write the loopback spike and try to run it directly on the IPC". Written:
+`ring-loopback.spike/` (EtherCrab as in 0.0.5 and the prototype; only the two looped terminals go to OP, the
+rest of the ring stays in PRE-OP; refuses OP unless the output index holds an `EL2*` and the input index an
+`EL1*`; per period the wake-up lateness and the exchange time, per edge the periods until the level is read
+back and a bracket for the signal's delay). Its tests pass and it builds as a static binary
+(`x86_64-unknown-linux-musl`, the target was already installed); started without a ring it ends with a PDU
+timeout, as expected. Not run on the rig: `ssh` with this PC's key is refused by both hosts of `~/.ssh/config`
+(`cboost-dd-test`, `polymx-qc`; publickey offered, password asked). Nothing was started or stopped anywhere.
+
+The user (2026-12-16): "Ssh should be open, transfer the binary into `~/ethercat-split-spikes/`". Copied to
+`polymx-qc` over the user's open connection (`cboost-dd-test` still refuses the key); checksum equal on both
+ends; the binary starts there. Read only, nothing changed on the host: the containers `polymx-ethercat-server`,
+`polymx-ethercat-panel` and `polymx-hmi` are up, the server on the interface its command line names; the login
+is in the `docker` group and has no password-less `sudo`. Not run.
+
+The user (2026-12-16): "yes, stop the server, run it and start it again". Done on `polymx-qc`: `docker stop
+polymx-ethercat-server`, one run of the spike in a privileged container from the server's image, `docker start`
+of the same container; it reached OP again and its update loop started. The mailbox error line for the slide
+drive in its start-up log is also in the start before the run. Output and reading in
+`ring-loopback.spike/RESULTS.md`. This is the first run of anything of this research on the real ring; it is
+the spike only, not the prototype or the redraft.
+
+The user (2026-12-16): "I think this proves that testing on real hardware is feasible. For now, let's use the
+simulated bus to design the system further, first by working out the details on how the function blocks and
+virtual inputs/outputs should work. Show what code the machine's main would write to create a function, like
+for instance the green lamp turning on when a pallet is at input A." Answered with a sketch in the chat, not
+compiled: the machine crate's library function binds names to handles and registers a closure per function
+block; `main` passes that function to the server library. Based on the redraft's binder and rule calls
+(`bind.rs`: `input`, `output`; `rules.rs`: `View::input`, `Actions::force`), where the same lamp today takes a
+kind, a config type, two impls and a machine-file entry. Put to the user as open: who may write an output a
+function block drives; what a block does while an input is not known; whether a block is a closure, a type, or
+both. Nothing written to the redraft.
+
+The user (2026-12-16), on the sketch: "I don't like the `main_with` pattern, the machine main should construct
+the server instead as a local object". So the server library gives a server type; the machine's `main`
+constructs it, adds its devices and function blocks to it and runs it. `main_with` is the prototype's entry
+point (`ethercat-server/src/lib.rs`). Sketch redone in the chat, not compiled. The three questions of the
+previous entry are still open.
+
+The user (2026-12-16): "The realtime server should not know anything about machine files, that would be a
+utility of the generic server crate, which the machine would use to create a configuration for the realtime
+server." So the realtime part takes a configuration built in code; reading a machine file into such a
+configuration is a utility one layer up, and the machine's `main` calls it. In the redraft the machine file's
+types and the TOML decoding are in the realtime crate (`ethercat-realtime/src/machine.rs`, `bind.rs`
+`Entry::config`; `toml` and `serde` in its `Cargo.toml`), so this moves them out. Sketch redone in the chat,
+not compiled. Asked: whether device crates may still carry the decoding of their own table.
+
+The user (2026-12-16): "What would the interface be for adding a frontend to the machine server?" Answered with
+a sketch in the chat, not compiled, from the prototype's port (`ethercat-port/src/channels.rs`: `Commands`,
+`Updates`, `Mailbox`, the description) and its server (`ethercat-server/src/lib.rs`: `start` gives the port and
+the cycle thread, `serve` of the gRPC part takes the port). The port has one reader and one writer, so one
+front end can own it; several at once need the parts that today sit in the gRPC part (pump, gate, ledger,
+holders) moved under all of them. Put to the user as the choice: a front end takes the port itself, or a shared
+handle from a part that owns the port.
+
+The user (2026-12-16): "The name "block" should be changed as right now it does not indicate that it is a
+function that runs in the cycle." Said of the sketches' `config.block(...)`. Proposed in the chat: "cycle
+function" (`config.cycle_function(...)`), with `every_period`, `cyclic` and `function_block` as the others
+weighed. Asked: whether this replaces the term "function block" adopted earlier the same day, or only the
+call's name.
+
+The user (2026-12-16): "Option A for the port ownership. Rename the block function to `function_block`."
+Decided by the user: a front end takes the port itself, so a server has one front end; the fan-out of state,
+the routing of outcomes and the holders stay in that front end, as in the prototype's gRPC part. The call that
+adds a function block is `function_block`; the term stays "function block". Still open from the same sketches:
+who may write an output a function block drives; what a function block does while an input is not known;
+closure, type or both; whether device crates carry the decoding of their own table of the machine file.
+
+The user (2026-12-16): "Holder tracking is dropped with virtual outputs as its semi-replacement: its use was for
+client-held guards, a virtual output could be read by a function block, then used as a machine protection guard
+in a function block; as long as a virtual output is used by only one client that should be enough, since the
+actual startup and orchestration of the machine will ensure there is only one process for every client."
+Decided by the user; recorded on A6. It changes the split proposal's Q8 (from the user, 2026-11-12: "The gRPC
+part enforces that only the holder releases") and its section *Client-held guards* (holders, `Hello` with a
+client id, the refusal of a second apply and of a release by another client); the proposal is not edited.
+Put to the user: one process per client does not cover another kind of client (the debug panel, the HMI)
+writing the same virtual output; a release by anyone is also the operator release the proposal lacks (its open
+question 11); and a guard as a per-period closure can override an output but cannot refuse a command or an
+apply, which the redraft's rules do in `admit` and `may_apply`. Not sent to the other chats.
+
+The user (2026-12-16): "The panel will not be used during production, and allowing it to toggle guards is a
+positive feature for testing. Yes, function blocks should be able to override commands, which would make it a
+special kind of function. The server could allow a function to be run every cycle (currently `function_block`)
+or on every command (would be more like a guard), could there be a unified interface for the two?" Decided by
+the user: any client may write a guard's virtual output, the panel included; a function can act on a command
+before it reaches its target. Proposed in the chat, not compiled: one trait with a call per command and a call
+per period, both with a default that does nothing (the shape of the redraft's `Rule`: `admit`, `evaluate`), and
+two closure shortcuts that each fill one of the calls; a write to a virtual output passes the same per-command
+call, which replaces `may_apply`. Asked: whether a function may only refuse a command or also change its value.
+
+The user (2026-12-16): "I would rather not have the functionblock trait in between, I think making config have
+`on_cycle` and `on_command` would be a clean way to implement it. The guards and functions would be executed in
+the order they are added, so that the configuration code reads cleanly and has a clear logic." Decided by the
+user: no trait; the configuration takes closures through `on_cycle` and `on_command`; each runs in the order
+added. This replaces the call name `function_block` of earlier the same day. Follows, said in the chat: a
+reusable function block is a plain function that takes the configuration and makes these calls; state shared
+by an `on_command` and an `on_cycle` closure goes through a virtual target or a value the configuration hands
+out, since both closures move to the cycle thread.
+
+The user (2026-12-16): "Leave out config.variable, on_command may set virtual inputs." Decided by the user.
+Then an example to work out: a sorter where a client, after a camera's verdict, sets a virtual output that
+asks for the next item to be ejected; the realtime part waits for a distance sensor to show the item has
+passed, opens an air valve several cycles later and closes it several cycles after that. Narrowed by the user:
+"keep it simple and only consider reading the output from the cycle function, I'm confident that setting the
+output from the function would work." Answered with a sketch in the chat, not compiled: one `on_cycle` closure
+whose captured variables hold the step and the last sensor state. It assumes a function can read a
+measurement, which a rule of the redraft cannot yet.
+
+The user (2026-12-16): "It should probably be settled which directions the virtual inputs/outputs face
+semantically, I am thinking of framing everything from the client's point of view, or could there be a better
+naming scheme?" Answered: the client's point of view, as the port's kinds already are for wired signals
+(`TargetKind::writable`: a client writes outputs, reads inputs); a function block then stands on the hardware
+side of a virtual signal, reading virtual outputs and setting virtual inputs, as a device's driver does with its
+image. Weighed against it: the function block's point of view (the PLC's `VAR_INPUT`, `VAR_OUTPUT`, the
+opposite), and names without a direction (request and status). Not yet confirmed by the user.
+
+The user (2026-12-16): "Is there any difference at all between the two, as they can both be read, written, and
+watched?" Answered: one difference, whether a client's write is accepted (and so whether a write passes
+`on_command`); a function block reads and sets both, a client reads and watches both. Proposed: one thing, a
+virtual signal, with that as a property, which also removes the question of direction. Not decided.
+
+The user (2026-12-16): "Use virtual_signal with client_writable". Decided by the user: one kind of virtual
+signal, made with `config.virtual_signal(name, initial)`; `client_writable()` lets a client's write through as
+a command, otherwise it is refused. The terms "virtual input" and "virtual output" remain only as what a client
+sees in the description (the port's kinds for read-only and writable).
+
+State of the sketched interface after this day's decisions by the user, nothing compiled: the machine's `main`
+constructs the server as a local object; a utility of the generic server crate turns the machine file into the
+realtime part's configuration, which itself knows no file; function blocks are code only, added with
+`config.on_cycle(name, closure)` and `config.on_command(name, closure)`, no trait, each run in the order added;
+`on_command` may refuse a command and may set virtual signals; no `config.variable`; a client-held guard is a
+client-writable virtual signal, no holder tracking, any client including the panel may write it; a front end
+takes the port itself (one front end per server). Open: whether `on_command` may change a command's value;
+whether a function that drives a wired output owns it; what a read gives while an input is not known; whether
+a device crate carries the decoding of its own table of the machine file; whether "guard" stays as the name of
+a protective function block.
+
+The user (2026-12-16): "The sorter example is a state machine, could the function be an async function with
+`io` having a method that waits for a cycle?" Checked with a spike, `async-sequence.spike/` (no dependencies;
+its tests pass): the cycle polls the function's future once per period with `Waker::noop()`, a `next_cycle`
+future is the only thing that suspends it, the future is boxed once at the start, and the function's `io` is an
+owned handle to the cycle's values so that it can be kept across cycles. The ejector written that way opens the
+valve in the same cycles as the explicit state machine would. Said in the chat as its costs: where a suspended
+sequence stands cannot be read or reset from outside; awaiting anything but the cycle never completes, or
+panics for a future that needs a runtime; outputs are set at transitions, not recomputed every cycle. It can sit
+on top of `on_cycle` without a change to the core.
+
+The user (2026-12-16): "I would rename the `cycles` function to `wait_cycles`. The example could maybe refuse a
+high write to the eject signal if the server is still waiting on an object to blast, would that work with this
+proposed system?" Renamed in `async-sequence.spike/` (tests pass). Answered: yes, with an `on_command` function
+that refuses a write of true to the request signal while the signal is still true; commands run before the
+cycle functions, and a function's own `set` of the signal is not a command. Refusing also during the delay and
+the blast needs a signal the sequence sets itself, since where a sequence stands cannot be read from outside.
+Sketch in the chat, not compiled; the spike has no command path.
+
+The user (2026-12-16): "If the valve could be refused by a later `on_command`, what would happen to the sequence
+writes?" Answered: under the rules sketched so far nothing, because a function's `set` is not a command and
+passes no `on_command`; a guard that has to stop a function's write overrides the output in an `on_cycle` added
+later, and the sequence does not learn of it. Put to the user as the alternative: a function's write that
+changes a value passes the `on_command` functions too, `set` returns the refusal, and the command names who
+wrote. Either way a condition that appears while an output is already on needs an `on_cycle` override, since
+`on_command` judges only the moment of a write. This also withdraws the earlier remark that two functions
+driving one output is a start error: with overrides the order added decides, the last `set` in a cycle wins.
+Not decided.
+
+The user (2026-12-16): "This would open the door to a lot of internal loops and cycles, let's keep it simple and
+assume that anything that runs in the realtime loop is vetted and behaves properly, it will have to be
+documented that user should take great care when writing realtime functions, and leave most work for clients."
+Decided by the user: a function's write is not a command and passes no `on_command`; what runs in the realtime
+loop is trusted. To document with the interface: realtime functions are written with great care and kept few,
+and most work belongs in clients. Taken by the researcher as following from it, said to the user and not yet
+confirmed: no ownership of a wired output either; within a cycle the commands are applied first and the
+functions run after, in the order added, and the last `set` wins.
+
+The user (2026-12-16): "on_command would also get the full `io` (without waiting utilities), so it could drive
+outputs in any way." Decided by the user: an `on_command` function reads and sets any signal, wired or virtual,
+as an `on_cycle` function does; it cannot wait. Taken by the researcher as following from it, said to the user:
+the command itself is not altered; a function that wants another value refuses the command and sets that value
+itself, so the client is never told "applied" for a value it did not send. Per command the functions run in the
+order added, the first refusal ends it, and what earlier functions set before that stays. If none refuses, the
+command is applied after them, over anything they set on its target.
+
+The user (2026-12-16): "`io.read` gives `None`, device crates could decode their own table, but I'm not entirely
+happy that the end-user configuration format would be mixed with device driver code." Decided by the user: a
+read of a signal that is not known gives `None`. Allowed, with a reservation: a device crate decodes its own
+table of the machine file. Put to the user as ways to keep the format out of driver code: the device crate has
+only a typed configuration type, and filling it from a file is (a) a derive on that type behind a feature of
+the crate, (b) written in the machine's crate per model, or (c) driven by a list of parameters the device
+declares as data. Not decided.
+
+The user (2026-12-16): "The trials are your scratch space, build it with the derive behind a feature and try
+running a test. The ring could be built in code (it would have a config flag to allow/reject a topology
+mismatch), with the wiring specified in the machine file, or it could be entirely in the machine file. What
+would be the advantages be of either?" Standing permission taken from it: the trial folders in the notes are
+the researcher's to build in. The question answered in the chat with a comparison; the researcher's pick, not
+confirmed: the ring in code, the wiring in the file, the file naming a device by a name given in code. Build
+started: `function-blocks.draft/`, a copy of the redraft, with `BRIEF.md` (the day's decisions, two stages:
+function blocks in the cycle; configuration in code with the machine-file utility in a crate of its own and the
+derive behind a feature). Given to one subagent; its report goes to `function-blocks.draft/REPORT.md`.
+
+The user (2026-12-16): "It doesn't sound like there is much advantage to putting the ring in the code. What
+would the cost be (in binary size or compile time) of having all drivers in the machine binary?" The first
+sentence is a leaning towards the ring in the machine file, not worded as a decision. Measured on the redraft
+(unchanged), with three scratch binaries outside the notes that only build the list of parts, release,
+stripped, without the EtherCrab bus: no device family 468488 bytes, the Beckhoff terminals 514336, every family
+of the current machine 1389784. A clean release build of the last, 12 cores: 8.2 s wall; compiler time per
+device crate between 1.4 s and 2.4 s (`cargo build --timings`), simulated devices included. For scale: the
+0.0.5 server binary in its image is 10005440 bytes.
+
+`function-blocks.draft/` built by the subagent (2026-12-16), both stages; its own account is `REPORT.md` there.
+Checked by the researcher: the workspace's tests pass (`cargo test --offline --workspace --no-default-features`,
+exit 0); `cargo tree -p ethercat-realtime --no-default-features` names neither `serde` nor `toml`; the example
+`main` (`crates/ethercat-machine-file/examples/clamp.rs`) runs on the simulated ring; the tests of the green
+lamp, the flipper hold and the ejector are in `crates/polymx-machine/tests/machine.rs`, a machine built in code
+without a file in `crates/ethercat-devices-beckhoff/tests/in_code.rs`. Not met: the device crates still depend
+on `serde` and `toml` without the `machine-file` feature, because they read their embedded profile files with
+them; the feature gates the derives of the machine-file types only. Choices the subagent made where the brief
+was silent are listed in its report (among them: virtual signals are digital only; a handle asked by a wrong
+name is reported at `start`, not at the call; a command to a virtual signal that a cycle function sets again in
+the same period is still reported applied; the realtime crate's integration tests moved to the machine-file
+crate). One baseline build wrote its intermediates to the user's cargo build cache instead of the scratch
+directory.
+
+The user (2026-12-16): "Could the simulated bus be compared to the real bus while the tests run?" Answered: yes
+in structure, as a third bus that wraps the real and the simulated one behind the same `Bus` calls
+(`function-blocks.draft/crates/ethercat-realtime/src/bus.rs`), passes every call to both and reports where
+they differ. Comparable exactly: the start-up (identities, SDO reads and writes, image sizes). Comparable with
+a tolerance in time: what a device answers to outputs (a drive's status word, the EK1960's echo). Not
+comparable: inputs that depend on the world, since a test moves the simulated world and cannot move the real
+one, unless the signal is wired back as in the loopback. Related: the parked block "How is a simulated device
+checked against the real one?" (recordings from the rig, none exist). Nothing built.
+
+The user (2026-12-16): "I think the recording would be the better shape." Chosen by the user over a live
+comparison on the rig: the real ring's start-up and answers are recorded once, and the tests check the
+simulated devices against the recording. Put to the user as the next choice: what makes the recording, the
+draft's own drivers started on the ring through a recording bus, or a capture of the 0.0.5 server's start.
+Nothing built.
+
+The user (2026-12-16): "I think the recording would mostly be a one-time sanity check, it might be better if it
+isn't some large baked in functionality in the generic server." So no recording or replay in the generic
+server or the realtime crate. Proposed in the chat: a tool of its own beside the server, whose only hook is the
+`Bus` trait (a wrapper that passes calls on and writes them down), run once on the rig, then the same start
+run on the simulated ring and the two compared in a report; the recording kept as evidence, no test bound to
+it. Nothing built.
+
+The user (2026-12-16): "Build it, then I would like to move on to the other design aspects that are yet to be
+settled. Start a design document for the final server architecture and its parts, with specific detail about
+the interfaces and contracts between the parts." The recorder: given to a subagent as one new crate in
+`function-blocks.draft/`, with the realtime and port crates not to be changed. The document: started as
+`server-architecture.md` (the parts; the start; the configuration with function blocks and virtual signals;
+the machine file; the device, bus and port interfaces with their contracts; one cycle; failures; what changed
+against the split proposal; open points in a proposed order). Each item carries decided with its date, built,
+carried over or open. The split proposal is not edited.
+
+**Code blocks in the design document (2026-12-16).** You: "I'd like to have code blocks for every part to make
+them concrete in the design and so that I can review the usage and interfaces." Added to every section of
+`server-architecture.md` that describes an interface: the signatures and a usage example, taken from
+`function-blocks.draft/` with the file named above each block. Two blocks are not the trial's: the `main` on a
+real ring (a sketch; its front-end step and the block in *Front end and clients* are the prototype's gRPC
+entry, which the trial does not have).
+
+**Overview at the start of the design document (2026-12-16).** You: "I would like to have the extremely
+high-level overview at the start, for example the crates, what a machine would use or how the systems interact
+as a whole. Could a diagram help?" Added an *Overview* section before *The parts* with two diagrams
+(`server-overview.puml`: `server-crates.svg`, the crates and their dependencies as the trial's `Cargo.toml`
+files give them; `server-runtime.svg`, one process at the start and while it runs) and a table of what a
+machine's server crate takes from the generic part. Also asked and answered: a machine file does not exclude
+building in code, but in the trial a device comes wholly from one of the two (devices are added in ring order,
+and a device's signals are given with it).
+
+**Bus recorder built (2026-12-16).** The subagent's crate `function-blocks.draft/crates/ethercat-bus-recorder/`
+(its account: that crate's `README.md`). Checked here: the workspace's tests pass with the new crate; no file
+of `ethercat-realtime` or `ethercat-port` is newer than the recorder's start; two recordings of the simulated
+ring to PRE-OP compare equal, an edited answer is reported as a difference with a non-zero exit code, and a
+call without `--sim` or `--interface` opens nothing. Not checked: the path on a real interface, which compiles
+and never ran. Found by it:
+- The static build for the rig's PC fails in `ethercat-realtime/src/runtime.rs` at the `libc::sched_param`
+  literal (musl's struct has more fields); the same fault and fix as in the loopback spike. Not fixed, the
+  realtime crate was not the subagent's to change.
+- A recording to PRE-OP is not read-only on the real ring: the drivers make their start-up writes, among them
+  the iX7NH's parameters that the drive saves when they differ.
+- A refused SDO will always show as a difference: the real bus turns every SDO error into text
+  (`ethercrab_bus.rs`), the simulated ring gives the abort code.
+- Its own choices, open: a PRE-OP recording stops before the process data mapping, so it lacks the mapping,
+  the image sizes and the writes before SAFE-OP; the recorder depends on `polymx-machine` and so is that
+  machine's tool, not a generic one.
+
+**The design document cut down to what is final (2026-12-16).** You: "I'd like the final design document to be
+readable for people that know only the 0.0.5 design, so the high level overview of the systems will have to be
+laid out at the start. Think of it as a pitch or a presentation with some extra text. For the parts of the
+design that are not settled yet, replace the whole section with a `# TODO: section about the part` so the
+document does not contain any information that is not considered final." Done as: `server-architecture.md`
+rewritten (0.0.5 against the split in one page with two diagrams, why, terms, the parts, where each piece of
+0.0.5 goes, `main`, function blocks, virtual signals, the machine file, one cycle, testing). Taken as settled:
+what you decided, with the dates in this log and in `split-design-discussion.md` (*Made*). Replaced by a TODO
+heading, their text moved to `server-architecture.unsettled.md`: a ring that does not match; the machine
+file's format and where the ring is listed; the device family interface; the bus interface; the port's
+contract; the front end and the client protocol; a quiet client; a stop path; failures; machine logic above the
+port; diagnostics and SDO access; converting 0.0.5. Claude's own calls in this, for you to correct: the bus and
+port interfaces count as not settled in their detail (carried over, never confirmed), while "a bus interface
+with a real and a simulated ring" and "commands down, state and events up" are stated as settled; small open
+points inside settled sections (a function moving an axis, numeric virtual signals, the name "guard") are left
+out of the document and stay in the unsettled file's *Open points*. New diagram `server-today.svg` (0.0.5 at the
+same height as the other two); the mailbox thread is no longer drawn.
+
+**Decisions after the first read of the final document (2026-12-16).** You: "The bus and port interface is
+accepted. Function blocks can do anything. Virtual signals can have values other than bools, just like any
+sensor. Guard stays as a name only for specific function blocks that can reject commands (mostly for machine
+protection). The names are provisional, these places should have a `// provisional name` comment or something
+similar. The notes have become mixed with quite a lot of old information and drafts, try to collect only the
+most recent and put the others in `old/`. The recording is postponed for now." Done as:
+- `server-architecture.md`: the bus and the port are sections again (their text from the unsettled file, without
+  its open paragraph on "applied", which stays there); function blocks may read and set every kind of target,
+  axes included; a guard is a function block that rejects commands, and `on_command` adds one; a virtual
+  signal's kind follows from its initial value; every code block says which of its names are settled, the rest
+  being provisional; the crate names are marked provisional; the sentence on the recorder is out.
+- Claude's rendering, not built and not yours: `io.set` on an axis taking an `AxisCommand`, and
+  `virtual_signal<T>` giving a `Virtual<T>`. The draft is behind on both and on the name "guard" (`TODO.md`).
+- Settled names as Claude took them from your words: `on_cycle`, `on_command`, `sequence`, `read`, `set`,
+  `wait_cycles`, `until`, `virtual_signal`, `client_writable`.
+- Notes: 38 entries of the split design moved to `old/`, listed by `ls old/`; kept beside the design document:
+  the two logs, `generic-polymx-split.md` (which `decisions.md` names), `composition-layer.md`, the draft.
+  `composition-layer.md` belongs to the other chat and was not edited; it names the review sheet, the proposal,
+  the redraft and `capability-set-options.md` by their old paths.
+- The recorder: postponed; nothing changed in it.
+

@@ -1,0 +1,19 @@
+[package]
+name = "polymx-machine"
+description = "Stand-in for the machine's own repository: the device models it composes, its function blocks and its machine file, translated from the 0.0.5 server's files"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-realtime.workspace = true
+ethercat-machine-file.workspace = true
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+ethercat-devices-jat = { path = "../ethercat-devices-jat", features = ["machine-file"] }
+ethercat-devices-ls = { path = "../ethercat-devices-ls", features = ["machine-file"] }
+ethercat-devices-micro-epsilon = { path = "../ethercat-devices-micro-epsilon" }
+toml.workspace = true
+
+[dev-dependencies]
+ethercat-port.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }

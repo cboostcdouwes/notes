@@ -1,0 +1,27 @@
+# A test machine: three ILR1040 distance sensors on an EL6224's first three ports.
+
+machine = "distance"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL6224"
+sensor = "ILR1040"
+sensors = 3
+
+[signal.DistanceA]
+device = 1
+kind = "measurement"
+port = 0
+
+[signal.DistanceB]
+device = 1
+port = 1
+
+[signal.DistanceC]
+device = 1
+port = 2

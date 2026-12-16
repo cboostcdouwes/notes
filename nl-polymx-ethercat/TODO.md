@@ -8,7 +8,7 @@
 - [ ] Answer the open questions (PolyMX guard list, latch/reset, panic policy, control model, session stream, names,
       fault history scale)
 - [ ] P1: move into `generic/` and `polymx/` with no behavior change
-- [ ] Answer the six open questions in `generic-api-proposals.md` (rule language, transport, "Applied", commanding
+- [ ] Answer the six open questions in `old/generic-api-proposals.md` (rule language, transport, "Applied", commanding
       clients, runtime mailbox access; capabilities answered 2026-11-11: closed). R9 wording confirmed 2026-11-11
 - [ ] Split proposal: state, decisions and open points of the 2026-11-11 review are in
       `ecomodul/HANDOFF.md`. Pending there: whether GA1 is reversed (a commanding client that stops polling
@@ -53,24 +53,24 @@
 - [ ] Before the prototype's `EthercrabBus` meets a ring: add the working-counter check (0.0.5's exchange
       integrity), then a read-only start on the bench
 - [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
-- [ ] Design discussion on the split: review `split-design-discussion.md` (reworked 2026-12-15 to the user's
+- [ ] Design discussion on the split: review `old/split-design-discussion.md` (reworked 2026-12-15 to the user's
       list of review points, in sections from the shape down; blocks not on that list are in
-      `split-design-discussion.parked.md`); diagrams made 2026-12-15 as Graphviz files (`proposal-cycle.dot`,
-      `proposal-config-start.dot`, `proposal-driver-interface.dot`, `proposal-simulation.dot`,
-      `proposal-composition-layer.dot`)
+      `old/split-design-discussion.parked.md`); diagrams made 2026-12-15 as Graphviz files (`old/proposal-cycle.dot`,
+      `old/proposal-config-start.dot`, `old/proposal-driver-interface.dot`, `old/proposal-simulation.dot`,
+      `old/proposal-composition-layer.dot`)
 - [ ] Choose which fundamental questions under the split design to work on first
-      (`split-design-fundamental-questions.md`, list started 2026-12-15; question 1, GA1, is contested)
+      (`old/split-design-fundamental-questions.md`, list started 2026-12-15; question 1, GA1, is contested)
 - [ ] Composition layer between the port and the gRPC part (`composition-layer.md`, 2026-12-15): Claude's proposal
       for combined axes, the light curve and the lift offset outside the realtime part; nothing decided, no design
       run. The note is the shared state for the chats on the split design; its four open questions are the user's
 - [ ] Design research on device support growth (`device-support-growth.md`, started 2026-12-14; proposal known
       limit 11): round 2 done, no decision yet. Delivered for the discussion: the frontier overviews
-      (`device-support-growth.overview-{own,ethercat,wide}.md`), two drafts (`device-support-growth.draft/`), the
+      (`device-support-growth.overview-{own,ethercat,wide}.md`), two drafts (`old/device-support-growth.draft/`), the
       all-Beckhoff finding (`beckhoff-catalogue-coverage.md`). Round 2's answers recorded (D14b: wiring from the machine file, ring
       may be static; D16: machine-brought devices not needed now; D13 counts all shared period code). Next: pick a
       design in the discussion; K6's return is not drafted. Open children without a log: kinds for a capability no
       kind covers; shared axis logic
-      Spike (`device-support-growth.spike/`, 2026-12-14, simulated ring only): every device of the machine ported
+      Spike (`old/device-support-growth.spike/`, 2026-12-14, simulated ring only): every device of the machine ported
       onto the device interface, whole ring in one test, 224 tests pass; results in the log's section *The spike*,
       the frontier re-scored after two independent checks (O2 now dominated; D1 partly for every other design);
       the three overviews updated. Open from it: a run on the rig; the places where the interface
@@ -79,11 +79,53 @@
       has evidence (a port edit per device family).
       Raised on the walkthrough (2026-12-14): requirement D17 (device code holds only what the hardware and the
       guards need), not scored yet; its reach is open question 12 in the log.
-      Redraft (`device-support-growth.redraft/`, 2026-12-14, simulated ring only): the spike with one binder for
+      Redraft (`old/device-support-growth.redraft/`, 2026-12-14, simulated ring only): the spike with one binder for
       devices and rules, no declared image sizes, test-built simulated rings, and conditions as targets with
       change events; every device ported again, all tests pass; results in the log's section *The redraft*, the
       three overviews updated. Open from it: scoring it and the two independent checks (open question 13); who
       chooses what is watched for changes (open question 14).
+
+- [x] Ring loopback spike (`old/ring-loopback.spike/`, 2026-12-16): output 4 of the EL2008 at ring index 5 wired to
+      input 4 of the EL1008 at ring index 2 (terminal labels, from 1). Written, its tests pass, built as a static
+      binary, copied to `polymx-qc:~/ethercat-split-spikes/` (2026-12-16, over the user's open connection). Run once
+      there 2026-12-16 with the safety tripped (server stopped for it and started again): `RESULTS.md`. Open: the
+      3 ms between falling and rising edges; a run with `--priority`; shorter periods.
+
+- [ ] Design document `server-architecture.md` (started 2026-12-16; cut down to what is settled the same day,
+      written for readers of 0.0.5): every `TODO:` heading in it is a part still to settle. The working text of
+      those parts and the list *Open points* are in `server-architecture.unsettled.md`. Diagrams:
+      `server-overview.puml`.
+- [ ] Bus recorder (`function-blocks.draft/crates/ethercat-bus-recorder/`, started 2026-12-16): a one-time check
+      of the simulated devices against the real ring's start-up; a tool beside the server. Built and checked
+      on the simulated ring 2026-12-16 (`device-support-growth.rounds.md`, *Bus recorder built*). Open before
+      a rig run: whether a PRE-OP recording should run up to SAFE-OP; the start-up
+      writes it makes on the real ring. A run on the rig is the user's to approve. **Postponed** by the user
+      2026-12-16.
+- [x] Notes of the split design sorted (2026-12-16): superseded proposals, review sheets, diagrams, spikes and
+      earlier trials are in `old/` (`old/README.md`). `composition-layer.md` was not edited and still names
+      four of the moved files by their old path. Not judged and left in place: `layered-refactor.md`,
+      `library-replacement.md`, `beckhoff-catalogue-coverage.md`, and the notes of other topics.
+- [ ] Function blocks draft (`function-blocks.draft/`, started 2026-12-16): the redraft with rules replaced by
+      `on_cycle`, `on_command`, virtual signals and async sequences, and the configuration built in code with the
+      machine file read by a utility crate. Brief in `BRIEF.md`, result in `REPORT.md`: built, tests pass. Open: the
+      device crates still need `serde` without the feature (embedded profile files); virtual signals are digital only.
+      Behind the decisions of 2026-12-16 (`server-architecture.md`): a function block can do anything, but the
+      draft's `Io` only stops an axis and has no `set` for one; a virtual signal holds a value of any kind, the
+      draft's hold a bool; "guard" as the name of a function block that rejects commands is used nowhere in it.
+      Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).
+- [ ] End-to-end latency test for a client (the user's pick, 2026-12-16): a client writes the looped output and
+      watches the looped input over gRPC, so the write, its outcome and the change event are all in the path.
+      Nothing written. Needs a gRPC front end on the new design (none in `function-blocks.draft/`); a baseline on
+      0.0.5 needs only names for the two loop channels in a bench machine file. Demonstrations proposed beside it,
+      not written either: a running light over the lamps, and a delayed reaction to a passing object.
+- [ ] Demonstrations on the rig with the draft (the user's direction, 2026-12-16; the 0.0.5 system is not
+      edited). Built 2026-12-16, simulated ring only: `Config::allow_undeclared_devices` (ring devices nothing
+      declares stay in PRE-OP) with the machine file's key of the same name; `crates/polymx-demos/` with its
+      own machine file, the sorter and the comet as function blocks, one binary each and a console in place of
+      a front end; static binaries build. Its `README.md` has the steps for the rig. Open: a first run on the
+      rig, which is the user's to do or approve (it is also the first run of the draft's real bus); whether
+      the lamps take the comet's switching; the port's description does not show the devices left in PRE-OP
+      (the start logs them); `server-architecture.unsettled.md` still calls the flag not designed.
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 

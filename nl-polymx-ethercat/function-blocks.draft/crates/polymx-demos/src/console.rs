@@ -1,0 +1,392 @@
+//! What stands in for a front end until one exists: it takes the port, sends every typed line
+//! `<signal> on|off` as a command and prints the outcomes and the changes of the signals a
+//! demonstration watches, each with its cycle.
+//!
+//! On the simulated ring a line that names a wired input sets that input's level instead, in
+//! place of the field wiring.
+
+use crate::{simulated_ring, wiring};
+use ethercat_devices_beckhoff::SimTerminal;
+use ethercat_machine_file::Machine;
+use ethercat_port::{
+    Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, TargetId,
+    TargetKind, Value,
+};
+use ethercat_realtime::{Config, RealtimeConfig, SimBus, SimHandle, start};
+use std::collections::HashMap;
+use std::error::Error;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+
+/// What every demonstration's command line starts with.
+pub const USAGE: &str = "<machine file> (--sim | --interface <name>) [--priority <1-99>]";
+
+/// Cycles the demonstration keeps running after it was asked to end, for its last commands.
+const CLOSING_CYCLES: u32 = 20;
+
+pub enum Ring {
+    Simulated,
+    Interface(String),
+}
+
+/// A demonstration's command line.
+pub struct Arguments {
+    pub machine: PathBuf,
+    pub ring: Ring,
+    /// `SCHED_FIFO` priority of the cycle thread, with all memory locked.
+    pub priority: Option<i32>,
+    /// The demonstration's own options, each a number.
+    numbers: HashMap<String, u64>,
+}
+
+impl Arguments {
+    /// Reads the process's arguments. `own` names the options of the demonstration itself, each
+    /// of which takes a number.
+    pub fn parse(own: &[&str]) -> Result<Arguments, String> {
+        Arguments::read(std::env::args().skip(1), own)
+    }
+
+    pub fn read(
+        arguments: impl IntoIterator<Item = String>,
+        own: &[&str],
+    ) -> Result<Arguments, String> {
+        let (mut machine, mut ring, mut priority) = (None, None, None);
+        let mut numbers = HashMap::new();
+        let mut arguments = arguments.into_iter();
+        while let Some(argument) = arguments.next() {
+            let mut value = || {
+                let value = arguments.next();
+                value.ok_or_else(|| format!("{argument} needs a value"))
+            };
+            let number = |value: String| {
+                let number = value.parse::<u64>();
+                number.map_err(|_| format!("{argument} needs a number, not {value}"))
+            };
+            match argument.as_str() {
+                "--sim" => ring = Some(Ring::Simulated),
+                "--interface" => ring = Some(Ring::Interface(value()?)),
+                "--priority" => priority = Some(number(value()?)? as i32),
+                option if own.contains(&option) => {
+                    numbers.insert(argument.clone(), number(value()?)?);
+                }
+                option if option.starts_with("--") => return Err(format!("unknown option {option}")),
+                _ if machine.is_none() => machine = Some(PathBuf::from(&argument)),
+                _ => return Err(format!("unexpected argument {argument}")),
+            }
+        }
+        Ok(Arguments {
+            machine: machine.ok_or("no machine file given")?,
+            ring: ring.ok_or("give --sim or --interface <name>")?,
+            priority,
+            numbers,
+        })
+    }
+
+    /// The number given for one of the demonstration's own options.
+    pub fn number(&self, option: &str) -> Option<u64> {
+        self.numbers.get(option).copied()
+    }
+}
+
+/// Prints what the realtime part logs, such as the devices it leaves in PRE-OP.
+struct PrintedLog;
+
+impl log::Log for PrintedLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!("{}: {}", record.level(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+fn end_on_signals() {
+    extern "C" fn stop(_signal: libc::c_int) {
+        STOP.store(true, Ordering::Relaxed);
+    }
+    // SAFETY: the handler only stores to an atomic.
+    unsafe {
+        libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, stop as *const () as libc::sighandler_t);
+    }
+}
+
+#[cfg(not(unix))]
+fn end_on_signals() {}
+
+#[cfg(feature = "ethercrab")]
+fn start_on_interface(
+    interface: &str,
+    config: Config,
+    realtime: RealtimeConfig,
+) -> Result<(Port, ethercat_realtime::CycleThread), Box<dyn Error>> {
+    let bus = ethercat_realtime::EthercrabBus::open(interface)?;
+    Ok(start(config, bus, realtime)?)
+}
+
+#[cfg(not(feature = "ethercrab"))]
+fn start_on_interface(
+    _interface: &str,
+    _config: Config,
+    _realtime: RealtimeConfig,
+) -> Result<(Port, ethercat_realtime::CycleThread), Box<dyn Error>> {
+    Err("built without the `ethercrab` feature: only --sim is available".into())
+}
+
+/// Starts the machine on the ring the arguments name and serves the console until `quit` is
+/// typed or the process is asked to end. Changes of the `watch` signals are printed. The
+/// `closing` commands are sent before the cycle stops.
+pub fn run(
+    arguments: &Arguments,
+    machine: &Machine,
+    config: Config,
+    watch: &[&str],
+    closing: &[(&str, bool)],
+) -> Result<(), Box<dyn Error>> {
+    // Fails only when a logger is installed already, which then prints instead.
+    if log::set_logger(&PrintedLog).is_ok() {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+    let realtime = RealtimeConfig {
+        priority: arguments.priority,
+        lock_memory: arguments.priority.is_some(),
+        ..RealtimeConfig::default()
+    };
+    let (port, cycle, sim) = match &arguments.ring {
+        Ring::Simulated => {
+            let (bus, sim) = SimBus::with_ring(simulated_ring(machine), config.period());
+            let (port, cycle) = start(config, bus, realtime)?;
+            (port, cycle, Some(sim))
+        }
+        Ring::Interface(interface) => {
+            let (port, cycle) = start_on_interface(interface, config, realtime)?;
+            (port, cycle, None)
+        }
+    };
+    let Port {
+        description,
+        commands,
+        mut updates,
+        ..
+    } = port;
+
+    describe(&description);
+    if !description.ring_mismatches.is_empty() {
+        cycle.stop();
+        cycle.join();
+        let mismatches = description.ring_mismatches.join("; ");
+        return Err(format!("the ring is not the machine's: {mismatches}").into());
+    }
+    println!("type `<signal> on|off`, or `quit`");
+
+    end_on_signals();
+    let (typed, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lines().map_while(Result::ok) {
+            if typed.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    let name = |target: TargetId| description.targets[usize::from(target)].name.as_str();
+    let watched: Vec<TargetId> = watch
+        .iter()
+        .filter_map(|name| description.target(name))
+        .collect();
+    let mut sender = Sender {
+        commands,
+        sent: HashMap::new(),
+        next_id: 0,
+    };
+    // The cycle of the last change printed, to show how many cycles lie between two of them.
+    let mut last_change: Option<u64> = None;
+    // Counts down once the demonstration was asked to end.
+    let mut closing_left = None;
+    let mut last = None;
+    while let Some(update) = updates.wait() {
+        for event in update.events {
+            match event {
+                Event::Outcome {
+                    id,
+                    outcome,
+                    period,
+                } => {
+                    let text = sender.sent.remove(&id).unwrap_or_default();
+                    println!("cycle {period}: {text}: {}", told(&description, outcome));
+                }
+                Event::Changed {
+                    target,
+                    value,
+                    period,
+                } if watched.contains(&target) => {
+                    let since = last_change.map_or(String::new(), |last| {
+                        format!(" (+{})", period - last)
+                    });
+                    println!("cycle {period}{since}: {} = {}", name(target), shown(value));
+                    last_change = Some(period);
+                }
+                Event::Changed { .. } => {}
+            }
+        }
+        if update.events_lost > 0 {
+            println!("{} change events were lost", update.events_lost);
+        }
+        last = Some((update.state.period, update.state.bus));
+
+        match &mut closing_left {
+            Some(0) => break,
+            Some(left) => *left -= 1,
+            None => {
+                let mut quit = STOP.load(Ordering::Relaxed);
+                for line in lines.try_iter() {
+                    let text = line.trim();
+                    match typed_line(text, &description) {
+                        Typed::Quit => quit = true,
+                        Typed::Nothing => {}
+                        Typed::Unknown(problem) => println!("{problem}"),
+                        Typed::Level(target, level) => {
+                            let field = sim.as_ref().filter(|_| wired_input(&description, target));
+                            match (field, wiring(machine, name(target))) {
+                                (Some(sim), Some((position, channel))) => {
+                                    set_field_input(sim, position, channel, level);
+                                    println!("simulated wiring: {text}");
+                                }
+                                _ => sender.send(text, target, level),
+                            }
+                        }
+                    }
+                }
+                if quit {
+                    for (signal, level) in closing {
+                        let text = format!("{signal} {}", shown(Value::Digital(*level)));
+                        match description.target(signal) {
+                            Some(target) => sender.send(&text, target, *level),
+                            None => println!("no signal {signal}"),
+                        }
+                    }
+                    closing_left = Some(CLOSING_CYCLES);
+                }
+            }
+        }
+    }
+
+    cycle.stop();
+    cycle.join();
+    if let Some((period, bus)) = last {
+        println!(
+            "{period} cycles; {} failed exchanges; {} cycles overrun; the cycle functions took at most {:?}",
+            bus.failed_exchanges, bus.overruns, bus.functions_max
+        );
+    }
+    Ok(())
+}
+
+/// Sends commands and keeps each as it was typed until its outcome comes.
+struct Sender {
+    commands: Commands,
+    sent: HashMap<CommandId, String>,
+    next_id: CommandId,
+}
+
+impl Sender {
+    fn send(&mut self, text: &str, target: TargetId, level: bool) {
+        self.next_id += 1;
+        let command = Command {
+            id: self.next_id,
+            target,
+            value: Value::Digital(level),
+        };
+        match self.commands.submit(command) {
+            Ok(()) => drop(self.sent.insert(self.next_id, text.to_owned())),
+            Err(full) => println!("{text}: {full}"),
+        }
+    }
+}
+
+/// Whether the target is an input a terminal reads, which only the field wiring sets.
+fn wired_input(description: &Description, target: TargetId) -> bool {
+    let target = &description.targets[usize::from(target)];
+    target.kind == TargetKind::DigitalIn && target.origin == Origin::Wired
+}
+
+fn set_field_input(sim: &SimHandle, position: u16, channel: u8, level: bool) {
+    sim.with_device::<SimTerminal, _>(position, |terminal| terminal.set_input(channel, level));
+}
+
+/// The machine as the port describes it.
+fn describe(description: &Description) {
+    println!(
+        "machine {}, period {:?}",
+        description.machine, description.period
+    );
+    for target in &description.targets {
+        let place = match target.device {
+            Some(position) => format!("ring position {position}"),
+            None => "virtual".to_owned(),
+        };
+        println!("  {:<20} {:<12} {place}", target.name, target.kind.name());
+    }
+    for function in &description.functions {
+        println!("  function block {}", function.name);
+    }
+}
+
+enum Typed {
+    Level(TargetId, bool),
+    Quit,
+    Nothing,
+    Unknown(String),
+}
+
+fn typed_line(line: &str, description: &Description) -> Typed {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    match words[..] {
+        [] => Typed::Nothing,
+        ["quit" | "q"] => Typed::Quit,
+        [signal, level] => {
+            let level = match level {
+                "on" | "1" | "true" => true,
+                "off" | "0" | "false" => false,
+                other => return Typed::Unknown(format!("`{other}` is neither on nor off")),
+            };
+            match description.target(signal) {
+                Some(target) => Typed::Level(target, level),
+                None => Typed::Unknown(format!("no signal {signal}")),
+            }
+        }
+        _ => Typed::Unknown("type `<signal> on|off`, or `quit`".to_owned()),
+    }
+}
+
+fn shown(value: Value) -> String {
+    match value {
+        Value::Digital(true) => "on".to_owned(),
+        Value::Digital(false) => "off".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// A command's outcome in words, a function block by its name.
+fn told(description: &Description, outcome: Outcome) -> String {
+    let function = |id| description.functions[usize::from(id)].name.as_str();
+    match outcome {
+        Outcome::Applied => "applied".to_owned(),
+        Outcome::Rejected(Reason::Refused { function: by, why }) => {
+            format!("refused by {}: {why}", function(by))
+        }
+        Outcome::Rejected(Reason::Overridden { function: by }) => {
+            format!("overridden by {}", function(by))
+        }
+        Outcome::Rejected(reason) => format!("rejected: {reason:?}"),
+    }
+}

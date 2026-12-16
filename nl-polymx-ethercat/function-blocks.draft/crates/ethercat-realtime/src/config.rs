@@ -1,0 +1,333 @@
+//! The configuration a machine's code builds before the start: the devices with their named
+//! signals, the virtual signals, and the function blocks. Everything a function block needs at
+//! run time is asked from here by name and captured by its closures as typed handles.
+//!
+//! No call here returns an error: a problem is kept, and the start reports every one of them
+//! together before it touches the bus. A handle given out for a name with a problem is never
+//! used, because that start fails.
+
+use crate::bind::{Binder, Signal};
+use crate::device::{DeviceSlot, Factory, Local};
+use crate::io::{
+    AnalogOutput, Axis, Binding, Input, Io, Measured, Output, Owner, SequenceIo, Virtual,
+};
+use ethercat_port::{
+    Command, FunctionId, FunctionInfo, Origin, TargetId, TargetInfo, TargetKind, Value,
+};
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
+
+/// Why an `on_command` function refuses a command. The client gets it with the function's name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refusal(pub &'static str);
+
+pub(crate) type CycleFunction = Box<dyn FnMut(&Io)>;
+pub(crate) type CommandFunction = Box<dyn FnMut(&Io, &Command) -> Result<(), Refusal> + Send>;
+type SequenceFuture = Pin<Box<dyn Future<Output = ()>>>;
+
+/// A function the cycle calls in every period, as the configuration holds it until the start.
+pub(crate) enum EveryCycle {
+    Function(Box<dyn FnMut(&Io) + Send>),
+    /// Makes the sequence's future, on the thread that runs the cycle.
+    Sequence(Box<dyn FnOnce(SequenceIo) -> SequenceFuture + Send>),
+}
+
+/// The cycle's own target: the last exchange failed.
+pub(crate) const EXCHANGE_FAILED: usize = 0;
+
+pub struct Config {
+    pub(crate) name: String,
+    pub(crate) period: Duration,
+    /// In ring order.
+    pub(crate) devices: Vec<DeviceSlot>,
+    /// The first ring position a device can still be added at.
+    next_position: u16,
+    /// Per target, in description order.
+    pub(crate) targets: Vec<TargetInfo>,
+    pub(crate) initial: Vec<Value>,
+    pub(crate) bindings: Vec<Binding>,
+    pub(crate) functions: Vec<FunctionInfo>,
+    /// In the order added, which is the order they are called in.
+    pub(crate) every_cycle: Vec<(FunctionId, EveryCycle)>,
+    pub(crate) every_command: Vec<(FunctionId, CommandFunction)>,
+    pub(crate) allow_undeclared: bool,
+    pub(crate) errors: Vec<String>,
+}
+
+impl Config {
+    /// A machine without devices, exchanging with its ring once per `period`.
+    pub fn new(name: &str, period: Duration) -> Config {
+        let mut errors = Vec::new();
+        if period.is_zero() {
+            errors.push("the period must be above 0".to_owned());
+        }
+        Config {
+            name: name.to_owned(),
+            period,
+            devices: Vec::new(),
+            next_position: 0,
+            targets: vec![TargetInfo {
+                name: "bus.exchange_failed".to_owned(),
+                kind: TargetKind::DigitalIn,
+                origin: Origin::Virtual,
+                device: None,
+                group: None,
+                range: None,
+                unit: None,
+            }],
+            initial: vec![Value::Digital(false)],
+            bindings: vec![Binding {
+                owner: Owner::Reading,
+                local: 0,
+            }],
+            functions: Vec::new(),
+            every_cycle: Vec::new(),
+            every_command: Vec::new(),
+            allow_undeclared: false,
+            errors,
+        }
+    }
+
+    /// Adds the device at a ring position: its model, the model's configuration, and its named
+    /// signals. Devices are added in ring order, and every device on the ring is added, couplers
+    /// included: the start compares them with what it finds on the ring. A ring device that was
+    /// not added keeps the ring in PRE-OP, unless
+    /// [`allow_undeclared_devices`](Self::allow_undeclared_devices) was called.
+    pub fn device<F: Factory>(
+        &mut self,
+        position: u16,
+        model: &str,
+        factory: F,
+        config: F::Config,
+        signals: Vec<Signal<F::Wiring>>,
+    ) {
+        let at = format!("position {position} ({model})");
+        if position < self.next_position {
+            self.errors.push(format!(
+                "{at}: devices are added in ring order, and position {} is the first still free",
+                self.next_position
+            ));
+            return;
+        }
+        self.next_position = position + 1;
+        if !factory.models().contains(&model) {
+            self.errors.push(format!(
+                "{at}: not a model of this factory (its models: {})",
+                factory.models().join(", ")
+            ));
+            return;
+        }
+        let label = format!("{model}@{position}");
+        let declared = self.targets.len();
+        let mut binder = Binder {
+            label: &label,
+            position,
+            taken: vec![false; signals.len()],
+            signals: &signals,
+            targets: &mut self.targets,
+            initial: &mut self.initial,
+            own: Vec::new(),
+        };
+        match factory.bind(model, config, &mut binder) {
+            Ok(device) => {
+                let untaken = signals.iter().zip(&binder.taken);
+                let unused: Vec<String> = untaken
+                    .filter(|(_, taken)| !**taken)
+                    .map(|(signal, _)| {
+                        format!("{at}: the device has no use for the signal {}", signal.name)
+                    })
+                    .collect();
+                let own = binder.own;
+                self.errors.extend(unused);
+                self.bindings.extend((0..own.len()).map(|local| Binding {
+                    owner: Owner::Device(self.devices.len()),
+                    local: local as Local,
+                }));
+                let model = model.to_owned();
+                self.devices.push(DeviceSlot {
+                    position,
+                    model: model.clone(),
+                    is: Box::new(move |found| factory.is(&model, found)),
+                    device,
+                    targets: own.into(),
+                    inputs: Box::new([]),
+                    outputs: Box::new([]),
+                });
+            }
+            Err(error) => {
+                // What a failed bind declared is dropped, so later errors name real targets.
+                self.targets.truncate(declared);
+                self.initial.truncate(declared);
+                self.errors.push(format!("{at}: {error}"));
+            }
+        }
+    }
+
+    /// Lets the machine start on a ring that holds devices nothing declares, for a test bench or
+    /// a trial on part of a ring. Each such device stays in PRE-OP, where it exchanges no
+    /// process data and drives no output, and the start logs it. A declared position that holds
+    /// another device, or none, still keeps the whole ring in PRE-OP.
+    pub fn allow_undeclared_devices(&mut self) {
+        self.allow_undeclared = true;
+    }
+
+    /// Keeps a problem the start reports with every other one, before it touches the bus.
+    pub fn problem(&mut self, problem: impl std::fmt::Display) {
+        self.errors.push(problem.to_string());
+    }
+
+    pub fn period(&self) -> Duration {
+        self.period
+    }
+
+    /// Every target declared so far: the devices' signals and conditions, the virtual signals.
+    pub fn targets(&self) -> &[TargetInfo] {
+        &self.targets
+    }
+
+    // -- handles --
+
+    pub fn input(&mut self, name: &str) -> Input {
+        Input(self.resolve(name, Some(TargetKind::DigitalIn)))
+    }
+
+    pub fn output(&mut self, name: &str) -> Output {
+        Output(self.resolve(name, Some(TargetKind::DigitalOut)))
+    }
+
+    pub fn analog_output(&mut self, name: &str) -> AnalogOutput {
+        AnalogOutput(self.resolve(name, Some(TargetKind::AnalogOut)))
+    }
+
+    pub fn axis(&mut self, name: &str) -> Axis {
+        Axis(self.resolve(name, Some(TargetKind::Axis)))
+    }
+
+    pub fn measurement(&mut self, name: &str) -> Measured {
+        Measured(self.resolve(name, Some(TargetKind::Measurement)))
+    }
+
+    /// Any target, to recognise it in a command.
+    pub fn target(&mut self, name: &str) -> TargetId {
+        self.resolve(name, None)
+    }
+
+    pub(crate) fn kind_of(&self, name: &str) -> Option<TargetKind> {
+        let target = self.targets.iter().find(|target| target.name == name)?;
+        Some(target.kind)
+    }
+
+    fn resolve(&mut self, name: &str, kind: Option<TargetKind>) -> TargetId {
+        let Some(id) = self.targets.iter().position(|target| target.name == name) else {
+            self.errors.push(format!("no target named {name}"));
+            return 0;
+        };
+        let found = self.targets[id].kind;
+        if let Some(kind) = kind
+            && kind != found
+        {
+            self.errors.push(format!(
+                "{name} is a {}, not a {}",
+                found.name(),
+                kind.name()
+            ));
+        }
+        id as TargetId
+    }
+
+    // -- virtual signals --
+
+    /// Makes a digital signal no terminal backs, starting at `initial`. Every function reads and
+    /// sets it; a client reads and watches it.
+    pub fn virtual_signal(&mut self, name: &str, initial: bool) -> NewVirtual<'_> {
+        let id = self.targets.len();
+        self.targets.push(TargetInfo {
+            name: name.to_owned(),
+            kind: TargetKind::DigitalIn,
+            origin: Origin::Virtual,
+            device: None,
+            group: None,
+            range: None,
+            unit: None,
+        });
+        self.initial.push(Value::Digital(initial));
+        self.bindings.push(Binding {
+            owner: Owner::Reading,
+            local: 0,
+        });
+        NewVirtual {
+            info: &mut self.targets[id],
+            handle: Virtual(id as TargetId),
+        }
+    }
+
+    // -- function blocks --
+
+    /// Calls `function` in every period, after the clients' commands, also when the exchange
+    /// failed. Functions run in the order added.
+    pub fn on_cycle(&mut self, name: &str, function: impl FnMut(&Io) + Send + 'static) {
+        let id = self.function(name);
+        self.every_cycle
+            .push((id, EveryCycle::Function(Box::new(function))));
+    }
+
+    /// Calls `function` for every command of a client, before the command reaches its target.
+    /// Functions run in the order added; the first `Err` refuses the command and ends it, and
+    /// without one the command is applied after the last function.
+    pub fn on_command(
+        &mut self,
+        name: &str,
+        function: impl FnMut(&Io, &Command) -> Result<(), Refusal> + Send + 'static,
+    ) {
+        let id = self.function(name);
+        self.every_command.push((id, Box::new(function)));
+    }
+
+    /// Runs `start`'s future as a cycle function: in every period, at its place among the
+    /// functions added with [`on_cycle`](Self::on_cycle), from where it waited to its next wait.
+    /// Once the future ends nothing is run for it any more.
+    pub fn sequence<F, S>(&mut self, name: &str, start: F)
+    where
+        F: FnOnce(SequenceIo) -> S + Send + 'static,
+        S: Future<Output = ()> + 'static,
+    {
+        let id = self.function(name);
+        let start = move |io| -> SequenceFuture { Box::pin(start(io)) };
+        self.every_cycle
+            .push((id, EveryCycle::Sequence(Box::new(start))));
+    }
+
+    /// The block's entry in the description. Functions added under one name are one block.
+    fn function(&mut self, name: &str) -> FunctionId {
+        let known = self.functions.iter().position(|info| info.name == name);
+        let id = known.unwrap_or_else(|| {
+            self.functions.push(FunctionInfo {
+                name: name.to_owned(),
+            });
+            self.functions.len() - 1
+        });
+        id as FunctionId
+    }
+}
+
+/// A virtual signal just made. Say who writes it to get its handle.
+#[must_use = "finish with `read_only()` or `client_writable()` to get the signal's handle"]
+pub struct NewVirtual<'a> {
+    info: &'a mut TargetInfo,
+    handle: Virtual,
+}
+
+impl NewVirtual<'_> {
+    /// Only functions set it. A client's write is refused, and to a client it shows as an input.
+    pub fn read_only(self) -> Virtual {
+        self.handle
+    }
+
+    /// A client writes it too. Such a write is a command like any other: it passes every
+    /// `on_command` function. To a client the signal shows as an output.
+    pub fn client_writable(self) -> Virtual {
+        self.info.kind = TargetKind::DigitalOut;
+        self.handle
+    }
+}

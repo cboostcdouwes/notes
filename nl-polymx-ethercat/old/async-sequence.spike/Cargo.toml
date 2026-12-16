@@ -1,0 +1,7 @@
+# Spike: a function block written as an async function that the cycle polls once per period.
+# Throwaway; no dependencies, no runtime. Run with `cargo test`.
+[package]
+name = "async-sequence"
+version = "0.1.0"
+edition = "2024"
+publish = false
