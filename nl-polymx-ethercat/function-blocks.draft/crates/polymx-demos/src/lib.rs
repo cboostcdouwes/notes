@@ -1,6 +1,7 @@
 //! Demonstrations of function blocks, laid out as a machine's own server crate: the device
-//! families its machine file may name, its function blocks, and one binary per demonstration
-//! whose `main` loads the machine file, adds its function blocks and starts.
+//! families its machine file may name, and one binary per demonstration. A binary's main file
+//! holds its function block, and its `main` loads the machine file, adds the function block and
+//! starts.
 //!
 //! The machine file is `config/machine.toml`. It declares a few plain terminals of the
 //! PolyMX-QC ring and lets every other device stay in PRE-OP.
@@ -8,9 +9,7 @@
 //! No front end exists yet. [`console`] stands in for one: it holds the port, sends what is
 //! typed as commands and prints the events.
 
-pub mod comet;
 pub mod console;
-pub mod sorter;
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_machine_file::{Families, Machine};

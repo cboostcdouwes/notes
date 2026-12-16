@@ -1,9 +1,9 @@
 # polymx-demos
 
 Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring. Laid out as a
-machine's own server crate would be: a machine file (`config/machine.toml`), function blocks in the
-library, and one binary per demonstration whose `main` loads the file, adds its function blocks
-and starts. Never run on hardware so far.
+machine's own server crate would be: a machine file (`config/machine.toml`) and one binary per
+demonstration. A binary's main file holds its function block and its tests, and its `main` loads
+the machine file, adds the function block and starts. Never run on hardware so far.
 
 There is no front end yet. `src/console.rs` stands in for one: it holds the port, sends each typed
 line `<signal> on|off` as a command, and prints every outcome and every change of the signals the
@@ -11,12 +11,12 @@ demonstration watches, with its cycle and the cycles since the change before it.
 
 ## The demonstrations
 
-| Binary | Function block | What to type | What happens |
+| Binary | Main file | What to type | What happens |
 |---|---|---|---|
-| `sorter` | `src/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
-| `comet` | `src/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
+| `sorter` | `src/bin/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
+| `comet` | `src/bin/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
 
-The comet switches each lamp up to once per brightness frame (`FRAME` in `src/comet.rs`, in
+The comet switches each lamp up to once per brightness frame (`FRAME` in `src/bin/comet.rs`, in
 cycles). Whether the lamps take that is not checked.
 
 ## On the simulated ring
@@ -56,4 +56,5 @@ device ends the demonstration before anything goes to OP.
 
     cargo test --offline -p polymx-demos --no-default-features
 
-One test per rule of each function block, on the machine file's ring, simulated.
+One test per rule of each function block, in its main file, on the machine file's ring,
+simulated. `src/testing.rs` is what the two test modules share.
