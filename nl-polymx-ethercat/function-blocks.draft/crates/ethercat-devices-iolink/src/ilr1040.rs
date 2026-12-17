@@ -2,10 +2,10 @@
 //! its bytes mean. Ported from 0.0.5's `drivers/ilr1040.rs` and the sensor's half of
 //! `drivers/el6224.rs`.
 
-use ethercat_devices_beckhoff::{IoLinkSensor, PortSettings};
-use ethercat_port::{Measurement, Quality};
+use crate::{IoLinkSensor, PortSettings, Signal, SignalKind};
+use ethercat_port::{Measurement, Quality, Value};
 
-/// What a master writes into a port's settings block for this sensor.
+/// What a master is told about a port this sensor is fitted to.
 pub(crate) const SETTINGS: PortSettings = PortSettings {
     device_id: 8_019_003,
     vendor_id: 1062,
@@ -13,8 +13,10 @@ pub(crate) const SETTINGS: PortSettings = PortSettings {
     min_cycle_time: 40,
     pd_in_length: 0x85,
     pd_out_length: 0x02,
-    start: 3,
 };
+
+/// The octet of the process data that carries the quality: the last of the six.
+pub(crate) const STATUS_OCTET: usize = 5;
 
 /// The model `ILR1040`.
 pub struct Ilr1040;
@@ -28,34 +30,34 @@ impl IoLinkSensor for Ilr1040 {
         SETTINGS
     }
 
-    /// The 0.0.5 driver states no unit for the distance.
-    fn unit(&self) -> Option<&'static str> {
-        None
+    /// The distance. The 0.0.5 driver states no unit for it.
+    fn signals(&self) -> Vec<Signal> {
+        vec![Signal {
+            name: "distance",
+            kind: SignalKind::Measurement,
+            unit: None,
+        }]
     }
 
     /// The 32-bit measurement, big-endian, at the start of the process data.
-    fn decode(&self, process_data: &[u8], status: u8) -> Measurement {
-        Measurement {
-            value: i32::from_be_bytes([
+    fn decode(&self, process_data: &[u8], values: &mut [Value]) {
+        values[0] = Value::Measurement(Some(Measurement {
+            value: f64::from(i32::from_be_bytes([
                 process_data[0],
                 process_data[1],
                 process_data[2],
                 process_data[3],
-            ]),
-            quality: decode_quality(status),
-        }
+            ])),
+            quality: decode_quality(process_data[STATUS_OCTET]),
+        }));
     }
 }
 
-/// Measurement quality, from bits 2-3 of the IO-Link status byte.
+/// Measurement quality, from bits 2-3 of the sensor's status octet.
 ///
 /// The mask is binary `0b11`. Spelled as decimal `11` it is `0b1011`, which after the shift
-/// also covers bit 5, so any status byte with bit 5 set decodes to 8-11 and every quality
+/// also covers bit 5, so any status octet with bit 5 set decodes to 8-11 and every quality
 /// reads as `Unknown`.
-///
-/// This is the sensor's semantics rather than the master's: which bits carry quality, and what
-/// each value means, is true of an ILR1040 wherever it is plugged in. The byte's *position* is
-/// the master's, and lives with the master's layout.
 pub(crate) fn decode_quality(status: u8) -> Quality {
     match (status & (0b11 << 2)) >> 2 {
         0 => Quality::Insufficient,

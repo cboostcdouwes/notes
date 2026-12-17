@@ -1,8 +1,9 @@
 //! A simulated ECOMODUL-EtherCAT, written from CiA-402, ETG.1000.6 and the object dictionary
-//! manual (20080048-6.92-OBJen-019) as the 0.0.5 driver quotes it, not from the driver: the
-//! object dictionary with what the module refuses, process data laid out by the mapping and
-//! assignment objects, and per axis the power state machine with Quick Stop, homing with its
-//! error bit, Profile Position with its setpoint handshake, and faults.
+//! manual (20080048-6.92-OBJen-019), not from the driver: the object dictionary with what the
+//! module refuses, process data laid out by the mapping and assignment objects (at most 8
+//! objects and 32 bytes a PDO), and per axis the power state machine with Quick Stop, homing
+//! with its error bit, Profile Position with its setpoint handshake, whose speed and ramps count
+//! from the start edge on, the velocity mode, the current mode, and faults.
 //!
 //! Assumed, not read from a document:
 //! - mapping entries are writable only while the mapping's count is 0 (ETG.1000.6), assignment
@@ -16,6 +17,14 @@
 //!   Enable Operation back to Operation Enabled, every other option switches the power stage off
 //!   at standstill; a Quick Stop discards the running setpoint;
 //! - Velocity Actual (0x606C) is in the profile velocity's unit, inc/64 s;
+//! - the velocity mode (3) goes to its target velocity on the profile acceleration and
+//!   deceleration (0x6083, 0x6084): the manual's flowchart of the mode (6.1.5) is a figure;
+//! - in the current mode (4) the axis accelerates by [`SimEcomodul::acceleration_per_current`]
+//!   for each unit of target current, without friction, and statusword bits 10 and 12 stay
+//!   clear: the manual gives the mode its setpoint object and nothing more;
+//! - a Quick Stop brakes on the profile deceleration in every mode;
+//! - a mode is taken in the exchange that requests it, and a change of mode discards the
+//!   Profile Position setpoint;
 //! - a homing run takes [`SimEcomodul::homing_periods`] exchanges at the switch speed and ends
 //!   at position 0; a failing run ends with the homing error bit after the same time;
 //! - the software position limits (0x607D) are stored but not enforced;
@@ -50,17 +59,21 @@ const TX_PDO: u16 = 0x1A00;
 const RX_ASSIGN: u16 = 0x1C12;
 const TX_ASSIGN: u16 = 0x1C13;
 const MAPPING_ENTRIES: u8 = 8;
+/// The most bytes one PDO holds.
+const MAPPING_BYTES: u32 = 32;
 /// The objects behind the axis switch: input functions, polarity, end stop current and time.
 const SWITCHED: [(u16, u8); 4] = [(0x2169, 1), (0x2170, 1), (0x2699, 1), (0x2699, 2)];
 
 /// Axis 1's mappable objects, with their width in bytes.
-const RX_MAPPABLE: [(u16, usize); 6] = [
+const RX_MAPPABLE: [(u16, usize); 8] = [
     (0x6040, 2),
     (0x607A, 4),
     (0x6060, 1),
     (0x6081, 4),
     (0x6083, 4),
     (0x6084, 4),
+    (0x60FF, 4),
+    (0x6071, 2),
 ];
 const TX_MAPPABLE: [(u16, usize); 5] = [
     (0x6041, 2),
@@ -80,6 +93,16 @@ enum Power {
     Fault,
 }
 
+/// A Profile Position setpoint as the start edge latched it, in increments, increments per
+/// second and per second squared.
+#[derive(Debug, Clone, Copy)]
+struct Trajectory {
+    target: i32,
+    velocity: f64,
+    acceleration: f64,
+    deceleration: f64,
+}
+
 /// One axis of the module.
 #[derive(Debug)]
 struct SimAxis {
@@ -88,13 +111,17 @@ struct SimAxis {
     controlword: u16,
     received: u16,
     target_position: i32,
+    /// Target Velocity (0x60FF), in inc/64 s.
+    target_velocity: i32,
+    /// Target Current (0x6071), in the drive's current scale.
+    target_current: i16,
     requested_mode: i8,
     mode: i8,
     position: f64,
     /// In increments per second.
     velocity: f64,
     /// The latched Profile Position setpoint.
-    trajectory: Option<i32>,
+    trajectory: Option<Trajectory>,
     setpoint_ack: bool,
     homing_left: Option<u32>,
     homing_attained: bool,
@@ -110,6 +137,8 @@ impl SimAxis {
             controlword: 0,
             received: 0,
             target_position: 0,
+            target_velocity: 0,
+            target_current: 0,
             requested_mode: 0,
             mode: 0,
             position: 0.0,
@@ -141,16 +170,25 @@ impl SimAxis {
             Power::Fault => 0x0018,
         };
         let standing = self.velocity == 0.0;
-        let (reached, bit12) = if self.mode == 6 {
-            if self.homing_error {
-                word |= 1 << 13;
+        let (reached, bit12) = match self.mode {
+            6 => {
+                if self.homing_error {
+                    word |= 1 << 13;
+                }
+                (self.homing_left.is_none() && standing, self.homing_attained)
             }
-            (self.homing_left.is_none() && standing, self.homing_attained)
-        } else {
-            let at_target = self
-                .trajectory
-                .is_none_or(|target| (self.position - f64::from(target)).abs() < 0.5);
-            (standing && at_target, self.setpoint_ack)
+            // The velocity setpoint has been reached; velocity zero reached.
+            3 => {
+                let off = self.velocity - f64::from(self.target_velocity) / 64.0;
+                (off.abs() < 0.5, standing)
+            }
+            4 => (false, false),
+            _ => {
+                let at_target = self.trajectory.is_none_or(|trajectory| {
+                    (self.position - f64::from(trajectory.target)).abs() < 0.5
+                });
+                (standing && at_target, self.setpoint_ack)
+            }
         };
         if reached {
             word |= 1 << 10;
@@ -188,6 +226,9 @@ pub struct SimEcomodul {
     axes: [SimAxis; AXES],
     /// How many exchanges a homing run takes.
     pub homing_periods: u32,
+    /// The acceleration, in increments/s², that one unit of target current gives an axis in the
+    /// current mode.
+    pub acceleration_per_current: f64,
 }
 
 impl Default for SimEcomodul {
@@ -247,6 +288,8 @@ impl SimEcomodul {
             object(at(0x6064), 0, &0i32.to_le_bytes());
             object(at(0x606C), 0, &0i32.to_le_bytes());
             object(at(0x607A), 0, &0i32.to_le_bytes());
+            object(at(0x60FF), 0, &0i32.to_le_bytes());
+            object(at(0x6071), 0, &0i16.to_le_bytes());
             object(at(0x605A), 0, &2i16.to_le_bytes());
             object(at(0x607D), 1, &i32::MIN.to_le_bytes());
             object(at(0x607D), 2, &i32::MAX.to_le_bytes());
@@ -297,6 +340,7 @@ impl SimEcomodul {
             layout: (Vec::new(), Vec::new()),
             axes: std::array::from_fn(|_| SimAxis::new()),
             homing_periods: 20,
+            acceleration_per_current: 100.0,
         }
     }
 
@@ -418,7 +462,10 @@ impl SimEcomodul {
     fn write_mapping(&self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
         let (axis, receive) = mapping_object(index).expect("a mapping object");
         if sub == 0 {
-            if data[0] > MAPPING_ENTRIES {
+            let bits: u32 = (1..=data[0].min(MAPPING_ENTRIES))
+                .map(|entry| self.object(index, entry) & 0xFF)
+                .sum();
+            if data[0] > MAPPING_ENTRIES || bits > MAPPING_BYTES * 8 {
                 return Err(ABORT_PDO_LENGTH);
             }
             return Ok(());
@@ -461,12 +508,14 @@ impl SimEcomodul {
     fn advance(&mut self, number: usize, seconds: f64) {
         let ramp = self.ramp(number);
         let homing_periods = self.homing_periods;
+        let per_current = self.acceleration_per_current;
         let axis = &mut self.axes[number];
         let controlword = axis.received;
         let rising = controlword & !axis.controlword;
         axis.controlword = controlword;
-        if matches!(axis.requested_mode, 1 | 6) {
+        if matches!(axis.requested_mode, 1 | 3 | 4 | 6) && axis.mode != axis.requested_mode {
             axis.mode = axis.requested_mode;
+            axis.trajectory = None;
         }
         power_transition(axis, controlword, rising, ramp);
         match axis.power {
@@ -476,6 +525,11 @@ impl SimEcomodul {
             }
             Power::OperationEnabled if axis.mode == 1 => {
                 profile_position(axis, controlword, rising, ramp, seconds);
+            }
+            Power::OperationEnabled if axis.mode == 3 => velocity_mode(axis, ramp, seconds),
+            Power::OperationEnabled if axis.mode == 4 => {
+                axis.velocity += f64::from(axis.target_current) * per_current * seconds;
+                axis.position += axis.velocity * seconds;
             }
             Power::QuickStopActive => {
                 axis.homing_left = None;
@@ -566,34 +620,49 @@ fn profile_position(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ram
         // Without Change Set Immediately a setpoint waits for the running one; this model
         // takes it once the axis stands.
         if controlword & (1 << 5) != 0 || axis.velocity == 0.0 {
-            axis.trajectory = Some(axis.target_position);
+            axis.trajectory = Some(Trajectory {
+                target: axis.target_position,
+                velocity: ramp.velocity,
+                acceleration: ramp.acceleration,
+                deceleration: ramp.deceleration,
+            });
         }
         axis.setpoint_ack = true;
     } else if controlword & (1 << 4) == 0 {
         axis.setpoint_ack = false;
     }
-    let Some(target) = axis.trajectory else {
+    let Some(trajectory) = axis.trajectory else {
         axis.velocity = 0.0;
         return;
     };
-    let remaining = f64::from(target) - axis.position;
+    let remaining = f64::from(trajectory.target) - axis.position;
     let direction = if remaining < 0.0 { -1.0 } else { 1.0 };
     // The speed from which the deceleration ramp still ends on the target.
-    let braking = (2.0 * ramp.deceleration * remaining.abs()).sqrt();
-    let wanted = direction * ramp.velocity.min(braking);
-    let step = if wanted.abs() < axis.velocity.abs() || wanted * axis.velocity < 0.0 {
-        ramp.deceleration
-    } else {
-        ramp.acceleration
-    } * seconds;
-    axis.velocity += (wanted - axis.velocity).clamp(-step, step);
+    let braking = (2.0 * trajectory.deceleration * remaining.abs()).sqrt();
+    let wanted = direction * trajectory.velocity.min(braking);
+    ramp_towards(axis, wanted, trajectory.acceleration, trajectory.deceleration, seconds);
     let travel = axis.velocity * seconds;
     if travel.abs() >= remaining.abs() {
-        axis.position = f64::from(target);
+        axis.position = f64::from(trajectory.target);
         axis.velocity = 0.0;
     } else {
         axis.position += travel;
     }
+}
+
+/// One period of the velocity mode: towards the target velocity on the profile ramps.
+fn velocity_mode(axis: &mut SimAxis, ramp: Ramp, seconds: f64) {
+    let wanted = f64::from(axis.target_velocity) / 64.0;
+    ramp_towards(axis, wanted, ramp.acceleration, ramp.deceleration, seconds);
+    axis.position += axis.velocity * seconds;
+}
+
+/// Changes the axis's velocity towards `wanted` by one period of the ramp that applies: the
+/// deceleration where it slows down or turns round, the acceleration otherwise.
+fn ramp_towards(axis: &mut SimAxis, wanted: f64, acceleration: f64, deceleration: f64, seconds: f64) {
+    let slowing = wanted.abs() < axis.velocity.abs() || wanted * axis.velocity < 0.0;
+    let step = if slowing { deceleration } else { acceleration } * seconds;
+    axis.velocity += (wanted - axis.velocity).clamp(-step, step);
 }
 
 /// Decelerate to standstill.
@@ -684,13 +753,20 @@ impl SimDevice for SimEcomodul {
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
         let mut at = 0;
         for &(index, bytes) in &self.layout.0 {
-            let raw = value(&outputs[at..at + bytes]);
+            let received = &outputs[at..at + bytes];
+            let raw = value(received);
+            // Process data writes its object, which is where the ramps are read from.
+            if let Some(object) = self.objects.get_mut(&(index, 0)) {
+                object.copy_from_slice(received);
+            }
             if let Some((number, base)) = axis_object(index) {
                 let axis = &mut self.axes[number];
                 match base {
                     0x6040 => axis.received = raw as u16,
                     0x607A => axis.target_position = raw as i32,
                     0x6060 => axis.requested_mode = raw as u8 as i8,
+                    0x60FF => axis.target_velocity = raw as i32,
+                    0x6071 => axis.target_current = raw as u16 as i16,
                     _ => {}
                 }
             }

@@ -141,6 +141,12 @@
       to read from the log which start-up object the drive refuses.
       Queue sizes calculated from `max_unprocessed_periods` (the user, 2026-12-17); what the error of a full
       queue is beyond `Full` and the drop count is open.
+      IO-Link (the user, 2026-12-17): `IoLinkSensor` lives in `crates/ethercat-devices-iolink/` with the
+      Smart Sensor Profile's process data layouts; the EL6224 is behind the Beckhoff crate's `iolink`
+      feature. Built, not reviewed: several signals per device, control signals as outputs, the ILR1040
+      in the IO-Link crate, a measurement as a floating point number, the profile's floating point
+      layouts, a sensor model per port. Not built: a device's parameters and events (needs ADS over
+      EtherCAT in the bus interface and a mailbox for a device after the start; a design step of its own).
       Feedback loops (2026-12-17): built, not reviewed: a function block commands an axis, a virtual signal
       holds a number, an axis follows a speed or a torque (iX7NH only; the ECOMODUL rejects both). Open
       points in `server-architecture.unsettled.md`, point 15.

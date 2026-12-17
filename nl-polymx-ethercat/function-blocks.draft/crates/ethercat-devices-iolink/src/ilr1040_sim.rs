@@ -2,17 +2,17 @@
 //! process data length of the sensor's port settings.
 //!
 //! No ILR1040 manual is among the sources. Assumed, not read from one: the process data is the
-//! distance as a big-endian 32-bit value followed by one scaling byte, sent as 0; the status byte
-//! after it carries the quality in bits 2-3 and is set by the test as a whole byte.
+//! distance as a big-endian 32-bit value, one scaling octet, sent as 0, and a status octet that
+//! carries the quality in bits 2-3 and is set by the test as a whole.
 
-use crate::ilr1040::SETTINGS;
-use ethercat_devices_beckhoff::{SimIoLinkSensor, pd_bytes};
+use crate::ilr1040::{SETTINGS, STATUS_OCTET};
+use crate::{SimIoLinkSensor, pd_octets};
 use std::time::Duration;
 
 pub struct SimIlr1040 {
     /// What the sensor measures, in its own counts.
     pub distance: i32,
-    /// The status byte it sends after its process data.
+    /// The status octet it sends at the end of its process data.
     pub status: u8,
 }
 
@@ -37,12 +37,12 @@ impl SimIoLinkSensor for SimIlr1040 {
     }
 
     fn process_data_bytes(&self) -> usize {
-        pd_bytes(SETTINGS.pd_in_length).expect("the ILR1040's settings give its length in bytes")
+        pd_octets(SETTINGS.pd_in_length)
     }
 
-    fn exchange(&mut self, _period: Duration, process_data: &mut [u8]) -> u8 {
+    fn exchange(&mut self, _period: Duration, _outputs: &[u8], process_data: &mut [u8]) {
+        process_data.fill(0);
         process_data[..4].copy_from_slice(&self.distance.to_be_bytes());
-        process_data[4..].fill(0);
-        self.status
+        process_data[STATUS_OCTET] = self.status;
     }
 }

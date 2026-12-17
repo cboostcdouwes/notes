@@ -143,8 +143,6 @@ until then; the copy lasts as long as 0.0.5 does.
   - iX7NH: the sync mode is written as free run. The draft's bus has no distributed clocks, so no driver has
     another one to offer.
   - EL4002: the range of counts is the terminal's, not a machine's.
-  - EL6224: one sensor model on every port, ports filled from port 0. Not built: the driver and its simulated
-    device are laid out around it; a step of its own.
   - In a drive's table, in drive units: the iX7NH's position window and homing speeds, the ECOMODUL's homing
     speeds. A machine crate converts them itself, as the PolyMX one does for the light lifts.
 - Why the iX7NH is said to refuse the homing speeds, asked by you on 2026-12-17: not established that it
@@ -278,16 +276,83 @@ Contract:
   addresses them by number.
 - A device refuses the start itself when the ring granted an image it cannot work with.
 - An IO-Link sensor's driver runs in the realtime part (**decided** by you, 2026-12-17, as the draft has it):
-  the sensor's crate implements `IoLinkSensor` of the draft's `ethercat-devices-beckhoff/src/el6224.rs`, and
-  the EL6224 device calls its `decode` in the cycle. Nothing of it runs at the non-realtime end. The decision
-  names IO-Link sensors; a serial device behind a terminal is not in it.
-  Asked by you on 2026-12-17: "What IO-Link sensors exist, and could all IO-Link devices go into the same
-  crate, or would that become infeasible over time?" Answered from memory, nothing looked up or built: one
-  crate holds every device a machine of ours uses; what stops first is the trait, not the crate.
-  `IoLinkSensor` takes a device with inputs only and one measurement. It has no place for a device with
-  outputs (valve terminal, gripper, vacuum ejector, signal light), for several values or switching bits from
-  one device, or for a device's parameters and events. And it lives in the Beckhoff crate, so a sensor's
-  crate depends on one maker's master. Nothing changed for it.
+  the sensor's crate implements `IoLinkSensor`, and the EL6224 device calls its `decode` in the cycle. Nothing
+  of it runs at the non-realtime end. The decision names IO-Link sensors; a serial device behind a terminal is
+  not in it.
+- Where the trait lives (**decided** by you, 2026-12-17): "Move the IoLinkSensor trait to
+  `ethercat-devices-iolink` and implement all common smart sensor profile layouts there. The beckhoff crate
+  will get an iolink feature." Done in the draft: the crate names no master; the EL6224 is behind the Beckhoff
+  crate's `iolink` feature. The ILR1040 is in the IO-Link crate since your "Move the ilr1040 into the iolink
+  crate" of the same day; the Micro-Epsilon crate is gone from the draft. **Built, not reviewed**, Claude's
+  choices:
+  - The trait grew, since the profile's layouts carry more than one measurement: a device states its
+    signals (`signals()`: name, kind, unit), each a measurement, a level it sends or a level it takes;
+    `decode` and `encode` work on one value per signal. A machine-file signal on a master names the port and,
+    for a device with several signals, the device's signal (`signal = "SSC.1"`).
+  - The profile's layouts (2nd edition, version 1.2, annex C; the document was read) are data in
+    `smart_sensor.rs`, and one type, `ProfileSensor`, is a device that follows the profile: identity, input
+    layout, output layout, units. All input and output layouts of annex C are there, the four with a
+    floating point measurement included.
+  - A substitute value (out of range below or above, no measurement data) and a value outside the profile's
+    limits read as no measurement. The direction of an out-of-range is lost.
+  - The uncertainty flag is a signal of its own, a level, on a device that has it; the measurement's quality
+    stays unknown. The alternative is to grade the measurement with it.
+  - An integer measurement is read as its count times ten to the power of the scale octet beside it, so the
+    value is in the unit the device's definition states. A floating point measurement is read as it is sent.
+  - Signal names are the profile's item names (`MDC`, `SSC.1`, `CSC`), with the channel's number where a
+    device has several channels (`MDC2`, `SSC2.1`).
+  - The process data length byte was read wrongly in the draft and in 0.0.5: with bit 7 set the count is the
+    octets less one (Beckhoff's documentation of 0x80n0:24 says the same). The ILR1040 sends six octets; what
+    the draft called "the status byte the master appends" is the sensor's own sixth octet. The bytes on the
+    bus are unchanged.
+  - EL6224: carries any process data length (32-bit PDO entries, then 8-bit ones; six octets give the
+    mapping 0.0.5 uses on the rig), and output process data for a device with a signal it takes (RxPDO
+    0x1600 + port, assignment 0x1C12). A port out of operation: a measurement reads none, a level keeps its
+    last reading and goes stale; every wired signal of the port has the `out_of_operation` condition.
+    Nothing but the six-octet input mapping has run on a master.
+  - A sensor model per port (you, 2026-12-17: "Make the master support different sensor models"). The
+    master's table lists what is fitted: `sensors = [{ port = 0, sensor = "ILR1040" }, { port = 3, sensor =
+    "…" }]`, in place of one model and a count. A port that is not listed gets no settings and no PDO; each
+    listed port has the mapping and the place in the image that its own model's process data needs. Refused
+    at the start, in the machine file's terms: a port the master does not have, two sensors on one port, a
+    model no crate registered.
+  **Open**: the ILR1040's process data has the shape of the profile's 48-bit layout, not confirmed: its
+  description file was not found; a device that declares fewer than 8 bits for a one-octet layout.
+- A measurement is a floating point number in the port (you, 2026-12-17: "Make the port support floating
+  point"). **Built, not reviewed**, Claude's choices: every measurement is one, the ILR1040's too
+  (`Measurement::value` in `function-blocks.draft/crates/ethercat-port/src/types.rs`); a driver never reports
+  a value that is not a finite number, it reports no measurement. The port's value types can no longer be
+  compared for total equality (`Eq`), only for equality. Analog counts, limits and axis values stay integers.
+- A measurement's quality as a signal, and quality against uncertainty: asked by you on 2026-12-17 ("Could
+  the measurement's quality be a signal? Are uncertainty and quality the same thing?"). Answered, **nothing
+  built**:
+  - Both are the sensor's own statement of how far its reading can be trusted. The profile's uncertainty
+    flag is one bit with a fixed meaning (the sensor works at the margin of what it can detect or measure),
+    and a sensor without a measurement has it too. The ILR1040's quality is its maker's grade in two bits.
+  - It can be a signal. The measurement would then be a number or none, and quality a signal of the device
+    beside it: a number for the ILR1040, a level for the profile's flag. `Measurement::quality` and the
+    `Quality` type would leave the port. Against it: a client that reads a value and its grade from two
+    signals has to know they belong together; both are of the same exchange in one state snapshot, but a
+    watch reports them as two changes.
+  - As built the two are different things in the port: the ILR1040 grades its measurement, a profile sensor
+    has a level `Uncertainty` beside a measurement of unknown quality.
+- A device's parameters and events on the EL6224 (you, 2026-12-17: "with devices' parameters and events").
+  **Not built**; found, from Beckhoff's documentation:
+  - Parameters of an IO-Link device are read and written through the master by ADS over EtherCAT (AoE):
+    documented for the EP6224, ADS port 0x1000 plus the IO-Link port, index group 0xF302, the device's index
+    and subindex in the index offset. The EL6224's page names "ADS and the CoE directory" without an object
+    or a sequence for the second. `Startup` and `Bus` have CoE and register access only, and EtherCrab
+    0.7.1 has no AoE.
+  - Events: the master records them in its CoE diagnosis history (0x10F3) and flags a new entry in
+    0xF101:0D; the device's own status is its parameter 0x0025. A device has no mailbox after the start, so
+    the driver cannot read either while the cycle runs. A front end can read 0x10F3 through the port's
+    mailbox today, undecoded.
+  - Already there without a mailbox: a port's state from the process data (the `out_of_operation`
+    condition).
+  What it needs, each a change to an interface you accepted, so a step of its own: AoE in `Startup`/`Bus`
+  (on the real bus: in or beside the library); a way for a device to ask for a mailbox transfer after the
+  start, which the mailbox thread carries out; what an event is in the port (a condition, a number signal, an
+  entry of the event queue). Not read: the layout of 0x10F3 on this master, the event codes.
 - Per model there is a simulated device, written from the manual, below the real device code: the same driver
   runs against it (**Decided** 2026-11-09 and 2026-11-11).
 

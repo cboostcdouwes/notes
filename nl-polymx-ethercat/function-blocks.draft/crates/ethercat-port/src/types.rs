@@ -210,7 +210,7 @@ pub struct FunctionInfo {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Value {
     Digital(bool),
     /// Terminal counts.
@@ -226,10 +226,10 @@ pub enum Value {
     Number(i32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measurement {
-    /// In the target's unit.
-    pub value: i32,
+    /// In the target's unit. Always a finite number.
+    pub value: f64,
     pub quality: Quality,
 }
 
@@ -454,7 +454,7 @@ pub enum AxisCommand {
     ResetFault,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Command {
     pub id: CommandId,
     pub target: TargetId,
@@ -484,7 +484,7 @@ pub struct BusState {
     pub functions_max: Duration,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reading {
     /// For an input the last decoded level, for an output what the next exchange carries, for a
     /// virtual signal its value.
@@ -495,7 +495,7 @@ pub struct Reading {
     pub fresh_at: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     Outcome {
         id: CommandId,

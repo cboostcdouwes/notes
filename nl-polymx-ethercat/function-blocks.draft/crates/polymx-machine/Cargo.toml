@@ -9,10 +9,10 @@ publish.workspace = true
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
-ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
+ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
 ethercat-devices-jat = { path = "../ethercat-devices-jat", features = ["machine-file"] }
 ethercat-devices-ls = { path = "../ethercat-devices-ls", features = ["machine-file"] }
-ethercat-devices-micro-epsilon = { path = "../ethercat-devices-micro-epsilon" }
 toml.workspace = true
 
 [dev-dependencies]

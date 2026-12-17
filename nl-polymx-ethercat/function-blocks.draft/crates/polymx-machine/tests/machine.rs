@@ -3,7 +3,7 @@
 
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
 use ethercat_devices_ls::SimIx7nh;
-use ethercat_devices_micro_epsilon::SimIlr1040;
+use ethercat_devices_iolink::SimIlr1040;
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
 };
@@ -139,9 +139,9 @@ fn ejector(config: &mut Config) {
         loop {
             // An item in front of the sensor, then gone. A distance that is not known is
             // neither.
-            io.until(|io| io.read(sensor).is_some_and(|item| item.value < NEAR))
+            io.until(|io| io.read(sensor).is_some_and(|item| item.value < f64::from(NEAR)))
                 .await;
-            io.until(|io| io.read(sensor).is_some_and(|item| item.value >= NEAR))
+            io.until(|io| io.read(sensor).is_some_and(|item| item.value >= f64::from(NEAR)))
                 .await;
             if !io.read(request) {
                 continue;
@@ -338,7 +338,7 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         assert_eq!(axis(&rig, light).position, -80_000);
     }
     match rig.reading(&distance(1)).value {
-        Value::Measurement(Some(measurement)) => assert_eq!(measurement.value, -4321),
+        Value::Measurement(Some(measurement)) => assert_eq!(measurement.value, -4321.0),
         other => panic!("the sensor reads {other:?}"),
     }
 }
@@ -398,7 +398,7 @@ fn a_signal_moved_to_another_channel_needs_only_the_machine_file() {
 
 #[test]
 fn a_device_table_its_model_refuses_stops_the_start_before_the_bus_is_touched() {
-    let broken = machine_file().replace("sensors = 3", "sensors = 9");
+    let broken = machine_file().replace("sensor = \"ILR1040\"", "sensor = \"ILR9999\"");
     assert_ne!(broken, machine_file());
     let error = Rig::start(config(&broken), ring(&broken)).err();
     assert!(matches!(error, Some(StartError::Config(_))), "{error:?}");

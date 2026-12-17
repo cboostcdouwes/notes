@@ -6,7 +6,7 @@ use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisMode, Config, Direction, Linear, StartError};
+use ethercat_realtime::{AxisMode, Config, Direction, Linear, SimDevice, StartError};
 use std::num::NonZeroU32;
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
@@ -16,8 +16,6 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 const LIGHTS: &str = include_str!("machines/lights.toml");
 const MODULE: u16 = 0;
 const LIGHT: [&str; 2] = ["Light1", "Light2"];
-/// Each axis's slice of the output image: Controlword(2) + Target Position(4) + Mode(1).
-const RX_BYTES: usize = 7;
 /// The distance between one axis's objects and the next axis's copy of them.
 const AXIS_OBJECT_OFFSET: u16 = 0x800;
 
@@ -162,9 +160,19 @@ fn moving() -> Rig {
     rig
 }
 
+/// An axis's controlword: the first object of its slice of the output image, which the axes
+/// share evenly.
 fn controlword(image: &[u8], axis: usize) -> u16 {
-    let at = (axis - 1) * RX_BYTES;
+    let at = (axis - 1) * image.len() / LIGHT.len();
     u16::from_le_bytes([image[at], image[at + 1]])
+}
+
+/// What an object of axis 1 holds in the module.
+fn object(rig: &Rig, index: u16) -> u32 {
+    let bytes = module(rig, |m| m.sdo_read(index, 0)).expect("the module has the object");
+    let mut word = [0; 4];
+    word[..bytes.len()].copy_from_slice(&bytes);
+    u32::from_le_bytes(word)
 }
 
 fn start_message(error: StartError) -> String {
@@ -242,10 +250,10 @@ fn a_position_scale_the_module_does_not_keep_starts_and_blocks_motion() {
 }
 
 #[test]
-fn a_refused_profile_velocity_stops_the_start_naming_the_device() {
-    let message = start_message(start_error(LIGHTS, |m| m.refuse_write(0x6881, 0)));
+fn a_refused_homing_method_stops_the_start_naming_the_device() {
+    let message = start_message(start_error(LIGHTS, |m| m.refuse_write(0x6898, 0)));
     assert!(message.contains(&format!("position {MODULE}")), "{message}");
-    assert!(message.contains("0x6881"), "{message}");
+    assert!(message.contains("0x6898"), "{message}");
 }
 
 #[test]
@@ -410,33 +418,75 @@ fn a_move_during_a_move_is_refused() {
 }
 
 #[test]
-fn a_move_naming_another_speed_or_acceleration_than_the_axis_moves_at_is_refused_by_the_driver() {
+fn a_move_is_made_at_the_speed_and_the_acceleration_it_names() {
     let mut rig = homed();
-    for (speed, acceleration) in [(Some(SPEED - 1), None), (None, Some(ACCELERATION - 1))] {
-        let outcome = command(
-            &mut rig,
-            1,
-            AxisCommand::MoveTo {
-                position: 1000,
-                speed,
-                acceleration,
-            },
-        );
-        assert_eq!(outcome, Some(Outcome::Rejected(Reason::Device("unsupported"))));
-    }
+    let (speed, acceleration) = (SPEED / 4, ACCELERATION / 2);
+    let named = AxisCommand::MoveTo {
+        position: 100_000,
+        speed: Some(speed),
+        acceleration: Some(acceleration),
+    };
+    assert_eq!(command(&mut rig, 1, named), Some(Outcome::Applied));
+    let mut fastest = 0;
+    rig.step_until("the move ends", 2000, |rig| {
+        fastest = fastest.max(axis(rig, 1).speed);
+        axis(rig, 1).state == AxisState::Idle
+    });
+    assert_eq!(fastest, i32::try_from(speed).unwrap());
+    assert_eq!(module(&rig, |m| m.position(1)), 100_000);
+    // The drive's units: increments per 64 s, and 16 increments per second squared.
+    assert_eq!(object(&rig, 0x6081), speed * 64);
+    assert_eq!(object(&rig, 0x6083), acceleration / 16);
+    assert_eq!(object(&rig, 0x6084), acceleration / 16);
 }
 
 #[test]
-fn an_axis_whose_highest_speed_or_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
-    for stated in [Quantity::Speed, Quantity::Acceleration] {
-        let mut config = file(LIGHTS);
-        for light in LIGHT {
-            let axis = config.axis(light);
-            config.limit(axis, stated, Limits::between(16, SPEED.into()));
-        }
-        let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+fn a_move_that_names_no_speed_or_acceleration_is_made_at_the_highest_the_machine_states() {
+    let mut rig = homed();
+    let mut fastest = 0;
+    assert_eq!(command(&mut rig, 1, move_to(100_000)), Some(Outcome::Applied));
+    rig.step_until("the move ends", 2000, |rig| {
+        fastest = fastest.max(axis(rig, 1).speed);
+        axis(rig, 1).state == AxisState::Idle
+    });
+    assert_eq!(fastest, i32::try_from(SPEED).unwrap());
+    assert_eq!(object(&rig, 0x6083), ACCELERATION / 16);
+    assert_eq!(object(&rig, 0x6084), ACCELERATION / 16);
+}
+
+#[test]
+fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
+    let mut config = file(LIGHTS);
+    for light in LIGHT {
+        let axis = config.axis(light);
+        config.limit(axis, Quantity::Speed, Limits::between(1, SPEED.into()));
     }
+    let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_move_names() {
+    let mut config = file(LIGHTS);
+    for light in LIGHT {
+        let axis = config.axis(light);
+        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION.into()));
+    }
+    let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
+    rig.steps(2);
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    assert_eq!(
+        command(&mut rig, 1, move_to(1000)),
+        Some(Outcome::Rejected(Reason::Device("speed_not_stated")))
+    );
+    let named = AxisCommand::MoveTo {
+        position: 1000,
+        speed: Some(SPEED),
+        acceleration: None,
+    };
+    moved(&mut rig, 1, named);
+    assert_eq!(module(&rig, |m| m.position(1)), 1000);
 }
 
 #[test]
@@ -452,46 +502,18 @@ fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touch
 }
 
 #[test]
-fn every_move_is_made_at_the_highest_speed_and_acceleration_the_machine_states() {
-    let rig = started(|_| {});
-    let written = |index: u16| {
-        let writes = rig.sim.sdo_writes();
-        let write = writes.iter().rev().find(|(_, at, ..)| *at == index).expect("written");
-        u32::from_le_bytes(write.3[..].try_into().unwrap())
-    };
-    // The drive's units: increments per 64 s, and 16 increments per second squared.
-    assert_eq!(written(0x6081), SPEED * 64);
-    assert_eq!(written(0x6083), ACCELERATION / 16);
-    assert_eq!(written(0x6084), ACCELERATION / 16);
-}
-
-#[test]
-fn a_move_naming_the_speed_and_acceleration_the_axis_has_is_taken() {
-    let mut rig = homed();
-    let named = AxisCommand::MoveTo {
-        position: 1000,
-        speed: Some(SPEED),
-        acceleration: Some(ACCELERATION),
-    };
-    assert_eq!(command(&mut rig, 1, named), Some(Outcome::Applied));
-}
-
-#[test]
-fn hold_resume_and_profile_moves_are_refused() {
-    let mut rig = homed();
-    let profile = AxisCommand::MoveProfile {
-        position: 1000,
-        speed: SPEED,
-        acceleration: ACCELERATION,
-        changes: Default::default(),
-        changes_len: 0,
-    };
-    for refused in [AxisCommand::Hold, AxisCommand::Resume, profile] {
-        assert_eq!(
-            command(&mut rig, 1, refused),
-            Some(Outcome::Rejected(Reason::Device("unsupported")))
-        );
-    }
+fn a_held_move_stands_powered_until_resumed_and_then_reaches_its_target() {
+    let mut rig = moving();
+    assert_eq!(command(&mut rig, 1, AxisCommand::Hold), Some(Outcome::Applied));
+    rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert!(axis(&rig, 1).held);
+    let held_at = module(&rig, |m| m.position(1));
+    rig.steps(50);
+    assert_eq!(module(&rig, |m| m.position(1)), held_at);
+    assert!(module(&rig, |m| m.powered(1)));
+    moved(&mut rig, 1, AxisCommand::Resume);
+    assert_eq!(module(&rig, |m| m.position(1)), 300_000);
+    assert!(!axis(&rig, 1).held);
 }
 
 #[test]
@@ -823,17 +845,43 @@ fn whole_turns_by_a_distance_end_on_whole_revolutions_of_the_motor() {
     assert_eq!(module(&rig, |m| m.position(1)), turns * increments);
 }
 
-// -- what the driver does not have --
+// -- a speed and a torque to follow --
 
 #[test]
-fn a_speed_or_a_torque_to_follow_is_refused() {
+fn a_speed_is_followed_either_way_round_until_a_stop_ends_it() {
     let mut rig = homed();
-    for setpoint in [AxisCommand::Speed { speed: 10 }, AxisCommand::Torque { torque: 10 }] {
-        assert_eq!(
-            command(&mut rig, 1, setpoint),
-            Some(Outcome::Rejected(Reason::Device("unsupported")))
-        );
+    moved(&mut rig, 1, move_to(100_000));
+    for speed in [5_000, -2_000] {
+        assert_eq!(command(&mut rig, 1, AxisCommand::Speed { speed }), Some(Outcome::Applied));
+        rig.step_until("the axis goes at the speed", 200, |rig| axis(rig, 1).speed == speed);
+        assert_eq!(axis(&rig, 1).state, AxisState::Moving);
     }
+    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    let stopped_at = module(&rig, |m| m.position(1));
+    rig.steps(50);
+    assert_eq!(module(&rig, |m| m.position(1)), stopped_at);
+    assert!(module(&rig, |m| m.powered(1)));
+    moved(&mut rig, 1, move_to(10_000));
+    assert_eq!(module(&rig, |m| m.position(1)), 10_000);
+}
+
+#[test]
+fn a_torque_accelerates_an_axis_whose_rated_current_is_stated_until_a_stop_brakes_it() {
+    let scale = "increments_per_revolution = 8000";
+    let machine = LIGHTS.replacen(scale, &format!("{scale}\nrated_current = 2000"), 1);
+    let mut rig = started_on(&machine, |_| ());
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Torque { torque: 100 }), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig, 1).speed > 1_000);
+    let before = axis(&rig, 1).speed;
+    rig.step();
+    assert!(axis(&rig, 1).speed > before, "the torque no longer accelerates the axis");
+    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert_eq!(axis(&rig, 1).speed, 0);
+    assert!(module(&rig, |m| m.powered(1)));
 }
 
 // -- what a fault code means --

@@ -6,11 +6,11 @@
 //! `ethercat-machine-file`'s `examples/clamp.rs` is one in full.
 
 use ethercat_devices_beckhoff::{
-    Ek1960Factory, El6224Factory, SimEk1960, SimEl6224, SimIoLinkSensor, SimTerminal, Terminals,
+    Ek1960Factory, El6224Factory, SimEk1960, SimEl6224, SimTerminal, Terminals,
 };
+use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
 use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
-use ethercat_devices_micro_epsilon::{Ilr1040, SimIlr1040};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{Config, Linear, SimDevice, mutually_exclusive};
@@ -41,12 +41,18 @@ pub fn simulated_ring(machine: &Machine) -> Result<Vec<Box<dyn SimDevice>>, Stri
                 "ECOMODUL" => Box::new(SimEcomodul::new()),
                 "EK1960-0000" => Box::new(SimEk1960::new()),
                 "EL6224" => {
-                    let sensors = integer(&device.config, "sensors")?;
-                    Box::new(SimEl6224::new(
-                        (0..sensors)
-                            .map(|_| Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>)
-                            .collect(),
-                    ))
+                    let fitted = device
+                        .config
+                        .get("sensors")
+                        .and_then(Value::as_array)
+                        .ok_or("no sensors")?;
+                    let mut sensors = Vec::new();
+                    for fitted in fitted {
+                        let fitted = fitted.as_table().ok_or("a sensor is not a table")?;
+                        let sensor = Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>;
+                        sensors.push((integer(fitted, "port")? as usize, sensor));
+                    }
+                    Box::new(SimEl6224::on_ports(sensors))
                 }
                 terminal => Box::new(SimTerminal::new(terminal)),
             })
@@ -332,10 +338,15 @@ pub fn translate(
             }
             // 0.0.5 fits the same sensor model to every port, in code.
             "EL6224" => {
-                device.insert("sensor".into(), "ILR1040".into());
+                let mut fitted = Vec::new();
                 for port in 0..integer(subdevice, "sensors")? {
+                    let mut sensor = Table::new();
+                    sensor.insert("port".into(), port.into());
+                    sensor.insert("sensor".into(), "ILR1040".into());
+                    fitted.push(Value::Table(sensor));
                     signals.insert(distance(port as usize), on_device(&[("port", port.into())]));
                 }
+                device.insert("sensors".into(), fitted.into());
             }
             _ => {}
         }

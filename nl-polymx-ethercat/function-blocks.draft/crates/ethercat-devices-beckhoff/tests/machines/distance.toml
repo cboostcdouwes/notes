@@ -10,8 +10,11 @@ model = "EK1100"
 [[device]]
 position = 1
 model = "EL6224"
-sensor = "ILR1040"
-sensors = 3
+sensors = [
+    { port = 0, sensor = "ILR1040" },
+    { port = 1, sensor = "ILR1040" },
+    { port = 2, sensor = "ILR1040" },
+]
 
 [signal.DistanceA]
 device = 1

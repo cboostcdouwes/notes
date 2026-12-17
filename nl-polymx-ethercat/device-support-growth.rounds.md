@@ -1067,3 +1067,26 @@ in `TODO.md`.
 go into the same crate, or would that become infeasible over time?" Answered in the chat from memory; the
 limits of `IoLinkSensor` found while answering are under *Realtime part and device family* in
 `server-architecture.unsettled.md`. Nothing built.
+
+**IO-Link crate and the Smart Sensor Profile (2026-12-17).** You: "Move the IoLinkSensor trait to
+`ethercat-devices-iolink` and implement all common smart sensor profile layouts there. The beckhoff crate will
+get an iolink feature." Built in `function-blocks.draft/`: the new crate with the trait, the simulated-sensor
+trait and the profile's layouts (read from the profile, 2nd edition version 1.2, annex C); the EL6224 behind
+the feature, with several signals per port, any process data length and output process data. Found: the
+process data length byte was read one octet short. 455 tests pass; five deliberate faults each failed a test.
+Not built: the floating point layouts. Claude's choices are under *Realtime part and device family* in
+`server-architecture.unsettled.md`.
+
+**ILR1040 into the IO-Link crate, floating point, sensor models per port, axis commands (2026-12-17).** You:
+"Move the ilr1040 into the iolink crate. Make the port support floating point. Could the measurement's quality
+be a signal? Are uncertainty and quality the same thing? Make the master support different sensor models, with
+devices' parameters and events. The ECOMODUL should follow the same convention as other axes, so it would
+allow a speed per move. Make the implemented axes drivers support anything the port supports, or give an
+rejection." Built in `function-blocks.draft/`: the ILR1040 in `ethercat-devices-iolink` (the Micro-Epsilon
+crate is gone); a measurement's value as a floating point number; the profile's four floating point layouts;
+an integer measurement scaled by its scale octet; a sensor model per port of the EL6224 (`sensors = [{ port,
+sensor }]`). Five deliberate faults (the floating point limit, a channel's flag position, the scale's
+direction, a port's place in the image, a wiring's port) each failed a test. Answered: quality can be a
+signal; uncertainty and quality are the same kind of statement at different resolution. Not built: a device's
+parameters and events (they need ADS over EtherCAT and a mailbox for a device after the start). Claude's
+choices and the findings: under *Realtime part and device family* in `server-architecture.unsettled.md`.

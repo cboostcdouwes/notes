@@ -1,16 +1,17 @@
-//! The EL6224 IO-Link master, reading the sensors plugged into its ports. Ported from 0.0.5's
-//! `drivers/el6224.rs`; the image layout and the start-up writes are that file's, the edges
-//! (startup, readings, conditions) are the device interface's.
+//! The EL6224 IO-Link master, reading and commanding the devices plugged into its ports. Ported
+//! from 0.0.5's `drivers/el6224.rs`; the image layout and the start-up writes are that file's,
+//! the edges (startup, readings, conditions) are the device interface's.
 //!
-//! The master is the device on the ring; the sensors are not on the ring at all. So this file
-//! carries two halves, and which fact comes from which is the whole distinction: the image layout
-//! and the port settings block are the master's, the numbers written into that block and the
-//! meaning of the bytes read out of it are the sensor's, supplied through [`IoLinkSensor`] by a
-//! crate that knows the sensor.
+//! The master is the device on the ring; the devices on its ports are not on the ring at all.
+//! So this file is the master's half only: its image and its settings objects. The numbers
+//! written into those objects and the meaning of a port's process data are the device's,
+//! supplied through [`IoLinkSensor`] by a crate that knows the device.
 
-use ethercat_port::{Measurement, TargetKind, Value};
-use ethercat_realtime::{Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup};
+use ethercat_devices_iolink::{IoLinkSensor, Signal, SignalKind, pd_octets};
+use ethercat_port::{Reason, Value};
+use ethercat_realtime::{Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup};
 use std::fmt::Debug;
+use std::ops::Range;
 use std::sync::Arc;
 
 /// The name the master reports on the ring, and the model name a machine file writes.
@@ -19,64 +20,29 @@ pub(crate) const BUS_NAME: &str = "EL6224";
 /// IO-Link ports this model has.
 pub(crate) const PORTS: usize = 4;
 
-/// What a master writes into one port's settings block at start-up, so the port runs this
-/// sensor. The master validates the identity against what the sensor reports and refuses a
-/// mismatch, which is how plugging the wrong sensor into a port becomes an error rather than
-/// nonsense readings. Lengths and times are in the master's encoding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PortSettings {
-    /// 0x80n0:04.
-    pub device_id: u32,
-    /// 0x80n0:05.
-    pub vendor_id: u32,
-    /// IO-Link revision the master negotiates with (0x80n0:20).
-    pub version: u8,
-    /// 0x80n0:22.
-    pub min_cycle_time: u8,
-    /// Input process data length (0x80n0:24): bit 7 set means bytes, the count in the low five
-    /// bits.
-    pub pd_in_length: u8,
-    /// 0x80n0:25.
-    pub pd_out_length: u8,
-    /// Port operating mode (0x80n0:28).
-    pub start: u16,
-}
+/// The port operating mode (0x80n0:28) that runs a port as IO-Link.
+pub(crate) const IO_LINK_MODE: u16 = 3;
 
-/// One IO-Link sensor model, as a master needs it. Implemented by the crate that knows the
-/// sensor; the master names no model.
-pub trait IoLinkSensor: Send + Sync + 'static {
-    /// The name a machine file writes for this sensor.
-    fn model(&self) -> &'static str;
+/// The object a port's TxPDO entries name. Every port's TxPDO names port 0's input object, as
+/// 0.0.5's driver does on the rig.
+const INPUT_OBJECT: u16 = 0x6000;
 
-    /// What the master writes into the settings block of a port this sensor is fitted to.
-    fn settings(&self) -> PortSettings;
+/// Port 0's output object; port `n`'s is 0x10 * n further.
+const OUTPUT_OBJECT: u16 = 0x7000;
 
-    /// The unit of [`Measurement::value`], where a source states one.
-    fn unit(&self) -> Option<&'static str>;
-
-    /// One reading from a port in operation: `process_data` is the sensor's input process data,
-    /// `status` the byte the master places after it. Must not allocate or block.
-    fn decode(&self, process_data: &[u8], status: u8) -> Measurement;
-}
-
-/// Bytes of process data an IO-Link length byte declares.
-///
-/// Bit 7 set means the count is in bytes; the count itself is in the low five bits. A bit-wise
-/// length has no byte count to derive a stride from, and treating one as bytes would misread
-/// every reading after the first, so it is refused rather than guessed at.
-pub fn pd_bytes(pd_length: u8) -> Result<usize, String> {
-    if pd_length & 0x80 == 0 {
-        return Err(format!(
-            "a bit-wise IO-Link process-data length ({pd_length:#04x}) has no byte count to \
-             derive a stride from"
-        ));
+/// The entries of a PDO that carries `octets` of a port's process data: 32 bits each while
+/// four octets are left, then 8 bits each, from subindex 1.
+fn entries(object: u16, octets: usize) -> Vec<u32> {
+    let mut entries = Vec::new();
+    let mut left = octets;
+    while left > 0 {
+        let bits: u32 = if left >= 4 { 32 } else { 8 };
+        let sub = entries.len() as u32 + 1;
+        entries.push(u32::from(object) << 16 | sub << 8 | bits);
+        left -= bits as usize / 8;
     }
-    Ok(usize::from(pd_length & 0x1F))
+    entries
 }
-
-/// The entries of each populated port's TxPDO (0x1A00 + port): 32 bits of measurement at
-/// 0x6000:01, 8 bits of scaling at 0x6000:02, 8 bits of status at 0x6000:03.
-const PORT_PDO_ENTRIES: [u32; 3] = [0x6000_0120, 0x6000_0208, 0x6000_0308];
 
 /// The TxPDO carrying the master's own status byte per port.
 const PORT_STATUS_PDO: u16 = 0x1A80;
@@ -84,94 +50,37 @@ const PORT_STATUS_PDO: u16 = 0x1A80;
 /// The status byte of a port whose IO-Link device is in operation.
 const PORT_OPERATE: u8 = 3;
 
-/// Bytes each populated port's TxPDO carries, from [`PORT_PDO_ENTRIES`].
-fn port_pdo_bytes() -> usize {
-    PORT_PDO_ENTRIES
-        .iter()
-        .map(|entry| usize::from((entry & 0xFF) as u8) / 8)
-        .sum()
-}
-
 /// The condition of a signal whose port is out of operation, named `<signal>.out_of_operation`.
 const OUT_OF_OPERATION: &str = "out_of_operation";
-
-/// Where each sensor's bytes sit in the master's input image.
-///
-/// Both halves are needed and neither would do alone: the leading offset is the master's and the
-/// stride is the sensor's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Layout {
-    /// Bytes before the first sensor's block - the master's own per-port status, one byte each.
-    leading: usize,
-    /// Bytes per sensor.
-    stride: usize,
-}
-
-impl Layout {
-    /// Refuses a sensor whose process data the port's TxPDO doesn't carry: the mapping is fixed,
-    /// so another length would put every sensor after the first at the wrong offset.
-    fn of(ports: usize, sensor: &dyn IoLinkSensor) -> Result<Layout, String> {
-        // The master appends one status byte to each port's process data.
-        let stride = pd_bytes(sensor.settings().pd_in_length)? + 1;
-        if stride != port_pdo_bytes() {
-            return Err(format!(
-                "each port's process data object carries {} bytes, {} of process data and the \
-                 status byte; the {} declares {} bytes of process data",
-                port_pdo_bytes(),
-                port_pdo_bytes() - 1,
-                sensor.model(),
-                stride - 1
-            ));
-        }
-        Ok(Layout {
-            leading: ports,
-            stride,
-        })
-    }
-
-    /// First byte of sensor `port`'s block.
-    fn base(&self, port: usize) -> usize {
-        self.leading + self.stride * port
-    }
-
-    /// The sensor's process data, at the start of its block.
-    fn process_data(&self, port: usize) -> std::ops::Range<usize> {
-        self.base(port)..self.base(port) + self.stride - 1
-    }
-
-    /// The status byte the master appends, at the end of the block.
-    fn status(&self, port: usize) -> usize {
-        self.base(port) + self.stride - 1
-    }
-}
-
-/// Refuses a population this driver cannot represent, before the bus is touched.
-fn check_population(ports: usize, n_sensors: u8) -> Result<(), String> {
-    if usize::from(n_sensors) > ports {
-        return Err(format!(
-            "{n_sensors} sensors were declared on an EL6224, which has {ports} ports"
-        ));
-    }
-    Ok(())
-}
 
 /// The master's configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct El6224Config {
-    /// The sensor model fitted to every populated port.
-    pub sensor: String,
-    /// How many ports, counted from port 0, carry a sensor.
-    pub sensors: u8,
+    /// The ports that carry a sensor. A port not listed is left as the master starts it.
+    pub sensors: Vec<Fitted>,
 }
 
-/// What wires a signal to the master: the port whose sensor it reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One port with the sensor model fitted to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
+pub struct Fitted {
+    pub port: u8,
+    /// A model the factory was given with [`El6224Factory::with_sensor`].
+    pub sensor: String,
+}
+
+/// What wires a signal to the master: a port, and which of its device's signals.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Port {
     pub port: u8,
+    /// The device's name for the signal. Not needed for a device with one signal.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub signal: Option<String>,
 }
 
 /// The model `EL6224`, with the sensor models it can be given.
@@ -199,6 +108,65 @@ impl El6224Factory {
     fn sensor(&self, model: &str) -> Option<&Arc<dyn IoLinkSensor>> {
         self.sensors.iter().find(|sensor| sensor.model() == model)
     }
+
+    /// The fitted ports in port order, each with its model and its place in the images. The
+    /// place has two halves: the bytes before the first port's process data are the master's,
+    /// the octets of each port are its device's.
+    fn fit(&self, config: &El6224Config) -> Result<Vec<FittedPort>, String> {
+        let mut in_port_order: Vec<&Fitted> = config.sensors.iter().collect();
+        in_port_order.sort_by_key(|fitted| fitted.port);
+        let mut ports: Vec<FittedPort> = Vec::new();
+        let mut inputs = PORTS;
+        let mut outputs = 0;
+        for fitted in in_port_order {
+            let port = fitted.port;
+            if usize::from(port) >= PORTS {
+                return Err(format!(
+                    "a sensor is fitted to port {port} of an EL6224, which has ports 0 to {}",
+                    PORTS - 1
+                ));
+            }
+            if ports.last().is_some_and(|before| before.port == port) {
+                return Err(format!("two sensors are fitted to port {port}"));
+            }
+            let sensor = self.sensor(&fitted.sensor).ok_or_else(|| {
+                let known: Vec<_> = self.sensors.iter().map(|sensor| sensor.model()).collect();
+                format!(
+                    "unknown sensor model {} (known: {})",
+                    fitted.sensor,
+                    known.join(", ")
+                )
+            })?;
+            let signals = sensor.signals();
+            let settings = sensor.settings();
+            let sent = pd_octets(settings.pd_in_length);
+            if sent == 0 {
+                return Err(format!("the {} declares no input process data", sensor.model()));
+            }
+            // A device without a signal it takes gets no RxPDO.
+            let commanded = signals.iter().any(|signal| signal.kind == SignalKind::DigitalOut);
+            let taken = if commanded { pd_octets(settings.pd_out_length) } else { 0 };
+            if commanded && taken == 0 {
+                return Err(format!(
+                    "the {} has a signal it takes and declares no output process data",
+                    sensor.model()
+                ));
+            }
+            ports.push(FittedPort {
+                port,
+                sensor: sensor.clone(),
+                inputs: inputs..inputs + sent,
+                outputs: outputs..outputs + taken,
+                wired: vec![None; signals.len()],
+                out_of_operation: Vec::new(),
+                values: signals.iter().map(|signal| signal.kind.initial()).collect(),
+                signals,
+            });
+            inputs += sent;
+            outputs += taken;
+        }
+        Ok(ports)
+    }
 }
 
 impl Factory for El6224Factory {
@@ -219,45 +187,43 @@ impl Factory for El6224Factory {
         config: El6224Config,
         binder: &mut Binder<Port>,
     ) -> Result<Box<dyn Device>, String> {
-        let ports = PORTS;
-        check_population(ports, config.sensors)?;
-        let sensor = self.sensor(&config.sensor).ok_or_else(|| {
-            let known: Vec<_> = self.sensors.iter().map(|sensor| sensor.model()).collect();
-            format!(
-                "unknown sensor model {} (known: {})",
-                config.sensor,
-                known.join(", ")
-            )
-        })?;
-        let layout = Layout::of(ports, &**sensor)?;
+        let mut ports = self.fit(&config)?;
 
-        let mut targets = vec![None; usize::from(config.sensors)];
         let mut errors = Vec::new();
         for entry in binder.entries() {
             let wiring = entry.wiring();
-            let Some(slot) = targets.get_mut(usize::from(wiring.port)) else {
+            let Some(port) = ports.iter_mut().find(|port| port.port == wiring.port) else {
+                errors.push(entry.error(format_args!("port {} carries no sensor", wiring.port)));
+                continue;
+            };
+            let index = match &wiring.signal {
+                Some(name) => port.signals.iter().position(|signal| signal.name == name),
+                None if port.signals.len() == 1 => Some(0),
+                None => None,
+            };
+            let Some(index) = index else {
+                let names: Vec<_> = port.signals.iter().map(|signal| signal.name).collect();
                 errors.push(entry.error(format_args!(
-                    "port {} carries no sensor; the master is declared with sensors = {}",
-                    wiring.port, config.sensors
+                    "names none of the {}'s signals with `signal` ({})",
+                    port.sensor.model(),
+                    names.join(", ")
                 )));
                 continue;
             };
-            if slot.is_some() {
+            if port.wired[index].is_some() {
                 errors.push(entry.error(format_args!(
-                    "port {} is already read by another signal",
-                    wiring.port
+                    "{} of port {} is already wired to another signal",
+                    port.signals[index].name, wiring.port
                 )));
                 continue;
             }
-            match binder.target(entry, TargetKind::Measurement, Value::Measurement(None)) {
-                Ok(reading) => {
-                    if let Some(unit) = sensor.unit() {
-                        binder.unit(reading, unit);
+            let signal = port.signals[index];
+            match binder.target(entry, signal.kind.target(), signal.kind.initial()) {
+                Ok(target) => {
+                    if let Some(unit) = signal.unit {
+                        binder.unit(target, unit);
                     }
-                    *slot = Some(PortTargets {
-                        reading: Some(reading),
-                        out_of_operation: binder.condition_of(reading, OUT_OF_OPERATION),
-                    });
+                    port.wired[index] = Some(target);
                 }
                 Err(error) => errors.push(error),
             }
@@ -265,45 +231,45 @@ impl Factory for El6224Factory {
         if !errors.is_empty() {
             return Err(errors.join("; "));
         }
-        let targets = targets
-            .into_iter()
-            .enumerate()
-            .map(|(port, read)| {
-                read.unwrap_or_else(|| PortTargets {
-                    reading: None,
-                    out_of_operation: binder
-                        .condition(&format!("port_{port}.{OUT_OF_OPERATION}")),
-                })
-            })
-            .collect();
-        Ok(Box::new(El6224 {
-            sensor: sensor.clone(),
-            n_sensors: config.sensors,
-            layout,
-            targets,
-        }))
+        for port in &mut ports {
+            port.out_of_operation = port
+                .wired
+                .iter()
+                .flatten()
+                .map(|target| binder.condition_of(*target, OUT_OF_OPERATION))
+                .collect();
+            if port.out_of_operation.is_empty() {
+                let code = format!("port_{}.{OUT_OF_OPERATION}", port.port);
+                port.out_of_operation.push(binder.condition(&code));
+            }
+        }
+        Ok(Box::new(El6224 { ports }))
     }
 }
 
-/// The targets of one populated port.
-#[derive(Debug, Clone, Copy)]
-struct PortTargets {
-    /// `None` for a port no signal reads.
-    reading: Option<Local>,
-    /// Raised while the port's status byte doesn't read "operate".
-    out_of_operation: Local,
+/// One port with a sensor fitted to it.
+struct FittedPort {
+    port: u8,
+    sensor: Arc<dyn IoLinkSensor>,
+    /// The model's signals.
+    signals: Vec<Signal>,
+    /// The port's input process data in the input image.
+    inputs: Range<usize>,
+    /// The port's output process data in the output image; empty for a device that takes no
+    /// signal.
+    outputs: Range<usize>,
+    /// The target of each signal; `None` for one no signal is wired to.
+    wired: Vec<Option<Local>>,
+    /// Raised while the port's status byte doesn't read "operate": one per wired signal, named
+    /// after it, or one named after the port where nothing is wired.
+    out_of_operation: Vec<Local>,
+    /// The value of each signal: what the device sent last, and what it is to take.
+    values: Vec<Value>,
 }
 
-/// A four-port IO-Link master reading the sensors plugged into its first `n_sensors` ports.
+/// A four-port IO-Link master with the ports a sensor is fitted to, in port order.
 struct El6224 {
-    /// The model fitted to every populated port. One model rather than one per port, because
-    /// this machine fits the same sensor to each.
-    sensor: Arc<dyn IoLinkSensor>,
-    n_sensors: u8,
-    layout: Layout,
-    /// Per populated port. A port no signal reads has its condition declared on the master,
-    /// under the port's number.
-    targets: Vec<PortTargets>,
+    ports: Vec<FittedPort>,
 }
 
 /// Writes one CoE object during startup. A refusal comes back naming the object and the value.
@@ -331,43 +297,66 @@ fn write_u32(bus: &mut dyn Startup, index: u16, sub: u8, value: u32) -> Result<(
 }
 
 impl El6224 {
-    /// PRE-OP: each populated port's TxPDO, then the input assignment.
-    fn map_process_data(&self, bus: &mut dyn Startup) -> Result<(), String> {
-        if self.n_sensors == 0 {
-            return Ok(());
+    /// Writes one PDO's entries, with its count at 0 while they change.
+    fn map(bus: &mut dyn Startup, pdo: u16, entries: &[u32]) -> Result<(), String> {
+        write_u8(bus, pdo, 0x00, 0)?;
+        for (sub, entry) in (1u8..).zip(entries) {
+            write_u32(bus, pdo, sub, *entry)?;
         }
-        for n in 0..self.n_sensors {
-            let pdo: u16 = 0x1A00 + u16::from(n);
-            write_u8(bus, pdo, 0x00, 0)?; // Disable mapping
-            for (sub, entry) in (1u8..).zip(PORT_PDO_ENTRIES) {
-                write_u32(bus, pdo, sub, entry)?;
-            }
-            write_u8(bus, pdo, 0x00, PORT_PDO_ENTRIES.len() as u8)?; // Enable mapping
-        }
-        write_u8(bus, 0x1C13, 0x00, 0)?; // Clear count
-        write_u16(bus, 0x1C13, 0x01, PORT_STATUS_PDO)?;
-        for n in 0..self.n_sensors {
-            // Each slot maps its own port's PDO: writing 0x1A00 into every slot left the first
-            // slots carrying nothing and put port 0's data in the last one.
-            write_u16(bus, 0x1C13, 0x02 + n, 0x1A00 + u16::from(n))?;
-        }
-        write_u8(bus, 0x1C13, 0x00, 1 + self.n_sensors) // Set count
+        write_u8(bus, pdo, 0x00, entries.len() as u8)
     }
 
-    /// OP: each populated port is told which sensor to expect and how to run it. The values are
-    /// the sensor's and the addresses are the master's. The per-port settings block at
+    /// Assigns the PDOs to a sync manager, with the count at 0 while they change.
+    fn assign(bus: &mut dyn Startup, assignment: u16, pdos: &[u16]) -> Result<(), String> {
+        write_u8(bus, assignment, 0x00, 0)?;
+        for (sub, pdo) in (1u8..).zip(pdos) {
+            write_u16(bus, assignment, sub, *pdo)?;
+        }
+        write_u8(bus, assignment, 0x00, pdos.len() as u8)
+    }
+
+    /// PRE-OP: each fitted port's TxPDO, then the input assignment; each RxPDO of a port whose
+    /// device takes a signal, then the output assignment.
+    fn map_process_data(&self, bus: &mut dyn Startup) -> Result<(), String> {
+        if self.ports.is_empty() {
+            return Ok(());
+        }
+        let mut inputs = vec![PORT_STATUS_PDO];
+        for port in &self.ports {
+            let pdo = 0x1A00 + u16::from(port.port);
+            El6224::map(bus, pdo, &entries(INPUT_OBJECT, port.inputs.len()))?;
+            // Each port's own PDO: 0x1A00 for every port leaves all but the last empty.
+            inputs.push(pdo);
+        }
+        El6224::assign(bus, 0x1C13, &inputs)?;
+
+        let mut outputs = Vec::new();
+        for port in self.ports.iter().filter(|port| !port.outputs.is_empty()) {
+            let pdo = 0x1600 + u16::from(port.port);
+            let object = OUTPUT_OBJECT + 0x10 * u16::from(port.port);
+            El6224::map(bus, pdo, &entries(object, port.outputs.len()))?;
+            outputs.push(pdo);
+        }
+        if outputs.is_empty() {
+            return Ok(());
+        }
+        El6224::assign(bus, 0x1C12, &outputs)
+    }
+
+    /// OP: each fitted port is told which device to expect and how to run it. The values are
+    /// the device's and the addresses are the master's. The per-port settings block at
     /// 0x8000 + 0x10 * port is the layout every Beckhoff IO-Link master uses.
     fn configure_ports(&self, bus: &mut dyn Startup) -> Result<(), String> {
-        let settings = self.sensor.settings();
-        for n in 0..self.n_sensors {
-            let block: u16 = 0x8000 + 0x10 * u16::from(n);
+        for port in &self.ports {
+            let settings = port.sensor.settings();
+            let block: u16 = 0x8000 + 0x10 * u16::from(port.port);
             write_u32(bus, block, 0x04, settings.device_id)?;
             write_u32(bus, block, 0x05, settings.vendor_id)?;
             write_u8(bus, block, 0x20, settings.version)?;
             write_u8(bus, block, 0x22, settings.min_cycle_time)?;
             write_u8(bus, block, 0x24, settings.pd_in_length)?;
             write_u8(bus, block, 0x25, settings.pd_out_length)?;
-            write_u16(bus, block, 0x28, settings.start)?;
+            write_u16(bus, block, 0x28, IO_LINK_MODE)?;
         }
         Ok(())
     }
@@ -377,89 +366,86 @@ impl Device for El6224 {
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
         match moment {
             Moment::PreOp => self.map_process_data(bus),
-            // The master's status bytes and every populated port's block; no outputs.
-            Moment::BeforeSafeOp => {
-                bus.expect_image(self.layout.base(usize::from(self.n_sensors)), 0)
-            }
+            // The master's status bytes and every fitted port's process data.
+            Moment::BeforeSafeOp => bus.expect_image(
+                self.ports.last().map_or(PORTS, |port| port.inputs.end),
+                self.ports.last().map_or(0, |port| port.outputs.end),
+            ),
             Moment::Op => self.configure_ports(bus),
             _ => Ok(()),
         }
     }
 
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo) {
-        for (port, targets) in self.targets.iter().enumerate() {
+        for port in &mut self.ports {
             // The whole byte must read "operate": a port in operation with invalid process data
             // (bit 3) or with an error in the high nibble has no reading either.
-            let reading = (inputs[port] == PORT_OPERATE).then(|| {
-                self.sensor.decode(
-                    &inputs[self.layout.process_data(port)],
-                    inputs[self.layout.status(port)],
-                )
-            });
-            if reading.is_none() {
-                io.raise(targets.out_of_operation);
-            } else {
-                io.clear(targets.out_of_operation);
+            let operating = inputs[usize::from(port.port)] == PORT_OPERATE;
+            if operating {
+                port.sensor.decode(&inputs[port.inputs.clone()], &mut port.values);
             }
-            if let Some(target) = targets.reading {
-                io.set(target, Value::Measurement(reading));
+            for condition in &port.out_of_operation {
+                if operating {
+                    io.clear(*condition);
+                } else {
+                    io.raise(*condition);
+                }
             }
+            let signals = port.signals.iter().zip(&port.wired).zip(&port.values);
+            for ((signal, target), value) in signals {
+                let Some(target) = *target else {
+                    continue;
+                };
+                match signal.kind {
+                    SignalKind::Measurement if operating => io.set(target, *value),
+                    SignalKind::Measurement => io.set(target, Value::Measurement(None)),
+                    // A level has no "none": out of operation it keeps its last reading and
+                    // goes stale.
+                    SignalKind::DigitalIn if operating => io.set(target, *value),
+                    SignalKind::DigitalOut if operating => io.touch(target),
+                    SignalKind::DigitalIn | SignalKind::DigitalOut => {}
+                }
+            }
+        }
+    }
+
+    fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
+        for port in &mut self.ports {
+            let signals = port.signals.iter().zip(&port.wired).zip(&mut port.values);
+            for ((signal, wired), held) in signals {
+                if *wired == Some(target) && signal.kind == SignalKind::DigitalOut {
+                    value.digital()?;
+                    *held = value;
+                    io.set(target, value);
+                    return Ok(());
+                }
+            }
+        }
+        Err(Reason::ReadOnly)
+    }
+
+    fn encode(&mut self, outputs: &mut [u8]) {
+        for port in self.ports.iter().filter(|port| !port.outputs.is_empty()) {
+            port.sensor.encode(&port.values, &mut outputs[port.outputs.clone()]);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{check_population, pd_bytes, port_pdo_bytes};
+    use super::{INPUT_OBJECT, entries};
 
-    /// A byte-wise length of five bytes.
-    const FIVE_BYTES: u8 = 0x85;
-
-    fn layout() -> super::Layout {
-        super::Layout {
-            leading: super::PORTS,
-            stride: pd_bytes(FIVE_BYTES).unwrap() + 1,
-        }
+    #[test]
+    fn six_octets_are_mapped_as_0_0_5_maps_them_on_the_rig() {
+        // 32 bits at 0x6000:01, 8 bits at 0x6000:02, 8 bits at 0x6000:03.
+        assert_eq!(entries(INPUT_OBJECT, 6), [0x6000_0120, 0x6000_0208, 0x6000_0308]);
     }
 
     #[test]
-    fn the_derived_layout_is_the_one_the_decoder_used_to_hardcode() {
-        // The offsets the sensors actually sit at, stated independently of the formula that
-        // derives them: stride 6, process data at 4 + 6n, status at 9 + 6n.
-        let layout = layout();
-        assert_eq!(layout.leading, 4);
-        assert_eq!(layout.stride, 6);
-        for port in 0..3 {
-            assert_eq!(layout.base(port), 4 + 6 * port, "base of port {port}");
-            assert_eq!(layout.process_data(port).start, 4 + 6 * port);
-            assert_eq!(layout.status(port), 9 + 6 * port, "status of port {port}");
-        }
-    }
-
-    #[test]
-    fn the_stride_of_a_five_byte_sensor_is_what_each_ports_pdo_carries() {
-        assert_eq!(pd_bytes(FIVE_BYTES), Ok(5));
-        assert_eq!(layout().stride, port_pdo_bytes());
-    }
-
-    #[test]
-    fn byte_counts_are_read_out_of_the_low_five_bits() {
-        assert_eq!(pd_bytes(0x80), Ok(0));
-        assert_eq!(pd_bytes(0x81), Ok(1));
-        assert_eq!(pd_bytes(0x9F), Ok(31));
-        // Bits between the flag and the count must not leak into it.
-        assert_eq!(pd_bytes(0xE5), Ok(5));
-    }
-
-    #[test]
-    fn a_bit_wise_length_is_refused_rather_than_read_as_bytes() {
-        assert!(pd_bytes(0x05).is_err());
-    }
-
-    #[test]
-    fn the_master_takes_as_many_sensors_as_it_has_ports() {
-        for populated in 0..=4 {
-            assert!(check_population(4, populated).is_ok(), "{populated} sensors were refused");
+    fn a_pdos_entries_carry_exactly_the_octets_of_the_process_data() {
+        for octets in 0..=32 {
+            let carried: u32 = entries(INPUT_OBJECT, octets).iter().map(|entry| entry & 0xFF).sum();
+            assert_eq!(carried as usize, octets * 8, "{octets} octets");
         }
     }
 }

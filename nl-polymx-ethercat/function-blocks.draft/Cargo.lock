@@ -371,12 +371,20 @@ dependencies = [
 name = "ethercat-devices-beckhoff"
 version = "0.1.0"
 dependencies = [
+ "ethercat-devices-iolink",
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-testkit",
  "log",
  "serde",
+]
+
+[[package]]
+name = "ethercat-devices-iolink"
+version = "0.1.0"
+dependencies = [
+ "ethercat-port",
 ]
 
 [[package]]
@@ -404,17 +412,6 @@ dependencies = [
  "log",
  "serde",
  "toml",
-]
-
-[[package]]
-name = "ethercat-devices-micro-epsilon"
-version = "0.1.0"
-dependencies = [
- "ethercat-devices-beckhoff",
- "ethercat-machine-file",
- "ethercat-port",
- "ethercat-realtime",
- "ethercat-testkit",
 ]
 
 [[package]]
@@ -880,9 +877,9 @@ name = "polymx-machine"
 version = "0.1.0"
 dependencies = [
  "ethercat-devices-beckhoff",
+ "ethercat-devices-iolink",
  "ethercat-devices-jat",
  "ethercat-devices-ls",
- "ethercat-devices-micro-epsilon",
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
