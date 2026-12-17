@@ -572,11 +572,11 @@ fn bind_signal(
                 if wiring.stop_trigger {
                     return Err(entry.error("stop_trigger is for inputs"));
                 }
-                binder.target(entry, TargetKind::DigitalOut, Value::Digital(false), None)?;
+                binder.target(entry, TargetKind::DigitalOut, Value::Digital(false))?;
                 wired.push(Wired::Output { channel });
                 Ok(None)
             } else {
-                binder.target(entry, TargetKind::DigitalIn, Value::Digital(false), None)?;
+                binder.target(entry, TargetKind::DigitalIn, Value::Digital(false))?;
                 wired.push(Wired::Input {
                     channel,
                     active_low: wiring.active_low,
@@ -601,7 +601,6 @@ fn bind_signal(
                 entry,
                 TargetKind::SafetyBlock,
                 Value::SafetyBlock(BlockStatus { state: 0, diag: 0 }),
-                None,
             )?;
             let block = blocks.len();
             blocks.push(BlockSpec {

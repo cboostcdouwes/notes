@@ -38,5 +38,4 @@ A machine's `main`, on the simulated ring:
 - `crates/ethercat-devices-beckhoff/tests/in_code.rs`: a machine with no file.
 - `crates/polymx-machine/tests/machine.rs`: the green lamp, the flipper hold and the ejector on the
   machine translated from the 0.0.5 files.
-- `crates/ethercat-port/src/types.rs`: `Origin`, `FunctionInfo`, `Reason::Refused`,
-  `Reason::Overridden`.
+- `crates/ethercat-port/src/types.rs`: `Origin`, `FunctionInfo`, `Reason::Refused`.

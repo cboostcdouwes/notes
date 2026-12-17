@@ -2,7 +2,9 @@
 //! moving, stops, faults, machine file errors and a bus failure.
 
 use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
-use ethercat_port::{AxisCommand, AxisReading, AxisState, Outcome, Reason, Value};
+use ethercat_port::{
+    AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
+};
 use ethercat_machine_file::Families;
 use ethercat_realtime::{Config, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
@@ -332,10 +334,19 @@ fn a_move_during_a_move_is_refused() {
     );
 }
 
+/// The speed and the acceleration the first axis is configured with.
+fn configured() -> (u32, u32) {
+    let file: toml::Table = LIGHTS.parse().unwrap();
+    let axis = &file["device"].as_array().unwrap()[usize::from(MODULE)]["axis"]["1"];
+    let of = |key: &str| u32::try_from(axis[key].as_integer().unwrap()).unwrap();
+    (of("speed"), of("acceleration"))
+}
+
 #[test]
-fn a_move_with_its_own_speed_or_acceleration_is_refused() {
+fn a_move_naming_another_speed_or_acceleration_than_the_axis_has_is_rejected_as_out_of_range() {
     let mut rig = homed();
-    for (speed, acceleration) in [(Some(1000), None), (None, Some(1000))] {
+    let (speed, acceleration) = configured();
+    for (speed, acceleration) in [(Some(speed + 1), None), (None, Some(acceleration - 1))] {
         let outcome = command(
             &mut rig,
             1,
@@ -345,17 +356,30 @@ fn a_move_with_its_own_speed_or_acceleration_is_refused() {
                 acceleration,
             },
         );
-        assert_eq!(outcome, Some(Outcome::Rejected(Reason::Device("fixed_speed"))));
+        assert_eq!(outcome, Some(Outcome::Rejected(Reason::OutOfRange)));
     }
+}
+
+#[test]
+fn a_move_naming_the_speed_and_acceleration_the_axis_has_is_taken() {
+    let mut rig = homed();
+    let (speed, acceleration) = configured();
+    let named = AxisCommand::MoveTo {
+        position: 1000,
+        speed: Some(speed),
+        acceleration: Some(acceleration),
+    };
+    assert_eq!(command(&mut rig, 1, named), Some(Outcome::Applied));
 }
 
 #[test]
 fn hold_resume_and_profile_moves_are_refused() {
     let mut rig = homed();
+    let (speed, acceleration) = configured();
     let profile = AxisCommand::MoveProfile {
         position: 1000,
-        speed: 1000,
-        acceleration: 1000,
+        speed,
+        acceleration,
         changes: Default::default(),
         changes_len: 0,
     };
@@ -550,4 +574,29 @@ fn periods_with_enable_homing_moves_a_stop_a_fault_and_a_reset_dont_allocate() {
         .filter(|(outcome, _)| *outcome == Outcome::Applied)
         .count();
     assert_eq!(applied, script.len(), "{:?}", rig.outcomes);
+}
+
+#[test]
+fn each_axis_is_described_with_the_travel_limits_and_the_one_speed_of_its_configuration() {
+    let rig = started(|_| {});
+    let file: toml::Table = LIGHTS.parse().unwrap();
+    let module = &file["device"].as_array().unwrap()[usize::from(MODULE)];
+    let description = &rig.port.description;
+    for (number, name) in LIGHT.iter().enumerate() {
+        let axis = &module["axis"][(number + 1).to_string().as_str()];
+        let limit = |key: &str| axis[key].as_integer().unwrap();
+        let target = &description.targets[usize::from(description.target(name).unwrap())];
+        assert_eq!(
+            target.limits_of(Quantity::Position),
+            Some(Limits::between(limit("min_position"), limit("max_position")))
+        );
+        assert_eq!(
+            target.limits_of(Quantity::Speed),
+            Some(Limits::between(limit("speed"), limit("speed")))
+        );
+        assert_eq!(
+            target.limits_of(Quantity::Acceleration),
+            Some(Limits::between(limit("acceleration"), limit("acceleration")))
+        );
+    }
 }

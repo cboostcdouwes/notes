@@ -3,7 +3,7 @@
 
 use crate::device::{DeviceIo, DeviceSlot, Local};
 use ethercat_port::{
-    AxisCommand, AxisReading, FunctionId, Measurement, Reading, Reason, TargetId, Value,
+    AxisCommand, AxisReading, Limits, Measurement, Quantity, Reading, Reason, TargetId, Value,
 };
 use std::cell::RefCell;
 use std::future::Future;
@@ -63,17 +63,24 @@ pub(crate) struct Core {
     pub bindings: Vec<Binding>,
     /// Per target, whether its value is the server's own state and so always known.
     pub always_known: Vec<bool>,
+    /// Per target, the limits of its quantities.
+    pub limits: Vec<Box<[(Quantity, Limits)]>>,
     pub devices: Vec<DeviceSlot>,
-    /// Per target, what a function set it to last in this period, and which function, since the
-    /// last command applied to it.
-    pub set_by: Vec<Option<(Value, FunctionId)>>,
-    /// The function being called.
-    pub running: FunctionId,
 }
 
 impl Core {
-    /// Writes a value to a target's owner: a device's driver, or the reading itself.
+    /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
+    /// outside the target's limits is rejected before its owner sees it.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
+        let limits = &self.limits[usize::from(target)];
+        let mut within = true;
+        value.quantities(|quantity, amount| {
+            let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
+            within &= of_quantity.into_iter().all(|(_, limits)| limits.contains(amount));
+        });
+        if !within {
+            return Err(Reason::OutOfRange);
+        }
         let Binding { owner, local } = self.bindings[usize::from(target)];
         match owner {
             Owner::Device(device) => {
@@ -115,8 +122,8 @@ impl Io {
         handle.set(self, value)
     }
 
-    /// Stops the axis. A function that calls this in every period keeps it stopped: a move a
-    /// client commands in such a period is reported as overridden.
+    /// Stops the axis. A function that calls this in every period keeps it stopped, also against
+    /// a move a client commands in such a period.
     pub fn stop(&self, axis: Axis) {
         self.write(axis.0, Value::AxisCommand(AxisCommand::Stop))
             .expect("a device takes an axis's stop in every state");
@@ -133,10 +140,7 @@ impl Io {
     }
 
     fn write(&self, target: TargetId, value: Value) -> Result<(), Reason> {
-        let core = &mut *self.core.borrow_mut();
-        core.write(target, value)?;
-        core.set_by[usize::from(target)] = Some((value, core.running));
-        Ok(())
+        self.core.borrow_mut().write(target, value)
     }
 }
 

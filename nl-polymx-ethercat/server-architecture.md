@@ -114,7 +114,7 @@ tests of those.
 | One gRPC service per device: `Io`, `Sled`, `LightLift`, ... | Named targets of a fixed set of kinds. The kinds are in the protocol; the names come from the machine |
 | The server reads the machine file | A utility reads it and gives the realtime part a configuration. Signal names and wiring stay in the file |
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
-| Sessions, leases, heartbeats, outputs with a fallback, the health output | TODO: a client that goes quiet |
+| Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
 | The `Diagnostics` handlers that hold the EtherCrab main device | An SDO read is a request through the port, served by the mailbox thread off the cycle. The rest: TODO, diagnostics and SDO access |
 | Machine logic in the handlers: the light lift as one axis, its offset, the lights' curve | TODO: machine logic above the port |
 | The gRPC services and the Python client | TODO: the front end and the client protocol |
@@ -311,7 +311,11 @@ The rules:
   last `set` in a cycle wins, so a function that must have the last word is added last. The configuration code
   reads in the order it runs.
 - **Rejection.** A guard that rejects a command ends that command. The client gets the guard's name and its
-  reason as the command's outcome.
+  reason as the command's outcome. Nothing else of a machine's code rejects a command: one is rejected by a
+  guard or by its device, or it is applied.
+- **A cycle function does not change a command's outcome.** What it sets after the command stands, and the
+  command is still answered as applied. A function block that overrules clients on a target therefore adds a
+  guard for that target, so that the client is told.
 - **A function's own `set` is not a command.** It passes no guard. Code that runs in the cycle is trusted.
 - **A read of a wired input gives nothing while the input is not known**, for instance after a failed exchange.
   Each function decides what that means for it. An output and a virtual signal are always known.
@@ -320,6 +324,14 @@ The rules:
   bounded amount of work per cycle. Nothing enforces this but review and tests.
 
 Function blocks are written with great care and kept few. Most work belongs in clients.
+
+**An axis's travel limit is not a guard.** The drive's own limit is the backstop: it is part of the drive's
+configuration, and the driver writes it to the drive at the start. A guard is written only for a limit that
+depends on something else, such as no travel past a position while the flipper is up.
+
+The same limits are in the axis's entry of the port's description (see *The port*), so the cycle rejects a
+move beyond them with a clear reason and a front end can tell its clients. An axis without a limit, a rotary
+table for instance, has none there.
 
 ## 8. Virtual signals
 
@@ -339,7 +351,10 @@ impl<T: SignalValue> NewVirtual<'_, T> {
 }
 
 let service = config.virtual_signal("Service", false).client_writable();
-let near = config.virtual_signal("NearThreshold", 50_i16).client_writable();
+let near = config
+    .virtual_signal("NearThreshold", 50_i16)
+    .limits(Limits::between(0, 200))
+    .client_writable();
 let ejected = config.virtual_signal("Ejected", 0_i16).read_only();
 ```
 
@@ -494,7 +509,7 @@ What crosses:
 
 | Part of the port | Direction | Content |
 |---|---|---|
-| Description | out, fixed after the start | The machine's name, the period, a boot id that is new on every start, a fingerprint of the interface, every target with its name, kind, group, range, unit, the device it belongs to and whether it is wired or virtual, the function blocks by name, and every difference between the ring and the configuration |
+| Description | out, fixed after the start | The machine's name, the period, a boot id that is new on every start, a fingerprint of the interface, every target with its name, kind, group, limits, unit, the device it belongs to and whether it is wired or virtual, the function blocks by name, and every difference between the ring and the configuration |
 | Commands | in | A command: an id the sender chose, a target by number, a value |
 | State | out, every cycle | One complete cycle: its number, its time, the bus's state, one reading per target |
 | Events | out | A command's outcome with its cycle; a change of a target's value with its cycle |
@@ -526,7 +541,7 @@ pub struct TargetInfo {
     pub origin: Origin,                 // Wired or Virtual
     pub device: Option<u16>,            // ring position; None for a virtual signal
     pub group: Option<String>,
-    pub range: Option<(i16, i16)>,      // accepted command range, for analog outputs
+    pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
 }
 
@@ -578,7 +593,6 @@ pub enum Outcome {
 
 pub enum Reason {
     Refused { function: FunctionId, why: &'static str },   // by a guard
-    Overridden { function: FunctionId },                   // a function set the target again in the same cycle
     RingMismatch,
     NotExchanging,
     UnknownTarget,
@@ -635,6 +649,45 @@ while let Some(update) = port.updates.wait() {
 }
 ```
 
+Limits are one type for every kind of value:
+
+```rust
+// Provisional names.
+/// What of a target's value a limit bounds.
+pub enum Quantity {
+    Value,          // the value itself, where a target has one number
+    Position,       // of an axis, in the target's unit
+    Speed,          // of an axis, in that unit per second
+    Acceleration,   // of an axis, in that unit per second squared
+}
+
+/// The bounds of one quantity, both included. A side that is `None` is not bounded.
+pub struct Limits {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+```
+
+| Kind of target | Limited quantities | Meaning |
+|---|---|---|
+| Digital input or output | None | |
+| Analog output | Its counts | What may be commanded |
+| Axis | Position, speed, acceleration, each on its own | What may be commanded |
+| Measurement | The measured value | What the sensor can measure |
+| Virtual signal that holds a number | Its value | What a client may write |
+
+- A device's driver states the limits of its targets when it is bound, from the device's configuration. A
+  virtual signal gets its limits where it is created.
+- The cycle checks them, in one place: a command, or a function block's `set`, outside the limits of its target
+  is rejected as out of range before it reaches the device. A driver does not repeat the check.
+- A value outside a limit is rejected, never lowered to it. 0.0.5 lowers a move's speed and acceleration to the
+  axis's maxima; here such a move is rejected.
+- A drive that moves at one configured speed and acceleration states each as both bounds: a move names that
+  value or leaves it out.
+- A quantity without limits is not checked: an axis that turns without end has none on its position.
+- On a sensor the limits describe its measuring range. Nothing rejects a reading.
+- A client learns the limits from the description, through its front end.
+
 What each channel does when the other side is slow or gone:
 
 | Channel | Mechanism | When the other side is slow or gone |
@@ -656,7 +709,57 @@ For the port as a whole:
 
 ## TODO: section about the front end, the client protocol and the Python client
 
-## TODO: section about a client that goes quiet: 0.0.5's sessions, leases and fallbacks
+## 13. A client that goes quiet
+
+The generic server does nothing when a client goes quiet: outputs and virtual signals keep their values.
+Whether anything is supervised, and what its fallback is, is the machine's choice, and a machine that wants it
+adds it as a function block. It needs nothing the sections above do not have.
+
+A client toggles a heartbeat signal. Once the signal kept one level for a number of cycles, the listed outputs
+are set to their fallback in every cycle and a command to one of them is rejected, until the heartbeat toggles
+again:
+
+```rust
+// Provisional names, as in the sections on function blocks and virtual signals.
+fn supervision(config: &mut Config, fallbacks: &[(&str, bool)]) {
+    let heartbeat = config.virtual_signal("Heartbeat", false).client_writable();
+    let alive = config.virtual_signal("ClientAlive", true).read_only();
+    let outputs: Vec<_> = fallbacks
+        .iter()
+        .map(|(name, level)| (config.output(name), *level))
+        .collect();
+
+    // The guard: a client is told why its command has no effect.
+    let supervised: Vec<_> = outputs.iter().map(|(output, _)| output.id()).collect();
+    config.on_command("Supervision", move |io, command| {
+        match !io.read(alive) && supervised.contains(&command.target) {
+            true => Err(Refusal("no heartbeat from a client")),
+            false => Ok(()),
+        }
+    });
+
+    let (mut last, mut quiet) = (false, 0_u32);
+    config.on_cycle("Supervision", move |io| {
+        let beat = io.read(heartbeat);
+        quiet = if beat == last { quiet.saturating_add(1) } else { 0 };
+        last = beat;
+        io.set(alive, quiet < QUIET);
+        if quiet >= QUIET {
+            for (output, level) in &outputs {
+                io.set(*output, *level);
+            }
+        }
+    });
+}
+
+supervision(&mut config, &[("FlipperVacuum", false)]);
+```
+
+- It is added last, so it has the last word over every other function block.
+- While the heartbeat is missing, a command to a supervised output is rejected by the guard, with the name of
+  this function block. `ClientAlive` shows every client whether that is the case.
+- A front end that stalls is covered as well: no heartbeat arrives then either.
+- 0.0.5's `supervised` and `fallback` keys become the arguments of this function block.
 
 ## TODO: section about a stop path from machine protection to the hardware
 
@@ -666,7 +769,7 @@ For the port as a whole:
 
 ## TODO: section about diagnostics and SDO access beyond a read
 
-## 13. Testing without hardware
+## 14. Testing without hardware
 
 The whole stack runs without hardware, on the real driver code. Per device model there is a simulated device
 below the driver, and the bus is an interface with the real ring and a simulated ring behind it.

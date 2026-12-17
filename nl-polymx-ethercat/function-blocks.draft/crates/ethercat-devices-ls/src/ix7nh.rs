@@ -4,7 +4,8 @@
 
 use crate::ix7nh_startup::{self, ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, MAX_SPEED_CHANGES, Reason, SpeedChange, TargetKind, Value,
+    AxisCommand, AxisReading, AxisState, Limits, MAX_SPEED_CHANGES, Quantity, Reason, SpeedChange,
+    TargetKind, Value,
 };
 use ethercat_realtime::{
     Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup,
@@ -123,6 +124,16 @@ impl AxisConfig {
 
     fn max_position_mm(&self) -> i32 {
         self.max_travel_mm
+    }
+
+    /// The highest speed a move may name, in mm/s: at most the drive's cap.
+    fn max_speed_mm_s(&self) -> i64 {
+        i64::from(self.speed_max_uu) / self.uu_per_mm
+    }
+
+    /// The highest acceleration a move may name, in mm/s².
+    fn max_acceleration_mm_s2(&self) -> i64 {
+        i64::from(self.accel_max_uu) / self.uu_per_mm
     }
 
     fn mm_to_uu(&self, mm: i32) -> Option<i32> {
@@ -409,22 +420,13 @@ impl Ix7nh {
         acceleration_mm_s2: u32,
         transitions: Option<&[SpeedChange]>,
     ) -> Result<(), Refusal> {
-        if speed_mm_s == 0 || acceleration_mm_s2 == 0 {
-            return Err(Refusal::InvalidSpeed);
-        }
-        if position_mm < self.config.min_position_mm()
-            || position_mm > self.config.max_position_mm()
-        {
-            return Err(Refusal::OutOfRange);
-        }
         let position_uu = self
             .config
             .mm_to_uu(position_mm)
             .ok_or(Refusal::OutOfRange)?;
-        let speed_uu = (i64::from(speed_mm_s) * self.config.uu_per_mm)
-            .min(self.config.speed_max_uu as i64) as u32;
-        let accel_uu = (i64::from(acceleration_mm_s2) * self.config.uu_per_mm)
-            .min(self.config.accel_max_uu as i64) as u32;
+        // Within the caps: the axis's limits state them, in mm.
+        let speed_uu = (i64::from(speed_mm_s) * self.config.uu_per_mm) as u32;
+        let accel_uu = (i64::from(acceleration_mm_s2) * self.config.uu_per_mm) as u32;
 
         // After the argument checks, because a request the axis could never accept is a
         // caller's bug whatever the safety circuit is doing.
@@ -453,7 +455,6 @@ impl Ix7nh {
                     &self.config,
                     inner.position_actual,
                     position_uu,
-                    speed_mm_s,
                     points,
                 )
             })
@@ -574,15 +575,10 @@ fn validate_profile(
     config: &AxisConfig,
     start: i32,
     target: i32,
-    initial_speed: u32,
     points: &[SpeedChange],
 ) -> Result<MotionProfile, Refusal> {
     if points.is_empty() || points.len() > MAX_SPEED_CHANGES || start == target {
         return Err(Refusal::InvalidProfile);
-    }
-    let maximum = i64::from(config.speed_max_uu) / config.uu_per_mm;
-    if i64::from(initial_speed) > maximum {
-        return Err(Refusal::InvalidSpeed);
     }
     let mut profile = MotionProfile {
         transitions: [EncoderTransition::default(); MAX_SPEED_CHANGES],
@@ -593,14 +589,6 @@ fn validate_profile(
     };
     let mut previous = start;
     for (i, point) in points.iter().enumerate() {
-        if point.speed == 0 || i64::from(point.speed) > maximum {
-            return Err(Refusal::InvalidSpeed);
-        }
-        if point.position < config.min_position_mm()
-            || point.position > config.max_position_mm()
-        {
-            return Err(Refusal::OutOfRange);
-        }
         let position = config
             .mm_to_uu(point.position)
             .ok_or(Refusal::OutOfRange)?;
@@ -1291,9 +1279,18 @@ impl Factory for Ix7nhFactory {
             entry,
             TargetKind::Axis,
             Value::Axis(AxisReading::INITIAL),
-            None,
         )?;
         binder.unit(axis, "mm");
+        let travel = Limits::between(
+            config.min_position_mm().into(),
+            config.max_position_mm().into(),
+        );
+        binder.limit(axis, Quantity::Position, travel);
+        // Zero would latch a setpoint the drive can never reach.
+        let speed = Limits::between(1, config.max_speed_mm_s());
+        let acceleration = Limits::between(1, config.max_acceleration_mm_s2());
+        binder.limit(axis, Quantity::Speed, speed);
+        binder.limit(axis, Quantity::Acceleration, acceleration);
         for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {
             binder.condition_of(axis, code);
         }

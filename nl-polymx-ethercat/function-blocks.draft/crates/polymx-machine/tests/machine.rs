@@ -568,3 +568,83 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
     let blasts = rig.changes(VALVE).len() / 2;
     assert!(blasts > 10, "the ejector ran: {blasts} blasts");
 }
+
+const SUPERVISION: &str = "Supervision";
+const HEARTBEAT: &str = "Heartbeat";
+/// True while the heartbeat toggles.
+const CLIENT_ALIVE: &str = "ClientAlive";
+/// Periods without a heartbeat after which the supervised outputs go to their fallback.
+const QUIET: u32 = 5;
+
+/// Supervision as a machine's function block: a client toggles the heartbeat signal. Once it
+/// kept one level for `QUIET` periods, every listed output is set to its fallback in every
+/// period and a command to one is refused, until the heartbeat toggles again.
+fn supervision(config: &mut Config, fallbacks: &[(&str, bool)]) {
+    let heartbeat = config.virtual_signal(HEARTBEAT, false).client_writable();
+    let alive = config.virtual_signal(CLIENT_ALIVE, true).read_only();
+    let outputs: Vec<_> = fallbacks
+        .iter()
+        .map(|(name, level)| (config.output(name), *level))
+        .collect();
+
+    let supervised: Vec<_> = outputs.iter().map(|(output, _)| output.id()).collect();
+    config.on_command(SUPERVISION, move |io, command| {
+        match !io.read(alive) && supervised.contains(&command.target) {
+            true => Err(Refusal("no heartbeat from a client")),
+            false => Ok(()),
+        }
+    });
+
+    let (mut last, mut quiet) = (false, 0_u32);
+    config.on_cycle(SUPERVISION, move |io| {
+        let beat = io.read(heartbeat);
+        quiet = if beat == last { quiet.saturating_add(1) } else { 0 };
+        last = beat;
+        io.set(alive, quiet < QUIET);
+        if quiet >= QUIET {
+            for (output, level) in &outputs {
+                io.set(*output, *level);
+            }
+        }
+    });
+}
+
+/// The machine with the flipper's vacuum supervised and switched on by a client.
+fn supervised() -> Rig {
+    let mut config = machine();
+    supervision(&mut config, &[("FlipperVacuum", false)]);
+    let mut rig = started(config);
+    assert_eq!(rig.command(HEARTBEAT, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command("FlipperVacuum", Value::Digital(true)), Some(Outcome::Applied));
+    rig
+}
+
+#[test]
+fn while_the_heartbeat_toggles_a_supervised_output_keeps_its_commanded_level() {
+    let mut rig = supervised();
+    let mut beat = true;
+    for _ in 0..4 * QUIET {
+        beat = !beat;
+        assert_eq!(rig.command(HEARTBEAT, Value::Digital(beat)), Some(Outcome::Applied));
+        assert_eq!(rig.reading("FlipperVacuum").value, Value::Digital(true));
+    }
+}
+
+#[test]
+fn after_quiet_periods_without_a_heartbeat_a_supervised_output_goes_to_its_fallback() {
+    let mut rig = supervised();
+    rig.steps(2 * QUIET as usize);
+    assert_eq!(rig.reading("FlipperVacuum").value, Value::Digital(false));
+}
+
+#[test]
+fn a_command_to_a_supervised_output_without_a_heartbeat_is_refused_naming_the_supervision() {
+    let mut rig = supervised();
+    rig.steps(2 * QUIET as usize);
+    let function = rig.function(SUPERVISION);
+    assert!(matches!(
+        rig.command("FlipperVacuum", Value::Digital(true)),
+        Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+    ));
+    assert_eq!(rig.reading(CLIENT_ALIVE).value, Value::Digital(false));
+}

@@ -792,3 +792,88 @@ front end and would see the opposite level from the client's, and the EL1008 tha
 input of 0.0.5 (`config/machine.toml`, `RobotGripperPressed`) has no setting for it. Asked whether supervision
 by function block settles the quiet-client part, and where the axis limits are enforced.
 
+**A quiet client settled; travel limits open (2026-12-17).** You: "Some drives have built in travel limits, I'm
+conflicted on whether to use them as guards could also fill their function. 1: Yes, that settles it." Question
+1 was: does supervision by a machine's function block settle the part on a client that goes quiet, the generic
+server itself doing nothing. Done as: `server-architecture.md` has the section *A client that goes quiet* in
+place of its TODO, with a supervision function block (a toggled heartbeat signal, a cycle function that counts
+cycles without a toggle and then sets the listed outputs to their fallback). Built and tested in
+`function-blocks.draft/crates/polymx-machine/tests/machine.rs` (three tests: the output keeps its level while
+the heartbeat toggles, goes to its fallback without one, and a command is then reported as overridden). Travel
+limits: not decided. Read in 0.0.5: both drivers write the drive's software position limit (object 0x607D) at
+the start, as a backstop behind their own check of a commanded position (`drivers/ix7nh.rs`,
+`drivers/ecomodul.rs`).
+
+**Travel limits decided; limits to clients; "overridden" questioned (2026-12-17).** You: "Use the drive's limit
+as backstop, guards only for conditional limits. Would the frontend have access to the limit information? I
+would want it to be able to communicate the limits to clients. I feel like having the commands having an
+overriden signal is muddying the waters of how commands and function blocks interact, would a simple system of
+commands only being refused by guards work?" Done as: the first is in `server-architecture.md` under the rules
+of function blocks. The second is a requirement (clients can learn an axis's limits through the front end),
+recorded in the unsettled file; in the draft the description has a range for analog outputs only, so today the
+answer is no. Claude's recommendation: the limits a driver enforces go into the target's entry of the
+description, because they are a fact of what runs; presentation data such as `group` goes from `main` to the
+front end. The third: answered yes, it works, with its cost (a command a cycle function overwrites in the same
+cycle is answered as applied; the author of that function adds a guard where a client must be told) and what it
+changes (the supervision example gets a guard; `Reason::Overridden` and the cycle's tracking of it go). Not
+applied; asked for a decision.
+
+**"Overridden" dropped; limits in the description (2026-12-17).** You: "Yes, drop overridden and put optional
+limits in the description (some axes have no limit, like a rotary table)." Done as:
+- `server-architecture.md`: a command is rejected by a guard or by its device, or it is applied; a cycle
+  function that sets the target afterwards does not change the outcome, and a function block that overrules
+  clients adds a guard. The supervision example has that guard and a read-only `ClientAlive` signal through
+  which its two functions share state. The description's range covers an axis's positions and is absent for an
+  axis without a limit.
+- The draft: `Reason::Overridden` and the cycle's tracking of what each function set are gone;
+  `TargetInfo::range` is `Option<(i32, i32)>`, filled by the iX7NH and ECOMODUL drivers from the limits of
+  their configuration; three tests that stated the old rule now state the new one; one test per axis driver for
+  the described limits; the supervision tests. `polymx-demos/src/console.rs` lost its match arm for the removed
+  reason (that crate is not Claude's). The workspace's tests pass.
+- Claude's choice in this: one `range` for analog outputs and axes, not a second field. Only travel limits are
+  described; speed and acceleration limits are not.
+
+**A generic limits type (2026-12-17).** You: "Could there be a generic limits type for every value?" Answered
+yes: one bound pair with each side optional, per quantity of a target (one for a single-valued kind; position,
+speed and acceleration for an axis), declared by the driver or with a virtual signal and checked once by the
+cycle. Named with it: a limit on an output is on what is commanded, on a sensor it is its measuring range; the
+bounds need 64 bits to hold every integer the port carries. Not decided, nothing changed.
+
+**Generic limits built (2026-12-17).** You: "Yes, put it into the design document and the draft." Done as:
+- `server-architecture.md`, *The port*: `Quantity` and `Limits`, the limited quantities per kind, and the rule
+  that the cycle checks them in one place for a command and for a function block's `set`.
+- The draft: `TargetInfo::limits` in place of `range`; `Binder::limit` for a driver to state them; the check in
+  the cycle's one write path (`ethercat-realtime/src/io.rs`, `Core::write`); the analog terminal, the iX7NH and
+  the ECOMODUL state their limits and no longer check them. The existing tests of an out-of-range analog value
+  and of a move beyond the travel limits pass unchanged, now through the cycle's check. The workspace's tests
+  pass.
+- Not in the draft: limits on an axis's speed and acceleration (no driver states them: the iX7NH clamps a
+  move's speed and acceleration to its maxima, a rule 0.0.5 tests as
+  `speed_and_acceleration_are_clamped_to_the_axis_ceilings`, and stating them would turn the clamp into a
+  rejection); a sensor's measuring range (no sensor driver states one); limits of a numeric virtual signal
+  (the draft's virtual signals hold a bool).
+
+
+**Both axis drivers declare their limits (2026-12-17).** You: "The iX7NH should declare the limits, the
+ECOMODUL should follow the same design." Done in the draft:
+- iX7NH: speed and acceleration limits from 1 up to the maxima of its configuration, in mm/s and mm/s²; its own
+  checks and its clamp are gone. A move above a maximum is now rejected as out of range, where 0.0.5 lowers it
+  (`speed_and_acceleration_are_clamped_to_the_axis_ceilings`).
+- ECOMODUL, Claude's reading of "the same design": speed and acceleration limits with both bounds at the
+  configured value; a move that names that value is taken, another is rejected as out of range. Its device
+  reason `fixed_speed` is gone.
+- `server-architecture.md`, *The port*: the two rules (rejected, never lowered; one configured speed as both
+  bounds).
+- Tests: one per rule in `crates/ethercat-devices-ls/tests/ix7nh.rs` and
+  `crates/ethercat-devices-jat/tests/ecomodul.rs`, the expected values read from the test machine files. The
+  workspace's tests pass.
+
+You also asked: "I feel like the realtime part has very few open items before the design can be considered
+complete, what are the remaining items?" Answered in the chat with a list; nothing decided.
+
+**`active_low` compared with units and ranges (2026-12-17).** You: "active_low feels kind of like a unit
+conversion, how would things like axis ranges compare to active_low?" Answered: `active_low` and `uu_per_mm` are
+the same kind of thing, a conversion between the device's value and the value with a meaning, and both are facts
+of the machine (wiring, mechanics), not of the device model. A range is a constraint, not a conversion, but it
+is written on one side of the conversion and so follows wherever the conversion is applied. Put to you: apply
+every conversion below the function blocks, or in the front end. Nothing decided.

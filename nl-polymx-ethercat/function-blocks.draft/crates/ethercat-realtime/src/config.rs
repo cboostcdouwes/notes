@@ -73,7 +73,7 @@ impl Config {
                 origin: Origin::Virtual,
                 device: None,
                 group: None,
-                range: None,
+                limits: Vec::new(),
                 unit: None,
             }],
             initial: vec![Value::Digital(false)],
@@ -248,7 +248,7 @@ impl Config {
             origin: Origin::Virtual,
             device: None,
             group: None,
-            range: None,
+            limits: Vec::new(),
             unit: None,
         });
         self.initial.push(Value::Digital(initial));

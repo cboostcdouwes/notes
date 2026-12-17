@@ -88,8 +88,11 @@
 - [x] Ring loopback spike (`old/ring-loopback.spike/`, 2026-12-16): output 4 of the EL2008 at ring index 5 wired to
       input 4 of the EL1008 at ring index 2 (terminal labels, from 1). Written, its tests pass, built as a static
       binary, copied to `polymx-qc:~/ethercat-split-spikes/` (2026-12-16, over the user's open connection). Run once
-      there 2026-12-16 with the safety tripped (server stopped for it and started again): `RESULTS.md`. Open: the
-      3 ms between falling and rising edges; a run with `--priority`; shorter periods.
+      there 2026-12-16 with the safety tripped (server stopped for it and started again): `RESULTS.md`. Run again
+      2026-12-17 by the user with `--priority 80` (same file). Open: the 3 ms between falling and rising edges;
+      what sets `rx-usecs 0` on the rig's `igb` card and why it was not set after the boot of 2026-12-17: with
+      the default `rx-usecs 3` every exchange takes about 230 µs longer (`RESULTS.md`), and the setting made by
+      hand that day is gone at the next reboot; shorter periods.
 
 - [ ] Design document `server-architecture.md` (started 2026-12-16; cut down to what is settled the same day,
       written for readers of 0.0.5): every `TODO:` heading in it is a part still to settle. The working text of
@@ -112,12 +115,23 @@
       Behind the decisions of 2026-12-16 (`server-architecture.md`): a function block can do anything, but the
       draft's `Io` only stops an axis and has no `set` for one; a virtual signal holds a value of any kind, the
       draft's hold a bool; "guard" as the name of a function block that rejects commands is used nowhere in it.
+      Done in the draft 2026-12-17: no "overridden" outcome; an axis's travel limits in the description;
+      supervision as a function block with a guard (`crates/polymx-machine/tests/machine.rs`).
+      Generic limits (2026-12-17): built for analog counts and for an axis's position, speed and acceleration
+      (iX7NH and ECOMODUL). Not built: a sensor's measuring range, limits of a numeric virtual signal.
       Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).
 - [ ] End-to-end latency test for a client (the user's pick, 2026-12-16): a client writes the looped output and
       watches the looped input over gRPC, so the write, its outcome and the change event are all in the path.
       Nothing written. Needs a gRPC front end on the new design (none in `function-blocks.draft/`); a baseline on
       0.0.5 needs only names for the two loop channels in a bench machine file. Demonstrations proposed beside it,
       not written either: a running light over the lamps, and a delayed reaction to a passing object.
+- [x] `polymx-qc` temporary state, second time (2026-12-17, at the user's instruction, for a loopback run
+      without `--priority`): the container `polymx-ethercat-server` had restart policy `always` and was
+      stopped. Undone 10:09 the same day at the user's instruction: policy `unless-stopped`, container
+      started, bus in OP.
+- [x] `polymx-qc` temporary state (2026-12-17, at the user's instruction): the container
+      `polymx-ethercat-server` was stopped with restart policy `always` for the spike runs. Undone the same
+      day at the user's instruction: policy back to `unless-stopped`, container started, ring in OP.
 - [ ] Demonstrations on the rig with the draft (the user's direction, 2026-12-16; the 0.0.5 system is not
       edited). Built 2026-12-16, simulated ring only: `Config::allow_undeclared_devices` (ring devices nothing
       declares stay in PRE-OP) with the machine file's key of the same name; `crates/polymx-demos/` with its

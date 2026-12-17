@@ -384,9 +384,6 @@ fn told(description: &Description, outcome: Outcome) -> String {
         Outcome::Rejected(Reason::Refused { function: by, why }) => {
             format!("refused by {}: {why}", function(by))
         }
-        Outcome::Rejected(Reason::Overridden { function: by }) => {
-            format!("overridden by {}", function(by))
-        }
         Outcome::Rejected(reason) => format!("rejected: {reason:?}"),
     }
 }

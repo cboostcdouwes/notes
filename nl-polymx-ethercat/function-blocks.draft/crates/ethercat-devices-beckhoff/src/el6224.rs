@@ -279,7 +279,7 @@ impl Factory for El6224Factory {
                 )));
                 continue;
             }
-            match binder.target(entry, TargetKind::Measurement, Value::Measurement(None), None) {
+            match binder.target(entry, TargetKind::Measurement, Value::Measurement(None)) {
                 Ok(reading) => {
                     if let Some(unit) = sensor.unit() {
                         binder.unit(reading, unit);

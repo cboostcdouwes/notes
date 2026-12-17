@@ -41,11 +41,55 @@ pub struct TargetInfo {
     /// configuration and for the cycle's own.
     pub device: Option<u16>,
     pub group: Option<String>,
-    /// The accepted command range, for analog outputs.
-    pub range: Option<(i16, i16)>,
+    /// The limits of the target's quantities. A quantity that is not listed has none, as the
+    /// position of an axis that turns without end.
+    pub limits: Vec<(Quantity, Limits)>,
     /// The unit of the target's values where its kind doesn't fix one: an axis's length unit
     /// (speeds are that per second), a measurement's unit.
     pub unit: Option<&'static str>,
+}
+
+impl TargetInfo {
+    pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {
+        let found = self.limits.iter().find(|(of, _)| *of == quantity);
+        found.map(|(_, limits)| *limits)
+    }
+}
+
+/// What of a target's value a limit bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Quantity {
+    /// The value itself, where a target has one number: an analog output's counts.
+    Value,
+    /// An axis's position, in the target's unit.
+    Position,
+    /// An axis's speed, in the target's unit per second.
+    Speed,
+    /// An axis's acceleration, in the target's unit per second squared.
+    Acceleration,
+}
+
+/// The bounds of one quantity, both included. A side that is `None` is not bounded.
+///
+/// On a target that takes commands they bound what is commanded: the cycle rejects a value
+/// outside them as [`Reason::OutOfRange`] before it reaches the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+
+impl Limits {
+    pub fn between(min: i64, max: i64) -> Limits {
+        Limits {
+            min: Some(min),
+            max: Some(max),
+        }
+    }
+
+    pub fn contains(&self, amount: i64) -> bool {
+        self.min.is_none_or(|min| amount >= min) && self.max.is_none_or(|max| amount <= max)
+    }
 }
 
 /// Where a target's value comes from.
@@ -167,6 +211,43 @@ impl Value {
                 now.map(|m| m.quality) != before.map(|m| m.quality)
             }
             _ => self != before,
+        }
+    }
+
+    /// Calls `each` for every quantity this value commands: an analog output's counts, and of
+    /// an axis's move its position, speed and acceleration, with those of its speed changes.
+    pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
+        match *self {
+            Value::Analog(counts) => each(Quantity::Value, counts.into()),
+            Value::AxisCommand(AxisCommand::MoveTo {
+                position,
+                speed,
+                acceleration,
+            }) => {
+                each(Quantity::Position, position.into());
+                if let Some(speed) = speed {
+                    each(Quantity::Speed, speed.into());
+                }
+                if let Some(acceleration) = acceleration {
+                    each(Quantity::Acceleration, acceleration.into());
+                }
+            }
+            Value::AxisCommand(AxisCommand::MoveProfile {
+                position,
+                speed,
+                acceleration,
+                changes,
+                changes_len,
+            }) => {
+                each(Quantity::Position, position.into());
+                each(Quantity::Speed, speed.into());
+                each(Quantity::Acceleration, acceleration.into());
+                for change in changes.iter().take(changes_len.into()) {
+                    each(Quantity::Position, change.position.into());
+                    each(Quantity::Speed, change.speed.into());
+                }
+            }
+            _ => {}
         }
     }
 
@@ -341,9 +422,6 @@ pub enum Reason {
         function: FunctionId,
         why: &'static str,
     },
-    /// It was taken, and a function then set its target to another value in the same period,
-    /// so the command's value never reached the outputs.
-    Overridden { function: FunctionId },
     RingMismatch,
     NotExchanging,
     UnknownTarget,
@@ -352,4 +430,46 @@ pub enum Reason {
     OutOfRange,
     /// The device refused it, with the device's own reason.
     Device(&'static str),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_side_without_a_bound_takes_every_amount() {
+        let at_least = Limits {
+            min: Some(10),
+            max: None,
+        };
+        assert!(!at_least.contains(9));
+        assert!(at_least.contains(10));
+        assert!(at_least.contains(i64::MAX));
+    }
+
+    #[test]
+    fn both_bounds_are_included() {
+        let limits = Limits::between(-5, 5);
+        assert!(limits.contains(-5) && limits.contains(5));
+        assert!(!limits.contains(-6) && !limits.contains(6));
+    }
+
+    #[test]
+    fn a_move_commands_its_position_and_the_speed_and_acceleration_it_gives() {
+        let quantities = |value: Value| {
+            let mut found = Vec::new();
+            value.quantities(|quantity, amount| found.push((quantity, amount)));
+            found
+        };
+        let given = Value::AxisCommand(AxisCommand::MoveTo {
+            position: 20,
+            speed: Some(100),
+            acceleration: None,
+        });
+        assert_eq!(
+            quantities(given),
+            [(Quantity::Position, 20), (Quantity::Speed, 100)]
+        );
+        assert_eq!(quantities(Value::AxisCommand(AxisCommand::Stop)), []);
+    }
 }

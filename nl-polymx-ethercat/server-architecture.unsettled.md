@@ -202,9 +202,9 @@ Contract:
 
 ## The port: open points
 
-**Open**: what "applied" means (the proposal's own pick: carried by an exchange the devices acknowledged); a
-command to a virtual signal that a cycle function sets again in the same cycle is reported as applied in the
-trial, while for a wired output the client is told it was overridden.
+**Open**: what "applied" means (the proposal's own pick: carried by an exchange the devices acknowledged). Since
+2026-12-17 it says nothing about the target's level after the function blocks ran: a cycle function that sets
+the target again does not change the outcome.
 
 ## Front end and clients
 
@@ -254,8 +254,8 @@ of outcomes, the services). Its holder tracking is dropped.
 | A panic on the cycle thread | The process exits; the devices' own watchdogs take their outputs to their fallback | The connection drops; a new boot id after the restart |
 | The server restarts | Every virtual signal is back at its initial value | A new boot id tells clients so |
 
-**Open**: the first two rows are the proposal's requirement GA1 (the server does nothing when a client goes
-quiet), which you reopened: 0.0.5 acts on a quiet client.
+**Settled** 2026-12-17: the generic server does nothing when a client goes quiet; a machine adds supervision as
+a function block (`server-architecture.md`, *A client that goes quiet*).
 
 ## Changed against the split proposal
 
@@ -279,7 +279,9 @@ questions from the review sheet (`old/split-design-discussion.md`), which this d
 From the interfaces:
 
 1. The ring in the machine file or in code; the flag for a ring that does not match.
-4. The outcome of a command to a virtual signal that a cycle function sets again in the same cycle.
+- How the front end gets what it needs of the machine file: your leaning of 2026-12-17 is that `main` reads the
+  file and hands each part a typed configuration of its own; `group` and `kind` then leave the realtime
+  `Signal`. Where `active_low` is applied is part of this.
 5. A wrong name is reported at the start, not at the call that asks for the handle (the trial's choice).
 7. The device crates' embedded profiles and the decoding library.
 8. The device interface itself was tried, never chosen (`device-support-growth.md`, the frontier of options).
@@ -287,8 +289,6 @@ From the interfaces:
 
 From the review sheet:
 
-10. A quiet client: function blocks only, a watch on the server's own non-realtime part, a heartbeat, or leases
-    as in 0.0.5.
 11. A stop path from machine protection to the hardware.
 12. One write, or a group of writes taken in one cycle or not at all.
 13. What "applied" means.

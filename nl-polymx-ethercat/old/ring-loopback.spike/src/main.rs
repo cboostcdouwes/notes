@@ -121,7 +121,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
 
 /// `SCHED_FIFO` and locked memory for this thread and the threads it starts.
 fn realtime(priority: i32) -> Result<(), String> {
-    // SAFETY: plain system calls on the calling process; the parameter outlives the call.
+    // SAFETY: plain libc calls on the calling thread; the parameter outlives the call.
     unsafe {
         if libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) != 0 {
             return Err(format!("mlockall: {}", std::io::Error::last_os_error()));
@@ -129,10 +129,12 @@ fn realtime(priority: i32) -> Result<(), String> {
         // The structure has more fields on some C libraries.
         let mut param: libc::sched_param = std::mem::zeroed();
         param.sched_priority = priority;
-        if libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) != 0 {
+        // Not `sched_setscheduler`: musl has it as a stub that answers ENOSYS.
+        let error = libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param);
+        if error != 0 {
             return Err(format!(
                 "SCHED_FIFO priority {priority}: {}",
-                std::io::Error::last_os_error()
+                std::io::Error::from_raw_os_error(error)
             ));
         }
     }

@@ -71,8 +71,6 @@ pub struct Cycle<B: Bus> {
 
 struct Pending {
     id: CommandId,
-    target: TargetId,
-    value: Value,
     period: u64,
 }
 
@@ -159,6 +157,8 @@ pub fn build<B: Bus>(
     }
 
     let kinds: Vec<TargetKind> = targets.iter().map(|target| target.kind).collect();
+    let limits = targets.iter().map(|target| target.limits.clone().into());
+    let limits = limits.collect();
     let always_known: Vec<bool> = targets
         .iter()
         .map(|target| target.origin == Origin::Virtual)
@@ -196,12 +196,11 @@ pub fn build<B: Bus>(
 
     let core = Rc::new(RefCell::new(Core {
         period: 0,
-        set_by: vec![None; bindings.len()],
         readings,
         bindings,
         always_known,
+        limits,
         devices,
-        running: 0,
     }));
     let every_cycle = every_cycle
         .into_iter()
@@ -326,17 +325,13 @@ impl<B: Bus> Cycle<B> {
         let period = self.period;
         let at = Instant::now();
         self.bus_state.overruns += missed;
-        {
-            let mut core = self.core.borrow_mut();
-            core.period = period;
-            core.set_by.fill(None);
-        }
+        self.core.borrow_mut().period = period;
 
         if self.ring_matches {
             self.exchange(period);
         }
         self.apply_commands(period);
-        self.run_cycle_functions(period);
+        self.run_cycle_functions();
         if self.ring_matches {
             self.encode();
         }
@@ -387,8 +382,6 @@ impl<B: Bus> Cycle<B> {
                 Ok(Carried::Now) => self.port.outcome(command.id, Outcome::Applied, period),
                 Ok(Carried::NextExchange) => self.pending.push(Pending {
                     id: command.id,
-                    target: command.target,
-                    value: command.value,
                     period,
                 }),
                 Err(reason) => self
@@ -426,51 +419,27 @@ impl<B: Bus> Cycle<B> {
             owner
         };
         for (function, on_command) in &mut self.every_command {
-            self.core.borrow_mut().running = *function;
             on_command(&self.io, command).map_err(|Refusal(why)| Reason::Refused {
                 function: *function,
                 why,
             })?;
         }
-        let core = &mut *self.core.borrow_mut();
-        core.write(command.target, command.value)?;
-        // The command stands over whatever a function set on its target before it.
-        core.set_by[target] = None;
+        self.core.borrow_mut().write(command.target, command.value)?;
         Ok(match owner {
             Owner::Device(_) => Carried::NextExchange,
             Owner::Reading => Carried::Now,
         })
     }
 
-    /// Step 4: every cycle function, in the order added, also when the exchange failed. A
-    /// command applied in this period whose target a function then set to another value is
-    /// reported as overridden by that function.
-    fn run_cycle_functions(&mut self, period: u64) {
+    /// Step 4: every cycle function, in the order added, also when the exchange failed. What a
+    /// function sets stands over a command applied in this period; the command's outcome is
+    /// not changed by it.
+    fn run_cycle_functions(&mut self) {
         let started = Instant::now();
-        for (function, on_cycle) in &mut self.every_cycle {
-            self.core.borrow_mut().running = *function;
+        for (_, on_cycle) in &mut self.every_cycle {
             on_cycle(&self.io);
         }
         self.bus_state.functions_max = self.bus_state.functions_max.max(started.elapsed());
-
-        let core = self.core.borrow();
-        let port = &mut self.port;
-        self.pending.retain(|pending| {
-            if pending.period != period {
-                return true;
-            }
-            match core.set_by[usize::from(pending.target)] {
-                Some((value, function)) if value != pending.value => {
-                    port.outcome(
-                        pending.id,
-                        Outcome::Rejected(Reason::Overridden { function }),
-                        period,
-                    );
-                    false
-                }
-                _ => true,
-            }
-        });
     }
 
     /// Step 5: the outputs for the next exchange.

@@ -6,7 +6,9 @@
 //! target, in the drive's increments. An axis without a signal is mapped and read but never
 //! powered.
 
-use ethercat_port::{AxisCommand, AxisReading, AxisState, Reason, TargetKind, Value};
+use ethercat_port::{
+    AxisCommand, AxisReading, AxisState, Limits, Quantity, Reason, TargetKind, Value,
+};
 use ethercat_realtime::{Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup};
 use log::{error, info};
 use serde::Deserialize;
@@ -526,14 +528,11 @@ enum MotionError {
     NotHomed,
     /// A homing run or move is queued or in progress.
     Busy,
-    /// The target lies outside the axis's travel limits.
-    OutOfRange,
 }
 
 impl From<MotionError> for Reason {
     fn from(error: MotionError) -> Reason {
         match error {
-            MotionError::OutOfRange => Reason::OutOfRange,
             MotionError::SetupUnverified => Reason::Device("setup_unverified"),
             MotionError::Faulted => Reason::Device("faulted"),
             MotionError::NotFaulted => Reason::Device("not_faulted"),
@@ -729,9 +728,6 @@ impl Control {
     fn move_to(&mut self, status: Option<AxisStatus>, position: i32) -> Result<(), MotionError> {
         if !self.setup_verified {
             return Err(MotionError::SetupUnverified);
-        }
-        if !(self.config.min_position..=self.config.max_position).contains(&position) {
-            return Err(MotionError::OutOfRange);
         }
         if status.is_some_and(|status| status.is_faulted()) {
             return Err(MotionError::Faulted);
@@ -1308,13 +1304,7 @@ impl Device for Ecomodul {
             AxisCommand::Enable => control.enable(status)?,
             AxisCommand::Disable => control.disable(),
             AxisCommand::Home => control.home(status)?,
-            AxisCommand::MoveTo {
-                position,
-                speed: None,
-                acceleration: None,
-            } => control.move_to(status, position)?,
-            // The drive's speed and acceleration are written once at startup.
-            AxisCommand::MoveTo { .. } => return Err(Reason::Device("fixed_speed")),
+            AxisCommand::MoveTo { position, .. } => control.move_to(status, position)?,
             AxisCommand::Stop => control.stop(),
             AxisCommand::ResetFault => control.reset_fault(status)?,
             AxisCommand::Hold | AxisCommand::Resume | AxisCommand::MoveProfile { .. } => {
@@ -1414,17 +1404,25 @@ impl Factory for EcomodulFactory {
             if wired[number - 1].is_some() {
                 return Err(entry.error(format_args!("axis {number} already has a signal")));
             }
-            if configs[number - 1].is_none() {
+            let Some(config) = &configs[number - 1] else {
                 return Err(entry.error(format_args!(
                     "axis {number} has no configuration"
                 )));
-            }
+            };
             let target = binder.target(
                 entry,
                 TargetKind::Axis,
                 Value::Axis(AxisReading::INITIAL),
-                None,
             )?;
+            let travel = Limits::between(config.min_position.into(), config.max_position.into());
+            binder.limit(target, Quantity::Position, travel);
+            // The drive moves at one speed and acceleration, written once at startup: a move
+            // names those or none.
+            let speed = Limits::between(config.speed.into(), config.speed.into());
+            let acceleration =
+                Limits::between(config.acceleration.into(), config.acceleration.into());
+            binder.limit(target, Quantity::Speed, speed);
+            binder.limit(target, Quantity::Acceleration, acceleration);
             binder.unit(target, "inc");
             let conditions = Conditions {
                 drive_fault: binder.condition_of(target, DRIVE_FAULT),
@@ -1934,14 +1932,6 @@ mod tests {
         assert_eq!(movable().move_to(10), Err(MotionError::NotEnabled));
         assert_eq!(enabled().move_to(10), Err(MotionError::NotHomed));
         assert_eq!(homed().move_to(10), Ok(()));
-    }
-
-    #[test]
-    fn a_target_outside_the_travel_limits_is_refused() {
-        let mut axis = homed();
-        assert_eq!(axis.move_to(-1), Err(MotionError::OutOfRange));
-        assert_eq!(axis.move_to(100_001), Err(MotionError::OutOfRange));
-        assert_eq!(axis.move_to(100_000), Ok(()));
     }
 
     #[test]

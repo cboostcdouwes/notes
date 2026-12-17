@@ -1,7 +1,7 @@
 //! Terminals with plain bit or word process data under their default mapping. One row per
 //! model; the code below knows no model.
 
-use ethercat_port::{Reason, TargetKind, Value};
+use ethercat_port::{Limits, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, Binder, Device, Factory, Identity, DeviceIo, Local, Moment, SimDevice, Startup,
 };
@@ -160,13 +160,18 @@ impl Factory for Terminals {
             let declared = match row.shape {
                 Shape::Passive => Err(entry.error(format_args!("a {model} has no channels"))),
                 Shape::DigitalIn => {
-                    binder.target(entry, TargetKind::DigitalIn, Value::Digital(false), None)
+                    binder.target(entry, TargetKind::DigitalIn, Value::Digital(false))
                 }
                 Shape::DigitalOut => {
-                    binder.target(entry, TargetKind::DigitalOut, Value::Digital(false), None)
+                    binder.target(entry, TargetKind::DigitalOut, Value::Digital(false))
                 }
-                Shape::AnalogOut { counts } => {
-                    binder.target(entry, TargetKind::AnalogOut, Value::Analog(0), Some(counts))
+                Shape::AnalogOut { counts: (min, max) } => {
+                    let declared = binder.target(entry, TargetKind::AnalogOut, Value::Analog(0));
+                    if let Ok(target) = declared {
+                        let counts = Limits::between(min.into(), max.into());
+                        binder.limit(target, Quantity::Value, counts);
+                    }
+                    declared
                 }
             };
             match declared {
@@ -230,11 +235,8 @@ impl Device for Terminal {
                     self.image[0] &= !(1 << channel);
                 }
             }
-            Shape::AnalogOut { counts: (min, max) } => {
+            Shape::AnalogOut { .. } => {
                 let counts = value.analog()?;
-                if !(min..=max).contains(&counts) {
-                    return Err(Reason::OutOfRange);
-                }
                 self.image[2 * channel..2 * channel + 2].copy_from_slice(&counts.to_le_bytes());
             }
             Shape::Passive | Shape::DigitalIn => return Err(Reason::ReadOnly),

@@ -496,11 +496,7 @@ fn a_function_sets_a_terminal_output_off_in_the_period_an_ek1960_input_reads_low
     assert_eq!(rig.reading("Lamp").value, Value::Digital(false));
     rig.step();
     assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
-    let function = rig.function(LAMP_NEEDS_SAFETY);
-    assert_eq!(
-        rig.command("Lamp", Value::Digital(true)),
-        Some(Outcome::Rejected(Reason::Overridden { function }))
-    );
+    assert_eq!(rig.command("Lamp", Value::Digital(true)), Some(Outcome::Applied));
     rig.step();
     assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
 }

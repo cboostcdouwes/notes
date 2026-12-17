@@ -2,7 +2,7 @@
 //! declares. The [`Binder`] is the only code that knows what a target is called.
 
 use crate::device::Local;
-use ethercat_port::{Origin, TargetId, TargetInfo, TargetKind, Value};
+use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value};
 
 /// A named signal of a device: its name and what wires it to the device, in the device's own
 /// terms (a channel, a port, an axis).
@@ -94,7 +94,6 @@ impl<'a, W> Binder<'a, W> {
         entry: Entry<W>,
         kind: TargetKind,
         initial: Value,
-        range: Option<(i16, i16)>,
     ) -> Result<Local, String> {
         let signal = &self.signals[entry.index];
         if self.taken[entry.index] {
@@ -116,11 +115,18 @@ impl<'a, W> Binder<'a, W> {
                 origin: Origin::Wired,
                 device: Some(self.position),
                 group: signal.group.clone(),
-                range,
+                limits: Vec::new(),
                 unit: None,
             },
             initial,
         ))
+    }
+
+    /// States the limits of one quantity of a declared target, in the target's unit. The cycle
+    /// rejects a command or a function's set outside them before it reaches the device.
+    pub fn limit(&mut self, target: Local, quantity: Quantity, limits: Limits) {
+        let id = self.own[usize::from(target)];
+        self.targets[usize::from(id)].limits.push((quantity, limits));
     }
 
     /// States the unit of a declared target's values.
@@ -153,7 +159,7 @@ impl<'a, W> Binder<'a, W> {
                 origin: Origin::Virtual,
                 device: Some(self.position),
                 group: None,
-                range: None,
+                limits: Vec::new(),
                 unit: None,
             },
             Value::Digital(false),

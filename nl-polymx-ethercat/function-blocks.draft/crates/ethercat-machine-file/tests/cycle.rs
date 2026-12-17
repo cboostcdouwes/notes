@@ -533,7 +533,7 @@ fn lamp_off_while_closed() -> Config {
 }
 
 #[test]
-fn a_command_whose_target_a_cycle_function_then_sets_to_another_value_is_reported_overridden() {
+fn a_command_whose_target_a_cycle_function_then_sets_to_another_value_is_applied_and_the_function_wins() {
     let mut rig = Rig::new(lamp_off_while_closed());
     rig.sim.record();
     rig.step();
@@ -541,11 +541,7 @@ fn a_command_whose_target_a_cycle_function_then_sets_to_another_value_is_reporte
     let id = rig.send("Lamp", ON);
     rig.steps(3);
 
-    let function = rig.function("LampOff");
-    assert_eq!(
-        rig.outcome(id),
-        Some(Outcome::Rejected(Reason::Overridden { function }))
-    );
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(rig.reading("Lamp").value, OFF);
     assert!(
         rig.sim

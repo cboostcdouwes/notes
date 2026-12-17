@@ -4,7 +4,7 @@
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Outcome, Reason, SpeedChange, Value,
+    AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{Config, StartError};
@@ -398,7 +398,7 @@ fn a_profile_move_with_a_threshold_behind_the_target_is_refused() {
 // -- function blocks --
 
 #[test]
-fn a_function_stops_the_axis_in_the_period_its_input_arrives_and_a_move_it_overrides_names_it() {
+fn a_function_stops_the_axis_in_the_period_its_input_arrives_and_keeps_it_stopped_against_a_move() {
     let mut rig = moving();
     set_door(&rig, false);
     // This period's exchange carries the open door in and the function's stop out in its image;
@@ -410,11 +410,7 @@ fn a_function_stops_the_axis_in_the_period_its_input_arrives_and_a_move_it_overr
     let stopped_at = drive(&rig, |drive| drive.position_uu());
 
     // The drive takes the move, and the function stops the axis again in the same period.
-    let function = rig.function(DOOR_STOPS_SLIDE);
-    assert_eq!(
-        command(&mut rig, move_to(20, 100)),
-        Some(Outcome::Rejected(Reason::Overridden { function }))
-    );
+    assert_eq!(command(&mut rig, move_to(20, 100)), Some(Outcome::Applied));
     set_door(&rig, true);
     rig.steps(100);
     assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at);
@@ -555,4 +551,71 @@ fn a_function_that_reads_an_input_stops_the_axis_when_the_exchange_fails() {
     rig.sim.set_failing(false);
     rig.step();
     assert_ne!(controlword(&rig.sim.outputs(DRIVE)) & HALT, 0);
+}
+
+#[test]
+fn the_axis_is_described_with_the_travel_limits_of_its_configuration() {
+    let rig = started(|_| {});
+    let file: toml::Table = SLIDE.parse().unwrap();
+    let drive = &file["device"].as_array().unwrap()[usize::from(DRIVE)];
+    let limit = |key: &str| drive[key].as_integer().unwrap();
+
+    let description = &rig.port.description;
+    let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
+    assert_eq!(
+        slide.limits_of(Quantity::Position),
+        Some(Limits::between(limit("safety_margin_mm"), limit("max_travel_mm")))
+    );
+}
+
+/// The slide's limits of a quantity, as the description gives them.
+fn limits(rig: &Rig, quantity: Quantity) -> Limits {
+    let description = &rig.port.description;
+    let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
+    slide.limits_of(quantity).expect("the slide has limits")
+}
+
+#[test]
+fn the_axis_is_described_with_the_speed_and_acceleration_caps_of_its_configuration_in_mm() {
+    let rig = started(|_| {});
+    let file: toml::Table = SLIDE.parse().unwrap();
+    let drive = &file["device"].as_array().unwrap()[usize::from(DRIVE)];
+    let per_mm = |key: &str| {
+        drive[key].as_integer().unwrap() / drive["uu_per_mm"].as_integer().unwrap()
+    };
+    assert_eq!(limits(&rig, Quantity::Speed).max, Some(per_mm("speed_max_uu")));
+    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(per_mm("accel_max_uu")));
+}
+
+fn move_at(speed: i64, acceleration: i64) -> AxisCommand {
+    AxisCommand::MoveTo {
+        position: 20,
+        speed: Some(speed.try_into().unwrap()),
+        acceleration: Some(acceleration.try_into().unwrap()),
+    }
+}
+
+#[test]
+fn a_move_above_the_speed_or_the_acceleration_limit_is_rejected_as_out_of_range() {
+    let mut rig = homed();
+    let speed = limits(&rig, Quantity::Speed).max.unwrap();
+    let acceleration = limits(&rig, Quantity::Acceleration).max.unwrap();
+    for beyond in [move_at(speed + 1, acceleration), move_at(speed, acceleration + 1)] {
+        assert_eq!(
+            command(&mut rig, beyond),
+            Some(Outcome::Rejected(Reason::OutOfRange))
+        );
+    }
+    assert_eq!(command(&mut rig, move_at(speed, acceleration)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_move_at_zero_speed_or_acceleration_is_rejected_as_out_of_range() {
+    let mut rig = homed();
+    for zero in [move_at(0, 100), move_at(100, 0)] {
+        assert_eq!(
+            command(&mut rig, zero),
+            Some(Outcome::Rejected(Reason::OutOfRange))
+        );
+    }
 }
