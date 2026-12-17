@@ -17,6 +17,8 @@ const MODULE: u16 = 0;
 const LIGHT: [&str; 2] = ["Light1", "Light2"];
 /// Each axis's slice of the output image: Controlword(2) + Target Position(4) + Mode(1).
 const RX_BYTES: usize = 7;
+/// The distance between one axis's objects and the next axis's copy of them.
+const AXIS_OBJECT_OFFSET: u16 = 0x800;
 
 const ENABLE_OPERATION: u16 = 0x0F;
 const QUICK_STOP: u16 = 0x0B;
@@ -26,9 +28,28 @@ fn families() -> Families {
     Families::new().family(EcomodulFactory)
 }
 
-/// The configuration a machine file gives with the test's device models.
-fn config(machine: &str) -> Config {
+/// The travel the test machine states for each of its lights, in increments.
+const TRAVEL: Limits = Limits {
+    min: Some(0),
+    max: Some(600_000),
+};
+
+/// The configuration a machine file gives with the test's device models: every signal in its
+/// device's values, and no limits stated.
+fn devices(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
+}
+
+/// A machine file's configuration with the travel stated for every light it wires.
+fn config(machine: &str) -> Config {
+    let mut config = devices(machine);
+    for light in LIGHT {
+        if config.targets().iter().any(|target| target.name == light) {
+            let axis = config.axis(light);
+            config.limit(axis, Quantity::Position, TRAVEL);
+        }
+    }
+    config
 }
 
 /// The lights' ring, the module prepared by `prepare`, under any machine file.
@@ -227,6 +248,28 @@ fn an_axis_without_a_signal_is_never_powered_and_still_reports_its_fault() {
 }
 
 // -- machine file --
+
+#[test]
+fn an_axis_without_travel_limits_is_refused_before_the_bus_is_touched() {
+    let error = Rig::start(devices(LIGHTS), ring![SimEcomodul::new()]);
+    let error = error.err().expect("the start fails");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn the_travel_the_machine_states_is_written_to_each_axis_as_its_backstop() {
+    let rig = started(|_| {});
+    let writes = rig.sim.sdo_writes();
+    let written = |index: u16, sub: u8| {
+        let write = writes.iter().rev().find(|(_, at, of, ..)| (*at, *of) == (index, sub));
+        let bytes = &write.expect("the limit was written").3;
+        i64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
+    };
+    for limits_object in [0x607D, 0x607D + AXIS_OBJECT_OFFSET] {
+        assert_eq!(Some(written(limits_object, 1)), TRAVEL.min);
+        assert_eq!(Some(written(limits_object, 2)), TRAVEL.max);
+    }
+}
 
 #[test]
 fn a_signal_on_an_axis_the_module_does_not_have_is_refused_before_the_bus_is_touched() {
@@ -586,10 +629,7 @@ fn each_axis_is_described_with_the_travel_limits_and_the_one_speed_of_its_config
         let axis = &module["axis"][(number + 1).to_string().as_str()];
         let limit = |key: &str| axis[key].as_integer().unwrap();
         let target = &description.targets[usize::from(description.target(name).unwrap())];
-        assert_eq!(
-            target.limits_of(Quantity::Position),
-            Some(Limits::between(limit("min_position"), limit("max_position")))
-        );
+        assert_eq!(target.limits_of(Quantity::Position), Some(TRAVEL));
         assert_eq!(
             target.limits_of(Quantity::Speed),
             Some(Limits::between(limit("speed"), limit("speed")))

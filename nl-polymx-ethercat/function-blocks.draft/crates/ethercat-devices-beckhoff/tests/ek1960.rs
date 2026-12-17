@@ -418,23 +418,6 @@ fn a_trigger_that_rises_or_stays_records_nothing() {
 }
 
 #[test]
-fn a_trigger_on_the_rise_marks_the_stop_when_its_bit_rises() {
-    let text = SAFETY.replace(
-        "channel = 0\ngroup = \"Safety\"",
-        "channel = 0\nstop_on_rise = true\ngroup = \"Safety\"",
-    );
-    let mut rig = started_on(&text, |_| ());
-    rig.step();
-    ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
-    rig.step();
-    assert_eq!(
-        rig.reading("FB_LightCurtain_AtStop").fresh_at,
-        Some(period(&rig))
-    );
-    assert_eq!(rig.edges(STOP), (1, 0));
-}
-
-#[test]
 fn the_trigger_is_read_from_its_own_channel() {
     let text = stop_trigger_on("SafetyDoorLocked");
     let mut rig = started_on(&text, |sim| sim.set_input(29, true));

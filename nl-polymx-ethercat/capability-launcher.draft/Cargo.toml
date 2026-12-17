@@ -1,0 +1,14 @@
+# Draft: a development tool, tried on a development PC before it is decided whether it goes into
+# the repository. See README.md.
+[package]
+name = "capability-launcher"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "ethercat-launch"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"

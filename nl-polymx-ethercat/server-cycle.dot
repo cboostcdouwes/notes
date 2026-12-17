@@ -1,0 +1,65 @@
+// One cycle of the cycle thread: its steps in order, where the machine's function blocks run, and
+// what each step exchanges with the port, the bus and the mailbox thread.
+// Read from: server-architecture.md, sections "Function blocks" (the order), "One cycle" and
+// "The port". Only what that document states as settled is drawn.
+// Positions are fixed by hand (Graphviz neato, pos in inches), so the loop keeps its shape.
+// Render: neato -Tsvg server-cycle.dot -o server-cycle.svg
+
+digraph cycle {
+  layout=neato
+  splines=line
+  outputorder=nodesfirst
+  bgcolor=white
+  label="One cycle of the cycle thread\nYellow: the machine's function blocks, guards first"
+  labelloc=t
+  fontname=Helvetica
+  fontsize=14
+  node [shape=box, style="filled", fontname=Helvetica, fontsize=11, fixedsize=true,
+        width=3.8, height=0.6, color="#406EA3", fillcolor="#F0F5FC"]
+  edge [fontname=Helvetica, fontsize=10, color="#333333"]
+
+  // Frames, drawn first so they lie behind
+  portbox  [pos="-5.0,0.85!", width=2.9, height=5.9, fillcolor="#FFFFFF", color="#506580",
+            label="Port, to the front end", labelloc=t, fontcolor="#254F84"]
+  cyclebox [pos="2.75,1.5!", width=10.0, height=4.6, fillcolor="#FFFFFF", color="#506580",
+            label="Cycle thread, every period", labelloc=t, fontcolor="#254F84"]
+
+  // The loop
+  s1 [pos="5.5,3.0!", label="1 Exchange\nwith the ring"]
+  s2 [pos="5.5,0.0!", label="2 Decode\ninputs into the drivers"]
+  s3 [pos="0.0,0.0!", fillcolor="#FFE9A8", height=0.75,
+      label="3 Commands\neach through the guards, in the order added:\nrejected, or on to its target"]
+  s4 [pos="0.0,1.0!", fillcolor="#FFE9A8", height=0.75,
+      label="4 Cycle functions and sequences\nthe other function blocks,\nin the order added"]
+  s5 [pos="0.0,2.0!", label="5 Encode\noutputs for the next exchange"]
+  s6 [pos="0.0,3.0!", label="6 Publish\nthe state and the cycle's events"]
+
+  s1 -> s2
+  s2 -> s3
+  s3 -> s4
+  s4 -> s5
+  s5 -> s6
+  s6 -> s1
+  wait [pos="2.75,3.2!", shape=plaintext, style="", fixedsize=false, width=0, height=0, fontsize=10,
+        label="wait for the next period"]
+
+  // Port
+  node [width=2.6, fillcolor="#FFF7EB", color="#A7793F"]
+  ev  [pos="-5.0,3.25!", label="Events\ncommand outcomes, changes"]
+  st  [pos="-5.0,2.5!", label="State\none whole cycle, the latest"]
+  cmd [pos="-5.0,0.0!", label="Commands\nbounded queue"]
+  mbx [pos="-5.0,-1.6!", label="Mailbox\nSDO read requests and replies"]
+
+  // Outside the cycle
+  node [fillcolor="#F0F5FC", color="#406EA3", width=2.3]
+  mb  [pos="10.8,-1.6!", height=0.75, label="Mailbox thread\nSDO reads, one at a time,\noff the cycle"]
+  bus [pos="10.8,1.5!", fillcolor="#FFFFFF", height=0.8, width=2.3,
+       label="Bus\nthe real ring,\nor a simulated ring"]
+
+  s6 -> ev
+  s6 -> st
+  cmd -> s3
+  s1 -> bus [dir=both, label="process data:\noutputs out, inputs in"]
+  mbx -> mb [dir=both]
+  mb -> bus [dir=both]
+}

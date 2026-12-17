@@ -1,9 +1,11 @@
 # polymx-demos
 
-Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring. Laid out as a
-machine's own server crate would be: a machine file (`config/machine.toml`) and one binary per
+Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring, and one for a
+bench with only a coupler. Laid out as a machine's own server crate would be: a machine file
+(`config/machine.toml` for the rig, `config/bench.toml` for the bench) and one binary per
 demonstration. A binary's main file holds its function block and its tests, and its `main` loads
-the machine file, adds the function block and starts. Never run on hardware so far.
+the machine file, adds the function block and starts. On hardware only `blinker` has run, on the
+bench (2026-12-17); nothing has run on the rig.
 
 There is no front end yet. `src/console.rs` stands in for one: it holds the port, sends each typed
 line `<signal> on|off` as a command, and prints every outcome and every change of the signals the
@@ -15,6 +17,7 @@ demonstration watches, with its cycle and the cycles since the change before it.
 |---|---|---|---|
 | `sorter` | `src/bin/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
 | `comet` | `src/bin/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
+| `blinker` | `src/bin/blinker.rs` | `Blink on`, `Blink off` | The virtual signal `Lamp` changes level every `--half` cycles. No terminal is involved, so it runs with either machine file. |
 
 The comet switches each lamp up to once per brightness frame (`FRAME` in `src/bin/comet.rs`, in
 cycles). Whether the lamps take that is not checked.
@@ -26,6 +29,16 @@ cycles). Whether the lamps take that is not checked.
 A line that names a wired input sets that input's level in place of the field wiring, so
 `PalletAtA on` and `PalletAtA off` let an item pass. The simulated ring has no loop wire: `LoopIn`
 does not follow `LoopOut` there.
+
+## On a bench with a coupler only
+
+`config/bench.toml` declares the coupler and nothing else; a ring that holds more is refused.
+
+    blinker crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
+
+started as a user that may open a raw socket, or on a development PC through `ethercat-launch`
+(`capability-launcher.draft/` in the notes). `quit` or Ctrl-C ends it and prints the cycles run,
+the failed exchanges, the overrun cycles and the longest the cycle functions took.
 
 ## On the rig
 
@@ -57,4 +70,4 @@ device ends the demonstration before anything goes to OP.
     cargo test --offline -p polymx-demos --no-default-features
 
 One test per rule of each function block, in its main file, on the machine file's ring,
-simulated. `src/testing.rs` is what the two test modules share.
+simulated. `src/testing.rs` is what the test modules share.

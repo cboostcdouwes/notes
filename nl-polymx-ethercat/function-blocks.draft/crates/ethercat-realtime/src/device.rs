@@ -6,7 +6,7 @@
 
 use crate::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
-use ethercat_port::{Reading, Reason, TargetId, Value};
+use ethercat_port::{Limits, Quantity, Reading, Reason, TargetId, Value};
 
 /// A device's own number for one of its targets: the order it declared them in.
 pub type Local = u16;
@@ -55,6 +55,14 @@ pub trait Device: Send + 'static {
     /// device that can't work with every size checks it at [`Moment::BeforeSafeOp`], for
     /// example with [`Startup::expect_image`].
     fn startup(&mut self, _moment: Moment, _bus: &mut dyn Startup) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Called once per target before the start touches the bus, with the limits of the target's
+    /// quantities in the device's values: what the device declared, narrowed by what the machine
+    /// stated. A device that keeps a backstop of its own, or cannot work without a limit, takes
+    /// it from here. An `Err` is a problem of the configuration.
+    fn limits(&mut self, _target: Local, _limits: &[(Quantity, Limits)]) -> Result<(), String> {
         Ok(())
     }
 

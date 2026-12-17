@@ -18,6 +18,9 @@ use std::task::{Context, Poll};
 pub struct Input(pub(crate) TargetId);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Output(pub(crate) TargetId);
+/// An analog input: terminal counts, read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnalogInput(pub(crate) TargetId);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnalogOutput(pub(crate) TargetId);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +42,25 @@ macro_rules! handle_id {
         }
     )*};
 }
-handle_id!(Input, Output, AnalogOutput, Axis, Measured, Virtual);
+handle_id!(Input, Output, AnalogInput, AnalogOutput, Axis, Measured, Virtual);
+
+/// A handle of a signal whose quantities a machine can state limits for: what is commanded.
+pub trait Limited: sealed::Handle + Copy {
+    #[doc(hidden)]
+    fn target(self) -> TargetId;
+}
+
+impl Limited for AnalogOutput {
+    fn target(self) -> TargetId {
+        self.0
+    }
+}
+
+impl Limited for Axis {
+    fn target(self) -> TargetId {
+        self.0
+    }
+}
 
 /// Who takes what is written to a target.
 #[derive(Clone, Copy)]
@@ -198,6 +219,7 @@ pub trait Set: sealed::Handle + Copy {
 
 impl sealed::Handle for Input {}
 impl sealed::Handle for Output {}
+impl sealed::Handle for AnalogInput {}
 impl sealed::Handle for AnalogOutput {}
 impl sealed::Handle for Axis {}
 impl sealed::Handle for Measured {}
@@ -236,14 +258,27 @@ impl Set for Output {
     }
 }
 
+fn analog(value: Value) -> i16 {
+    match value {
+        Value::Analog(counts) => counts,
+        _ => unreachable!("an analog handle on another kind of target"),
+    }
+}
+
+impl Read for AnalogInput {
+    /// `None` while the counts are not known: no exchange carried them in this period.
+    type Reading = Option<i16>;
+    fn read(self, io: &Io) -> Option<i16> {
+        let (value, known) = io.value(self.0);
+        known.then(|| analog(value))
+    }
+}
+
 impl Read for AnalogOutput {
     /// The counts the next exchange carries.
     type Reading = i16;
     fn read(self, io: &Io) -> i16 {
-        match io.value(self.0).0 {
-            Value::Analog(counts) => counts,
-            _ => unreachable!("an analog handle on another kind of target"),
-        }
+        analog(io.value(self.0).0)
     }
 }
 

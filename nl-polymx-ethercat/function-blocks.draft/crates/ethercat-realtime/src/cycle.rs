@@ -7,11 +7,12 @@ use crate::bus::{Bus, BusError, BusMailbox, Identity, MailboxError};
 use crate::config::{
     CommandFunction, Config, CycleFunction, EXCHANGE_FAILED, EveryCycle, Refusal,
 };
-use crate::device::{DeviceIo, DeviceSlot, Moment, Startup};
+use crate::convert::Conversion;
+use crate::device::{DeviceIo, DeviceSlot, Local, Moment, Startup};
 use crate::io::{Binding, Core, Io, Owner, SequenceIo};
 use ethercat_port::{
-    BusState, Command, CommandId, CycleEnd, Description, FunctionId, MailboxEnd, Origin, Outcome,
-    Port, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
+    BusState, Command, CommandId, CycleEnd, Description, FunctionId, Limits, MailboxEnd, Origin,
+    Outcome, Port, Quantity, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -114,13 +115,14 @@ pub fn build<B: Bus>(
         name,
         period,
         mut devices,
-        targets,
+        mut targets,
         initial,
         bindings,
         functions,
         every_cycle,
         every_command,
         conversions: attached,
+        stated,
         allow_undeclared,
         mut errors,
         ..
@@ -135,6 +137,47 @@ pub fn build<B: Bus>(
             .filter(|(_, count)| *count > 1)
             .map(|(name, count)| format!("{count} targets are named {name}")),
     );
+
+    // Per target of a device: the limits the description shows, and the limits in the device's
+    // values, which the device is told and a converted value is checked against.
+    let mut conversions: Vec<Option<Conversion>> = targets.iter().map(|_| None).collect();
+    for converted in attached {
+        conversions[usize::from(converted.target)] = Some(converted.conversion);
+    }
+    let mut device_limits: Vec<Box<[(Quantity, Limits)]>> =
+        targets.iter().map(|_| Box::default()).collect();
+    for slot in &mut devices {
+        for (local, target) in slot.targets.iter().enumerate() {
+            let info = &mut targets[usize::from(*target)];
+            let stated: Vec<(Quantity, Limits)> = stated
+                .iter()
+                .filter(|(of, ..)| of == target)
+                .map(|(_, quantity, limits)| (*quantity, *limits))
+                .collect();
+            let declared = std::mem::take(&mut info.limits);
+            let (shown, device) = match &conversions[usize::from(*target)] {
+                Some(Conversion::Axis(conversion)) => (
+                    narrowed(&conversion.limits(&declared), &stated),
+                    narrowed(&declared, &conversion.device_limits(&stated)),
+                ),
+                _ => {
+                    let both = narrowed(&declared, &stated);
+                    (both.clone(), both)
+                }
+            };
+            if let Some((quantity, _)) = shown.iter().chain(&device).find(|(_, l)| l.is_empty()) {
+                errors.push(format!(
+                    "{}: the limits of its {quantity:?} leave no value",
+                    info.name
+                ));
+            }
+            if let Err(problem) = slot.device.limits(local as Local, &device) {
+                errors.push(format!("{}: {problem}", info.name));
+            }
+            info.limits = shown;
+            device_limits[usize::from(*target)] = device.into();
+        }
+    }
     if !errors.is_empty() {
         return Err(StartError::Config(errors));
     }
@@ -160,11 +203,11 @@ pub fn build<B: Bus>(
     let kinds: Vec<TargetKind> = targets.iter().map(|target| target.kind).collect();
     let limits = targets.iter().map(|target| target.limits.clone().into());
     let limits = limits.collect();
-    let mut conversions: Vec<_> = targets.iter().map(|_| None).collect();
-    for (converted, device_limits) in attached {
-        conversions[usize::from(converted.target)] =
-            Some((converted.conversion, device_limits.into()));
-    }
+    let conversions = conversions
+        .into_iter()
+        .zip(device_limits)
+        .map(|(conversion, limits)| conversion.map(|conversion| (conversion, limits)))
+        .collect();
     let always_known: Vec<bool> = targets
         .iter()
         .map(|target| target.origin == Origin::Virtual)
@@ -470,8 +513,9 @@ impl<B: Bus> Cycle<B> {
         }
     }
 
-    /// Step 6: the state, and a change event for every target whose value changed as
-    /// [`Value::changed`] defines it. Both carry a converted target's value converted.
+    /// Step 6: the state, and a change event for every target whose kind reports changes and
+    /// whose value changed as [`Value::changed`] defines it. Both carry a converted target's
+    /// value converted.
     fn publish(&mut self, period: u64, at: Instant) {
         let core = &mut *self.core.borrow_mut();
         for target in 0..core.readings.len() {
@@ -479,7 +523,7 @@ impl<B: Bus> Cycle<B> {
                 core.readings[target].fresh_at = Some(period);
             }
             let shown = core.shown(target as TargetId);
-            if shown.changed(&self.reported[target]) {
+            if self.kinds[target].reports_changes() && shown.changed(&self.reported[target]) {
                 self.port.changed(target as TargetId, shown, period);
             }
             self.reported[target] = shown;
@@ -497,6 +541,18 @@ impl<B: Bus> Cycle<B> {
         }
         self.port.publish();
     }
+}
+
+/// The limits of two lists as one: per quantity, what every entry for it holds.
+fn narrowed(one: &[(Quantity, Limits)], other: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+    let mut narrowed: Vec<(Quantity, Limits)> = Vec::new();
+    for (quantity, limits) in one.iter().chain(other) {
+        match narrowed.iter_mut().find(|(of, _)| of == quantity) {
+            Some((_, held)) => *held = held.within(*limits),
+            None => narrowed.push((*quantity, *limits)),
+        }
+    }
+    narrowed
 }
 
 enum Carried {

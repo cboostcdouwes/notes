@@ -4,7 +4,7 @@ use common::{
     CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring, devices,
 };
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_port::{Origin, Outcome, Reason, TargetKind, Value};
+use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_realtime::*;
 use std::sync::Arc;
@@ -785,6 +785,75 @@ fn a_conversion_on_a_virtual_signal_is_a_configuration_problem() {
     let problems = problems(config);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("Busy"), "{problems:?}");
+}
+
+// -- limits a machine states --
+
+/// The clamp with its light limited to `limits`, in counts.
+fn light_limited(limits: Limits) -> Config {
+    let mut config = devices(CLAMP);
+    let light = config.analog_output("Light");
+    config.limit(light, Quantity::Value, limits);
+    config
+}
+
+/// The limits of the light's counts, as the description of a configuration gives them.
+fn light_limits(config: Config) -> Limits {
+    let rig = Rig::new(config);
+    let description = &rig.port.description;
+    let light = &description.targets[usize::from(description.target("Light").unwrap())];
+    light.limits_of(Quantity::Value).expect("the light has limits")
+}
+
+#[test]
+fn stated_limits_are_described_narrowed_to_what_the_device_declared() {
+    let declared = light_limits(devices(CLAMP));
+    let half = declared.max.unwrap() / 2;
+    let stated = Limits {
+        min: declared.min.map(|min| min - 1),
+        max: Some(half),
+    };
+    assert_eq!(
+        light_limits(light_limited(stated)),
+        Limits {
+            min: declared.min,
+            max: Some(half)
+        }
+    );
+}
+
+#[test]
+fn a_command_outside_the_stated_limits_is_rejected_as_out_of_range() {
+    let limit = 1000;
+    let mut rig = Rig::new(light_limited(Limits { min: None, max: Some(limit.into()) }));
+    rig.step();
+    let at = rig.send("Light", Value::Analog(limit));
+    let beyond = rig.send("Light", Value::Analog(limit + 1));
+    rig.steps(2);
+    assert_eq!(rig.outcome(at), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
+}
+
+#[test]
+fn stated_limits_that_leave_none_of_the_devices_values_are_a_configuration_problem() {
+    let declared = light_limits(devices(CLAMP));
+    let above = Limits {
+        min: declared.max.map(|max| max + 1),
+        max: None,
+    };
+    let problems = problems(light_limited(above));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Light"), "{problems:?}");
+}
+
+#[test]
+fn limits_stated_twice_for_one_quantity_are_a_configuration_problem() {
+    let mut config = light_limited(Limits::between(0, 10));
+    let light = config.analog_output("Light");
+    config.limit(light, Quantity::Value, Limits::between(0, 5));
+    let problems = problems(config);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Light"), "{problems:?}");
 }
 
 // -- virtual signals --

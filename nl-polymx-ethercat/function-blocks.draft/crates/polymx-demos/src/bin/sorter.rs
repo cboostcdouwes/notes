@@ -116,11 +116,12 @@ mod tests {
     use ethercat_testkit::Rig;
     use polymx_demos::wiring;
 
+    const MACHINE: &str = include_str!("../../config/machine.toml");
     const ON: Value = Value::Digital(true);
     const TIMING: Timing = Timing { delay: 5, blast: 3 };
 
     fn sorter() -> Rig {
-        let mut rig = rig(|config| super::sorter(config, TIMING));
+        let mut rig = rig(MACHINE, |config| super::sorter(config, TIMING));
         rig.step();
         rig
     }
@@ -132,7 +133,7 @@ mod tests {
 
     /// Sets what the field wiring presents to the sensor's input.
     fn set_sensor(rig: &Rig, level: bool) {
-        let (position, channel) = wiring(&machine(), SENSOR).unwrap();
+        let (position, channel) = wiring(&machine(MACHINE), SENSOR).unwrap();
         rig.sim
             .with_device::<SimTerminal, _>(position, |terminal| terminal.set_input(channel, level));
     }

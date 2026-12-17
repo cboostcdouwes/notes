@@ -90,6 +90,23 @@ impl Limits {
     pub fn contains(&self, amount: i64) -> bool {
         self.min.is_none_or(|min| amount >= min) && self.max.is_none_or(|max| amount <= max)
     }
+
+    /// The limits that hold what both hold.
+    pub fn within(self, other: Limits) -> Limits {
+        let narrower = |a: Option<i64>, b: Option<i64>, pick: fn(i64, i64) -> i64| match (a, b) {
+            (Some(a), Some(b)) => Some(pick(a, b)),
+            (one, other) => one.or(other),
+        };
+        Limits {
+            min: narrower(self.min, other.min, i64::max),
+            max: narrower(self.max, other.max, i64::min),
+        }
+    }
+
+    /// Whether no value is within them.
+    pub fn is_empty(&self) -> bool {
+        matches!((self.min, self.max), (Some(min), Some(max)) if min > max)
+    }
 }
 
 /// Where a target's value comes from.
@@ -107,6 +124,8 @@ pub enum Origin {
 pub enum TargetKind {
     DigitalIn,
     DigitalOut,
+    /// Terminal counts, read. Read-only.
+    AnalogIn,
     AnalogOut,
     /// A positioning axis: reads as [`Value::Axis`], takes [`Value::AxisCommand`].
     Axis,
@@ -124,6 +143,12 @@ impl TargetKind {
         )
     }
 
+    /// Whether a change of the target's value is an event. An analog input's is not: its
+    /// counts move with noise in every period, and a client reads them from the state.
+    pub fn reports_changes(self) -> bool {
+        self != TargetKind::AnalogIn
+    }
+
     /// Whether a command with this value can be meant for a target of this kind.
     pub fn takes(self, value: &Value) -> bool {
         matches!(
@@ -138,6 +163,7 @@ impl TargetKind {
         match self {
             TargetKind::DigitalIn => "digital_in",
             TargetKind::DigitalOut => "digital_out",
+            TargetKind::AnalogIn => "analog_in",
             TargetKind::AnalogOut => "analog_out",
             TargetKind::Axis => "axis",
             TargetKind::Measurement => "measurement",
@@ -435,6 +461,21 @@ pub enum Reason {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_within_others_hold_what_both_hold_and_an_open_side_takes_the_others_bound() {
+        let stated = Limits { min: Some(0), max: None };
+        let declared = Limits::between(-10, 10);
+        assert_eq!(stated.within(declared), Limits::between(0, 10));
+        assert_eq!(declared.within(stated), Limits::between(0, 10));
+    }
+
+    #[test]
+    fn limits_whose_lower_bound_is_above_the_upper_are_empty() {
+        assert!(Limits::between(5, 10).within(Limits::between(11, 20)).is_empty());
+        assert!(!Limits::between(5, 5).is_empty());
+        assert!(!Limits { min: Some(5), max: None }.is_empty());
+    }
 
     #[test]
     fn a_side_without_a_bound_takes_every_amount() {

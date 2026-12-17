@@ -1,0 +1,103 @@
+# polymx-demos: runs on hardware
+
+## 2026-12-17, bench (a coupler only), `blinker`, shorter periods
+
+This PC, `enp66s0` (`r8169`, 100 Mbit/s), through `ethercat-launch` with `--priority 80`, no core
+isolated. `config/bench.toml` with only `period_us` changed, `--half` set to half a second of
+cycles, about 3.6 s per run, one run per period. The ring has no process data: each cycle's frame
+carries only EtherCrab's read of the coupler's state.
+
+**The card's software interrupt coalescing was on during all of these** (`napi_defer_hard_irqs` 1,
+`gro_flush_timeout` 20000, read from `/sys/class/net/enp66s0/` after the runs), so they are not the
+minimum this PC can do. They are kept for comparison with a run with both at 0.
+
+| Period (µs) | Cycles | Failed exchanges | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|---|
+| 1000 | 3162 | 0 | 0 | 1.000004 ms | 1.27 ms |
+| 250 | 12588 | 0 | 0 | 249.999 µs | 475 µs |
+| 200 | 15643 | 0 | 0 | 199.999 µs | 322 µs |
+| 125 | 25149 | 0 | 3 | 125.014 µs | 463 µs |
+| 100 | 31495 | 0 | 12 | 100.038 µs | 377 µs |
+| 90 | 34903 | 0 | 45 | 90.116 µs | 959 µs |
+| 80 | 39204 | 0 | 101 | 80.206 µs | 1.11 ms |
+| 60 | 18881 | 88 | 43725 | 199.0 µs | 30.3 ms |
+| 40 | 11094 | 111 | 83002 | 339.8 µs | 30.4 ms |
+
+The last two columns come from the states the console saw; it does not see every cycle. A cycle is
+counted as overrun only when a whole period passed before it started, so a cycle up to one period
+late does not show in that column, only in the last one.
+
+- 200 µs is the shortest period that ran without an overrun. 150 µs never started.
+- Even at the periods without overruns single cycles started 0.1 to 0.3 ms late.
+- Below 80 µs the cycle no longer holds its period and exchanges time out (30 ms each).
+
+**Bus starts.** Of 49 starts in these sweeps 9 reached OP, the ones in the table. The others ended in the discovery:
+`timeout: PDU`, `timeout: EEPROM`, or the TX/RX thread ending with `failed to decode raw PDU data
+into type`. Independent of the period, which only takes effect after the start. The notes' `TODO.md`
+has this card's coalescing breaking bus starts on this PC as a known item, with a udev rule that
+does not hold.
+
+## 2026-12-17, the same with the card's coalescing off
+
+`napi_defer_hard_irqs` 0 and `gro_flush_timeout` 0, set by the user and read back before and after.
+Everything else as above. The PC: 12 cores, none isolated, governor `powersave`, `intel_idle`.
+
+**Bus starts.** 30 of 30 reached OP at the first try (9 of 49 with coalescing on).
+
+One run of about 3.6 s per period:
+
+| Period (µs) | Cycles | Failed exchanges | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|---|
+| 1000 | 3173 | 0 | 0 | 1.000002 ms | 1.09 ms |
+| 500 | 6342 | 0 | 0 | 499.999 µs | 633 µs |
+| 250 | 12617 | 0 | 0 | 249.999 µs | 610 µs |
+| 200 | 15796 | 0 | 0 | 200.000 µs | 272 µs |
+| 150 | 21003 | 0 | 1 | 150.007 µs | 475 µs |
+| 125 | 25163 | 0 | 0 | 124.999 µs | 317 µs |
+| 100 | 31588 | 0 | 13 | 100.041 µs | 355 µs |
+| 90 | 34914 | 0 | 45 | 90.116 µs | 305 µs |
+| 80 | 39025 | 0 | 172 | 80.352 µs | 325 µs |
+| 70 | 44839 | 0 | 198 | 70.309 µs | 421 µs |
+| 60 | 52397 | 0 | 176 | 60.201 µs | 331 µs |
+| 50 | 62546 | 0 | 356 | 50.284 µs | 387 µs |
+| 40 | 78659 | 0 | 624 | 40.313 µs | 338 µs |
+| 30 | 98590 | 0 | 6925 | 32.106 µs | 644 µs |
+| 20 | 98614 | 0 | 59187 | 32.000 µs | 836 µs |
+| 10 | 100416 | 0 | 216854 | 31.593 µs | 670 µs |
+
+Runs of 20 s, in the order they were made:
+
+| Period (µs) | Cycles | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|
+| 250 | 82206 | 0 | 249.999 µs | 403 µs |
+| 125 | 164380 | 20 | 125.015 µs | 462 µs |
+| 100 | 205376 | 149 | 100.072 µs | 1.15 ms |
+| 50 | 408438 | 2723 | 50.333 µs | 2.62 ms |
+| 100 | 205187 | 289 | 100.140 µs | 1.32 ms |
+| 50 | 408982 | 2216 | 50.270 µs | 654 µs |
+| 125 | 164376 | 86 | 125.065 µs | 2.20 ms |
+| 200 | 102753 | 6 | 200.011 µs | 700 µs |
+| 150 | 136956 | 81 | 150.088 µs | 3.04 ms |
+| 200 | 102795 | 2 | 200.003 µs | 619 µs |
+| 250 | 82122 | 65 | 250.197 µs | 2.87 ms |
+
+No exchange failed in any of them.
+
+- One cycle on this ring takes about 32 µs: at 20 and 10 µs the cycle runs back to back at that
+  rate. The mean holds the period down to 40 µs.
+- What skips periods is not the period but single cycles that start late, by up to 3 ms, at every
+  period (150, 250 and 50 µs all had one above 2.5 ms in 20 s). The same period gave 0 and 65
+  overruns in two runs. So no period below a few milliseconds is free of skipped periods on this
+  PC as it is. Where the late starts come from is not known.
+
+**The TX/RX thread's priority.** The draft's `ethercat-txrx` thread runs under `SCHED_OTHER`
+(listed with `chrt -p` during a run); only `ethercat-cycle` gets the priority. Three 20 s runs with
+that thread set to `SCHED_FIFO` 79 from outside (`ethercat-launch chrt -f -p 79 <thread>`):
+
+| Period (µs) | Cycles overrun | Longest between two cycles in a row | Without, from the table above |
+|---|---|---|---|
+| 125 | 15 | 464 µs | 20 and 86 |
+| 100 | 58 | 395 µs | 149 and 289 |
+| 50 | 1772 | 468 µs | 2723 and 2216 |
+
+Fewer each time, but one run each against a spread that large does not settle it.

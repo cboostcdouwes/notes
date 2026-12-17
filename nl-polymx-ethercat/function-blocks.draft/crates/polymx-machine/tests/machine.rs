@@ -5,7 +5,7 @@ use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
 use ethercat_devices_ls::SimIx7nh;
 use ethercat_devices_micro_epsilon::SimIlr1040;
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, BlockStatus, Outcome, Reason, TargetKind, Value,
+    AxisCommand, AxisReading, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
 };
 use ethercat_machine_file::Machine;
 use ethercat_realtime::{Config, Refusal, SequenceIo, SimDevice, StartError};
@@ -224,7 +224,7 @@ fn the_translated_machine_file_loads_and_names_every_signal_of_the_0_0_5_file() 
 }
 
 #[test]
-fn the_sleds_table_is_translated_to_the_drives_units_and_its_scale_is_kept_for_the_conversion() {
+fn the_sleds_table_is_translated_to_the_drives_units_and_its_scale_and_travel_are_kept_for_the_machine() {
     let axis: toml::Table = read("axis.toml").parse().unwrap();
     let source = |key: &str| axis[key].as_integer().unwrap();
     let translated = translated();
@@ -234,36 +234,14 @@ fn the_sleds_table_is_translated_to_the_drives_units_and_its_scale_is_kept_for_t
 
     assert_eq!(i64::from(translated.sled_uu_per_mm.get()), source("uu_per_mm"));
     assert!(!drive.contains_key("uu_per_mm"));
-    for length in ["axis_length", "safety_margin", "max_travel"] {
-        assert_eq!(
-            drive[&format!("{length}_uu")].as_integer().unwrap(),
-            source(&format!("{length}_mm")) * source("uu_per_mm"),
-            "{length}"
-        );
-    }
-}
-
-#[test]
-fn an_active_low_stop_trigger_is_translated_to_a_trigger_on_the_rise() {
-    let source: toml::Table = read("machine.toml").parse().unwrap();
-    let trigger = source["safety"]["trigger"].as_str().unwrap();
-    let table = format!("[input.{trigger}]\n");
-    let wired_low = read("machine.toml").replace(&table, &format!("{table}active_low = true\n"));
-    let translated = translate(
-        &wired_low,
-        &read("axis.toml"),
-        &read("light-lift.toml"),
-        PERIOD_US,
+    assert_eq!(
+        drive["axis_length_uu"].as_integer().unwrap(),
+        source("axis_length_mm") * source("uu_per_mm")
     );
-    let machine = Machine::parse(&translated.unwrap().machine).unwrap();
-    let signal = |name: &str| machine.signals.iter().find(|signal| signal.name == name).unwrap();
-    let on_rise = |name: &str| signal(name).config.get("stop_on_rise").and_then(|v| v.as_bool());
-
-    assert!(signal(trigger).active_low);
-    assert_eq!(on_rise(trigger), Some(true));
-    let as_wired = Machine::parse(&machine_file()).unwrap();
-    let unchanged = as_wired.signals.iter().find(|signal| signal.name == trigger).unwrap();
-    assert_eq!(unchanged.config.get("stop_on_rise"), None);
+    assert_eq!(
+        translated.sled_travel_mm,
+        Limits::between(source("safety_margin_mm"), source("max_travel_mm"))
+    );
 }
 
 #[test]

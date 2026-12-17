@@ -92,13 +92,14 @@ mod tests {
     use ethercat_port::{Outcome, Value};
     use ethercat_testkit::Rig;
 
+    const MACHINE: &str = include_str!("../../config/machine.toml");
     const ON: Value = Value::Digital(true);
     const OFF: Value = Value::Digital(false);
     /// Cycles the head stays on a lamp: two brightness frames.
     const STEP: u64 = 2 * FRAME;
 
     fn comet() -> Rig {
-        let mut rig = rig(|config| super::comet(config, STEP));
+        let mut rig = rig(MACHINE, |config| super::comet(config, STEP));
         rig.step();
         rig
     }

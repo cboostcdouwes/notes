@@ -18,8 +18,6 @@ speed_max_uu = 400000
 accel_max_uu = 2000000
 pos_window_uu = 100
 axis_length_uu = 600000
-safety_margin_uu = 10000
-max_travel_uu = 500000
 
 [device.homing]
 method = -3

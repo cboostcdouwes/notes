@@ -120,9 +120,12 @@
       Generic limits (2026-12-17): built for analog counts and for an axis's position, speed and acceleration
       (iX7NH and ECOMODUL). Not built: a sensor's measuring range, limits of a numeric virtual signal.
       Conversions (2026-12-17): built. `config.convert`, `Inverted`, `Linear`; the iX7NH and the Beckhoff
-      drivers work in device values. To review: the four choices under open point 15 of
-      `server-architecture.unsettled.md`. Not built: a conversion for an analog output or a measurement; the
-      light lift's own conversion.
+      drivers work in device values. Limits stated by the machine (`config.limit`) reach the drivers through
+      the conversion; built for the iX7NH and the ECOMODUL. The analog input kind is in the port and the
+      realtime part, without a terminal driver. Not built: a conversion for an analog signal or a
+      measurement; the light lift's own conversion.
+- [ ] **Postponed** (the user, 2026-12-17): a calibration curve, until a machine needs it. Possible as a
+      conversion of an analog signal; 0.0.5's is `server/lib/src/curve.rs`.
       Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).
 - [ ] End-to-end latency test for a client (the user's pick, 2026-12-16): a client writes the looped output and
       watches the looped input over gRPC, so the write, its outcome and the change event are all in the path.
@@ -145,15 +148,41 @@
       the lamps take the comet's switching; the port's description does not show the devices left in PRE-OP
       (the start logs them); `server-architecture.unsettled.md` still calls the flag not designed.
 
+- [ ] Capability launcher for development PCs (`capability-launcher.draft/`, the user's direction 2026-12-17):
+      `ethercat-launch <program>` starts a program with the raw-socket, scheduling and memory-lock
+      capabilities, so a fresh build runs on the bench bus without `sudo`. Built, its tests pass, the file
+      capabilities checked in a container (its `README.md`). Installed on this PC by the user 2026-12-17
+      (`/usr/local/bin`, group `cboost`); through it the draft's real bus opened its raw socket on `enp66s0`,
+      which it is refused without, and `blinker` ran on the bench under `SCHED_FIFO` 80. Open: the user decides
+      whether it goes into the repository.
+
+- [ ] Bench on this PC: a coupler only, on `enp66s0` (2026-12-17). For it `crates/polymx-demos/` of the draft
+      has `config/bench.toml` and the binary `blinker` (virtual signals only); tests pass, runs on the
+      simulated ring. Run on the bench 2026-12-17 through `ethercat-launch` with `--priority 80`, the first run
+      of the draft's real bus on hardware: started in under half a second, 9268 cycles of 1 ms, no failed
+      exchange, no overrun, `Lamp` changed every 500 cycles. The ring has no process data, so each cycle's
+      frame carried only EtherCrab's read of the coupler's state. Shorter periods tried the same
+      day, with the card's coalescing on and off (`crates/polymx-demos/RESULTS.md`): a cycle takes about
+      32 µs and the mean holds down to 40 µs, but single cycles start up to 3 ms late at every period, so
+      periods are skipped now and then at any period tried for 20 s. Open: where the late starts come from
+      (PC not tuned: no isolated core, governor `powersave`; the draft's TX/RX thread is not realtime, three
+      runs with it at `SCHED_FIFO` 79 did not settle whether that matters); the fault paths (a declared
+      terminal that is not there, the cable pulled in OP); the `r8169` items below. All three
+      demo binaries print their usage line after any failure, also one of the bus.
+
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)
 
 - [ ] Check the rig PC's NIC for the r8169 interrupt coalescing that broke bus starts here (fixed on this PC by a
       udev rule; see handoff)
+- [ ] 2026-12-17, the draft's real bus on the coupler bench: with coalescing at the `r8169` defaults 9 of 49
+      starts reached OP, with both settings at 0 (by hand) 30 of 30
+      (`function-blocks.draft/crates/polymx-demos/RESULTS.md`)
 - [ ] Promiscuous mode looks unneeded: with coalescing off, 10 of 10 starts succeeded with promisc off and 10 of 10
       with it on (2026-11-09). One start right before had failed with coalescing off and promisc off, unexplained
 - [ ] The udev rule `90-ethercat-nic.rules` didn't hold on this PC: on 2026-11-09 coalescing was back at the r8169
       defaults (1 / 20000) during the boot (the link also went down and up at 10:48; unknown if related). Find what resets it before the
-      rig PC gets the same rule
+      rig PC gets the same rule. Seen again 2026-12-17 (1 / 20000) after the bench was connected that day and
+      the link had gone down and up
 - [ ] `docs/DEPLOYMENT.md`: EtherCAT NIC requirements (coalescing off, promisc if needed)
 - [ ] Integration (step 9): apply `ecomodul/step2-ring-entry.patch` (ECOMODUL at ring index 9, postponed and
       reverted 2026-11-05), fill in the `"TODO"` values in `config/light-lift.toml`, pass `--light-lift-config` in

@@ -7,14 +7,14 @@ use ethercat_realtime::Config;
 use ethercat_testkit::Rig;
 use polymx_demos::{families, simulated_ring};
 
-/// The demonstrations' machine file.
-pub fn machine() -> Machine {
-    Machine::parse(include_str!("../config/machine.toml")).unwrap()
+/// A machine file of `config/`, from its text.
+pub fn machine(file: &str) -> Machine {
+    Machine::parse(file).unwrap()
 }
 
-/// The machine with the function blocks `add` gives it, on its simulated ring.
-pub fn rig(add: impl FnOnce(&mut Config)) -> Rig {
-    let machine = machine();
+/// The machine of `file` with the function blocks `add` gives it, on its simulated ring.
+pub fn rig(file: &str, add: impl FnOnce(&mut Config)) -> Rig {
+    let machine = machine(file);
     let mut config = machine.config(&families());
     add(&mut config);
     Rig::new(config, simulated_ring(&machine))

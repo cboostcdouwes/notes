@@ -7,10 +7,11 @@
 //! used, because that start fails.
 
 use crate::bind::{Binder, Signal};
-use crate::convert::{Attached, Conversion, Converted, Convertible};
+use crate::convert::{Attached, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Local};
 use crate::io::{
-    AnalogOutput, Axis, Binding, Input, Io, Measured, Output, Owner, SequenceIo, Virtual,
+    AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, Output, Owner,
+    SequenceIo, Virtual,
 };
 use ethercat_port::{
     Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind,
@@ -49,8 +50,10 @@ pub struct Config {
     pub(crate) targets: Vec<TargetInfo>,
     pub(crate) initial: Vec<Value>,
     pub(crate) bindings: Vec<Binding>,
-    /// The conversions attached to targets, each with the limits the target's driver stated.
-    pub(crate) conversions: Vec<(Converted, Vec<(Quantity, Limits)>)>,
+    /// The conversions attached to targets.
+    pub(crate) conversions: Vec<Converted>,
+    /// The limits the machine stated for targets, each in the unit its target is shown in.
+    pub(crate) stated: Vec<(TargetId, Quantity, Limits)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, EveryCycle)>,
@@ -86,6 +89,7 @@ impl Config {
                 local: 0,
             }],
             conversions: Vec::new(),
+            stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
             every_command: Vec::new(),
@@ -201,6 +205,10 @@ impl Config {
         Output(self.resolve(name, Some(TargetKind::DigitalOut)))
     }
 
+    pub fn analog_input(&mut self, name: &str) -> AnalogInput {
+        AnalogInput(self.resolve(name, Some(TargetKind::AnalogIn)))
+    }
+
     pub fn analog_output(&mut self, name: &str) -> AnalogOutput {
         AnalogOutput(self.resolve(name, Some(TargetKind::AnalogOut)))
     }
@@ -255,17 +263,36 @@ impl Config {
                 .push(format!("{name}: only a device's signal takes a conversion"));
             return;
         }
-        if self.conversions.iter().any(|(other, _)| other.target == converted.target) {
+        if self.conversions.iter().any(|other| other.target == converted.target) {
             self.errors.push(format!("{name} already has a conversion"));
             return;
         }
         let info = &mut self.targets[target];
-        let device = std::mem::take(&mut info.limits);
-        if let Conversion::Axis(conversion) = &converted.conversion {
-            info.limits = conversion.limits(&device);
-        }
         info.unit = unit.or(info.unit);
-        self.conversions.push((converted, device));
+        self.conversions.push(converted);
+    }
+
+    // -- limits --
+
+    /// States the limits of one quantity of a device's signal, in the unit function blocks and
+    /// clients see it in: the unit of its conversion where it has one. They narrow what the
+    /// signal's driver declared. The description shows them, the cycle rejects a command or a
+    /// function's set outside them, and the driver gets them in the device's values, for a
+    /// backstop of its own.
+    pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: Limits) {
+        let target = handle.target();
+        let name = &self.targets[usize::from(target)].name;
+        if !matches!(self.bindings[usize::from(target)].owner, Owner::Device(_)) {
+            self.errors
+                .push(format!("{name}: only a device's signal takes limits"));
+            return;
+        }
+        if self.stated.iter().any(|(of, what, _)| (*of, *what) == (target, quantity)) {
+            self.errors
+                .push(format!("{name}: limits of its {quantity:?} are stated twice"));
+            return;
+        }
+        self.stated.push((target, quantity, limits));
     }
 
     // -- virtual signals --

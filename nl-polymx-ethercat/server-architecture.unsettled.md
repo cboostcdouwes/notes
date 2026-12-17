@@ -217,6 +217,11 @@ Not designed in this document. Fixed so far:
 - The front end can be exchanged: gRPC, ROS 2, a plain socket (**Decided** 2026-11-11 as a reason for the
   split).
 
+- A full command queue: your direction of 2026-12-17 is that a client gets more latency, not a rejection, and
+  that a front end may later warn its clients. The port stays bounded and never waits, so the waiting is the
+  front end's. **Open**: the bound on that waiting, and what happens to a command whose client stopped
+  waiting for it.
+
 Nothing of a front end is built in the trial. The prototype's gRPC part has this entry
 (`~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc/src/lib.rs`), called as in the sketch of `main` in *The
 start*:
@@ -297,12 +302,17 @@ From the review sheet:
     cycle applies (`server-architecture.md`, *Conversions*). **Built** with it and not reviewed by you:
     - The machine file's `active_low` is a key of the machine-file utility, which attaches the inversion; it
       now holds for outputs too. No driver has the key.
-    - The EK1960's stop trigger works on the raw bit and has its own key `stop_on_rise`. A machine whose
-      trigger input is wired active low states that twice, once per key.
-    - The iX7NH's table states its travel in the drive's units (`axis_length_uu`, `safety_margin_uu`,
-      `max_travel_uu`). Stating it in mm needs `main` to build the driver's configuration, which is the open
-      point about who reads the machine file.
-    - An analog output and a measurement take no conversion yet.
+    - The EK1960's stop trigger is the raw bit's fall. A trigger input wired active low is not supported
+      (**decided** 2026-12-17: the key for it was removed).
+    - The travel of an axis is stated by the machine on the signal, in the conversion's unit, and reaches the
+      driver through the conversion (**decided** 2026-12-17, built for the iX7NH and the ECOMODUL). The
+      machine states it in code: the machine file has no key for a limit, and where the machine reads the
+      number from is the open point about who reads the machine file. The iX7NH's table keeps
+      `axis_length_uu`, `speed_max_uu` and `accel_max_uu`.
+    - An analog input, an analog output and a measurement take no conversion yet. A calibration curve would be
+      one; **postponed** by you on 2026-12-17 until a machine needs it.
+    - The analog input kind (**decided** 2026-12-17) is in the port and the realtime part; no terminal driver
+      declares one. Its changes are not events, by Claude's choice, as with a measurement's value.
 16. A layer above the port for composition; you set it apart from function blocks on 2026-12-16.
 17. Whether 0.0.5's gRPC interface can stay as a front end.
 18. The mailbox: a write path, and a diagnostic switch for arbitrary SDO access.

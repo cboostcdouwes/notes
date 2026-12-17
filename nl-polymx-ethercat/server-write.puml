@@ -1,0 +1,49 @@
+' One write through the split server, and when its answer comes.
+' Read from: server-architecture.md, sections "One cycle" and "The port".
+' Only what that document states as settled is drawn.
+' Render: plantuml -tsvg server-write.puml
+
+@startuml server-write
+title One write: the cycle that takes the command also answers it
+
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam wrapWidth 230
+skinparam sequence {
+  ParticipantBackgroundColor #F0F5FC
+  ParticipantBorderColor #406EA3
+  LifeLineBorderColor #506580
+  ArrowColor #333333
+  DividerBackgroundColor #FFFFFF
+  DividerBorderColor #506580
+}
+skinparam note {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+
+participant "Client" as CL
+participant "Front end" as FE
+participant "Port" as PORT #FFF7EB
+participant "Cycle thread" as CY
+participant "Ring" as RING #FFFFFF
+
+CL -> FE : write
+FE -> PORT : command
+note over PORT : waits for the next cycle:\nup to one period
+
+== cycle n ==
+CY <-> RING : 1 exchange
+CY -> CY : 2 decode
+PORT -> CY : 3 the command is taken
+CY -> CY : 3 guards: rejected, or on to its target
+CY -> CY : 4 cycle functions and sequences
+CY -> CY : 5 encode
+CY -> PORT : 6 the outcome, with cycle n
+PORT -> FE : outcome
+FE -> CL : answer
+
+== cycle n + 1 ==
+CY <-> RING : 1 exchange: the written value leaves
+@enduml

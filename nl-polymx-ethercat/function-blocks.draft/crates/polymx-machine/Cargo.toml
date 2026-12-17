@@ -6,6 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
@@ -15,5 +16,4 @@ ethercat-devices-micro-epsilon = { path = "../ethercat-devices-micro-epsilon" }
 toml.workspace = true
 
 [dev-dependencies]
-ethercat-port.workspace = true
 ethercat-testkit = { path = "../ethercat-testkit" }

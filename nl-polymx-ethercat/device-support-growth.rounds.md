@@ -926,3 +926,40 @@ Done:
 document". Added as section 16, a first selection by Claude: questions you asked during the design whose
 answers are settled, each answered in a line or two with the section that holds the rule. Left out: every
 question whose answer is under a TODO heading. Which questions it should hold was not asked first.
+
+**Questions on the conversion choices (2026-12-17).** You: "I'll add or drop questions later. About the choices
+earlier: 2: Where is this key, and why does it need to exist? What purpose does it serve? 3: Could travel limits
+specified by the machine in mm be passed through the conversion layer to the drivers? Would a calibration curve
+also be a conversion, or would it be a frontend abstraction?" Answered: `stop_on_rise` is a key of an EK1960
+signal's wiring that only keeps 0.0.5's support for a stop trigger wired active low, which the machine does not
+use, with the advice to drop it; limits stated by the machine in mm can go down through the conversion, at the
+cost of one call on the device interface and the conversion's `limits` turning around; a calibration curve fits
+a conversion when it is fixed at the start, and belongs in the front end when it changes while the server runs.
+Nothing decided, nothing changed.
+
+**Analog input, `stop_on_rise` out, limits from the machine (2026-12-17).** You: "Analog inputs should
+probably also be added to the realtime core for future proofing and symmetry. Remove stop_on_rise and build the
+limits path. The calibration curve is postponed until a machine actually needs it, but it's good to know it's
+possible in the current architecture." Done in the draft:
+- Analog input: `TargetKind::AnalogIn`, the handle `AnalogInput`, `Config::analog_input`. Tested on a device
+  that exists only in its test (`crates/ethercat-testkit/tests/analog_input.rs`); no terminal driver declares
+  one. Claude's choice: a change of its counts is not an event.
+- `stop_on_rise` is gone from the EK1960 driver and from the machine crate's translation.
+- Limits path: `Config::limit(handle, quantity, limits)` for an axis and an analog output;
+  `AxisConversion::device_limits` takes them down; `Device::limits` hands a driver the limits of each target
+  before the bus is touched. The description shows per quantity what the driver declared and the machine
+  stated both hold. The iX7NH and the ECOMODUL take their travel from there and write it to the drive; their
+  tables lost the travel keys. An axis without a stated travel does not start.
+- Claude's choices in this: the conversion keeps its upward `limits` beside the new `device_limits`, because
+  the drive's speed and acceleration caps are still declared by the driver; the ECOMODUL was moved along with
+  the iX7NH; the machine file has no key for a limit.
+- `server-architecture.md`: the read and set table, the kinds, the limits rules in *The port*, *Conversions*.
+- The workspace's tests pass.
+
+**A full command queue (2026-12-17).** You: "Right now in the architecture, when the command queue is full the
+client would get a rejection, I think it would be better to handle it gracefully with a higher latency, a
+frontend could later decide to make a warning signal or message to clients." Answered: the port's queue must
+stay bounded and its submit must not wait, so the waiting belongs in the front end, which holds the command
+and submits it when there is room; put to you: a bound on that waiting, and dropping a command whose client
+no longer waits. Recorded as your direction in `server-architecture.unsettled.md`, *Front end and clients*.
+Nothing built: the trial has no front end.

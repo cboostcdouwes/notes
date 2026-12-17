@@ -35,10 +35,14 @@ pub trait AxisConversion: Send + 'static {
     /// only: every other command reaches the drive as given.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
 
-    /// The limits the description shows, from the limits the drive's driver stated. A move
-    /// outside them is rejected before `command` sees it; a move `command` returns is checked
-    /// against the driver's own.
+    /// The limits the description shows, from the limits the drive's driver declared. A move
+    /// outside them is rejected before `command` sees it.
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
+
+    /// The limits the drive gets, from the limits the machine stated for the axis in the
+    /// conversion's unit. A move `command` returns is checked against them and against the
+    /// driver's own, and the driver takes its backstop from them.
+    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
 }
 
 /// A digital signal that is true when the wire is low.
@@ -138,6 +142,18 @@ impl AxisConversion for Linear {
             let limits = Limits {
                 min: limits.min.map(|min| -(-min).div_euclid(per)),
                 max: limits.max.map(|max| max.div_euclid(per)),
+            };
+            (*quantity, limits)
+        });
+        converted.collect()
+    }
+
+    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+        let per = self.device_per_unit;
+        let converted = stated.iter().map(|(quantity, limits)| {
+            let limits = Limits {
+                min: limits.min.map(|min| min.saturating_mul(per)),
+                max: limits.max.map(|max| max.saturating_mul(per)),
             };
             (*quantity, limits)
         });
@@ -284,6 +300,13 @@ mod tests {
         };
         let shown = linear(1000).reading(device);
         assert_eq!((shown.position, shown.speed), (-1, 1));
+    }
+
+    #[test]
+    fn linear_limits_stated_in_the_unit_reach_the_drive_multiplied() {
+        let stated = [(Quantity::Position, Limits { min: Some(-2), max: None })];
+        let device = linear(1000).device_limits(&stated);
+        assert_eq!(device, [(Quantity::Position, Limits { min: Some(-2000), max: None })]);
     }
 
     #[test]

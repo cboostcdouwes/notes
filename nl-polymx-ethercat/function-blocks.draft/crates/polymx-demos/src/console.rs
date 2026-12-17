@@ -18,6 +18,7 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// What every demonstration's command line starts with.
 pub const USAGE: &str = "<machine file> (--sim | --interface <name>) [--priority <1-99>]";
@@ -213,7 +214,9 @@ pub fn run(
     // Counts down once the demonstration was asked to end.
     let mut closing_left = None;
     let mut last = None;
+    let mut timing = Timing::default();
     while let Some(update) = updates.wait() {
+        timing.cycle(update.state.period, update.state.at);
         for event in update.events {
             match event {
                 Event::Outcome {
@@ -288,7 +291,44 @@ pub fn run(
             bus.failed_exchanges, bus.overruns, bus.functions_max
         );
     }
+    if let Some(mean) = timing.mean() {
+        println!(
+            "a cycle started every {mean:?} on average; of the {} pairs of cycles in a row the console saw, the longest lay {:?} apart",
+            timing.in_a_row, timing.longest
+        );
+    }
     Ok(())
+}
+
+/// When the cycles started, from the states the console saw. It does not see every cycle.
+#[derive(Default)]
+struct Timing {
+    first: Option<(u64, Instant)>,
+    last: Option<(u64, Instant)>,
+    /// Pairs of cycles seen one right after the other.
+    in_a_row: u64,
+    /// The longest time between the starts of such a pair.
+    longest: Duration,
+}
+
+impl Timing {
+    fn cycle(&mut self, period: u64, at: Instant) {
+        if let Some((before, started)) = self.last
+            && period == before + 1
+        {
+            self.in_a_row += 1;
+            self.longest = self.longest.max(at.duration_since(started));
+        }
+        self.first.get_or_insert((period, at));
+        self.last = Some((period, at));
+    }
+
+    /// The time from one cycle's start to the next, over everything seen.
+    fn mean(&self) -> Option<Duration> {
+        let ((first, started), (last, ended)) = (self.first?, self.last?);
+        let cycles = u32::try_from(last.checked_sub(first)?).ok().filter(|cycles| *cycles > 0)?;
+        Some(ended.duration_since(started) / cycles)
+    }
 }
 
 /// Sends commands and keeps each as it was typed until its outcome comes.

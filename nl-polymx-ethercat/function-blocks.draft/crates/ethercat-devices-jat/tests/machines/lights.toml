@@ -10,8 +10,6 @@ model = "ECOMODUL"
 
 [device.axis.1]
 increments_per_revolution = 8000
-min_position = 0
-max_position = 600000
 speed = 40000
 acceleration = 400000
 
@@ -26,8 +24,6 @@ positive_limit = { input = 1, normally_closed = false }
 
 [device.axis.2]
 increments_per_revolution = 8000
-min_position = 0
-max_position = 600000
 speed = 40000
 acceleration = 400000
 

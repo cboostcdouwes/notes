@@ -290,10 +290,6 @@ pub struct AxisConfig {
     pub homing: HomingConfig,
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub inputs: InputSwitches,
-    /// Travel limits. A move refuses targets outside them, and they also become the drive's
-    /// own software limits (0x607D) as a backstop.
-    pub min_position: i32,
-    pub max_position: i32,
     /// Profile velocity of every move (0x6081), in increments/s.
     pub speed: u32,
     /// Acceleration and deceleration of every move, and the Quick Stop ramp (0x6083, 0x6084),
@@ -328,12 +324,6 @@ impl AxisConfig {
                 "increments_per_revolution {} is outside 1..={}",
                 self.increments_per_revolution,
                 i32::MAX
-            ));
-        }
-        if self.min_position >= self.max_position {
-            return Err(format!(
-                "min_position {} is not below max_position {}",
-                self.min_position, self.max_position
             ));
         }
         velocity("speed", self.speed)?;
@@ -970,6 +960,9 @@ struct Axis {
     /// The drive fault of an axis without a signal, declared on the module under the axis's
     /// number.
     unwired_fault: Option<Local>,
+    /// The travel limits in increments, as the cycle states them before the start. They become
+    /// the drive's own software limits (0x607D) as a backstop.
+    travel: Option<(i32, i32)>,
     /// What the next exchange carries.
     command: Command,
 }
@@ -996,6 +989,7 @@ impl Ecomodul {
                 target: wired.map(|wired| wired.target),
                 conditions: wired.map(|wired| wired.conditions),
                 unwired_fault,
+                travel: None,
                 command: Command::DISABLED,
             }),
             image: (AXES * TX_BYTES, AXES * RX_BYTES),
@@ -1056,7 +1050,9 @@ impl Ecomodul {
         let mut verified = [false; AXES];
         for (axis, config) in configs.iter().enumerate() {
             let Some(config) = config else { continue };
-            verified[axis] = configure_axis(bus, axis, config)?;
+            let travel = self.axes[axis].travel;
+            let travel = travel.expect("the cycle states the limits before the start");
+            verified[axis] = configure_axis(bus, axis, config, travel)?;
             write(bus, 0x3001, 0, nodes[axis])?;
             if let Some(end_stop) = config.homing.end_stop {
                 write(bus, 0x2699, 1, end_stop.current)?;
@@ -1159,15 +1155,20 @@ fn write_assignment(bus: &mut dyn Startup, assign: u16, first_pdo: u16) -> Resul
 /// Write `config`'s 0x6000-range objects into `axis`'s copy of them, and set and verify the
 /// position scale and the Quick Stop option `stop` relies on. Returns whether both are
 /// verified, or the first of the other writes the drive refused.
-fn configure_axis(bus: &mut dyn Startup, axis: usize, config: &AxisConfig) -> Result<bool, String> {
+fn configure_axis(
+    bus: &mut dyn Startup,
+    axis: usize,
+    config: &AxisConfig,
+    travel: (i32, i32),
+) -> Result<bool, String> {
     let offset = axis as u16 * AXIS_OBJECT_OFFSET;
     // First, because every position and speed below is in the increments it defines.
     let scale_verified = set_scale(bus, axis, config.increments_per_revolution);
     write(bus, 0x6081 + offset, 0, velocity_value(config.speed))?;
     write(bus, 0x6083 + offset, 0, acceleration_value(config.acceleration))?;
     write(bus, 0x6084 + offset, 0, acceleration_value(config.acceleration))?;
-    write(bus, 0x607D + offset, 1, config.min_position)?;
-    write(bus, 0x607D + offset, 2, config.max_position)?;
+    write(bus, 0x607D + offset, 1, travel.0)?;
+    write(bus, 0x607D + offset, 2, travel.1)?;
     let homing = &config.homing;
     write(bus, 0x6098 + offset, 0, homing.method)?;
     write(bus, 0x6099 + offset, 1, velocity_value(homing.switch_speed))?;
@@ -1242,7 +1243,29 @@ fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -
     verified
 }
 
+/// The travel limits as the drive takes them.
+fn travel(limits: &[(Quantity, Limits)]) -> Result<(i32, i32), String> {
+    let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
+    let Some((_, Limits { min: Some(min), max: Some(max) })) = stated else {
+        return Err("the axis needs position limits with both bounds".into());
+    };
+    let bound = |bound: &i64| i32::try_from(*bound).ok();
+    match (bound(min), bound(max)) {
+        (Some(min), Some(max)) if min < max => Ok((min, max)),
+        _ => Err(format!(
+            "position limits {min}..={max} inc must be two different 32-bit positions, the lower first"
+        )),
+    }
+}
+
 impl Device for Ecomodul {
+    fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
+        if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
+            axis.travel = Some(travel(limits)?);
+        }
+        Ok(())
+    }
+
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
         match moment {
             Moment::PreOp => self.init(bus),
@@ -1414,8 +1437,6 @@ impl Factory for EcomodulFactory {
                 TargetKind::Axis,
                 Value::Axis(AxisReading::INITIAL),
             )?;
-            let travel = Limits::between(config.min_position.into(), config.max_position.into());
-            binder.limit(target, Quantity::Position, travel);
             // The drive moves at one speed and acceleration, written once at startup: a move
             // names those or none.
             let speed = Limits::between(config.speed.into(), config.speed.into());
@@ -1467,8 +1488,6 @@ mod tests {
                 }),
             },
             inputs: InputSwitches::default(),
-            min_position: 0,
-            max_position: 100_000,
             speed: 16_000,
             acceleration: 160_000,
         }
@@ -1608,12 +1627,11 @@ mod tests {
 
     #[test]
     fn a_configuration_the_drive_cannot_take_is_refused() {
-        let cases: [(&str, fn(&mut AxisConfig)); 12] = [
+        let cases: [(&str, fn(&mut AxisConfig)); 11] = [
             ("scale", |c| c.increments_per_revolution = 0),
             ("scale", |c| {
                 c.increments_per_revolution = i32::MAX as u32 + 1
             }),
-            ("limits", |c| c.max_position = c.min_position),
             ("speed", |c| c.speed = 0),
             ("speed", |c| c.speed = MAX_VELOCITY_VALUE / 64 + 1),
             ("acceleration", |c| c.acceleration = 15),

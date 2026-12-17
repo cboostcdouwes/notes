@@ -25,7 +25,8 @@ pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup};
 pub use ethercrab_bus::EthercrabBus;
 pub use functions::{held_guard, mutually_exclusive};
 pub use io::{
-    AnalogOutput, Axis, Input, Io, Measured, NextCycle, Output, Read, SequenceIo, Set, Virtual,
+    AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, Output, Read,
+    SequenceIo, Set, Virtual,
 };
 pub use runtime::{CycleThread, RealtimeConfig, start};
 pub use sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};

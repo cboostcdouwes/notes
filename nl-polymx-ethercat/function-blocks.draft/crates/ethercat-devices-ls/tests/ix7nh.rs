@@ -28,18 +28,45 @@ fn families() -> Families {
 
 const DOOR_STOPS_SLIDE: &str = "DoorStopsSlide";
 
+/// The travel the test machine states for its slide, in millimetres.
+const TRAVEL_MM: Limits = Limits {
+    min: Some(10),
+    max: Some(500),
+};
+
+/// The slide's travel in the drive's units.
+fn travel_uu() -> Limits {
+    let uu = |mm: Option<i64>| mm.map(|mm| mm * i64::from(UU_PER_MM));
+    Limits {
+        min: uu(TRAVEL_MM.min),
+        max: uu(TRAVEL_MM.max),
+    }
+}
+
+fn mm() -> Linear {
+    Linear::new(NonZeroU32::new(UU_PER_MM.unsigned_abs()).unwrap(), "mm")
+}
+
 /// The configuration a machine file gives with the test's device models: every signal in its
-/// device's values.
-fn in_device_values(machine: &str) -> Config {
+/// device's values, and no limits stated.
+fn file(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
 }
 
-/// A machine file's configuration with the slide commanded and read in millimetres.
-fn devices(machine: &str) -> Config {
-    let mut config = in_device_values(machine);
+/// A machine file's configuration with the slide's travel stated in the drive's units.
+fn in_device_values(machine: &str) -> Config {
+    let mut config = file(machine);
     let slide = config.axis("Slide");
-    let per_mm = NonZeroU32::new(UU_PER_MM.unsigned_abs()).unwrap();
-    config.convert(slide, Linear::new(per_mm, "mm"));
+    config.limit(slide, Quantity::Position, travel_uu());
+    config
+}
+
+/// A machine file's configuration with the slide commanded, read and limited in millimetres.
+fn devices(machine: &str) -> Config {
+    let mut config = file(machine);
+    let slide = config.axis("Slide");
+    config.convert(slide, mm());
+    config.limit(slide, Quantity::Position, TRAVEL_MM);
     config
 }
 
@@ -234,12 +261,31 @@ fn a_changed_persistent_profile_row_is_saved_individually_and_saving_is_switched
 }
 
 #[test]
-fn an_axis_table_with_travel_bounds_outside_the_axis_is_refused_before_the_bus_is_touched() {
-    let text = SLIDE.replace("max_travel_uu = 500000", "max_travel_uu = 700000");
-    let error = start(&text, |_| ())
-        .err()
-        .expect("the start fails");
+fn travel_limits_beyond_the_axis_are_refused_before_the_bus_is_touched() {
+    let mut config = file(SLIDE);
+    let slide = config.axis("Slide");
+    let beyond = configured("axis_length_uu") + 1;
+    config.limit(slide, Quantity::Position, Limits::between(0, beyond));
+    let error = start_on(config, |_| ()).err().expect("the start fails");
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn an_axis_without_travel_limits_is_refused_before_the_bus_is_touched() {
+    let error = start_on(file(SLIDE), |_| ()).err().expect("the start fails");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn the_travel_the_machine_states_in_mm_is_written_to_the_drive_in_its_units_as_the_backstop() {
+    let rig = started(|_| ());
+    let written = |sub: u8| {
+        let writes = rig.sim.sdo_writes();
+        let write = writes.iter().rev().find(|(_, index, at, ..)| (*index, *at) == (0x607D, sub));
+        let bytes = &write.expect("the limit was written").3;
+        i64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
+    };
+    assert_eq!((Some(written(1)), Some(written(2))), (travel_uu().min, travel_uu().max));
 }
 
 #[test]
@@ -586,10 +632,7 @@ fn without_a_conversion_the_axis_is_described_commanded_and_read_in_the_drives_u
     let description = &rig.port.description;
     let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
     assert_eq!(slide.unit, None);
-    assert_eq!(
-        limits(&rig, Quantity::Position),
-        Limits::between(configured("safety_margin_uu"), configured("max_travel_uu"))
-    );
+    assert_eq!(limits(&rig, Quantity::Position), travel_uu());
     assert_eq!(limits(&rig, Quantity::Speed).max, Some(configured("speed_max_uu")));
     assert_eq!(
         limits(&rig, Quantity::Acceleration).max,
@@ -611,19 +654,13 @@ fn without_a_conversion_the_axis_is_described_commanded_and_read_in_the_drives_u
 }
 
 #[test]
-fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_drives_limits_converted() {
+fn with_a_conversion_the_axis_is_described_with_its_unit_the_stated_travel_and_the_drives_caps_converted() {
     let rig = started(|_| {});
     let description = &rig.port.description;
     let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
     assert_eq!(slide.unit, Some("mm"));
     let per_mm = i64::from(UU_PER_MM);
-    assert_eq!(
-        limits(&rig, Quantity::Position),
-        Limits::between(
-            configured("safety_margin_uu") / per_mm,
-            configured("max_travel_uu") / per_mm
-        )
-    );
+    assert_eq!(limits(&rig, Quantity::Position), TRAVEL_MM);
     assert_eq!(
         limits(&rig, Quantity::Speed).max,
         Some(configured("speed_max_uu") / per_mm)
@@ -634,8 +671,8 @@ fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_drives_limits_c
     );
 }
 
-/// A conversion that hands the drive what `to_drive` makes of a move, and shows the drive's
-/// own values and limits.
+/// A conversion that hands the drive what `to_drive` makes of a move, shows the drive's own
+/// values, and takes the travel in millimetres.
 struct Moves(fn(AxisCommand) -> Result<AxisCommand, Reason>);
 
 impl AxisConversion for Moves {
@@ -654,13 +691,18 @@ impl AxisConversion for Moves {
     fn limits(&self, _device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         Vec::new()
     }
+
+    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+        mm().device_limits(stated)
+    }
 }
 
 /// The slide homed, under a conversion that makes `to_drive` of every move.
 fn homed_converting(to_drive: fn(AxisCommand) -> Result<AxisCommand, Reason>) -> Rig {
-    let mut config = in_device_values(SLIDE);
+    let mut config = file(SLIDE);
     let slide = config.axis("Slide");
     config.convert(slide, Moves(to_drive));
+    config.limit(slide, Quantity::Position, TRAVEL_MM);
     let mut rig = started_with(config, |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);

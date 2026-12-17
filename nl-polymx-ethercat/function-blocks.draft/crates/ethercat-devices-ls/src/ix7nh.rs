@@ -69,13 +69,9 @@ pub struct AxisConfig {
     pub accel_max_uu: u32,
     /// Position window (0x6067): how close to the target counts as "reached", in UU.
     pub pos_window_uu: u32,
-    /// Total mechanical travel of the axis, end stop to end stop, in UU.
+    /// Total mechanical travel of the axis, end stop to end stop, in UU. The travel limits the
+    /// machine states keep their lower bound clear of both end stops.
     pub axis_length_uu: i32,
-    /// Kept clear of both end stops, in UU. Also the lowest position a move may target.
-    pub safety_margin_uu: i32,
-    /// Operational cap on travel measured from the homing side, in UU. Also the highest
-    /// position a move may target.
-    pub max_travel_uu: i32,
     pub homing: HomingConfig,
 }
 
@@ -84,13 +80,8 @@ impl AxisConfig {
         if self.speed_max_uu == 0 || self.accel_max_uu == 0 || self.pos_window_uu == 0 {
             return Err("speed_max_uu, accel_max_uu and pos_window_uu must be positive".into());
         }
-        if self.axis_length_uu <= 0 || self.safety_margin_uu < 0 {
-            return Err("axis_length_uu must be positive and safety_margin_uu nonnegative".into());
-        }
-        if self.safety_margin_uu > self.max_travel_uu
-            || self.max_travel_uu > self.axis_length_uu - self.safety_margin_uu
-        {
-            return Err("travel bounds must satisfy safety_margin_uu <= max_travel_uu <= axis_length_uu - safety_margin_uu".into());
+        if self.axis_length_uu <= 0 {
+            return Err("axis_length_uu must be positive".into());
         }
         if !(-4..=-1).contains(&self.homing.method) {
             return Err("this driver supports stopper homing methods -1 through -4".into());
@@ -107,12 +98,22 @@ impl AxisConfig {
         Ok(())
     }
 
-    fn min_position_uu(&self) -> i32 {
-        self.safety_margin_uu
-    }
-
-    fn max_position_uu(&self) -> i32 {
-        self.max_travel_uu
+    /// The travel limits as the drive takes them. The lowest position is also the margin kept
+    /// clear of the far end stop.
+    fn travel(&self, limits: &[(Quantity, Limits)]) -> Result<(i32, i32), String> {
+        let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
+        let Some((_, Limits { min: Some(min), max: Some(max) })) = stated else {
+            return Err("the axis needs position limits with both bounds".into());
+        };
+        let bound = |bound: &i64| i32::try_from(*bound).ok();
+        match (bound(min), bound(max)) {
+            (Some(min), Some(max)) if 0 <= min && min <= max && max <= self.axis_length_uu - min => {
+                Ok((min, max))
+            }
+            _ => Err(format!(
+                "position limits {min}..={max} UU must satisfy 0 <= min <= max <= axis_length_uu - min"
+            )),
+        }
     }
 }
 
@@ -284,6 +285,8 @@ const INPUT_BYTES: [usize; 3] = [13, 15, 19];
 
 struct Ix7nh {
     config: AxisConfig,
+    /// The travel limits in UU, as the cycle states them before the start.
+    travel: Option<(i32, i32)>,
     inner: Inner,
     /// The reading as last published.
     status: AxisReading,
@@ -304,6 +307,7 @@ struct Ix7nh {
 impl Ix7nh {
     fn new(config: AxisConfig) -> Ix7nh {
         Ix7nh {
+            travel: None,
             inner: Inner {
                 phase: Phase::Init,
                 halt_latched: false,
@@ -923,13 +927,21 @@ impl Ix7nh {
 
         // Software position limits (0x607D), as a backstop in the drive behind the range check
         // on a move command.
-        sdo(bus, 0x607D, 1, self.config.min_position_uu().to_le_bytes())?;
-        sdo(bus, 0x607D, 2, self.config.max_position_uu().to_le_bytes())?;
+        let (min, max) = self.travel.expect("the cycle states the limits before the start");
+        sdo(bus, 0x607D, 1, min.to_le_bytes())?;
+        sdo(bus, 0x607D, 2, max.to_le_bytes())?;
         Ok(())
     }
 }
 
 impl Device for Ix7nh {
+    fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
+        if target == AXIS {
+            self.travel = Some(self.config.travel(limits)?);
+        }
+        Ok(())
+    }
+
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
         match moment {
             Moment::PreOp => self.configure(bus),
@@ -1232,11 +1244,6 @@ impl Factory for Ix7nhFactory {
             TargetKind::Axis,
             Value::Axis(AxisReading::INITIAL),
         )?;
-        let travel = Limits::between(
-            config.min_position_uu().into(),
-            config.max_position_uu().into(),
-        );
-        binder.limit(axis, Quantity::Position, travel);
         // Zero would latch a setpoint the drive can never reach.
         let speed = Limits::between(1, config.speed_max_uu.into());
         let acceleration = Limits::between(1, config.accel_max_uu.into());

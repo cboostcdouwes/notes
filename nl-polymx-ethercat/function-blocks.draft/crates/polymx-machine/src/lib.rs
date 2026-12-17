@@ -12,6 +12,7 @@ use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_devices_micro_epsilon::{Ilr1040, SimIlr1040};
 use ethercat_machine_file::{Families, Machine};
+use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{Config, Linear, SimDevice, mutually_exclusive};
 use std::num::NonZeroU32;
 use toml::{Table, Value};
@@ -72,6 +73,10 @@ pub struct Translated {
     pub interlocks: Vec<Interlock>,
     /// The sled drive's units per millimetre: 0.0.5's `uu_per_mm`.
     pub sled_uu_per_mm: NonZeroU32,
+    /// The sled's travel in millimetres: 0.0.5's `safety_margin_mm` and `max_travel_mm`.
+    pub sled_travel_mm: Limits,
+    /// Each light's travel in the drive's increments, from 0.0.5's heights above home.
+    pub light_travel: Limits,
     pub dropped: Vec<String>,
 }
 
@@ -82,18 +87,27 @@ pub struct Interlock {
     pub members: Vec<String>,
 }
 
-/// Attaches the machine's conversions to its configuration: the sled is commanded and read in
-/// millimetres.
+/// Attaches the machine's conversions to its configuration and states its axes' travel: the
+/// sled is commanded, read and limited in millimetres, the lights in their drive's increments.
 pub fn conversions(config: &mut Config, translated: &Translated) {
     let sled = config.axis(SLED);
     config.convert(sled, Linear::new(translated.sled_uu_per_mm, "mm"));
+    config.limit(sled, Quantity::Position, translated.sled_travel_mm);
+    for light in LIGHTS {
+        let light = config.axis(light);
+        config.limit(light, Quantity::Position, translated.light_travel);
+    }
 }
 
+/// The keys of 0.0.5's `axis.toml` that are the machine's and not the drive's.
+const SLED_OF_THE_MACHINE: [&str; 3] = ["uu_per_mm", "safety_margin_mm", "max_travel_mm"];
+
 /// The sled drive's table, in the drive's units, from 0.0.5's `axis.toml`, which gives the
-/// travel in millimetres.
+/// axis's length in millimetres.
 fn sled_axis(axis: &Table, uu_per_mm: i64) -> Result<Table, String> {
     let mut out = Table::new();
-    for (key, value) in axis.iter().filter(|(key, _)| *key != "uu_per_mm") {
+    let of_the_drive = |(key, _): &(&String, &Value)| !SLED_OF_THE_MACHINE.contains(&key.as_str());
+    for (key, value) in axis.iter().filter(of_the_drive) {
         match key.strip_suffix("_mm") {
             Some(length) => {
                 out.insert(format!("{length}_uu"), (integer(axis, key)? * uu_per_mm).into())
@@ -143,8 +157,19 @@ fn signal(name: &str, from: &Table, keep: &[&str], dropped: &mut Vec<String>) ->
     signal
 }
 
-/// The ECOMODUL's per-axis tables, in increments, from the light lift's file in µm. Heights
+/// Each light's travel in the drive's increments, from the light lift's file in µm. Heights
 /// count upwards from the homing reference, the drive's positions downwards.
+fn light_travel(lift: &Table) -> Result<Limits, String> {
+    let per_revolution = integer(lift, "increments_per_revolution")?;
+    let um_per_revolution = integer(lift, "um_per_revolution")?;
+    let increments = |um: i64| um * per_revolution / um_per_revolution;
+    Ok(Limits::between(
+        -increments(integer(lift, "max_above_home_um")?),
+        -increments(integer(lift, "min_above_home_um")?),
+    ))
+}
+
+/// The ECOMODUL's per-axis tables, in increments, from the light lift's file in µm.
 fn light_axes(lift: &Table) -> Result<Table, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
     let um_per_revolution = integer(lift, "um_per_revolution")?;
@@ -175,14 +200,6 @@ fn light_axes(lift: &Table) -> Result<Table, String> {
         }
         let mut out = Table::new();
         out.insert("increments_per_revolution".into(), per_revolution.into());
-        out.insert(
-            "min_position".into(),
-            (-increments(integer(lift, "max_above_home_um")?)).into(),
-        );
-        out.insert(
-            "max_position".into(),
-            (-increments(integer(lift, "min_above_home_um")?)).into(),
-        );
         out.insert("speed".into(), increments(integer(lift, "speed_um_s")?).into());
         out.insert(
             "acceleration".into(),
@@ -297,10 +314,6 @@ pub fn translate(
         let mut input = signal(name, input, &wiring, &mut dropped);
         if stop_trigger == Some(name.as_str()) {
             input.insert("stop_trigger".into(), true.into());
-            // 0.0.5 has the trigger fall when the signal does, whatever its wiring.
-            if input.get("active_low").and_then(Value::as_bool) == Some(true) {
-                input.insert("stop_on_rise".into(), true.into());
-            }
         }
         signals.insert(name.clone(), input.into());
     }
@@ -349,6 +362,11 @@ pub fn translate(
         machine: toml::to_string(&out).map_err(|error| error.to_string())?,
         interlocks,
         sled_uu_per_mm,
+        sled_travel_mm: Limits::between(
+            integer(&axis, "safety_margin_mm")?,
+            integer(&axis, "max_travel_mm")?,
+        ),
+        light_travel: light_travel(&lift)?,
         dropped,
     })
 }

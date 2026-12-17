@@ -215,6 +215,7 @@ impl Config {
     // Handles by name, for the functions.
     pub fn input(&mut self, name: &str) -> Input;
     pub fn output(&mut self, name: &str) -> Output;
+    pub fn analog_input(&mut self, name: &str) -> AnalogInput;
     pub fn analog_output(&mut self, name: &str) -> AnalogOutput;
     pub fn axis(&mut self, name: &str) -> Axis;
     pub fn measurement(&mut self, name: &str) -> Measured;
@@ -237,6 +238,7 @@ impl SequenceIo {
 |---|---|---|
 | Digital input | `Option<bool>` | |
 | Digital output | `bool` | `bool` |
+| Analog input | `Option<i16>` | |
 | Analog output | `i16` | `i16` |
 | Axis | `Option<AxisReading>` | `AxisCommand` |
 | Measurement | `Option<Measurement>` | |
@@ -328,9 +330,10 @@ The rules:
 
 Function blocks are written with great care and kept few. Most work belongs in clients.
 
-**An axis's travel limit is not a guard.** The drive's own limit is the backstop: it is part of the drive's
-configuration, and the driver writes it to the drive at the start. A guard is written only for a limit that
-depends on something else, such as no travel past a position while the flipper is up.
+**An axis's travel limit is not a guard.** The machine states the travel on the axis, and the drive's own limit
+is the backstop: the driver gets the stated travel before the start and writes it to the drive. A guard is
+written only for a limit that depends on something else, such as no travel past a position while the flipper
+is up.
 
 The same limits are in the axis's entry of the port's description (see *The port*), so the cycle rejects a
 move beyond them with a clear reason and a front end can tell its clients. An axis without a limit, a rotary
@@ -403,6 +406,8 @@ fn conversions(config: &mut Config, geometry: &LiftGeometry) {
     // An axis whose position is proportional to the drive's.
     let sled = config.axis("Sled");
     config.convert(sled, Linear::new(uu_per_mm, "mm"));
+    // Its travel, in the conversion's unit.
+    config.limit(sled, Quantity::Position, Limits::between(0, 1200));
 
     // An axis behind a linkage: the machine's own conversion.
     let lift = config.axis("LightLift");
@@ -429,8 +434,10 @@ pub trait AxisConversion: Send + 'static {
     /// A move as a function block or a client gives it, to the move the drive gets.
     /// `now` is the drive's last reading, in the drive's values.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
-    /// The limits the description shows, from the limits the drive's driver stated.
+    /// The limits the description shows, from the limits the drive's driver declared.
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
+    /// The limits the drive gets, from the limits the machine stated in the conversion's unit.
+    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
 }
 ```
 
@@ -441,9 +448,10 @@ pub trait AxisConversion: Send + 'static {
   to it, and keeps no state. The realtime rules of a function block hold for it.
 - **An axis's conversion is asked for a move only.** Every other command, a stop or a home for instance,
   reaches the drive as given. A conversion cannot keep a stop from the drive.
-- **Limits.** The driver states the device's limits in the device's values. The description shows what the
-  conversion makes of them, with the conversion's unit. A move is checked against the described limits before
-  it is converted and against the driver's limits after.
+- **Limits go both ways.** What the machine states for the axis is in the conversion's unit and reaches the
+  driver in the drive's values. What the driver declares is in the drive's values and reaches the description
+  in the conversion's unit. A move is checked against the described limits before it is converted and against
+  the drive's after. See the limits in *The port*.
 - **A converted output starts at what its wire's start level means.** An output that is true when its wire is
   low reads true at the start.
 - **Not a conversion:** anything that needs more than one command or more than one signal, such as a move at
@@ -612,7 +620,7 @@ pub struct TargetInfo {
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
 }
 
-pub enum TargetKind { DigitalIn, DigitalOut, AnalogOut, Axis, Measurement, SafetyBlock }
+pub enum TargetKind { DigitalIn, DigitalOut, AnalogIn, AnalogOut, Axis, Measurement, SafetyBlock }
 
 pub enum Value {
     Digital(bool),
@@ -738,14 +746,27 @@ pub struct Limits {
 | Kind of target | Limited quantities | Meaning |
 |---|---|---|
 | Digital input or output | None | |
+| Analog input | Its counts | What the terminal can measure |
 | Analog output | Its counts | What may be commanded |
 | Axis | Position, speed, acceleration, each on its own | What may be commanded |
 | Measurement | The measured value | What the sensor can measure |
 | Virtual signal that holds a number | Its value | What a client may write |
 
-- A device's driver states the limits of its targets when it is bound, from the device's configuration and in
-  the device's values. Where the machine attached a conversion, the description shows them converted (see
-  *Conversions*). A virtual signal gets its limits where it is created.
+- Limits have two sources. A driver declares what its device fixes, in the device's values: an analog
+  terminal's range, a drive's speed cap. The machine states what its mechanics fix, on the signal and in the
+  unit the signal is shown in: an axis's travel.
+
+  ```rust
+  // Provisional name.
+  config.limit(sled, Quantity::Position, Limits::between(0, 1200));
+  ```
+
+- The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
+  configuration, reported before the bus is touched.
+- A driver is told the limits of its targets before the start, in the device's values. A drive's own travel
+  limit, its backstop, is written from them; an axis whose drive needs a travel and has none stated does not
+  start.
+- A virtual signal gets its limits where it is created.
 - The cycle checks them, in one place: a command, or a function block's `set`, outside the limits of its target
   is rejected as out of range before it reaches the device. A driver does not repeat the check.
 - A value outside a limit is rejected, never lowered to it. 0.0.5 lowers a move's speed and acceleration to the
@@ -760,7 +781,7 @@ What each channel does when the other side is slow or gone:
 
 | Channel | Mechanism | When the other side is slow or gone |
 |---|---|---|
-| Commands | Bounded queue, one writer, one reader | Submitting returns "full"; the command is not queued |
+| Commands | Bounded queue, one writer, one reader | Submitting returns "full" to the front end, which still has the command. What its client sees then is the front end's choice |
 | State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
 | Events | Bounded queue; a slot is reserved for the outcome of every command taken from the queue | An outcome always has its slot. A change that finds only reserved slots is dropped and counted. When no slot can be reserved no further command is taken |
 | Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected |
@@ -773,7 +794,8 @@ For the port as a whole:
 - Only owned, plain data crosses. The two sides share no lock, reference or callback.
 - Targets are numbers. The front end resolves a name once against the description.
 - A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
-  moves every cycle is not reported as changes; a client reads it from the state.
+  moves every cycle is not reported as changes; a client reads it from the state. An analog input's counts are
+  such a value.
 
 ## TODO: section about the front end, the client protocol and the Python client
 
