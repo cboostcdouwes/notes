@@ -1,14 +1,17 @@
 //! A simulated iX7NH, written from CiA-402 and the drive manual's behaviour, not from the
 //! driver: the object dictionary with what the drive refuses, process data laid out by the
 //! mapping objects, the power state machine, homing, Profile Position with its setpoint
-//! handshake, Halt, safe torque off and alarms.
+//! handshake, Halt, the two cyclic synchronous modes for a speed and a torque, safe torque off
+//! and alarms.
 //!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
-//! and ends at position 0, and the software position limits (0x607D) are stored but not
-//! enforced.
+//! and ends at position 0, the software position limits (0x607D) are stored but not enforced,
+//! a target velocity is reached within one exchange, a target torque accelerates the axis by
+//! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
+//! latched Profile Position setpoint outlasts a stay in another mode.
 
-use crate::ix7nh::bus_name;
+use crate::ix7nh::BUS_NAME;
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -75,6 +78,10 @@ pub struct SimIx7nh {
     sto_open: bool,
     /// How many exchanges a homing run takes.
     pub homing_periods: u32,
+    /// The torque the motor makes, in 0.1% of rated torque.
+    torque: i16,
+    /// The acceleration, in UU/s², that 0.1% of rated torque gives the axis.
+    pub acceleration_per_torque: f64,
 }
 
 fn mappable(mapping: u16, entry: u32) -> bool {
@@ -86,6 +93,8 @@ fn mappable(mapping: u16, entry: u32) -> bool {
             0x6083_0020,
             0x6084_0020,
             0x6060_0008,
+            0x60FF_0020,
+            0x6071_0010,
         ]
     } else {
         &[
@@ -163,6 +172,8 @@ impl SimIx7nh {
             alarm: 0,
             sto_open: false,
             homing_periods: 20,
+            torque: 0,
+            acceleration_per_torque: 1000.0,
         }
     }
 
@@ -370,7 +381,7 @@ impl SimIx7nh {
 impl SimDevice for SimIx7nh {
     fn identity(&self) -> Identity {
         Identity {
-            name: bus_name().to_owned(),
+            name: BUS_NAME.to_owned(),
             vendor: 0,
             product: 0,
             revision: 0,
@@ -461,6 +472,7 @@ impl SimDevice for SimIx7nh {
             acceleration: 0.0,
             deceleration: 0.0,
         };
+        let (mut target_velocity, mut target_torque) = (0i32, 0i16);
         let mut at = 0;
         for &(index, bytes) in &self.layout.0 {
             let mut word = [0; 4];
@@ -473,13 +485,15 @@ impl SimDevice for SimIx7nh {
                 0x6083 => setpoint.acceleration = f64::from(value),
                 0x6084 => setpoint.deceleration = f64::from(value),
                 0x6060 => mode = value as u8 as i8,
+                0x60FF => target_velocity = value as i32,
+                0x6071 => target_torque = value as u16 as i16,
                 _ => {}
             }
             at += bytes;
         }
         let rising = controlword & !self.controlword;
         self.controlword = controlword;
-        if matches!(mode, 1 | 6) {
+        if matches!(mode, 1 | 6 | 9 | 10) {
             self.mode_display = mode;
         }
 
@@ -494,6 +508,20 @@ impl SimDevice for SimIx7nh {
                 self.homing(controlword, rising);
             } else if self.mode_display == 1 {
                 self.profile_position(controlword, rising, setpoint, period.as_secs_f64());
+            } else {
+                let halted = controlword & (1 << 8) != 0 && self.halt_effective();
+                let seconds = period.as_secs_f64();
+                self.torque = 0;
+                self.velocity = match self.mode_display {
+                    _ if halted => 0.0,
+                    9 => f64::from(target_velocity),
+                    _ => {
+                        self.torque = target_torque;
+                        let acceleration = f64::from(target_torque) * self.acceleration_per_torque;
+                        self.velocity + acceleration * seconds
+                    }
+                };
+                self.position += self.velocity * seconds;
             }
         }
 
@@ -505,6 +533,7 @@ impl SimDevice for SimIx7nh {
                 0x606C => self.velocity_uu() as u32,
                 0x6061 => self.mode_display as u8 as u32,
                 0x6064 => self.position_uu() as u32,
+                0x6077 if self.mode_display == 10 => self.torque as u16 as u32,
                 0x6077 => u32::from(self.velocity != 0.0) * 100,
                 0x603F => u32::from(self.alarm),
                 0x60FD => u32::from(self.sto_open) << 31,

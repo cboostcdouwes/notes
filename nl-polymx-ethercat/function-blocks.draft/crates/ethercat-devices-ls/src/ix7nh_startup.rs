@@ -3,10 +3,8 @@
 //! Ported from 0.0.5's `drivers/ix7nh_startup.rs`.
 
 use ethercat_realtime::Startup;
-use serde::Deserialize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdoKind {
     U8,
     U16,
@@ -16,20 +14,19 @@ pub enum SdoKind {
     I32,
 }
 
-/// One row of the model's profile: an object written once at startup.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// An object written once at startup, where it reads another value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SdoWrite {
     pub index: u16,
     pub subindex: u8,
     pub kind: SdoKind,
     pub value: i64,
     /// Save a changed value individually through 0x240E.
-    #[serde(default)]
     pub persist: bool,
     /// The saved value only becomes active after drive power-on.
-    #[serde(default)]
     pub power_cycle: bool,
-    pub note: String,
+    /// What the write is for, for the log.
+    pub note: &'static str,
 }
 
 #[derive(Debug, PartialEq, Eq)]

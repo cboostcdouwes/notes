@@ -2,14 +2,13 @@
 //! faults and a bus failure.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
+use ethercat_devices_ls::{Ix7nhFactory, STARTUP_OBJECTS, SimIx7nh};
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{AxisConversion, Config, Direction, Linear, Rotary, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
-use serde::Deserialize;
 use std::num::NonZeroU32;
 
 #[global_allocator]
@@ -224,27 +223,11 @@ fn a_drive_whose_halt_option_cant_be_verified_starts_and_refuses_motion() {
 }
 
 #[test]
-fn a_changed_persistent_profile_row_is_saved_individually_and_saving_is_switched_off_again() {
-    #[derive(Deserialize)]
-    struct Profile {
-        init_sdo: Vec<Row>,
-    }
-    #[derive(Deserialize)]
-    struct Row {
-        index: u16,
-        subindex: u8,
-        #[serde(default)]
-        persist: bool,
-    }
-    let profile: Profile = toml::from_str(include_str!(
-        "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/ix7nh.toml"
-    ))
-    .unwrap();
-    let persistent: Vec<(u16, u8)> = profile
-        .init_sdo
+fn a_changed_persistent_startup_object_is_saved_individually_and_saving_is_switched_off_again() {
+    let persistent: Vec<(u16, u8)> = STARTUP_OBJECTS
         .iter()
-        .filter(|row| row.persist)
-        .map(|row| (row.index, row.subindex))
+        .filter(|object| object.persist)
+        .map(|object| (object.index, object.subindex))
         .collect();
     assert!(!persistent.is_empty());
 
@@ -707,6 +690,10 @@ impl AxisConversion for Moves {
         (self.0)(command)
     }
 
+    fn speed(&self, speed: i32, _now: &AxisReading) -> Result<i32, Reason> {
+        Ok(speed)
+    }
+
     fn limits(&self, _device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         Vec::new()
     }
@@ -954,4 +941,235 @@ fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyo
         command(&mut rig, move_to(TURN.try_into().unwrap(), 300)),
         Some(Outcome::Rejected(Reason::OutOfRange))
     );
+}
+
+// -- a speed or a torque to follow --
+
+fn speed(mm_s: i32) -> AxisCommand {
+    AxisCommand::Speed { speed: mm_s }
+}
+
+fn torque(torque: i32) -> AxisCommand {
+    AxisCommand::Torque { torque }
+}
+
+/// Homed, and following 50 mm/s.
+fn following() -> Rig {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, speed(50)), Some(Outcome::Applied));
+    rig.step_until("the axis goes at the speed", 20, |rig| axis(rig).speed == 50);
+    rig
+}
+
+fn stopped(rig: &mut Rig) {
+    assert_eq!(command(rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+}
+
+/// Whether the drive stands where it is over the next periods.
+fn stays(rig: &mut Rig) -> bool {
+    let at = drive(rig, |drive| drive.position_uu());
+    rig.steps(200);
+    drive(rig, |drive| drive.position_uu()) == at
+}
+
+#[test]
+fn a_speed_is_followed_in_the_drives_units_until_another_is_given() {
+    let mut rig = following();
+    assert_eq!(axis(&rig).state, AxisState::Moving);
+    assert_eq!(drive(&rig, |drive| drive.velocity_uu()), 50 * UU_PER_MM);
+    assert_eq!(axis(&rig).target, None);
+    rig.steps(50);
+    assert_eq!(axis(&rig).speed, 50);
+    assert_eq!(command(&mut rig, speed(-20)), Some(Outcome::Applied));
+    rig.step_until("the axis goes the other way", 20, |rig| axis(rig).speed == -20);
+}
+
+#[test]
+fn a_speed_of_zero_stands_still_and_the_axis_keeps_following() {
+    let mut rig = following();
+    assert_eq!(command(&mut rig, speed(0)), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 20, |rig| axis(rig).speed == 0);
+    assert_eq!(axis(&rig).state, AxisState::Moving);
+    assert_eq!(command(&mut rig, speed(30)), Some(Outcome::Applied));
+    rig.step_until("the axis goes again", 20, |rig| axis(rig).speed == 30);
+}
+
+#[test]
+fn a_stop_ends_a_followed_speed_and_the_axis_stays_where_it_stopped() {
+    let mut rig = following();
+    stopped(&mut rig);
+    assert!(stays(&mut rig));
+}
+
+#[test]
+fn a_move_is_refused_while_a_speed_is_followed_and_reaches_its_target_after_a_stop() {
+    let mut rig = following();
+    assert_eq!(
+        command(&mut rig, move_to(20, 100)),
+        Some(Outcome::Rejected(Reason::Device("busy")))
+    );
+    stopped(&mut rig);
+    moved(&mut rig, move_to(20, 100));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), 20 * UU_PER_MM);
+}
+
+#[test]
+fn a_move_that_was_stopped_does_not_resume_once_a_speed_followed_after_it_is_stopped() {
+    let mut rig = moving();
+    stopped(&mut rig);
+    assert_eq!(command(&mut rig, speed(-10)), Some(Outcome::Applied));
+    rig.step_until("the axis goes back", 20, |rig| axis(rig).speed == -10);
+    stopped(&mut rig);
+    assert!(stays(&mut rig));
+}
+
+#[test]
+fn a_torque_accelerates_the_axis_is_read_back_and_a_stop_brakes_it() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, torque(50)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 100, |rig| axis(rig).speed > 0);
+    let slower = drive(&rig, |drive| drive.velocity_uu());
+    rig.steps(10);
+    assert!(drive(&rig, |drive| drive.velocity_uu()) > slower);
+    assert_eq!(axis(&rig).torque, Some(50));
+    stopped(&mut rig);
+    assert!(stays(&mut rig));
+}
+
+#[test]
+fn a_speed_or_a_torque_before_homing_is_refused() {
+    let mut rig = started(|_| ());
+    for setpoint in [speed(10), torque(10)] {
+        assert_eq!(
+            command(&mut rig, setpoint),
+            Some(Outcome::Rejected(Reason::Device("not_homed")))
+        );
+    }
+}
+
+#[test]
+fn a_speed_beyond_the_speed_limit_is_rejected_as_out_of_range_either_way_round() {
+    let mut rig = homed();
+    let limit = i32::try_from(limits(&rig, Quantity::Speed).max.unwrap()).unwrap();
+    for beyond in [limit + 1, -limit - 1] {
+        assert_eq!(
+            command(&mut rig, speed(beyond)),
+            Some(Outcome::Rejected(Reason::OutOfRange))
+        );
+    }
+    assert_eq!(command(&mut rig, speed(-limit)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_torque_beyond_the_limit_the_machine_states_is_rejected_as_out_of_range() {
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    let stated = Limits::between(-200, 200);
+    config.limit(slide, Quantity::Torque, stated);
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(limits(&rig, Quantity::Torque), stated);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(
+        command(&mut rig, torque(201)),
+        Some(Outcome::Rejected(Reason::OutOfRange))
+    );
+    assert_eq!(command(&mut rig, torque(-200)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_torque_the_drives_process_data_cannot_hold_is_rejected_as_out_of_range() {
+    let mut rig = homed();
+    assert_eq!(
+        command(&mut rig, torque(i32::from(i16::MAX) + 1)),
+        Some(Outcome::Rejected(Reason::OutOfRange))
+    );
+}
+
+#[test]
+fn a_fault_ends_a_followed_speed_for_good() {
+    let mut rig = following();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(10);
+    assert_eq!(axis(&rig).state, AxisState::Error);
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(20);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert!(stays(&mut rig));
+}
+
+// -- a function block that drives the axis --
+
+const WANTED: &str = "SlideWanted";
+const POSITION_LOOP: &str = "SlideToWanted";
+
+/// The slide under a function block that, in every period, gives it a speed in proportion to
+/// how far it is from the position a client wrote to a number.
+fn position_loop() -> Rig {
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    let wanted = config.virtual_signal(WANTED, 0).client_writable();
+    config.on_cycle(POSITION_LOOP, move |io| {
+        let Some(now) = io.read(slide) else {
+            return;
+        };
+        let speed = ((io.read(wanted) - now.position) * 4).clamp(-100, 100);
+        // Refused until the axis is homed.
+        let _ = io.set(slide, AxisCommand::Speed { speed });
+    });
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the loop has the axis", 300, |rig| axis(rig).state == AxisState::Moving);
+    rig
+}
+
+fn at(rig: &Rig, position_mm: i32) -> bool {
+    (axis(rig).position, axis(rig).speed) == (position_mm, 0)
+}
+
+#[test]
+fn a_function_block_brings_the_axis_to_a_number_a_client_gives_with_a_speed_in_every_period() {
+    let mut rig = position_loop();
+    for wanted in [200, 60] {
+        assert_eq!(rig.command(WANTED, Value::Number(wanted)), Some(Outcome::Applied));
+        rig.step_until("the axis is where it is wanted", 1000, |rig| at(rig, wanted));
+    }
+}
+
+#[test]
+fn a_function_blocks_command_to_an_axis_is_held_to_the_axis_limits() {
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    let refused = config.virtual_signal("Refused", false).read_only();
+    config.on_cycle("TooFast", move |io| {
+        let too_fast = AxisCommand::Speed { speed: i32::MAX };
+        io.set(refused, io.set(slide, too_fast) == Err(Reason::OutOfRange));
+    });
+    let mut rig = started_with(config, |_| ());
+    rig.step();
+    assert_eq!(rig.reading("Refused").value, Value::Digital(true));
+}
+
+#[test]
+fn periods_in_which_a_function_block_gives_the_axis_a_speed_dont_allocate() {
+    let mut rig = position_loop();
+    assert_eq!(rig.command(WANTED, Value::Number(200)), Some(Outcome::Applied));
+    let allocations: u64 = (0..50).map(|_| rig.step_counting_allocations()).sum();
+    assert_eq!(allocations, 0);
+}
+
+// -- what a fault code means --
+
+#[test]
+fn a_fault_code_the_axis_reports_is_explained_in_its_description_and_an_unknown_one_is_not() {
+    let mut rig = started(|_| ());
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.step();
+    let code = axis(&rig).fault_code.expect("the fault has a code");
+    let description = &rig.port.description;
+    let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
+    assert!(slide.fault(code).is_some_and(|text| !text.is_empty()));
+    assert_eq!(slide.fault(u32::MAX), None);
 }

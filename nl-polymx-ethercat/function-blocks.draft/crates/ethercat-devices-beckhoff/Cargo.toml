@@ -7,13 +7,12 @@ publish.workspace = true
 
 [features]
 # The configuration types can be read from a machine file's tables.
-machine-file = []
+machine-file = ["dep:serde"]
 
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
-serde.workspace = true
-toml.workspace = true
+serde = { workspace = true, optional = true }
 log.workspace = true
 
 [dev-dependencies]

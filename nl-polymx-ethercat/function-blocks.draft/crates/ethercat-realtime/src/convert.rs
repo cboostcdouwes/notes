@@ -36,6 +36,11 @@ pub trait AxisConversion: Send + 'static {
     /// as given.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
 
+    /// A speed the axis is to follow, in the conversion's unit per second, to the drive's.
+    /// `now` as for `command`: where the speed depends on the position, as behind a linkage,
+    /// this is called again with every speed given.
+    fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason>;
+
     /// A move by a distance in the conversion's unit, to the `MoveTo` the drive gets. As given
     /// here it ends the distance from where `reading` shows the axis's last move to end, or
     /// from its position: right for every conversion whose position doesn't wrap.
@@ -147,6 +152,10 @@ impl AxisConversion for Linear {
         }
     }
 
+    fn speed(&self, speed: i32, _now: &AxisReading) -> Result<i32, Reason> {
+        self.position(speed.into())
+    }
+
     fn command(&self, command: AxisCommand, _now: &AxisReading) -> Result<AxisCommand, Reason> {
         Ok(match command {
             AxisCommand::MoveTo {
@@ -194,9 +203,13 @@ impl AxisConversion for Linear {
             inside.clamp(i64::MIN.into(), i64::MAX.into()) as i64
         };
         let converted = device.iter().map(|(quantity, limits)| {
-            let limits = Limits {
-                min: limits.min.map(|min| inside(min, true)),
-                max: limits.max.map(|max| inside(max, false)),
+            let limits = match quantity {
+                // A torque is the drive's on either side.
+                Quantity::Torque => *limits,
+                _ => Limits {
+                    min: limits.min.map(|min| inside(min, true)),
+                    max: limits.max.map(|max| inside(max, false)),
+                },
             };
             (*quantity, limits)
         });
@@ -206,9 +219,12 @@ impl AxisConversion for Linear {
     fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         // Rounded as a move's own values are, so that a move at a stated limit is within it.
         let converted = stated.iter().map(|(quantity, limits)| {
-            let limits = Limits {
-                min: limits.min.map(|min| scaled(min, self.device, self.units)),
-                max: limits.max.map(|max| scaled(max, self.device, self.units)),
+            let limits = match quantity {
+                Quantity::Torque => *limits,
+                _ => Limits {
+                    min: limits.min.map(|min| scaled(min, self.device, self.units)),
+                    max: limits.max.map(|max| scaled(max, self.device, self.units)),
+                },
             };
             (*quantity, limits)
         });
@@ -296,6 +312,10 @@ impl AxisConversion for Rotary {
         }
     }
 
+    fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason> {
+        self.scale.speed(speed, now)
+    }
+
     fn command_by(
         &self,
         distance: i32,
@@ -367,6 +387,13 @@ impl Conversion {
                 }),
                 Value::Axis(now),
             ) => Value::AxisCommand(conversion.command_by(distance, speed, acceleration, &now)?),
+            (
+                Conversion::Axis(conversion),
+                Value::AxisCommand(AxisCommand::Speed { speed }),
+                Value::Axis(now),
+            ) => Value::AxisCommand(AxisCommand::Speed {
+                speed: conversion.speed(speed, &now)?,
+            }),
             (_, other, _) => other,
         })
     }
@@ -462,6 +489,21 @@ mod tests {
             let converted = conversion.command(beyond, &AxisReading::INITIAL);
             assert_eq!(converted, Err(Reason::OutOfRange));
         }
+    }
+
+    #[test]
+    fn a_torque_limit_is_the_same_on_both_sides_of_a_linear_conversion() {
+        let torque = [(Quantity::Torque, Limits::between(-300, 300))];
+        assert_eq!(linear(1000).limits(&torque), torque);
+        assert_eq!(linear(1000).device_limits(&torque), torque);
+    }
+
+    #[test]
+    fn a_speed_to_follow_reaches_the_drive_scaled_with_its_sign() {
+        let conversion = geared();
+        assert_eq!(conversion.speed(-30, &AxisReading::INITIAL), Ok(-70));
+        let beyond = linear(1000).speed(i32::MIN / 1000 - 1, &AxisReading::INITIAL);
+        assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
     #[test]

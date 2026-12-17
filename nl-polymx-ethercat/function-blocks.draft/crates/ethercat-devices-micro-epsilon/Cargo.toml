@@ -8,8 +8,6 @@ publish.workspace = true
 [dependencies]
 ethercat-port.workspace = true
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
-serde.workspace = true
-toml.workspace = true
 
 [dev-dependencies]
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }

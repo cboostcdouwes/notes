@@ -11,7 +11,7 @@ use crate::convert::{Attached, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Local};
 use crate::io::{
     AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, Output, Owner,
-    SequenceIo, Virtual,
+    SequenceIo, Virtual, VirtualValue,
 };
 use ethercat_port::{
     Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind,
@@ -82,6 +82,7 @@ impl Config {
                 group: None,
                 limits: Vec::new(),
                 unit: None,
+                fault_codes: &[],
             }],
             initial: vec![Value::Digital(false)],
             bindings: vec![Binding {
@@ -297,27 +298,34 @@ impl Config {
 
     // -- virtual signals --
 
-    /// Makes a digital signal no terminal backs, starting at `initial`. Every function reads and
-    /// sets it; a client reads and watches it.
-    pub fn virtual_signal(&mut self, name: &str, initial: bool) -> NewVirtual<'_> {
+    /// Makes a signal no terminal backs, starting at `initial`: a level (`bool`) or a number
+    /// (`i32`). Every function reads and sets it; a client reads it, and watches a level.
+    pub fn virtual_signal<T: VirtualValue>(
+        &mut self,
+        name: &str,
+        initial: T,
+    ) -> NewVirtual<'_, T::Handle> {
         let id = self.targets.len();
+        let (read_only, client_writable) = T::kinds();
         self.targets.push(TargetInfo {
             name: name.to_owned(),
-            kind: TargetKind::DigitalIn,
+            kind: read_only,
             origin: Origin::Virtual,
             device: None,
             group: None,
             limits: Vec::new(),
             unit: None,
+            fault_codes: &[],
         });
-        self.initial.push(Value::Digital(initial));
+        self.initial.push(initial.value());
         self.bindings.push(Binding {
             owner: Owner::Reading,
             local: 0,
         });
         NewVirtual {
             info: &mut self.targets[id],
-            handle: Virtual(id as TargetId),
+            client_writable,
+            handle: T::handle(id as TargetId),
         }
     }
 
@@ -372,21 +380,23 @@ impl Config {
 
 /// A virtual signal just made. Say who writes it to get its handle.
 #[must_use = "finish with `read_only()` or `client_writable()` to get the signal's handle"]
-pub struct NewVirtual<'a> {
+pub struct NewVirtual<'a, H = Virtual> {
     info: &'a mut TargetInfo,
-    handle: Virtual,
+    /// The signal's kind once a client writes it.
+    client_writable: TargetKind,
+    handle: H,
 }
 
-impl NewVirtual<'_> {
+impl<H> NewVirtual<'_, H> {
     /// Only functions set it. A client's write is refused, and to a client it shows as an input.
-    pub fn read_only(self) -> Virtual {
+    pub fn read_only(self) -> H {
         self.handle
     }
 
     /// A client writes it too. Such a write is a command like any other: it passes every
     /// `on_command` function. To a client the signal shows as an output.
-    pub fn client_writable(self) -> Virtual {
-        self.info.kind = TargetKind::DigitalOut;
+    pub fn client_writable(self) -> H {
+        self.info.kind = self.client_writable;
         self.handle
     }
 }

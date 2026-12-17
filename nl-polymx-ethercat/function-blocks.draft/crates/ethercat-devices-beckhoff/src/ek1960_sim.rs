@@ -10,7 +10,7 @@
 //! manager's image is every assigned PDO's bits, padding included, rounded up to whole bytes.
 
 use crate::ek1960::{
-    RX_PDO_ASSIGNMENT, STANDARD_INPUTS, STANDARD_OUTPUTS, TX_PDO_ASSIGNMENT, bus_name,
+    RX_PDO_ASSIGNMENT, STANDARD_INPUTS, STANDARD_OUTPUTS, TX_PDO_ASSIGNMENT, BUS_NAME,
 };
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
 use std::time::Duration;
@@ -151,7 +151,7 @@ fn bytes(pdos: &[Pdo]) -> usize {
 impl SimDevice for SimEk1960 {
     fn identity(&self) -> Identity {
         Identity {
-            name: bus_name().to_owned(),
+            name: BUS_NAME.to_owned(),
             vendor: BECKHOFF,
             product: 0,
             revision: 0,
@@ -188,7 +188,7 @@ impl SimDevice for SimEk1960 {
             };
         }
         match (index, sub) {
-            (0x1008, 0) => Ok(bus_name().as_bytes().to_vec()),
+            (0x1008, 0) => Ok(BUS_NAME.as_bytes().to_vec()),
             (0x1018, 1) => Ok(BECKHOFF.to_le_bytes().to_vec()),
             _ => Err(ABORT_NO_OBJECT),
         }

@@ -115,6 +115,7 @@ tests of those.
 | The `Simulated` driver and `machine-simulated.toml` | A simulated device per model below the real driver, so the real driver is what runs in a test |
 | One gRPC service per device: `Io`, `Sled`, `LightLift`, ... | Named targets of a fixed set of kinds. The kinds are in the protocol; the names come from the machine |
 | `active_low` applied in a driver; the sled's driver working in mm with `uu_per_mm` | A driver works in its device's values only. The machine attaches a conversion to the signal |
+| A profile file per device model, embedded in the binary (`server/lib/profiles/`) | Code in the model's driver, what its fault codes mean included: a model's facts change with a build only, so no file is read for them |
 | The server reads the machine file | A utility reads it and gives the realtime part a configuration. Signal names and wiring stay in the file |
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
@@ -696,6 +697,9 @@ pub enum Reason {
     Device(&'static str),                                  // the device's own reason
 }
 ```
+
+A command a device's driver does not have is rejected by that driver, with `Device`. A driver may take it
+later, with a workaround of its own where its drive has no function for it.
 
 The channels:
 

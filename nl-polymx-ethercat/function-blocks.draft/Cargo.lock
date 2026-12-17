@@ -377,7 +377,6 @@ dependencies = [
  "ethercat-testkit",
  "log",
  "serde",
- "toml",
 ]
 
 [[package]]
@@ -416,8 +415,6 @@ dependencies = [
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-testkit",
- "serde",
- "toml",
 ]
 
 [[package]]

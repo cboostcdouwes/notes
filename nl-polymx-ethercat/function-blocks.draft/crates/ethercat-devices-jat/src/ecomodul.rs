@@ -11,34 +11,10 @@ use ethercat_port::{
 };
 use ethercat_realtime::{Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup};
 use log::{error, info};
-use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
-
-/// The model's profile, read from the 0.0.5 server's source so it is stated once.
-const PROFILE: &str = include_str!(
-    "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/ecomodul.toml"
-);
-
-#[derive(Deserialize)]
-struct Profile {
-    identity: ProfileIdentity,
-}
-
-#[derive(Deserialize)]
-struct ProfileIdentity {
-    name: String,
-}
-
-fn profile() -> &'static Profile {
-    static PARSED: OnceLock<Profile> = OnceLock::new();
-    PARSED.get_or_init(|| toml::from_str(PROFILE).expect("the ECOMODUL profile parses"))
-}
 
 /// The name the module reports on the ring.
-pub(crate) fn bus_name() -> &'static str {
-    &profile().identity.name
-}
+pub(crate) const BUS_NAME: &str = "ECOMODUL";
 
 /// Axes of the 2-axis ECOMODUL, the only variant this driver maps. Startup confirms it against
 /// the module's own axis count (0x3000:00) before writing any mapping.
@@ -1336,10 +1312,13 @@ impl Device for Ecomodul {
             AxisCommand::Stop => control.stop(),
             AxisCommand::ResetFault => control.reset_fault(status)?,
             // A move by a distance arrives as a `MoveTo`: the cycle works out its position.
+            // The process data carries no speed and no torque to follow.
             AxisCommand::Hold
             | AxisCommand::Resume
             | AxisCommand::MoveProfile { .. }
-            | AxisCommand::MoveBy { .. } => {
+            | AxisCommand::MoveBy { .. }
+            | AxisCommand::Speed { .. }
+            | AxisCommand::Torque { .. } => {
                 return Err(Reason::Device("unsupported"));
             }
         }
@@ -1404,7 +1383,7 @@ impl Factory for EcomodulFactory {
     }
 
     fn is(&self, _model: &str, found: &Identity) -> bool {
-        found.name == bus_name()
+        found.name == BUS_NAME
     }
 
     fn bind(
@@ -1454,6 +1433,7 @@ impl Factory for EcomodulFactory {
             binder.limit(target, Quantity::Speed, speed);
             binder.limit(target, Quantity::Acceleration, acceleration);
             binder.unit(target, "inc");
+            binder.fault_codes(target, &crate::ecomodul_faults::ERRORS);
             let conditions = Conditions {
                 drive_fault: binder.condition_of(target, DRIVE_FAULT),
                 homing_failed: binder.condition_of(target, HOMING_FAILED),

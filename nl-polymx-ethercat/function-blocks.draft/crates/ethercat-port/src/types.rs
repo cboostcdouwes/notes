@@ -47,9 +47,18 @@ pub struct TargetInfo {
     /// The unit of the target's values where its kind doesn't fix one: an axis's length unit
     /// (speeds are that per second), a measurement's unit.
     pub unit: Option<&'static str>,
+    /// What the fault codes of the target's device mean, by code: of an axis, those its
+    /// reading carries as `fault_code`. Empty where the device's driver has none.
+    pub fault_codes: &'static [(u32, &'static str)],
 }
 
 impl TargetInfo {
+    /// What a fault code of the target means; `None` for a code its driver doesn't know.
+    pub fn fault(&self, code: u32) -> Option<&'static str> {
+        let found = self.fault_codes.iter().find(|(of, _)| *of == code);
+        found.map(|(_, text)| *text)
+    }
+
     pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {
         let found = self.limits.iter().find(|(of, _)| *of == quantity);
         found.map(|(_, limits)| *limits)
@@ -67,6 +76,8 @@ pub enum Quantity {
     Speed,
     /// An axis's acceleration, in the target's unit per second squared.
     Acceleration,
+    /// An axis's torque, in 0.1% of rated torque.
+    Torque,
 }
 
 /// The bounds of one quantity, both included. A side that is `None` is not bounded.
@@ -140,20 +151,31 @@ pub enum TargetKind {
     Measurement,
     /// One function block of a safety controller's logic. Read-only.
     SafetyBlock,
+    /// A number a function block keeps. Read-only.
+    NumberIn,
+    /// A number a client gives the function blocks.
+    NumberOut,
 }
 
 impl TargetKind {
     pub fn writable(self) -> bool {
         matches!(
             self,
-            TargetKind::DigitalOut | TargetKind::AnalogOut | TargetKind::Axis
+            TargetKind::DigitalOut
+                | TargetKind::AnalogOut
+                | TargetKind::Axis
+                | TargetKind::NumberOut
         )
     }
 
     /// Whether a change of the target's value is an event. An analog input's is not: its
-    /// counts move with noise in every period, and a client reads them from the state.
+    /// counts move with noise in every period, and a client reads them from the state. Nor is
+    /// a number's, which a function block may set anew in every period.
     pub fn reports_changes(self) -> bool {
-        self != TargetKind::AnalogIn
+        !matches!(
+            self,
+            TargetKind::AnalogIn | TargetKind::NumberIn | TargetKind::NumberOut
+        )
     }
 
     /// Whether a command with this value can be meant for a target of this kind.
@@ -163,6 +185,7 @@ impl TargetKind {
             (TargetKind::DigitalOut, Value::Digital(_))
                 | (TargetKind::AnalogOut, Value::Analog(_))
                 | (TargetKind::Axis, Value::AxisCommand(_))
+                | (TargetKind::NumberOut, Value::Number(_))
         )
     }
 
@@ -175,6 +198,8 @@ impl TargetKind {
             TargetKind::Axis => "axis",
             TargetKind::Measurement => "measurement",
             TargetKind::SafetyBlock => "safety_block",
+            TargetKind::NumberIn => "number_in",
+            TargetKind::NumberOut => "number_out",
         }
     }
 }
@@ -197,6 +222,8 @@ pub enum Value {
     /// `None` while the sensor exchanges but has no measurement.
     Measurement(Option<Measurement>),
     SafetyBlock(BlockStatus),
+    /// A number of a function block's own meaning.
+    Number(i32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,9 +274,10 @@ impl Value {
         }
     }
 
-    /// Calls `each` for every quantity this value commands: an analog output's counts, and of
-    /// an axis's move its position, speed and acceleration, with those of its speed changes. A
-    /// move by a distance commands no position until the cycle has worked it out.
+    /// Calls `each` for every quantity this value commands: an analog output's counts, a
+    /// number, and of an axis's move its position, speed and acceleration, with those of its
+    /// speed changes. A move by a distance commands no position until the cycle has worked it
+    /// out. A speed the axis is to follow counts by its size, either way round.
     pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
         match *self {
             Value::Analog(counts) => each(Quantity::Value, counts.into()),
@@ -266,6 +294,14 @@ impl Value {
                     each(Quantity::Acceleration, acceleration.into());
                 }
             }
+            // Standing still is within any limits of a speed.
+            Value::AxisCommand(AxisCommand::Speed { speed }) if speed != 0 => {
+                each(Quantity::Speed, i64::from(speed).abs());
+            }
+            Value::AxisCommand(AxisCommand::Torque { torque }) => {
+                each(Quantity::Torque, torque.into());
+            }
+            Value::Number(number) => each(Quantity::Value, number.into()),
             Value::AxisCommand(AxisCommand::MoveBy {
                 speed,
                 acceleration,
@@ -397,6 +433,13 @@ pub enum AxisCommand {
         speed: Option<u32>,
         acceleration: Option<u32>,
     },
+    /// Go at a speed, in the target's unit per second, its sign the direction, until another
+    /// command. Made to be given anew in any period: the axis follows the last one given, and
+    /// only a `Stop` ends it. Zero stands still without ending it.
+    Speed { speed: i32 },
+    /// Push with a torque, in 0.1% of rated torque, its sign the direction, until another
+    /// command. Given and ended as `Speed`.
+    Torque { torque: i32 },
     /// One final target with speed changes on the way; the first `changes_len` entries count.
     MoveProfile {
         position: i32,

@@ -110,8 +110,9 @@
       `library-replacement.md`, `beckhoff-catalogue-coverage.md`, and the notes of other topics.
 - [ ] Function blocks draft (`function-blocks.draft/`, started 2026-12-16): the redraft with rules replaced by
       `on_cycle`, `on_command`, virtual signals and async sequences, and the configuration built in code with the
-      machine file read by a utility crate. Brief in `BRIEF.md`, result in `REPORT.md`: built, tests pass. Open: the
-      device crates still need `serde` without the feature (embedded profile files); virtual signals are digital only.
+      machine file read by a utility crate. Brief in `BRIEF.md`, result in `REPORT.md`: built, tests pass. Profile files
+      replaced by code in the drivers on 2026-12-17 (the user's decision); the device crates need `serde` with
+      the `machine-file` feature only.
       Behind the decisions of 2026-12-16 (`server-architecture.md`): a function block can do anything, but the
       draft's `Io` only stops an axis and has no `set` for one; a virtual signal holds a value of any kind, the
       draft's hold a bool; "guard" as the name of a function block that rejects commands is used nowhere in it.
@@ -127,6 +128,9 @@
       Any kind of axis (2026-12-17): built above the drivers, not reviewed: a move by a distance, a ratio in
       `Linear`, the `Rotary` conversion; tested on both simulated drives. Not built: an axis without end
       (the drive has to start its position over), a direction per command, turning at a speed.
+      Feedback loops (2026-12-17): built, not reviewed: a function block commands an axis, a virtual signal
+      holds a number, an axis follows a speed or a torque (iX7NH only; the ECOMODUL rejects both). Open
+      points in `server-architecture.unsettled.md`, point 15.
 - [ ] **Postponed** (the user, 2026-12-17): a calibration curve, until a machine needs it. Possible as a
       conversion of an analog signal; 0.0.5's is `server/lib/src/curve.rs`.
       Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).

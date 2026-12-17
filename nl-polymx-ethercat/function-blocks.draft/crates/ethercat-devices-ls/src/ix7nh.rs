@@ -11,33 +11,49 @@ use ethercat_realtime::{
     Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup,
 };
 use log::{error, info, warn};
-use serde::Deserialize;
-use std::sync::OnceLock;
-
-/// The model's profile, read from the 0.0.5 server's source so it is stated once.
-const PROFILE: &str =
-    include_str!("/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/ix7nh.toml");
-
-#[derive(Deserialize)]
-struct Profile {
-    identity: ProfileIdentity,
-    #[serde(default)]
-    init_sdo: Vec<SdoWrite>,
-}
-
-#[derive(Deserialize)]
-struct ProfileIdentity {
-    name: String,
-}
-
-fn profile() -> &'static Profile {
-    static PROFILE_ROWS: OnceLock<Profile> = OnceLock::new();
-    PROFILE_ROWS.get_or_init(|| toml::from_str(PROFILE).expect("the iX7NH profile parses"))
-}
 
 /// The name the drive reports on the ring.
-pub(crate) fn bus_name() -> &'static str {
-    &profile().identity.name
+pub(crate) const BUS_NAME: &str = "iX7NH - Standard EtherCAT drive";
+
+/// The Modulo function, a Profile Position wrap by 0x240C: off, so a position does not wrap
+/// partway along an axis.
+const MODULO_OFF: SdoWrite = SdoWrite {
+    index: 0x240B,
+    subindex: 0,
+    kind: SdoKind::U16,
+    value: 0,
+    persist: false,
+    power_cycle: false,
+    note: "Modulo function off",
+};
+
+/// The drive's digital inputs, DI#1 onwards.
+const INPUTS: u8 = 6;
+/// Digital Input Signal Selection of DI#1; the further inputs follow it.
+const INPUT_SELECTION: u16 = 0x2200;
+/// The function an input has, in its selection.
+const INPUT_FUNCTION: i64 = 0x00FF;
+/// In an input's selection: contact B, which reads asserted while the contact is open.
+const CONTACT_B: i64 = 0x8000;
+/// The input functions POT and NOT: rotation prohibited while the input is asserted.
+const POSITIVE_LIMIT: i64 = 0x01;
+const NEGATIVE_LIMIT: i64 = 0x02;
+
+/// A limit switch wired to one of the drive's digital inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
+pub struct LimitSwitch {
+    /// The input as the drive numbers it: DI#1 is 1.
+    pub input: u8,
+    /// Normally closed (the drive's contact B) rather than normally open.
+    pub normally_closed: bool,
+}
+
+impl LimitSwitch {
+    fn selection(self, function: i64) -> i64 {
+        function | if self.normally_closed { CONTACT_B } else { 0 }
+    }
 }
 
 /// Tuning for a stopper-based CiA-402 homing method (-1..-4): drive into the stopper, hold per
@@ -73,6 +89,19 @@ pub struct AxisConfig {
     /// machine states keep their lower bound clear of both end stops.
     pub axis_length_uu: i32,
     pub homing: HomingConfig,
+    /// The switch that prohibits travel in the positive direction. Without one, startup takes
+    /// the function off every input: the drive's stored assignment is a normally closed
+    /// contact, which with nothing wired reads asserted and blocks every move.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub positive_limit: Option<LimitSwitch>,
+    /// As `positive_limit`, for the negative direction.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub negative_limit: Option<LimitSwitch>,
+    /// Pulses per motor revolution on the drive's encoder output (0x2422), where something is
+    /// wired to it. Startup saves a changed value in the drive, which takes it at its next
+    /// power-on. Without one the drive's stored value stays.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub encoder_output_pulses: Option<u32>,
 }
 
 impl AxisConfig {
@@ -95,16 +124,35 @@ impl AxisConfig {
                 "homing speeds, stopper_torque and stopper_hold_ms must be positive".into(),
             );
         }
+        let switches = [self.positive_limit, self.negative_limit];
+        if switches.iter().flatten().any(|switch| !(1..=INPUTS).contains(&switch.input)) {
+            return Err(format!("a limit switch is on one of the inputs 1..={INPUTS}"));
+        }
+        if let [Some(positive), Some(negative)] = switches
+            && positive.input == negative.input
+        {
+            return Err("the two limit switches are on different inputs".into());
+        }
         Ok(())
     }
 
-    /// The travel limits as the drive takes them, or `None` for an axis stated to have none.
+    /// What each input's selection (0x2200 onwards) holds for a limit switch wired to it.
+    fn limit_switches(&self) -> impl Iterator<Item = (u8, i64)> {
+        [
+            (self.positive_limit, POSITIVE_LIMIT),
+            (self.negative_limit, NEGATIVE_LIMIT),
+        ]
+        .into_iter()
+        .filter_map(|(switch, function)| Some((switch?.input, switch?.selection(function))))
+    }
+
+    /// The travel limits as the drive takes them, or `None` for an axis without any: one whose
+    /// position limits the machine did not state.
     /// The lowest position is also the margin kept clear of the far end stop.
     fn travel(&self, limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
         let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
         let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
-            None => return Err("state the axis's position limits, or that it has none".into()),
-            Some((None, None)) => return Ok(None),
+            None | Some((None, None)) => return Ok(None),
             Some((Some(min), Some(max))) => (min, max),
             Some(_) => return Err("position limits need both bounds, or neither".into()),
         };
@@ -196,7 +244,32 @@ struct MoveParams {
 enum Pending {
     Home,
     Move(MoveParams),
+    Follow(Setpoint),
 }
+
+/// What the axis follows from period to period, in the drive's values: a speed in Cyclic
+/// Synchronous Velocity mode, a torque in Cyclic Synchronous Torque mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Setpoint {
+    Speed(i32),
+    Torque(i16),
+}
+
+impl Setpoint {
+    /// The mode of operation (0x6060) that follows it.
+    fn mode(self) -> i8 {
+        match self {
+            Setpoint::Speed(_) => CYCLIC_VELOCITY,
+            Setpoint::Torque(_) => CYCLIC_TORQUE,
+        }
+    }
+}
+
+/// Modes of operation (0x6060).
+const PROFILE_POSITION: i8 = 1;
+const HOMING: i8 = 6;
+const CYCLIC_VELOCITY: i8 = 9;
+const CYCLIC_TORQUE: i8 = 10;
 
 /// Mirrors the CiA-402 walk validated on the test rig: home once via the configured homing
 /// method, then drive Profile Position moves.
@@ -213,6 +286,11 @@ enum Phase {
     PpSendSetpoint,
     PpDropSetpoint,
     PpMoving,
+    /// Waiting for the drive to show the mode of the setpoint it is to follow, at a setpoint
+    /// of zero and with a latched Halt still held.
+    FollowArm,
+    /// Following `Inner::follow`, given anew by commands.
+    Following,
     /// Ramping to a stop, holding controlword bit 8 (Halt). The counter is only a backstop;
     /// the phase normally ends as soon as the axis reports standstill.
     Halting(u16),
@@ -227,6 +305,11 @@ struct Inner {
     /// Hold the stopped trajectory until an explicit replacement command is accepted.
     halt_latched: bool,
     held_target: Option<MoveParams>,
+    /// The setpoint the axis follows, or is about to.
+    follow: Option<Setpoint>,
+    /// The stop under way ends a followed setpoint: it brakes at a speed of zero in Cyclic
+    /// Synchronous Velocity mode, which needs no Halt function in that mode.
+    follow_brake: bool,
     motion_profile: Option<MotionProfile>,
     /// A failed profile stays Error after Halt; only an explicit Home clears it. Holds the
     /// condition code that says why.
@@ -280,8 +363,8 @@ const PROFILE_FAILURES: [&str; 4] = [
     "profile_threshold_before_ack",
 ];
 /// RxPDO 0x1600: Controlword(2) + TargetPosition(4) + ProfileVelocity(4) + ProfileAccel(4)
-/// + ProfileDecel(4) + Mode(1), little-endian.
-const OUTPUT_BYTES: usize = 19;
+/// + ProfileDecel(4) + Mode(1) + TargetVelocity(4) + TargetTorque(2), little-endian.
+const OUTPUT_BYTES: usize = 25;
 /// TxPDO 0x1A00: Statusword(2) + VelocityActual(4) + ModeDisplay(1) + PositionActual(4)
 /// + TorqueActual(2), then the optional ErrorCode(2) and DigitalInputs(4).
 const INPUT_BYTES: [usize; 3] = [13, 15, 19];
@@ -316,6 +399,8 @@ impl Ix7nh {
                 phase: Phase::Init,
                 halt_latched: false,
                 held_target: None,
+                follow: None,
+                follow_brake: false,
                 motion_profile: None,
                 profile_failed: None,
                 position_actual: 0,
@@ -437,7 +522,38 @@ impl Ix7nh {
         Ok(())
     }
 
-    /// Abort whatever is in progress: a queued command, a homing run, or a move.
+    /// Follow a speed or a torque from now on, or replace the one followed. Taken at standstill
+    /// and while a setpoint is followed; a move must be stopped first.
+    fn follow(&mut self, setpoint: Setpoint) -> Result<(), Refusal> {
+        if self.status.safe_torque_off == Some(true) {
+            return Err(Refusal::SafeTorqueOff);
+        }
+        let inner = &mut self.inner;
+        if inner.held_target.is_some() {
+            return Err(Refusal::Busy);
+        }
+        if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
+            return Err(Refusal::Faulted);
+        }
+        if !inner.homed {
+            return Err(Refusal::NotHomed);
+        }
+        if !self.halt_option_verified {
+            return Err(Refusal::StopUnverified);
+        }
+        match (inner.phase, inner.pending) {
+            (Phase::FollowArm | Phase::Following, _) => inner.follow = Some(setpoint),
+            (Phase::Init, None | Some(Pending::Follow(_))) => {
+                inner.pending = Some(Pending::Follow(setpoint));
+            }
+            _ => return Err(Refusal::Busy),
+        }
+        self.status.state = AxisState::Moving;
+        Ok(())
+    }
+
+    /// Abort whatever is in progress: a queued command, a homing run, a move, or a setpoint
+    /// that is followed.
     ///
     /// Homing stops because controlword bit 4 (Homing Start) is only asserted while the
     /// homing phases run. A profile move needs more: its setpoint is already latched in the
@@ -532,6 +648,10 @@ fn request_halt(inner: &mut Inner) {
     {
         inner.homed = false;
     }
+    if matches!(inner.phase, Phase::FollowArm | Phase::Following) {
+        inner.follow_brake = true;
+    }
+    inner.follow = None;
     inner.pending = None;
     inner.halt_latched = true;
     if !matches!(inner.phase, Phase::Halting(_)) {
@@ -740,6 +860,9 @@ fn derive_state(fault: bool, homed: bool, phase: Phase) -> AxisState {
         | Phase::PpSendSetpoint
         | Phase::PpDropSetpoint
         | Phase::PpMoving
+        // Under a setpoint the axis takes no move, also while the setpoint is zero.
+        | Phase::FollowArm
+        | Phase::Following
         // Still decelerating under Halt, so still Moving.
         | Phase::Halting(_) => AxisState::Moving,
         Phase::Init => {
@@ -803,22 +926,22 @@ impl Ix7nh {
         }
         sdo(bus, 0x240A, 0, homing.stopper_hold_ms.to_le_bytes())?;
 
-        // RxPDO 0x1600 (Master -> Drive), 19 B.
-        sdo(bus, 0x1600, 0, 0u8.to_le_bytes())?;
-        for (sub, entry) in [
-            0x6040_0010u32,
+        // RxPDO 0x1600 (Master -> Drive).
+        const RX_ENTRIES: [u32; 8] = [
+            0x6040_0010,
             0x607A_0020,
             0x6081_0020,
             0x6083_0020,
             0x6084_0020,
             0x6060_0008,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            0x60FF_0020,
+            0x6071_0010,
+        ];
+        sdo(bus, 0x1600, 0, 0u8.to_le_bytes())?;
+        for (sub, entry) in RX_ENTRIES.into_iter().enumerate() {
             sdo(bus, 0x1600, sub as u8 + 1, entry.to_le_bytes())?;
         }
-        sdo(bus, 0x1600, 0, 6u8.to_le_bytes())?;
+        sdo(bus, 0x1600, 0, (RX_ENTRIES.len() as u8).to_le_bytes())?;
 
         // TxPDO 0x1A00 (Drive -> Master): five entries at 13 B, plus the two optional entries
         // written below: Error Code(16) at 15 B and Digital Inputs(32) at 19 B.
@@ -896,7 +1019,7 @@ impl Ix7nh {
         let _ = bus.sdo_write(0x1C33, 1, &0u16.to_le_bytes());
 
         // Reads precede writes; persistent rows use individual saving, never a bulk save.
-        for write in &profile().init_sdo {
+        for write in &STARTUP_OBJECTS {
             match ix7nh_startup::apply(bus, write) {
                 Ok(ApplyResult::Unchanged) if write.power_cycle => warn!(
                     "{:#06x}:{:02x} already reports {}; no write/save performed. Live readback \
@@ -1021,6 +1144,7 @@ impl Device for Ix7nh {
             request_halt(inner);
         }
 
+        let followed = matches!(inner.phase, Phase::FollowArm | Phase::Following);
         if fault {
             inner.motion_profile = None;
             inner.held_target = None;
@@ -1041,6 +1165,10 @@ impl Device for Ix7nh {
                         inner.velocity = params.speed_uu;
                         inner.accel = params.accel_uu;
                         inner.phase = Phase::PpSettle(5);
+                    }
+                    Some(Pending::Follow(setpoint)) => {
+                        inner.follow = Some(setpoint);
+                        inner.phase = Phase::FollowArm;
                     }
                     None => {}
                 }
@@ -1090,10 +1218,30 @@ impl Device for Ix7nh {
                     velocity_actual,
                     self.config.pos_window_uu,
                 ),
+                // Halt is released only in the setpoint's own mode: there a positioning that
+                // was halted earlier has nothing to resume.
+                Phase::FollowArm => match inner.follow {
+                    Some(setpoint) if mode_display == setpoint.mode() => {
+                        inner.halt_latched = false;
+                        Phase::Following
+                    }
+                    _ => Phase::FollowArm,
+                },
+                Phase::Following => Phase::Following,
                 // Reaching the diagnostic deadline must not resume a latched trajectory.
                 Phase::Halting(n) => next_halt_phase(n, velocity_actual),
                 Phase::Init => Phase::Init,
             };
+        }
+        let inner = &mut self.inner;
+        if !matches!(inner.phase, Phase::Halting(_)) {
+            inner.follow_brake = false;
+        }
+        if followed && !matches!(inner.phase, Phase::FollowArm | Phase::Following) {
+            // However the setpoint ended, the drive comes back to positioning under Halt: a
+            // positioning that was halted before the setpoint must not resume.
+            inner.follow = None;
+            inner.halt_latched = true;
         }
 
         // Past the deadline and still moving: Halt stays, and new motion is refused.
@@ -1143,6 +1291,11 @@ impl Device for Ix7nh {
             // arrives as a `MoveTo`: the cycle works out its position.
             AxisCommand::Enable | AxisCommand::Disable | AxisCommand::MoveBy { .. } => {
                 return Err(Reason::Device("unsupported"));
+            }
+            AxisCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
+            AxisCommand::Torque { torque } => {
+                let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
+                self.follow(Setpoint::Torque(torque))?
             }
             AxisCommand::MoveProfile {
                 position,
@@ -1196,11 +1349,20 @@ impl Device for Ix7nh {
             controlword |= 1 << 8;
         }
 
-        // Mode byte in the PDO: 6 (HM) while homing, 1 (PP) otherwise.
-        let mode_out: u8 = match inner.phase {
-            Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish => 6,
-            _ if inner.halt_latched => self.mode_display as u8,
-            _ => 1,
+        // Mode byte in the PDO: homing while homing, the mode of a followed setpoint, and
+        // Profile Position otherwise. A halted homing run stays in its mode.
+        let mode_out = match (inner.phase, inner.follow) {
+            (Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish, _) => HOMING,
+            (Phase::FollowArm | Phase::Following, Some(setpoint)) => setpoint.mode(),
+            (Phase::Halting(_), _) if inner.follow_brake => CYCLIC_VELOCITY,
+            _ if inner.halt_latched && self.mode_display == HOMING => HOMING,
+            _ => PROFILE_POSITION,
+        };
+        // Zero before the drive shows the setpoint's mode, and while a stop brakes.
+        let (target_velocity, target_torque) = match (inner.phase, inner.follow) {
+            (Phase::Following, Some(Setpoint::Speed(speed))) => (speed, 0),
+            (Phase::Following, Some(Setpoint::Torque(torque))) => (0, torque),
+            _ => (0, 0),
         };
 
         outputs[0..2].copy_from_slice(&controlword.to_le_bytes());
@@ -1208,7 +1370,9 @@ impl Device for Ix7nh {
         outputs[6..10].copy_from_slice(&inner.velocity.to_le_bytes());
         outputs[10..14].copy_from_slice(&inner.accel.to_le_bytes());
         outputs[14..18].copy_from_slice(&inner.accel.to_le_bytes()); // decel = accel
-        outputs[18] = mode_out;
+        outputs[18] = mode_out as u8;
+        outputs[19..23].copy_from_slice(&target_velocity.to_le_bytes());
+        outputs[23..25].copy_from_slice(&target_torque.to_le_bytes());
     }
 }
 
@@ -1231,7 +1395,7 @@ impl Factory for Ix7nhFactory {
     }
 
     fn is(&self, _model: &str, found: &Identity) -> bool {
-        found.name == bus_name()
+        found.name == BUS_NAME
     }
 
     fn bind(
@@ -1258,6 +1422,7 @@ impl Factory for Ix7nhFactory {
         let acceleration = Limits::between(1, config.accel_max_uu.into());
         binder.limit(axis, Quantity::Speed, speed);
         binder.limit(axis, Quantity::Acceleration, acceleration);
+        binder.fault_codes(axis, &crate::ix7nh_faults::ALARMS);
         for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {
             binder.condition_of(axis, code);
         }

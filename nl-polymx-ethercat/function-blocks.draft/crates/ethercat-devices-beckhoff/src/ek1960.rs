@@ -8,33 +8,10 @@ use ethercat_realtime::{
     Binder, Device, Entry as SignalEntry, Factory, Identity, DeviceIo, Local, Moment, Startup,
 };
 use log::info;
-use serde::Deserialize;
-use std::sync::OnceLock;
-
-/// The model's profile, read from the 0.0.5 server's source so it is stated once.
-const PROFILE: &str =
-    include_str!("/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/ek1960.toml");
-
-#[derive(Deserialize)]
-struct Profile {
-    identity: ProfileIdentity,
-}
-
-#[derive(Deserialize)]
-struct ProfileIdentity {
-    name: String,
-}
-
-fn profile() -> &'static Profile {
-    static PROFILE_ROWS: OnceLock<Profile> = OnceLock::new();
-    PROFILE_ROWS.get_or_init(|| toml::from_str(PROFILE).expect("the EK1960 profile parses"))
-}
 
 /// The name the controller reports on the ring, which is also the model name a machine file
 /// writes.
-pub(crate) fn bus_name() -> &'static str {
-    &profile().identity.name
-}
+pub(crate) const BUS_NAME: &str = "EK1960-0000";
 
 /// The bits this server writes to the safety logic, its "Standard Inputs": one packed entry,
 /// bit N carrying channel N.
@@ -61,7 +38,7 @@ const STOP: &str = "stop";
 
 /// A CoE object entry, written as the server logs it at start-up: `"0xF188:01"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "machine-file", derive(Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(try_from = "String"))]
 pub struct EntryAddress {
     pub index: u16,
@@ -291,7 +268,7 @@ fn layout(rx: &[Pdo], tx: &[Pdo], inputs: usize, outputs: usize) -> Result<Layou
 /// The log lines listing one direction's assigned PDOs as CoE holds them: each PDO's entry
 /// count, then every raw mapping value with what it decodes to.
 fn mapping_lines(direction: &str, pdos: &[Pdo]) -> Vec<String> {
-    let model = bus_name();
+    let model = BUS_NAME;
     let mut lines = Vec::new();
     let mut bit_offset = 0;
     for pdo in pdos {
@@ -444,11 +421,11 @@ impl Factory for Ek1960Factory {
     type Wiring = Ek1960Wiring;
 
     fn models(&self) -> Vec<&'static str> {
-        vec![bus_name()]
+        vec![BUS_NAME]
     }
 
     fn is(&self, _model: &str, found: &Identity) -> bool {
-        found.name == bus_name()
+        found.name == BUS_NAME
     }
 
     fn bind(
@@ -651,7 +628,7 @@ impl Ek1960 {
         self.block_fields = resolve_blocks(&inputs, &self.blocks)?;
         info!(
             "{}: {} standard inputs at input bit {}, {} standard outputs at output bit {}",
-            bus_name(),
+            BUS_NAME,
             layout.inputs.bits,
             layout.inputs.bit_offset,
             layout.outputs.bits,

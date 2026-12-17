@@ -1,11 +1,11 @@
-//! A simulated ILR1040 on an IO-Link master's port: it reports the identity of its profile and
-//! sends its process data length from that profile.
+//! A simulated ILR1040 on an IO-Link master's port: it reports the identity and sends the
+//! process data length of the sensor's port settings.
 //!
 //! No ILR1040 manual is among the sources. Assumed, not read from one: the process data is the
 //! distance as a big-endian 32-bit value followed by one scaling byte, sent as 0; the status byte
 //! after it carries the quality in bits 2-3 and is set by the test as a whole byte.
 
-use crate::ilr1040::profile;
+use crate::ilr1040::SETTINGS;
 use ethercat_devices_beckhoff::{SimIoLinkSensor, pd_bytes};
 use std::time::Duration;
 
@@ -33,12 +33,11 @@ impl SimIlr1040 {
 
 impl SimIoLinkSensor for SimIlr1040 {
     fn identity(&self) -> (u32, u32) {
-        let identity = &profile().identity;
-        (identity.device_id, identity.vendor_id)
+        (SETTINGS.device_id, SETTINGS.vendor_id)
     }
 
     fn process_data_bytes(&self) -> usize {
-        pd_bytes(profile().iolink.pd_in_length).expect("the ILR1040 profile declares bytes")
+        pd_bytes(SETTINGS.pd_in_length).expect("the ILR1040's settings give its length in bytes")
     }
 
     fn exchange(&mut self, _period: Duration, process_data: &mut [u8]) -> u8 {

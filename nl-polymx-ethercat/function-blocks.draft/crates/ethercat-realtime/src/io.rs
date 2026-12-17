@@ -5,7 +5,7 @@ use crate::convert::Conversion;
 use crate::device::{DeviceIo, DeviceSlot, Local};
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Measurement, Quantity, Reading, Reason, TargetId,
-    Value,
+    TargetKind, Value,
 };
 use std::cell::RefCell;
 use std::future::Future;
@@ -32,6 +32,48 @@ pub struct Measured(pub(crate) TargetId);
 /// A virtual signal the configuration made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Virtual(pub(crate) TargetId);
+/// A virtual signal that holds a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VirtualNumber(pub(crate) TargetId);
+
+/// A value a virtual signal can hold: a level (`bool`) or a number (`i32`).
+pub trait VirtualValue: sealed::Value {
+    /// The signal's handle.
+    type Handle;
+    #[doc(hidden)]
+    fn value(self) -> Value;
+    /// The signal's kind while only functions set it, and once a client writes it too.
+    #[doc(hidden)]
+    fn kinds() -> (TargetKind, TargetKind);
+    #[doc(hidden)]
+    fn handle(target: TargetId) -> Self::Handle;
+}
+
+impl VirtualValue for bool {
+    type Handle = Virtual;
+    fn value(self) -> Value {
+        Value::Digital(self)
+    }
+    fn kinds() -> (TargetKind, TargetKind) {
+        (TargetKind::DigitalIn, TargetKind::DigitalOut)
+    }
+    fn handle(target: TargetId) -> Virtual {
+        Virtual(target)
+    }
+}
+
+impl VirtualValue for i32 {
+    type Handle = VirtualNumber;
+    fn value(self) -> Value {
+        Value::Number(self)
+    }
+    fn kinds() -> (TargetKind, TargetKind) {
+        (TargetKind::NumberIn, TargetKind::NumberOut)
+    }
+    fn handle(target: TargetId) -> VirtualNumber {
+        VirtualNumber(target)
+    }
+}
 
 macro_rules! handle_id {
     ($($handle:ident),*) => {$(
@@ -43,7 +85,7 @@ macro_rules! handle_id {
         }
     )*};
 }
-handle_id!(Input, Output, AnalogInput, AnalogOutput, Axis, Measured, Virtual);
+handle_id!(Input, Output, AnalogInput, AnalogOutput, Axis, Measured, Virtual, VirtualNumber);
 
 /// A handle of a signal whose quantities a machine can state limits for: what is commanded.
 pub trait Limited: sealed::Handle + Copy {
@@ -264,6 +306,9 @@ impl Io {
 
 mod sealed {
     pub trait Handle {}
+    pub trait Value {}
+    impl Value for bool {}
+    impl Value for i32 {}
 }
 
 /// A handle [`Io::read`] takes.
@@ -290,6 +335,7 @@ impl sealed::Handle for AnalogOutput {}
 impl sealed::Handle for Axis {}
 impl sealed::Handle for Measured {}
 impl sealed::Handle for Virtual {}
+impl sealed::Handle for VirtualNumber {}
 
 fn digital(value: Value) -> bool {
     match value {
@@ -368,6 +414,16 @@ impl Read for Axis {
     }
 }
 
+impl Set for Axis {
+    type Value = AxisCommand;
+    /// The cycle or the axis's driver refuses a command as it would a client's; no `on_command`
+    /// function sees it.
+    type Done = Result<(), Reason>;
+    fn set(self, io: &Io, command: AxisCommand) -> Result<(), Reason> {
+        io.write(self.0, Value::AxisCommand(command))
+    }
+}
+
 impl Read for Measured {
     /// `None` while the quantity is not known: no exchange carried it in this period, or the
     /// sensor has no measurement.
@@ -393,6 +449,25 @@ impl Set for Virtual {
     fn set(self, io: &Io, level: bool) {
         io.write(self.0, Value::Digital(level))
             .expect("a virtual signal takes either level");
+    }
+}
+
+impl Read for VirtualNumber {
+    type Reading = i32;
+    fn read(self, io: &Io) -> i32 {
+        match io.value(self.0).0 {
+            Value::Number(number) => number,
+            _ => unreachable!("a number's handle on another kind of target"),
+        }
+    }
+}
+
+impl Set for VirtualNumber {
+    type Value = i32;
+    type Done = ();
+    fn set(self, io: &Io, number: i32) {
+        io.write(self.0, Value::Number(number))
+            .expect("a virtual signal takes every number");
     }
 }
 

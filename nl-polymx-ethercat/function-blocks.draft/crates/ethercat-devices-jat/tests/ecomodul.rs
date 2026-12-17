@@ -783,3 +783,34 @@ fn whole_turns_by_a_distance_end_on_whole_revolutions_of_the_motor() {
     let increments = i32::try_from(increments_per_revolution()).unwrap();
     assert_eq!(module(&rig, |m| m.position(1)), turns * increments);
 }
+
+// -- what the driver does not have --
+
+#[test]
+fn a_speed_or_a_torque_to_follow_is_refused() {
+    let mut rig = homed();
+    // The one speed the axis's limits hold: another is out of range before the driver sees it.
+    let speed = i32::try_from(configured().0).unwrap();
+    for setpoint in [AxisCommand::Speed { speed }, AxisCommand::Torque { torque: 10 }] {
+        assert_eq!(
+            command(&mut rig, 1, setpoint),
+            Some(Outcome::Rejected(Reason::Device("unsupported")))
+        );
+    }
+}
+
+// -- what a fault code means --
+
+#[test]
+fn a_fault_code_either_axis_reports_is_explained_in_that_axis_description() {
+    let mut rig = homed();
+    for number in [1, 2] {
+        module(&rig, |m| m.inject_fault(number, 0x7305));
+        rig.steps(2);
+        let code = axis(&rig, number).fault_code.expect("the fault has a code");
+        let description = &rig.port.description;
+        let target = description.target(LIGHT[number - 1]).unwrap();
+        let explained = description.targets[usize::from(target)].fault(code);
+        assert!(explained.is_some_and(|text| !text.is_empty()), "axis {number}");
+    }
+}

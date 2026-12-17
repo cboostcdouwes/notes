@@ -25,7 +25,7 @@
 //!   plugging it back returns the port to operate.
 //! - A port out of operation keeps its last process data bytes in the image.
 
-use crate::el6224::{bus_name, pd_bytes, ports};
+use crate::el6224::{BUS_NAME, PORTS, pd_bytes};
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -129,7 +129,7 @@ impl SimEl6224 {
     /// A master with `sensors[n]` plugged into port `n`; the other ports are empty.
     pub fn new(sensors: Vec<Box<dyn SimIoLinkSensor>>) -> SimEl6224 {
         let mut sensors = sensors.into_iter();
-        let all: Vec<Port> = (0..ports())
+        let all: Vec<Port> = (0..PORTS)
             .map(|n| Port {
                 sensor: sensors.next(),
                 plugged: true,
@@ -141,7 +141,7 @@ impl SimEl6224 {
                 mapping: own_entries(n),
             })
             .collect();
-        let mut assignment = vec![0; 1 + ports()];
+        let mut assignment = vec![0; 1 + PORTS];
         assignment[0] = STATUS_PDO;
         SimEl6224 {
             ports: all,
@@ -343,7 +343,7 @@ fn port_of(index: u16, base: u16, stride: u16, ports: usize) -> Option<usize> {
 impl SimDevice for SimEl6224 {
     fn identity(&self) -> Identity {
         Identity {
-            name: bus_name().to_owned(),
+            name: BUS_NAME.to_owned(),
             vendor: BECKHOFF,
             product: PRODUCT,
             revision: 0x0010_0000,

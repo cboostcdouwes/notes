@@ -936,6 +936,51 @@ fn a_virtual_signal_starts_at_its_initial_value_and_is_reported_when_a_function_
     assert_eq!(rig.changes("Seen"), [OFF, ON]);
 }
 
+#[test]
+fn a_number_a_client_writes_is_read_by_a_function_that_period_and_a_function_sets_one() {
+    let mut config = clamp();
+    let given = config.virtual_signal("Given", 5).client_writable();
+    let doubled = config.virtual_signal("Doubled", 0).read_only();
+    config.on_cycle("Double", move |io| io.set(doubled, io.read(given) * 2));
+    let mut rig = Rig::new(config);
+    rig.step();
+    assert_eq!(rig.reading("Doubled").value, Value::Number(10));
+    let id = rig.send("Given", Value::Number(-70_000));
+    rig.step();
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    assert_eq!(rig.reading("Given").value, Value::Number(-70_000));
+    assert_eq!(rig.reading("Doubled").value, Value::Number(-140_000));
+}
+
+#[test]
+fn a_number_shows_to_a_client_as_writable_or_not_and_refuses_a_write_or_a_level_accordingly() {
+    let mut config = clamp();
+    config.virtual_signal("Writable", 0).client_writable();
+    config.virtual_signal("ReadOnly", 0).read_only();
+    let mut rig = Rig::new(config);
+    let description = &rig.port.description;
+    let kind = |name: &str| description.targets[usize::from(description.target(name).unwrap())].kind;
+    assert_eq!(kind("Writable"), TargetKind::NumberOut);
+    assert_eq!(kind("ReadOnly"), TargetKind::NumberIn);
+    rig.step();
+    let to_read_only = rig.send("ReadOnly", Value::Number(1));
+    let a_level = rig.send("Writable", ON);
+    rig.step();
+    assert_eq!(rig.outcome(to_read_only), Some(Outcome::Rejected(Reason::ReadOnly)));
+    assert_eq!(rig.outcome(a_level), Some(Outcome::Rejected(Reason::WrongValueKind)));
+}
+
+#[test]
+fn a_number_that_changes_is_read_from_the_state_and_is_no_event() {
+    let mut config = clamp();
+    let count = config.virtual_signal("Periods", 0).read_only();
+    config.on_cycle("Count", move |io| io.set(count, io.read(count) + 1));
+    let mut rig = Rig::new(config);
+    rig.steps(3);
+    assert_eq!(rig.reading("Periods").value, Value::Number(3));
+    assert_eq!(rig.changes("Periods"), []);
+}
+
 // -- sequences --
 
 #[test]

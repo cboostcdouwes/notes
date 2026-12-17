@@ -92,8 +92,22 @@ in one binary costs about 0.9 MB and a few seconds of build time (`device-suppor
 
 ## Machine file: the device crates and the decoding library
 
-**Open**: the device crates still need the decoding library without the feature, because they read their own
-embedded profile files with it (`REPORT.md`, *Did not fit*, 1).
+**Settled** by you on 2026-12-17: "I'd like to do away with the profile files for drivers; they should just be
+code, as they are not rewritten without a build and they add unnecessary complexity." Done in the draft: every
+driver states its model's facts as constants, and the device crates need the decoding library with the
+`machine-file` feature only. The values were copied from 0.0.5's `server/lib/profiles/`, which the draft read
+until then; the copy lasts as long as 0.0.5 does. 
+- What a fault code means: **decided** by you (2026-12-17), "The fault codes are a property of the drive, so they
+  should live in the driver." Done in the draft for the iX7NH and the ECOMODUL, as a table in each driver.
+  **Built, not reviewed**: an axis's description carries its driver's table (`TargetInfo::fault_codes`), so a
+  front end can explain a code without knowing the driver. The severity of 0.0.5's rows is not taken over:
+  every row has the same one, and how failures are reported is still open.
+- The iX7NH's four startup objects (limit switch inputs unassigned, the modulo function off, the encoder
+  output's pulses), asked by you on 2026-12-17: "These init steps also seem machine-specific, should they be
+  set by the machine binary instead as configuration options or something similar?" Answered: yes, each says
+  what is wired to the drive or what kind of axis it is; proposed as named options of the driver's
+  configuration, as the ECOMODUL's driver has for its switch inputs, over a list of raw objects. **Open:** your
+  go-ahead, and what an option that is not stated means.
 
 ## Realtime part and device family
 
@@ -288,7 +302,8 @@ From the interfaces:
   file and hands each part a typed configuration of its own; `group` and `kind` then leave the realtime
   `Signal`. Where `active_low` is applied is settled: see point 15.
 5. A wrong name is reported at the start, not at the call that asks for the handle (the trial's choice).
-7. The device crates' embedded profiles and the decoding library.
+7. The device crates' embedded profiles and the decoding library: settled 2026-12-17, see *Machine file: the
+   device crates and the decoding library*.
 8. The device interface itself was tried, never chosen (`device-support-growth.md`, the frontier of options).
 9. What a front end's interface is beyond "takes the port": how it is stopped, what `main` does when it ends.
 
@@ -338,6 +353,42 @@ From the review sheet:
       setting its reference again at standstill. Also open: a direction per command; turning at a speed; a
       guard that limits positions has to know `MoveBy` too, or get the position a move ends at from the
       cycle.
+    - **Decided** by you (2026-12-17): a command a driver does not have is rejected by the driver, which may
+      take it later with a workaround. So no list of what an axis supports is needed in its description; a
+      client learns it from the rejection.
+    - A feedback loop (an inverted pendulum, a force-dependent loop), asked by you on 2026-12-17: through a
+      client it gets no bound on its delay; it belongs in a function block. You (2026-12-17): "Yes, add all
+      three to the draft". **Built, not reviewed:**
+        - A function block commands an axis: `io.set(axis, command)`, held to the limits and the conversion
+          as a client's command, seen by no guard.
+        - A virtual signal that holds a number: `config.virtual_signal(name, 0)` with an `i32`, new kinds
+          `NumberIn` and `NumberOut` and a new value `Number` in the port. Claude's choice over the analog
+          kinds, whose value is 16 bits. A number's change is no event. Limits on one: not built.
+        - A speed or a torque an axis follows until the next one: `AxisCommand::Speed` and
+          `AxisCommand::Torque`, ended by a stop only, zero stands still. A conversion converts the speed
+          (`AxisConversion::speed`, with the reading, so a linkage can); a torque stays in 0.1% of rated
+          torque, with a new `Quantity::Torque` a machine can state limits for.
+        - The iX7NH driver follows them in its cyclic synchronous velocity and torque modes, with two more
+          entries in its output mapping, and brakes a stop at speed zero in velocity mode. The simulated
+          drive's behaviour in those modes is assumed, not read from the manual or the rig.
+        - The ECOMODUL driver rejects both.
+      **Open:**
+        - A drive whose moves have one speed (the ECOMODUL) declares that speed as both bounds, so any
+          other speed to follow is out of range before the driver sees it. One range per quantity does not
+          fit a drive that moves at one speed and could follow any.
+        - Nothing holds a followed axis within its travel: a speed has no end the cycle can check. Only the
+          drive's own limit does, if it applies in those modes (not looked up), or a function block.
+        - An axis follows the last speed for good when nothing gives a next one: no supervision of the
+          giver. The iX7NH takes a speed or a torque only once homed.
+        - No torque limit is declared by the iX7NH driver, and none reaches the drive as a backstop.
+    - Axis behaviours without a place in the draft, listed for you on 2026-12-17. In the port: a position
+      given anew in every period (paths over several axes, gearing, cams, a gantry); a move replaced or
+      queued while one runs; a torque limit during a move; a deceleration of its own and jerk; a position
+      latched by the drive on an input's edge; setting the reference at runtime; more of the drive's
+      readings (following error, warnings, limit switches, temperature); a direction per command. Beyond a
+      command: an axis that is not one drive (two actuators behind a linkage, one axis on two drives); an
+      axis without a position (a conveyor, a spindle); two encoders on one axis; drive parameters changed
+      at runtime; torque in physical units.
     - An analog input, an analog output and a measurement take no conversion yet. A calibration curve would be
       one; **postponed** by you on 2026-12-17 until a machine needs it.
     - The analog input kind (**decided** 2026-12-17) is in the port and the realtime part; no terminal driver

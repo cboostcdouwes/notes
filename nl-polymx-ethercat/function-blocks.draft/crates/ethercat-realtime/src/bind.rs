@@ -117,6 +117,7 @@ impl<'a, W> Binder<'a, W> {
                 group: signal.group.clone(),
                 limits: Vec::new(),
                 unit: None,
+                fault_codes: &[],
             },
             initial,
         ))
@@ -127,6 +128,12 @@ impl<'a, W> Binder<'a, W> {
     pub fn limit(&mut self, target: Local, quantity: Quantity, limits: Limits) {
         let id = self.own[usize::from(target)];
         self.targets[usize::from(id)].limits.push((quantity, limits));
+    }
+
+    /// States what the fault codes a declared target reports mean, by code.
+    pub fn fault_codes(&mut self, target: Local, codes: &'static [(u32, &'static str)]) {
+        let id = self.own[usize::from(target)];
+        self.targets[usize::from(id)].fault_codes = codes;
     }
 
     /// States the unit of a declared target's values.
@@ -161,6 +168,7 @@ impl<'a, W> Binder<'a, W> {
                 group: None,
                 limits: Vec::new(),
                 unit: None,
+                fault_codes: &[],
             },
             Value::Digital(false),
         )

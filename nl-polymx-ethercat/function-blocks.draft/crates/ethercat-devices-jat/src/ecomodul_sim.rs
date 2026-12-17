@@ -21,7 +21,7 @@
 //! - the software position limits (0x607D) are stored but not enforced;
 //! - a write the module accepts is kept unless a test says otherwise ([`SimEcomodul::forget`]).
 
-use crate::ecomodul::bus_name;
+use crate::ecomodul::BUS_NAME;
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -610,7 +610,7 @@ fn brake(axis: &mut SimAxis, deceleration: f64, seconds: f64) {
 impl SimDevice for SimEcomodul {
     fn identity(&self) -> Identity {
         Identity {
-            name: bus_name().to_owned(),
+            name: BUS_NAME.to_owned(),
             vendor: 0x004A_4154,
             product: 0x4D4F_44E2,
             revision: 11,

@@ -990,3 +990,33 @@ drives differ too much to build on their own functions, so relative moves and th
 above the drivers, on moves to a position only: `MoveBy`, `AxisReading::target`, `Linear::ratio`, `Rotary`.
 Tests run them on both simulated drives; the whole workspace passes. Claude's choices, not reviewed: see open
 point 15 of `server-architecture.unsettled.md`. An axis without end is not solved by this.
+
+**Commands a driver does not have, and feedback loops (2026-12-17).** You: "A command that a driver does not
+have would be rejected by the driver, and could possibly be implemented by the driver using a workaround in the
+future. Would the choosable direction allow the rotary position to pass through the zero point? Would the
+current design be enough for something like an inverse pendulum driver through the client, or a force dependent
+feedback loop?" The first sentence is recorded as decided, in `server-architecture.md` (the port) and under
+open point 15 of `server-architecture.unsettled.md`. Answered: the position passes through zero already,
+whatever picks the direction; a feedback loop is not possible through a client and lacks a per-period setpoint
+as a function block. Nothing built.
+
+**The three for a feedback loop (2026-12-17).** You: "Yes, add all three to the draft. What other possible
+behaviors could an axis have that currently have no place in the draft?" Built in `function-blocks.draft/`: a
+function block commanding an axis, a virtual signal holding a number, a speed and a torque an axis follows
+(iX7NH; the ECOMODUL rejects them). A position loop in a function block on a number a client writes runs on the
+simulated iX7NH. Whole workspace: 400 tests pass. Found: one range per quantity collides with a drive that
+moves at one speed. Answered with a list of axis behaviours without a place, kept under open point 15 of
+`server-architecture.unsettled.md`.
+
+**No profile files (2026-12-17).** You: "I'd like to do away with the profile files for drivers; they should
+just be code, as they are not rewritten without a build and they add unnecessary complexity." Done in
+`function-blocks.draft/`: the five drivers that embedded a profile of 0.0.5 (EK1960, EL6224, ILR1040, iX7NH,
+ECOMODUL) state the values as constants; the iX7NH's startup objects are a table in its driver. The device
+crates no longer depend on `toml`, and on `serde` with the `machine-file` feature only. 400 tests pass. In
+`server-architecture.md`: a row in *Where each piece of 0.0.5 goes*.
+
+**Startup objects and fault codes (2026-12-17).** You: "These init steps also seem machine-specific, should
+they be set by the machine binary instead as configuration options or something similar? The fault codes are a
+property of the drive, so they should live in the driver." Fault codes: tables in the iX7NH and ECOMODUL
+drivers, carried by the axis's description; 404 tests pass. Startup objects: answered and proposed, not built;
+see *Machine file: the device crates and the decoding library* in `server-architecture.unsettled.md`.

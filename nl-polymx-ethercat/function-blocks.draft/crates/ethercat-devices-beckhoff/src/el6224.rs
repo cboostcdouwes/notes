@@ -10,44 +10,14 @@
 
 use ethercat_port::{Measurement, TargetKind, Value};
 use ethercat_realtime::{Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup};
-use serde::Deserialize;
 use std::fmt::Debug;
-use std::sync::{Arc, OnceLock};
-
-/// The master's profile, read from the 0.0.5 server's source so it is stated once.
-const PROFILE: &str =
-    include_str!("/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/el6224.toml");
-
-#[derive(Deserialize)]
-struct Profile {
-    identity: ProfileIdentity,
-    master: ProfileMaster,
-}
-
-#[derive(Deserialize)]
-struct ProfileIdentity {
-    name: String,
-}
-
-#[derive(Deserialize)]
-struct ProfileMaster {
-    ports: usize,
-}
-
-fn profile() -> &'static Profile {
-    static PARSED: OnceLock<Profile> = OnceLock::new();
-    PARSED.get_or_init(|| toml::from_str(PROFILE).expect("the EL6224 profile parses"))
-}
+use std::sync::Arc;
 
 /// The name the master reports on the ring, and the model name a machine file writes.
-pub(crate) fn bus_name() -> &'static str {
-    &profile().identity.name
-}
+pub(crate) const BUS_NAME: &str = "EL6224";
 
 /// IO-Link ports this model has.
-pub(crate) fn ports() -> usize {
-    profile().master.ports
-}
+pub(crate) const PORTS: usize = 4;
 
 /// What a master writes into one port's settings block at start-up, so the port runs this
 /// sensor. The master validates the identity against what the sensor reports and refuses a
@@ -204,7 +174,7 @@ pub struct Port {
     pub port: u8,
 }
 
-/// The model the master profile names, with the sensor models it can be given.
+/// The model `EL6224`, with the sensor models it can be given.
 #[derive(Default, Clone)]
 pub struct El6224Factory {
     sensors: Vec<Arc<dyn IoLinkSensor>>,
@@ -236,11 +206,11 @@ impl Factory for El6224Factory {
     type Wiring = Port;
 
     fn models(&self) -> Vec<&'static str> {
-        vec![bus_name()]
+        vec![BUS_NAME]
     }
 
     fn is(&self, _model: &str, found: &Identity) -> bool {
-        found.name == bus_name()
+        found.name == BUS_NAME
     }
 
     fn bind(
@@ -249,7 +219,7 @@ impl Factory for El6224Factory {
         config: El6224Config,
         binder: &mut Binder<Port>,
     ) -> Result<Box<dyn Device>, String> {
-        let ports = ports();
+        let ports = PORTS;
         check_population(ports, config.sensors)?;
         let sensor = self.sensor(&config.sensor).ok_or_else(|| {
             let known: Vec<_> = self.sensors.iter().map(|sensor| sensor.model()).collect();
@@ -447,7 +417,7 @@ mod tests {
 
     fn layout() -> super::Layout {
         super::Layout {
-            leading: super::ports(),
+            leading: super::PORTS,
             stride: pd_bytes(FIVE_BYTES).unwrap() + 1,
         }
     }

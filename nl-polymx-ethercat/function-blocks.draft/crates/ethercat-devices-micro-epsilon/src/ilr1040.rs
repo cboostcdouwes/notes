@@ -4,38 +4,17 @@
 
 use ethercat_devices_beckhoff::{IoLinkSensor, PortSettings};
 use ethercat_port::{Measurement, Quality};
-use serde::Deserialize;
-use std::sync::OnceLock;
 
-/// The sensor's profile, read from the 0.0.5 server's source so it is stated once.
-const PROFILE: &str =
-    include_str!("/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/server/lib/profiles/ilr1040.toml");
-
-#[derive(Deserialize)]
-pub(crate) struct Profile {
-    pub identity: ProfileIdentity,
-    pub iolink: ProfileIoLink,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ProfileIdentity {
-    pub device_id: u32,
-    pub vendor_id: u32,
-}
-
-#[derive(Deserialize)]
-pub(crate) struct ProfileIoLink {
-    pub version: u8,
-    pub min_cycle_time: u8,
-    pub pd_in_length: u8,
-    pub pd_out_length: u8,
-    pub start: u16,
-}
-
-pub(crate) fn profile() -> &'static Profile {
-    static PARSED: OnceLock<Profile> = OnceLock::new();
-    PARSED.get_or_init(|| toml::from_str(PROFILE).expect("the ILR1040 profile parses"))
-}
+/// What a master writes into a port's settings block for this sensor.
+pub(crate) const SETTINGS: PortSettings = PortSettings {
+    device_id: 8_019_003,
+    vendor_id: 1062,
+    version: 0x11,
+    min_cycle_time: 40,
+    pd_in_length: 0x85,
+    pd_out_length: 0x02,
+    start: 3,
+};
 
 /// The model `ILR1040`.
 pub struct Ilr1040;
@@ -46,19 +25,10 @@ impl IoLinkSensor for Ilr1040 {
     }
 
     fn settings(&self) -> PortSettings {
-        let Profile { identity, iolink } = profile();
-        PortSettings {
-            device_id: identity.device_id,
-            vendor_id: identity.vendor_id,
-            version: iolink.version,
-            min_cycle_time: iolink.min_cycle_time,
-            pd_in_length: iolink.pd_in_length,
-            pd_out_length: iolink.pd_out_length,
-            start: iolink.start,
-        }
+        SETTINGS
     }
 
-    /// Neither the profile nor the 0.0.5 driver states the distance's unit.
+    /// The 0.0.5 driver states no unit for the distance.
     fn unit(&self) -> Option<&'static str> {
         None
     }
