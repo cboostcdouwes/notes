@@ -874,3 +874,84 @@ assert!(matches!(
 ```
 
 ## TODO: section about converting 0.0.5, step by step
+
+## 16. FAQ
+
+Each answer is short and names the section that holds the rule.
+
+### The split
+
+**Is it still one process?** Yes. The parts are threads of one server process that share nothing but the port.
+See *In one page*.
+
+**Can a slow or stuck client delay the cycle?** No. Nothing the cycle thread does on the port waits for the
+other side. See the table of channels in *The port*.
+
+**Why does the answer to a write come later than in 0.0.5?** The cycle thread gives it, not the handler. See
+the costs in *In one page*.
+
+**Can a reader get half of a cycle's state?** No. A reader gets one whole cycle or skips cycles. See *The port*.
+
+**Can an SDO be read while the cycle runs?** Yes. A front end queues the read on the port and the mailbox
+thread serves it, off the cycle thread. A read only. See *The bus* and *The port*.
+
+**Does this design cover personnel safety?** No. That stays with the wiring and the EK1960's program. See
+*Terms*, machine protection.
+
+### The machine's server crate
+
+**Can a machine be built in code, without a machine file?** Yes. The configuration is built by code, and the
+machine-file utility is one caller of it. See *The machine file*.
+
+**Why does the realtime part not read the machine file itself?** So that it depends on no file format. See
+*The machine file*.
+
+**Does rewiring still work without a rebuild?** Yes. Which signal sits on which channel, and its name, stay in
+the file. See *The machine file*.
+
+### Function blocks, guards and signals
+
+**What is the difference between a function block and a guard?** A guard is a function block that can reject
+commands. See *Terms*.
+
+**What belongs in a function block, and what in a client?** In a function block only what has to react within
+a cycle. Everything else belongs in a client. See *Function blocks*.
+
+**What keeps a function block from blocking the cycle?** Nothing but review and tests. See the realtime rules
+in *Function blocks*.
+
+**Can a function block overrule a client's command?** Yes: the last `set` in a cycle wins. It adds a guard for
+that target so that the client is told. See the rules in *Function blocks*.
+
+**How does a client talk to a function block?** Through a virtual signal that the client may write. See
+*Virtual signals*.
+
+**Does the server know which client set a signal?** No. See *Virtual signals*.
+
+**Why does a function block not see the level on the wire?** So that a guard and a client cannot disagree
+about a signal. The machine attaches a conversion and both see the converted value. See *Conversions*.
+
+**Who keeps an axis inside its travel?** The cycle rejects a move beyond the limits in the description, and
+the drive's own limit is the backstop. A guard is only for a limit that depends on something else. See
+*Function blocks* and the limits in *The port*.
+
+**Is a speed above the maximum lowered, as in 0.0.5?** No, the move is rejected. See the limits in *The port*.
+
+### Clients
+
+**What happens when a client disconnects or goes quiet?** In the generic server, nothing: outputs keep their
+values. A machine that wants supervision adds it as a function block. See *A client that goes quiet*.
+
+**Where did sessions, leases and the heartbeat go?** Out of the generic server, for the same reason. See
+*A client that goes quiet*.
+
+### Testing and hardware
+
+**Does a test run the real drivers?** Yes, against a simulated device per model. See *Testing without
+hardware*.
+
+**Does the simulated ring answer SDO requests?** Yes. It is behind the same interface as the real ring. See
+*The bus*.
+
+**Has the design run on the machine?** No. It runs in tests on a simulated ring. See the note at the top and
+*The bus*.

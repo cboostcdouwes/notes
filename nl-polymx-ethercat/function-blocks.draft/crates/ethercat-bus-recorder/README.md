@@ -19,9 +19,6 @@ answer. Never run on hardware so far: the real-ring path compiles, no more.
 The default feature `ethercrab` is what `record --interface` needs.
 
 A static binary for the machine's PC is `--target x86_64-unknown-linux-musl` on the last command.
-That build stops in `crates/ethercat-realtime/src/runtime.rs`, at the `libc::sched_param` literal
-in `setup_thread`: musl's `sched_param` has more fields than the one it names. EtherCrab itself
-builds for musl.
 
 ## Record on the simulated ring
 

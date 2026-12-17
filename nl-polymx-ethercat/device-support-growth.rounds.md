@@ -921,3 +921,8 @@ Done:
   pass.
 - Found while building: a converted output reads at the start what its wire's start level means, so an output
   that is true when its wire is low starts true.
+
+**An FAQ in the design document (2026-12-17).** You: "I'd like to add an FAQ section to the architecture
+document". Added as section 16, a first selection by Claude: questions you asked during the design whose
+answers are settled, each answered in a line or two with the section that holds the rule. Left out: every
+question whose answer is under a TODO heading. Which questions it should hold was not asked first.
