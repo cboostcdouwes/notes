@@ -687,6 +687,106 @@ fn a_functions_set_passes_no_on_command_function() {
     assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
 }
 
+// -- conversions --
+
+#[test]
+fn a_function_reads_a_converted_input_converted() {
+    let mut config = devices(CLAMP);
+    let (opened, lamp) = (config.input("Opened"), config.output("Lamp"));
+    config.on_cycle("LampFollowsOpened", move |io| {
+        io.set(lamp, io.read(opened) == Some(true));
+    });
+    let mut rig = Rig::new(config);
+    rig.step();
+    assert_eq!(rig.reading("Lamp").value, ON, "the wire is low");
+    rig.set_input(1, 1, true);
+    rig.step();
+    assert_eq!(rig.reading("Lamp").value, OFF);
+}
+
+#[test]
+fn a_change_of_a_converted_input_is_reported_converted() {
+    let mut rig = Rig::new(devices(CLAMP));
+    rig.step();
+    rig.set_input(1, 1, true);
+    rig.step();
+    rig.set_input(1, 1, false);
+    rig.step();
+    assert_eq!(rig.changes("Opened"), [OFF, ON]);
+}
+
+/// The clamp with its lamp on when the terminal's channel is low.
+fn lamp_active_low() -> Config {
+    devices(&CLAMP.replace("channel = 7", "channel = 7\nactive_low = true"))
+}
+
+#[test]
+fn a_converted_output_drives_its_wire_converted_and_reads_back_as_set() {
+    let mut rig = Rig::new(lamp_active_low());
+    rig.step();
+    let id = rig.send("Lamp", OFF);
+    rig.steps(2);
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    assert_eq!(rig.reading("Lamp").value, OFF);
+    assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
+}
+
+#[test]
+fn a_converted_output_starts_at_what_its_wires_start_level_means() {
+    let mut rig = Rig::new(lamp_active_low());
+    rig.steps(2);
+    assert_eq!(rig.sim.outputs(EL2008), [0]);
+    assert_eq!(rig.reading("Lamp").value, ON);
+}
+
+#[test]
+fn a_functions_set_of_a_converted_output_is_converted() {
+    let mut config = lamp_active_low();
+    let lamp = config.output("Lamp");
+    config.on_cycle("LampOff", move |io| io.set(lamp, false));
+    let mut rig = Rig::new(config);
+    rig.steps(2);
+    assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
+}
+
+#[test]
+fn active_low_on_a_signal_that_is_not_digital_is_a_configuration_problem() {
+    let text = CLAMP.replace("kind = \"analog_out\"", "kind = \"analog_out\"\nactive_low = true");
+    let problems = binding_problems(&text);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Light"), "{problems:?}");
+}
+
+#[test]
+fn an_active_low_that_is_not_a_boolean_is_refused() {
+    let text = CLAMP.replace("active_low = true", "active_low = 1");
+    let Err(LoadError(problems)) = Machine::parse(&text) else {
+        panic!("the machine file loads");
+    };
+    assert!(problems[0].contains("Opened"), "{problems:?}");
+}
+
+#[test]
+fn a_second_conversion_on_one_signal_is_a_configuration_problem() {
+    let mut config = devices(CLAMP);
+    let opened = config.input("Opened");
+    config.convert(opened, Inverted);
+    let problems = problems(config);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Opened"), "{problems:?}");
+}
+
+#[test]
+fn a_conversion_on_a_virtual_signal_is_a_configuration_problem() {
+    let mut config = devices(CLAMP);
+    config.virtual_signal("Busy", false).read_only();
+    let busy = config.input("Busy");
+    config.convert(busy, Inverted);
+    let problems = problems(config);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Busy"), "{problems:?}");
+}
+
 // -- virtual signals --
 
 #[test]

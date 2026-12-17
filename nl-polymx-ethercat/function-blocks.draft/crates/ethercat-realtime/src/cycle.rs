@@ -120,6 +120,7 @@ pub fn build<B: Bus>(
         functions,
         every_cycle,
         every_command,
+        conversions: attached,
         allow_undeclared,
         mut errors,
         ..
@@ -159,6 +160,11 @@ pub fn build<B: Bus>(
     let kinds: Vec<TargetKind> = targets.iter().map(|target| target.kind).collect();
     let limits = targets.iter().map(|target| target.limits.clone().into());
     let limits = limits.collect();
+    let mut conversions: Vec<_> = targets.iter().map(|_| None).collect();
+    for (converted, device_limits) in attached {
+        conversions[usize::from(converted.target)] =
+            Some((converted.conversion, device_limits.into()));
+    }
     let always_known: Vec<bool> = targets
         .iter()
         .map(|target| target.origin == Origin::Virtual)
@@ -182,11 +188,27 @@ pub fn build<B: Bus>(
         functions,
         ring_mismatches,
     };
+    let core = Core {
+        period: 0,
+        readings,
+        bindings,
+        always_known,
+        limits,
+        conversions,
+        devices,
+    };
+    let shown: Vec<Reading> = (0..core.readings.len())
+        .map(|target| Reading {
+            value: core.shown(target as TargetId),
+            fresh_at: core.readings[target].fresh_at,
+        })
+        .collect();
+    let reported: Vec<Value> = shown.iter().map(|reading| reading.value).collect();
     let first = State {
         period: 0,
         at: Instant::now(),
         bus: BusState::default(),
-        readings: readings.clone().into(),
+        readings: shown.into(),
     };
     let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, realtime.capacities);
     let mailbox = MailboxServer {
@@ -194,14 +216,7 @@ pub fn build<B: Bus>(
         end: mailbox_end,
     };
 
-    let core = Rc::new(RefCell::new(Core {
-        period: 0,
-        readings,
-        bindings,
-        always_known,
-        limits,
-        devices,
-    }));
+    let core = Rc::new(RefCell::new(core));
     let every_cycle = every_cycle
         .into_iter()
         .map(|(id, function)| {
@@ -231,7 +246,7 @@ pub fn build<B: Bus>(
         every_cycle,
         every_command,
         kinds,
-        reported: initial,
+        reported,
         pending: Vec::with_capacity(realtime.capacities.events),
         period: 0,
         ring_matches,
@@ -410,11 +425,14 @@ impl<B: Bus> Cycle<B> {
             let Binding { owner, local } = core.bindings[target];
             if let Owner::Device(device) = owner
                 && !self.bus_state.exchanging
-                && !core.devices[device]
-                    .device
-                    .accepts_without_exchange(local, &command.value)
             {
-                return Err(Reason::NotExchanging);
+                let value = core.to_device(command.target, command.value)?;
+                if !core.devices[device]
+                    .device
+                    .accepts_without_exchange(local, &value)
+                {
+                    return Err(Reason::NotExchanging);
+                }
             }
             owner
         };
@@ -453,23 +471,30 @@ impl<B: Bus> Cycle<B> {
     }
 
     /// Step 6: the state, and a change event for every target whose value changed as
-    /// [`Value::changed`] defines it.
+    /// [`Value::changed`] defines it. Both carry a converted target's value converted.
     fn publish(&mut self, period: u64, at: Instant) {
         let core = &mut *self.core.borrow_mut();
-        for (target, reading) in core.readings.iter_mut().enumerate() {
+        for target in 0..core.readings.len() {
             if core.always_known[target] {
-                reading.fresh_at = Some(period);
+                core.readings[target].fresh_at = Some(period);
             }
-            if reading.value.changed(&self.reported[target]) {
-                self.port.changed(target as TargetId, reading.value, period);
+            let shown = core.shown(target as TargetId);
+            if shown.changed(&self.reported[target]) {
+                self.port.changed(target as TargetId, shown, period);
             }
-            self.reported[target] = reading.value;
+            self.reported[target] = shown;
         }
         let state = self.port.state_mut();
         state.period = period;
         state.at = at;
         state.bus = self.bus_state;
-        state.readings.copy_from_slice(&core.readings);
+        let shown = core.readings.iter().zip(&self.reported);
+        for (slot, (reading, shown)) in state.readings.iter_mut().zip(shown) {
+            *slot = Reading {
+                value: *shown,
+                fresh_at: reading.fresh_at,
+            };
+        }
         self.port.publish();
     }
 }

@@ -5,6 +5,7 @@
 mod bind;
 mod bus;
 mod config;
+mod convert;
 mod cycle;
 mod device;
 #[cfg(feature = "ethercrab")]
@@ -17,6 +18,7 @@ mod sim;
 pub use bind::{Binder, Entry, Signal};
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 pub use config::{Config, NewVirtual, Refusal};
+pub use convert::{AxisConversion, Convertible, DigitalConversion, Inverted, Linear};
 pub use cycle::{Cycle, MailboxServer, StartError, Started, build};
 pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup};
 #[cfg(feature = "ethercrab")]

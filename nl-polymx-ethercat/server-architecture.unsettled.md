@@ -281,7 +281,7 @@ From the interfaces:
 1. The ring in the machine file or in code; the flag for a ring that does not match.
 - How the front end gets what it needs of the machine file: your leaning of 2026-12-17 is that `main` reads the
   file and hands each part a typed configuration of its own; `group` and `kind` then leave the realtime
-  `Signal`. Where `active_low` is applied is part of this.
+  `Signal`. Where `active_low` is applied is settled: see point 15.
 5. A wrong name is reported at the start, not at the call that asks for the handle (the trial's choice).
 7. The device crates' embedded profiles and the decoding library.
 8. The device interface itself was tried, never chosen (`device-support-growth.md`, the frontier of options).
@@ -293,7 +293,16 @@ From the review sheet:
 12. One write, or a group of writes taken in one cycle or not at all.
 13. What "applied" means.
 14. The event queue running over.
-15. Where units are converted.
+15. Where units are converted: **decided** 2026-12-17, a conversion the machine attaches to a signal and the
+    cycle applies (`server-architecture.md`, *Conversions*). **Built** with it and not reviewed by you:
+    - The machine file's `active_low` is a key of the machine-file utility, which attaches the inversion; it
+      now holds for outputs too. No driver has the key.
+    - The EK1960's stop trigger works on the raw bit and has its own key `stop_on_rise`. A machine whose
+      trigger input is wired active low states that twice, once per key.
+    - The iX7NH's table states its travel in the drive's units (`axis_length_uu`, `safety_margin_uu`,
+      `max_travel_uu`). Stating it in mm needs `main` to build the driver's configuration, which is the open
+      point about who reads the machine file.
+    - An analog output and a measurement take no conversion yet.
 16. A layer above the port for composition; you set it apart from function blocks on 2026-12-16.
 17. Whether 0.0.5's gRPC interface can stay as a front end.
 18. The mailbox: a write path, and a diagnostic switch for arbitrary SDO access.

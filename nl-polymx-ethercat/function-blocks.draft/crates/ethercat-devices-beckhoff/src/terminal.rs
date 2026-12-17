@@ -96,23 +96,11 @@ pub struct NoConfig {}
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Channel {
     pub channel: u8,
-    /// Inputs only: the signal is true when the terminal reads low.
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub active_low: bool,
 }
 
 impl Channel {
     pub fn new(channel: u8) -> Channel {
-        Channel {
-            channel,
-            active_low: false,
-        }
-    }
-
-    /// The signal is true when the terminal reads low.
-    pub fn active_low(mut self) -> Channel {
-        self.active_low = true;
-        self
+        Channel { channel }
     }
 }
 
@@ -151,10 +139,6 @@ impl Factory for Terminals {
                     "channel {} is already used by another signal",
                     wiring.channel
                 )));
-                continue;
-            }
-            if wiring.active_low && row.shape != Shape::DigitalIn {
-                errors.push(entry.error("active_low is for inputs"));
                 continue;
             }
             let declared = match row.shape {
@@ -218,7 +202,7 @@ impl Device for Terminal {
             match self.shape {
                 Shape::DigitalIn => {
                     let level = inputs[0] & (1 << wiring.channel) != 0;
-                    io.set(target, Value::Digital(level != wiring.active_low));
+                    io.set(target, Value::Digital(level));
                 }
                 _ => io.touch(target),
             }

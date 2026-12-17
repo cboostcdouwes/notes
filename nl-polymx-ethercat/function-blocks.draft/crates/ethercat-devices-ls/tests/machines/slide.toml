@@ -14,13 +14,12 @@ model = "EL1008"
 [[device]]
 position = 2
 model = "iX7NH"
-uu_per_mm = 1000
 speed_max_uu = 400000
 accel_max_uu = 2000000
 pos_window_uu = 100
-axis_length_mm = 600
-safety_margin_mm = 10
-max_travel_mm = 500
+axis_length_uu = 600000
+safety_margin_uu = 10000
+max_travel_uu = 500000
 
 [device.homing]
 method = -3

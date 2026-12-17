@@ -57,51 +57,40 @@ pub struct HomingConfig {
     pub stopper_hold_ms: u16,
 }
 
-/// Axis-specific calibration and travel limits: the drive's configuration.
+/// Axis-specific calibration and travel limits: the drive's configuration. Every position,
+/// speed and acceleration is in the drive's user units (UU): encoder pulses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisConfig {
-    /// Encoder pulses (UU) per millimetre of travel.
-    pub uu_per_mm: i64,
     /// Hard cap on commanded profile velocity (0x6081), in UU/s.
     pub speed_max_uu: u32,
     /// Hard cap on commanded profile accel/decel (0x6083/0x6084), in UU/s^2.
     pub accel_max_uu: u32,
     /// Position window (0x6067): how close to the target counts as "reached", in UU.
     pub pos_window_uu: u32,
-    /// Total mechanical travel of the axis, end stop to end stop, in mm.
-    pub axis_length_mm: i32,
-    /// Kept clear of both end stops, in mm. Also the lowest position a move may target.
-    pub safety_margin_mm: i32,
-    /// Operational cap on travel measured from the homing side, in mm. Also the highest
+    /// Total mechanical travel of the axis, end stop to end stop, in UU.
+    pub axis_length_uu: i32,
+    /// Kept clear of both end stops, in UU. Also the lowest position a move may target.
+    pub safety_margin_uu: i32,
+    /// Operational cap on travel measured from the homing side, in UU. Also the highest
     /// position a move may target.
-    pub max_travel_mm: i32,
+    pub max_travel_uu: i32,
     pub homing: HomingConfig,
 }
 
 impl AxisConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.uu_per_mm <= 0 {
-            return Err("uu_per_mm must be positive".into());
-        }
         if self.speed_max_uu == 0 || self.accel_max_uu == 0 || self.pos_window_uu == 0 {
             return Err("speed_max_uu, accel_max_uu and pos_window_uu must be positive".into());
         }
-        if self.axis_length_mm <= 0 || self.safety_margin_mm < 0 {
-            return Err("axis_length_mm must be positive and safety_margin_mm nonnegative".into());
+        if self.axis_length_uu <= 0 || self.safety_margin_uu < 0 {
+            return Err("axis_length_uu must be positive and safety_margin_uu nonnegative".into());
         }
-        if self.safety_margin_mm > self.max_travel_mm
-            || self.max_travel_mm > self.axis_length_mm - self.safety_margin_mm
+        if self.safety_margin_uu > self.max_travel_uu
+            || self.max_travel_uu > self.axis_length_uu - self.safety_margin_uu
         {
-            return Err("travel bounds must satisfy safety_margin_mm <= max_travel_mm <= axis_length_mm - safety_margin_mm".into());
-        }
-        for mm in [self.safety_margin_mm, self.max_travel_mm] {
-            let uu = i64::from(mm)
-                .checked_mul(self.uu_per_mm)
-                .ok_or("configured position overflows encoder units")?;
-            i32::try_from(uu)
-                .map_err(|_| "configured position does not fit signed 32-bit encoder units")?;
+            return Err("travel bounds must satisfy safety_margin_uu <= max_travel_uu <= axis_length_uu - safety_margin_uu".into());
         }
         if !(-4..=-1).contains(&self.homing.method) {
             return Err("this driver supports stopper homing methods -1 through -4".into());
@@ -118,30 +107,12 @@ impl AxisConfig {
         Ok(())
     }
 
-    fn min_position_mm(&self) -> i32 {
-        self.safety_margin_mm
+    fn min_position_uu(&self) -> i32 {
+        self.safety_margin_uu
     }
 
-    fn max_position_mm(&self) -> i32 {
-        self.max_travel_mm
-    }
-
-    /// The highest speed a move may name, in mm/s: at most the drive's cap.
-    fn max_speed_mm_s(&self) -> i64 {
-        i64::from(self.speed_max_uu) / self.uu_per_mm
-    }
-
-    /// The highest acceleration a move may name, in mm/s².
-    fn max_acceleration_mm_s2(&self) -> i64 {
-        i64::from(self.accel_max_uu) / self.uu_per_mm
-    }
-
-    fn mm_to_uu(&self, mm: i32) -> Option<i32> {
-        i32::try_from(i64::from(mm) * self.uu_per_mm).ok()
-    }
-
-    fn uu_to_mm(&self, uu: i32) -> i32 {
-        (i64::from(uu) / self.uu_per_mm) as i32
+    fn max_position_uu(&self) -> i32 {
+        self.max_travel_uu
     }
 }
 
@@ -150,7 +121,6 @@ impl AxisConfig {
 enum Refusal {
     NotHomed,
     Busy,
-    OutOfRange,
     /// A zero speed or acceleration would latch a setpoint the drive can never reach.
     InvalidSpeed,
     /// Thresholds must lie strictly between start and target, in travel order.
@@ -168,7 +138,6 @@ enum Refusal {
 impl From<Refusal> for Reason {
     fn from(refusal: Refusal) -> Reason {
         match refusal {
-            Refusal::OutOfRange => Reason::OutOfRange,
             Refusal::NotHomed => Reason::Device("not_homed"),
             Refusal::Busy => Reason::Device("busy"),
             Refusal::InvalidSpeed => Reason::Device("invalid_speed"),
@@ -415,19 +384,11 @@ impl Ix7nh {
 
     fn accept_move(
         &mut self,
-        position_mm: i32,
-        speed_mm_s: u32,
-        acceleration_mm_s2: u32,
+        position_uu: i32,
+        speed_uu: u32,
+        accel_uu: u32,
         transitions: Option<&[SpeedChange]>,
     ) -> Result<(), Refusal> {
-        let position_uu = self
-            .config
-            .mm_to_uu(position_mm)
-            .ok_or(Refusal::OutOfRange)?;
-        // Within the caps: the axis's limits state them, in mm.
-        let speed_uu = (i64::from(speed_mm_s) * self.config.uu_per_mm) as u32;
-        let accel_uu = (i64::from(acceleration_mm_s2) * self.config.uu_per_mm) as u32;
-
         // After the argument checks, because a request the axis could never accept is a
         // caller's bug whatever the safety circuit is doing.
         if self.status.safe_torque_off == Some(true) {
@@ -452,7 +413,6 @@ impl Ix7nh {
         let motion_profile = transitions
             .map(|points| {
                 validate_profile(
-                    &self.config,
                     inner.position_actual,
                     position_uu,
                     points,
@@ -572,7 +532,6 @@ fn request_halt(inner: &mut Inner) {
 }
 
 fn validate_profile(
-    config: &AxisConfig,
     start: i32,
     target: i32,
     points: &[SpeedChange],
@@ -589,9 +548,7 @@ fn validate_profile(
     };
     let mut previous = start;
     for (i, point) in points.iter().enumerate() {
-        let position = config
-            .mm_to_uu(point.position)
-            .ok_or(Refusal::OutOfRange)?;
+        let position = point.position;
         if !(if profile.increasing {
             previous < position && position < target
         } else {
@@ -601,7 +558,7 @@ fn validate_profile(
         }
         profile.transitions[i] = EncoderTransition {
             position_uu: position,
-            speed_uu: (i64::from(point.speed) * config.uu_per_mm) as u32,
+            speed_uu: point.speed,
         };
         previous = position;
     }
@@ -966,13 +923,8 @@ impl Ix7nh {
 
         // Software position limits (0x607D), as a backstop in the drive behind the range check
         // on a move command.
-        let limit = |mm: i32| {
-            self.config
-                .mm_to_uu(mm)
-                .expect("validated: the travel bounds fit in i32 UU")
-        };
-        sdo(bus, 0x607D, 1, limit(self.config.min_position_mm()).to_le_bytes())?;
-        sdo(bus, 0x607D, 2, limit(self.config.max_position_mm()).to_le_bytes())?;
+        sdo(bus, 0x607D, 1, self.config.min_position_uu().to_le_bytes())?;
+        sdo(bus, 0x607D, 2, self.config.max_position_uu().to_le_bytes())?;
         Ok(())
     }
 }
@@ -1140,8 +1092,8 @@ impl Device for Ix7nh {
 
         self.status = AxisReading {
             state: reported_state(fault, inner),
-            position: self.config.uu_to_mm(position_actual),
-            speed: self.config.uu_to_mm(velocity_actual),
+            position: position_actual,
+            speed: velocity_actual,
             torque: Some(i32::from(torque_actual)),
             held: inner.held_target.is_some(),
             fault_code: if fault { alarm.map(u32::from) } else { None },
@@ -1172,16 +1124,16 @@ impl Device for Ix7nh {
             // The drive powers its stage by itself once the ring runs.
             AxisCommand::Enable | AxisCommand::Disable => return Err(Reason::Device("unsupported")),
             AxisCommand::MoveProfile {
-                position: position_mm,
-                speed: speed_mm_s,
-                acceleration: acceleration_mm_s2,
+                position,
+                speed,
+                acceleration,
                 changes,
                 changes_len,
             } => {
                 let changes = changes
                     .get(..usize::from(changes_len))
                     .ok_or(Reason::Device("invalid_profile"))?;
-                self.accept_move(position_mm, speed_mm_s, acceleration_mm_s2, Some(changes))?
+                self.accept_move(position, speed, acceleration, Some(changes))?
             }
             AxisCommand::Stop => self.stop(),
             AxisCommand::Hold => self.hold()?,
@@ -1280,15 +1232,14 @@ impl Factory for Ix7nhFactory {
             TargetKind::Axis,
             Value::Axis(AxisReading::INITIAL),
         )?;
-        binder.unit(axis, "mm");
         let travel = Limits::between(
-            config.min_position_mm().into(),
-            config.max_position_mm().into(),
+            config.min_position_uu().into(),
+            config.max_position_uu().into(),
         );
         binder.limit(axis, Quantity::Position, travel);
         // Zero would latch a setpoint the drive can never reach.
-        let speed = Limits::between(1, config.max_speed_mm_s());
-        let acceleration = Limits::between(1, config.max_acceleration_mm_s2());
+        let speed = Limits::between(1, config.speed_max_uu.into());
+        let acceleration = Limits::between(1, config.accel_max_uu.into());
         binder.limit(axis, Quantity::Speed, speed);
         binder.limit(axis, Quantity::Acceleration, acceleration);
         for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {

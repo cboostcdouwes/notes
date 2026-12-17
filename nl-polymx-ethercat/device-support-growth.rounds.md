@@ -877,3 +877,47 @@ the same kind of thing, a conversion between the device's value and the value wi
 of the machine (wiring, mechanics), not of the device model. A range is a constraint, not a conversion, but it
 is written on one side of the conversion and so follows wherever the conversion is applied. Put to you: apply
 every conversion below the function blocks, or in the front end. Nothing decided.
+
+**Conversions come from the machine (2026-12-17).** You: "These seem like machine-specific details in the
+realtime/driver part, I'd rather have them specified from the machine, as some axes could also be nonlinear (for
+example with a linkage)." Taken as a direction and a requirement (a conversion can be nonlinear), recorded in
+`server-architecture.unsettled.md`, open point 15. Put to you: two shapes (a conversion the machine attaches to
+a signal and the cycle applies at the driver's edge; a virtual signal with function blocks), and the question
+what speed means on a nonlinear axis. Nothing built; the drivers still convert.
+
+**Where conversions run (2026-12-17).** You: "Function blocks should only be for things that absolutely have to
+be hard realtime, I think things like conversons could maybe be better handled in an abstraction layer in the
+frontend, but that means function blocks get raw driver values. What would the signal hook entail?" Answered
+with what the hook costs in the draft (machine code on the cycle thread for every converted signal in every
+period, two call sites, two sets of limits, a round trip that integers do not keep exact), and a third shape put
+to you: the conversion is a plain value of the machine crate, a layer between the port and the front end applies
+it for clients, and a function block that needs the meaning calls it itself. Nothing decided, nothing built.
+
+**Example code for the signal hook (2026-12-17).** You: "The raw values in the function blocks seems prone to
+errors, give me some example code for the signal hook". Given in the chat as a sketch, not compiled and not in
+the draft: the machine attaches a conversion to a signal before its function blocks (an inverted input, a
+linear axis, an axis behind a linkage); an axis's conversion takes the whole command with the drive's reading
+of the period; the cycle converts in its one write path and once per period after decoding. Nothing decided.
+
+**The signal hook built (2026-12-17).** You: "Yes, build the hook in the draft. A command on a linkage with a
+constant velocity would be provided by virtual signals and function blocks, so that is workable already."
+Done:
+- The draft, `crates/ethercat-realtime/src/convert.rs`: `DigitalConversion`, `AxisConversion`, `Inverted`,
+  `Linear`, attached with `Config::convert`. The cycle converts in its one write path (`Core::to_device`) and
+  wherever a value is read (`Core::shown`: a function block's read, the published state, a change event).
+- Against the sketch shown to you: a conversion takes `&self`, so it keeps no state; an axis's conversion is
+  called for `MoveTo` and `MoveProfile` only, so it cannot refuse a stop; `Linear::new` takes a non-zero count
+  per unit.
+- The iX7NH driver works in the drive's units; its mm code and `uu_per_mm` are gone. The terminal driver and
+  the EK1960 driver lost `active_low`.
+- Claude's choices, listed for your review in `server-architecture.unsettled.md`, open point 15: the
+  machine-file utility reads `active_low` and attaches the inversion, for outputs too; the EK1960's stop
+  trigger got a key of its own, `stop_on_rise`; the iX7NH's table states the travel in the drive's units; no
+  conversion yet for an analog output or a measurement.
+- `polymx-machine`: the translation writes the sled's table in the drive's units and keeps `uu_per_mm` for
+  `conversions()`, which attaches `Linear` to the sled. The machine's tests on 0.0.5's own files pass in mm.
+- `server-architecture.md`: a section *Conversions*; the later sections moved up one number.
+- Tests: one per rule of the hook; two of them checked by breaking the rule they state. The workspace's tests
+  pass.
+- Found while building: a converted output reads at the start what its wire's start level means, so an output
+  that is true when its wire is low starts true.

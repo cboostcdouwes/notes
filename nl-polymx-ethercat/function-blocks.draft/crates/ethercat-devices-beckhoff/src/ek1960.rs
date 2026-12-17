@@ -406,14 +406,14 @@ pub struct Ek1960Wiring {
     /// Standard signals only: the server writes the channel instead of reading it.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub output: bool,
-    /// Inputs only: the signal is true when its bit is low.
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub active_low: bool,
     /// Inputs only, at most one per device: the input whose fall marks the period the
     /// `at_stop` blocks are latched in, for finding the cause of a stop. 0.0.5's
     /// `[safety] trigger`.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub stop_trigger: bool,
+    /// The stop trigger only: the stop is marked in the period its bit rises, not falls.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub stop_on_rise: bool,
     pub state: Option<EntryAddress>,
     pub diag: Option<EntryAddress>,
     /// Blocks only: the block as it was in the period the stop trigger last fell.
@@ -424,7 +424,7 @@ pub struct Ek1960Wiring {
 /// What one of the device's targets reads or drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wired {
-    Input { channel: usize, active_low: bool },
+    Input { channel: usize },
     Output { channel: usize },
     /// Index into the device's blocks.
     Block { block: usize },
@@ -436,8 +436,8 @@ enum Wired {
 struct Trigger {
     /// The trigger's channel among the standard inputs.
     channel: usize,
-    /// Whether the trigger reads true when its bit is low.
-    active_low: bool,
+    /// Whether the bit's rise marks the stop, not its fall.
+    on_rise: bool,
 }
 
 /// Every EK1960 the profile names.
@@ -565,10 +565,10 @@ fn bind_signal(
                     "{direction} channel {channel} is already used by another signal"
                 )));
             }
+            if wiring.stop_on_rise && !wiring.stop_trigger {
+                return Err(entry.error("stop_on_rise is for the stop trigger"));
+            }
             if output {
-                if wiring.active_low {
-                    return Err(entry.error("active_low is for inputs"));
-                }
                 if wiring.stop_trigger {
                     return Err(entry.error("stop_trigger is for inputs"));
                 }
@@ -577,13 +577,10 @@ fn bind_signal(
                 Ok(None)
             } else {
                 binder.target(entry, TargetKind::DigitalIn, Value::Digital(false))?;
-                wired.push(Wired::Input {
-                    channel,
-                    active_low: wiring.active_low,
-                });
+                wired.push(Wired::Input { channel });
                 Ok(wiring.stop_trigger.then_some(Trigger {
                     channel,
-                    active_low: wiring.active_low,
+                    on_rise: wiring.stop_on_rise,
                 }))
             }
         }
@@ -591,10 +588,7 @@ fn bind_signal(
             if wiring.output {
                 return Err(entry.error("output is for standard signals"));
             }
-            if wiring.active_low {
-                return Err(entry.error("active_low is for inputs"));
-            }
-            if wiring.stop_trigger {
+            if wiring.stop_trigger || wiring.stop_on_rise {
                 return Err(entry.error("stop_trigger is for inputs"));
             }
             binder.target(
@@ -686,7 +680,7 @@ impl Ek1960 {
             return false;
         };
         let bit = levels.checked_shr(trigger.channel as u32).unwrap_or(0) & 1 != 0;
-        let high = bit != trigger.active_low;
+        let high = bit != trigger.on_rise;
         let level = if high { TRIGGER_HIGH } else { TRIGGER_LOW };
         let fell = std::mem::replace(&mut self.trigger_level, level) == TRIGGER_HIGH && !high;
         if fell {
@@ -738,13 +732,9 @@ impl Device for Ek1960 {
                 })
             };
             match *wired {
-                Wired::Input {
-                    channel,
-                    active_low,
-                } => io.set(
-                    target,
-                    Value::Digital((levels >> channel & 1 != 0) != active_low),
-                ),
+                Wired::Input { channel } => {
+                    io.set(target, Value::Digital(levels >> channel & 1 != 0))
+                }
                 Wired::Output { .. } => io.touch(target),
                 Wired::Block { block } => io.set(target, status(block)),
                 Wired::AtStop { block } => {

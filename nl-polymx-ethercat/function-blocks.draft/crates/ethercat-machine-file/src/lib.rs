@@ -3,11 +3,15 @@
 //! `main` loads its file here, adds its function blocks to the configuration in code, and
 //! starts. Nothing of a function block is in the file.
 //!
+//! A signal's `active_low` is the machine's wiring, not its device's: the utility attaches it to
+//! the signal as a conversion, and the device's driver never sees it.
+//!
 //! What a device's table and a signal's table hold beyond the fields below is the device
 //! model's own: its [`Factory::Config`] and [`Factory::Wiring`], read with their `Deserialize`.
 //! [`Families`] lists the device models a file may name.
 
-use ethercat_realtime::{Config, Factory};
+use ethercat_port::TargetKind;
+use ethercat_realtime::{Config, Factory, Inverted};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -55,6 +59,8 @@ pub struct Signal {
     /// Optional in the file; when given it must be the kind the device declares for the signal.
     pub kind: Option<String>,
     pub group: Option<String>,
+    /// The signal is true when its wire is low. For a digital signal, read or driven.
+    pub active_low: bool,
     /// The rest of the `[signal.<name>]` table: what wires the signal to its device.
     pub config: toml::Table,
 }
@@ -245,6 +251,14 @@ impl Machine {
                 .and_then(|device| u16::try_from(device).ok());
             let kind = take_string(&mut config, "kind", &name, &mut errors);
             let group = take_string(&mut config, "group", &name, &mut errors);
+            let active_low = match take(&mut config, "active_low") {
+                None => false,
+                Some(toml::Value::Boolean(active_low)) => active_low,
+                Some(_) => {
+                    errors.push(format!("{name}: `active_low` must be true or false"));
+                    false
+                }
+            };
             let Some(device) = device else {
                 errors.push(format!("{name}: needs `device = <ring position>`"));
                 continue;
@@ -257,6 +271,7 @@ impl Machine {
                 device,
                 kind,
                 group,
+                active_low,
                 config,
             });
         }
@@ -303,6 +318,26 @@ impl Machine {
                 .filter(|signal| signal.device == device.position)
                 .collect();
             family.add(&mut config, device, &signals);
+        }
+        for signal in self.signals.iter().filter(|signal| signal.active_low) {
+            let declared = config.targets().iter().find(|target| target.name == signal.name);
+            match declared.map(|target| target.kind) {
+                Some(TargetKind::DigitalIn) => {
+                    let input = config.input(&signal.name);
+                    config.convert(input, Inverted);
+                }
+                Some(TargetKind::DigitalOut) => {
+                    let output = config.output(&signal.name);
+                    config.convert(output, Inverted);
+                }
+                Some(kind) => config.problem(format_args!(
+                    "{}: active_low is for a digital signal, not a {}",
+                    signal.name,
+                    kind.name()
+                )),
+                // Its device was not added, and the configuration holds that problem.
+                None => {}
+            }
         }
         config
     }

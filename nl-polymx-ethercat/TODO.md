@@ -119,6 +119,10 @@
       supervision as a function block with a guard (`crates/polymx-machine/tests/machine.rs`).
       Generic limits (2026-12-17): built for analog counts and for an axis's position, speed and acceleration
       (iX7NH and ECOMODUL). Not built: a sensor's measuring range, limits of a numeric virtual signal.
+      Conversions (2026-12-17): built. `config.convert`, `Inverted`, `Linear`; the iX7NH and the Beckhoff
+      drivers work in device values. To review: the four choices under open point 15 of
+      `server-architecture.unsettled.md`. Not built: a conversion for an analog output or a measurement; the
+      light lift's own conversion.
       Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).
 - [ ] End-to-end latency test for a client (the user's pick, 2026-12-16): a client writes the looped output and
       watches the looped input over gRPC, so the write, its outcome and the change event are all in the path.

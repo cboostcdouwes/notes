@@ -1,6 +1,7 @@
 //! What a function block is called with: [`Io`] reads and sets any signal, wired or virtual,
 //! through the typed handles the configuration gave out.
 
+use crate::convert::Conversion;
 use crate::device::{DeviceIo, DeviceSlot, Local};
 use ethercat_port::{
     AxisCommand, AxisReading, Limits, Measurement, Quantity, Reading, Reason, TargetId, Value,
@@ -63,24 +64,54 @@ pub(crate) struct Core {
     pub bindings: Vec<Binding>,
     /// Per target, whether its value is the server's own state and so always known.
     pub always_known: Vec<bool>,
-    /// Per target, the limits of its quantities.
+    /// Per target, the limits of its quantities as the description shows them.
     pub limits: Vec<Box<[(Quantity, Limits)]>>,
+    /// Per target, its conversion with the limits its driver stated. A reading holds the
+    /// device's value; a converted target's is converted wherever it is read.
+    pub conversions: Vec<Option<(Conversion, Box<[(Quantity, Limits)]>)>>,
     pub devices: Vec<DeviceSlot>,
 }
 
+/// Whether every quantity of a value is within the limits stated for it.
+fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
+    let mut within = true;
+    value.quantities(|quantity, amount| {
+        let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
+        within &= of_quantity.into_iter().all(|(_, limits)| limits.contains(amount));
+    });
+    match within {
+        true => Ok(()),
+        false => Err(Reason::OutOfRange),
+    }
+}
+
 impl Core {
-    /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
-    /// outside the target's limits is rejected before its owner sees it.
-    pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
-        let limits = &self.limits[usize::from(target)];
-        let mut within = true;
-        value.quantities(|quantity, amount| {
-            let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
-            within &= of_quantity.into_iter().all(|(_, limits)| limits.contains(amount));
-        });
-        if !within {
-            return Err(Reason::OutOfRange);
+    /// A target's value as function blocks and clients see it.
+    pub fn shown(&self, target: TargetId) -> Value {
+        let value = self.readings[usize::from(target)].value;
+        match &self.conversions[usize::from(target)] {
+            Some((conversion, _)) => conversion.from_device(value),
+            None => value,
         }
+    }
+
+    /// A value written to a target, as the target's owner takes it. A value outside the
+    /// target's limits is rejected; so is one its conversion refuses, and one that is outside
+    /// the limits of the target's driver once converted.
+    pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
+        within(&self.limits[usize::from(target)], &value)?;
+        let Some((conversion, device_limits)) = &self.conversions[usize::from(target)] else {
+            return Ok(value);
+        };
+        let value = conversion.to_device(value, self.readings[usize::from(target)].value)?;
+        within(device_limits, &value)?;
+        Ok(value)
+    }
+
+    /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
+    /// [`to_device`](Self::to_device) rejects doesn't reach the owner.
+    pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
+        let value = self.to_device(target, value)?;
         let Binding { owner, local } = self.bindings[usize::from(target)];
         match owner {
             Owner::Device(device) => {
@@ -136,7 +167,7 @@ impl Io {
         let reading = core.readings[usize::from(target)];
         let known =
             core.always_known[usize::from(target)] || reading.fresh_at == Some(core.period);
-        (reading.value, known)
+        (core.shown(target), known)
     }
 
     fn write(&self, target: TargetId, value: Value) -> Result<(), Reason> {

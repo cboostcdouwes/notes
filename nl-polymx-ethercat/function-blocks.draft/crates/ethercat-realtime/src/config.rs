@@ -7,12 +7,14 @@
 //! used, because that start fails.
 
 use crate::bind::{Binder, Signal};
+use crate::convert::{Attached, Conversion, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Local};
 use crate::io::{
     AnalogOutput, Axis, Binding, Input, Io, Measured, Output, Owner, SequenceIo, Virtual,
 };
 use ethercat_port::{
-    Command, FunctionId, FunctionInfo, Origin, TargetId, TargetInfo, TargetKind, Value,
+    Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind,
+    Value,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -47,6 +49,8 @@ pub struct Config {
     pub(crate) targets: Vec<TargetInfo>,
     pub(crate) initial: Vec<Value>,
     pub(crate) bindings: Vec<Binding>,
+    /// The conversions attached to targets, each with the limits the target's driver stated.
+    pub(crate) conversions: Vec<(Converted, Vec<(Quantity, Limits)>)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, EveryCycle)>,
@@ -81,6 +85,7 @@ impl Config {
                 owner: Owner::Reading,
                 local: 0,
             }],
+            conversions: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
             every_command: Vec::new(),
@@ -234,6 +239,33 @@ impl Config {
             ));
         }
         id as TargetId
+    }
+
+    // -- conversions --
+
+    /// Attaches a conversion to a device's signal. From then on every function block and every
+    /// client reads and sets the signal converted, and its description shows the conversion's
+    /// unit and limits; the signal's driver keeps the device's values.
+    pub fn convert<C, H: Convertible<C>>(&mut self, handle: H, conversion: C) {
+        let Attached { converted, unit } = handle.attach(conversion);
+        let target = usize::from(converted.target);
+        let name = &self.targets[target].name;
+        if !matches!(self.bindings[target].owner, Owner::Device(_)) {
+            self.errors
+                .push(format!("{name}: only a device's signal takes a conversion"));
+            return;
+        }
+        if self.conversions.iter().any(|(other, _)| other.target == converted.target) {
+            self.errors.push(format!("{name} already has a conversion"));
+            return;
+        }
+        let info = &mut self.targets[target];
+        let device = std::mem::take(&mut info.limits);
+        if let Conversion::Axis(conversion) = &converted.conversion {
+            info.limits = conversion.limits(&device);
+        }
+        info.unit = unit.or(info.unit);
+        self.conversions.push((converted, device));
     }
 
     // -- virtual signals --

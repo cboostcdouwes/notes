@@ -12,7 +12,8 @@ use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_devices_micro_epsilon::{Ilr1040, SimIlr1040};
 use ethercat_machine_file::{Families, Machine};
-use ethercat_realtime::{Config, SimDevice, mutually_exclusive};
+use ethercat_realtime::{Config, Linear, SimDevice, mutually_exclusive};
+use std::num::NonZeroU32;
 use toml::{Table, Value};
 
 /// Every device model the machine's file may name.
@@ -69,6 +70,8 @@ pub fn at_stop(block: &str) -> String {
 pub struct Translated {
     pub machine: String,
     pub interlocks: Vec<Interlock>,
+    /// The sled drive's units per millimetre: 0.0.5's `uu_per_mm`.
+    pub sled_uu_per_mm: NonZeroU32,
     pub dropped: Vec<String>,
 }
 
@@ -77,6 +80,28 @@ pub struct Translated {
 pub struct Interlock {
     pub name: String,
     pub members: Vec<String>,
+}
+
+/// Attaches the machine's conversions to its configuration: the sled is commanded and read in
+/// millimetres.
+pub fn conversions(config: &mut Config, translated: &Translated) {
+    let sled = config.axis(SLED);
+    config.convert(sled, Linear::new(translated.sled_uu_per_mm, "mm"));
+}
+
+/// The sled drive's table, in the drive's units, from 0.0.5's `axis.toml`, which gives the
+/// travel in millimetres.
+fn sled_axis(axis: &Table, uu_per_mm: i64) -> Result<Table, String> {
+    let mut out = Table::new();
+    for (key, value) in axis.iter().filter(|(key, _)| *key != "uu_per_mm") {
+        match key.strip_suffix("_mm") {
+            Some(length) => {
+                out.insert(format!("{length}_uu"), (integer(axis, key)? * uu_per_mm).into())
+            }
+            None => out.insert(key.clone(), value.clone()),
+        };
+    }
+    Ok(out)
 }
 
 /// Adds the machine's function blocks to its configuration.
@@ -191,6 +216,9 @@ pub fn translate(
     let mut signals = Table::new();
     let mut safety_position = None;
     let mut stop_trigger = None;
+    let uu_per_mm = integer(&axis, "uu_per_mm")?;
+    let sled_uu_per_mm = u32::try_from(uu_per_mm).ok().and_then(NonZeroU32::new);
+    let sled_uu_per_mm = sled_uu_per_mm.ok_or("axis.uu_per_mm must be above 0")?;
 
     let subdevices = machine
         .get("subdevice")
@@ -218,7 +246,7 @@ pub fn translate(
         // 0.0.5 names the drive by what it reports on the ring.
         if model.starts_with("iX7NH") {
             device.insert("model".into(), "iX7NH".into());
-            device.extend(axis.clone());
+            device.extend(sled_axis(&axis, uu_per_mm)?);
             signals.insert(SLED.into(), on_device(&[]));
         } else {
             device.insert("model".into(), model.into());
@@ -269,6 +297,10 @@ pub fn translate(
         let mut input = signal(name, input, &wiring, &mut dropped);
         if stop_trigger == Some(name.as_str()) {
             input.insert("stop_trigger".into(), true.into());
+            // 0.0.5 has the trigger fall when the signal does, whatever its wiring.
+            if input.get("active_low").and_then(Value::as_bool) == Some(true) {
+                input.insert("stop_on_rise".into(), true.into());
+            }
         }
         signals.insert(name.clone(), input.into());
     }
@@ -316,6 +348,7 @@ pub fn translate(
     Ok(Translated {
         machine: toml::to_string(&out).map_err(|error| error.to_string())?,
         interlocks,
+        sled_uu_per_mm,
         dropped,
     })
 }

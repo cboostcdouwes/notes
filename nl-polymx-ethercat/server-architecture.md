@@ -67,6 +67,7 @@ front ends, and separation of concerns.
 | Function block | Code of the machine that runs in the cycle. It can do anything a client can, and more. |
 | Guard | A function block that can reject commands. Mostly for machine protection. |
 | Virtual signal | A signal that no terminal backs. It exists only in the server, and holds a value like any sensor or output does. |
+| Conversion | A pure function the machine attaches to a device's signal. Function blocks and clients see the converted value; the driver keeps the device's own. |
 | Port | The interface between the realtime part and the front end. |
 | Front end | The part that serves clients over a protocol. |
 | Machine protection | What the server does to protect the machine and the process. Personnel safety is the wiring and the EK1960's program; no part of this design claims it. |
@@ -112,6 +113,7 @@ tests of those.
 | Drivers written against EtherCrab's types | Drivers reach the ring through the bus interface: EtherCrab, or a simulated ring |
 | The `Simulated` driver and `machine-simulated.toml` | A simulated device per model below the real driver, so the real driver is what runs in a test |
 | One gRPC service per device: `Io`, `Sled`, `LightLift`, ... | Named targets of a fixed set of kinds. The kinds are in the protocol; the names come from the machine |
+| `active_low` applied in a driver; the sled's driver working in mm with `uu_per_mm` | A driver works in its device's values only. The machine attaches a conversion to the signal |
 | The server reads the machine file | A utility reads it and gives the realtime part a configuration. Signal names and wiring stay in the file |
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
@@ -126,7 +128,7 @@ The machine's `main` constructs the server as local values and starts it. Nothin
 1. Reads its arguments.
 2. Has the machine-file utility turn the file into a configuration, giving it the device families the file may
    name. The bus is not touched.
-3. Adds its function blocks to the configuration, in code.
+3. Attaches its conversions and adds its function blocks to the configuration, in code.
 4. Opens a bus: the real one on an interface, or a simulated ring.
 5. Starts the realtime part with the configuration and the bus. This returns the port and a handle on the
    cycle thread.
@@ -141,7 +143,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     // 2. Machine file -> configuration. No bus.
     let mut config = ethercat_machine_file::load(&args.machine, &families())?;
 
-    // 3. Function blocks, in code.
+    // 3. Conversions and function blocks, in code.
+    conversions(&mut config);
     function_blocks(&mut config);
 
     // 4, 5. The bus, then the realtime part. The port and the cycle handle are local values.
@@ -384,7 +387,69 @@ fn flipper_hold(config: &mut Config) {
 The server does not track who set such a signal. Any client may write it, the panel included; that one client
 writes a given signal is arranged between the clients.
 
-## 9. The machine file
+## 9. Conversions
+
+A driver works in its device's values only: the level on the wire, the drive's own units. What a value means is
+a fact of the machine, of its wiring and its mechanics, so the machine states it: as a conversion attached to
+the signal, before the start.
+
+```rust
+// Provisional names.
+fn conversions(config: &mut Config, geometry: &LiftGeometry) {
+    // An input that is true when its wire is low.
+    let pressed = config.input("RobotGripperPressed");
+    config.convert(pressed, Inverted);
+
+    // An axis whose position is proportional to the drive's.
+    let sled = config.axis("Sled");
+    config.convert(sled, Linear::new(uu_per_mm, "mm"));
+
+    // An axis behind a linkage: the machine's own conversion.
+    let lift = config.axis("LightLift");
+    config.convert(lift, Linkage::new(geometry));
+}
+```
+
+`Inverted` and `Linear` come with the generic server. A machine writes its own where neither fits:
+
+```rust
+// Provisional names.
+pub trait DigitalConversion: Send + 'static {
+    /// The level on the wire, to what function blocks and clients see.
+    fn from_device(&self, level: bool) -> bool;
+    /// What a function block or a client sets, to the level on the wire.
+    fn to_device(&self, level: bool) -> bool;
+}
+
+pub trait AxisConversion: Send + 'static {
+    /// The unit of the converted positions; speeds are that per second.
+    fn unit(&self) -> &'static str;
+    /// The drive's reading, to what function blocks and clients see.
+    fn reading(&self, device: AxisReading) -> AxisReading;
+    /// A move as a function block or a client gives it, to the move the drive gets.
+    /// `now` is the drive's last reading, in the drive's values.
+    fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
+    /// The limits the description shows, from the limits the drive's driver stated.
+    fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
+}
+```
+
+- **One value above the driver.** Function blocks and clients read and set a converted signal converted, under
+  its one name. Nothing above the driver sees the device's value, so a guard and a client cannot disagree about
+  a signal.
+- **A conversion is a pure function.** It runs on the cycle thread, at every read of the signal and every write
+  to it, and keeps no state. The realtime rules of a function block hold for it.
+- **An axis's conversion is asked for a move only.** Every other command, a stop or a home for instance,
+  reaches the drive as given. A conversion cannot keep a stop from the drive.
+- **Limits.** The driver states the device's limits in the device's values. The description shows what the
+  conversion makes of them, with the conversion's unit. A move is checked against the described limits before
+  it is converted and against the driver's limits after.
+- **A converted output starts at what its wire's start level means.** An output that is true when its wire is
+  low reads true at the start.
+- **Not a conversion:** anything that needs more than one command or more than one signal, such as a move at
+  constant speed behind a linkage. That is a virtual signal with function blocks.
+
+## 10. The machine file
 
 The machine file stays, and with it rewiring without a rebuild: which signal sits on which channel, and the
 signal's name, come from the file.
@@ -427,7 +492,7 @@ pub struct Ek1960Config {
 
 ## TODO: section about the device family interface: how a driver is written and added
 
-## 10. The bus
+## 11. The bus
 
 The realtime part reaches the ring through one interface with two implementations: the real ring through
 EtherCrab, and a simulated ring. Nothing outside the real implementation names an EtherCrab type.
@@ -488,7 +553,7 @@ let (bus, sim) = SimBus::with_ring(simulated_devices, config.period());
 
 The real implementation has not met hardware yet.
 
-## 11. One cycle
+## 12. One cycle
 
 1. Exchange with the ring.
 2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known.
@@ -499,7 +564,9 @@ The real implementation has not met hardware yet.
 
 A function block sees an input one exchange after it changed, and what it sets leaves with the next exchange.
 
-## 12. The port
+A conversion is no step of its own: it runs wherever a converted signal is read or written in steps 3, 4 and 6.
+
+## 13. The port
 
 The port is the one interface between the realtime part and a front end. It has one owner on each side: the
 cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
@@ -676,8 +743,9 @@ pub struct Limits {
 | Measurement | The measured value | What the sensor can measure |
 | Virtual signal that holds a number | Its value | What a client may write |
 
-- A device's driver states the limits of its targets when it is bound, from the device's configuration. A
-  virtual signal gets its limits where it is created.
+- A device's driver states the limits of its targets when it is bound, from the device's configuration and in
+  the device's values. Where the machine attached a conversion, the description shows them converted (see
+  *Conversions*). A virtual signal gets its limits where it is created.
 - The cycle checks them, in one place: a command, or a function block's `set`, outside the limits of its target
   is rejected as out of range before it reaches the device. A driver does not repeat the check.
 - A value outside a limit is rejected, never lowered to it. 0.0.5 lowers a move's speed and acceleration to the
@@ -709,7 +777,7 @@ For the port as a whole:
 
 ## TODO: section about the front end, the client protocol and the Python client
 
-## 13. A client that goes quiet
+## 14. A client that goes quiet
 
 The generic server does nothing when a client goes quiet: outputs and virtual signals keep their values.
 Whether anything is supervised, and what its fallback is, is the machine's choice, and a machine that wants it
@@ -765,11 +833,11 @@ supervision(&mut config, &[("FlipperVacuum", false)]);
 
 ## TODO: section about failures and who notices them
 
-## TODO: section about machine logic above the port: the light lift as one axis, units, the stop record
+## TODO: section about machine logic above the port: the light lift as one axis, the stop record
 
 ## TODO: section about diagnostics and SDO access beyond a read
 
-## 14. Testing without hardware
+## 15. Testing without hardware
 
 The whole stack runs without hardware, on the real driver code. Per device model there is a simulated device
 below the driver, and the bus is an interface with the real ring and a simulated ring behind it.

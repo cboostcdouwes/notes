@@ -418,10 +418,10 @@ fn a_trigger_that_rises_or_stays_records_nothing() {
 }
 
 #[test]
-fn an_active_low_trigger_falls_when_its_bit_rises() {
+fn a_trigger_on_the_rise_marks_the_stop_when_its_bit_rises() {
     let text = SAFETY.replace(
         "channel = 0\ngroup = \"Safety\"",
-        "channel = 0\nactive_low = true\ngroup = \"Safety\"",
+        "channel = 0\nstop_on_rise = true\ngroup = \"Safety\"",
     );
     let mut rig = started_on(&text, |_| ());
     rig.step();

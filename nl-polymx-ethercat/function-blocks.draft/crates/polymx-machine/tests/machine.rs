@@ -11,8 +11,8 @@ use ethercat_machine_file::Machine;
 use ethercat_realtime::{Config, Refusal, SequenceIo, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig};
 use polymx_machine::{
-    LIGHTS, PERIOD_US, SLED, Translated, at_stop, distance, function_blocks, simulated_ring,
-    translate,
+    LIGHTS, PERIOD_US, SLED, Translated, at_stop, conversions, distance, function_blocks,
+    simulated_ring, translate,
 };
 
 #[global_allocator]
@@ -60,7 +60,9 @@ fn machine_file() -> String {
 fn config(machine: &str) -> Config {
     let mut config = ethercat_machine_file::config(machine, &polymx_machine::families())
         .expect("the machine file loads");
-    function_blocks(&mut config, &translated().interlocks);
+    let translated = translated();
+    conversions(&mut config, &translated);
+    function_blocks(&mut config, &translated.interlocks);
     config
 }
 
@@ -219,6 +221,49 @@ fn the_translated_machine_file_loads_and_names_every_signal_of_the_0_0_5_file() 
     let subdevices = source["subdevice"].as_array().unwrap().len();
     // 0.0.5 leaves the coupler undeclared.
     assert_eq!(machine.devices.len(), subdevices + 1);
+}
+
+#[test]
+fn the_sleds_table_is_translated_to_the_drives_units_and_its_scale_is_kept_for_the_conversion() {
+    let axis: toml::Table = read("axis.toml").parse().unwrap();
+    let source = |key: &str| axis[key].as_integer().unwrap();
+    let translated = translated();
+    let machine = Machine::parse(&translated.machine).unwrap();
+    let sled = machine.signals.iter().find(|signal| signal.name == SLED).unwrap();
+    let drive = &machine.device(sled.device).unwrap().config;
+
+    assert_eq!(i64::from(translated.sled_uu_per_mm.get()), source("uu_per_mm"));
+    assert!(!drive.contains_key("uu_per_mm"));
+    for length in ["axis_length", "safety_margin", "max_travel"] {
+        assert_eq!(
+            drive[&format!("{length}_uu")].as_integer().unwrap(),
+            source(&format!("{length}_mm")) * source("uu_per_mm"),
+            "{length}"
+        );
+    }
+}
+
+#[test]
+fn an_active_low_stop_trigger_is_translated_to_a_trigger_on_the_rise() {
+    let source: toml::Table = read("machine.toml").parse().unwrap();
+    let trigger = source["safety"]["trigger"].as_str().unwrap();
+    let table = format!("[input.{trigger}]\n");
+    let wired_low = read("machine.toml").replace(&table, &format!("{table}active_low = true\n"));
+    let translated = translate(
+        &wired_low,
+        &read("axis.toml"),
+        &read("light-lift.toml"),
+        PERIOD_US,
+    );
+    let machine = Machine::parse(&translated.unwrap().machine).unwrap();
+    let signal = |name: &str| machine.signals.iter().find(|signal| signal.name == name).unwrap();
+    let on_rise = |name: &str| signal(name).config.get("stop_on_rise").and_then(|v| v.as_bool());
+
+    assert!(signal(trigger).active_low);
+    assert_eq!(on_rise(trigger), Some(true));
+    let as_wired = Machine::parse(&machine_file()).unwrap();
+    let unchanged = as_wired.signals.iter().find(|signal| signal.name == trigger).unwrap();
+    assert_eq!(unchanged.config.get("stop_on_rise"), None);
 }
 
 #[test]
