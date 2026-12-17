@@ -337,6 +337,19 @@ impl BusMailbox for EthercrabMailbox {
         .map(|bytes| bytes.to_vec())
         .map_err(|error| MailboxError::Bus(error.to_string()))
     }
+
+    fn sdo_write(
+        &mut self,
+        position: u16,
+        index: u16,
+        sub: u8,
+        data: &[u8],
+    ) -> Result<(), MailboxError> {
+        with_device!(self, position, |device| block_on(
+            device.sdo_write(index, sub, data)
+        ))?
+        .map_err(|error| MailboxError::Bus(error.to_string()))
+    }
 }
 
 fn error(error: ethercrab::error::Error) -> BusError {

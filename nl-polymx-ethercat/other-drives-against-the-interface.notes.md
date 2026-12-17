@@ -73,3 +73,6 @@
 - BusMailbox (runtime) serves only port client SDO reads (cycle.rs MailboxServer); Device has no runtime mailbox hook.
 - convert.rs Linear scales position, speed, acceleration with the same ratio; torque passes through.
 - ethercrab_bus.rs never calls configure_dc_sync / set_dc_sync / tx_rx_dc.
+
+Since 2026-12-18 the lines on the iX7NH and the ECOMODUL above no longer describe the draft's drivers: see
+*Axis commands on both drives* in `server-architecture.unsettled.md`.

@@ -67,6 +67,10 @@ pub const LIGHTS: [&str; 2] = ["Light1", "Light2"];
 pub fn distance(port: usize) -> String {
     format!("Distance{port}")
 }
+/// That sensor's own grade of its distance.
+pub fn distance_quality(port: usize) -> String {
+    format!("Distance{port}Quality")
+}
 /// A safety block's reading as of the last stop.
 pub fn at_stop(block: &str) -> String {
     format!("{block}_AtStop")
@@ -344,7 +348,13 @@ pub fn translate(
                     sensor.insert("port".into(), port.into());
                     sensor.insert("sensor".into(), "ILR1040".into());
                     fitted.push(Value::Table(sensor));
-                    signals.insert(distance(port as usize), on_device(&[("port", port.into())]));
+                    for (name, signal) in [
+                        (distance(port as usize), "distance"),
+                        (distance_quality(port as usize), "quality"),
+                    ] {
+                        let wiring = [("port", port.into()), ("signal", signal.into())];
+                        signals.insert(name, on_device(&wiring));
+                    }
                 }
                 device.insert("sensors".into(), fitted.into());
             }

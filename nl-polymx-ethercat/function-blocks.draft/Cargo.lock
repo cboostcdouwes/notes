@@ -444,6 +444,7 @@ dependencies = [
  "heapless",
  "libc",
  "log",
+ "rtrb",
 ]
 
 [[package]]

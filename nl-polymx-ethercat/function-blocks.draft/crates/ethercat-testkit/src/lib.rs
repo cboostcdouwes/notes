@@ -6,7 +6,8 @@ use ethercat_port::{
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
-    Config, Cycle, RealtimeConfig, SimBus, SimHandle, StartError, Started, build,
+    Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, SimMailbox, StartError,
+    Started, build,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -15,6 +16,8 @@ use std::collections::HashMap;
 /// A cycle on a simulated ring, stepped by the test, with its port read after every step.
 pub struct Rig {
     pub cycle: Cycle<SimBus>,
+    /// Carries out what was asked of the mailbox before every step, on the stepping thread.
+    pub mailbox: MailboxServer<SimMailbox>,
     pub port: Port,
     pub sim: SimHandle,
     pub state: Option<State>,
@@ -40,9 +43,14 @@ impl Rig {
         realtime: &RealtimeConfig,
     ) -> Result<Rig, StartError> {
         let (bus, sim) = SimBus::with_ring(ring, config.period());
-        let Started { cycle, port, .. } = build(config, bus, realtime)?;
+        let Started {
+            cycle,
+            port,
+            mailbox,
+        } = build(config, bus, realtime)?;
         Ok(Rig {
             cycle,
+            mailbox,
             port,
             sim,
             state: None,
@@ -53,6 +61,7 @@ impl Rig {
     }
 
     pub fn step(&mut self) {
+        self.mailbox.serve_pending();
         self.cycle.step(0);
         self.read();
     }
@@ -164,6 +173,7 @@ impl Rig {
     /// Runs one period and returns how many allocations its step made. The test binary must
     /// install [`CountingAllocator`] as its global allocator.
     pub fn step_counting_allocations(&mut self) -> u64 {
+        self.mailbox.serve_pending();
         let allocations = count_allocations(|| self.cycle.step(0));
         self.read();
         allocations

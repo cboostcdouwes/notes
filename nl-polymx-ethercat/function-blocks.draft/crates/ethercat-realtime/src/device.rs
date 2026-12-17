@@ -6,6 +6,7 @@
 
 use crate::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
+use crate::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
 use ethercat_port::{Limits, Quantity, Reading, Reason, TargetId, Value};
 use std::num::NonZeroU32;
 
@@ -82,6 +83,20 @@ pub trait Device: Send + 'static {
     /// or block.
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo);
 
+    /// The answer to the transfer the device asked for with [`DeviceIo::sdo_read`] or
+    /// [`DeviceIo::sdo_write`]: the object's bytes for a read, none for a write. Called in a
+    /// later period than the asking, after decode and before the commands, also when that
+    /// period's exchange failed. A reading set here counts as arrived in this period. Must not
+    /// allocate or block.
+    fn sdo_done(
+        &mut self,
+        _index: u16,
+        _sub: u8,
+        _answer: Result<&[u8], SdoError>,
+        _io: &mut DeviceIo,
+    ) {
+    }
+
     /// A client's command or a function's set for one of the device's targets. The value is of
     /// a variant the target's kind takes. Either level of a digital output and an axis's stop
     /// are taken in every state: a function sets them without an answer. Must not allocate or
@@ -101,13 +116,25 @@ pub trait Device: Send + 'static {
     fn encode(&mut self, _outputs: &mut [u8]) {}
 }
 
-/// A device's side of one period: the readings of the targets it declared.
+/// A device's side of one period: the readings of the targets it declared, and SDO access to
+/// its own object dictionary.
 pub struct DeviceIo<'a> {
     pub(crate) period: u64,
-    /// True in decode, where a set reading was carried by this period's exchange.
+    /// True where a set reading arrived in this period: in decode, by the exchange, and in an
+    /// SDO's answer.
     pub(crate) decoding: bool,
     pub(crate) targets: &'a [TargetId],
     pub(crate) readings: &'a mut [Reading],
+    pub(crate) sdo: SdoAccess<'a>,
+}
+
+/// What a device's transfers go out through.
+pub(crate) struct SdoAccess<'a> {
+    pub mail: &'a mut DeviceMail,
+    /// Whether the device's transfer has no answer yet.
+    pub pending: &'a mut bool,
+    pub slot: u16,
+    pub position: u16,
 }
 
 impl DeviceIo<'_> {
@@ -119,8 +146,8 @@ impl DeviceIo<'_> {
         &mut self.readings[usize::from(self.targets[usize::from(target)])]
     }
 
-    /// Sets a target's reading. In decode it also marks the reading as carried by this period's
-    /// exchange.
+    /// Sets a target's reading. In decode and in an SDO's answer it also marks the reading as
+    /// arrived in this period.
     pub fn set(&mut self, target: Local, value: Value) {
         let (decoding, period) = (self.decoding, self.period);
         let reading = self.reading(target);
@@ -130,7 +157,8 @@ impl DeviceIo<'_> {
         }
     }
 
-    /// Marks a reading as carried by this period's exchange without changing it. Decode only.
+    /// Marks a reading as arrived in this period without changing it. Decode and an SDO's
+    /// answer only.
     pub fn touch(&mut self, target: Local) {
         if self.decoding {
             let period = self.period;
@@ -150,6 +178,45 @@ impl DeviceIo<'_> {
     pub fn clear(&mut self, condition: Local) {
         self.reading(condition).value = Value::Digital(false);
     }
+
+    /// Asks for an object of the device's own dictionary. Never waits: the mailbox thread
+    /// reads it, and [`Device::sdo_done`] gets the answer in a later period.
+    pub fn sdo_read(&mut self, index: u16, sub: u8) -> Result<(), SdoRefused> {
+        self.transfer(index, sub, None)
+    }
+
+    /// Asks for a write to an object of the device's own dictionary, likewise.
+    pub fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), SdoRefused> {
+        self.transfer(index, sub, Some(data))
+    }
+
+    /// Whether the device's transfer has no answer yet.
+    pub fn sdo_pending(&self) -> bool {
+        *self.sdo.pending
+    }
+
+    fn transfer(&mut self, index: u16, sub: u8, write: Option<&[u8]>) -> Result<(), SdoRefused> {
+        if *self.sdo.pending {
+            return Err(SdoRefused::Pending);
+        }
+        let bytes = write.unwrap_or_default();
+        if bytes.len() > SDO_BYTES {
+            return Err(SdoRefused::TooLong);
+        }
+        let mut data = [0; SDO_BYTES];
+        data[..bytes.len()].copy_from_slice(bytes);
+        self.sdo.mail.ask(Transfer {
+            slot: self.sdo.slot,
+            position: self.sdo.position,
+            index,
+            sub,
+            write: write.is_some(),
+            len: bytes.len() as u8,
+            data,
+        });
+        *self.sdo.pending = true;
+        Ok(())
+    }
 }
 
 /// A bound device with what the cycle keeps for it.
@@ -163,6 +230,8 @@ pub(crate) struct DeviceSlot {
     pub targets: Box<[TargetId]>,
     pub inputs: Box<[u8]>,
     pub outputs: Box<[u8]>,
+    /// Whether the device's SDO transfer has no answer yet.
+    pub sdo_pending: bool,
 }
 
 /// One or more device models that share a configuration type.

@@ -206,6 +206,11 @@ impl SimIx7nh {
         self.sto_open = open;
     }
 
+    /// Whether the power stage is on.
+    pub fn powered(&self) -> bool {
+        self.power == Power::OperationEnabled
+    }
+
     /// The position the drive reports: within the Modulo Factor while the function is active.
     pub fn position_uu(&self) -> i32 {
         let position = self.position.round();

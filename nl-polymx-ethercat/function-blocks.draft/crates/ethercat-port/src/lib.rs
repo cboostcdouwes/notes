@@ -10,7 +10,9 @@ mod mailbox;
 mod types;
 
 pub use channels::{Capacities, Commands, CycleEnd, Events, Full, Update, Updates, port};
-pub use mailbox::{Mailbox, MailboxEnd, MailboxError, MailboxRequest, SdoReply, mailbox};
+pub use mailbox::{
+    Mailbox, MailboxEnd, MailboxError, MailboxRequest, MailboxWake, SdoReply, mailbox,
+};
 pub use types::*;
 
 /// The front end's end of the port. Exactly one exists; it is not `Clone`.

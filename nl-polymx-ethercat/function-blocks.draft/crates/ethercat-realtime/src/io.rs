@@ -2,9 +2,10 @@
 //! through the typed handles the configuration gave out.
 
 use crate::convert::Conversion;
-use crate::device::{DeviceIo, DeviceSlot, Local};
+use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
+use crate::device_mail::DeviceMail;
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Limits, Measurement, Quantity, Reading, Reason, TargetId,
+    AxisCommand, AxisReading, AxisState, Limits, Quantity, Reading, Reason, TargetId,
     TargetKind, Value,
 };
 use std::cell::RefCell;
@@ -29,6 +30,10 @@ pub struct Axis(pub(crate) TargetId);
 /// A measured quantity, such as a distance sensor's reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Measured(pub(crate) TargetId);
+/// A number a device reports, or any other read-only number, such as a sensor's own grade of
+/// its measurement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumberInput(pub(crate) TargetId);
 /// A virtual signal the configuration made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Virtual(pub(crate) TargetId);
@@ -85,7 +90,17 @@ macro_rules! handle_id {
         }
     )*};
 }
-handle_id!(Input, Output, AnalogInput, AnalogOutput, Axis, Measured, Virtual, VirtualNumber);
+handle_id!(
+    Input,
+    Output,
+    AnalogInput,
+    AnalogOutput,
+    Axis,
+    Measured,
+    NumberInput,
+    Virtual,
+    VirtualNumber
+);
 
 /// A handle of a signal whose quantities a machine can state limits for: what is commanded.
 pub trait Limited: sealed::Handle + Copy {
@@ -140,6 +155,8 @@ pub(crate) struct Core {
     /// after every turn.
     pub turns: Vec<Option<i32>>,
     pub devices: Vec<DeviceSlot>,
+    /// The devices' SDO transfers to the mailbox thread, and its answers.
+    pub mail: DeviceMail,
 }
 
 /// A move by a distance as the move to the position it ends at: from where the axis's last move
@@ -242,6 +259,12 @@ impl Core {
                     decoding: false,
                     targets: &slot.targets,
                     readings: &mut self.readings,
+                    sdo: SdoAccess {
+                        mail: &mut self.mail,
+                        pending: &mut slot.sdo_pending,
+                        slot: device as u16,
+                        position: slot.position,
+                    },
                 };
                 slot.device.apply(local, value, &mut io)?;
                 if let Value::AxisCommand(command) = value {
@@ -341,6 +364,7 @@ impl sealed::Handle for AnalogInput {}
 impl sealed::Handle for AnalogOutput {}
 impl sealed::Handle for Axis {}
 impl sealed::Handle for Measured {}
+impl sealed::Handle for NumberInput {}
 impl sealed::Handle for Virtual {}
 impl sealed::Handle for VirtualNumber {}
 
@@ -434,8 +458,8 @@ impl Set for Axis {
 impl Read for Measured {
     /// `None` while the quantity is not known: no exchange carried it in this period, or the
     /// sensor has no measurement.
-    type Reading = Option<Measurement>;
-    fn read(self, io: &Io) -> Option<Measurement> {
+    type Reading = Option<f64>;
+    fn read(self, io: &Io) -> Option<f64> {
         match io.value(self.0) {
             (Value::Measurement(measurement), known) => measurement.filter(|_| known),
             _ => unreachable!("a measurement handle on another kind of target"),
@@ -459,13 +483,26 @@ impl Set for Virtual {
     }
 }
 
+fn number(value: Value) -> i32 {
+    match value {
+        Value::Number(number) => number,
+        _ => unreachable!("a number's handle on another kind of target"),
+    }
+}
+
+impl Read for NumberInput {
+    /// `None` while the number is not known: no exchange carried it in this period.
+    type Reading = Option<i32>;
+    fn read(self, io: &Io) -> Option<i32> {
+        let (value, known) = io.value(self.0);
+        known.then(|| number(value))
+    }
+}
+
 impl Read for VirtualNumber {
     type Reading = i32;
     fn read(self, io: &Io) -> i32 {
-        match io.value(self.0).0 {
-            Value::Number(number) => number,
-            _ => unreachable!("a number's handle on another kind of target"),
-        }
+        number(io.value(self.0).0)
     }
 }
 

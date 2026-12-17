@@ -8,7 +8,8 @@ use crate::config::{
     CommandFunction, Config, CycleFunction, EXCHANGE_FAILED, EveryCycle, Refusal,
 };
 use crate::convert::{AxisMode, Conversion, Linear, Rotary};
-use crate::device::{DeviceIo, DeviceSlot, Local, Moment, Startup};
+use crate::device::{DeviceIo, DeviceSlot, Local, Moment, SdoAccess, Startup};
+use crate::device_mail::{DeviceMailEnd, device_mail};
 use crate::io::{Binding, Core, Io, Owner, SequenceIo};
 use ethercat_port::{
     BusState, Command, CommandId, CycleEnd, Description, FunctionId, Limits, MailboxEnd, Origin,
@@ -20,6 +21,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::TryRecvError;
 use std::task::{Context, Waker};
 use std::time::Instant;
 
@@ -77,28 +79,82 @@ struct Pending {
 }
 
 /// What [`build`] returns: the cycle, the front end's port, and the mailbox server that
-/// answers the port's SDO requests.
+/// answers the port's SDO requests and carries out the devices' SDO transfers.
 pub struct Started<B: Bus> {
     pub cycle: Cycle<B>,
     pub port: Port,
     pub mailbox: MailboxServer<B::Mailbox>,
 }
 
-/// Serves SDO requests from the port's mailbox, one at a time, off the cycle thread.
+/// Serves the SDO requests of the port's mailbox and the SDO transfers the devices ask for,
+/// one at a time, off the cycle thread.
 pub struct MailboxServer<M> {
     bus: M,
     end: MailboxEnd,
+    devices: DeviceMailEnd,
+}
+
+enum Served {
+    Something,
+    Nothing,
+    /// Nothing, and nobody is left to ask.
+    Ended,
 }
 
 impl<M: BusMailbox> MailboxServer<M> {
-    /// Blocks until every [`ethercat_port::Mailbox`] is dropped.
+    /// Blocks until every [`ethercat_port::Mailbox`] is dropped and the cycle is gone.
     pub fn serve(mut self) {
-        for request in self.end.requests.iter() {
-            let reply = self
-                .bus
-                .sdo_read(request.device, request.index, request.sub);
-            // The requester may have given up waiting; its reply then has no reader.
-            let _ = request.reply.send(reply);
+        self.end.wake.serve_here();
+        self.devices.wake.serve_here();
+        loop {
+            match self.pass() {
+                Served::Something => {}
+                // A request queued since the pass has left the wake-up set, so this returns.
+                Served::Nothing => std::thread::park(),
+                Served::Ended => return,
+            }
+        }
+    }
+
+    /// Carries out what was asked for so far and returns, for a caller that steps the cycle
+    /// itself.
+    pub fn serve_pending(&mut self) {
+        while let Served::Something = self.pass() {}
+    }
+
+    fn pass(&mut self) -> Served {
+        let mut served = Served::Nothing;
+        while let Some(transfer) = self.devices.transfer() {
+            let (position, index, sub) = (transfer.position, transfer.index, transfer.sub);
+            let read = match transfer.write {
+                true => {
+                    let data = &transfer.data[..usize::from(transfer.len)];
+                    let written = self.bus.sdo_write(position, index, sub, data);
+                    written.map(|()| Vec::new())
+                }
+                false => self.bus.sdo_read(position, index, sub),
+            };
+            self.devices.answer(&transfer, read);
+            served = Served::Something;
+        }
+        loop {
+            match self.end.requests.try_recv() {
+                Ok(request) => {
+                    let reply = self
+                        .bus
+                        .sdo_read(request.device, request.index, request.sub);
+                    // The requester may have given up waiting; its reply then has no reader.
+                    let _ = request.reply.send(reply);
+                    served = Served::Something;
+                }
+                Err(TryRecvError::Empty) => return served,
+                Err(TryRecvError::Disconnected) => {
+                    return match served {
+                        Served::Nothing if self.devices.abandoned() => Served::Ended,
+                        served => served,
+                    };
+                }
+            }
         }
     }
 }
@@ -267,6 +323,7 @@ pub fn build<B: Bus>(
         functions,
         ring_mismatches,
     };
+    let (mail, device_mail_end) = device_mail(devices.len());
     let core = Core {
         period: 0,
         readings,
@@ -277,6 +334,7 @@ pub fn build<B: Bus>(
         ends: vec![None; kinds.len()],
         turns,
         devices,
+        mail,
     };
     let shown: Vec<Reading> = (0..core.readings.len())
         .map(|target| Reading {
@@ -297,6 +355,7 @@ pub fn build<B: Bus>(
     let mailbox = MailboxServer {
         bus: bus.mailbox(),
         end: mailbox_end,
+        devices: device_mail_end,
     };
 
     let core = Rc::new(RefCell::new(core));
@@ -427,6 +486,7 @@ impl<B: Bus> Cycle<B> {
 
         if self.ring_matches {
             self.exchange(period);
+            self.answer_devices(period);
         }
         self.apply_commands(period);
         self.run_cycle_functions();
@@ -448,13 +508,19 @@ impl<B: Bus> Cycle<B> {
             return;
         }
 
-        for slot in &mut core.devices {
+        for (index, slot) in core.devices.iter_mut().enumerate() {
             self.bus.read_inputs(slot.position, &mut slot.inputs);
             let mut io = DeviceIo {
                 period,
                 decoding: true,
                 targets: &slot.targets,
                 readings: &mut core.readings,
+                sdo: SdoAccess {
+                    mail: &mut core.mail,
+                    pending: &mut slot.sdo_pending,
+                    slot: index as u16,
+                    position: slot.position,
+                },
             };
             slot.device.decode(&slot.inputs, &mut io);
         }
@@ -468,6 +534,29 @@ impl<B: Bus> Cycle<B> {
             }
             !carried
         });
+    }
+
+    /// Every answer the mailbox thread has for a device's SDO transfer, to that device.
+    fn answer_devices(&mut self, period: u64) {
+        let core = &mut *self.core.borrow_mut();
+        while let Some(answer) = core.mail.answer() {
+            let slot = &mut core.devices[usize::from(answer.slot)];
+            slot.sdo_pending = false;
+            let mut io = DeviceIo {
+                period,
+                decoding: true,
+                targets: &slot.targets,
+                readings: &mut core.readings,
+                sdo: SdoAccess {
+                    mail: &mut core.mail,
+                    pending: &mut slot.sdo_pending,
+                    slot: answer.slot,
+                    position: slot.position,
+                },
+            };
+            let bytes = answer.result.map(|len| &answer.data[..usize::from(len)]);
+            slot.device.sdo_done(answer.index, answer.sub, bytes, &mut io);
+        }
     }
 
     /// Step 3: at most `max_commands` commands, each put to the `on_command` functions before

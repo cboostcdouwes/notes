@@ -1090,3 +1090,22 @@ direction, a port's place in the image, a wiring's port) each failed a test. Ans
 signal; uncertainty and quality are the same kind of statement at different resolution. Not built: a device's
 parameters and events (they need ADS over EtherCAT and a mailbox for a device after the start). Claude's
 choices and the findings: under *Realtime part and device family* in `server-architecture.unsettled.md`.
+Axis part, built 2026-12-18 by a subagent: the ECOMODUL carries a move's speed and ramps in its process data,
+follows a speed and a torque, holds and resumes; the iX7NH takes enable and disable; a command a driver does
+not do is rejected with a reason of its own. 489 tests pass in the workspace; 36 deliberate faults each failed
+a test (the subagent's count). Choices and what is not verified: *Axis commands on both drives* in
+`server-architecture.unsettled.md`.
+
+**Quality as a signal, SDO for drivers, no AoE, what an event is (2026-12-18).** Asked: parameters and events
+as a design step; quality as a signal; explanations. You: "Make quality a signal. Drivers should probably have
+access to SDO. AoE will not be implemented for now. An event would be anything that a client (or the frontend)
+is interested in, or general updates or outcomes, so numbers could create events too or a function block could
+create a condition a client waits on through virtual signals."
+Built in `function-blocks.draft/`: quality as a signal (a measurement is a number or none; the ILR1040 has a
+number signal `quality`); a number's change is an event; SDO reads and writes for a driver while the cycle
+runs, answered in a later period. 500 tests pass; nine deliberate faults each failed a test. Not built: IO-Link
+parameters (AoE only) and events (the diagnosis history's message layout is not documented well enough).
+While this was built, you: "An axis keeping or losing the reference is a machine decision. Should an axis
+configuration have a capabilities option?" Answered in the chat, nothing built. In `server-architecture.md`:
+a measurement reads as a number. Claude's choices and the findings: *Realtime part and device family* and
+*Axis commands on both drives* in `server-architecture.unsettled.md`.

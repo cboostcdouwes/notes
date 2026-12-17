@@ -399,11 +399,13 @@ impl Device for El6224 {
                 match signal.kind {
                     SignalKind::Measurement if operating => io.set(target, *value),
                     SignalKind::Measurement => io.set(target, Value::Measurement(None)),
-                    // A level has no "none": out of operation it keeps its last reading and
-                    // goes stale.
-                    SignalKind::DigitalIn if operating => io.set(target, *value),
+                    // A level and a number have no "none": out of operation they keep their
+                    // last reading and go stale.
+                    SignalKind::DigitalIn | SignalKind::Number if operating => {
+                        io.set(target, *value)
+                    }
                     SignalKind::DigitalOut if operating => io.touch(target),
-                    SignalKind::DigitalIn | SignalKind::DigitalOut => {}
+                    SignalKind::DigitalIn | SignalKind::Number | SignalKind::DigitalOut => {}
                 }
             }
         }

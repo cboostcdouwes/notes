@@ -20,11 +20,29 @@ sensors = [
 device = 1
 kind = "measurement"
 port = 0
+signal = "distance"
 
 [signal.DistanceB]
 device = 1
 port = 1
+signal = "distance"
 
 [signal.DistanceC]
 device = 1
 port = 2
+signal = "distance"
+
+[signal.QualityA]
+device = 1
+port = 0
+signal = "quality"
+
+[signal.QualityB]
+device = 1
+port = 1
+signal = "quality"
+
+[signal.QualityC]
+device = 1
+port = 2
+signal = "quality"

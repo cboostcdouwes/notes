@@ -135,9 +135,7 @@
       ECOMODUL keeps counting); tested on both simulated drives. Not built: an axis without end on a drive
       that keeps counting, a direction per command, turning at a speed.
       Machine-specific code out of the drivers (the user, 2026-12-17): highest speed and acceleration are
-      limits the machine states; iX7NH homing methods, travel below zero, timeouts as times. Not built: the
-      EL6224 with a sensor model per port; a speed per move on the ECOMODUL (needs its process data
-      mapping changed, which was verified on the bench unit). To do on the rig: one start with the iX7NH,
+      limits the machine states; iX7NH homing methods, travel below zero, timeouts as times. To do on the rig: one start with the iX7NH,
       to read from the log which start-up object the drive refuses.
       Queue sizes calculated from `max_unprocessed_periods` (the user, 2026-12-17); what the error of a full
       queue is beyond `Full` and the drop count is open.
@@ -145,10 +143,19 @@
       Smart Sensor Profile's process data layouts; the EL6224 is behind the Beckhoff crate's `iolink`
       feature. Built, not reviewed: several signals per device, control signals as outputs, the ILR1040
       in the IO-Link crate, a measurement as a floating point number, the profile's floating point
-      layouts, a sensor model per port. Not built: a device's parameters and events (needs ADS over
-      EtherCAT in the bus interface and a mailbox for a device after the start; a design step of its own).
+      layouts, a sensor model per port, quality as a signal of its own (the user, 2026-12-18), a
+      number's change as an event, SDO access for a driver while the cycle runs (no driver uses it
+      yet). Not built: an IO-Link device's parameters (ADS over EtherCAT only; not implemented for now,
+      the user, 2026-12-18) and its events. To do on the rig: read one message of the EL6224's diagnosis
+      history (0x10F3) after an IO-Link event, to see its length and where the event code sits.
+      Open (the user's question, 2026-12-18): who states whether an axis keeps its reference, and
+      whether an axis gets "capabilities"; see *Axis commands on both drives* in the unsettled file.
+      Axis commands (the user, 2026-12-17; built 2026-12-18, not reviewed): both drivers do or reject
+      every command of the port; the ECOMODUL takes a speed per move, follows a speed and a torque,
+      holds and resumes; the iX7NH takes enable and disable. To do on the bench unit: the ECOMODUL's new
+      process data mapping and its modes 3 and 4, which have run on the simulated drive only.
       Feedback loops (2026-12-17): built, not reviewed: a function block commands an axis, a virtual signal
-      holds a number, an axis follows a speed or a torque (iX7NH only; the ECOMODUL rejects both). Open
+      holds a number, an axis follows a speed or a torque. Open
       points in `server-architecture.unsettled.md`, point 15.
 - [ ] **Postponed** (the user, 2026-12-17): a calibration curve, until a machine needs it. Possible as a
       conversion of an analog signal; 0.0.5's is `server/lib/src/curve.rs`.

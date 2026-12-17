@@ -91,4 +91,13 @@ pub trait Bus: Send + 'static {
 /// SDO access outside the cycle. Blocking.
 pub trait BusMailbox: Send + 'static {
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+
+    /// For a device's own driver. A front end has no write path.
+    fn sdo_write(
+        &mut self,
+        position: u16,
+        index: u16,
+        sub: u8,
+        data: &[u8],
+    ) -> Result<(), MailboxError>;
 }

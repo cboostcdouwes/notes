@@ -1383,3 +1383,136 @@ fn a_fault_code_the_axis_reports_is_explained_in_its_description_and_an_unknown_
     assert!(slide.fault(code).is_some_and(|text| !text.is_empty()));
     assert_eq!(slide.fault(u32::MAX), None);
 }
+
+// -- the power stage on request --
+
+/// The slide homed, then switched off by a `Disable` the drive has acted on.
+fn disabled() -> Rig {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(5);
+    rig
+}
+
+#[test]
+fn a_disable_switches_the_power_stage_off_until_an_enable_and_the_axis_is_homed_again() {
+    let mut rig = disabled();
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+    rig.steps(50);
+    assert!(!drive(&rig, |drive| drive.powered()), "the stage came back on by itself");
+    assert_eq!(rig.edges("Slide.motion_interrupted"), (0, 0));
+
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    assert_eq!(axis(&rig).state, AxisState::NotHomed);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+}
+
+#[test]
+fn a_disable_during_a_move_ends_the_move_for_good() {
+    let mut rig = moving();
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(5);
+    let stopped_at = drive(&rig, |drive| drive.position_uu());
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.steps(100);
+    assert!(drive(&rig, |drive| drive.powered()));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at);
+}
+
+#[test]
+fn a_disabled_axis_refuses_every_command_that_would_move_it_and_takes_a_stop() {
+    let mut rig = disabled();
+    let would_move = [
+        AxisCommand::Home,
+        move_to(100, 100),
+        AxisCommand::Speed { speed: 10 },
+        AxisCommand::Torque { torque: 10 },
+        AxisCommand::Hold,
+        AxisCommand::Resume,
+    ];
+    for refused in would_move {
+        assert_eq!(
+            command(&mut rig, refused),
+            Some(Outcome::Rejected(Reason::Device("not_enabled"))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    assert!(!drive(&rig, |drive| drive.powered()));
+}
+
+#[test]
+fn an_enable_without_a_disable_before_it_changes_nothing() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.steps(5);
+    assert_eq!(axis(&rig).state, AxisState::Idle);
+    assert!(drive(&rig, |drive| drive.powered()));
+}
+
+#[test]
+fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled_axis_off() {
+    let mut rig = disabled();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(2);
+    assert_eq!(
+        command(&mut rig, AxisCommand::Enable),
+        Some(Outcome::Rejected(Reason::Device("faulted")))
+    );
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(20);
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+    assert!(!drive(&rig, |drive| drive.powered()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+}
+
+// -- a move that names no speed or acceleration --
+
+const UNNAMED: AxisCommand = AxisCommand::MoveTo {
+    position: 300,
+    speed: None,
+    acceleration: None,
+};
+
+#[test]
+fn a_move_that_names_no_speed_or_acceleration_is_made_at_the_highest_the_machine_states() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, UNNAMED), Some(Outcome::Applied));
+    let mut fastest = 0;
+    rig.step_until("the move ends", 1000, |rig| {
+        fastest = fastest.max(axis(rig).speed);
+        axis(rig).state == AxisState::Idle
+    });
+    assert_eq!(i64::from(fastest), SPEED_MAX_MM);
+    let image = rig.sim.outputs(DRIVE);
+    let acceleration = u32::from_le_bytes(image[10..14].try_into().unwrap());
+    assert_eq!(i64::from(acceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
+}
+
+#[test]
+fn a_move_that_names_no_speed_is_refused_where_the_machine_states_no_highest_speed() {
+    let mut config = file(SLIDE);
+    let slide = config.axis("Slide");
+    let highest = Limits {
+        min: None,
+        max: Some(ACCELERATION_MAX_MM * i64::from(UU_PER_MM)),
+    };
+    config.limit(slide, Quantity::Acceleration, highest);
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(
+        command(&mut rig, UNNAMED),
+        Some(Outcome::Rejected(Reason::Device("speed_not_stated")))
+    );
+    let at_its_own_speed = AxisCommand::MoveTo {
+        position: 1000,
+        speed: Some(100 * UU),
+        acceleration: None,
+    };
+    moved(&mut rig, at_its_own_speed);
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), 1000);
+}

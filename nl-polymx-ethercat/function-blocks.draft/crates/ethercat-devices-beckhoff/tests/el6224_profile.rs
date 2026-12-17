@@ -65,7 +65,7 @@ fn measure(rig: &Rig, port: usize, measured: Measured) {
 
 fn level(rig: &Rig, name: &str) -> Option<f64> {
     match rig.reading(name).value {
-        Value::Measurement(measurement) => measurement.map(|m| m.value),
+        Value::Measurement(measurement) => measurement,
         other => panic!("{name} reads {other:?}"),
     }
 }

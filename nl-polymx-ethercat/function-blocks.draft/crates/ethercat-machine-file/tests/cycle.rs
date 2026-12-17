@@ -998,14 +998,18 @@ fn a_number_shows_to_a_client_as_writable_or_not_and_refuses_a_write_or_a_level_
 }
 
 #[test]
-fn a_number_that_changes_is_read_from_the_state_and_is_no_event() {
+fn a_number_that_changes_is_an_event_and_one_set_to_what_it_held_is_not() {
     let mut config = clamp();
-    let count = config.virtual_signal("Periods", 0).read_only();
-    config.on_cycle("Count", move |io| io.set(count, io.read(count) + 1));
+    let pairs = config.virtual_signal("Pairs", 0).read_only();
+    let mut periods = 0;
+    config.on_cycle("Count", move |io| {
+        periods += 1;
+        io.set(pairs, periods / 2);
+    });
     let mut rig = Rig::new(config);
-    rig.steps(3);
-    assert_eq!(rig.reading("Periods").value, Value::Number(3));
-    assert_eq!(rig.changes("Periods"), []);
+    rig.steps(5);
+    assert_eq!(rig.reading("Pairs").value, Value::Number(2));
+    assert_eq!(rig.changes("Pairs"), [Value::Number(1), Value::Number(2)]);
 }
 
 // -- sequences --

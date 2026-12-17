@@ -147,11 +147,11 @@ pub enum TargetKind {
     AnalogOut,
     /// A positioning axis: reads as [`Value::Axis`], takes [`Value::AxisCommand`].
     Axis,
-    /// A measured quantity with the sensor's own grading of it. Read-only.
+    /// A measured quantity. Read-only.
     Measurement,
     /// One function block of a safety controller's logic. Read-only.
     SafetyBlock,
-    /// A number a function block keeps. Read-only.
+    /// A number a function block keeps or a device reports. Read-only.
     NumberIn,
     /// A number a client gives the function blocks.
     NumberOut,
@@ -169,13 +169,9 @@ impl TargetKind {
     }
 
     /// Whether a change of the target's value is an event. An analog input's is not: its
-    /// counts move with noise in every period, and a client reads them from the state. Nor is
-    /// a number's, which a function block may set anew in every period.
+    /// counts move with noise in every period, and a client reads them from the state.
     pub fn reports_changes(self) -> bool {
-        !matches!(
-            self,
-            TargetKind::AnalogIn | TargetKind::NumberIn | TargetKind::NumberOut
-        )
+        self != TargetKind::AnalogIn
     }
 
     /// Whether a command with this value can be meant for a target of this kind.
@@ -219,28 +215,12 @@ pub enum Value {
     Axis(AxisReading),
     /// What an axis is told to do. Never a reading.
     AxisCommand(AxisCommand),
-    /// `None` while the sensor exchanges but has no measurement.
-    Measurement(Option<Measurement>),
+    /// In the target's unit, always a finite number. `None` while the sensor exchanges but
+    /// has no measurement.
+    Measurement(Option<f64>),
     SafetyBlock(BlockStatus),
-    /// A number of a function block's own meaning.
+    /// A number of a function block's or a device's own meaning.
     Number(i32),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Measurement {
-    /// In the target's unit. Always a finite number.
-    pub value: f64,
-    pub quality: Quality,
-}
-
-/// How usable the sensor itself considers a measurement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Quality {
-    Insufficient,
-    Acceptable,
-    Good,
-    Excellent,
-    Unknown,
 }
 
 /// A safety function block as the safety logic reports it.
@@ -254,8 +234,9 @@ pub struct BlockStatus {
 
 impl Value {
     /// Whether going from `before` to this value is reported as an [`Event::Changed`]. Levels,
-    /// states and codes are; a quantity that moves every period (a position, a speed, a
-    /// measured value) is not, and is read from the state.
+    /// states, codes and numbers are, and a measurement that starts or stops being there; a
+    /// quantity that moves every period (a position, a speed, a measured value) is not, and is
+    /// read from the state.
     pub fn changed(&self, before: &Value) -> bool {
         match (self, before) {
             (Value::Axis(now), Value::Axis(before)) => {
@@ -268,7 +249,7 @@ impl Value {
                     )
             }
             (Value::Measurement(now), Value::Measurement(before)) => {
-                now.map(|m| m.quality) != before.map(|m| m.quality)
+                now.is_some() != before.is_some()
             }
             _ => self != before,
         }
@@ -418,7 +399,8 @@ pub enum AxisCommand {
     Disable,
     Home,
     /// Position in the target's unit, speed and acceleration in that unit per second and per
-    /// second squared. `None` asks for the speed or acceleration the drive is configured with.
+    /// second squared. `None` asks for the highest speed or acceleration the machine states for
+    /// the axis.
     MoveTo {
         position: i32,
         speed: Option<u32>,

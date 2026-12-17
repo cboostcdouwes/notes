@@ -13,6 +13,7 @@ ethercrab = ["dep:ethercrab", "dep:heapless", "dep:async-io"]
 [dependencies]
 ethercat-port.workspace = true
 log.workspace = true
+rtrb.workspace = true
 ethercrab = { version = "0.7.1", optional = true }
 heapless = { version = "0.8", optional = true }
 async-io = { version = "2", optional = true }

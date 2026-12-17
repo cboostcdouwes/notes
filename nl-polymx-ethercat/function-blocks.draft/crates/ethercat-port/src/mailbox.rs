@@ -2,6 +2,8 @@
 //! serve: a bounded request queue, and a reply channel per request.
 
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
+use std::sync::{Arc, OnceLock};
+use std::thread::{self, Thread};
 
 pub type SdoReply = Result<Vec<u8>, MailboxError>;
 
@@ -39,10 +41,37 @@ pub struct MailboxRequest {
     pub reply: SyncSender<SdoReply>,
 }
 
+/// Wakes the mailbox thread, which sleeps while nothing asks it for a transfer. Whoever queues
+/// work for that thread, or stops being a source of it, calls [`wake`](Self::wake) afterwards.
+#[derive(Clone, Default)]
+pub struct MailboxWake(Arc<OnceLock<Thread>>);
+
+impl MailboxWake {
+    /// Makes the calling thread the one that is woken. The first call counts.
+    pub fn serve_here(&self) {
+        let _ = self.0.set(thread::current());
+    }
+
+    /// Never blocks.
+    pub fn wake(&self) {
+        if let Some(server) = self.0.get() {
+            server.unpark();
+        }
+    }
+}
+
 /// The front end's end. Cloning it is harmless: the queue has many producers.
 #[derive(Clone)]
 pub struct Mailbox {
     requests: SyncSender<MailboxRequest>,
+    wake: MailboxWake,
+}
+
+impl Drop for Mailbox {
+    /// The mailbox thread then sees whether any requester is left.
+    fn drop(&mut self) {
+        self.wake.wake();
+    }
 }
 
 impl Mailbox {
@@ -61,7 +90,10 @@ impl Mailbox {
             sub,
             reply,
         }) {
-            Ok(()) => Ok(receiver),
+            Ok(()) => {
+                self.wake.wake();
+                Ok(receiver)
+            }
             Err(TrySendError::Full(_)) => Err(MailboxError::Full),
             Err(TrySendError::Disconnected(_)) => Err(MailboxError::Closed),
         }
@@ -71,9 +103,19 @@ impl Mailbox {
 /// The mailbox thread's end.
 pub struct MailboxEnd {
     pub requests: Receiver<MailboxRequest>,
+    pub wake: MailboxWake,
 }
 
 pub fn mailbox(capacity: usize) -> (Mailbox, MailboxEnd) {
     let (requests, receiver) = mpsc::sync_channel(capacity);
-    (Mailbox { requests }, MailboxEnd { requests: receiver })
+    let wake = MailboxWake::default();
+    let mailbox = Mailbox {
+        requests,
+        wake: wake.clone(),
+    };
+    let end = MailboxEnd {
+        requests: receiver,
+        wake,
+    };
+    (mailbox, end)
 }

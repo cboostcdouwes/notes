@@ -8,6 +8,7 @@ mod config;
 mod convert;
 mod cycle;
 mod device;
+mod device_mail;
 #[cfg(feature = "ethercrab")]
 mod ethercrab_bus;
 mod functions;
@@ -23,12 +24,13 @@ pub use convert::{
 };
 pub use cycle::{Cycle, MailboxServer, StartError, Started, build};
 pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup};
+pub use device_mail::{SDO_BYTES, SdoError, SdoRefused};
 #[cfg(feature = "ethercrab")]
 pub use ethercrab_bus::EthercrabBus;
 pub use functions::{held_guard, mutually_exclusive};
 pub use io::{
-    AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, Output, Read,
-    SequenceIo, Set, Virtual, VirtualNumber, VirtualValue,
+    AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, NumberInput, Output,
+    Read, SequenceIo, Set, Virtual, VirtualNumber, VirtualValue,
 };
 pub use runtime::{CycleThread, RealtimeConfig, start};
 pub use sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};

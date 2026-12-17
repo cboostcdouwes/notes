@@ -10,8 +10,8 @@ use crate::bind::{Binder, Signal};
 use crate::convert::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Local};
 use crate::io::{
-    AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, Output, Owner,
-    SequenceIo, Virtual, VirtualValue,
+    AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, NumberInput, Output,
+    Owner, SequenceIo, Virtual, VirtualValue,
 };
 use ethercat_port::{
     Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind,
@@ -167,6 +167,7 @@ impl Config {
                     targets: own.into(),
                     inputs: Box::new([]),
                     outputs: Box::new([]),
+                    sdo_pending: false,
                 });
             }
             Err(error) => {
@@ -224,6 +225,10 @@ impl Config {
 
     pub fn measurement(&mut self, name: &str) -> Measured {
         Measured(self.resolve(name, Some(TargetKind::Measurement)))
+    }
+
+    pub fn number_input(&mut self, name: &str) -> NumberInput {
+        NumberInput(self.resolve(name, Some(TargetKind::NumberIn)))
     }
 
     /// Any target, to recognise it in a command.

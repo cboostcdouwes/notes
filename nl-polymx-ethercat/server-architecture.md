@@ -243,7 +243,7 @@ impl SequenceIo {
 | Analog input | `Option<i16>` | |
 | Analog output | `i16` | `i16` |
 | Axis | `Option<AxisReading>` | `AxisCommand` |
-| Measurement | `Option<Measurement>` | |
+| Measurement | `Option<f64>` | |
 | Virtual signal | its value | a value of its kind |
 
 **Every cycle:** the green lamp is on while a pallet is at input A.
@@ -289,8 +289,8 @@ fn ejector(config: &mut Config) {
     config.sequence("Ejector", async move |io: SequenceIo| {
         loop {
             // An item in front of the sensor, then gone. A distance that is not known is neither.
-            io.until(|io| io.read(sensor).is_some_and(|item| item.value < NEAR)).await;
-            io.until(|io| io.read(sensor).is_some_and(|item| item.value >= NEAR)).await;
+            io.until(|io| io.read(sensor).is_some_and(|item| item < NEAR)).await;
+            io.until(|io| io.read(sensor).is_some_and(|item| item >= NEAR)).await;
             if !io.read(request) {
                 continue;
             }
@@ -647,7 +647,7 @@ pub enum Value {
     Analog(i16),                        // terminal counts
     Axis(AxisReading),                  // what an axis reports
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
-    Measurement(Option<Measurement>),   // None: the sensor exchanges but has no measurement
+    Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
     SafetyBlock(BlockStatus),
 }
 

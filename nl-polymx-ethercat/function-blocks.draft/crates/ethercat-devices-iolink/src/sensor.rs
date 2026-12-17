@@ -36,6 +36,8 @@ pub fn pd_octets(pd_length: u8) -> usize {
 pub enum SignalKind {
     /// A measured quantity: [`Value::Measurement`].
     Measurement,
+    /// A number the device sends: [`Value::Number`].
+    Number,
     /// A level the device sends: [`Value::Digital`].
     DigitalIn,
     /// A level the device takes: [`Value::Digital`].
@@ -46,6 +48,7 @@ impl SignalKind {
     pub fn target(self) -> TargetKind {
         match self {
             SignalKind::Measurement => TargetKind::Measurement,
+            SignalKind::Number => TargetKind::NumberIn,
             SignalKind::DigitalIn => TargetKind::DigitalIn,
             SignalKind::DigitalOut => TargetKind::DigitalOut,
         }
@@ -55,6 +58,7 @@ impl SignalKind {
     pub fn initial(self) -> Value {
         match self {
             SignalKind::Measurement => Value::Measurement(None),
+            SignalKind::Number => Value::Number(0),
             SignalKind::DigitalIn | SignalKind::DigitalOut => Value::Digital(false),
         }
     }

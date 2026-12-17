@@ -11,7 +11,8 @@ use ethercat_machine_file::Machine;
 use ethercat_realtime::{Config, Refusal, SequenceIo, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig};
 use polymx_machine::{
-    LIGHTS, PERIOD_US, SLED, Translated, at_stop, conversions, distance, function_blocks,
+    LIGHTS, PERIOD_US, SLED, Translated, at_stop, conversions, distance, distance_quality,
+    function_blocks,
     simulated_ring, translate,
 };
 
@@ -117,6 +118,8 @@ const EJECT: &str = "Eject";
 const VALVE: &str = "SledRelease";
 /// A distance below this is an item in front of the sensor.
 const NEAR: i32 = 50;
+/// A quality the second distance sensor is made to report.
+const QUALITY: u8 = 2;
 /// Periods from the item having passed to the valve opening.
 const DELAY: u32 = 5;
 /// Periods the valve stays open.
@@ -139,9 +142,9 @@ fn ejector(config: &mut Config) {
         loop {
             // An item in front of the sensor, then gone. A distance that is not known is
             // neither.
-            io.until(|io| io.read(sensor).is_some_and(|item| item.value < f64::from(NEAR)))
+            io.until(|io| io.read(sensor).is_some_and(|item| item < f64::from(NEAR)))
                 .await;
-            io.until(|io| io.read(sensor).is_some_and(|item| item.value >= f64::from(NEAR)))
+            io.until(|io| io.read(sensor).is_some_and(|item| item >= f64::from(NEAR)))
                 .await;
             if !io.read(request) {
                 continue;
@@ -320,7 +323,9 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
 
     let master = position(&rig, &distance(1));
     rig.sim.with_device::<SimEl6224, _>(master, |master| {
-        master.sensor::<SimIlr1040>(1).distance = -4321
+        let sensor = master.sensor::<SimIlr1040>(1);
+        sensor.distance = -4321;
+        sensor.status = QUALITY << 2;
     });
     assert_eq!(rig.command("FlipperUp", Value::Digital(true)), Some(Outcome::Applied));
     let refused = rig.command("FlipperDown", Value::Digital(true));
@@ -337,10 +342,11 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
     for light in LIGHTS {
         assert_eq!(axis(&rig, light).position, -80_000);
     }
-    match rig.reading(&distance(1)).value {
-        Value::Measurement(Some(measurement)) => assert_eq!(measurement.value, -4321.0),
-        other => panic!("the sensor reads {other:?}"),
-    }
+    assert_eq!(rig.reading(&distance(1)).value, Value::Measurement(Some(-4321.0)));
+    assert_eq!(
+        rig.reading(&distance_quality(1)).value,
+        Value::Number(QUALITY.into())
+    );
 }
 
 #[test]

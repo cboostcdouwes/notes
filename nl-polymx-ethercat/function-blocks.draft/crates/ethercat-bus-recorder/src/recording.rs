@@ -219,6 +219,25 @@ impl<M: BusMailbox> BusMailbox for RecordingMailbox<M> {
         lock(&self.shared).push(Some(position), call);
         result
     }
+
+    /// Recorded as a write of the start is: a driver's write to its own device.
+    fn sdo_write(
+        &mut self,
+        position: u16,
+        index: u16,
+        sub: u8,
+        data: &[u8],
+    ) -> Result<(), MailboxError> {
+        let result = self.inner.sdo_write(position, index, sub, data);
+        let call = Call::SdoWrite {
+            index,
+            sub,
+            data: data.to_vec(),
+            result: result.clone(),
+        };
+        lock(&self.shared).push(Some(position), call);
+        result
+    }
 }
 
 impl TraceHandle {
@@ -485,6 +504,16 @@ mod tests {
             sub: u8,
         ) -> Result<Vec<u8>, MailboxError> {
             Bus::sdo_read(self, position, index, sub)
+        }
+
+        fn sdo_write(
+            &mut self,
+            position: u16,
+            index: u16,
+            sub: u8,
+            data: &[u8],
+        ) -> Result<(), MailboxError> {
+            Bus::sdo_write(self, position, index, sub, data)
         }
     }
 

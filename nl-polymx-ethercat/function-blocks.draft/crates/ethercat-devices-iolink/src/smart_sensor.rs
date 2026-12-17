@@ -6,7 +6,7 @@
 //! integer is transmitted highest octet first.
 
 use crate::{IoLinkSensor, PortSettings, Signal, SignalKind, SimIoLinkSensor};
-use ethercat_port::{Measurement, Quality, Value};
+use ethercat_port::Value;
 use std::time::Duration;
 
 /// Sensor channels the largest structure carries.
@@ -379,11 +379,7 @@ impl IoLinkSensor for ProfileSensor {
                 let octets = &process_data[channel * shape.stride()..];
                 // A floating point measurement has no scale octet, and takes none.
                 let scale = octets[kind.octets()] as i8;
-                // The option bit is a signal of its own, so the measurement carries no grade.
-                set(Value::Measurement(kind.read(octets, scale).map(|value| Measurement {
-                    value,
-                    quality: Quality::Unknown,
-                })));
+                set(Value::Measurement(kind.read(octets, scale)));
             }
             for switch in 0..shape.switching {
                 set(Value::Digital(bit(process_data, shape.switch_bit(channel, switch))));

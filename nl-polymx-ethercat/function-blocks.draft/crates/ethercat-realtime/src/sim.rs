@@ -259,6 +259,24 @@ impl BusMailbox for SimMailbox {
         std::thread::sleep(delay);
         reply
     }
+
+    fn sdo_write(
+        &mut self,
+        position: u16,
+        index: u16,
+        sub: u8,
+        data: &[u8],
+    ) -> Result<(), MailboxError> {
+        let (reply, delay) = {
+            let world = &mut *lock(&self.world);
+            let device = world.device(position).ok_or(MailboxError::NoSuchDevice)?;
+            let reply = device.sdo_write(index, sub, data).map_err(MailboxError::Abort);
+            world.sdo_writes.push((position, index, sub, data.to_vec(), reply.is_ok()));
+            (reply, world.mailbox_delay)
+        };
+        std::thread::sleep(delay);
+        reply
+    }
 }
 
 impl SimHandle {

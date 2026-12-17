@@ -2528,11 +2528,14 @@ mod tests {
 
     #[test]
     fn a_speed_is_sent_once_the_drive_shows_the_velocity_mode_with_the_highest_ramps() {
-        let mut axis = homed();
+        let mut axis = moving();
+        axis.cycle(OPERATION_ENABLED | TARGET_REACHED, PROFILE_POSITION, 0);
         axis.command(AxisCommand::Speed { speed: -1000 }).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         assert_eq!((arm.mode, arm.target_velocity), (VELOCITY, 0));
         assert_eq!(arm.ramp, acceleration_value(HIGHEST_ACCELERATION));
+        let waiting = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        assert_eq!((waiting.mode, waiting.target_velocity), (VELOCITY, 0));
         let shown = axis.cycle(OPERATION_ENABLED, VELOCITY, 0);
         assert_eq!((shown.mode, shown.target_velocity), (VELOCITY, -1000 * 64));
         assert_eq!(shown.controlword, ENABLE_OPERATION);

@@ -124,10 +124,8 @@ until then; the copy lasts as long as 0.0.5 does.
       machine left out. The ECOMODUL checks the stated speed against what the drive takes at the start.
     - iX7NH: a highest acceleration has to be stated, or the start is refused: a stop before the first move
       brakes at it. A highest speed that is not stated means no limit.
-    - ECOMODUL: both have to be stated, or the start is refused. Every move is made at them; a move naming
-      another speed or acceleration is rejected by the driver as unsupported. Its process data carries no
-      speed. Per its manual 0x6081, 0x6083 and 0x6084 can be mapped into it, which would give a speed per
-      move; not built: it changes the mapping that was verified on the bench unit.
+    - ECOMODUL: a highest acceleration has to be stated, or the start is refused, as on the iX7NH. A speed
+      per move: see *Axis commands on both drives* below.
     - PolyMX: the sled's limits are 0.0.5's `speed_max_uu` and `accel_max_uu` divided by `uu_per_mm`; the
       light lifts' are 0.0.5's speed and acceleration in increments.
   - iX7NH homing: every method of the manual is accepted, the stopper's torque and hold time are a table
@@ -145,6 +143,39 @@ until then; the copy lasts as long as 0.0.5 does.
   - EL4002: the range of counts is the terminal's, not a machine's.
   - In a drive's table, in drive units: the iX7NH's position window and homing speeds, the ECOMODUL's homing
     speeds. A machine crate converts them itself, as the PolyMX one does for the light lifts.
+- Axis commands on both drives. You (2026-12-17): "The ECOMODUL should follow the same convention as other
+  axes, so it would allow a speed per move. Make the implemented axes drivers support anything the port
+  supports, or give an rejection." **Built, not reviewed** (2026-12-18, by a subagent, simulated drives
+  only); what each command does on each drive is in the drivers
+  (`function-blocks.draft/crates/ethercat-devices-jat/src/ecomodul.rs`, `Control::apply`;
+  `crates/ethercat-devices-ls/src/ix7nh.rs`, `Ix7nh::command`). Claude's choices:
+  - A move that names no speed or acceleration is made at the highest the machine states, on both drives;
+    with no highest speed stated it is rejected.
+  - ECOMODUL: the speed and the ramps of a move travel in the process data. Each axis's RxPDO now carries
+    0x6081, 0x6083, 0x6084, 0x60FF and 0x6071 beside the three objects it had, which is the eight objects the
+    manual allows one PDO. This replaces the mapping that ran on the bench unit; the new one has run on no
+    drive. The three profile objects are no longer written at the start.
+  - ECOMODUL follows a speed (mode 3) and a torque (mode 4). A torque needs a new key of the axis,
+    `rated_current`, in the drive's current scale, and is rejected without it: the manual gives the rated
+    current object for another model only. Torque is taken as proportional to current.
+  - ECOMODUL hold and resume: made by the driver (a quick stop that keeps the move, then the move again),
+    since every halt option of the drive switches it off.
+  - ECOMODUL rejects a move with speed changes. It could be made by the driver as on the iX7NH; not built.
+  - iX7NH takes `Enable` and `Disable`. `Disable` switches the power stage off at once, not braked, and the
+    axis loses its reference; the ECOMODUL keeps its reference through a disable.
+    You (2026-12-18): "An axis keeping or losing the reference is a machine decision. Should an axis
+    configuration have a capabilities option?" Answered, **nothing built**: both drivers have their answer
+    built in (the iX7NH drops the reference on every way out of Operation Enabled, the ECOMODUL keeps it
+    until a fault reset, with a worm screw as its reason), so it is the machine's to state. Proposed: the
+    machine states it in code beside the limits and the mode, unstated meaning lost, and the driver gets
+    every stated fact of an axis in one value instead of one `Device` method per fact (`endless`, `limits`,
+    and this one), so a further fact adds a field and no method. "Capabilities" would then name the other
+    direction: what a driver says its axis takes, in the description, for clients. **Open**: which of the
+    two you mean, and whether a drive that loses its position by itself may be overruled.
+  - A move by a distance reaching a driver is rejected by both: the cycle resolves it before.
+  **Not verified** on a drive or in the manual's text: the ECOMODUL's ramps in mode 3, its status bits and
+  quick stop in mode 4, a change of mode at standstill, an unpowered axis given speed 0 in the process data;
+  what the iX7NH does on a disable in motion.
 - Why the iX7NH is said to refuse the homing speeds, asked by you on 2026-12-17: not established that it
   does. The manual gives 0x6099:01 and :02 as writable. 0.0.5's code comment says the drive refuses them;
   0.0.5's `docs/knowledge/hardware-qualification.md` (HQ-08) records one abort per start, "attempt to write a
@@ -295,8 +326,7 @@ Contract:
     floating point measurement included.
   - A substitute value (out of range below or above, no measurement data) and a value outside the profile's
     limits read as no measurement. The direction of an out-of-range is lost.
-  - The uncertainty flag is a signal of its own, a level, on a device that has it; the measurement's quality
-    stays unknown. The alternative is to grade the measurement with it.
+  - The uncertainty flag is a signal of its own, a level, on a device that has it.
   - An integer measurement is read as its count times ten to the power of the scale octet beside it, so the
     value is in the unit the device's definition states. A floating point measurement is read as it is sent.
   - Signal names are the profile's item names (`MDC`, `SSC.1`, `CSC`), with the channel's number where a
@@ -323,36 +353,78 @@ Contract:
   (`Measurement::value` in `function-blocks.draft/crates/ethercat-port/src/types.rs`); a driver never reports
   a value that is not a finite number, it reports no measurement. The port's value types can no longer be
   compared for total equality (`Eq`), only for equality. Analog counts, limits and axis values stay integers.
-- A measurement's quality as a signal, and quality against uncertainty: asked by you on 2026-12-17 ("Could
-  the measurement's quality be a signal? Are uncertainty and quality the same thing?"). Answered, **nothing
-  built**:
+- A measurement's quality is a signal (**decided** by you, 2026-12-18: "Make quality a signal."; asked on
+  2026-12-17 with "Are uncertainty and quality the same thing?"). Done in the draft: a measurement is a
+  number or none, and `Measurement::quality` and the `Quality` type are gone from the port. **Built, not
+  reviewed**, Claude's choices:
+  - The ILR1040 has a second signal, `quality`, a number: the two bits of its status octet, 0 insufficient
+    to 3 excellent. The names of the grades are no longer in the port; they are in the driver's comment.
+  - A device's number is a target of the kind the read-only virtual numbers have (`NumberIn`), read by a
+    function block through `config.number_input(name)` as a number or none.
+  - A sensor with several signals needs the `signal` key on every machine-file signal of its port, so the
+    ILR1040's signals now name `distance` or `quality`.
+  - The PolyMX crate wires both: `Distance<port>` and `Distance<port>Quality`.
+  - A port out of operation: the quality keeps its last value and goes stale, as a level does.
   - Both are the sensor's own statement of how far its reading can be trusted. The profile's uncertainty
-    flag is one bit with a fixed meaning (the sensor works at the margin of what it can detect or measure),
-    and a sensor without a measurement has it too. The ILR1040's quality is its maker's grade in two bits.
-  - It can be a signal. The measurement would then be a number or none, and quality a signal of the device
-    beside it: a number for the ILR1040, a level for the profile's flag. `Measurement::quality` and the
-    `Quality` type would leave the port. Against it: a client that reads a value and its grade from two
-    signals has to know they belong together; both are of the same exchange in one state snapshot, but a
-    watch reports them as two changes.
-  - As built the two are different things in the port: the ILR1040 grades its measurement, a profile sensor
-    has a level `Uncertainty` beside a measurement of unknown quality.
-- A device's parameters and events on the EL6224 (you, 2026-12-17: "with devices' parameters and events").
-  **Not built**; found, from Beckhoff's documentation:
-  - Parameters of an IO-Link device are read and written through the master by ADS over EtherCAT (AoE):
-    documented for the EP6224, ADS port 0x1000 plus the IO-Link port, index group 0xF302, the device's index
-    and subindex in the index offset. The EL6224's page names "ADS and the CoE directory" without an object
-    or a sequence for the second. `Startup` and `Bus` have CoE and register access only, and EtherCrab
-    0.7.1 has no AoE.
-  - Events: the master records them in its CoE diagnosis history (0x10F3) and flags a new entry in
-    0xF101:0D; the device's own status is its parameter 0x0025. A device has no mailbox after the start, so
-    the driver cannot read either while the cycle runs. A front end can read 0x10F3 through the port's
-    mailbox today, undecoded.
+    flag stays what it was, a level beside the measurement; the ILR1040's is a number. They are not merged
+    into one kind.
+- What an event is (**decided** by you, 2026-12-18): "An event would be anything that a client (or the
+  frontend) is interested in, or general updates or outcomes, so numbers could create events too or a
+  function block could create a condition a client waits on through virtual signals." So an IO-Link event
+  gets no kind of its own in the port: a driver shows it on a signal, and the signal's change is the event.
+  **Built, not reviewed**: a change of a number is an event, a device's and a virtual one's alike. A function
+  block that sets a number anew in every period makes one event per period; the event queue's size counts
+  one change per reporting target per period, so that fills no queue, and it is traffic the front end has to
+  pass on or drop. A measurement's change is an event only when it starts or stops being there. An analog
+  input's counts stay without events.
+- SDO access for a driver while the cycle runs (you, 2026-12-18: "Drivers should probably have access to
+  SDO."). **Built, not reviewed**, as Claude read it; calls in
+  `function-blocks.draft/crates/ethercat-realtime/src/device.rs` and `device_mail.rs`:
+  ```rust
+  impl DeviceIo<'_> {
+      /// Never waits. The answer comes to `Device::sdo_done` in a later period.
+      pub fn sdo_read(&mut self, index: u16, sub: u8) -> Result<(), SdoRefused>;
+      pub fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), SdoRefused>;
+      pub fn sdo_pending(&self) -> bool;
+  }
+
+  pub trait Device {
+      /// After decode, before the commands. Must not allocate or block.
+      fn sdo_done(&mut self, index: u16, sub: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo) {}
+  }
+  ```
+  Claude's choices:
+  - A device asks in a period and gets the answer in a later one; the mailbox thread carries the transfer
+    out. The driver stays one object on the cycle thread; a sequence of transfers is a state machine in it.
+    The other shape, not built: a second half of the driver that runs on the mailbox thread and may block.
+  - One transfer per device at a time; a second one is refused as pending. No queue can fill.
+  - A transfer carries at most `SDO_BYTES` bytes, so asking and answering allocate nothing on the cycle
+    thread.
+  - A driver may write; a front end still has no write path. `BusMailbox` gained `sdo_write`, which is a
+    line more in the bus interface you accepted.
+  - The mailbox thread serves the devices' transfers before the front end's requests, one at a time, and
+    sleeps until one of them wakes it. It ends when the front end's mailbox and the cycle are both gone.
+  - A reading a driver sets from an answer counts as arrived in the period of the answer.
+  - Only to the device's own object dictionary.
+  No driver uses it yet. Tested with a device defined in the test
+  (`crates/ethercat-testkit/tests/device_sdo.rs`), one of the tests on the real threads.
+- A device's parameters and events on the EL6224 (you, 2026-12-17: "with devices' parameters and events";
+  2026-12-18: "AoE will not be implemented for now."). **Not built.** From Beckhoff's documentation (EL6224
+  manual 3.5.0, ED6224 manual 1.1.0, the device description file of 2026-12-10):
+  - Parameters of an IO-Link device: only by ADS over EtherCAT. The manual: "cyclic process data can be
+    accessed via the PDOs, the acyclic data via AoE"; no CoE object for them exists in any revision's
+    dictionary. With AoE out, the server cannot read or write them on this master.
+  - Events: the master sets a bit, Device Diag (0xF101:0D), when a new message is in its diagnosis history
+    (0x10F3). The bit is in a TxPDO of its own (0x1A81 on newer variants, 0x1A05 on older ones), which the
+    draft does not assign; 0.0.5 does not either. A message is read by SDO and acknowledged by an SDO
+    write to 0x10F3:03, which the driver can now do.
+  - What stops a decoder: 0x10F3 is in the description file of the newest revision only; three sources give
+    three message lengths (20, 24, 28 bytes); the message's text is "IO-Link Master Port %d: Eventqualifier
+    = 0x%X %s" and where the 16-bit event code sits is not documented. One message read from the rig's
+    terminal would settle it.
+  - Also there by SDO: lost frames per port (0xA0n0:02).
   - Already there without a mailbox: a port's state from the process data (the `out_of_operation`
     condition).
-  What it needs, each a change to an interface you accepted, so a step of its own: AoE in `Startup`/`Bus`
-  (on the real bus: in or beside the library); a way for a device to ask for a mailbox transfer after the
-  start, which the mailbox thread carries out; what an event is in the port (a condition, a number signal, an
-  entry of the event queue). Not read: the layout of 0x10F3 on this master, the event codes.
 - Per model there is a simulated device, written from the manual, below the real device code: the same driver
   runs against it (**Decided** 2026-11-09 and 2026-11-11).
 
@@ -523,7 +595,8 @@ From the review sheet:
           as a client's command, seen by no guard.
         - A virtual signal that holds a number: `config.virtual_signal(name, 0)` with an `i32`, new kinds
           `NumberIn` and `NumberOut` and a new value `Number` in the port. Claude's choice over the analog
-          kinds, whose value is 16 bits. A number's change is no event. Limits on one: not built.
+          kinds, whose value is 16 bits. A number's change is an event since 2026-12-18 (*Realtime part and
+          device family*). Limits on one: not built.
         - A speed or a torque an axis follows until the next one: `AxisCommand::Speed` and
           `AxisCommand::Torque`, ended by a stop only, zero stands still. A conversion converts the speed
           (`AxisConversion::speed`, with the reading, so a linkage can); a torque stays in 0.1% of rated
@@ -531,11 +604,9 @@ From the review sheet:
         - The iX7NH driver follows them in its cyclic synchronous velocity and torque modes, with two more
           entries in its output mapping, and brakes a stop at speed zero in velocity mode. The simulated
           drive's behaviour in those modes is assumed, not read from the manual or the rig.
-        - The ECOMODUL driver rejects both.
+        - The ECOMODUL driver follows both since 2026-12-18: *Axis commands on both drives* under *Machine
+          file: the device crates and the decoding library*.
       **Open:**
-        - A drive whose moves have one speed (the ECOMODUL) declares that speed as both bounds, so any
-          other speed to follow is out of range before the driver sees it. One range per quantity does not
-          fit a drive that moves at one speed and could follow any.
         - Nothing holds a followed axis within its travel: a speed has no end the cycle can check. Only the
           drive's own limit does, if it applies in those modes (not looked up), or a function block.
         - An axis follows the last speed for good when nothing gives a next one: no supervision of the

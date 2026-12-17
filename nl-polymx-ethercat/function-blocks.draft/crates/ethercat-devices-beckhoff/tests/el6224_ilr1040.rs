@@ -1,5 +1,5 @@
 //! ILR1040 sensors on an EL6224 on a simulated ring, through the cycle: readings per port, ports
-//! dropping out of operation, quality decoding, refused machine files, refused start-up writes,
+//! dropping out of operation, the quality signal, refused machine files, refused start-up writes,
 //! a failed exchange, and a sensor model defined here rather than in any crate.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
@@ -7,7 +7,7 @@ use ethercat_devices_iolink::{
     Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimIlr1040, SimIoLinkSensor,
     pd_octets,
 };
-use ethercat_port::{Measurement, Origin, Quality, Value};
+use ethercat_port::{Origin, Value};
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
     Config, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build,
@@ -22,6 +22,7 @@ const DISTANCE: &str = include_str!("machines/distance.toml");
 const MASTER: u16 = 1;
 /// The machine file's signals, by port.
 const SIGNALS: [&str; 3] = ["DistanceA", "DistanceB", "DistanceC"];
+const QUALITIES: [&str; 3] = ["QualityA", "QualityB", "QualityC"];
 
 fn families() -> Families {
     Families::new()
@@ -66,11 +67,33 @@ fn started() -> Rig {
     rig
 }
 
-fn measurement(rig: &Rig, name: &str) -> Option<Measurement> {
+fn measurement(rig: &Rig, name: &str) -> Option<f64> {
     match rig.reading(name).value {
         Value::Measurement(measurement) => measurement,
         other => panic!("{name} reads {other:?}"),
     }
+}
+
+fn number(rig: &Rig, name: &str) -> i32 {
+    match rig.reading(name).value {
+        Value::Number(number) => number,
+        other => panic!("{name} reads {other:?}"),
+    }
+}
+
+fn level(rig: &Rig, name: &str) -> bool {
+    match rig.reading(name).value {
+        Value::Digital(level) => level,
+        other => panic!("{name} reads {other:?}"),
+    }
+}
+
+/// The machine file without the signals of port 2.
+fn without_port_2() -> String {
+    let (before, rest) = DISTANCE.split_once("[signal.DistanceC]").unwrap();
+    let (_, after) = rest.split_once("[signal.QualityA]").unwrap();
+    let (kept, _) = after.split_once("[signal.QualityC]").unwrap();
+    format!("{before}[signal.QualityA]{kept}")
 }
 
 /// The status byte of an ILR1040 reporting this quality in bits 2-3.
@@ -100,20 +123,13 @@ fn refused_before_the_bus(machine: &str) {
 #[test]
 fn each_populated_port_reads_its_own_sensors_distance_and_quality() {
     let mut rig = started();
-    let qualities = [Quality::Acceptable, Quality::Good, Quality::Excellent];
     for (port, _) in SIGNALS.iter().enumerate() {
         set_sensor(&rig, port, 1000 + port as i32, quality_bits(port as u8 + 1));
     }
     rig.step();
     for (port, name) in SIGNALS.iter().enumerate() {
-        assert_eq!(
-            measurement(&rig, name),
-            Some(Measurement {
-                value: 1000.0 + port as f64,
-                quality: qualities[port],
-            }),
-            "{name}"
-        );
+        assert_eq!(measurement(&rig, name), Some(1000.0 + port as f64), "{name}");
+        assert_eq!(number(&rig, QUALITIES[port]), port as i32 + 1, "{name}");
         assert_eq!(rig.reading(name).fresh_at, rig.state.as_ref().map(|s| s.period));
     }
 }
@@ -130,21 +146,34 @@ fn a_port_out_of_operation_reads_no_measurement_while_the_others_keep_reading_an
     assert!(rig.reading("DistanceB").fresh_at.is_some(), "the exchange carried the port");
     set_sensor(&rig, 0, 501, quality_bits(2));
     rig.step();
-    assert_eq!(measurement(&rig, "DistanceA").map(|m| m.value), Some(501.0));
-    assert_eq!(measurement(&rig, "DistanceC").map(|m| m.value), Some(500.0));
+    assert_eq!(measurement(&rig, "DistanceA"), Some(501.0));
+    assert_eq!(measurement(&rig, "DistanceC"), Some(500.0));
     assert_eq!(rig.edges("DistanceB.out_of_operation"), (1, 0));
 
     master(&rig, |master| master.plug(1));
     rig.step();
-    assert_eq!(measurement(&rig, "DistanceB").map(|m| m.value), Some(500.0));
+    assert_eq!(measurement(&rig, "DistanceB"), Some(500.0));
     assert_eq!(rig.edges("DistanceB.out_of_operation"), (1, 1));
     assert_eq!(rig.edges("DistanceA.out_of_operation"), (0, 0));
 }
 
 #[test]
+fn a_port_out_of_operation_keeps_its_last_quality_which_goes_stale() {
+    let mut rig = started();
+    set_sensor(&rig, 1, 500, quality_bits(2));
+    rig.step();
+    let before = rig.reading("QualityB");
+    master(&rig, |master| master.unplug(1));
+    set_sensor(&rig, 1, 500, quality_bits(3));
+    rig.steps(2);
+    assert_eq!(rig.reading("QualityB").value, before.value);
+    assert_eq!(rig.reading("QualityB").fresh_at, before.fresh_at);
+    assert_eq!(rig.edges("QualityB.out_of_operation"), (1, 0));
+}
+
+#[test]
 fn a_populated_port_no_signal_reads_still_reports_out_of_operation() {
-    let (without_c, _) = DISTANCE.split_once("[signal.DistanceC]").unwrap();
-    let mut rig = Rig::new(config(without_c, &families()), ring_with(ilr1040s(3)));
+    let mut rig = Rig::new(config(&without_port_2(), &families()), ring_with(ilr1040s(3)));
     rig.step();
     master(&rig, |master| master.unplug(2));
     rig.step();
@@ -153,31 +182,38 @@ fn a_populated_port_no_signal_reads_still_reports_out_of_operation() {
 }
 
 #[test]
-fn every_quality_level_decodes() {
+fn the_quality_reads_as_the_number_in_bits_2_and_3_of_the_status_octet() {
     let mut rig = started();
-    let levels = [
-        Quality::Insufficient,
-        Quality::Acceptable,
-        Quality::Good,
-        Quality::Excellent,
-    ];
-    for (bits, quality) in levels.into_iter().enumerate() {
-        set_sensor(&rig, 0, 1, quality_bits(bits as u8));
+    for quality in 0..4u8 {
+        set_sensor(&rig, 0, 1, quality_bits(quality));
         rig.step();
-        assert_eq!(measurement(&rig, "DistanceA").map(|m| m.quality), Some(quality));
+        assert_eq!(number(&rig, "QualityA"), i32::from(quality));
     }
 }
 
 #[test]
-fn a_status_byte_with_bit_5_set_still_decodes_its_quality() {
-    // A mask spelled as decimal 11 instead of binary 11 also covers bit 5 and turns every
-    // quality into unknown.
+fn the_other_bits_of_the_status_octet_leave_the_quality_as_it_is() {
     let mut rig = started();
-    for (bits, quality) in [(0, Quality::Insufficient), (3, Quality::Excellent)] {
-        set_sensor(&rig, 0, 1, quality_bits(bits) | 1 << 5);
+    for quality in [0, 3] {
+        set_sensor(&rig, 0, 1, quality_bits(quality) | !quality_bits(3));
         rig.step();
-        assert_eq!(measurement(&rig, "DistanceA").map(|m| m.quality), Some(quality));
+        assert_eq!(number(&rig, "QualityA"), i32::from(quality));
     }
+}
+
+#[test]
+fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
+    let mut rig = started();
+    set_sensor(&rig, 0, 1, quality_bits(1));
+    rig.step();
+    rig.changes.clear();
+    set_sensor(&rig, 0, 2, quality_bits(1));
+    rig.step();
+    assert!(rig.changes.is_empty(), "{:?}", rig.changes);
+    set_sensor(&rig, 0, 2, quality_bits(2));
+    rig.step();
+    let quality = rig.port.description.target("QualityA").unwrap();
+    assert_eq!(rig.changes, [(quality, Value::Number(2))]);
 }
 
 #[test]
@@ -185,7 +221,7 @@ fn a_negative_distance_reads_negative() {
     let mut rig = started();
     set_sensor(&rig, 2, -1234, quality_bits(3));
     rig.step();
-    assert_eq!(measurement(&rig, "DistanceC").map(|m| m.value), Some(-1234.0));
+    assert_eq!(measurement(&rig, "DistanceC"), Some(-1234.0));
 }
 
 #[test]
@@ -201,7 +237,7 @@ fn a_failed_exchange_leaves_the_readings_stale() {
     assert_eq!(rig.reading("DistanceA").fresh_at, before.fresh_at);
     rig.sim.set_failing(false);
     rig.step();
-    assert_eq!(measurement(&rig, "DistanceA").map(|m| m.value), Some(800.0));
+    assert_eq!(measurement(&rig, "DistanceA"), Some(800.0));
 }
 
 // -- start-up --
@@ -285,8 +321,14 @@ fn a_signal_on_an_unpopulated_port_is_refused_before_the_bus_is_touched() {
 }
 
 #[test]
-fn two_signals_on_one_port_are_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 1"));
+fn two_signals_on_one_signal_of_a_sensor_are_refused_before_the_bus_is_touched() {
+    let both_on_port_1 = "port = 1\nsignal = \"distance\"";
+    refused_before_the_bus(&DISTANCE.replace("port = 2\nsignal = \"distance\"", both_on_port_1));
+}
+
+#[test]
+fn a_signal_that_names_none_of_a_sensors_several_signals_is_refused_before_the_bus_is_touched() {
+    refused_before_the_bus(&DISTANCE.replace("port = 2\nsignal = \"distance\"", "port = 2"));
 }
 
 #[test]
@@ -306,8 +348,8 @@ fn an_unknown_key_in_a_signal_table_is_refused_before_the_bus_is_touched() {
 
 // -- a sensor model no crate knows --
 
-/// A sensor defined here: little-endian distance, quality "good" when bit 0 of its last octet
-/// is set.
+/// A sensor defined here: a little-endian distance, and a level `good` in bit 0 of its last
+/// octet.
 struct Probe {
     model: &'static str,
     pd_in_length: u8,
@@ -337,28 +379,28 @@ impl IoLinkSensor for Probe {
     }
 
     fn signals(&self) -> Vec<Signal> {
-        vec![Signal {
-            name: "distance",
-            kind: SignalKind::Measurement,
-            unit: Some(PROBE_UNIT),
-        }]
+        vec![
+            Signal {
+                name: "distance",
+                kind: SignalKind::Measurement,
+                unit: Some(PROBE_UNIT),
+            },
+            Signal {
+                name: "good",
+                kind: SignalKind::DigitalIn,
+                unit: None,
+            },
+        ]
     }
 
     fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        let status = process_data[process_data.len() - 1];
-        values[0] = Value::Measurement(Some(Measurement {
-            value: f64::from(i32::from_le_bytes([
-                process_data[0],
-                process_data[1],
-                process_data[2],
-                process_data[3],
-            ])),
-            quality: if status & 1 != 0 {
-                Quality::Good
-            } else {
-                Quality::Insufficient
-            },
-        }));
+        values[0] = Value::Measurement(Some(f64::from(i32::from_le_bytes([
+            process_data[0],
+            process_data[1],
+            process_data[2],
+            process_data[3],
+        ]))));
+        values[1] = Value::Digital(process_data[process_data.len() - 1] & 1 != 0);
     }
 }
 
@@ -411,8 +453,11 @@ fn probes_sending(probe: &Probe) -> SimEl6224 {
     )
 }
 
+/// The machine file with probes for its sensors, their `good` on the quality signals.
 fn probe_machine() -> String {
-    DISTANCE.replace("sensor = \"ILR1040\"", "sensor = \"PROBE\"")
+    DISTANCE
+        .replace("sensor = \"ILR1040\"", "sensor = \"PROBE\"")
+        .replace("signal = \"quality\"", "signal = \"good\"")
 }
 
 #[test]
@@ -424,17 +469,9 @@ fn a_sensor_model_defined_outside_every_crate_reads_on_the_master() {
         probe.good = true;
     });
     rig.step();
-    assert_eq!(
-        measurement(&rig, "DistanceC"),
-        Some(Measurement {
-            value: 123_456.0,
-            quality: Quality::Good,
-        })
-    );
-    assert_eq!(
-        measurement(&rig, "DistanceA").map(|m| m.quality),
-        Some(Quality::Insufficient)
-    );
+    assert_eq!(measurement(&rig, "DistanceC"), Some(123_456.0));
+    assert!(level(&rig, "QualityC"));
+    assert!(!level(&rig, "QualityA"));
 }
 
 #[test]
@@ -488,14 +525,8 @@ fn a_sensor_with_process_data_of_another_length_reads_on_every_port() {
     }
     rig.step();
     for (port, name) in SIGNALS.iter().enumerate() {
-        assert_eq!(
-            measurement(&rig, name),
-            Some(Measurement {
-                value: 100.0 + port as f64,
-                quality: if port == 1 { Quality::Good } else { Quality::Insufficient },
-            }),
-            "{name}"
-        );
+        assert_eq!(measurement(&rig, name), Some(100.0 + port as f64), "{name}");
+        assert_eq!(level(&rig, QUALITIES[port]), port == 1, "{name}");
     }
 }
 
@@ -516,16 +547,7 @@ fn a_sensor_sending_another_length_than_its_port_is_told_reads_no_measurement() 
 
 #[test]
 fn a_signal_naming_a_signal_the_sensor_does_not_have_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 2\nsignal = \"speed\""));
-}
-
-#[test]
-fn a_signal_may_name_the_only_signal_of_its_sensor() {
-    let machine = DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 2\nsignal = \"distance\"");
-    let mut rig = Rig::new(config(&machine, &families()), ring_with(ilr1040s(3)));
-    set_sensor(&rig, 2, 42, quality_bits(2));
-    rig.step();
-    assert_eq!(measurement(&rig, "DistanceC").map(|m| m.value), Some(42.0));
+    refused_before_the_bus(&DISTANCE.replace("signal = \"quality\"", "signal = \"speed\""));
 }
 
 // -- a model per port --
@@ -537,8 +559,10 @@ fn mixed_machine() -> String {
         "{devices}sensors = [\n    \
              {{ port = 3, sensor = \"PROBE\" }},\n    \
              {{ port = 0, sensor = \"ILR1040\" }},\n]\n\
-         [signal.Laser]\ndevice = 1\nport = 0\n\
-         [signal.Probe]\ndevice = 1\nport = 3\n"
+         [signal.Laser]\ndevice = 1\nport = 0\nsignal = \"distance\"\n\
+         [signal.Grade]\ndevice = 1\nport = 0\nsignal = \"quality\"\n\
+         [signal.Probe]\ndevice = 1\nport = 3\nsignal = \"distance\"\n\
+         [signal.ProbeGood]\ndevice = 1\nport = 3\nsignal = \"good\"\n"
     )
 }
 
@@ -561,20 +585,10 @@ fn each_port_reads_the_model_fitted_to_it() {
     set_sensor(&rig, 0, 1500, quality_bits(3));
     master(&rig, |master| master.sensor::<SimProbe>(3).value = -77);
     rig.step();
-    assert_eq!(
-        measurement(&rig, "Laser"),
-        Some(Measurement {
-            value: 1500.0,
-            quality: Quality::Excellent,
-        })
-    );
-    assert_eq!(
-        measurement(&rig, "Probe"),
-        Some(Measurement {
-            value: -77.0,
-            quality: Quality::Good,
-        })
-    );
+    assert_eq!(measurement(&rig, "Laser"), Some(1500.0));
+    assert_eq!(number(&rig, "Grade"), 3);
+    assert_eq!(measurement(&rig, "Probe"), Some(-77.0));
+    assert!(level(&rig, "ProbeGood"));
 }
 
 #[test]
