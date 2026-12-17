@@ -309,6 +309,35 @@ From the review sheet:
       machine states it in code: the machine file has no key for a limit, and where the machine reads the
       number from is the open point about who reads the machine file. The iX7NH's table keeps
       `axis_length_uu`, `speed_max_uu` and `accel_max_uu`.
+    - An axis without a travel is accepted (**decided** 2026-12-17). **Built** and not reviewed by you: the
+      machine has to say so, by stating limits with both sides open (`Limits::UNBOUNDED`); the iX7NH and the
+      ECOMODUL refuse an axis for which nothing is stated, so that a forgotten travel does not start a linear
+      axis without its check and backstop. Such an axis gets no software limit written; whether the drive's
+      stored one has to be switched off is not looked up.
+    - Any kind of axis. Requirement from you (2026-12-17): the design covers any kind of axis, endless ones
+      included; drivers are generic with as broad a feature set as possible: relative moves, and ideally
+      absolute moves on a wrapping position; and it works on other drives too, the ECOMODUL and future ones.
+      What the drives' manuals say: the iX7NH wraps in the drive (0x240B, 0x240C: profile position mode only,
+      the direction is a stored setting that needs a power cycle) and has a relative bit; the JAT rotary
+      table function (mode -11, 0x307B) and the relative option (0x60F2) are not on the ECOMODUL. **Built, not
+      reviewed**, all above the drivers so that it is the same on every drive, on a driver that only takes a
+      move to a position:
+        - A move by a distance, `AxisCommand::MoveBy`. The cycle makes the move to a position of it, from
+          where the axis's last move ends, or from its position after a stop, a homing run, a switch-off or
+          a fault. The cycle keeps that end and shows it as `AxisReading::target`. A driver never gets a
+          `MoveBy`. Both drivers refuse a move during a move, so a move by a distance is taken at standstill
+          only.
+        - `Linear::ratio`: the drive's units per so many units, for a gear. Readings are now rounded to the
+          nearest, where they were rounded towards zero, so that a position reads back as set.
+        - `Rotary` (a `Linear` scale, the turn, a `Direction`): the position reads within one turn, a move to
+          a position goes the shorter, the positive or the negative way, a move by a distance turns that
+          far. The direction is fixed per axis; a move with speed changes is refused.
+      **Open:** an axis without end. The drive's position still counts every turn, and a move it cannot
+      hold any more is rejected as out of range. Only the drive can start its position over: the iX7NH's
+      setting 4 of 0x240B fits the moves `Rotary` gives a driver; the ECOMODUL has nothing for it, short of
+      setting its reference again at standstill. Also open: a direction per command; turning at a speed; a
+      guard that limits positions has to know `MoveBy` too, or get the position a move ends at from the
+      cycle.
     - An analog input, an analog output and a measurement take no conversion yet. A calibration curve would be
       one; **postponed** by you on 2026-12-17 until a machine needs it.
     - The analog input kind (**decided** 2026-12-17) is in the port and the realtime part; no terminal driver

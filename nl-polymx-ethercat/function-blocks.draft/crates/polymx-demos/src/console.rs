@@ -1,6 +1,7 @@
 //! What stands in for a front end until one exists: it takes the port, sends every typed line
 //! `<signal> on|off` as a command and prints the outcomes and the changes of the signals a
-//! demonstration watches, each with its cycle.
+//! demonstration watches, each with its cycle. A line `sdo <position> <index> <subindex>` reads
+//! an object of a device through the port's mailbox and prints the reply.
 //!
 //! On the simulated ring a line that names a wired input sets that input's level instead, in
 //! place of the field wiring.
@@ -9,15 +10,15 @@ use crate::{simulated_ring, wiring};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_machine_file::Machine;
 use ethercat_port::{
-    Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, TargetId,
-    TargetKind, Value,
+    Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, SdoReply,
+    TargetId, TargetKind, Value,
 };
 use ethercat_realtime::{Config, RealtimeConfig, SimBus, SimHandle, start};
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// What every demonstration's command line starts with.
@@ -25,6 +26,9 @@ pub const USAGE: &str = "<machine file> (--sim | --interface <name>) [--priority
 
 /// Cycles the demonstration keeps running after it was asked to end, for its last commands.
 const CLOSING_CYCLES: u32 = 20;
+
+/// What may be typed.
+const LINES: &str = "type `<signal> on|off`, `sdo <position> <index> <subindex>`, or `quit`";
 
 pub enum Ring {
     Simulated,
@@ -177,7 +181,7 @@ pub fn run(
         description,
         commands,
         mut updates,
-        ..
+        mailbox,
     } = port;
 
     describe(&description);
@@ -187,7 +191,7 @@ pub fn run(
         let mismatches = description.ring_mismatches.join("; ");
         return Err(format!("the ring is not the machine's: {mismatches}").into());
     }
-    println!("type `<signal> on|off`, or `quit`");
+    println!("{LINES}");
 
     end_on_signals();
     let (typed, lines) = mpsc::channel();
@@ -213,6 +217,9 @@ pub fn run(
     let mut last_change: Option<u64> = None;
     // Counts down once the demonstration was asked to end.
     let mut closing_left = None;
+    // The SDO reads that have no reply yet: as typed, where the reply comes, and the cycle that
+    // sent it.
+    let mut reads: Vec<(String, Receiver<SdoReply>, u64)> = Vec::new();
     let mut last = None;
     let mut timing = Timing::default();
     while let Some(update) = updates.wait() {
@@ -244,6 +251,17 @@ pub fn run(
         if update.events_lost > 0 {
             println!("{} change events were lost", update.events_lost);
         }
+        let period = update.state.period;
+        reads.retain(|(text, reply, sent)| {
+            let answer = match reply.try_recv() {
+                Ok(Ok(bytes)) => read_bytes(&bytes),
+                Ok(Err(error)) => error.to_string(),
+                Err(TryRecvError::Disconnected) => "the mailbox thread ended".to_owned(),
+                Err(TryRecvError::Empty) => return true,
+            };
+            println!("cycle {period}: {text}: {answer} ({} cycles after it was sent)", period - sent);
+            false
+        });
         last = Some((update.state.period, update.state.bus));
 
         match &mut closing_left {
@@ -257,6 +275,12 @@ pub fn run(
                         Typed::Quit => quit = true,
                         Typed::Nothing => {}
                         Typed::Unknown(problem) => println!("{problem}"),
+                        Typed::Sdo(position, index, sub) => {
+                            match mailbox.sdo_read(position, index, sub) {
+                                Ok(reply) => reads.push((text.to_owned(), reply, period)),
+                                Err(refused) => println!("{text}: {refused}"),
+                            }
+                        }
                         Typed::Level(target, level) => {
                             let field = sim.as_ref().filter(|_| wired_input(&description, target));
                             match (field, wiring(machine, name(target))) {
@@ -383,6 +407,8 @@ fn describe(description: &Description) {
 
 enum Typed {
     Level(TargetId, bool),
+    /// An SDO read: ring position, index, subindex.
+    Sdo(u16, u16, u8),
     Quit,
     Nothing,
     Unknown(String),
@@ -393,6 +419,10 @@ fn typed_line(line: &str, description: &Description) -> Typed {
     match words[..] {
         [] => Typed::Nothing,
         ["quit" | "q"] => Typed::Quit,
+        ["sdo", position, index, sub] => match sdo(position, index, sub) {
+            Some((position, index, sub)) => Typed::Sdo(position, index, sub),
+            None => Typed::Unknown("an SDO read needs three numbers that fit".to_owned()),
+        },
         [signal, level] => {
             let level = match level {
                 "on" | "1" | "true" => true,
@@ -404,8 +434,28 @@ fn typed_line(line: &str, description: &Description) -> Typed {
                 None => Typed::Unknown(format!("no signal {signal}")),
             }
         }
-        _ => Typed::Unknown("type `<signal> on|off`, or `quit`".to_owned()),
+        _ => Typed::Unknown(LINES.to_owned()),
     }
+}
+
+/// The ring position, index and subindex of an SDO read, from the three words typed.
+fn sdo(position: &str, index: &str, sub: &str) -> Option<(u16, u16, u8)> {
+    Some((number(position)?, number(index)?, number(sub)?))
+}
+
+/// A typed number, decimal or with `0x` in hexadecimal. `None` when it is none or does not fit.
+fn number<N: TryFrom<u64>>(text: &str) -> Option<N> {
+    let number = match text.strip_prefix("0x") {
+        Some(hex) => u64::from_str_radix(hex, 16),
+        None => text.parse(),
+    };
+    N::try_from(number.ok()?).ok()
+}
+
+/// An SDO reply's bytes, as they came.
+fn read_bytes(bytes: &[u8]) -> String {
+    let hex: Vec<String> = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{} bytes: {}", bytes.len(), hex.join(" "))
 }
 
 fn shown(value: Value) -> String {
@@ -425,5 +475,23 @@ fn told(description: &Description, outcome: Outcome) -> String {
             format!("refused by {}: {why}", function(by))
         }
         Outcome::Rejected(reason) => format!("rejected: {reason:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sdo;
+
+    #[test]
+    fn an_sdo_read_s_numbers_are_decimal_or_hexadecimal() {
+        assert_eq!(sdo("3", "0x1018", "2"), Some((3, 0x1018, 2)));
+        assert_eq!(sdo("0x0a", "4120", "0x01"), Some((10, 4120, 1)));
+    }
+
+    #[test]
+    fn an_sdo_read_with_a_number_that_does_not_fit_is_none() {
+        assert_eq!(sdo("3", "0x10000", "2"), None, "the index has 16 bits");
+        assert_eq!(sdo("3", "0x1018", "256"), None, "the subindex has 8 bits");
+        assert_eq!(sdo("x", "0x1018", "2"), None);
     }
 }

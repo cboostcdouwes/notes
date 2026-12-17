@@ -908,6 +908,7 @@ fn reading(status: AxisStatus, motion: Motion) -> AxisReading {
         state,
         position: status.position,
         speed: increments_per_second(status.velocity),
+        target: None,
         torque: None,
         held: false,
         fault_code: (faulted && status.error_code != 0).then_some(u32::from(status.error_code)),
@@ -961,7 +962,8 @@ struct Axis {
     /// number.
     unwired_fault: Option<Local>,
     /// The travel limits in increments, as the cycle states them before the start. They become
-    /// the drive's own software limits (0x607D) as a backstop.
+    /// the drive's own software limits (0x607D) as a backstop. `None` for an axis without
+    /// travel limits.
     travel: Option<(i32, i32)>,
     /// What the next exchange carries.
     command: Command,
@@ -1050,9 +1052,7 @@ impl Ecomodul {
         let mut verified = [false; AXES];
         for (axis, config) in configs.iter().enumerate() {
             let Some(config) = config else { continue };
-            let travel = self.axes[axis].travel;
-            let travel = travel.expect("the cycle states the limits before the start");
-            verified[axis] = configure_axis(bus, axis, config, travel)?;
+            verified[axis] = configure_axis(bus, axis, config, self.axes[axis].travel)?;
             write(bus, 0x3001, 0, nodes[axis])?;
             if let Some(end_stop) = config.homing.end_stop {
                 write(bus, 0x2699, 1, end_stop.current)?;
@@ -1159,7 +1159,7 @@ fn configure_axis(
     bus: &mut dyn Startup,
     axis: usize,
     config: &AxisConfig,
-    travel: (i32, i32),
+    travel: Option<(i32, i32)>,
 ) -> Result<bool, String> {
     let offset = axis as u16 * AXIS_OBJECT_OFFSET;
     // First, because every position and speed below is in the increments it defines.
@@ -1167,8 +1167,10 @@ fn configure_axis(
     write(bus, 0x6081 + offset, 0, velocity_value(config.speed))?;
     write(bus, 0x6083 + offset, 0, acceleration_value(config.acceleration))?;
     write(bus, 0x6084 + offset, 0, acceleration_value(config.acceleration))?;
-    write(bus, 0x607D + offset, 1, travel.0)?;
-    write(bus, 0x607D + offset, 2, travel.1)?;
+    if let Some((min, max)) = travel {
+        write(bus, 0x607D + offset, 1, min)?;
+        write(bus, 0x607D + offset, 2, max)?;
+    }
     let homing = &config.homing;
     write(bus, 0x6098 + offset, 0, homing.method)?;
     write(bus, 0x6099 + offset, 1, velocity_value(homing.switch_speed))?;
@@ -1243,15 +1245,18 @@ fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -
     verified
 }
 
-/// The travel limits as the drive takes them.
-fn travel(limits: &[(Quantity, Limits)]) -> Result<(i32, i32), String> {
+/// The travel limits as the drive takes them, or `None` for an axis stated to have none.
+fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
     let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
-    let Some((_, Limits { min: Some(min), max: Some(max) })) = stated else {
-        return Err("the axis needs position limits with both bounds".into());
+    let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
+        None => return Err("state the axis's position limits, or that it has none".into()),
+        Some((None, None)) => return Ok(None),
+        Some((Some(min), Some(max))) => (min, max),
+        Some(_) => return Err("position limits need both bounds, or neither".into()),
     };
-    let bound = |bound: &i64| i32::try_from(*bound).ok();
+    let bound = |bound: i64| i32::try_from(bound).ok();
     match (bound(min), bound(max)) {
-        (Some(min), Some(max)) if min < max => Ok((min, max)),
+        (Some(min), Some(max)) if min < max => Ok(Some((min, max))),
         _ => Err(format!(
             "position limits {min}..={max} inc must be two different 32-bit positions, the lower first"
         )),
@@ -1261,7 +1266,7 @@ fn travel(limits: &[(Quantity, Limits)]) -> Result<(i32, i32), String> {
 impl Device for Ecomodul {
     fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
         if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
-            axis.travel = Some(travel(limits)?);
+            axis.travel = travel(limits)?;
         }
         Ok(())
     }
@@ -1330,7 +1335,11 @@ impl Device for Ecomodul {
             AxisCommand::MoveTo { position, .. } => control.move_to(status, position)?,
             AxisCommand::Stop => control.stop(),
             AxisCommand::ResetFault => control.reset_fault(status)?,
-            AxisCommand::Hold | AxisCommand::Resume | AxisCommand::MoveProfile { .. } => {
+            // A move by a distance arrives as a `MoveTo`: the cycle works out its position.
+            AxisCommand::Hold
+            | AxisCommand::Resume
+            | AxisCommand::MoveProfile { .. }
+            | AxisCommand::MoveBy { .. } => {
                 return Err(Reason::Device("unsupported"));
             }
         }

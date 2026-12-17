@@ -32,8 +32,29 @@ pub trait AxisConversion: Send + 'static {
 
     /// A move as a function block or a client gives it, to the move the drive gets. `now` is
     /// the drive's last reading, in the drive's values. Called for `MoveTo` and `MoveProfile`
-    /// only: every other command reaches the drive as given.
+    /// only: a move by a distance goes to `command_by`, every other command reaches the drive
+    /// as given.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
+
+    /// A move by a distance in the conversion's unit, to the `MoveTo` the drive gets. As given
+    /// here it ends the distance from where `reading` shows the axis's last move to end, or
+    /// from its position: right for every conversion whose position doesn't wrap.
+    fn command_by(
+        &self,
+        distance: i32,
+        speed: Option<u32>,
+        acceleration: Option<u32>,
+        now: &AxisReading,
+    ) -> Result<AxisCommand, Reason> {
+        let shown = self.reading(*now);
+        let from = shown.target.unwrap_or(shown.position);
+        let to = AxisCommand::MoveTo {
+            position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
+            speed,
+            acceleration,
+        };
+        self.command(to, now)
+    }
 
     /// The limits the description shows, from the limits the drive's driver declared. A move
     /// outside them is rejected before `command` sees it.
@@ -59,31 +80,56 @@ impl DigitalConversion for Inverted {
     }
 }
 
-/// An axis whose position is proportional to the drive's: a whole number of the drive's units
-/// per unit. A reading is rounded towards zero; a limit is rounded to the inside, so that every
-/// value within the converted limits is within the drive's.
+/// An axis whose position is proportional to the drive's: so many of the drive's units per so
+/// many units, a gear ratio included. A position and a speed are rounded to the nearest, both
+/// ways, so that with at least one drive unit per unit a position reads back as it was set. A
+/// limit is rounded to the inside, so that every value within the converted limits is within
+/// the drive's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Linear {
-    device_per_unit: i64,
+    device: i64,
+    units: i64,
     unit: &'static str,
 }
 
+/// `value * by / over`, rounded to the nearest and away from zero at a half.
+fn scaled(value: i64, by: i64, over: i64) -> i64 {
+    let product = i128::from(value) * i128::from(by);
+    let nearest = (product.abs() * 2 + i128::from(over)) / (i128::from(over) * 2);
+    let nearest = nearest * product.signum();
+    nearest.clamp(i64::MIN.into(), i64::MAX.into()) as i64
+}
+
 impl Linear {
+    /// `device_per_unit` of the drive's units per unit.
     pub fn new(device_per_unit: NonZeroU32, unit: &'static str) -> Linear {
+        Linear::ratio(device_per_unit, NonZeroU32::MIN, unit)
+    }
+
+    /// `device` of the drive's units per `units` units: an encoder's counts per turn times the
+    /// gear's ratio, per 360 degrees.
+    pub fn ratio(device: NonZeroU32, units: NonZeroU32, unit: &'static str) -> Linear {
         Linear {
-            device_per_unit: device_per_unit.get().into(),
+            device: device.get().into(),
+            units: units.get().into(),
             unit,
         }
     }
 
-    fn position(&self, position: i32) -> Result<i32, Reason> {
-        let device = i64::from(position) * self.device_per_unit;
-        i32::try_from(device).map_err(|_| Reason::OutOfRange)
+    fn position(&self, position: i64) -> Result<i32, Reason> {
+        i32::try_from(scaled(position, self.device, self.units)).map_err(|_| Reason::OutOfRange)
     }
 
     fn rate(&self, rate: u32) -> Result<u32, Reason> {
-        let device = i64::from(rate) * self.device_per_unit;
+        let device = scaled(rate.into(), self.device, self.units);
         u32::try_from(device).map_err(|_| Reason::OutOfRange)
+    }
+
+    /// A position or a speed of the drive, in units. Its size is at most the drive's value's
+    /// wherever there is at least one drive unit per unit; beyond an `i32` it stops at the end.
+    fn shown(&self, device: i32) -> i32 {
+        let shown = scaled(device.into(), self.units, self.device);
+        shown.clamp(i32::MIN.into(), i32::MAX.into()) as i32
     }
 }
 
@@ -94,8 +140,9 @@ impl AxisConversion for Linear {
 
     fn reading(&self, device: AxisReading) -> AxisReading {
         AxisReading {
-            position: (i64::from(device.position) / self.device_per_unit) as i32,
-            speed: (i64::from(device.speed) / self.device_per_unit) as i32,
+            position: self.shown(device.position),
+            speed: self.shown(device.speed),
+            target: device.target.map(|target| self.shown(target)),
             ..device
         }
     }
@@ -107,7 +154,7 @@ impl AxisConversion for Linear {
                 speed,
                 acceleration,
             } => AxisCommand::MoveTo {
-                position: self.position(position)?,
+                position: self.position(position.into())?,
                 speed: speed.map(|speed| self.rate(speed)).transpose()?,
                 acceleration: acceleration.map(|rate| self.rate(rate)).transpose()?,
             },
@@ -120,12 +167,12 @@ impl AxisConversion for Linear {
             } => {
                 for change in changes.iter_mut().take(usize::from(changes_len)) {
                     *change = SpeedChange {
-                        position: self.position(change.position)?,
+                        position: self.position(change.position.into())?,
                         speed: self.rate(change.speed)?,
                     };
                 }
                 AxisCommand::MoveProfile {
-                    position: self.position(position)?,
+                    position: self.position(position.into())?,
                     speed: self.rate(speed)?,
                     acceleration: self.rate(acceleration)?,
                     changes,
@@ -137,11 +184,19 @@ impl AxisConversion for Linear {
     }
 
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
-        let per = self.device_per_unit;
+        let inside = |bound: i64, up: bool| {
+            let product = i128::from(bound) * i128::from(self.units);
+            let over = i128::from(self.device);
+            let inside = match up {
+                true => -(-product).div_euclid(over),
+                false => product.div_euclid(over),
+            };
+            inside.clamp(i64::MIN.into(), i64::MAX.into()) as i64
+        };
         let converted = device.iter().map(|(quantity, limits)| {
             let limits = Limits {
-                min: limits.min.map(|min| -(-min).div_euclid(per)),
-                max: limits.max.map(|max| max.div_euclid(per)),
+                min: limits.min.map(|min| inside(min, true)),
+                max: limits.max.map(|max| inside(max, false)),
             };
             (*quantity, limits)
         });
@@ -149,15 +204,124 @@ impl AxisConversion for Linear {
     }
 
     fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
-        let per = self.device_per_unit;
+        // Rounded as a move's own values are, so that a move at a stated limit is within it.
         let converted = stated.iter().map(|(quantity, limits)| {
             let limits = Limits {
-                min: limits.min.map(|min| min.saturating_mul(per)),
-                max: limits.max.map(|max| max.saturating_mul(per)),
+                min: limits.min.map(|min| scaled(min, self.device, self.units)),
+                max: limits.max.map(|max| scaled(max, self.device, self.units)),
             };
             (*quantity, limits)
         });
         converted.collect()
+    }
+}
+
+/// Which way round a [`Rotary`] axis goes to a position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// The shorter way; the positive one where both are as long.
+    Shortest,
+    Positive,
+    Negative,
+}
+
+/// An axis that turns without an end and whose position starts over after every turn: a rotary
+/// table. Its position reads from zero up to the turn; a move to a position goes there the way
+/// round `direction` says, and a move by a distance goes that far, however many turns that is.
+///
+/// The drive itself keeps counting: every turn adds to its position. A move the drive's
+/// position cannot hold any more is rejected as out of range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rotary {
+    scale: Linear,
+    turn: i64,
+    direction: Direction,
+}
+
+impl Rotary {
+    /// `turn` is one turn in `scale`'s unit: 360 where that is a degree.
+    pub fn new(scale: Linear, turn: NonZeroU32, direction: Direction) -> Rotary {
+        Rotary {
+            scale,
+            turn: turn.get().into(),
+            direction,
+        }
+    }
+
+    fn within_turn(&self, position: i32) -> i32 {
+        i64::from(position).rem_euclid(self.turn) as i32
+    }
+}
+
+impl AxisConversion for Rotary {
+    fn unit(&self) -> &'static str {
+        self.scale.unit
+    }
+
+    fn reading(&self, device: AxisReading) -> AxisReading {
+        let counted = self.scale.reading(device);
+        AxisReading {
+            position: self.within_turn(counted.position),
+            target: counted.target.map(|target| self.within_turn(target)),
+            ..counted
+        }
+    }
+
+    fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason> {
+        match command {
+            AxisCommand::MoveTo {
+                position,
+                speed,
+                acceleration,
+            } => {
+                let counted = i64::from(self.scale.reading(*now).position);
+                let ahead = (i64::from(position) - counted).rem_euclid(self.turn);
+                let back = ahead - self.turn;
+                let distance = match self.direction {
+                    _ if ahead == 0 => 0,
+                    Direction::Positive => ahead,
+                    Direction::Negative => back,
+                    Direction::Shortest if ahead <= -back => ahead,
+                    Direction::Shortest => back,
+                };
+                Ok(AxisCommand::MoveTo {
+                    position: self.scale.position(counted + distance)?,
+                    speed: speed.map(|speed| self.scale.rate(speed)).transpose()?,
+                    acceleration: acceleration.map(|rate| self.scale.rate(rate)).transpose()?,
+                })
+            }
+            // A speed change at a position has no one meaning on a position that starts over.
+            AxisCommand::MoveProfile { .. } => Err(Reason::Device("unsupported")),
+            other => Ok(other),
+        }
+    }
+
+    fn command_by(
+        &self,
+        distance: i32,
+        speed: Option<u32>,
+        acceleration: Option<u32>,
+        now: &AxisReading,
+    ) -> Result<AxisCommand, Reason> {
+        self.scale.command_by(distance, speed, acceleration, now)
+    }
+
+    fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+        let mut shown = self.scale.limits(device);
+        shown.retain(|(quantity, _)| *quantity != Quantity::Position);
+        shown.push((Quantity::Position, Limits::between(0, self.turn - 1)));
+        shown
+    }
+
+    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+        let mut device = self.scale.device_limits(stated);
+        for (quantity, limits) in &mut device {
+            // A range of positions within the turn is no range of the drive's counted position.
+            if *quantity == Quantity::Position {
+                *limits = Limits::UNBOUNDED;
+            }
+        }
+        device
     }
 }
 
@@ -194,6 +358,15 @@ impl Conversion {
                 ),
                 Value::Axis(now),
             ) => Value::AxisCommand(conversion.command(command, &now)?),
+            (
+                Conversion::Axis(conversion),
+                Value::AxisCommand(AxisCommand::MoveBy {
+                    distance,
+                    speed,
+                    acceleration,
+                }),
+                Value::Axis(now),
+            ) => Value::AxisCommand(conversion.command_by(distance, speed, acceleration, &now)?),
             (_, other, _) => other,
         })
     }
@@ -292,14 +465,14 @@ mod tests {
     }
 
     #[test]
-    fn a_linear_reading_is_rounded_towards_zero() {
+    fn a_linear_reading_is_rounded_to_the_nearest() {
         let device = AxisReading {
-            position: -1999,
-            speed: 1999,
+            position: -1499,
+            speed: 1500,
             ..AxisReading::INITIAL
         };
         let shown = linear(1000).reading(device);
-        assert_eq!((shown.position, shown.speed), (-1, 1));
+        assert_eq!((shown.position, shown.speed), (-1, 2));
     }
 
     #[test]
@@ -323,5 +496,114 @@ mod tests {
                 (Quantity::Speed, Limits { min: Some(1), max: None }),
             ]
         );
+    }
+
+    /// 7 of the drive's units per 3 units: no whole number either way.
+    fn geared() -> Linear {
+        Linear::ratio(NonZeroU32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg")
+    }
+
+    fn standing_at(position: i32, target: Option<i32>) -> AxisReading {
+        AxisReading {
+            position,
+            target,
+            ..AxisReading::INITIAL
+        }
+    }
+
+    fn position_of(command: Result<AxisCommand, Reason>) -> i32 {
+        match command {
+            Ok(AxisCommand::MoveTo { position, .. }) => position,
+            other => panic!("not a move to a position: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_position_set_through_a_ratio_reads_back_as_set() {
+        let conversion = geared();
+        for set in -50..50 {
+            let device = position_of(conversion.command(move_to(set, 1), &AxisReading::INITIAL));
+            assert_eq!(conversion.reading(standing_at(device, None)).position, set);
+        }
+    }
+
+    #[test]
+    fn moves_by_a_distance_through_a_ratio_end_where_their_sum_does() {
+        let conversion = geared();
+        let mut end = None;
+        for _ in 0..30 {
+            let now = standing_at(end.unwrap_or(0), end);
+            end = Some(position_of(conversion.command_by(1, None, None, &now)));
+        }
+        let at_once = position_of(conversion.command(move_to(30, 1), &AxisReading::INITIAL));
+        assert_eq!(end, Some(at_once));
+    }
+
+    #[test]
+    fn a_move_by_a_distance_starts_from_the_position_where_no_move_ended() {
+        let now = standing_at(2500, None);
+        let converted = linear(1000).command_by(4, None, None, &now);
+        // 2500 of the drive's units read as 3.
+        assert_eq!(position_of(converted), 7000);
+    }
+
+    fn rotary(direction: Direction) -> Rotary {
+        Rotary::new(linear(1000), NonZeroU32::new(360).unwrap(), direction)
+    }
+
+    #[test]
+    fn a_rotary_reading_starts_over_after_every_turn() {
+        let shown = rotary(Direction::Shortest).reading(standing_at(-10_000, Some(725_000)));
+        assert_eq!((shown.position, shown.target), (350, Some(5)));
+    }
+
+    #[test]
+    fn a_rotary_move_goes_round_the_way_its_direction_says() {
+        // Standing at 30 after one whole turn.
+        let now = standing_at(390_000, None);
+        let to = |direction, position| {
+            position_of(rotary(direction).command(move_to(position, 1), &now))
+        };
+        assert_eq!(to(Direction::Positive, 20), 740_000);
+        assert_eq!(to(Direction::Negative, 40), 40_000);
+        assert_eq!(to(Direction::Shortest, 350), 350_000);
+        assert_eq!(to(Direction::Shortest, 200), 560_000);
+        assert_eq!(to(Direction::Shortest, 210), 570_000, "as long both ways: the positive");
+        for direction in [Direction::Positive, Direction::Negative, Direction::Shortest] {
+            assert_eq!(to(direction, 30), 390_000, "already there");
+        }
+    }
+
+    #[test]
+    fn a_rotary_move_by_a_distance_turns_that_far_whatever_the_direction() {
+        let now = standing_at(390_000, Some(390_000));
+        for direction in [Direction::Positive, Direction::Negative, Direction::Shortest] {
+            let conversion = rotary(direction);
+            assert_eq!(position_of(conversion.command_by(-400, None, None, &now)), -10_000);
+            assert_eq!(position_of(conversion.command_by(725, None, None, &now)), 1_115_000);
+        }
+    }
+
+    #[test]
+    fn a_rotary_move_the_drives_position_cannot_hold_any_more_is_out_of_range() {
+        let turns = i32::MAX / 360_000;
+        let now = standing_at(turns * 360_000, None);
+        let conversion = rotary(Direction::Positive);
+        assert_eq!(conversion.command(move_to(359, 1), &now), Err(Reason::OutOfRange));
+        assert_eq!(conversion.command_by(360, None, None, &now), Err(Reason::OutOfRange));
+    }
+
+    #[test]
+    fn a_rotary_axis_shows_one_turn_as_its_positions_and_gives_the_drive_no_range_of_them() {
+        let conversion = rotary(Direction::Shortest);
+        let speed = (Quantity::Speed, Limits::between(1000, 9000));
+        let shown = conversion.limits(&[speed, (Quantity::Position, Limits::between(0, 5))]);
+        assert!(shown.contains(&(Quantity::Position, Limits::between(0, 359))));
+        assert!(shown.contains(&(Quantity::Speed, Limits::between(1, 9))));
+        assert_eq!(shown.len(), 2);
+
+        let stated = [(Quantity::Position, Limits::between(0, 90))];
+        let device = conversion.device_limits(&stated);
+        assert_eq!(device, [(Quantity::Position, Limits::UNBOUNDED)]);
     }
 }

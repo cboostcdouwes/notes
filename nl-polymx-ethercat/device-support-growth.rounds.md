@@ -963,3 +963,30 @@ stay bounded and its submit must not wait, so the waiting belongs in the front e
 and submits it when there is room; put to you: a bound on that waiting, and dropping a command whose client
 no longer waits. Recorded as your direction in `server-architecture.unsettled.md`, *Front end and clients*.
 Nothing built: the trial has no front end.
+
+**An axis without a travel (2026-12-17).** You: "An axis without a travel is acceptable, for instance for a
+rotary table which has no limits. Such an output would also only have a rotation as output, possibly with a gear
+conversion, is that possible in the current architecture?" Changed in the draft: the iX7NH and the ECOMODUL
+start an axis whose position limits are stated with both sides open (`Limits::UNBOUNDED`) and write it no
+software limit. Claude's choice, flagged: an axis for which nothing is stated is still refused. Answered: a
+rotation as the unit and a gear factor are a conversion, with `Linear` limited to whole device units per unit;
+not covered are a position that wraps, a turn by an angle and a turn at a speed. Recorded under open point 15
+of `server-architecture.unsettled.md`.
+
+**Any kind of axis (2026-12-17).** You: "It would cover any kind of axis, so including ones without end. Would
+a new type besides `Linear` cover rotary outputs? I'd like the drivers to be generic, so they should support as
+broad a feature set as possible, including relative moves and ideally also absolute moves on a wrapping
+position, although that may belong in the frontend abstraction layer." Recorded as a requirement under open
+point 15 of `server-architecture.unsettled.md`. Answered: a conversion type covers the unit and the gear, and
+could do absolute moves on a wrapping position for a bounded number of turns; an endless axis needs the wrap in
+the drive, because the drive's position counter is finite; a relative move has to be the drive's, because only
+it knows the last target. Read for this: 0.0.5's `server/lib/profiles/ix7nh.toml` switches the iX7NH's modulo
+function off (0x240B). Nothing built.
+
+**On other drives too (2026-12-17).** You: "Make sure it works on other drives too, like the ECOMODUL or other
+potential future drives". Read: the iX7NH manual (0x240B modulo mode, 0x240C modulo factor, controlword bit 6)
+and JAT's object dictionary manual (0x60F2 and the rotary table function 0x307B are not on the ECOMODUL). The
+drives differ too much to build on their own functions, so relative moves and the wrapping position are built
+above the drivers, on moves to a position only: `MoveBy`, `AxisReading::target`, `Linear::ratio`, `Rotary`.
+Tests run them on both simulated drives; the whole workspace passes. Claude's choices, not reviewed: see open
+point 15 of `server-architecture.unsettled.md`. An axis without end is not solved by this.

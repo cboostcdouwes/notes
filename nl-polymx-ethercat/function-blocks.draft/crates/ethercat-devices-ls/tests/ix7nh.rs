@@ -7,7 +7,7 @@ use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisConversion, Config, Linear, StartError};
+use ethercat_realtime::{AxisConversion, Config, Direction, Linear, Rotary, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use serde::Deserialize;
 use std::num::NonZeroU32;
@@ -271,9 +271,28 @@ fn travel_limits_beyond_the_axis_are_refused_before_the_bus_is_touched() {
 }
 
 #[test]
-fn an_axis_without_travel_limits_is_refused_before_the_bus_is_touched() {
+fn an_axis_whose_travel_is_not_stated_is_refused_before_the_bus_is_touched() {
     let error = start_on(file(SLIDE), |_| ()).err().expect("the start fails");
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn an_axis_stated_to_have_no_travel_limits_gets_no_backstop_and_takes_a_move_to_any_position() {
+    let mut config = file(SLIDE);
+    let slide = config.axis("Slide");
+    config.limit(slide, Quantity::Position, Limits::UNBOUNDED);
+    let mut rig = started_with(config, |_| ());
+    let backstop = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| *index == 0x607D;
+    assert!(!rig.sim.sdo_writes().iter().any(backstop));
+
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    let beyond_the_axis = AxisCommand::MoveTo {
+        position: (configured("axis_length_uu") * 2).try_into().unwrap(),
+        speed: Some(configured("speed_max_uu").try_into().unwrap()),
+        acceleration: Some(configured("accel_max_uu").try_into().unwrap()),
+    };
+    assert_eq!(command(&mut rig, beyond_the_axis), Some(Outcome::Applied));
 }
 
 #[test]
@@ -770,4 +789,169 @@ fn a_move_at_zero_speed_or_acceleration_is_rejected_as_out_of_range() {
             Some(Outcome::Rejected(Reason::OutOfRange))
         );
     }
+}
+
+// -- moves by a distance --
+
+/// The slide homed, commanded in the drive's units.
+fn homed_in_device_values() -> Rig {
+    let mut rig = started_with(in_device_values(SLIDE), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    rig
+}
+
+const UU: u32 = UU_PER_MM.unsigned_abs();
+
+fn to_uu(position: i32) -> AxisCommand {
+    AxisCommand::MoveTo {
+        position,
+        speed: Some(100 * UU),
+        acceleration: Some(500 * UU),
+    }
+}
+
+fn by_uu(distance: i32) -> AxisCommand {
+    AxisCommand::MoveBy {
+        distance,
+        speed: Some(100 * UU),
+        acceleration: Some(500 * UU),
+    }
+}
+
+fn move_by(distance: i32, speed: u32) -> AxisCommand {
+    AxisCommand::MoveBy {
+        distance,
+        speed: Some(speed),
+        acceleration: Some(500),
+    }
+}
+
+/// Commands the slide and steps until the move has ended.
+fn moved(rig: &mut Rig, to: AxisCommand) {
+    assert_eq!(command(rig, to), Some(Outcome::Applied));
+    rig.step_until("the move ends", 1000, |rig| axis(rig).state == AxisState::Idle);
+}
+
+#[test]
+fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended() {
+    let mut rig = homed_in_device_values();
+    let first = 120 * UU_PER_MM;
+    moved(&mut rig, to_uu(first));
+    assert_eq!(axis(&rig).target, Some(first));
+    let distance = 30 * UU_PER_MM;
+    moved(&mut rig, by_uu(distance));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), first + distance);
+    assert_eq!(axis(&rig).target, Some(first + distance));
+}
+
+#[test]
+fn after_a_stop_a_move_by_a_distance_starts_from_where_the_axis_stands() {
+    let mut rig = homed_in_device_values();
+    assert_eq!(command(&mut rig, to_uu(300 * UU_PER_MM)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed > 0);
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(axis(&rig).target, None);
+
+    let stopped_at = drive(&rig, |drive| drive.position_uu());
+    let distance = 20 * UU_PER_MM;
+    moved(&mut rig, by_uu(distance));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at + distance);
+}
+
+#[test]
+fn a_fault_forgets_where_the_last_move_ended() {
+    let mut rig = homed_in_device_values();
+    moved(&mut rig, to_uu(120 * UU_PER_MM));
+    drive(&rig, |drive| drive.inject_fault(0x21));
+    rig.step();
+    assert_eq!(axis(&rig).target, None);
+}
+
+#[test]
+fn a_move_by_a_distance_is_taken_in_the_conversions_unit() {
+    let mut rig = homed();
+    moved(&mut rig, move_to(120, 100));
+    moved(&mut rig, move_by(30, 100));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), 150 * UU_PER_MM);
+    assert_eq!((axis(&rig).position, axis(&rig).target), (150, Some(150)));
+}
+
+#[test]
+fn a_move_by_a_distance_that_ends_outside_the_travel_is_rejected_as_out_of_range() {
+    let travel = TRAVEL_MM.max.unwrap() - TRAVEL_MM.min.unwrap();
+    let beyond_mm = i32::try_from(travel).unwrap() + 1;
+    let mut in_mm = homed();
+    moved(&mut in_mm, move_to(TRAVEL_MM.min.unwrap().try_into().unwrap(), 100));
+    let mut in_uu = homed_in_device_values();
+    moved(&mut in_uu, to_uu(travel_uu().min.unwrap().try_into().unwrap()));
+    let cases = [
+        (&mut in_mm, move_by(beyond_mm, 100), move_by(beyond_mm - 1, 100)),
+        (&mut in_uu, by_uu(beyond_mm * UU_PER_MM), by_uu((beyond_mm - 1) * UU_PER_MM)),
+    ];
+    for (rig, beyond, within) in cases {
+        assert_eq!(command(rig, beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
+        assert_eq!(command(rig, within), Some(Outcome::Applied));
+    }
+}
+
+#[test]
+fn a_move_by_a_distance_above_the_speed_limit_is_rejected_as_out_of_range() {
+    let mut rig = homed();
+    let speed = u32::try_from(limits(&rig, Quantity::Speed).max.unwrap()).unwrap();
+    assert_eq!(
+        command(&mut rig, move_by(30, speed + 1)),
+        Some(Outcome::Rejected(Reason::OutOfRange))
+    );
+}
+
+// -- a rotary axis --
+
+const TURN: u32 = 360;
+
+/// The drive as a rotary table, homed: positions in degrees, at the slide's scale, without
+/// travel limits.
+fn rotary(direction: Direction) -> Rig {
+    let mut config = file(SLIDE);
+    let table = config.axis("Slide");
+    let degrees = Linear::new(NonZeroU32::new(UU).unwrap(), "deg");
+    config.convert(table, Rotary::new(degrees, NonZeroU32::new(TURN).unwrap(), direction));
+    config.limit(table, Quantity::Position, Limits::UNBOUNDED);
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    rig
+}
+
+#[test]
+fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_stated_way_and_the_position_starts_over() {
+    let mut rig = rotary(Direction::Positive);
+    moved(&mut rig, move_to(300, 300));
+    moved(&mut rig, move_to(30, 300));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), (360 + 30) * UU_PER_MM);
+    assert_eq!((axis(&rig).position, axis(&rig).target), (30, Some(30)));
+}
+
+#[test]
+fn on_a_rotary_axis_a_move_by_more_than_a_turn_turns_that_far_and_the_shorter_way_back_crosses_zero()
+{
+    let mut rig = rotary(Direction::Shortest);
+    moved(&mut rig, move_by(360 + 30, 300));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), (360 + 30) * UU_PER_MM);
+    assert_eq!(axis(&rig).position, 30);
+    moved(&mut rig, move_to(350, 300));
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), 350 * UU_PER_MM);
+}
+
+#[test]
+fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyond_it_is_rejected()
+{
+    let mut rig = rotary(Direction::Shortest);
+    let one_turn = Limits::between(0, i64::from(TURN) - 1);
+    assert_eq!(limits(&rig, Quantity::Position), one_turn);
+    assert_eq!(
+        command(&mut rig, move_to(TURN.try_into().unwrap(), 300)),
+        Some(Outcome::Rejected(Reason::OutOfRange))
+    );
 }

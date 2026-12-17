@@ -238,6 +238,7 @@ pub fn build<B: Bus>(
         always_known,
         limits,
         conversions,
+        ends: vec![None; kinds.len()],
         devices,
     };
     let shown: Vec<Reading> = (0..core.readings.len())
@@ -418,6 +419,7 @@ impl<B: Bus> Cycle<B> {
             };
             slot.device.decode(&slot.inputs, &mut io);
         }
+        core.drop_abandoned_ends();
         // Commands applied in an earlier period went out in this exchange.
         let port = &mut self.port;
         self.pending.retain(|pending| {

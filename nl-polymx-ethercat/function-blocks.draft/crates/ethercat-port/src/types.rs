@@ -80,6 +80,13 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// No bound on either side. Stating it says that a quantity has no limits, as the position
+    /// of an axis that turns without end.
+    pub const UNBOUNDED: Limits = Limits {
+        min: None,
+        max: None,
+    };
+
     pub fn between(min: i64, max: i64) -> Limits {
         Limits {
             min: Some(min),
@@ -241,7 +248,8 @@ impl Value {
     }
 
     /// Calls `each` for every quantity this value commands: an analog output's counts, and of
-    /// an axis's move its position, speed and acceleration, with those of its speed changes.
+    /// an axis's move its position, speed and acceleration, with those of its speed changes. A
+    /// move by a distance commands no position until the cycle has worked it out.
     pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
         match *self {
             Value::Analog(counts) => each(Quantity::Value, counts.into()),
@@ -251,6 +259,18 @@ impl Value {
                 acceleration,
             }) => {
                 each(Quantity::Position, position.into());
+                if let Some(speed) = speed {
+                    each(Quantity::Speed, speed.into());
+                }
+                if let Some(acceleration) = acceleration {
+                    each(Quantity::Acceleration, acceleration.into());
+                }
+            }
+            Value::AxisCommand(AxisCommand::MoveBy {
+                speed,
+                acceleration,
+                ..
+            }) => {
                 if let Some(speed) = speed {
                     each(Quantity::Speed, speed.into());
                 }
@@ -317,6 +337,10 @@ pub struct AxisReading {
     pub position: i32,
     /// In the target's unit per second.
     pub speed: i32,
+    /// Where the last move the axis took ends, in the target's unit, while the axis moves there
+    /// or stands there. `None` once the axis was stopped, homed, switched off or in a fault,
+    /// and before its first move. The cycle keeps it, not the drive's driver.
+    pub target: Option<i32>,
     /// In 0.1% of rated torque; `None` when the drive doesn't report it.
     pub torque: Option<i32>,
     /// A hold was asked for; true while decelerating and while standing held.
@@ -333,6 +357,7 @@ impl AxisReading {
         state: AxisState::NotHomed,
         position: 0,
         speed: 0,
+        target: None,
         torque: None,
         held: false,
         fault_code: None,
@@ -360,6 +385,15 @@ pub enum AxisCommand {
     /// second squared. `None` asks for the speed or acceleration the drive is configured with.
     MoveTo {
         position: i32,
+        speed: Option<u32>,
+        acceleration: Option<u32>,
+    },
+    /// A move by a distance in the target's unit, from where the axis's last move ends
+    /// ([`AxisReading::target`]), or from its position where it has no such end. Speed and
+    /// acceleration as in `MoveTo`. The cycle works out the position; a drive's driver gets a
+    /// `MoveTo`.
+    MoveBy {
+        distance: i32,
         speed: Option<u32>,
         acceleration: Option<u32>,
     },

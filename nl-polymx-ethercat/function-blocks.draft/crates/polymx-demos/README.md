@@ -9,7 +9,9 @@ bench (2026-12-17); nothing has run on the rig.
 
 There is no front end yet. `src/console.rs` stands in for one: it holds the port, sends each typed
 line `<signal> on|off` as a command, and prints every outcome and every change of the signals the
-demonstration watches, with its cycle and the cycles since the change before it.
+demonstration watches, with its cycle and the cycles since the change before it. A line
+`sdo <position> <index> <subindex>` (decimal, or hexadecimal with `0x`) reads an object of a declared
+device through the port's mailbox and prints the reply's bytes or its error.
 
 ## The demonstrations
 

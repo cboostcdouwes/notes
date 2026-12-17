@@ -40,7 +40,8 @@ task coordinates sessions, faults and health between them.
 
 What it costs:
 
-- The answer to a write comes about a cycle later, because the cycle thread gives it.
+- The answer to a write comes up to about a cycle later. The cycle that takes the command gives it, because
+  only there is it known whether a guard rejects it. See *One cycle*.
 - A handler can no longer ask a driver something directly. What a client can know is what the cycle publishes.
 - There is a boundary between the generic server and the machine's crate to keep, with versions on both sides.
 
@@ -563,6 +564,8 @@ The real implementation has not met hardware yet.
 
 ## 12. One cycle
 
+![](server-cycle.svg)
+
 1. Exchange with the ring.
 2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known.
 3. Commands: each goes through the guards, then to its target.
@@ -573,6 +576,22 @@ The real implementation has not met hardware yet.
 A function block sees an input one exchange after it changed, and what it sets leaves with the next exchange.
 
 A conversion is no step of its own: it runs wherever a converted signal is read or written in steps 3, 4 and 6.
+
+**A write and its answer.** In 0.0.5 the handler stores the written value in the driver and answers at once;
+the cycle sends the value with its next exchange, up to 10 ms later. Here the answer waits for the cycle:
+
+![](server-write.svg)
+
+- The command waits in the port until the next cycle starts: up to one period.
+- That cycle takes it in step 3 and publishes its outcome in step 6. The front end answers its client from
+  the outcome, which names the cycle.
+- The written value leaves with the exchange of the cycle after.
+
+The cycle answers, and not the front end, for two reasons:
+
+- Whether a command is applied is decided in the cycle. A guard decides on the machine's state in that cycle,
+  and the limits or the device can reject it too.
+- A front end never touches a driver. That is what keeps a client from delaying the cycle.
 
 ## 13. The port
 
@@ -764,8 +783,9 @@ pub struct Limits {
 - The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
   configuration, reported before the bus is touched.
 - A driver is told the limits of its targets before the start, in the device's values. A drive's own travel
-  limit, its backstop, is written from them; an axis whose drive needs a travel and has none stated does not
-  start.
+  limit, its backstop, is written from them.
+- An axis may have no travel, a rotary table for instance. It then has no position limits, no move is
+  rejected for its position, and its drive gets no backstop.
 - A virtual signal gets its limits where it is created.
 - The cycle checks them, in one place: a command, or a function block's `set`, outside the limits of its target
   is rejected as out of range before it reaches the device. A driver does not repeat the check.
@@ -909,8 +929,8 @@ See *In one page*.
 **Can a slow or stuck client delay the cycle?** No. Nothing the cycle thread does on the port waits for the
 other side. See the table of channels in *The port*.
 
-**Why does the answer to a write come later than in 0.0.5?** The cycle thread gives it, not the handler. See
-the costs in *In one page*.
+**Why does the answer to a write come later than in 0.0.5?** The cycle that takes the command gives it, because
+only there is it known whether a guard rejects it. In 0.0.5 the handler answers at once. See *One cycle*.
 
 **Can a reader get half of a cycle's state?** No. A reader gets one whole cycle or skips cycles. See *The port*.
 

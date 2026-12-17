@@ -97,7 +97,7 @@
 - [ ] Design document `server-architecture.md` (started 2026-12-16; cut down to what is settled the same day,
       written for readers of 0.0.5): every `TODO:` heading in it is a part still to settle. The working text of
       those parts and the list *Open points* are in `server-architecture.unsettled.md`. Diagrams:
-      `server-overview.puml`.
+      `server-overview.puml`, `server-cycle.dot`, `server-write.puml`.
 - [ ] Bus recorder (`function-blocks.draft/crates/ethercat-bus-recorder/`, started 2026-12-16): a one-time check
       of the simulated devices against the real ring's start-up; a tool beside the server. Built and checked
       on the simulated ring 2026-12-16 (`device-support-growth.rounds.md`, *Bus recorder built*). Open before
@@ -124,6 +124,9 @@
       the conversion; built for the iX7NH and the ECOMODUL. The analog input kind is in the port and the
       realtime part, without a terminal driver. Not built: a conversion for an analog signal or a
       measurement; the light lift's own conversion.
+      Any kind of axis (2026-12-17): built above the drivers, not reviewed: a move by a distance, a ratio in
+      `Linear`, the `Rotary` conversion; tested on both simulated drives. Not built: an axis without end
+      (the drive has to start its position over), a direction per command, turning at a speed.
 - [ ] **Postponed** (the user, 2026-12-17): a calibration curve, until a machine needs it. Possible as a
       conversion of an analog signal; 0.0.5's is `server/lib/src/curve.rs`.
       Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).
@@ -167,7 +170,11 @@
       periods are skipped now and then at any period tried for 20 s. Open: where the late starts come from
       (PC not tuned: no isolated core, governor `powersave`; the draft's TX/RX thread is not realtime, three
       runs with it at `SCHED_FIFO` 79 did not settle whether that matters); the fault paths (a declared
-      terminal that is not there, the cable pulled in OP); the `r8169` items below. All three
+      terminal that is not there, the cable pulled in OP); the `r8169` items below. The console got an
+      `sdo <position> <index> <subindex>` line the same day: on the bench the port's mailbox path works up to
+      EtherCrab's refusal (the coupler has no mailbox); real CoE traffic needs a device with a mailbox on the
+      bench, and the real bus reports a device's abort as `MailboxError::Bus` text, not as
+      `MailboxError::Abort` (`ethercat-realtime/src/ethercrab_bus.rs`, `sdo_read`), untested for that reason. All three
       demo binaries print their usage line after any failure, also one of the bus.
 
 ## JAT ECOMODUL axis (`ecomodul/HANDOFF.md`)

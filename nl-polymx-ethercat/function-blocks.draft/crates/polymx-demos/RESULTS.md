@@ -101,3 +101,22 @@ that thread set to `SCHED_FIFO` 79 from outside (`ethercat-launch chrt -f -p 79 
 | 50 | 1772 | 468 µs | 2723 and 2216 |
 
 Fewer each time, but one run each against a spread that large does not settle it.
+
+## 2026-12-17, bench (a coupler only), SDO reads through the port's mailbox
+
+`blinker` on `config/bench.toml`, 1 ms period, `--priority 80`, coalescing off; the reads typed as
+`sdo` lines into the console.
+
+| Read | Reply |
+|---|---|
+| Position 0 (the coupler), objects `0x1018:1` and `0x1000:0` | `bus: mailbox: device has no read (subdevice in) mailbox`, in the cycle after the request |
+| Position 1 (nothing there) | `no device at that ring position` |
+| 40 reads of the coupler typed in one cycle | 18 answered as above, 22 refused at once with `the mailbox queue is full` |
+
+Every accepted read got exactly one reply. The cycle ran on: no failed exchange and no overrun in
+either run, longest 1.16 ms between two cycles in a row.
+
+The coupler has no mailbox, and EtherCrab refuses such a read before it sends a frame. So this
+covers the port's queue, the mailbox thread and the reply's way back, and no CoE traffic. On the
+simulated ring the same lines give an object's bytes (`sdo 3 0x1018 2` on `config/machine.toml`:
+the product code) and an abort code for an object the device does not have.

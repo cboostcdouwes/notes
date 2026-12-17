@@ -98,17 +98,20 @@ impl AxisConfig {
         Ok(())
     }
 
-    /// The travel limits as the drive takes them. The lowest position is also the margin kept
-    /// clear of the far end stop.
-    fn travel(&self, limits: &[(Quantity, Limits)]) -> Result<(i32, i32), String> {
+    /// The travel limits as the drive takes them, or `None` for an axis stated to have none.
+    /// The lowest position is also the margin kept clear of the far end stop.
+    fn travel(&self, limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
         let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
-        let Some((_, Limits { min: Some(min), max: Some(max) })) = stated else {
-            return Err("the axis needs position limits with both bounds".into());
+        let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
+            None => return Err("state the axis's position limits, or that it has none".into()),
+            Some((None, None)) => return Ok(None),
+            Some((Some(min), Some(max))) => (min, max),
+            Some(_) => return Err("position limits need both bounds, or neither".into()),
         };
-        let bound = |bound: &i64| i32::try_from(*bound).ok();
+        let bound = |bound: i64| i32::try_from(bound).ok();
         match (bound(min), bound(max)) {
             (Some(min), Some(max)) if 0 <= min && min <= max && max <= self.axis_length_uu - min => {
-                Ok((min, max))
+                Ok(Some((min, max)))
             }
             _ => Err(format!(
                 "position limits {min}..={max} UU must satisfy 0 <= min <= max <= axis_length_uu - min"
@@ -285,7 +288,8 @@ const INPUT_BYTES: [usize; 3] = [13, 15, 19];
 
 struct Ix7nh {
     config: AxisConfig,
-    /// The travel limits in UU, as the cycle states them before the start.
+    /// The travel limits in UU, as the cycle states them before the start: the drive's own
+    /// software limits (0x607D). `None` for an axis without travel limits.
     travel: Option<(i32, i32)>,
     inner: Inner,
     /// The reading as last published.
@@ -927,9 +931,10 @@ impl Ix7nh {
 
         // Software position limits (0x607D), as a backstop in the drive behind the range check
         // on a move command.
-        let (min, max) = self.travel.expect("the cycle states the limits before the start");
-        sdo(bus, 0x607D, 1, min.to_le_bytes())?;
-        sdo(bus, 0x607D, 2, max.to_le_bytes())?;
+        if let Some((min, max)) = self.travel {
+            sdo(bus, 0x607D, 1, min.to_le_bytes())?;
+            sdo(bus, 0x607D, 2, max.to_le_bytes())?;
+        }
         Ok(())
     }
 }
@@ -937,7 +942,7 @@ impl Ix7nh {
 impl Device for Ix7nh {
     fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
         if target == AXIS {
-            self.travel = Some(self.config.travel(limits)?);
+            self.travel = self.config.travel(limits)?;
         }
         Ok(())
     }
@@ -1106,6 +1111,7 @@ impl Device for Ix7nh {
             state: reported_state(fault, inner),
             position: position_actual,
             speed: velocity_actual,
+            target: None,
             torque: Some(i32::from(torque_actual)),
             held: inner.held_target.is_some(),
             fault_code: if fault { alarm.map(u32::from) } else { None },
@@ -1133,8 +1139,11 @@ impl Device for Ix7nh {
                 acceleration.ok_or(Refusal::InvalidSpeed)?,
                 None,
             )?,
-            // The drive powers its stage by itself once the ring runs.
-            AxisCommand::Enable | AxisCommand::Disable => return Err(Reason::Device("unsupported")),
+            // The drive powers its stage by itself once the ring runs. A move by a distance
+            // arrives as a `MoveTo`: the cycle works out its position.
+            AxisCommand::Enable | AxisCommand::Disable | AxisCommand::MoveBy { .. } => {
+                return Err(Reason::Device("unsupported"));
+            }
             AxisCommand::MoveProfile {
                 position,
                 speed,
