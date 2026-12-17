@@ -7,6 +7,7 @@
 use crate::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
 use ethercat_port::{Limits, Quantity, Reading, Reason, TargetId, Value};
+use std::num::NonZeroU32;
 
 /// A device's own number for one of its targets: the order it declared them in.
 pub type Local = u16;
@@ -56,6 +57,16 @@ pub trait Device: Send + 'static {
     /// example with [`Startup::expect_image`].
     fn startup(&mut self, _moment: Moment, _bus: &mut dyn Startup) -> Result<(), String> {
         Ok(())
+    }
+
+    /// Called before `limits` for an axis the machine states to turn without end
+    /// ([`AxisMode::Endless`](crate::AxisMode)), with one turn in the device's values.
+    /// `Ok(true)`: the drive starts its own position over after every turn, reads from zero up
+    /// to the turn, and takes a move to a position beyond the turn or below zero as a move that
+    /// far on from where it stands. `Ok(false)`: the drive keeps counting. An `Err` is a
+    /// problem of the configuration.
+    fn endless(&mut self, _target: Local, _turn: NonZeroU32) -> Result<bool, String> {
+        Ok(false)
     }
 
     /// Called once per target before the start touches the bus, with the limits of the target's

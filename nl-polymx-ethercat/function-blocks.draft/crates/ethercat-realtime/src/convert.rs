@@ -61,6 +61,12 @@ pub trait AxisConversion: Send + 'static {
         self.command(to, now)
     }
 
+    /// This conversion as a proportion, where it is one. An axis that turns without end
+    /// ([`AxisMode::Endless`]) needs it: one turn is then the same distance everywhere.
+    fn proportional(&self) -> Option<Linear> {
+        None
+    }
+
     /// The limits the description shows, from the limits the drive's driver declared. A move
     /// outside them is rejected before `command` sees it.
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
@@ -192,6 +198,10 @@ impl AxisConversion for Linear {
         })
     }
 
+    fn proportional(&self) -> Option<Linear> {
+        Some(*self)
+    }
+
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let inside = |bound: i64, up: bool| {
             let product = i128::from(bound) * i128::from(self.units);
@@ -241,14 +251,29 @@ pub enum Direction {
     Negative,
 }
 
-/// An axis that turns without an end and whose position starts over after every turn: a rotary
-/// table. Its position reads from zero up to the turn; a move to a position goes there the way
-/// round `direction` says, and a move by a distance goes that far, however many turns that is.
-///
-/// The drive itself keeps counting: every turn adds to its position. A move the drive's
-/// position cannot hold any more is rejected as out of range.
+/// How an axis's positions run, as its machine states it with `Config::mode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rotary {
+pub enum AxisMode {
+    /// Positions along a travel.
+    Linear,
+    /// The axis turns without an end and its position starts over after every turn: a rotary
+    /// table. Its position reads from zero up to the turn; a move to a position goes there the
+    /// way round `direction` says, and a move by a distance goes that far, however many turns
+    /// that is. `turn` is one turn in the unit the axis is shown in: 360 where that is a
+    /// degree.
+    ///
+    /// A drive that can start its own position over after every turn is told to by its driver,
+    /// and then turns without end. Any other drive keeps counting, and a move its position
+    /// cannot hold any more is rejected as out of range.
+    Endless {
+        turn: NonZeroU32,
+        direction: Direction,
+    },
+}
+
+/// What an endless axis's conversion is: its scale, and the position within one turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Rotary {
     scale: Linear,
     turn: i64,
     direction: Direction,
@@ -262,6 +287,13 @@ impl Rotary {
             turn: turn.get().into(),
             direction,
         }
+    }
+
+    /// One turn in the drive's units, where that is a whole number of them a position holds.
+    pub fn device_turn(&self) -> Option<NonZeroU32> {
+        let exact = self.turn * self.scale.device % self.scale.units == 0;
+        let turn = self.scale.position(self.turn).ok()?;
+        NonZeroU32::new(u32::try_from(turn).ok()?).filter(|_| exact)
     }
 
     fn within_turn(&self, position: i32) -> i32 {

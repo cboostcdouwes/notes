@@ -224,7 +224,7 @@ fn the_translated_machine_file_loads_and_names_every_signal_of_the_0_0_5_file() 
 }
 
 #[test]
-fn the_sleds_table_is_translated_to_the_drives_units_and_its_scale_and_travel_are_kept_for_the_machine() {
+fn the_sleds_scale_travel_and_speeds_are_kept_for_the_machine_and_not_given_to_the_drive() {
     let axis: toml::Table = read("axis.toml").parse().unwrap();
     let source = |key: &str| axis[key].as_integer().unwrap();
     let translated = translated();
@@ -235,13 +235,27 @@ fn the_sleds_table_is_translated_to_the_drives_units_and_its_scale_and_travel_ar
     assert_eq!(i64::from(translated.sled_uu_per_mm.get()), source("uu_per_mm"));
     assert!(!drive.contains_key("uu_per_mm"));
     assert_eq!(
-        drive["axis_length_uu"].as_integer().unwrap(),
-        source("axis_length_mm") * source("uu_per_mm")
-    );
-    assert_eq!(
         translated.sled_travel_mm,
         Limits::between(source("safety_margin_mm"), source("max_travel_mm"))
     );
+    let per_mm = source("uu_per_mm");
+    assert_eq!(translated.sled_speed_mm.max, Some(source("speed_max_uu") / per_mm));
+    assert_eq!(translated.sled_acceleration_mm.max, Some(source("accel_max_uu") / per_mm));
+    assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
+}
+
+#[test]
+fn a_sled_travel_past_the_end_of_the_axis_is_refused_by_the_translation() {
+    let mut axis: toml::Table = read("axis.toml").parse().unwrap();
+    let past_the_end = axis["axis_length_mm"].as_integer().unwrap() + 1;
+    axis.insert("max_travel_mm".into(), past_the_end.into());
+    let result = translate(
+        &read("machine.toml"),
+        &axis.to_string(),
+        &read("light-lift.toml"),
+        PERIOD_US,
+    );
+    assert!(result.is_err());
 }
 
 #[test]

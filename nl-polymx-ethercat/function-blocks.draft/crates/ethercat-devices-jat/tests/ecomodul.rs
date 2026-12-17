@@ -6,7 +6,7 @@ use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{Config, Direction, Linear, Rotary, StartError};
+use ethercat_realtime::{AxisMode, Config, Direction, Linear, StartError};
 use std::num::NonZeroU32;
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
@@ -35,13 +35,42 @@ const TRAVEL: Limits = Limits {
     max: Some(600_000),
 };
 
+/// The speed and the acceleration the test machine states as the highest of each of its lights,
+/// in increments per second and per second squared.
+const SPEED: u32 = 40_000;
+const ACCELERATION: u32 = 400_000;
+
 /// The configuration a machine file gives with the test's device models: every signal in its
 /// device's values, and no limits stated.
-fn devices(machine: &str) -> Config {
+fn file(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
 }
 
-/// A machine file's configuration with the travel stated for every light it wires.
+/// States the highest speed and acceleration of an axis, each `per_unit` to the increment.
+fn state_speeds(config: &mut Config, axis: &str, per_unit: (i64, i64)) {
+    let axis = config.axis(axis);
+    let up_to = |max: u32| Limits {
+        min: None,
+        max: Some(i64::from(max) * per_unit.0 / per_unit.1),
+    };
+    config.limit(axis, Quantity::Speed, up_to(SPEED));
+    config.limit(axis, Quantity::Acceleration, up_to(ACCELERATION));
+}
+
+/// A machine file's configuration with the speeds stated for every light it wires, and no
+/// travel.
+fn devices(machine: &str) -> Config {
+    let mut config = file(machine);
+    for light in LIGHT {
+        if config.targets().iter().any(|target| target.name == light) {
+            state_speeds(&mut config, light, (1, 1));
+        }
+    }
+    config
+}
+
+/// A machine file's configuration with the travel and the speeds stated for every light it
+/// wires.
 fn config(machine: &str) -> Config {
     let mut config = devices(machine);
     for light in LIGHT {
@@ -251,20 +280,8 @@ fn an_axis_without_a_signal_is_never_powered_and_still_reports_its_fault() {
 // -- machine file --
 
 #[test]
-fn an_axis_whose_travel_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let error = Rig::start(devices(LIGHTS), ring![SimEcomodul::new()]);
-    let error = error.err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-}
-
-#[test]
-fn axes_stated_to_have_no_travel_limits_start_and_get_no_backstop() {
-    let mut config = devices(LIGHTS);
-    for light in LIGHT {
-        let axis = config.axis(light);
-        config.limit(axis, Quantity::Position, Limits::UNBOUNDED);
-    }
-    let rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
+fn axes_whose_travel_is_not_stated_start_and_get_no_backstop() {
+    let rig = Rig::start(devices(LIGHTS), ring![SimEcomodul::new()]).expect("the machine starts");
     let backstop = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| {
         [0x607D, 0x607D + AXIS_OBJECT_OFFSET].contains(index)
     };
@@ -392,19 +409,10 @@ fn a_move_during_a_move_is_refused() {
     );
 }
 
-/// The speed and the acceleration the first axis is configured with.
-fn configured() -> (u32, u32) {
-    let file: toml::Table = LIGHTS.parse().unwrap();
-    let axis = &file["device"].as_array().unwrap()[usize::from(MODULE)]["axis"]["1"];
-    let of = |key: &str| u32::try_from(axis[key].as_integer().unwrap()).unwrap();
-    (of("speed"), of("acceleration"))
-}
-
 #[test]
-fn a_move_naming_another_speed_or_acceleration_than_the_axis_has_is_rejected_as_out_of_range() {
+fn a_move_naming_another_speed_or_acceleration_than_the_axis_moves_at_is_refused_by_the_driver() {
     let mut rig = homed();
-    let (speed, acceleration) = configured();
-    for (speed, acceleration) in [(Some(speed + 1), None), (None, Some(acceleration - 1))] {
+    for (speed, acceleration) in [(Some(SPEED - 1), None), (None, Some(ACCELERATION - 1))] {
         let outcome = command(
             &mut rig,
             1,
@@ -414,18 +422,56 @@ fn a_move_naming_another_speed_or_acceleration_than_the_axis_has_is_rejected_as_
                 acceleration,
             },
         );
-        assert_eq!(outcome, Some(Outcome::Rejected(Reason::OutOfRange)));
+        assert_eq!(outcome, Some(Outcome::Rejected(Reason::Device("unsupported"))));
     }
+}
+
+#[test]
+fn an_axis_whose_highest_speed_or_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
+    for stated in [Quantity::Speed, Quantity::Acceleration] {
+        let mut config = file(LIGHTS);
+        for light in LIGHT {
+            let axis = config.axis(light);
+            config.limit(axis, stated, Limits::between(16, SPEED.into()));
+        }
+        let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+    }
+}
+
+#[test]
+fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touched() {
+    let mut config = file(LIGHTS);
+    for light in LIGHT {
+        let axis = config.axis(light);
+        config.limit(axis, Quantity::Speed, Limits::between(1, i64::from(u32::MAX)));
+        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION.into()));
+    }
+    let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn every_move_is_made_at_the_highest_speed_and_acceleration_the_machine_states() {
+    let rig = started(|_| {});
+    let written = |index: u16| {
+        let writes = rig.sim.sdo_writes();
+        let write = writes.iter().rev().find(|(_, at, ..)| *at == index).expect("written");
+        u32::from_le_bytes(write.3[..].try_into().unwrap())
+    };
+    // The drive's units: increments per 64 s, and 16 increments per second squared.
+    assert_eq!(written(0x6081), SPEED * 64);
+    assert_eq!(written(0x6083), ACCELERATION / 16);
+    assert_eq!(written(0x6084), ACCELERATION / 16);
 }
 
 #[test]
 fn a_move_naming_the_speed_and_acceleration_the_axis_has_is_taken() {
     let mut rig = homed();
-    let (speed, acceleration) = configured();
     let named = AxisCommand::MoveTo {
         position: 1000,
-        speed: Some(speed),
-        acceleration: Some(acceleration),
+        speed: Some(SPEED),
+        acceleration: Some(ACCELERATION),
     };
     assert_eq!(command(&mut rig, 1, named), Some(Outcome::Applied));
 }
@@ -433,11 +479,10 @@ fn a_move_naming_the_speed_and_acceleration_the_axis_has_is_taken() {
 #[test]
 fn hold_resume_and_profile_moves_are_refused() {
     let mut rig = homed();
-    let (speed, acceleration) = configured();
     let profile = AxisCommand::MoveProfile {
         position: 1000,
-        speed,
-        acceleration,
+        speed: SPEED,
+        acceleration: ACCELERATION,
         changes: Default::default(),
         changes_len: 0,
     };
@@ -635,24 +680,15 @@ fn periods_with_enable_homing_moves_a_stop_a_fault_and_a_reset_dont_allocate() {
 }
 
 #[test]
-fn each_axis_is_described_with_the_travel_limits_and_the_one_speed_of_its_configuration() {
+fn each_axis_is_described_with_the_travel_and_the_highest_speeds_the_machine_states() {
     let rig = started(|_| {});
-    let file: toml::Table = LIGHTS.parse().unwrap();
-    let module = &file["device"].as_array().unwrap()[usize::from(MODULE)];
     let description = &rig.port.description;
-    for (number, name) in LIGHT.iter().enumerate() {
-        let axis = &module["axis"][(number + 1).to_string().as_str()];
-        let limit = |key: &str| axis[key].as_integer().unwrap();
+    for name in LIGHT {
         let target = &description.targets[usize::from(description.target(name).unwrap())];
         assert_eq!(target.limits_of(Quantity::Position), Some(TRAVEL));
-        assert_eq!(
-            target.limits_of(Quantity::Speed),
-            Some(Limits::between(limit("speed"), limit("speed")))
-        );
-        assert_eq!(
-            target.limits_of(Quantity::Acceleration),
-            Some(Limits::between(limit("acceleration"), limit("acceleration")))
-        );
+        let highest = |quantity| target.limits_of(quantity).and_then(|limits| limits.max);
+        assert_eq!(highest(Quantity::Speed), Some(SPEED.into()));
+        assert_eq!(highest(Quantity::Acceleration), Some(ACCELERATION.into()));
     }
 }
 
@@ -728,12 +764,15 @@ fn increments_per_revolution() -> u32 {
 /// The first axis as a rotary table, both axes homed: its positions in degrees, one revolution
 /// of the motor a turn, without travel limits.
 fn rotary(direction: Direction) -> Rig {
-    let mut config = devices(LIGHTS);
+    let mut config = file(LIGHTS);
     let (table, light) = (config.axis(LIGHT[0]), config.axis(LIGHT[1]));
     let turn = NonZeroU32::new(360).unwrap();
     let per_turn = NonZeroU32::new(increments_per_revolution()).unwrap();
     let degrees = Linear::ratio(per_turn, turn, "deg");
-    config.convert(table, Rotary::new(degrees, turn, direction));
+    config.convert(table, degrees);
+    config.mode(table, AxisMode::Endless { turn, direction });
+    state_speeds(&mut config, LIGHT[0], (turn.get().into(), per_turn.get().into()));
+    state_speeds(&mut config, LIGHT[1], (1, 1));
     config.limit(table, Quantity::Position, Limits::UNBOUNDED);
     config.limit(light, Quantity::Position, TRAVEL);
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
@@ -789,9 +828,7 @@ fn whole_turns_by_a_distance_end_on_whole_revolutions_of_the_motor() {
 #[test]
 fn a_speed_or_a_torque_to_follow_is_refused() {
     let mut rig = homed();
-    // The one speed the axis's limits hold: another is out of range before the driver sees it.
-    let speed = i32::try_from(configured().0).unwrap();
-    for setpoint in [AxisCommand::Speed { speed }, AxisCommand::Torque { torque: 10 }] {
+    for setpoint in [AxisCommand::Speed { speed: 10 }, AxisCommand::Torque { torque: 10 }] {
         assert_eq!(
             command(&mut rig, 1, setpoint),
             Some(Outcome::Rejected(Reason::Device("unsupported")))

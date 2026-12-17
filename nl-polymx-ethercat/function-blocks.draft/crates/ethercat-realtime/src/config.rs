@@ -7,7 +7,7 @@
 //! used, because that start fails.
 
 use crate::bind::{Binder, Signal};
-use crate::convert::{Attached, Converted, Convertible};
+use crate::convert::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Local};
 use crate::io::{
     AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, Output, Owner,
@@ -54,6 +54,8 @@ pub struct Config {
     pub(crate) conversions: Vec<Converted>,
     /// The limits the machine stated for targets, each in the unit its target is shown in.
     pub(crate) stated: Vec<(TargetId, Quantity, Limits)>,
+    /// The mode the machine stated for axes; an axis without one is linear.
+    pub(crate) modes: Vec<(TargetId, AxisMode)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, EveryCycle)>,
@@ -90,6 +92,7 @@ impl Config {
                 local: 0,
             }],
             conversions: Vec::new(),
+            modes: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -133,6 +136,7 @@ impl Config {
         let mut binder = Binder {
             label: &label,
             position,
+            period: self.period,
             taken: vec![false; signals.len()],
             signals: &signals,
             targets: &mut self.targets,
@@ -271,6 +275,24 @@ impl Config {
         let info = &mut self.targets[target];
         info.unit = unit.or(info.unit);
         self.conversions.push(converted);
+    }
+
+    // -- axis modes --
+
+    /// States how an axis's positions run. An axis without a stated mode is linear.
+    // Provisional name.
+    pub fn mode(&mut self, axis: Axis, mode: AxisMode) {
+        let target = axis.target();
+        let name = &self.targets[usize::from(target)].name;
+        if !matches!(self.bindings[usize::from(target)].owner, Owner::Device(_)) {
+            self.errors.push(format!("{name}: only a device's axis takes a mode"));
+            return;
+        }
+        if self.modes.iter().any(|(of, _)| *of == target) {
+            self.errors.push(format!("{name}: its mode is stated twice"));
+            return;
+        }
+        self.modes.push((target, mode));
     }
 
     // -- limits --

@@ -69,6 +69,10 @@ pub struct SimIx7nh {
     controlword: u16,
     mode_display: i8,
     position: f64,
+    /// The Modulo Factor while the Modulo function is active: since the last power-on.
+    modulo: Option<f64>,
+    /// How far the axis has travelled in Profile Position, forwards counted positive.
+    travelled: f64,
     velocity: f64,
     trajectory: Option<Trajectory>,
     setpoint_ack: bool,
@@ -131,11 +135,17 @@ impl SimIx7nh {
         object(0x6067, 0, &100u32.to_le_bytes());
         object(0x607D, 1, &i32::MIN.to_le_bytes());
         object(0x607D, 2, &i32::MAX.to_le_bytes());
-        object(0x2200, 0, &0x8001u16.to_le_bytes());
-        object(0x2201, 0, &0x8002u16.to_le_bytes());
+        // Digital inputs 1 to 6: POT and NOT on contact B, HOME, STOP, PCON, GAIN2.
+        for (input, selection) in [0x8001u16, 0x8002, 0x0003, 0x0004, 0x0005, 0x0006]
+            .into_iter()
+            .enumerate()
+        {
+            object(0x2200 + input as u16, 0, &selection.to_le_bytes());
+        }
         object(0x2409, 0, &250u16.to_le_bytes());
         object(0x240A, 0, &50u16.to_le_bytes());
         object(0x240B, 0, &0u16.to_le_bytes());
+        object(0x240C, 0, &3600i32.to_le_bytes());
         object(0x240E, 0, &0u16.to_le_bytes());
         object(0x2422, 0, &10_000u32.to_le_bytes());
         object(0x1C32, 1, &1u16.to_le_bytes());
@@ -164,6 +174,8 @@ impl SimIx7nh {
             controlword: 0,
             mode_display: 0,
             position: 0.0,
+            modulo: None,
+            travelled: 0.0,
             velocity: 0.0,
             trajectory: None,
             setpoint_ack: false,
@@ -194,8 +206,27 @@ impl SimIx7nh {
         self.sto_open = open;
     }
 
+    /// The position the drive reports: within the Modulo Factor while the function is active.
     pub fn position_uu(&self) -> i32 {
-        self.position.round() as i32
+        let position = self.position.round();
+        self.modulo.map_or(position, |factor| position.rem_euclid(factor)) as i32
+    }
+
+    /// The distance travelled in Profile Position so far, forwards less backwards.
+    pub fn travelled_uu(&self) -> i64 {
+        self.travelled.round() as i64
+    }
+
+    /// Switches the drive off and on: the Modulo function becomes what its objects hold. Only
+    /// off (0) and the move to the absolute position (4) are modelled.
+    pub fn power_cycle(&mut self) {
+        let factor = f64::from(self.u32_object(0x240C, 0));
+        self.modulo = (self.u32_object(0x240B, 0) == 4).then_some(factor);
+    }
+
+    /// Sets an object as the drive's own tool would, outside the ring.
+    pub fn store(&mut self, index: u16, sub: u8, value: &[u8]) {
+        self.objects.insert((index, sub), value.to_vec());
     }
 
     /// Places the axis, as moving it by hand would.
@@ -218,7 +249,8 @@ impl SimIx7nh {
         self.homing_left = None;
     }
 
-    fn u32_object(&self, index: u16, sub: u8) -> u32 {
+    /// What an object of up to 32 bits holds.
+    pub fn u32_object(&self, index: u16, sub: u8) -> u32 {
         let bytes = &self.objects[&(index, sub)];
         let mut word = [0; 4];
         word[..bytes.len()].copy_from_slice(bytes);
@@ -341,6 +373,10 @@ impl SimIx7nh {
             // Without Change Set Immediately a setpoint waits for the running one; this model
             // takes it once the axis stands.
             if controlword & (1 << 5) != 0 || self.velocity == 0.0 {
+                // With the Modulo function a target counts from the turn the axis is in.
+                if let Some(factor) = self.modulo {
+                    self.position = self.position.rem_euclid(factor);
+                }
                 self.trajectory = Some(setpoint);
             }
             self.setpoint_ack = true;
@@ -370,9 +406,11 @@ impl SimIx7nh {
         self.velocity += (wanted - self.velocity).clamp(-step, step);
         let travel = self.velocity * seconds;
         if !halted && travel.abs() >= remaining.abs() {
+            self.travelled += remaining;
             self.position = f64::from(trajectory.target);
             self.velocity = 0.0;
         } else {
+            self.travelled += travel;
             self.position += travel;
         }
     }

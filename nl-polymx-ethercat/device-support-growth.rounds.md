@@ -1020,3 +1020,38 @@ they be set by the machine binary instead as configuration options or something 
 property of the drive, so they should live in the driver." Fault codes: tables in the iX7NH and ECOMODUL
 drivers, carried by the axis's description; 404 tests pass. Startup objects: answered and proposed, not built;
 see *Machine file: the device crates and the decoding library* in `server-architecture.unsettled.md`.
+
+**Named startup options, unstated travel (2026-12-17).** You: "Yes, build the named options; unstated means none
+wired. An axis whose travel is not stated is assumed to be unlimited." Built in `function-blocks.draft/`: the
+iX7NH's table takes `positive_limit`, `negative_limit` and `encoder_output_pulses`; without a limit switch
+startup takes the limit function off every input; the iX7NH and the ECOMODUL start an axis without stated
+travel, without a backstop. 408 tests pass. In `server-architecture.md`: the rule on an axis without travel,
+in *Limits*. My choices are listed under *Machine file: the device crates and the decoding library* in
+`server-architecture.unsettled.md`.
+
+**Axis length (2026-12-17).** You: "What is the axis length used for, and is it a duplicate of the travel?"
+Answered: only a startup check that the stated travel fits on the axis; not a duplicate, a second number about
+the same thing. You: "Yes, drop the axis length from the driver". Built in `function-blocks.draft/`: the iX7NH's
+table has no `axis_length_uu`; the PolyMX machine crate checks its sled's travel against 0.0.5's
+`axis_length_mm` itself. 409 tests pass. You: "What other machine-specific code still lives in the drivers?"
+Answered with a list, kept under *Machine file: the device crates and the decoding library* in
+`server-architecture.unsettled.md`; nothing changed for it.
+
+**Machine-specific code out of the drivers (2026-12-17).** You: "Yes, you may use the bench when it is
+attached, try it now, it's running". Ran the draft's `blinker` on the coupler bench: 5059 cycles of 1 ms, no
+failed exchange. Then you: "Move the speed and acceleration caps to the machine as limits through the same
+conversion layer. iX7NH: - Why does it reject the homing speed? - The modulo should be determined by the
+machine, probably as the axis mode of some kind. ECOMODUL: - Does it support the same axis interface as the
+iX7NH? Search for another ethercat drive that has not been implemented yet, and see if it could be implemented
+with the existing interface. Could the standard ethercat drive interface be used as a reference? Fix all the
+other machine-specific code left in the drivers. The port queue size should also be calculated from the maximum
+unprocessed cycles, so that a full queue is an error." Built in `function-blocks.draft/`: the highest speed and
+acceleration as limits the machine states (iX7NH, ECOMODUL, PolyMX crate); the axis mode with the iX7NH's
+modulo in the drive; iX7NH homing methods, timeouts as times, travel below zero, refused start-up writes
+logged with their object; queue sizes from `max_unprocessed_periods`. 423 tests pass; three deliberate faults
+(a wrapped move end, the stop deceleration, the ECOMODUL's speed check) each failed a test. Answered: the
+homing speeds' refusal is not established; the ECOMODUL takes the same moves but one speed. Other drives and
+the standard: from manuals, by a subagent. Not built: EL6224 sensor model per port; a speed per move on the
+ECOMODUL. In `server-architecture.md`: *Limits* and the queue rows. Claude's choices and the open points: under
+*Machine file: the device crates and the decoding library*, *The port: open points* and point 15 of
+`server-architecture.unsettled.md`.

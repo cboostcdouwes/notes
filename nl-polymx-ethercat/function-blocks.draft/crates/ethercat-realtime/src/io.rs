@@ -136,6 +136,9 @@ pub(crate) struct Core {
     /// Per target, where the last move its axis took ends, in the device's values: what
     /// [`AxisReading::target`] shows.
     pub ends: Vec<Option<i32>>,
+    /// Per target, one turn in the device's values where its drive starts its position over
+    /// after every turn.
+    pub turns: Vec<Option<i32>>,
     pub devices: Vec<DeviceSlot>,
 }
 
@@ -243,9 +246,13 @@ impl Core {
                 slot.device.apply(local, value, &mut io)?;
                 if let Value::AxisCommand(command) = value {
                     let end = &mut self.ends[usize::from(target)];
+                    // A drive that starts over after every turn ends within the turn.
+                    let turn = self.turns[usize::from(target)];
                     *end = match command {
                         AxisCommand::MoveTo { position, .. }
-                        | AxisCommand::MoveProfile { position, .. } => Some(position),
+                        | AxisCommand::MoveProfile { position, .. } => {
+                            Some(turn.map_or(position, |turn| position.rem_euclid(turn)))
+                        }
                         // A held move still ends where it was going.
                         AxisCommand::Hold | AxisCommand::Resume => *end,
                         _ => None,

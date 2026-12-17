@@ -2,12 +2,12 @@
 //! faults and a bus failure.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_devices_ls::{Ix7nhFactory, STARTUP_OBJECTS, SimIx7nh};
+use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisConversion, Config, Direction, Linear, Rotary, StartError};
+use ethercat_realtime::{AxisConversion, AxisMode, Config, Direction, Linear, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
 
@@ -46,15 +46,39 @@ fn mm() -> Linear {
     Linear::new(NonZeroU32::new(UU_PER_MM.unsigned_abs()).unwrap(), "mm")
 }
 
+/// The highest speed and acceleration the test machine states for its slide, in mm/s and mm/s².
+const SPEED_MAX_MM: i64 = 400;
+const ACCELERATION_MAX_MM: i64 = 2000;
+
 /// The configuration a machine file gives with the test's device models: every signal in its
 /// device's values, and no limits stated.
 fn file(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
 }
 
-/// A machine file's configuration with the slide's travel stated in the drive's units.
-fn in_device_values(machine: &str) -> Config {
+/// States the slide's highest speed and acceleration, each `per_unit` to the millimetre.
+fn state_speeds(config: &mut Config, per_unit: i64) {
+    let slide = config.axis("Slide");
+    let up_to = |max: i64| Limits {
+        min: None,
+        max: Some(max * per_unit),
+    };
+    config.limit(slide, Quantity::Speed, up_to(SPEED_MAX_MM));
+    config.limit(slide, Quantity::Acceleration, up_to(ACCELERATION_MAX_MM));
+}
+
+/// A machine file's configuration with the slide's speeds stated in the drive's units, and no
+/// travel.
+fn without_travel(machine: &str) -> Config {
     let mut config = file(machine);
+    state_speeds(&mut config, UU_PER_MM.into());
+    config
+}
+
+/// A machine file's configuration with the slide's travel and speeds stated in the drive's
+/// units.
+fn in_device_values(machine: &str) -> Config {
+    let mut config = without_travel(machine);
     let slide = config.axis("Slide");
     config.limit(slide, Quantity::Position, travel_uu());
     config
@@ -66,6 +90,7 @@ fn devices(machine: &str) -> Config {
     let slide = config.axis("Slide");
     config.convert(slide, mm());
     config.limit(slide, Quantity::Position, TRAVEL_MM);
+    state_speeds(&mut config, 1);
     config
 }
 
@@ -222,17 +247,90 @@ fn a_drive_whose_halt_option_cant_be_verified_starts_and_refuses_motion() {
     );
 }
 
-#[test]
-fn a_changed_persistent_startup_object_is_saved_individually_and_saving_is_switched_off_again() {
-    let persistent: Vec<(u16, u8)> = STARTUP_OBJECTS
-        .iter()
-        .filter(|object| object.persist)
-        .map(|object| (object.index, object.subindex))
-        .collect();
-    assert!(!persistent.is_empty());
+// -- what is wired to the drive --
 
-    let rig = started(|_| ());
-    assert_eq!(drive(&rig, |drive| drive.saved().to_vec()), persistent);
+/// The slide's machine file with `keys` added to the drive's table.
+fn slide_with(keys: &str) -> String {
+    let mut file: toml::Table = SLIDE.parse().unwrap();
+    let drive = &mut file["device"].as_array_mut().unwrap()[usize::from(DRIVE)];
+    drive.as_table_mut().unwrap().extend(keys.parse::<toml::Table>().unwrap());
+    file.to_string()
+}
+
+/// Digital Input Signal Selection of an input, DI#1 being 1.
+fn input_selection(input: u16) -> u16 {
+    0x2200 + input - 1
+}
+
+/// What the drive holds as an input's selection.
+fn selected(rig: &Rig, input: u16) -> u32 {
+    drive(rig, |drive| drive.u32_object(input_selection(input), 0))
+}
+
+const POT: u32 = 0x01;
+const NOT: u32 = 0x02;
+const CONTACT_B: u32 = 0x8000;
+
+#[test]
+fn a_limit_switch_gives_its_input_the_limit_function_with_its_contact_type() {
+    let wired = "positive_limit = { input = 5, normally_closed = true }
+                 negative_limit = { input = 6, normally_closed = false }";
+    let rig = started_on(&slide_with(wired), |_| ());
+    assert_eq!(selected(&rig, 5), CONTACT_B | POT);
+    assert_eq!(selected(&rig, 6), NOT);
+}
+
+#[test]
+fn an_input_without_a_limit_switch_loses_a_limit_function_and_keeps_any_other() {
+    let fresh = SimIx7nh::new();
+    let stored: Vec<u32> =
+        (1..=6).map(|input| fresh.u32_object(input_selection(input), 0)).collect();
+    let limit = |selection: u32| [POT, NOT].contains(&(selection & 0xFF));
+    assert!(stored.iter().any(|selection| limit(*selection)));
+    assert!(stored.iter().any(|selection| !limit(*selection)));
+
+    let wired = "positive_limit = { input = 5, normally_closed = true }";
+    let rig = started_on(&slide_with(wired), |_| ());
+    for (input, stored) in (1..=6).zip(stored).filter(|(input, _)| *input != 5) {
+        let expected = if limit(stored) { 0 } else { stored };
+        assert_eq!(selected(&rig, input), expected, "DI#{input}");
+    }
+}
+
+#[test]
+fn a_limit_switch_the_drive_refuses_stops_the_start() {
+    let wired = "positive_limit = { input = 5, normally_closed = true }";
+    let refuse = |drive: &mut SimIx7nh| drive.refuse_write(input_selection(5), 0);
+    let error = start(&slide_with(wired), refuse).err().expect("the start fails");
+    assert!(matches!(error, StartError::Bus(_)), "{error:?}");
+}
+
+#[test]
+fn a_limit_switch_on_an_input_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
+    for input in [0, 7] {
+        let wired = format!("negative_limit = {{ input = {input}, normally_closed = true }}");
+        let error = start(&slide_with(&wired), |_| ()).err().expect("the start fails");
+        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+    }
+}
+
+#[test]
+fn two_limit_switches_on_one_input_are_refused_before_the_bus_is_touched() {
+    let wired = "positive_limit = { input = 5, normally_closed = true }
+                 negative_limit = { input = 5, normally_closed = true }";
+    let error = start(&slide_with(wired), |_| ()).err().expect("the start fails");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+const ENCODER_OUTPUT: (u16, u8) = (0x2422, 0);
+
+#[test]
+fn stated_encoder_output_pulses_are_saved_individually_and_saving_is_switched_off_again() {
+    let pulses = 2048;
+    let rig = started_on(&slide_with(&format!("encoder_output_pulses = {pulses}")), |_| ());
+    let (index, sub) = ENCODER_OUTPUT;
+    assert_eq!(drive(&rig, |drive| drive.u32_object(index, sub)), pulses);
+    assert_eq!(drive(&rig, |drive| drive.saved().to_vec()), [ENCODER_OUTPUT]);
     let saving = rig
         .sim
         .sdo_writes()
@@ -244,38 +342,80 @@ fn a_changed_persistent_startup_object_is_saved_individually_and_saving_is_switc
 }
 
 #[test]
-fn travel_limits_beyond_the_axis_are_refused_before_the_bus_is_touched() {
-    let mut config = file(SLIDE);
+fn without_encoder_output_pulses_stated_the_drives_stored_value_is_not_written() {
+    let rig = started(|_| ());
+    let written = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| *index == ENCODER_OUTPUT.0;
+    assert!(!rig.sim.sdo_writes().iter().any(written));
+    assert!(drive(&rig, |drive| drive.saved().is_empty()));
+}
+
+#[test]
+fn a_travel_that_starts_below_zero_is_written_to_the_drive_as_its_backstop() {
+    let mut config = without_travel(SLIDE);
     let slide = config.axis("Slide");
-    let beyond = configured("axis_length_uu") + 1;
-    config.limit(slide, Quantity::Position, Limits::between(0, beyond));
-    let error = start_on(config, |_| ()).err().expect("the start fails");
+    let lowest = -5 * UU_PER_MM;
+    let travel = Limits::between(lowest.into(), travel_uu().max.unwrap());
+    config.limit(slide, Quantity::Position, travel);
+    let rig = started_with(config, |_| ());
+    let writes = rig.sim.sdo_writes();
+    let written = writes.iter().rev().find(|(_, index, sub, ..)| (*index, *sub) == (0x607D, 1));
+    let bytes = &written.expect("the lower limit was written").3;
+    assert_eq!(i32::from_le_bytes(bytes[..].try_into().unwrap()), lowest);
+}
+
+// -- homing methods --
+
+/// The slide's machine file with another homing table for the drive.
+fn slide_homing(homing: &str) -> String {
+    let mut file: toml::Table = SLIDE.parse().unwrap();
+    let drive = &mut file["device"].as_array_mut().unwrap()[usize::from(DRIVE)];
+    let homing = homing.parse::<toml::Table>().unwrap();
+    drive.as_table_mut().unwrap().insert("homing".into(), homing.into());
+    file.to_string()
+}
+
+const SPEEDS: &str = "switch_speed_uu = 50000\nzero_speed_uu = 10000\n";
+const STOPPER: &str = "stopper = { torque = 300, hold_ms = 100 }\n";
+/// Stopper Torque Limit and Stopper Hold Time.
+const STOPPER_OBJECTS: [u16; 2] = [0x2409, 0x240A];
+
+#[test]
+fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
+    let machine = slide_homing(&format!("method = 3\n{SPEEDS}"));
+    let error = start(&machine, |_| ()).err().expect("the start fails");
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
 }
 
 #[test]
-fn an_axis_whose_travel_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let error = start_on(file(SLIDE), |_| ()).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
+    for homing in [format!("method = -3\n{SPEEDS}"), format!("method = 35\n{SPEEDS}{STOPPER}")] {
+        let error = start(&slide_homing(&homing), |_| ()).err().expect("the start fails");
+        assert!(matches!(error, StartError::Config(_)), "{homing}: {error:?}");
+    }
 }
 
 #[test]
-fn an_axis_stated_to_have_no_travel_limits_gets_no_backstop_and_takes_a_move_to_any_position() {
-    let mut config = file(SLIDE);
-    let slide = config.axis("Slide");
-    config.limit(slide, Quantity::Position, Limits::UNBOUNDED);
-    let mut rig = started_with(config, |_| ());
+fn a_method_without_a_stopper_is_written_to_the_drive_and_no_stopper_setting_is() {
+    let rig = started_on(&slide_homing(&format!("method = 35\n{SPEEDS}")), |_| ());
+    assert_eq!(drive(&rig, |drive| drive.u32_object(0x6098, 0) as u8 as i8), 35);
+    let stopper = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| STOPPER_OBJECTS.contains(index);
+    assert!(!rig.sim.sdo_writes().iter().any(stopper));
+}
+
+#[test]
+fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_takes_a_move_to_any_position() {
+    let mut rig = started_with(without_travel(SLIDE), |_| ());
     let backstop = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| *index == 0x607D;
     assert!(!rig.sim.sdo_writes().iter().any(backstop));
 
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    let beyond_the_axis = AxisCommand::MoveTo {
-        position: (configured("axis_length_uu") * 2).try_into().unwrap(),
-        speed: Some(configured("speed_max_uu").try_into().unwrap()),
-        acceleration: Some(configured("accel_max_uu").try_into().unwrap()),
+    let beyond_the_slide = AxisCommand::MoveTo {
+        position: (travel_uu().max.unwrap() * 2).try_into().unwrap(),
+        speed: Some((SPEED_MAX_MM * i64::from(UU_PER_MM)).try_into().unwrap()),
+        acceleration: Some((ACCELERATION_MAX_MM * i64::from(UU_PER_MM)).try_into().unwrap()),
     };
-    assert_eq!(command(&mut rig, beyond_the_axis), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, beyond_the_slide), Some(Outcome::Applied));
 }
 
 #[test]
@@ -613,14 +753,6 @@ fn a_function_that_reads_an_input_stops_the_axis_when_the_exchange_fails() {
     assert_ne!(controlword(&rig.sim.outputs(DRIVE)) & HALT, 0);
 }
 
-/// A key of the drive's table in the machine file: a value in the drive's units.
-fn configured(key: &str) -> i64 {
-    let file: toml::Table = SLIDE.parse().unwrap();
-    file["device"].as_array().unwrap()[usize::from(DRIVE)][key]
-        .as_integer()
-        .unwrap()
-}
-
 /// The slide's limits of a quantity, as the description gives them.
 fn limits(rig: &Rig, quantity: Quantity) -> Limits {
     let description = &rig.port.description;
@@ -635,11 +767,9 @@ fn without_a_conversion_the_axis_is_described_commanded_and_read_in_the_drives_u
     let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
     assert_eq!(slide.unit, None);
     assert_eq!(limits(&rig, Quantity::Position), travel_uu());
-    assert_eq!(limits(&rig, Quantity::Speed).max, Some(configured("speed_max_uu")));
-    assert_eq!(
-        limits(&rig, Quantity::Acceleration).max,
-        Some(configured("accel_max_uu"))
-    );
+    let per_mm = i64::from(UU_PER_MM);
+    assert_eq!(limits(&rig, Quantity::Speed).max, Some(SPEED_MAX_MM * per_mm));
+    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(ACCELERATION_MAX_MM * per_mm));
 
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
@@ -656,21 +786,34 @@ fn without_a_conversion_the_axis_is_described_commanded_and_read_in_the_drives_u
 }
 
 #[test]
-fn with_a_conversion_the_axis_is_described_with_its_unit_the_stated_travel_and_the_drives_caps_converted() {
+fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_limits_as_the_machine_states_them() {
     let rig = started(|_| {});
     let description = &rig.port.description;
     let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
     assert_eq!(slide.unit, Some("mm"));
-    let per_mm = i64::from(UU_PER_MM);
     assert_eq!(limits(&rig, Quantity::Position), TRAVEL_MM);
-    assert_eq!(
-        limits(&rig, Quantity::Speed).max,
-        Some(configured("speed_max_uu") / per_mm)
-    );
-    assert_eq!(
-        limits(&rig, Quantity::Acceleration).max,
-        Some(configured("accel_max_uu") / per_mm)
-    );
+    assert_eq!(limits(&rig, Quantity::Speed).max, Some(SPEED_MAX_MM));
+    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(ACCELERATION_MAX_MM));
+}
+
+#[test]
+fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
+    let error = start_on(file(SLIDE), |_| ()).err().expect("the start fails");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_states() {
+    let mut rig = started(|_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, AxisCommand::Speed { speed: 100 }), Some(Outcome::Applied));
+    rig.step_until("the slide follows", 200, |rig| axis(rig).speed != 0);
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step();
+    let image = rig.sim.outputs(DRIVE);
+    let deceleration = u32::from_le_bytes(image[14..18].try_into().unwrap());
+    assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
 }
 
 /// A conversion that hands the drive what `to_drive` makes of a move, shows the drive's own
@@ -709,6 +852,7 @@ fn homed_converting(to_drive: fn(AxisCommand) -> Result<AxisCommand, Reason>) ->
     let slide = config.axis("Slide");
     config.convert(slide, Moves(to_drive));
     config.limit(slide, Quantity::Position, TRAVEL_MM);
+    state_speeds(&mut config, 1);
     let mut rig = started_with(config, |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
@@ -897,26 +1041,48 @@ fn a_move_by_a_distance_above_the_speed_limit_is_rejected_as_out_of_range() {
 
 const TURN: u32 = 360;
 
-/// The drive as a rotary table, homed: positions in degrees, at the slide's scale, without
-/// travel limits.
-fn rotary(direction: Direction) -> Rig {
+/// The slide's configuration as a rotary table: positions in degrees, at the slide's scale, a
+/// turn of 360.
+fn table(direction: Direction) -> Config {
     let mut config = file(SLIDE);
     let table = config.axis("Slide");
-    let degrees = Linear::new(NonZeroU32::new(UU).unwrap(), "deg");
-    config.convert(table, Rotary::new(degrees, NonZeroU32::new(TURN).unwrap(), direction));
-    config.limit(table, Quantity::Position, Limits::UNBOUNDED);
-    let mut rig = started_with(config, |_| ());
+    config.convert(table, Linear::new(NonZeroU32::new(UU).unwrap(), "deg"));
+    let turn = NonZeroU32::new(TURN).unwrap();
+    config.mode(table, AxisMode::Endless { turn, direction });
+    state_speeds(&mut config, 1);
+    config
+}
+
+/// Modulo Mode 4, the move to the absolute position, and the Modulo Factor of one turn of the
+/// table, as the drive stores them.
+fn store_modulo(drive: &mut SimIx7nh) {
+    drive.store(0x240B, 0, &4u16.to_le_bytes());
+    drive.store(0x240C, 0, &((TURN * UU) as i32).to_le_bytes());
+}
+
+/// The table homed, on a drive that has the modulo of one turn stored and active.
+fn rotary(direction: Direction) -> Rig {
+    let mut rig = started_with(table(direction), |drive| {
+        store_modulo(drive);
+        drive.power_cycle();
+    });
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     rig
 }
 
+/// Makes a move and gives how far the drive turned for it, in degrees.
+fn turned(rig: &mut Rig, to: AxisCommand) -> i64 {
+    let before = drive(rig, |drive| drive.travelled_uu());
+    moved(rig, to);
+    (drive(rig, |drive| drive.travelled_uu()) - before) / i64::from(UU)
+}
+
 #[test]
 fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_stated_way_and_the_position_starts_over() {
     let mut rig = rotary(Direction::Positive);
-    moved(&mut rig, move_to(300, 300));
-    moved(&mut rig, move_to(30, 300));
-    assert_eq!(drive(&rig, |drive| drive.position_uu()), (360 + 30) * UU_PER_MM);
+    assert_eq!(turned(&mut rig, move_to(300, 300)), 300);
+    assert_eq!(turned(&mut rig, move_to(30, 300)), 90);
     assert_eq!((axis(&rig).position, axis(&rig).target), (30, Some(30)));
 }
 
@@ -924,11 +1090,30 @@ fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_stated_way_and_the_posit
 fn on_a_rotary_axis_a_move_by_more_than_a_turn_turns_that_far_and_the_shorter_way_back_crosses_zero()
 {
     let mut rig = rotary(Direction::Shortest);
-    moved(&mut rig, move_by(360 + 30, 300));
-    assert_eq!(drive(&rig, |drive| drive.position_uu()), (360 + 30) * UU_PER_MM);
+    assert_eq!(turned(&mut rig, move_by(360 + 30, 300)), 360 + 30);
     assert_eq!(axis(&rig).position, 30);
-    moved(&mut rig, move_to(350, 300));
-    assert_eq!(drive(&rig, |drive| drive.position_uu()), 350 * UU_PER_MM);
+    assert_eq!(turned(&mut rig, move_to(350, 300)), -40);
+    assert_eq!(axis(&rig).position, 350);
+}
+
+#[test]
+fn after_a_move_past_zero_a_move_by_a_distance_starts_from_within_the_turn() {
+    let mut rig = rotary(Direction::Positive);
+    moved(&mut rig, move_to(300, 300));
+    moved(&mut rig, move_to(30, 300));
+    assert_eq!(turned(&mut rig, move_by(20, 300)), 20);
+    assert_eq!(axis(&rig).position, 50);
+}
+
+#[test]
+fn the_position_of_a_drive_that_starts_over_stays_within_one_turn_however_far_the_axis_turns() {
+    let mut rig = rotary(Direction::Positive);
+    for _ in 0..8 {
+        moved(&mut rig, move_by(100, 300));
+        let position = drive(&rig, |drive| drive.position_uu());
+        assert!((0..(TURN * UU) as i32).contains(&position), "{position}");
+    }
+    assert_eq!(axis(&rig).position, 8 * 100 % 360);
 }
 
 #[test]
@@ -940,6 +1125,31 @@ fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyo
     assert_eq!(
         command(&mut rig, move_to(TURN.try_into().unwrap(), 300)),
         Some(Outcome::Rejected(Reason::OutOfRange))
+    );
+}
+
+#[test]
+fn an_endless_axis_on_a_drive_without_its_modulo_stored_stops_the_start() {
+    let error = start_on(table(Direction::Shortest), |_| ()).err().expect("the start fails");
+    assert!(matches!(error, StartError::Bus(_)), "{error:?}");
+}
+
+#[test]
+fn a_linear_axis_on_a_drive_with_a_modulo_stored_stops_the_start() {
+    let error = start(SLIDE, store_modulo).err().expect("the start fails");
+    assert!(matches!(error, StartError::Bus(_)), "{error:?}");
+}
+
+#[test]
+fn a_move_is_refused_once_an_endless_axis_reads_a_position_outside_one_turn() {
+    // Stored, and not active: the drive was not switched off and on since.
+    let mut rig = started_with(table(Direction::Shortest), store_modulo);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    moved(&mut rig, move_by(360 + 30, 300));
+    assert_eq!(
+        command(&mut rig, move_by(10, 300)),
+        Some(Outcome::Rejected(Reason::Device("modulo_inactive")))
     );
 }
 

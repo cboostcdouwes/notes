@@ -102,12 +102,78 @@ until then; the copy lasts as long as 0.0.5 does.
   **Built, not reviewed**: an axis's description carries its driver's table (`TargetInfo::fault_codes`), so a
   front end can explain a code without knowing the driver. The severity of 0.0.5's rows is not taken over:
   every row has the same one, and how failures are reported is still open.
-- The iX7NH's four startup objects (limit switch inputs unassigned, the modulo function off, the encoder
-  output's pulses), asked by you on 2026-12-17: "These init steps also seem machine-specific, should they be
-  set by the machine binary instead as configuration options or something similar?" Answered: yes, each says
-  what is wired to the drive or what kind of axis it is; proposed as named options of the driver's
-  configuration, as the ECOMODUL's driver has for its switch inputs, over a list of raw objects. **Open:** your
-  go-ahead, and what an option that is not stated means.
+- The iX7NH's startup objects that say what is wired to the drive: **decided** by you (2026-12-17), "Yes, build
+  the named options; unstated means none wired." Done in the draft, as keys of the drive's table:
+  `positive_limit` and `negative_limit` (`{ input, normally_closed }`, the ECOMODUL's shape) and
+  `encoder_output_pulses`. **Built, not reviewed**:
+  - No limit switch stated: startup takes the limit function off every input that has one, inputs 3 to 6
+    included (0.0.5 clears inputs 1 and 2 whatever their function). An input's other function stays.
+  - A stated switch the drive refuses stops the start; a limit function that cannot be taken off is logged
+    only, as 0.0.5 does.
+  - No encoder output pulses stated: the drive's stored value is not written. The PolyMX machine states
+    0.0.5's value for its sled; whether anything is wired to that output is not known to me.
+  - The modulo function follows the axis's mode since 2026-12-17: see point 15 under *Open points*.
+
+- Machine-specific facts in the drivers, asked by you on 2026-12-17 ("What other machine-specific code
+  still lives in the drivers?"), then: "Fix all the other machine-specific code left in the drivers." and
+  "Move the speed and acceleration caps to the machine as limits through the same conversion layer."
+  **Built, not reviewed**, in `function-blocks.draft/`:
+  - The highest speed and acceleration of an axis: stated by the machine with `config.limit`, in no drive's
+    table (`server-architecture.md`, *Limits*). Claude's choices:
+    - No driver declares a maximum of its own for them, so that a drive's maximum cannot stand in for one the
+      machine left out. The ECOMODUL checks the stated speed against what the drive takes at the start.
+    - iX7NH: a highest acceleration has to be stated, or the start is refused: a stop before the first move
+      brakes at it. A highest speed that is not stated means no limit.
+    - ECOMODUL: both have to be stated, or the start is refused. Every move is made at them; a move naming
+      another speed or acceleration is rejected by the driver as unsupported. Its process data carries no
+      speed. Per its manual 0x6081, 0x6083 and 0x6084 can be mapped into it, which would give a speed per
+      move; not built: it changes the mapping that was verified on the bench unit.
+    - PolyMX: the sled's limits are 0.0.5's `speed_max_uu` and `accel_max_uu` divided by `uu_per_mm`; the
+      light lifts' are 0.0.5's speed and acceleration in increments.
+  - iX7NH homing: every method of the manual is accepted, the stopper's torque and hold time are a table
+    `stopper` that the stopper methods require and the others refuse.
+  - iX7NH: a travel may start below zero.
+  - iX7NH: the two timeouts are times, counted in the machine's period (`Binder::period`).
+  - iX7NH modulo: follows the axis's mode, point 15 under *Open points*.
+  - iX7NH: a start-up write the drive may refuse is logged with its object when it does. On the homing speeds
+    see below.
+  Left as they are:
+  - iX7NH: every move needs a homed axis. Homing method 35 takes the present position as the reference
+    without a move, for an axis that needs no run.
+  - iX7NH: the sync mode is written as free run. The draft's bus has no distributed clocks, so no driver has
+    another one to offer.
+  - EL4002: the range of counts is the terminal's, not a machine's.
+  - EL6224: one sensor model on every port, ports filled from port 0. Not built: the driver and its simulated
+    device are laid out around it; a step of its own.
+  - In a drive's table, in drive units: the iX7NH's position window and homing speeds, the ECOMODUL's homing
+    speeds. A machine crate converts them itself, as the PolyMX one does for the light lifts.
+- Why the iX7NH is said to refuse the homing speeds, asked by you on 2026-12-17: not established that it
+  does. The manual gives 0x6099:01 and :02 as writable. 0.0.5's code comment says the drive refuses them;
+  0.0.5's `docs/knowledge/hardware-qualification.md` (HQ-08) records one abort per start, "attempt to write a
+  read-only object", without the object, and names 0x1C32:01, 0x1C33:01, 0x6067 and 0x6099:01/02 as
+  candidates. The draft logs the object of every refused write, so one start on the rig names it. The
+  simulated drive still refuses 0x6099.
+- Other drives against the interface, asked by you on 2026-12-17 ("Search for another ethercat drive that has
+  not been implemented yet, and see if it could be implemented with the existing interface. Could the standard
+  ethercat drive interface be used as a reference?"). From manuals only, nothing built; the search's working notes,
+  with the sources, are `other-drives-against-the-interface.notes.md`.
+  - Fit without a change to the interface: Panasonic MINAS A7B and maxon EPOS4, both CiA 402 over CoE with
+    profile position and homing in the drive. A driver is a variant of the iX7NH's. The EPOS4 has no free-run
+    sync mode.
+  - Fits with work in the driver: Beckhoff EL7041 stepper terminal. No CiA 402 state machine, speed in parts
+    of its range, ramps as times; no torque, fault code or safe-torque-off to report.
+  - Do not fit: Beckhoff EL72x1 (cyclic modes only, needs distributed clocks, homing by the master) and
+    Beckhoff AX5000 (Servo over EtherCAT mailbox, two sync signals).
+  - What is missing, by how many of them it stops: distributed clocks in `Bus`; a setpoint generator in the
+    cycle for drives that only follow a position per period; Servo over EtherCAT; a mailbox for a device
+    after the start; and in the commands a separate deceleration, jerk, a torque limit during a move, a ramp
+    for a followed speed, touch probe, a second encoder, following error.
+  - The standard (IEC 61800-7-201 for the CiA 402 profile, -301 for its EtherCAT mapping; the ETG's
+    implementation guideline ETG.6010 could not be read) as a reference: usable for the driver side, where it
+    names the objects and the state machine. It requires the cyclic position and velocity modes only; profile
+    position and homing are optional, so a conforming drive may lack what `MoveTo` and `Home` rest on. It has
+    no equivalent of `MoveBy` as built here, of a move with speed changes, of the not-homed, idle and moving
+    states, of limits or of conversions.
 
 ## Realtime part and device family
 
@@ -220,6 +286,14 @@ Contract:
 2026-12-17 it says nothing about the target's level after the function blocks ran: a cycle function that sets
 the target again does not change the outcome.
 
+**Queue sizes.** You (2026-12-17): "The port queue size should also be calculated from the maximum unprocessed
+cycles, so that a full queue is an error." **Built, not reviewed**, as Claude read it
+(`RealtimeConfig::capacities` in `function-blocks.draft/crates/ethercat-realtime/src/runtime.rs`): one setting,
+`max_unprocessed_periods`, sizes both queues together with `max_commands_per_period`; the event queue also
+counts one change per reporting target per period. **Open**: what the error is beyond what a full queue did
+before (a submit returns `Full`, a dropped change is counted): a condition, a signal, a stop. And whether one
+number for both directions is meant.
+
 ## Front end and clients
 
 Not designed in this document. Fixed so far:
@@ -322,13 +396,14 @@ From the review sheet:
     - The travel of an axis is stated by the machine on the signal, in the conversion's unit, and reaches the
       driver through the conversion (**decided** 2026-12-17, built for the iX7NH and the ECOMODUL). The
       machine states it in code: the machine file has no key for a limit, and where the machine reads the
-      number from is the open point about who reads the machine file. The iX7NH's table keeps
-      `axis_length_uu`, `speed_max_uu` and `accel_max_uu`.
-    - An axis without a travel is accepted (**decided** 2026-12-17). **Built** and not reviewed by you: the
-      machine has to say so, by stating limits with both sides open (`Limits::UNBOUNDED`); the iX7NH and the
-      ECOMODUL refuse an axis for which nothing is stated, so that a forgotten travel does not start a linear
-      axis without its check and backstop. Such an axis gets no software limit written; whether the drive's
-      stored one has to be switched off is not looked up.
+      number from is the open point about who reads the machine file. The highest
+      speed and acceleration go the same way since 2026-12-17.
+    - An axis whose travel is not stated has none (**decided** 2026-12-17: "An axis whose travel is not
+      stated is assumed to be unlimited."; built for the iX7NH and the ECOMODUL). Such an axis gets no
+      software limit written; whether the drive's stored one has to be switched off is not looked up.
+    - The axis length is not the driver's (**decided** 2026-12-17: "Yes, drop the axis length from the
+      driver"; built). The iX7NH takes the travel as stated; the PolyMX machine crate checks that its sled's
+      travel fits on the axis, as 0.0.5 does. A travel may start below zero.
     - Any kind of axis. Requirement from you (2026-12-17): the design covers any kind of axis, endless ones
       included; drivers are generic with as broad a feature set as possible: relative moves, and ideally
       absolute moves on a wrapping position; and it works on other drives too, the ECOMODUL and future ones.
@@ -344,15 +419,24 @@ From the review sheet:
           only.
         - `Linear::ratio`: the drive's units per so many units, for a gear. Readings are now rounded to the
           nearest, where they were rounded towards zero, so that a position reads back as set.
-        - `Rotary` (a `Linear` scale, the turn, a `Direction`): the position reads within one turn, a move to
-          a position goes the shorter, the positive or the negative way, a move by a distance turns that
-          far. The direction is fixed per axis; a move with speed changes is refused.
-      **Open:** an axis without end. The drive's position still counts every turn, and a move it cannot
-      hold any more is rejected as out of range. Only the drive can start its position over: the iX7NH's
-      setting 4 of 0x240B fits the moves `Rotary` gives a driver; the ECOMODUL has nothing for it, short of
-      setting its reference again at standstill. Also open: a direction per command; turning at a speed; a
-      guard that limits positions has to know `MoveBy` too, or get the position a move ends at from the
-      cycle.
+        - The axis mode. You (2026-12-17): "The modulo should be determined by the machine, probably as the
+          axis mode of some kind." `config.mode(axis, AxisMode::Endless { turn, direction })`, beside the
+          conversion, which stays a scale; an axis without a stated mode is linear. The position reads
+          within one turn, a move to a position goes the shorter, the positive or the negative way, a move
+          by a distance turns that far. The direction is fixed per axis; a move with speed changes is
+          refused. It replaces the `Rotary` conversion a machine attached.
+        - A driver is asked whether its drive starts the position over itself (`Device::endless`). The
+          iX7NH does: modulo mode 4 and the turn as modulo factor, stored in the drive. Both take effect
+          at the drive's next power-on, so a start that had to change them stops and asks for a power
+          cycle; so does a linear axis on a drive with a modulo stored. A move is rejected when the
+          position reads outside one turn. Reading or writing the mode object failing stops the start,
+          where 0.0.5 logs it. From the manual and the simulated drive only: no drive on the bench.
+        - A drive that does not (the ECOMODUL): the cycle wraps what it shows, the drive's position counts
+          every turn, and a move it cannot hold any more is rejected as out of range.
+      **Open:** an axis without end on a drive that keeps counting, short of setting its reference again at
+      standstill; a direction per command; turning at a speed, where the manual says the iX7NH's modulo
+      holds in profile position mode only; a guard that limits positions has to know `MoveBy` too, or get
+      the position a move ends at from the cycle.
     - **Decided** by you (2026-12-17): a command a driver does not have is rejected by the driver, which may
       take it later with a workaround. So no list of what an axis supports is needed in its description; a
       client learns it from the rejection.

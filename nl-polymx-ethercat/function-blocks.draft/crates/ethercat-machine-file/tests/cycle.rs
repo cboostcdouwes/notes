@@ -368,9 +368,10 @@ fn missed_periods_are_counted_in_the_state() {
 }
 
 #[test]
-fn a_flood_of_commands_is_spread_over_periods_or_refused() {
+fn the_command_queue_holds_what_the_cycle_takes_in_the_periods_it_may_leave_unprocessed() {
     let config = RealtimeConfig {
         max_commands_per_period: 4,
+        max_unprocessed_periods: 8,
         ..RealtimeConfig::default()
     };
     let mut rig = Rig::start(clamp(), clamp_ring(), &config).unwrap();
@@ -393,7 +394,7 @@ fn a_flood_of_commands_is_spread_over_periods_or_refused() {
     }
     assert_eq!(
         accepted.len(),
-        config.capacities.commands,
+        config.max_commands_per_period * config.max_unprocessed_periods,
         "the rest was refused with Full"
     );
 
@@ -412,6 +413,32 @@ fn a_flood_of_commands_is_spread_over_periods_or_refused() {
         .filter(|id| rig.outcomes[*id].1 == first_period)
         .count();
     assert_eq!(in_first, 4, "at most four commands per period");
+}
+
+#[test]
+fn the_event_queue_holds_every_change_of_the_periods_the_front_end_may_leave_unprocessed() {
+    let realtime = RealtimeConfig {
+        max_unprocessed_periods: 5,
+        ..RealtimeConfig::default()
+    };
+    let lost_after = |unread: u64| {
+        let mut config = clamp();
+        let flag = config.virtual_signal("Flag", false).read_only();
+        let mut level = false;
+        config.on_cycle("Toggle", move |io| {
+            level = !level;
+            io.set(flag, level);
+        });
+        let mut rig = Rig::start(config, clamp_ring(), &realtime).unwrap();
+        rig.step();
+        for _ in 0..unread {
+            rig.cycle.step(0);
+        }
+        rig.port.updates.wait().expect("the cycle is running").events_lost
+    };
+    let allowed = realtime.max_unprocessed_periods as u64;
+    assert_eq!(lost_after(allowed), 0);
+    assert_ne!(lost_after(allowed * 40), 0);
 }
 
 // -- cycle functions --

@@ -11,21 +11,32 @@ use ethercat_realtime::{
     Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup,
 };
 use log::{error, info, warn};
+use std::num::NonZeroU32;
+use std::time::Duration;
 
 /// The name the drive reports on the ring.
 pub(crate) const BUS_NAME: &str = "iX7NH - Standard EtherCAT drive";
 
-/// The Modulo function, a Profile Position wrap by 0x240C: off, so a position does not wrap
-/// partway along an axis.
-const MODULO_OFF: SdoWrite = SdoWrite {
-    index: 0x240B,
-    subindex: 0,
-    kind: SdoKind::U16,
-    value: 0,
-    persist: false,
-    power_cycle: false,
-    note: "Modulo function off",
-};
+/// Modulo Mode (0x240B) 4: the drive's position starts over after every Modulo Factor (0x240C),
+/// and a move to a position beyond the factor or below zero goes that far on from where the
+/// axis stands, the way round the sign says. 0 is the function off.
+const MODULO_ABSOLUTE: i64 = 4;
+/// The largest Modulo Factor the drive takes.
+const MODULO_FACTOR_MAX: u32 = 0x3FFF_FFFF;
+
+/// A setting the drive keeps: saved individually where it changes, and active only after the
+/// drive's next power-on.
+fn kept(index: u16, kind: SdoKind, value: i64, note: &'static str) -> SdoWrite {
+    SdoWrite {
+        index,
+        subindex: 0,
+        kind,
+        value,
+        persist: true,
+        power_cycle: true,
+        note,
+    }
+}
 
 /// The drive's digital inputs, DI#1 onwards.
 const INPUTS: u8 = 6;
@@ -56,38 +67,51 @@ impl LimitSwitch {
     }
 }
 
-/// Tuning for a stopper-based CiA-402 homing method (-1..-4): drive into the stopper, hold per
-/// torque/time, then back off and home on the next index pulse or switch edge.
+/// The homing methods (0x6098) the drive has (manual 5.6.1).
+const HOMING_METHODS: [i8; 21] = [
+    1, 2, 7, 8, 9, 10, 11, 12, 13, 14, 24, 28, 33, 34, 35, -1, -2, -3, -4, -5, -6,
+];
+
+/// Whether a homing method drives into a stopper: it then holds per torque and time.
+fn homes_on_stopper(method: i8) -> bool {
+    (-4..=-1).contains(&method)
+}
+
+/// When a stopper homing method counts the stopper as found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
+pub struct Stopper {
+    /// Torque limit while driving into the stopper (0x2409), unit 0.1% of rated torque.
+    pub torque: u16,
+    /// How long the torque is held (0x240A), in milliseconds.
+    pub hold_ms: u16,
+}
+
+/// How the axis finds its reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct HomingConfig {
-    /// CiA-402 homing method (0x6098).
+    /// Homing method (0x6098), one of [`HOMING_METHODS`]. 35 takes the position the axis stands
+    /// at, without a move.
     pub method: i8,
     /// Homing switch/zero search speeds (0x6099), in UU/s.
     pub switch_speed_uu: u32,
     pub zero_speed_uu: u32,
-    /// Stopper torque limit during homing (0x2409), unit 0.1% of rated torque.
-    pub stopper_torque: u16,
-    /// Stopper hold time during homing (0x240A), in milliseconds.
-    pub stopper_hold_ms: u16,
+    /// Required by the stopper methods, refused by the others; see [`homes_on_stopper`].
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub stopper: Option<Stopper>,
 }
 
-/// Axis-specific calibration and travel limits: the drive's configuration. Every position,
-/// speed and acceleration is in the drive's user units (UU): encoder pulses.
+/// Axis-specific calibration: the drive's configuration. Every speed, acceleration and
+/// distance is in the drive's user units (UU): encoder pulses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisConfig {
-    /// Hard cap on commanded profile velocity (0x6081), in UU/s.
-    pub speed_max_uu: u32,
-    /// Hard cap on commanded profile accel/decel (0x6083/0x6084), in UU/s^2.
-    pub accel_max_uu: u32,
     /// Position window (0x6067): how close to the target counts as "reached", in UU.
     pub pos_window_uu: u32,
-    /// Total mechanical travel of the axis, end stop to end stop, in UU. The travel limits the
-    /// machine states keep their lower bound clear of both end stops.
-    pub axis_length_uu: i32,
     pub homing: HomingConfig,
     /// The switch that prohibits travel in the positive direction. Without one, startup takes
     /// the function off every input: the drive's stored assignment is a normally closed
@@ -106,23 +130,27 @@ pub struct AxisConfig {
 
 impl AxisConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.speed_max_uu == 0 || self.accel_max_uu == 0 || self.pos_window_uu == 0 {
-            return Err("speed_max_uu, accel_max_uu and pos_window_uu must be positive".into());
+        if self.pos_window_uu == 0 {
+            return Err("pos_window_uu must be positive".into());
         }
-        if self.axis_length_uu <= 0 {
-            return Err("axis_length_uu must be positive".into());
+        let homing = &self.homing;
+        if !HOMING_METHODS.contains(&homing.method) {
+            return Err(format!("homing method {} is not one the iX7NH has", homing.method));
         }
-        if !(-4..=-1).contains(&self.homing.method) {
-            return Err("this driver supports stopper homing methods -1 through -4".into());
+        if homing.switch_speed_uu == 0 || homing.zero_speed_uu == 0 {
+            return Err("homing speeds must be positive".into());
         }
-        if self.homing.switch_speed_uu == 0
-            || self.homing.zero_speed_uu == 0
-            || self.homing.stopper_torque == 0
-            || self.homing.stopper_hold_ms == 0
-        {
-            return Err(
-                "homing speeds, stopper_torque and stopper_hold_ms must be positive".into(),
-            );
+        match (homes_on_stopper(homing.method), homing.stopper) {
+            (true, None) => {
+                return Err(format!("homing method {} needs a stopper", homing.method));
+            }
+            (false, Some(_)) => {
+                return Err(format!("homing method {} uses no stopper", homing.method));
+            }
+            (true, Some(stopper)) if stopper.torque == 0 || stopper.hold_ms == 0 => {
+                return Err("the stopper's torque and hold_ms must be positive".into());
+            }
+            _ => {}
         }
         let switches = [self.positive_limit, self.negative_limit];
         if switches.iter().flatten().any(|switch| !(1..=INPUTS).contains(&switch.input)) {
@@ -145,27 +173,35 @@ impl AxisConfig {
         .into_iter()
         .filter_map(|(switch, function)| Some((switch?.input, switch?.selection(function))))
     }
+}
 
-    /// The travel limits as the drive takes them, or `None` for an axis without any: one whose
-    /// position limits the machine did not state.
-    /// The lowest position is also the margin kept clear of the far end stop.
-    fn travel(&self, limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
-        let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
-        let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
-            None | Some((None, None)) => return Ok(None),
-            Some((Some(min), Some(max))) => (min, max),
-            Some(_) => return Err("position limits need both bounds, or neither".into()),
-        };
-        let bound = |bound: i64| i32::try_from(bound).ok();
-        match (bound(min), bound(max)) {
-            (Some(min), Some(max)) if 0 <= min && min <= max && max <= self.axis_length_uu - min => {
-                Ok(Some((min, max)))
-            }
-            _ => Err(format!(
-                "position limits {min}..={max} UU must satisfy 0 <= min <= max <= axis_length_uu - min"
-            )),
-        }
+/// The travel limits as the drive takes them, or `None` for an axis without any: one whose
+/// position limits the machine did not state.
+fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
+    let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
+    let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
+        None | Some((None, None)) => return Ok(None),
+        Some((Some(min), Some(max))) => (min, max),
+        Some(_) => return Err("position limits need both bounds, or neither".into()),
+    };
+    let bound = |bound: i64| i32::try_from(bound).ok();
+    match (bound(min), bound(max)) {
+        (Some(min), Some(max)) if min <= max => Ok(Some((min, max))),
+        _ => Err(format!(
+            "position limits {min}..={max} UU must be two 32-bit positions, the lower first"
+        )),
     }
+}
+
+/// The deceleration of a stop before any move stated one: the highest acceleration the machine
+/// states for the axis.
+fn stop_deceleration(limits: &[(Quantity, Limits)]) -> Result<u32, String> {
+    let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Acceleration);
+    let highest = stated.and_then(|(_, limits)| limits.max);
+    let highest = highest.ok_or(
+        "state the axis's highest acceleration: a stop before the first move brakes at it",
+    )?;
+    u32::try_from(highest).map_err(|_| format!("the highest acceleration {highest} UU/s² is not 32-bit"))
 }
 
 /// Why the axis refuses a command.
@@ -185,6 +221,9 @@ enum Refusal {
     StopUnverified,
     NotHeld,
     SafeTorqueOff,
+    /// The position of an axis that turns without end reads outside one turn: the drive's
+    /// Modulo function is not active.
+    ModuloInactive,
 }
 
 impl From<Refusal> for Reason {
@@ -200,13 +239,19 @@ impl From<Refusal> for Reason {
             Refusal::StopUnverified => Reason::Device("stop_unverified"),
             Refusal::NotHeld => Reason::Device("not_held"),
             Refusal::SafeTorqueOff => Reason::Device("safe_torque_off"),
+            Refusal::ModuloInactive => Reason::Device("modulo_inactive"),
         }
     }
 }
 
-/// 100 process cycles = 1 s at a 10 ms bus period. A missing PP acknowledgement must halt
-/// instead of silently continuing at the previous speed.
-const PROFILE_HANDSHAKE_MAX_CYCLES: u16 = 100;
+/// How long the drive may take to acknowledge a setpoint. A missing PP acknowledgement must
+/// halt instead of silently continuing at the previous speed.
+const PROFILE_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(1);
+
+/// The periods a time takes, rounded up; as many as the count holds where it is longer.
+fn periods(time: Duration, period: Duration) -> u16 {
+    u16::try_from(time.as_nanos().div_ceil(period.as_nanos().max(1))).unwrap_or(u16::MAX)
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct EncoderTransition {
@@ -297,7 +342,22 @@ enum Phase {
 }
 
 /// Diagnostic deadline only. Expiry must never release Halt while velocity is nonzero.
-const HALT_MAX_CYCLES: u16 = 300;
+const HALT_DEADLINE: Duration = Duration::from_secs(3);
+
+impl Inner {
+    /// How far a position is from the move's target. On an axis whose position starts over
+    /// the target counts from any turn.
+    fn off_target(&self, position: i32) -> u64 {
+        let off = i64::from(position) - i64::from(self.target_position);
+        match self.turn {
+            Some(turn) => {
+                let within = off.rem_euclid(turn.into());
+                within.min(i64::from(turn) - within).unsigned_abs()
+            }
+            None => off.unsigned_abs(),
+        }
+    }
+}
 
 #[derive(Debug)]
 struct Inner {
@@ -315,6 +375,12 @@ struct Inner {
     /// condition code that says why.
     profile_failed: Option<&'static str>,
     position_actual: i32,
+    /// One turn in UU where the machine states the axis to turn without end: the drive's
+    /// Modulo Factor, after which its position starts over.
+    turn: Option<i32>,
+    /// [`PROFILE_HANDSHAKE_DEADLINE`] and [`HALT_DEADLINE`] in periods of the machine's cycle.
+    handshake_periods: u16,
+    halt_periods: u16,
     homed: bool,
     pending: Option<Pending>,
     target_position: i32,
@@ -392,7 +458,7 @@ struct Ix7nh {
 }
 
 impl Ix7nh {
-    fn new(config: AxisConfig) -> Ix7nh {
+    fn new(config: AxisConfig, period: Duration) -> Ix7nh {
         Ix7nh {
             travel: None,
             inner: Inner {
@@ -404,11 +470,14 @@ impl Ix7nh {
                 motion_profile: None,
                 profile_failed: None,
                 position_actual: 0,
+                turn: None,
+                handshake_periods: periods(PROFILE_HANDSHAKE_DEADLINE, period),
+                halt_periods: periods(HALT_DEADLINE, period),
                 homed: false,
                 pending: None,
                 target_position: 0,
                 velocity: 0,
-                accel: config.accel_max_uu,
+                accel: 0,
                 homing_cleared: false,
                 reset_requested: false,
             },
@@ -502,6 +571,9 @@ impl Ix7nh {
         }
         if inner.pending.is_some() || inner.phase != Phase::Init {
             return Err(Refusal::Busy);
+        }
+        if inner.turn.is_some_and(|turn| !(0..turn).contains(&inner.position_actual)) {
+            return Err(Refusal::ModuloInactive);
         }
         let motion_profile = transitions
             .map(|points| {
@@ -655,7 +727,7 @@ fn request_halt(inner: &mut Inner) {
     inner.pending = None;
     inner.halt_latched = true;
     if !matches!(inner.phase, Phase::Halting(_)) {
-        inner.phase = Phase::Halting(HALT_MAX_CYCLES);
+        inner.phase = Phase::Halting(inner.halt_periods);
     }
 }
 
@@ -736,7 +808,7 @@ fn advance_pp_phase(
             }
         } else {
             profile.handshake_cycles = profile.handshake_cycles.saturating_add(1);
-            if profile.handshake_cycles >= PROFILE_HANDSHAKE_MAX_CYCLES {
+            if profile.handshake_cycles >= inner.handshake_periods {
                 return fail_profile(inner, "profile_ack_deadline");
             }
             if profile.next < profile.len
@@ -756,7 +828,7 @@ fn advance_pp_phase(
         Phase::PpDropSetpoint if !ack => Phase::PpMoving,
         Phase::PpDropSetpoint => Phase::PpDropSetpoint,
         Phase::PpMoving
-            if move_complete(reached, velocity, position, inner.target_position, window) =>
+            if move_complete(reached, velocity, inner.off_target(position), window) =>
         {
             inner.motion_profile = None;
             Phase::Init
@@ -804,10 +876,8 @@ fn replacement_start(inner: &mut Inner, setpoint_ack: bool) -> Phase {
 }
 
 // Target Reached alone may still describe the previous halted trajectory.
-fn move_complete(reached: bool, velocity: i32, position: i32, target: i32, window: u32) -> bool {
-    reached
-        && velocity == 0
-        && (i64::from(position) - i64::from(target)).unsigned_abs() <= u64::from(window)
+fn move_complete(reached: bool, velocity: i32, off_target: u64, window: u32) -> bool {
+    reached && velocity == 0 && off_target <= u64::from(window)
 }
 
 fn next_halt_phase(remaining: u16, velocity_actual: i32) -> Phase {
@@ -885,6 +955,51 @@ fn sdo<const N: usize>(
         .map_err(|error| format!("SDO write {index:#06x}:{sub:02x}: {error}"))
 }
 
+/// An input's selection, written where it reads another value.
+fn input_selection(input: u8, value: i64, note: &'static str) -> SdoWrite {
+    SdoWrite {
+        index: INPUT_SELECTION + u16::from(input - 1),
+        subindex: 0,
+        kind: SdoKind::U16,
+        value,
+        persist: false,
+        power_cycle: false,
+        note,
+    }
+}
+
+/// Applies a setting the drive keeps. Whether it changed: a changed one is not active before
+/// the drive's next power-on.
+fn keep(bus: &mut dyn Startup, write: &SdoWrite) -> Result<bool, String> {
+    // Do not continue with unknown save-mode state or claim a failed save succeeded.
+    let applied = ix7nh_startup::apply(bus, write).map_err(|error| {
+        format!(
+            "{:#06x} ({}) failed: {error}; persistence/activation is unverified",
+            write.index, write.note
+        )
+    })?;
+    match applied {
+        ApplyResult::Unchanged => info!(
+            "{:#06x} already reports {}; no write/save performed. Live readback cannot verify \
+             persistence or power-on activation ({})",
+            write.index, write.value, write.note
+        ),
+        ApplyResult::Changed => warn!(
+            "DRIVE POWER CYCLE REQUIRED: saved {:#06x} = {} ({})",
+            write.index, write.value, write.note
+        ),
+    }
+    Ok(applied == ApplyResult::Changed)
+}
+
+/// A write the start goes on without. A refusal is logged with its object, so that a start-up
+/// log names every write the drive did not take.
+fn tolerated(bus: &mut dyn Startup, index: u16, sub: u8, bytes: &[u8], what: &str) {
+    if let Err(error) = bus.sdo_write(index, sub, bytes) {
+        warn!("{what} ({index:#06x}:{sub:02x}) refused by the drive: {error}");
+    }
+}
+
 impl Ix7nh {
     /// Mapping and parameters, in PRE-OP.
     fn configure(&mut self, bus: &mut dyn Startup) -> Result<(), String> {
@@ -909,7 +1024,10 @@ impl Ix7nh {
         // (0x2409) / time (0x240A), then back off and home on the first index pulse.
         let homing = self.config.homing;
         sdo(bus, 0x6098, 0, homing.method.to_le_bytes())?;
-        sdo(bus, 0x2409, 0, homing.stopper_torque.to_le_bytes())?;
+        if let Some(stopper) = homing.stopper {
+            sdo(bus, 0x2409, 0, stopper.torque.to_le_bytes())?;
+            sdo(bus, 0x240A, 0, stopper.hold_ms.to_le_bytes())?;
+        }
         // 0x6099 is read-only on this drive, which rejects both writes, so homing runs at the
         // speeds stored in the drive, not the ones in the axis config. Logged rather than
         // swallowed.
@@ -924,7 +1042,6 @@ impl Ix7nh {
                 );
             }
         }
-        sdo(bus, 0x240A, 0, homing.stopper_hold_ms.to_le_bytes())?;
 
         // RxPDO 0x1600 (Master -> Drive).
         const RX_ENTRIES: [u32; 8] = [
@@ -1015,42 +1132,17 @@ impl Ix7nh {
         }
 
         // Force Free-Run on both process-data SMs. The master drives no DC SYNC0.
-        let _ = bus.sdo_write(0x1C32, 1, &0u16.to_le_bytes());
-        let _ = bus.sdo_write(0x1C33, 1, &0u16.to_le_bytes());
+        tolerated(bus, 0x1C32, 1, &0u16.to_le_bytes(), "free-run on the output sync manager");
+        tolerated(bus, 0x1C33, 1, &0u16.to_le_bytes(), "free-run on the input sync manager");
 
-        // Reads precede writes; persistent rows use individual saving, never a bulk save.
-        for write in &STARTUP_OBJECTS {
-            match ix7nh_startup::apply(bus, write) {
-                Ok(ApplyResult::Unchanged) if write.power_cycle => warn!(
-                    "{:#06x}:{:02x} already reports {}; no write/save performed. Live readback \
-                     cannot verify persistence or power-on activation ({})",
-                    write.index, write.subindex, write.value, write.note
-                ),
-                Ok(ApplyResult::Unchanged) => {}
-                Ok(ApplyResult::Changed) if write.power_cycle => warn!(
-                    "DRIVE POWER CYCLE REQUIRED: saved {:#06x}:{:02x} = {} ({})",
-                    write.index, write.subindex, write.value, write.note
-                ),
-                Ok(ApplyResult::Changed) => info!(
-                    "configured {:#06x}:{:02x} = {} ({})",
-                    write.index, write.subindex, write.value, write.note
-                ),
-                // Do not continue with unknown save-mode state or claim a failed save succeeded.
-                Err(error) if write.persist => {
-                    return Err(format!(
-                        "persistent startup setting {:#06x}:{:02x} failed: {error}; \
-                         persistence/activation is unverified",
-                        write.index, write.subindex
-                    ));
-                }
-                Err(error) => warn!(
-                    "{:#06x}:{:02x} ({}) could not be configured: {error}",
-                    write.index, write.subindex, write.note
-                ),
-            }
+        self.modulo(bus)?;
+        self.assign_inputs(bus)?;
+        if let Some(pulses) = self.config.encoder_output_pulses {
+            let note = "encoder output pulses per motor revolution";
+            keep(bus, &kept(0x2422, SdoKind::U32, pulses.into(), note))?;
         }
 
-        let _ = bus.sdo_write(0x6067, 0, &self.config.pos_window_uu.to_le_bytes());
+        tolerated(bus, 0x6067, 0, &self.config.pos_window_uu.to_le_bytes(), "position window");
 
         // Software position limits (0x607D), as a backstop in the drive behind the range check
         // on a move command.
@@ -1060,12 +1152,77 @@ impl Ix7nh {
         }
         Ok(())
     }
+
+    /// Switches the drive's Modulo function on for an axis that turns without end, with one
+    /// turn as its factor, and off for every other axis. A change stops the start: until the
+    /// drive's next power-on its position runs as before.
+    fn modulo(&self, bus: &mut dyn Startup) -> Result<(), String> {
+        let turn = self.inner.turn;
+        let mode = if turn.is_some() { MODULO_ABSOLUTE } else { 0 };
+        let mut changed = keep(bus, &kept(0x240B, SdoKind::U16, mode, "Modulo function"))?;
+        if let Some(turn) = turn {
+            let factor = kept(0x240C, SdoKind::I32, turn.into(), "Modulo factor: one turn");
+            changed |= keep(bus, &factor)?;
+        }
+        if changed {
+            return Err(
+                "the drive's Modulo function was changed and saved; it is active after the \
+                 drive's next power-on. Switch the drive off and on, then start again"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Gives each input a limit switch is wired to that switch's function, after taking the
+    /// limit functions off every other input: the functions of the other inputs stay.
+    fn assign_inputs(&self, bus: &mut dyn Startup) -> Result<(), String> {
+        let wired = |input: u8| self.config.limit_switches().find(|(at, _)| *at == input);
+        for input in (1..=INPUTS).filter(|input| wired(*input).is_none()) {
+            let free = input_selection(input, 0, "no limit switch on this input");
+            let limit = |selection: i64| {
+                [POSITIVE_LIMIT, NEGATIVE_LIMIT].contains(&(selection & INPUT_FUNCTION))
+            };
+            let freed = ix7nh_startup::read(bus, free.index, 0, free.kind)
+                .and_then(|selection| match limit(selection) {
+                    true => ix7nh_startup::apply(bus, &free).map(|_| true),
+                    false => Ok(false),
+                });
+            match freed {
+                Ok(true) => info!("DI#{input}: limit function taken off, no switch is wired"),
+                Ok(false) => {}
+                Err(error) => warn!(
+                    "DI#{input} ({:#06x}) could not be freed of a limit function: {error}",
+                    free.index
+                ),
+            }
+        }
+        for (input, selection) in self.config.limit_switches() {
+            let write = input_selection(input, selection, "limit switch");
+            let applied = ix7nh_startup::apply(bus, &write);
+            applied.map_err(|error| format!("limit switch on DI#{input}: {error}"))?;
+        }
+        Ok(())
+    }
 }
 
 impl Device for Ix7nh {
+    fn endless(&mut self, target: Local, turn: NonZeroU32) -> Result<bool, String> {
+        if target == AXIS {
+            if turn.get() > MODULO_FACTOR_MAX {
+                return Err(format!(
+                    "one turn of {turn} UU is above the drive's Modulo Factor of {MODULO_FACTOR_MAX}"
+                ));
+            }
+            self.inner.turn = Some(turn.get() as i32);
+        }
+        Ok(true)
+    }
+
     fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
         if target == AXIS {
-            self.travel = self.config.travel(limits)?;
+            self.travel = travel(limits)?;
+            self.inner.accel = stop_deceleration(limits)?;
         }
         Ok(())
     }
@@ -1417,15 +1574,18 @@ impl Factory for Ix7nhFactory {
             TargetKind::Axis,
             Value::Axis(AxisReading::INITIAL),
         )?;
-        // Zero would latch a setpoint the drive can never reach.
-        let speed = Limits::between(1, config.speed_max_uu.into());
-        let acceleration = Limits::between(1, config.accel_max_uu.into());
-        binder.limit(axis, Quantity::Speed, speed);
-        binder.limit(axis, Quantity::Acceleration, acceleration);
+        // Zero would latch a setpoint the drive can never reach. The highest of each is the
+        // machine's to state.
+        let above_zero = Limits {
+            min: Some(1),
+            max: None,
+        };
+        binder.limit(axis, Quantity::Speed, above_zero);
+        binder.limit(axis, Quantity::Acceleration, above_zero);
         binder.fault_codes(axis, &crate::ix7nh_faults::ALARMS);
         for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {
             binder.condition_of(axis, code);
         }
-        Ok(Box::new(Ix7nh::new(config)))
+        Ok(Box::new(Ix7nh::new(config, binder.period())))
     }
 }

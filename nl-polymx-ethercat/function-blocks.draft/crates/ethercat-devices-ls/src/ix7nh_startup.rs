@@ -6,10 +6,8 @@ use ethercat_realtime::Startup;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SdoKind {
-    U8,
     U16,
     U32,
-    I8,
     I16,
     I32,
 }
@@ -39,8 +37,6 @@ pub fn read(bus: &mut dyn Startup, index: u16, sub: u8, kind: SdoKind) -> Result
     let bytes = bus.sdo_read(index, sub).map_err(|e| e.to_string())?;
     let short = || format!("{} bytes where {kind:?} was expected", bytes.len());
     Ok(match kind {
-        SdoKind::U8 => i64::from(*bytes.first().ok_or_else(short)?),
-        SdoKind::I8 => i64::from(*bytes.first().ok_or_else(short)? as i8),
         SdoKind::U16 => i64::from(u16::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
         SdoKind::I16 => i64::from(i16::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
         SdoKind::U32 => i64::from(u32::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
@@ -56,8 +52,6 @@ pub fn write(
     value: i64,
 ) -> Result<(), String> {
     let result = match kind {
-        SdoKind::U8 => bus.sdo_write(index, sub, &(value as u8).to_le_bytes()),
-        SdoKind::I8 => bus.sdo_write(index, sub, &(value as i8).to_le_bytes()),
         SdoKind::U16 => bus.sdo_write(index, sub, &(value as u16).to_le_bytes()),
         SdoKind::I16 => bus.sdo_write(index, sub, &(value as i16).to_le_bytes()),
         SdoKind::U32 => bus.sdo_write(index, sub, &(value as u32).to_le_bytes()),

@@ -19,7 +19,26 @@ pub struct RealtimeConfig {
     pub lock_memory: bool,
     /// Bounds the work in one period, so a flood of commands can't stretch it.
     pub max_commands_per_period: usize,
-    pub capacities: Capacities,
+    /// The most periods either side of the port may leave unprocessed: the cycle its commands,
+    /// the front end its events. The port's queues hold what those periods can bring, so a
+    /// full queue is an error: a side fell further behind than the machine allows.
+    // Provisional name.
+    pub max_unprocessed_periods: usize,
+    /// The requests the mailbox holds.
+    pub mailbox_requests: usize,
+}
+
+impl RealtimeConfig {
+    /// The sizes of the port's queues for a machine of which `reporting` targets report their
+    /// changes: every period brings at most `max_commands_per_period` commands and their
+    /// outcomes, and one change per reporting target.
+    pub fn capacities(&self, reporting: usize) -> Capacities {
+        Capacities {
+            commands: self.max_commands_per_period * self.max_unprocessed_periods,
+            events: (self.max_commands_per_period + reporting) * self.max_unprocessed_periods,
+            mailbox: self.mailbox_requests,
+        }
+    }
 }
 
 impl Default for RealtimeConfig {
@@ -29,7 +48,8 @@ impl Default for RealtimeConfig {
             core: None,
             lock_memory: false,
             max_commands_per_period: 16,
-            capacities: Capacities::default(),
+            max_unprocessed_periods: 16,
+            mailbox_requests: 8,
         }
     }
 }

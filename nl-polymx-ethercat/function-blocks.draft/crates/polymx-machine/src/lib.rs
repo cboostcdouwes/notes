@@ -75,8 +75,16 @@ pub struct Translated {
     pub sled_uu_per_mm: NonZeroU32,
     /// The sled's travel in millimetres: 0.0.5's `safety_margin_mm` and `max_travel_mm`.
     pub sled_travel_mm: Limits,
+    /// The sled's highest speed and acceleration in millimetres per second and per second
+    /// squared: 0.0.5's `speed_max_uu` and `accel_max_uu`, which are in the drive's units.
+    pub sled_speed_mm: Limits,
+    pub sled_acceleration_mm: Limits,
     /// Each light's travel in the drive's increments, from 0.0.5's heights above home.
     pub light_travel: Limits,
+    /// Each light's speed and acceleration in the drive's increments per second and per second
+    /// squared, from 0.0.5's `speed_um_s` and `acceleration_um_s2`.
+    pub light_speed: Limits,
+    pub light_acceleration: Limits,
     pub dropped: Vec<String>,
 }
 
@@ -87,35 +95,76 @@ pub struct Interlock {
     pub members: Vec<String>,
 }
 
-/// Attaches the machine's conversions to its configuration and states its axes' travel: the
+/// Attaches the machine's conversions to its configuration and states its axes' limits: the
 /// sled is commanded, read and limited in millimetres, the lights in their drive's increments.
 pub fn conversions(config: &mut Config, translated: &Translated) {
     let sled = config.axis(SLED);
     config.convert(sled, Linear::new(translated.sled_uu_per_mm, "mm"));
     config.limit(sled, Quantity::Position, translated.sled_travel_mm);
+    config.limit(sled, Quantity::Speed, translated.sled_speed_mm);
+    config.limit(sled, Quantity::Acceleration, translated.sled_acceleration_mm);
     for light in LIGHTS {
         let light = config.axis(light);
         config.limit(light, Quantity::Position, translated.light_travel);
+        config.limit(light, Quantity::Speed, translated.light_speed);
+        config.limit(light, Quantity::Acceleration, translated.light_acceleration);
     }
 }
 
 /// The keys of 0.0.5's `axis.toml` that are the machine's and not the drive's.
-const SLED_OF_THE_MACHINE: [&str; 3] = ["uu_per_mm", "safety_margin_mm", "max_travel_mm"];
+const SLED_OF_THE_MACHINE: [&str; 6] = [
+    "uu_per_mm",
+    "axis_length_mm",
+    "safety_margin_mm",
+    "max_travel_mm",
+    "speed_max_uu",
+    "accel_max_uu",
+];
 
-/// The sled drive's table, in the drive's units, from 0.0.5's `axis.toml`, which gives the
-/// axis's length in millimetres.
-fn sled_axis(axis: &Table, uu_per_mm: i64) -> Result<Table, String> {
+/// Pulses per motor revolution on the sled drive's encoder output, which 0.0.5 keeps in its
+/// profile of the drive model.
+const SLED_ENCODER_OUTPUT_PULSES: i64 = 1024;
+
+/// The sled drive's table from 0.0.5's `axis.toml`.
+fn sled_axis(axis: &Table) -> Table {
     let mut out = Table::new();
+    out.insert("encoder_output_pulses".into(), SLED_ENCODER_OUTPUT_PULSES.into());
     let of_the_drive = |(key, _): &(&String, &Value)| !SLED_OF_THE_MACHINE.contains(&key.as_str());
-    for (key, value) in axis.iter().filter(of_the_drive) {
-        match key.strip_suffix("_mm") {
-            Some(length) => {
-                out.insert(format!("{length}_uu"), (integer(axis, key)? * uu_per_mm).into())
+    out.extend(axis.iter().filter(of_the_drive).map(|(key, value)| (key.clone(), value.clone())));
+    // 0.0.5 names the stopper's two values beside the method.
+    if let Some(homing) = out.get_mut("homing").and_then(Value::as_table_mut) {
+        let mut stopper = Table::new();
+        for (key, from) in [("torque", "stopper_torque"), ("hold_ms", "stopper_hold_ms")] {
+            if let Some(value) = homing.remove(from) {
+                stopper.insert(key.into(), value);
             }
-            None => out.insert(key.clone(), value.clone()),
-        };
+        }
+        homing.insert("stopper".into(), stopper.into());
     }
-    Ok(out)
+    out
+}
+
+/// The sled's travel in millimetres, from 0.0.5's `axis.toml`. As in 0.0.5 it has to fit on the
+/// axis, with the margin kept at its low end also kept clear of the far end stop.
+fn sled_travel(axis: &Table) -> Result<Limits, String> {
+    let length = integer(axis, "axis_length_mm")?;
+    let (margin, max) = (integer(axis, "safety_margin_mm")?, integer(axis, "max_travel_mm")?);
+    if !(0 <= margin && margin <= max && max <= length - margin) {
+        return Err(format!(
+            "axis: the travel {margin}..={max} mm must satisfy \
+             0 <= safety_margin_mm <= max_travel_mm <= axis_length_mm - safety_margin_mm, \
+             on an axis of {length} mm"
+        ));
+    }
+    Ok(Limits::between(margin, max))
+}
+
+/// Limits without a lowest value.
+fn up_to(max: i64) -> Limits {
+    Limits {
+        min: None,
+        max: Some(max),
+    }
 }
 
 /// Adds the machine's function blocks to its configuration.
@@ -169,6 +218,11 @@ fn light_travel(lift: &Table) -> Result<Limits, String> {
     ))
 }
 
+/// A length of the light lift's file, which is in µm, in the drive's increments.
+fn light_increments(lift: &Table, um: i64) -> Result<i64, String> {
+    Ok(um * integer(lift, "increments_per_revolution")? / integer(lift, "um_per_revolution")?)
+}
+
 /// The ECOMODUL's per-axis tables, in increments, from the light lift's file in µm.
 fn light_axes(lift: &Table) -> Result<Table, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
@@ -200,11 +254,6 @@ fn light_axes(lift: &Table) -> Result<Table, String> {
         }
         let mut out = Table::new();
         out.insert("increments_per_revolution".into(), per_revolution.into());
-        out.insert("speed".into(), increments(integer(lift, "speed_um_s")?).into());
-        out.insert(
-            "acceleration".into(),
-            increments(integer(lift, "acceleration_um_s2")?).into(),
-        );
         out.insert("homing".into(), homing_out.into());
         out.insert("inputs".into(), inputs_out.into());
         axes.insert((axis + 1).to_string(), out.into());
@@ -263,7 +312,7 @@ pub fn translate(
         // 0.0.5 names the drive by what it reports on the ring.
         if model.starts_with("iX7NH") {
             device.insert("model".into(), "iX7NH".into());
-            device.extend(sled_axis(&axis, uu_per_mm)?);
+            device.extend(sled_axis(&axis));
             signals.insert(SLED.into(), on_device(&[]));
         } else {
             device.insert("model".into(), model.into());
@@ -362,11 +411,12 @@ pub fn translate(
         machine: toml::to_string(&out).map_err(|error| error.to_string())?,
         interlocks,
         sled_uu_per_mm,
-        sled_travel_mm: Limits::between(
-            integer(&axis, "safety_margin_mm")?,
-            integer(&axis, "max_travel_mm")?,
-        ),
+        sled_travel_mm: sled_travel(&axis)?,
+        sled_speed_mm: up_to(integer(&axis, "speed_max_uu")? / uu_per_mm),
+        sled_acceleration_mm: up_to(integer(&axis, "accel_max_uu")? / uu_per_mm),
         light_travel: light_travel(&lift)?,
+        light_speed: up_to(light_increments(&lift, integer(&lift, "speed_um_s")?)?),
+        light_acceleration: up_to(light_increments(&lift, integer(&lift, "acceleration_um_s2")?)?),
         dropped,
     })
 }

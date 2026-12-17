@@ -7,7 +7,7 @@ use crate::bus::{Bus, BusError, BusMailbox, Identity, MailboxError};
 use crate::config::{
     CommandFunction, Config, CycleFunction, EXCHANGE_FAILED, EveryCycle, Refusal,
 };
-use crate::convert::Conversion;
+use crate::convert::{AxisMode, Conversion, Linear, Rotary};
 use crate::device::{DeviceIo, DeviceSlot, Local, Moment, Startup};
 use crate::io::{Binding, Core, Io, Owner, SequenceIo};
 use ethercat_port::{
@@ -17,6 +17,7 @@ use ethercat_port::{
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::{Context, Waker};
@@ -123,6 +124,7 @@ pub fn build<B: Bus>(
         every_command,
         conversions: attached,
         stated,
+        modes,
         allow_undeclared,
         mut errors,
         ..
@@ -144,11 +146,45 @@ pub fn build<B: Bus>(
     for converted in attached {
         conversions[usize::from(converted.target)] = Some(converted.conversion);
     }
+    // An endless axis's conversion is its scale and the position within one turn.
+    let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
+    for (target, mode) in modes {
+        let AxisMode::Endless { turn, direction } = mode else {
+            continue;
+        };
+        let info = &targets[usize::from(target)];
+        let scale = match &conversions[usize::from(target)] {
+            None => Some(Linear::new(NonZeroU32::MIN, info.unit.unwrap_or_default())),
+            Some(Conversion::Axis(conversion)) => conversion.proportional(),
+            Some(Conversion::Digital(_)) => None,
+        };
+        let rotary = scale.map(|scale| Rotary::new(scale, turn, direction));
+        let Some((rotary, device_turn)) = rotary.and_then(|rotary| Some((rotary, rotary.device_turn()?)))
+        else {
+            errors.push(format!(
+                "{}: an endless axis needs a proportional conversion under which one turn is a \
+                 whole number of the drive's units",
+                info.name
+            ));
+            continue;
+        };
+        conversions[usize::from(target)] = Some(Conversion::Axis(Box::new(rotary)));
+        device_turns[usize::from(target)] = Some(device_turn);
+    }
+    // Per target, one turn in the device's values where the drive itself starts over after it.
+    let mut turns: Vec<Option<i32>> = targets.iter().map(|_| None).collect();
     let mut device_limits: Vec<Box<[(Quantity, Limits)]>> =
         targets.iter().map(|_| Box::default()).collect();
     for slot in &mut devices {
         for (local, target) in slot.targets.iter().enumerate() {
             let info = &mut targets[usize::from(*target)];
+            if let Some(turn) = device_turns[usize::from(*target)] {
+                match slot.device.endless(local as Local, turn) {
+                    Ok(true) => turns[usize::from(*target)] = i32::try_from(turn.get()).ok(),
+                    Ok(false) => {}
+                    Err(problem) => errors.push(format!("{}: {problem}", info.name)),
+                }
+            }
             let stated: Vec<(Quantity, Limits)> = stated
                 .iter()
                 .filter(|(of, ..)| of == target)
@@ -239,6 +275,7 @@ pub fn build<B: Bus>(
         limits,
         conversions,
         ends: vec![None; kinds.len()],
+        turns,
         devices,
     };
     let shown: Vec<Reading> = (0..core.readings.len())
@@ -254,7 +291,9 @@ pub fn build<B: Bus>(
         bus: BusState::default(),
         readings: shown.into(),
     };
-    let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, realtime.capacities);
+    let reporting = kinds.iter().filter(|kind| kind.reports_changes()).count();
+    let capacities = realtime.capacities(reporting);
+    let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
     let mailbox = MailboxServer {
         bus: bus.mailbox(),
         end: mailbox_end,
@@ -291,7 +330,7 @@ pub fn build<B: Bus>(
         every_command,
         kinds,
         reported,
-        pending: Vec::with_capacity(realtime.capacities.events),
+        pending: Vec::with_capacity(capacities.events),
         period: 0,
         ring_matches,
         bus_state: BusState::default(),

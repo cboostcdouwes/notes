@@ -1,6 +1,7 @@
 //! Binding: how a device gets from its configuration and its named signals to the targets it
 //! declares. The [`Binder`] is the only code that knows what a target is called.
 
+use std::time::Duration;
 use crate::device::Local;
 use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value};
 
@@ -43,6 +44,7 @@ pub struct Binder<'a, W> {
     /// What the device's conditions are named after: its model and position.
     pub(crate) label: &'a str,
     pub(crate) position: u16,
+    pub(crate) period: Duration,
     pub(crate) signals: &'a [Signal<W>],
     /// Per signal, whether a target was declared for it.
     pub(crate) taken: Vec<bool>,
@@ -79,6 +81,11 @@ impl<'a, W> Entry<'a, W> {
 }
 
 impl<'a, W> Binder<'a, W> {
+    /// How long one period of the machine's cycle is: what a device counts its own times in.
+    pub fn period(&self) -> Duration {
+        self.period
+    }
+
     /// The signals wired to this device, in the order the configuration gave them.
     pub fn entries(&self) -> Vec<Entry<'a, W>> {
         self.signals

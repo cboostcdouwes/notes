@@ -19,7 +19,7 @@ pub use bind::{Binder, Entry, Signal};
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 pub use config::{Config, NewVirtual, Refusal};
 pub use convert::{
-    AxisConversion, Convertible, Direction, DigitalConversion, Inverted, Linear, Rotary,
+    AxisConversion, AxisMode, Convertible, Direction, DigitalConversion, Inverted, Linear,
 };
 pub use cycle::{Cycle, MailboxServer, StartError, Started, build};
 pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup};

@@ -113,6 +113,9 @@
       machine file read by a utility crate. Brief in `BRIEF.md`, result in `REPORT.md`: built, tests pass. Profile files
       replaced by code in the drivers on 2026-12-17 (the user's decision); the device crates need `serde` with
       the `machine-file` feature only.
+      The iX7NH's limit switches and encoder output are keys of its table, and an axis whose travel is not
+      stated has none; the axis length is the machine's, not the iX7NH driver's (the user's decisions of
+      2026-12-17).
       Behind the decisions of 2026-12-16 (`server-architecture.md`): a function block can do anything, but the
       draft's `Io` only stops an axis and has no `set` for one; a virtual signal holds a value of any kind, the
       draft's hold a bool; "guard" as the name of a function block that rejects commands is used nowhere in it.
@@ -125,9 +128,17 @@
       the conversion; built for the iX7NH and the ECOMODUL. The analog input kind is in the port and the
       realtime part, without a terminal driver. Not built: a conversion for an analog signal or a
       measurement; the light lift's own conversion.
-      Any kind of axis (2026-12-17): built above the drivers, not reviewed: a move by a distance, a ratio in
-      `Linear`, the `Rotary` conversion; tested on both simulated drives. Not built: an axis without end
-      (the drive has to start its position over), a direction per command, turning at a speed.
+      Any kind of axis (2026-12-17): built, not reviewed: a move by a distance, a ratio in `Linear`, the
+      axis mode (`config.mode`, endless with a turn and a direction; the iX7NH wraps in the drive, the
+      ECOMODUL keeps counting); tested on both simulated drives. Not built: an axis without end on a drive
+      that keeps counting, a direction per command, turning at a speed.
+      Machine-specific code out of the drivers (the user, 2026-12-17): highest speed and acceleration are
+      limits the machine states; iX7NH homing methods, travel below zero, timeouts as times. Not built: the
+      EL6224 with a sensor model per port; a speed per move on the ECOMODUL (needs its process data
+      mapping changed, which was verified on the bench unit). To do on the rig: one start with the iX7NH,
+      to read from the log which start-up object the drive refuses.
+      Queue sizes calculated from `max_unprocessed_periods` (the user, 2026-12-17); what the error of a full
+      queue is beyond `Full` and the drop count is open.
       Feedback loops (2026-12-17): built, not reviewed: a function block commands an axis, a virtual signal
       holds a number, an axis follows a speed or a torque (iX7NH only; the ECOMODUL rejects both). Open
       points in `server-architecture.unsettled.md`, point 15.

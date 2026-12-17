@@ -776,27 +776,27 @@ pub struct Limits {
 | Virtual signal that holds a number | Its value | What a client may write |
 
 - Limits have two sources. A driver declares what its device fixes, in the device's values: an analog
-  terminal's range, a drive's speed cap. The machine states what its mechanics fix, on the signal and in the
-  unit the signal is shown in: an axis's travel.
+  terminal's range, the highest speed a drive takes. The machine states what its mechanics fix, on the signal
+  and in the unit the signal is shown in: an axis's travel, its highest speed and its highest acceleration.
+  No driver's table holds those.
 
   ```rust
   // Provisional name.
   config.limit(sled, Quantity::Position, Limits::between(0, 1200));
+  config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400) });
   ```
 
 - The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
   configuration, reported before the bus is touched.
 - A driver is told the limits of its targets before the start, in the device's values. A drive's own travel
   limit, its backstop, is written from them.
-- An axis may have no travel, a rotary table for instance. It then has no position limits, no move is
-  rejected for its position, and its drive gets no backstop.
+- An axis whose travel the machine does not state has none, a rotary table for instance: no position limits,
+  no move rejected for its position, and no backstop in its drive.
 - A virtual signal gets its limits where it is created.
 - The cycle checks them, in one place: a command, or a function block's `set`, outside the limits of its target
   is rejected as out of range before it reaches the device. A driver does not repeat the check.
 - A value outside a limit is rejected, never lowered to it. 0.0.5 lowers a move's speed and acceleration to the
   axis's maxima; here such a move is rejected.
-- A drive that moves at one configured speed and acceleration states each as both bounds: a move names that
-  value or leaves it out.
 - A quantity without limits is not checked: an axis that turns without end has none on its position.
 - On a sensor the limits describe its measuring range. Nothing rejects a reading.
 - A client learns the limits from the description, through its front end.
@@ -805,9 +805,9 @@ What each channel does when the other side is slow or gone:
 
 | Channel | Mechanism | When the other side is slow or gone |
 |---|---|---|
-| Commands | Bounded queue, one writer, one reader | Submitting returns "full" to the front end, which still has the command. What its client sees then is the front end's choice |
+| Commands | Bounded queue, one writer, one reader. Its size is calculated: what the cycle takes per period, times the periods the machine allows to stay unprocessed | A full queue is an error: the cycle fell further behind than the machine allows. Submitting returns "full" to the front end, which still has the command |
 | State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
-| Events | Bounded queue; a slot is reserved for the outcome of every command taken from the queue | An outcome always has its slot. A change that finds only reserved slots is dropped and counted. When no slot can be reserved no further command is taken |
+| Events | Bounded queue, its size calculated from the same number of periods; a slot is reserved for the outcome of every command taken from the queue | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. When no slot can be reserved no further command is taken |
 | Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected |
 
 For the port as a whole:
