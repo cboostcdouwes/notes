@@ -768,3 +768,27 @@ most recent and put the others in `old/`. The recording is postponed for now." D
   the redraft and `capability-set-options.md` by their old paths.
 - The recorder: postponed; nothing changed in it.
 
+**The machine file and the front end (2026-12-17).** You, on `Signal`'s `kind` and `group`: "Why are these in
+the realtime part?" Answered: neither is used by the cycle; `group` is a presentation label copied into the
+port's description, `kind` an optional check at binding; both are the draft's choices. You then: "I feel like
+the machine file should also be accessible from the frontend, what parts would the frontend need from it?" A
+leaning, not a decision. Answered from 0.0.5's three files (`config/machine.toml`, `axis.toml`,
+`light-lift.toml`): the front end has use for `group`, the unit and scaling keys, `supervised`, `fallback` and
+`on_supervision_loss` (only if it is the part that watches clients), and never for positions, models, channels
+or `active_low`. Three shapes laid out: the front end reads the file; everything through the port's
+description; `main` hands the front end a typed configuration of its own that the utility read from the file
+(Claude's recommendation). Asked: which need prompted it.
+
+**Who owns what of the machine file (2026-12-17).** You: "Function blocks would be something that the machine
+specific crate owns, so the realtime part shouldn't get it from the machine file, same for axis limits and
+speeds. Supervision would also be a choice of the machine, and active_low would be an abstraction layer of the
+frontend (except if it can be set in the controller?). I'm leaning towards the third option presented, with the
+main reading the configuration and passing the relevant parts on to the frontend and realtime system."
+Taken as: axis limits and speeds, and supervision, are the machine crate's to give, in code or read by its
+`main`; the third shape (a typed configuration per part, handed over by `main`) is a leaning. Claude's answers:
+supervision as a machine's choice needs no new mechanism, a client-writable virtual signal plus a guard and a
+cycle function express it; pushed back on `active_low` in the front end, because function blocks read below the
+front end and would see the opposite level from the client's, and the EL1008 that carries the one `active_low`
+input of 0.0.5 (`config/machine.toml`, `RobotGripperPressed`) has no setting for it. Asked whether supervision
+by function block settles the quiet-client part, and where the axis limits are enforced.
+
