@@ -37,7 +37,9 @@
       that forces a protected output
 - [ ] Review the *IO-Link sensors* section of the split proposal (added 2026-11-12 without a design run; Q9: a named
       `[sensor.<name>]` entry with master, port and model). Later expansion noted there, not designed: IO-Link
-      devices with several values or outputs, and other terminals with devices behind them (serial, CAN)
+      devices with several values or outputs, and other terminals with devices behind them (serial, CAN).
+      Settled 2026-12-17 (the user): an IO-Link sensor's driver runs in the realtime part, inside the
+      EL6224 device, as `function-blocks.draft/` has it
 - [ ] ECOMODUL runs with `0x6007 = 0`: check on the rig what its outputs do when the server is killed. Applies to
       today's server too, so not tied to the redesign
 - [x] Prototype of the split proposal in `~/Cboost/nl-cboost-ethercat-lib` (2026-11-18): port, realtime part,

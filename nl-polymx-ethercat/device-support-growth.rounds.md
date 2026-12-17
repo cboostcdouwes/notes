@@ -1055,3 +1055,15 @@ the standard: from manuals, by a subagent. Not built: EL6224 sensor model per po
 ECOMODUL. In `server-architecture.md`: *Limits* and the queue rows. Claude's choices and the open points: under
 *Machine file: the device crates and the decoding library*, *The port: open points* and point 15 of
 `server-architecture.unsettled.md`.
+
+**IO-Link sensor drivers stay in the realtime part (2026-12-17).** Relayed by another chat as your decision:
+"IO-Link sensor drivers stay on the realtime end, as they are in function-blocks.draft now." Asked whether it
+is yours; you: "Yes, that decision is mine, record it as settling A5". A5 is not taken for IO-Link sensors;
+its serial half is not named in the decision and stays not judged. Nothing changes in `function-blocks.draft/`.
+Recorded in *Options* (A5), in `server-architecture.unsettled.md` under *Realtime part and device family*, and
+in `TODO.md`.
+
+**IO-Link devices in one crate (2026-12-17).** You: "What IO-Link sensors exist, and could all IO-Link devices
+go into the same crate, or would that become infeasible over time?" Answered in the chat from memory; the
+limits of `IoLinkSensor` found while answering are under *Realtime part and device family* in
+`server-architecture.unsettled.md`. Nothing built.

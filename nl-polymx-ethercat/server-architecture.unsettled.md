@@ -277,6 +277,17 @@ Contract:
 - The cycle names no model and reads no value. A device declares its signals when it is bound and the cycle
   addresses them by number.
 - A device refuses the start itself when the ring granted an image it cannot work with.
+- An IO-Link sensor's driver runs in the realtime part (**decided** by you, 2026-12-17, as the draft has it):
+  the sensor's crate implements `IoLinkSensor` of the draft's `ethercat-devices-beckhoff/src/el6224.rs`, and
+  the EL6224 device calls its `decode` in the cycle. Nothing of it runs at the non-realtime end. The decision
+  names IO-Link sensors; a serial device behind a terminal is not in it.
+  Asked by you on 2026-12-17: "What IO-Link sensors exist, and could all IO-Link devices go into the same
+  crate, or would that become infeasible over time?" Answered from memory, nothing looked up or built: one
+  crate holds every device a machine of ours uses; what stops first is the trait, not the crate.
+  `IoLinkSensor` takes a device with inputs only and one measurement. It has no place for a device with
+  outputs (valve terminal, gripper, vacuum ejector, signal light), for several values or switching bits from
+  one device, or for a device's parameters and events. And it lives in the Beckhoff crate, so a sensor's
+  crate depends on one maker's master. Nothing changed for it.
 - Per model there is a simulated device, written from the manual, below the real device code: the same driver
   runs against it (**Decided** 2026-11-09 and 2026-11-11).
 
