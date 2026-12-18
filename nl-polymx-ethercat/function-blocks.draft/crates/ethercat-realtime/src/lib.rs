@@ -18,12 +18,12 @@ mod sim;
 
 pub use bind::{Binder, Entry, Signal};
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
-pub use config::{Config, NewVirtual, Refusal};
+pub use config::{AxisCapabilities, Config, NewVirtual, Refusal};
 pub use convert::{
     AxisConversion, AxisMode, Convertible, Direction, DigitalConversion, Inverted, Linear,
 };
 pub use cycle::{Cycle, MailboxServer, StartError, Started, build};
-pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup};
+pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup, Stated, Taken};
 pub use device_mail::{SDO_BYTES, SdoError, SdoRefused};
 #[cfg(feature = "ethercrab")]
 pub use ethercrab_bus::EthercrabBus;

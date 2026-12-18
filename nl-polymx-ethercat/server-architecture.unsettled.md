@@ -161,17 +161,38 @@ until then; the copy lasts as long as 0.0.5 does.
   - ECOMODUL hold and resume: made by the driver (a quick stop that keeps the move, then the move again),
     since every halt option of the drive switches it off.
   - ECOMODUL rejects a move with speed changes. It could be made by the driver as on the iX7NH; not built.
-  - iX7NH takes `Enable` and `Disable`. `Disable` switches the power stage off at once, not braked, and the
-    axis loses its reference; the ECOMODUL keeps its reference through a disable.
-    You (2026-12-18): "An axis keeping or losing the reference is a machine decision. Should an axis
-    configuration have a capabilities option?" Answered, **nothing built**: both drivers have their answer
-    built in (the iX7NH drops the reference on every way out of Operation Enabled, the ECOMODUL keeps it
-    until a fault reset, with a worm screw as its reason), so it is the machine's to state. Proposed: the
-    machine states it in code beside the limits and the mode, unstated meaning lost, and the driver gets
-    every stated fact of an axis in one value instead of one `Device` method per fact (`endless`, `limits`,
-    and this one), so a further fact adds a field and no method. "Capabilities" would then name the other
-    direction: what a driver says its axis takes, in the description, for clients. **Open**: which of the
-    two you mean, and whether a drive that loses its position by itself may be overruled.
+  - iX7NH takes `Enable` and `Disable`. `Disable` switches the power stage off at once, not braked.
+  - Whether an axis keeps its reference while its power stage is off is stated by the machine (you,
+    2026-12-18: "An axis keeping or losing the reference is a machine decision. Should an axis
+    configuration have a capabilities option?"; capabilities are "what the machine states about an axis";
+    may the machine overrule a drive that loses its position by itself: "no"). **Built, not reviewed**, as
+    Claude read it:
+    ```rust
+    // In the machine's code. Provisional names.
+    config.capabilities(light, AxisCapabilities { keeps_reference: true });
+
+    // What a driver gets, once per target before the start touches the bus, and what it answers.
+    fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String>;
+    pub struct Stated<'a> { pub limits: &'a [(Quantity, Limits)], pub turn: Option<NonZeroU32>, pub keeps_reference: bool }
+    pub struct Taken { pub wraps: bool, pub keeps_reference: bool }
+    ```
+    Claude's choices:
+    - Unstated means the reference goes when the power stage is off, asked for or not. This changes the
+      ECOMODUL, which kept it; the PolyMX crate now states it for the lights, with the worm screw as its
+      reason (`polymx-machine/src/lib.rs`, taken from the comment that was in the driver).
+    - `Device::stated` replaces `Device::endless` and `Device::limits`: one value with every stated fact
+      of a target, and one answer saying which of it the driver does itself. A further fact adds a field
+      to each and no method. A fact a driver does not answer counts as not taken.
+    - A kept reference the driver does not take stops the start as a problem of the configuration. That
+      is where a drive that loses its position by itself is not overruled; both built drivers take it.
+    - A fault still takes the reference on both drivers, and so does a homing run that was cut off,
+      whatever the machine states.
+    - iX7NH with a kept reference: nothing that would move the axis is taken before the drive is back
+      in Operation Enabled (`not_enabled`), so no move waits for the power stage and starts by itself.
+      Its `motion_interrupted` condition is then raised only when something was running.
+    - `Config::mode` stays a call of its own beside `Config::capabilities`. **Open**: whether the mode
+      belongs in the capabilities.
+    - Not in the description for clients.
   - A move by a distance reaching a driver is rejected by both: the cycle resolves it before.
   **Not verified** on a drive or in the manual's text: the ECOMODUL's ramps in mode 3, its status bits and
   quick stop in mode 4, a change of mode at standstill, an unpowered axis given speed 0 in the process data;
@@ -408,6 +429,13 @@ Contract:
   - Only to the device's own object dictionary.
   No driver uses it yet. Tested with a device defined in the test
   (`crates/ethercat-testkit/tests/device_sdo.rs`), one of the tests on the real threads.
+  Known limits, accepted (you, 2026-12-18: "No, these tradeoffs seem fine."), none covered by a test:
+  - Devices that each ask again as soon as they are answered keep the front end's requests unserved.
+  - A mailbox thread that has ended leaves every asking device pending, and nobody is told.
+  - A full queue is a panic on the cycle thread when asking and a silently dropped answer when answering;
+    one transfer per device keeps both from happening.
+  - A device that does not answer delays every other transfer by the bus's mailbox timeout.
+  - Waking the sleeping mailbox thread is one system call on the cycle thread per transfer asked for.
 - A device's parameters and events on the EL6224 (you, 2026-12-17: "with devices' parameters and events";
   2026-12-18: "AoE will not be implemented for now."). **Not built.** From Beckhoff's documentation (EL6224
   manual 3.5.0, ED6224 manual 1.1.0, the device description file of 2026-12-10):
@@ -573,7 +601,8 @@ From the review sheet:
           within one turn, a move to a position goes the shorter, the positive or the negative way, a move
           by a distance turns that far. The direction is fixed per axis; a move with speed changes is
           refused. It replaces the `Rotary` conversion a machine attached.
-        - A driver is asked whether its drive starts the position over itself (`Device::endless`). The
+        - A driver answers whether its drive starts the position over itself (`Taken::wraps`, the
+          answer of `Device::stated`). The
           iX7NH does: modulo mode 4 and the turn as modulo factor, stored in the drive. Both take effect
           at the drive's next power-on, so a start that had to change them stops and asks for a power
           cycle; so does a linear axis on a drive with a modulo stored. A move is rejected when the

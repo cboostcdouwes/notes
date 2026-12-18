@@ -8,10 +8,9 @@ use ethercat_port::{
     TargetKind, Value,
 };
 use ethercat_realtime::{
-    Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup,
+    Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
 };
 use log::{error, info, warn};
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 /// The name the drive reports on the ring.
@@ -404,6 +403,10 @@ struct Inner {
     handshake_periods: u16,
     halt_periods: u16,
     homed: bool,
+    /// The machine states that the reference holds while the power stage is off.
+    keeps_reference: bool,
+    /// The drive was in Operation Enabled at the last exchange.
+    operational: bool,
     pending: Option<Pending>,
     target_position: i32,
     velocity: u32,
@@ -504,6 +507,8 @@ impl Ix7nh {
                 handshake_periods: periods(PROFILE_HANDSHAKE_DEADLINE, period),
                 halt_periods: periods(HALT_DEADLINE, period),
                 homed: false,
+                keeps_reference: false,
+                operational: false,
                 pending: None,
                 target_position: 0,
                 velocity: 0,
@@ -581,20 +586,19 @@ impl Ix7nh {
             return Err(Refusal::Faulted);
         }
         if std::mem::take(&mut self.inner.disabled) {
-            self.status.state = AxisState::NotHomed;
+            self.status.state = derive_state(false, self.inner.homed, Phase::Init);
         }
         Ok(())
     }
 
     /// Switch the power stage off at once, abandoning anything queued, running or held. The
-    /// axis is not braked first, and it loses its reference as on any other way out of
-    /// Operation Enabled.
+    /// axis is not braked first. Its reference goes as on any other way out of Operation
+    /// Enabled.
     fn disable(&mut self) {
         let inner = &mut self.inner;
         inner.disabled = true;
         inner.pending = None;
         inner.follow = None;
-        inner.homed = false;
         lose_operation_enable(inner);
         self.status.held = false;
         if self.status.state != AxisState::Error {
@@ -645,6 +649,10 @@ impl Ix7nh {
         if inner.pending.is_some() || inner.phase != Phase::Init {
             return Err(Refusal::Busy);
         }
+        // A reference kept through a power stage that is off: nothing is queued behind it.
+        if inner.homed && !inner.operational {
+            return Err(Refusal::NotEnabled);
+        }
         inner.profile_failed = None;
         inner.pending = Some(Pending::Home);
         // Reflect the accepted command at once, so a client that reads right after it doesn't
@@ -674,6 +682,9 @@ impl Ix7nh {
         }
         if !inner.homed {
             return Err(Refusal::NotHomed);
+        }
+        if !inner.operational {
+            return Err(Refusal::NotEnabled);
         }
         if !self.halt_option_verified {
             return Err(Refusal::StopUnverified);
@@ -718,6 +729,9 @@ impl Ix7nh {
         }
         if !inner.homed {
             return Err(Refusal::NotHomed);
+        }
+        if !inner.operational {
+            return Err(Refusal::NotEnabled);
         }
         if !self.halt_option_verified {
             return Err(Refusal::StopUnverified);
@@ -946,14 +960,22 @@ fn advance_pp_phase(
     }
 }
 
-/// Losing enable invalidates a known reference even without an in-flight command.
+/// Out of Operation Enabled the reference is gone, even without an in-flight command, unless
+/// the machine states that it holds; an interrupted homing run leaves none either way.
 /// Preserve queued startup homing while the controller walks into Operation Enabled.
 fn lose_operation_enable(inner: &mut Inner) {
+    inner.operational = false;
     inner.motion_profile = None;
     inner.held_target = None;
     if inner.phase != Phase::Init || inner.homed {
         inner.pending = None;
-        inner.homed = false;
+        let homing = matches!(
+            inner.phase,
+            Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp
+        );
+        if homing || !inner.keeps_reference {
+            inner.homed = false;
+        }
     }
     inner.phase = Phase::Init;
 }
@@ -970,8 +992,11 @@ fn sto_input_open(inputs: &[u8]) -> Option<bool> {
     Some(u32::from_le_bytes(word) & STO_INPUT_OPEN != 0)
 }
 
-fn interrupted_motion(fault: bool, state_bits: u16, phase: Phase, homed: bool) -> bool {
-    !fault && state_bits != 0x27 && (phase != Phase::Init || homed)
+/// Out of Operation Enabled without a fault while something ran or a reference went.
+fn interrupted_motion(fault: bool, state_bits: u16, inner: &Inner) -> bool {
+    !fault
+        && state_bits != 0x27
+        && (inner.phase != Phase::Init || (inner.homed && !inner.keeps_reference))
 }
 
 /// Keep Halt during preparation; release it atomically with the replacement edge.
@@ -1316,26 +1341,27 @@ impl Ix7nh {
 }
 
 impl Device for Ix7nh {
-    fn endless(&mut self, target: Local, turn: NonZeroU32) -> Result<bool, String> {
-        if target == AXIS {
+    fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String> {
+        let mut taken = Taken::default();
+        if target != AXIS {
+            return Ok(taken);
+        }
+        if let Some(turn) = stated.turn {
             if turn.get() > MODULO_FACTOR_MAX {
                 return Err(format!(
                     "one turn of {turn} UU is above the drive's Modulo Factor of {MODULO_FACTOR_MAX}"
                 ));
             }
             self.inner.turn = Some(turn.get() as i32);
+            taken.wraps = true;
         }
-        Ok(true)
-    }
-
-    fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
-        if target == AXIS {
-            self.travel = travel(limits)?;
-            self.highest_speed = highest(limits, Quantity::Speed, "speed")?;
-            self.highest_acceleration = highest_acceleration(limits)?;
-            self.inner.accel = self.highest_acceleration;
-        }
-        Ok(())
+        self.travel = travel(stated.limits)?;
+        self.highest_speed = highest(stated.limits, Quantity::Speed, "speed")?;
+        self.highest_acceleration = highest_acceleration(stated.limits)?;
+        self.inner.accel = self.highest_acceleration;
+        self.inner.keeps_reference = stated.keeps_reference;
+        taken.keeps_reference = true;
+        Ok(taken)
     }
 
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
@@ -1386,6 +1412,7 @@ impl Device for Ix7nh {
 
         let state_bits = statusword & 0x6F;
         let fault = is_fault(state_bits);
+        self.inner.operational = state_bits == 0x27;
         let target_reached = (statusword & (1 << 10)) != 0;
         // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
         let setpoint_ack = (statusword & (1 << 12)) != 0;
@@ -1399,7 +1426,7 @@ impl Device for Ix7nh {
         state(
             io,
             MOTION_INTERRUPTED,
-            interrupted_motion(fault, state_bits, inner.phase, inner.homed),
+            interrupted_motion(fault, state_bits, inner),
         );
 
         // Losing the torque does not immediately leave Operation Enabled: for as long as the

@@ -21,6 +21,18 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+/// What holds for an axis because of how the machine is built, as its machine states it with
+/// [`Config::capabilities`].
+// Provisional name.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AxisCapabilities {
+    /// The axis's reference still holds after its power stage was off: nothing moves the axis
+    /// then. Left false, the axis is homed again after every time its power stage was off.
+    /// Only a driver that can keep the reference takes it; with any other the start reports a
+    /// problem of the configuration.
+    pub keeps_reference: bool,
+}
+
 /// Why an `on_command` function refuses a command. The client gets it with the function's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refusal(pub &'static str);
@@ -56,6 +68,8 @@ pub struct Config {
     pub(crate) stated: Vec<(TargetId, Quantity, Limits)>,
     /// The mode the machine stated for axes; an axis without one is linear.
     pub(crate) modes: Vec<(TargetId, AxisMode)>,
+    /// What the machine stated about axes beyond mode and limits.
+    pub(crate) capabilities: Vec<(TargetId, AxisCapabilities)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, EveryCycle)>,
@@ -93,6 +107,7 @@ impl Config {
             }],
             conversions: Vec::new(),
             modes: Vec::new(),
+            capabilities: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -298,6 +313,26 @@ impl Config {
             return;
         }
         self.modes.push((target, mode));
+    }
+
+    // -- axis capabilities --
+
+    /// States what holds for an axis because of how the machine is built. An axis without
+    /// stated capabilities has the default of each.
+    pub fn capabilities(&mut self, axis: Axis, capabilities: AxisCapabilities) {
+        let target = axis.target();
+        let name = &self.targets[usize::from(target)].name;
+        if !matches!(self.bindings[usize::from(target)].owner, Owner::Device(_)) {
+            self.errors
+                .push(format!("{name}: only a device's axis takes capabilities"));
+            return;
+        }
+        if self.capabilities.iter().any(|(of, _)| *of == target) {
+            self.errors
+                .push(format!("{name}: its capabilities are stated twice"));
+            return;
+        }
+        self.capabilities.push((target, capabilities));
     }
 
     // -- limits --

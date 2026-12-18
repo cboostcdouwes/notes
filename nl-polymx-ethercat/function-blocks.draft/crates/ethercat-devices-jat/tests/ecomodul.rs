@@ -6,7 +6,9 @@ use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisMode, Config, Direction, Linear, SimDevice, StartError};
+use ethercat_realtime::{
+    AxisCapabilities, AxisMode, Config, Direction, Linear, SimDevice, StartError,
+};
 use std::num::NonZeroU32;
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
@@ -551,13 +553,29 @@ fn a_stopped_homing_run_leaves_the_axis_unhomed() {
 }
 
 #[test]
-fn disable_drops_the_power_stage_and_keeps_the_reference() {
+fn disable_drops_the_power_stage_and_the_axis_is_homed_again() {
     let mut rig = homed();
     assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
     rig.step();
     assert!(!module(&rig, |m| m.powered(1)));
     assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
     assert!(module(&rig, |m| m.powered(2)));
+    enable(&mut rig, 1);
+    assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
+}
+
+#[test]
+fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
+    let mut config = config(LIGHTS);
+    let kept = config.axis(LIGHT[0]);
+    config.capabilities(kept, AxisCapabilities { keeps_reference: true });
+    let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
+    rig.steps(2);
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.step();
+    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
     enable(&mut rig, 1);
     assert_eq!(axis(&rig, 1).state, AxisState::Idle);
 }
@@ -573,7 +591,6 @@ fn a_power_stage_lost_unasked_is_raised_until_the_axis_is_enabled_again() {
     enable(&mut rig, 1);
     rig.step();
     assert_eq!(rig.edges(&condition(1, "power_lost")), (1, 1));
-    assert_eq!(axis(&rig, 1).state, AxisState::Idle);
 }
 
 #[test]

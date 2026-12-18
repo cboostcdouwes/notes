@@ -9,7 +9,9 @@
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Quantity, Reason, TargetKind, Value,
 };
-use ethercat_realtime::{Binder, Device, Factory, Identity, DeviceIo, Local, Moment, Startup};
+use ethercat_realtime::{
+    Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
+};
 use log::{error, info};
 use std::collections::BTreeMap;
 
@@ -709,9 +711,10 @@ struct Control {
     enabled: bool,
     /// Operation Enabled has been reached since `enable`, so a later drop out of it is a loss.
     operational: bool,
-    /// Kept across loss of power: the axis drives a worm screw, which cannot move unpowered.
     /// A fault reset discards it, so the axis is homed again before it moves.
     homed: bool,
+    /// The machine states that the reference holds while the power stage is off.
+    keeps_reference: bool,
     homing_failed: bool,
     /// The power stage dropped out of Operation Enabled unasked; cleared by `enable`.
     power_lost: bool,
@@ -751,6 +754,7 @@ impl Control {
             enabled: false,
             operational: false,
             homed: false,
+            keeps_reference: false,
             homing_failed: false,
             power_lost: false,
             highest_speed: None,
@@ -810,11 +814,15 @@ impl Control {
         self.phase = Phase::Idle;
     }
 
-    /// The power stage is off, requested or not; it comes back on only through `enable`.
+    /// The power stage is off, requested or not; it comes back on only through `enable`. The
+    /// reference goes with it unless the machine states that it holds.
     fn drop_enable(&mut self) {
         self.cancel();
         self.enabled = false;
         self.operational = false;
+        if !self.keeps_reference {
+            self.homed = false;
+        }
     }
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
@@ -892,7 +900,7 @@ impl Control {
     }
 
     /// Switch the power stage off at once, abandoning anything queued, running or held. The
-    /// axis is not braked first; it keeps its reference.
+    /// axis is not braked first.
     fn disable(&mut self) {
         self.drop_enable();
     }
@@ -1584,15 +1592,18 @@ fn highest(limits: &[(Quantity, Limits)]) -> Result<(Option<u32>, u32), String> 
 }
 
 impl Device for Ecomodul {
-    fn limits(&mut self, target: Local, limits: &[(Quantity, Limits)]) -> Result<(), String> {
+    fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String> {
+        let mut taken = Taken::default();
         if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
-            axis.travel = travel(limits)?;
-            let (speed, acceleration) = highest(limits)?;
+            axis.travel = travel(stated.limits)?;
+            let (speed, acceleration) = highest(stated.limits)?;
             if let Some(control) = axis.control.as_mut() {
                 control.state_highest(speed, acceleration);
+                control.keeps_reference = stated.keeps_reference;
             }
+            taken.keeps_reference = true;
         }
-        Ok(())
+        Ok(taken)
     }
 
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
@@ -2186,6 +2197,13 @@ mod tests {
         axis
     }
 
+    /// Homed, on a machine that states the reference to hold while the power stage is off.
+    fn keeping() -> TestAxis {
+        let mut axis = homed();
+        axis.control.keeps_reference = true;
+        axis
+    }
+
     /// Enabled and homed, idle.
     fn homed() -> TestAxis {
         let mut axis = enabled();
@@ -2369,7 +2387,7 @@ mod tests {
 
     #[test]
     fn an_explicit_reset_sends_one_pulse_and_discards_the_reference() {
-        let mut axis = homed();
+        let mut axis = keeping();
         axis.cycle(FAULT, 0, 0);
         axis.reset_fault().unwrap();
         assert_eq!(axis.reset_fault(), Err(MotionError::Busy));
@@ -2393,7 +2411,6 @@ mod tests {
         let mut axis = homed();
         axis.cycle(FAULT, 0, 120);
         assert_eq!(axis.reset_fault(), Err(MotionError::Busy));
-        assert!(axis.motion().homed);
     }
 
     #[test]
@@ -2406,18 +2423,18 @@ mod tests {
     }
 
     #[test]
-    fn losing_the_power_stage_unasked_disables_the_axis_but_keeps_its_reference() {
+    fn losing_the_power_stage_unasked_disables_the_axis_and_takes_its_reference() {
         let mut axis = homed();
         axis.cycle(0x0040, 0, 0);
         let motion = axis.motion();
         assert!(!motion.enabled);
-        assert!(motion.homed);
+        assert!(!motion.homed);
         assert!(axis.control.power_lost);
         assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
     }
 
     #[test]
-    fn disable_switches_off_at_once_and_keeps_the_reference() {
+    fn disable_switches_off_at_once_and_takes_the_reference() {
         let mut axis = homed();
         axis.move_to(5000).unwrap();
         axis.control.disable();
@@ -2426,9 +2443,28 @@ mod tests {
             DISABLE_VOLTAGE
         );
         let motion = axis.motion();
-        assert!(motion.homed);
+        assert!(!motion.homed);
         assert!(!motion.powered);
         assert_eq!(motion.activity, Activity::Idle);
+    }
+
+    #[test]
+    fn a_reference_stated_as_kept_outlasts_a_power_stage_lost_unasked() {
+        let mut axis = keeping();
+        axis.cycle(0x0040, 0, 0);
+        let motion = axis.motion();
+        assert!(!motion.enabled);
+        assert!(motion.homed);
+    }
+
+    #[test]
+    fn a_reference_stated_as_kept_outlasts_a_disable() {
+        let mut axis = keeping();
+        axis.control.disable();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        let motion = axis.motion();
+        assert!(!motion.powered);
+        assert!(motion.homed);
     }
 
     // -- what each command of the port does --

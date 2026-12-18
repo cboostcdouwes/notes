@@ -60,22 +60,11 @@ pub trait Device: Send + 'static {
         Ok(())
     }
 
-    /// Called before `limits` for an axis the machine states to turn without end
-    /// ([`AxisMode::Endless`](crate::AxisMode)), with one turn in the device's values.
-    /// `Ok(true)`: the drive starts its own position over after every turn, reads from zero up
-    /// to the turn, and takes a move to a position beyond the turn or below zero as a move that
-    /// far on from where it stands. `Ok(false)`: the drive keeps counting. An `Err` is a
+    /// Called once per target before the start touches the bus, with what the machine states
+    /// about the target. The answer says which of it the device does itself. An `Err` is a
     /// problem of the configuration.
-    fn endless(&mut self, _target: Local, _turn: NonZeroU32) -> Result<bool, String> {
-        Ok(false)
-    }
-
-    /// Called once per target before the start touches the bus, with the limits of the target's
-    /// quantities in the device's values: what the device declared, narrowed by what the machine
-    /// stated. A device that keeps a backstop of its own, or cannot work without a limit, takes
-    /// it from here. An `Err` is a problem of the configuration.
-    fn limits(&mut self, _target: Local, _limits: &[(Quantity, Limits)]) -> Result<(), String> {
-        Ok(())
+    fn stated(&mut self, _target: Local, _stated: &Stated) -> Result<Taken, String> {
+        Ok(Taken::default())
     }
 
     /// After every successful exchange: read the inputs, set the readings, raise and clear
@@ -114,6 +103,38 @@ pub trait Device: Send + 'static {
     /// Every period on a matching ring, also after a failed exchange: the outputs for the next
     /// exchange. Must not allocate or block.
     fn encode(&mut self, _outputs: &mut [u8]) {}
+}
+
+/// What the machine states about one of a device's targets, in the device's values.
+// Provisional name.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct Stated<'a> {
+    /// The limits of the target's quantities: what the device declared, narrowed by what the
+    /// machine stated. A device that keeps a backstop of its own, or cannot work without a
+    /// limit, takes it from here.
+    pub limits: &'a [(Quantity, Limits)],
+    /// One turn, for an axis the machine states to turn without end
+    /// ([`AxisMode::Endless`](crate::AxisMode)).
+    pub turn: Option<NonZeroU32>,
+    /// For an axis: its reference still holds after its power stage was off
+    /// ([`AxisCapabilities::keeps_reference`](crate::AxisCapabilities)).
+    pub keeps_reference: bool,
+}
+
+/// Which of what the machine states a device does itself. `Taken::default()` takes nothing.
+// Provisional name.
+#[derive(Debug, Clone, Copy, Default)]
+#[non_exhaustive]
+pub struct Taken {
+    /// The drive starts its own position over after every stated turn, reads from zero up to
+    /// the turn, and takes a move to a position beyond the turn or below zero as a move that
+    /// far on from where it stands. Left false, the drive keeps counting.
+    pub wraps: bool,
+    /// The driver keeps the axis's reference while the power stage is off. Left false where
+    /// the machine states a kept reference, the start reports a problem of the configuration:
+    /// a drive that loses its position by itself is not overruled.
+    pub keeps_reference: bool,
 }
 
 /// A device's side of one period: the readings of the targets it declared, and SDO access to

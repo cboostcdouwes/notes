@@ -1109,3 +1109,18 @@ While this was built, you: "An axis keeping or losing the reference is a machine
 configuration have a capabilities option?" Answered in the chat, nothing built. In `server-architecture.md`:
 a measurement reads as a number. Claude's choices and the findings: *Realtime part and device family* and
 *Axis commands on both drives* in `server-architecture.unsettled.md`.
+
+**The driver's SDO queue: ownership and blocking (2026-12-18).** You: "Who owns the realtime mailbox transfer
+queue, and is it guaranteed to not block or create deadlocks?" Answered from the code: the cycle owns the
+asking end and the mailbox thread the other; the cycle thread never waits and no lock is in the path. Four
+weaknesses reported with an offer to fix three; you: "No, these tradeoffs seem fine." Nothing changed in the
+draft. The limits: under the SDO access bullet in `server-architecture.unsettled.md`.
+
+**An axis's kept reference is the machine's to state (2026-12-18).** Asked: which meaning of "capabilities";
+whether the machine may overrule a drive that loses its position by itself; explanations. You: "1: what the
+machine states about an axis 2: no 3: no". Built in `function-blocks.draft/`, not reviewed:
+`Config::capabilities(axis, AxisCapabilities { keeps_reference })`; `Device::stated` in place of
+`Device::endless` and `Device::limits`; both drivers keep or drop the reference by it; the PolyMX crate states
+it for the lights. 510 tests pass; sixteen deliberate faults each failed a test, one of them only after a test
+was tightened. Nothing ran on a drive. Claude's choices: *Axis commands on both drives* in
+`server-architecture.unsettled.md`.

@@ -7,7 +7,9 @@ use ethercat_port::{
     AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisConversion, AxisMode, Config, Direction, Linear, StartError};
+use ethercat_realtime::{
+    AxisCapabilities, AxisConversion, AxisMode, Config, Direction, Linear, StartError,
+};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
 
@@ -1467,6 +1469,68 @@ fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled
     assert!(!drive(&rig, |drive| drive.powered()));
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+}
+
+// -- a reference the machine states as kept --
+
+/// The slide homed, on a machine that states its reference to hold while the power stage is
+/// off.
+fn keeping_its_reference() -> Rig {
+    let mut config = config(SLIDE);
+    let slide = config.axis("Slide");
+    config.capabilities(slide, AxisCapabilities { keeps_reference: true });
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    rig
+}
+
+/// The same, then switched off by a `Disable` the drive has acted on.
+fn disabled_keeping_its_reference() -> Rig {
+    let mut rig = keeping_its_reference();
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(5);
+    rig
+}
+
+#[test]
+fn a_homing_run_cut_off_by_a_disable_leaves_no_reference_also_where_it_is_stated_as_kept() {
+    let mut rig = keeping_its_reference();
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the drive is homing", 50, |rig| drive(rig, |drive| drive.velocity_uu()) != 0);
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(5);
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    assert_eq!(axis(&rig).state, AxisState::NotHomed);
+}
+
+#[test]
+fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
+    let mut rig = disabled_keeping_its_reference();
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+    rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
+    rig.step_until("the power stage is on", 20, |rig| {
+        assert_eq!(axis(rig).state, AxisState::Idle);
+        drive(rig, |drive| drive.powered())
+    });
+    assert_eq!(rig.edges("Slide.motion_interrupted"), (0, 0));
+    assert_eq!(command(&mut rig, move_to(100, 100)), Some(Outcome::Applied));
+}
+
+#[test]
+fn behind_a_kept_reference_nothing_is_queued_before_the_power_stage_is_back_on() {
+    let mut rig = disabled_keeping_its_reference();
+    rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
+    let queued = [AxisCommand::Home, move_to(100, 100), AxisCommand::Speed { speed: 10 }]
+        .map(|command| rig.send("Slide", Value::AxisCommand(command)));
+    rig.steps(2);
+    for id in queued {
+        assert_eq!(
+            rig.outcome(id),
+            Some(Outcome::Rejected(Reason::Device("not_enabled")))
+        );
+    }
 }
 
 // -- a move that names no speed or acceleration --

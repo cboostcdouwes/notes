@@ -148,8 +148,9 @@
       yet). Not built: an IO-Link device's parameters (ADS over EtherCAT only; not implemented for now,
       the user, 2026-12-18) and its events. To do on the rig: read one message of the EL6224's diagnosis
       history (0x10F3) after an IO-Link event, to see its length and where the event code sits.
-      Open (the user's question, 2026-12-18): who states whether an axis keeps its reference, and
-      whether an axis gets "capabilities"; see *Axis commands on both drives* in the unsettled file.
+      An axis's kept reference is stated by the machine (the user, 2026-12-18; built, not reviewed:
+      `Config::capabilities`, `Device::stated`); open: whether the axis mode belongs in the
+      capabilities; see *Axis commands on both drives* in the unsettled file.
       Axis commands (the user, 2026-12-17; built 2026-12-18, not reviewed): both drivers do or reject
       every command of the port; the ECOMODUL takes a speed per move, follows a speed and a torque,
       holds and resumes; the iX7NH takes enable and disable. To do on the bench unit: the ECOMODUL's new

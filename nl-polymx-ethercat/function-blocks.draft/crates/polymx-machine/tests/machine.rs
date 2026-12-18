@@ -350,6 +350,24 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
 }
 
 #[test]
+fn a_light_keeps_its_reference_while_its_power_stage_is_off() {
+    let mut rig = started(machine());
+    let light = LIGHTS[0];
+    let powered = |rig: &Rig| axis(rig, light).state != AxisState::Disabled;
+    assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the light is powered", 50, powered);
+    assert_eq!(command(&mut rig, light, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the light is homed", 400, |rig| axis(rig, light).state == AxisState::Idle);
+
+    assert_eq!(command(&mut rig, light, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(2);
+    assert_eq!(axis(&rig, light).state, AxisState::Disabled);
+    assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the light is powered again", 50, powered);
+    assert_eq!(axis(&rig, light).state, AxisState::Idle);
+}
+
+#[test]
 fn a_falling_safety_run_bit_stops_the_sled_and_latches_the_blocks_in_the_same_period() {
     let mut rig = started(guarded());
     let safety = position(&rig, "SafetyActive");

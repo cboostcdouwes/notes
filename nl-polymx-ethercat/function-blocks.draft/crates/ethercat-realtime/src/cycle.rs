@@ -8,7 +8,7 @@ use crate::config::{
     CommandFunction, Config, CycleFunction, EXCHANGE_FAILED, EveryCycle, Refusal,
 };
 use crate::convert::{AxisMode, Conversion, Linear, Rotary};
-use crate::device::{DeviceIo, DeviceSlot, Local, Moment, SdoAccess, Startup};
+use crate::device::{DeviceIo, DeviceSlot, Local, Moment, SdoAccess, Startup, Stated};
 use crate::device_mail::{DeviceMailEnd, device_mail};
 use crate::io::{Binding, Core, Io, Owner, SequenceIo};
 use ethercat_port::{
@@ -181,6 +181,7 @@ pub fn build<B: Bus>(
         conversions: attached,
         stated,
         modes,
+        capabilities,
         allow_undeclared,
         mut errors,
         ..
@@ -234,13 +235,6 @@ pub fn build<B: Bus>(
     for slot in &mut devices {
         for (local, target) in slot.targets.iter().enumerate() {
             let info = &mut targets[usize::from(*target)];
-            if let Some(turn) = device_turns[usize::from(*target)] {
-                match slot.device.endless(local as Local, turn) {
-                    Ok(true) => turns[usize::from(*target)] = i32::try_from(turn.get()).ok(),
-                    Ok(false) => {}
-                    Err(problem) => errors.push(format!("{}: {problem}", info.name)),
-                }
-            }
             let stated: Vec<(Quantity, Limits)> = stated
                 .iter()
                 .filter(|(of, ..)| of == target)
@@ -263,8 +257,28 @@ pub fn build<B: Bus>(
                     info.name
                 ));
             }
-            if let Err(problem) = slot.device.limits(local as Local, &device) {
-                errors.push(format!("{}: {problem}", info.name));
+            let turn = device_turns[usize::from(*target)];
+            let keeps_reference = capabilities
+                .iter()
+                .any(|(of, capabilities)| of == target && capabilities.keeps_reference);
+            let facts = Stated {
+                limits: &device,
+                turn,
+                keeps_reference,
+            };
+            match slot.device.stated(local as Local, &facts) {
+                Ok(taken) => {
+                    if let Some(turn) = turn.filter(|_| taken.wraps) {
+                        turns[usize::from(*target)] = i32::try_from(turn.get()).ok();
+                    }
+                    if keeps_reference && !taken.keeps_reference {
+                        errors.push(format!(
+                            "{}: its driver does not keep a reference while the power stage is off",
+                            info.name
+                        ));
+                    }
+                }
+                Err(problem) => errors.push(format!("{}: {problem}", info.name)),
             }
             info.limits = shown;
             device_limits[usize::from(*target)] = device.into();
