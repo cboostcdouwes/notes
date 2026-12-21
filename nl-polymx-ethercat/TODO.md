@@ -2,40 +2,12 @@
 
 ## Generic / PolyMX split (`generic-polymx-split.md`)
 
-- [ ] Review the proposed design, in particular guard mechanism G1 and the migration order
-- [ ] Review the layered refactor proposal (`layered-refactor.md`)
-- [ ] Review the library replacement analysis (`library-replacement.md`); decide on `ros2_control` (spike first)
-- [ ] Answer the open questions (PolyMX guard list, latch/reset, panic policy, control model, session stream, names,
-      fault history scale)
-- [ ] P1: move into `generic/` and `polymx/` with no behavior change
-- [ ] Answer the six open questions in `old/generic-api-proposals.md` (rule language, transport, "Applied", commanding
-      clients, runtime mailbox access; capabilities answered 2026-11-11: closed). R9 wording confirmed 2026-11-11
-- [ ] Split proposal: state, decisions and open points of the 2026-11-11 review are in
-      `ecomodul/HANDOFF.md`. Pending there: whether GA1 is reversed (a commanding client that stops polling
-      triggers the safe stop; new clients never read old transitions)
-- [ ] Review the split architecture proposal (realtime part, port, gRPC part over any `AsyncRead + AsyncWrite`;
-      Claude doc, 2026-11-10: https://claude.ai/artifact/3m9uzE7XYWmtnhfNRaKVYF; the vault copy is newer since
-      2026-11-11) and answer its open questions 1-2 (which sockets, stop the server when the front end fails).
-      Answered 2026-11-11: the split is for timing isolation, testing, other front ends and separation of concerns
-- [ ] Review the *SimBus and simulated devices* section of the split proposal (added 2026-11-11 without a design
-      run): the `Bus` and `SimDevice` sketches, rig recordings, and how the Python tests reach the `SimHandle`
 - [ ] Parked 2026-12-15: simulation beyond the devices (plant, physics, Gazebo with the robot) is a future
       extension point; other designs must not rule it out. State and spike are in the split proposal's open
       question 14; spike in `~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`. Not applied: Q14's lockstep bullet
       claims "makes runs repeatable", which holds only below the port; a client in another process also needs the
       simulation's clock
-- [ ] Split proposal, *Known limits and future snags* (2026-11-11): decide snag 4 (what the fingerprint covers) and
-      snag 5 (transition log); design the rejoin sequence that uses the mailbox write path (Q6); confirm that
-      client SDO requests stay read-only
-- [ ] Decide on the four safety gaps from the review of the split proposal (2026-11-11): group write for
-      interlocked outputs, watchdog reaction checked per device at startup, a defined safe-stop action, active
-      faults in `State`; plus the outcome of a command a rule overrides. Their tests are listed in the proposal's
-      *Planned tests*; the design text doesn't contain the fixes yet
-- [ ] Review the *Client-held guards* section of the split proposal (added 2026-11-12 without a design run; Q7 several
-      commanding clients, Q8 client-held guard) and the `admit` hook it brings back into step 3. Answer its open
-      questions 9-13: who sets the apply condition, held guards after a restart, operator release, client identity, a rule
-      that forces a protected output
-- [ ] Review the *IO-Link sensors* section of the split proposal (added 2026-11-12 without a design run; Q9: a named
+- [x] Review the *IO-Link sensors* section of the split proposal (added 2026-11-12 without a design run; Q9: a named
       `[sensor.<name>]` entry with master, port and model). Later expansion noted there, not designed: IO-Link
       devices with several values or outputs, and other terminals with devices behind them (serial, CAN).
       Settled 2026-12-17 (the user): an IO-Link sensor's driver runs in the realtime part, inside the
@@ -44,48 +16,6 @@
       today's server too, so not tied to the redesign
 - [x] Prototype of the split proposal in `~/Cboost/nl-cboost-ethercat-lib` (2026-11-18): port, realtime part,
       gRPC part, server binary, demo machine; 68 tests. Summary in the proposal's *Prototype (2026-11-18)*
-- [ ] Review the prototype's simplifications (table in the proposal's *Prototype* section); for the ones agreed,
-      update the design text
-- [ ] Confirm the open questions the prototype answered with the proposal's pick: "Applied" after the
-      acknowledged exchange, fingerprint over names and kinds, overridden command `Rejected`, first forcing rule
-      wins, server stops when the listener fails, client SDO read-only
-- [ ] Confirm the inferred requirement: shutdown must not wait on clients (prototype: 1 s grace, then stop)
-- [ ] Prototype repo: `git init` and a first commit; decide whether `nl-cboost-ethercat-lib` is the generic repo's
-      name (proposal open question 8)
-- [ ] Before the prototype's `EthercrabBus` meets a ring: add the working-counter check (0.0.5's exchange
-      integrity), then a read-only start on the bench
-- [ ] Prototype on Windows: install a Windows target and build with `--no-default-features` (Q3)
-- [ ] Design discussion on the split: review `old/split-design-discussion.md` (reworked 2026-12-15 to the user's
-      list of review points, in sections from the shape down; blocks not on that list are in
-      `old/split-design-discussion.parked.md`); diagrams made 2026-12-15 as Graphviz files (`old/proposal-cycle.dot`,
-      `old/proposal-config-start.dot`, `old/proposal-driver-interface.dot`, `old/proposal-simulation.dot`,
-      `old/proposal-composition-layer.dot`)
-- [ ] Choose which fundamental questions under the split design to work on first
-      (`old/split-design-fundamental-questions.md`, list started 2026-12-15; question 1, GA1, is contested)
-- [ ] Composition layer between the port and the gRPC part (`composition-layer.md`, 2026-12-15): Claude's proposal
-      for combined axes, the light curve and the lift offset outside the realtime part; nothing decided, no design
-      run. The note is the shared state for the chats on the split design; its four open questions are the user's
-- [ ] Design research on device support growth (`device-support-growth.md`, started 2026-12-14; proposal known
-      limit 11): round 2 done, no decision yet. Delivered for the discussion: the frontier overviews
-      (`device-support-growth.overview-{own,ethercat,wide}.md`), two drafts (`old/device-support-growth.draft/`), the
-      all-Beckhoff finding (`beckhoff-catalogue-coverage.md`). Round 2's answers recorded (D14b: wiring from the machine file, ring
-      may be static; D16: machine-brought devices not needed now; D13 counts all shared period code). Next: pick a
-      design in the discussion; K6's return is not drafted. Open children without a log: kinds for a capability no
-      kind covers; shared axis logic
-      Spike (`old/device-support-growth.spike/`, 2026-12-14, simulated ring only): every device of the machine ported
-      onto the device interface, whole ring in one test, 224 tests pass; results in the log's section *The spike*,
-      the frontier re-scored after two independent checks (O2 now dominated; D1 partly for every other design);
-      the three overviews updated. Open from it: a run on the rig; the places where the interface
-      did not fit; what the split's port can't carry (a time per reading, the EK1960 stop record, change
-      notification, counters, raw values, fault texts, supervision and fallback); the kinds child decision now
-      has evidence (a port edit per device family).
-      Raised on the walkthrough (2026-12-14): requirement D17 (device code holds only what the hardware and the
-      guards need), not scored yet; its reach is open question 12 in the log.
-      Redraft (`old/device-support-growth.redraft/`, 2026-12-14, simulated ring only): the spike with one binder for
-      devices and rules, no declared image sizes, test-built simulated rings, and conditions as targets with
-      change events; every device ported again, all tests pass; results in the log's section *The redraft*, the
-      three overviews updated. Open from it: scoring it and the two independent checks (open question 13); who
-      chooses what is watched for changes (open question 14).
 
 - [x] Ring loopback spike (`old/ring-loopback.spike/`, 2026-12-16): output 4 of the EL2008 at ring index 5 wired to
       input 4 of the EL1008 at ring index 2 (terminal labels, from 1). Written, its tests pass, built as a static
@@ -155,9 +85,14 @@
       every command of the port; the ECOMODUL takes a speed per move, follows a speed and a torque,
       holds and resumes; the iX7NH takes enable and disable. To do on the bench unit: the ECOMODUL's new
       process data mapping and its modes 3 and 4, which have run on the simulated drive only.
+      The axis interface is opaque (the user, 2026-12-21): two drives with the same capabilities swap in
+      place, drivers implement as much of the interface as they can. Not done: the differences between
+      the two drivers through the interface, listed under point 15 of the unsettled file.
       Feedback loops (2026-12-17): built, not reviewed: a function block commands an axis, a virtual signal
       holds a number, an axis follows a speed or a torque. Open
       points in `server-architecture.unsettled.md`, point 15.
+      Before its real bus meets the rig: the working-counter check, a `TODO` in
+      `crates/ethercat-realtime/src/ethercrab_bus.rs`.
 - [ ] **Postponed** (the user, 2026-12-17): a calibration curve, until a machine needs it. Possible as a
       conversion of an analog signal; 0.0.5's is `server/lib/src/curve.rs`.
       Simulated ring only. Related: `old/async-sequence.spike/` (an async function polled once per cycle).
@@ -215,18 +150,18 @@
 - [ ] 2026-12-17, the draft's real bus on the coupler bench: with coalescing at the `r8169` defaults 9 of 49
       starts reached OP, with both settings at 0 (by hand) 30 of 30
       (`function-blocks.draft/crates/polymx-demos/RESULTS.md`)
-- [ ] Promiscuous mode looks unneeded: with coalescing off, 10 of 10 starts succeeded with promisc off and 10 of 10
+- [x] Promiscuous mode looks unneeded: with coalescing off, 10 of 10 starts succeeded with promisc off and 10 of 10
       with it on (2026-11-09). One start right before had failed with coalescing off and promisc off, unexplained
 - [ ] The udev rule `90-ethercat-nic.rules` didn't hold on this PC: on 2026-11-09 coalescing was back at the r8169
       defaults (1 / 20000) during the boot (the link also went down and up at 10:48; unknown if related). Find what resets it before the
       rig PC gets the same rule. Seen again 2026-12-17 (1 / 20000) after the bench was connected that day and
       the link had gone down and up
 - [ ] `docs/DEPLOYMENT.md`: EtherCAT NIC requirements (coalescing off, promisc if needed)
-- [ ] Integration (step 9): apply `ecomodul/step2-ring-entry.patch` (ECOMODUL at ring index 9, postponed and
+- [x] Integration (step 9): apply `ecomodul/step2-ring-entry.patch` (ECOMODUL at ring index 9, postponed and
       reverted 2026-11-05), fill in the `"TODO"` values in `config/light-lift.toml`, pass `--light-lift-config` in
       `docker-compose.yml`. On the first rig start, check the log's `Group PDI length` stays within the 128 B
       `PDI_LEN` (estimate ~111-119 B with step 3's 14 B of outputs)
-- [ ] Light lift values still provisional in `config/light-lift.toml` (2026-11-09): measure
+- [x] Light lift values still provisional in `config/light-lift.toml` (2026-11-09): measure
       `home_below_sled_base_um` on the machine (0 for now); check the homing speeds (2 mm/s) and method 18
       once the sensor is mounted. Stroke 0-80 mm of the ~90 mm measured on the bench. Known: the base plate is
       4 mm above the bottom end (machine, 2026-11-10; in `ecomodul/light-lift-test.toml`), so with the sensor
@@ -245,16 +180,7 @@
       564 ms against 480 ms; stop at -1.30 mm braked over 1.50 mm in 332 ms. After ~3-5 cycles of handshake this
       fits an effective acceleration of ~40-45 mm/s² instead of 50, plus 30-60 ms before a stop brakes. Not
       pinned down (would need a per-cycle position trace); lights not critical, low urgency.
-- [ ] The ECOMODUL runs outside its spec: it syncs on the process data event with a cycle "fixed to 1 ms"
-      (manual §5.2.31.3, 0x1C32; sync phases listed up to 4 ms), the server runs 10 ms free-run. Gaps over ~5 ms
-      raise sync errors (`0x8120`) that only `0x6007 = 0` hides (bench 2026-11-09: clean at 2 and 4 ms, faults at
-      6, 8, 10 ms with `0x6007 = 1`). Unknown what else the slow cycle costs (the slow braking?). Low urgency;
-      options if it matters: bus at ≤ 4 ms, or a separate faster ethercrab group for the ECOMODUL
-- [ ] Re-enable moves the motor shaft by about half a cogging step (user's estimate, 2026-11-09), so a snap to the
-      nearest step, not a rotor alignment; power-off doesn't move it, and the drive's counter stays put. At 200
-      steps/rev and 1 mm/rev that is ~2.5 µm, inside the 10 µm estimate. Open, low urgency: the motor's step count
-      and a measured angle
-- [ ] One "lights" axis over both ECOMODUL axes, built like the sled; decisions and steps 4-8 in the handoff
+- [x] One "lights" axis over both ECOMODUL axes, built like the sled; decisions and steps 4-8 in the handoff
       (2026-11-05). Steps 4, 5, 6a committed; 6b (gRPC service) committed (`c7145d3`); 6c (supervision loss
       policy) committed (`df46f95`); 7 (Python `*_light_lift` methods) committed; 8 (docs) committed; 8b (debug panel) committed; next: step 9 (integration)
 - [ ] Light lift motor lacks torque at 10 mm/s (bench 2026-11-09; 5 mm/s works and is shipped). Drive runs stepper mode at
@@ -263,15 +189,13 @@
       `config/light-lift.toml`
 - [ ] At merge/release: bump `server/proto/API_VERSION` for the new `LightLift` service (`lightlift.proto`). Left to the
       release on purpose (user, 2026-11-09), so no two branches each call their API 0.0.6
-- [ ] Fault codes in `ecomodul.toml` (manual §5.24.3) and drive faults on the fault channel. Option C chosen
+- [x] Fault codes in `ecomodul.toml` (manual §5.24.3) and drive faults on the fault channel. Option C chosen
       (user, 2026-11-10): 0x603F cyclic, one profile row per DS402 code; the display code (A00 ... E25) read
       from 0x2600 over SDO only while an axis is faulted (the front panel shows no code); D06/D07 `inoperable`
       like the rest. Step 1 written (2026-11-10): rows, 0x603F/0x683F in the TxPDO (13 B per axis), per-axis
       DriveFault records. Untested on hardware: does the module accept 0x603F in its TxPDO (init panics if
       not), and does the PDI stay within 128 B. Step 2 (the 0x2600 display-code read) dropped (user,
       2026-11-10): it needs a new mechanism, a mailbox task off the cycle, so the record names the code family only
-- [ ] Topology check by vendor/product code, not name only (the 2/4/8-axis ECOMODULs presumably share a name).
-      Low urgency while the driver checks the axis count.
 
 ## EK1960 TwinSAFE controller (branch `feature/beckhoff-ek1960`, clone `nl-polymx-ethercat-live`)
 
@@ -282,11 +206,6 @@
       OP, 8 outputs at bit 0, 10 s at 10 ms with 0 faults; wrong `inputs`/`outputs` refused naming the object.
       Outputs held at 0 throughout
 - [x] Dropped 2026-12-03, the bench setup no longer exists (user). Was: bench: which `F788` bit does what (needs the TwinSAFE project or its ENI export)
-- [ ] The server can't run a ring without every `Input` enum value on a real input device (`signals.rs`), so the
-      EK1960 alone could only be tested with a scratch program. Part of the generic/PolyMX split
-- [ ] Local safe I/O over PDO when the safety project maps it (user, 2026-11-18). Needs the project to enable the
-      "Internal I/O" info data first, so the real mapping can be read. Over 32 bits (20 in, 24+4 out, module errors,
-      ErrAck), so it needs a way to address more than one digital mask
 - [x] The safety project maps standard outputs (`F688`): bench 2026-11-24, 8 bits at input bit 0 (`inputs = 8`),
       all 0 over 5 s in OP. Bit 0 = machine in safety state (user, 2026-11-24); 0 before the E-stop test, 1 after
       the press, 0 again after reset; the user pressed reset in between, giving 5 safety periods in ~25 s
@@ -301,10 +220,7 @@
   - [x] Full ring with the EK1960 at 9 (2026-11-24): `SafetyActive` shows in the debug panel. First attempt hung
         the cycle: `Ek1960::update` held the input read guard while taking the output write guard (ethercrab's
         PDI views share one spin lock per device). Fixed in `take_inputs` (`d819982`)
-  - On hold (user, 2026-11-24): the steps below wait until a signal outside F688 is actually needed
   - [x] Dropped 2026-12-03, the bench setup no longer exists (user). Was: bench: log the full mapping with the current project; enable "Internal I/O" info data and read it again
-  - [ ] Machine file binds signals to EK1960 entries (and bits), beyond 32 bits and beyond the proto enums
-  - [ ] Non-bit values (CRC, serial, state bytes) as a signal kind; generic writes to RxPDO entries if any appear
 - [x] Server tests failed on `feature/beckhoff-ek1960` (`config/machine.toml` lacked the `PalletAt*` inputs); fixed by
       rebasing onto `origin/development` (2026-11-24, rebased tip `4b6e550`: 324 lib + 152 server tests pass)
 - [x] Docs: the EK1960 and its `inputs`/`outputs` fields in `docs/guide/machine-toml.md` (2026-11-18)
@@ -326,7 +242,7 @@
         stays 0.0.5: an added service breaks no client, and a 0.x bump would refuse writes from every
         existing client
   - [x] Step 4 (awaiting commit): Python client wrapper, fake client, tests
-  - [ ] Step 5: debug panel view of the blocks and the last stop
+  - [x] Step 5: debug panel view of the blocks and the last stop
   - [x] Fix after the rig's first start (2026-12-03, awaiting commit): the device maps 0xF688 (32 bits) / 0xF788 (8 bits)
         and separate state/diag entries 0xF188/0xF18C:0E-14, not the owner's layout; PDO addressing dropped; table and
         counts follow the device; `[safety]` table shipped with the assumed block order
@@ -340,49 +256,17 @@
 
 ## Versioning (`decisions.md`)
 
-- [ ] Give client and server one version source per part, so lockstep can't drift: today `server/Cargo.toml`,
-      `server/lib/Cargo.toml` and `client/pyproject.toml` each set `0.0.5` separately. Low urgency; fits naturally
-      into P1, where each part gets its own version.
 - [ ] Before protocol 1.0: decide what a major protocol bump means for older read-only clients (reads are open to
       every version today).
 
 ## Web debug panel (branch `feature/web-panel`, probe in `web-panel/`)
 
 - [x] First step: `client/serve_panel.py`, `web` extra, end-to-end test, DP-15 – DP-18 (`c966ab6`, 2026-11-23)
-- [ ] Commit the compose step: `panel` service (profile `panel`), `docker/panel/Dockerfile`, DP-19 (2026-11-23)
+- [x] Commit the compose step: `panel` service (profile `panel`), `docker/panel/Dockerfile`, DP-19 (2026-11-23)
 - [ ] Decide what a dropped browser link must do to a tab's claims: today only a dead panel process runs the
       fallback; a closed tab and a silent link (~23.5 s) don't, nor a dead launcher outside a container
 - [ ] Interlock pairs as a three-way switch (`Vacuum | Off | Release`), built from the interlock: add the interlock
       kind to `SignalInfo`; decide whether `FlipperUp`/`FlipperDown` becomes one too
-- [ ] Decide whether the server enforces the `SledVacuum`/`SledRelease` order (pair spans two terminals, so an
-      ordered rather than atomic interlock); nothing enforces it today
-
-## Light lift offset (branch `feature/light-lift-offset`, `light-lift-offset.md`)
-
-- [x] Agree the step plan (2026-11-23; revised: offset is the only calibration)
-- [x] Step 1: `offset_um` in `light-lift.toml` replaces `home_below_sled_base_um`; height = light 1
-      (`cb49be0`)
-- [x] Step 2: `SetOffset` and `offset_um` in the state (`7215c76`)
-- [x] Step 3: Python client, and `SetOffset` claims like `Move` (`1ba5cf4`)
-- [ ] Step 4: debug panel; Set applies the offset at once to idle lights, a refused move is logged
-      (written and tested 2026-11-23, awaiting commit)
-- [x] Mark the *JAT ECOMODUL axis* item on measuring `home_below_sled_base_um` as superseded
-
-## Client test speed (branch `fix/client-test-speedup`)
-
-Measured 2026-12-03: 66 s for the suite, about 35 s of it timers.
-
-- [x] Step 1: one helper to start the simulated server, free port, ready when the port accepts. Saves the 1 s
-      gRPC reconnect backoff per start (66 s → 37 s) (`f229a72`)
-- [x] Step 2: io/signals teardown polls for the rest state instead of `sleep(SETTLE_S)` (37 s → 26 s); io
-      teardown now also lowers Yellow and Red (`754a6f9`)
-- [x] Step 3: sled-reset panel fake gets `get_light_lift_state_stream`; without it the link reads down until
-      the 1 s output poll (26 s → 24 s) (`477a51b`)
-- [x] Step 4: headless `button_position` waits for the banner to hide instead of 3 s (web-panel test 7.5 s →
-      4.3 s). The browser tab keeps its 3 s sleep: fixing the banner's height was rejected 2026-12-03 (too much
-      impact on real use) (`e161784`)
-- [ ] Step 5: `pytest-xdist==3.8.0` in the `dev` extra, `-n auto --dist loadfile` in the README (23 s → 11 s on
-      12 cores). Written and tested 2026-12-03, awaiting commit
 
 ## Small fixes
 

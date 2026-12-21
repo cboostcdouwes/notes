@@ -421,7 +421,9 @@ Contract:
   - One transfer per device at a time; a second one is refused as pending. No queue can fill.
   - A transfer carries at most `SDO_BYTES` bytes, so asking and answering allocate nothing on the cycle
     thread.
-  - A driver may write; a front end still has no write path. `BusMailbox` gained `sdo_write`, which is a
+  - A driver may write; a front end still has no write path in the draft (a client's read and write on a
+    server started with a debug flag: point 18, decided 2026-12-21, not built). `BusMailbox` gained
+    `sdo_write`, which is a
     line more in the bus interface you accepted.
   - The mailbox thread serves the devices' transfers before the front end's requests, one at a time, and
     sleeps until one of them wakes it. It ends when the front end's mailbox and the cycle are both gone.
@@ -617,6 +619,34 @@ From the review sheet:
     - **Decided** by you (2026-12-17): a command a driver does not have is rejected by the driver, which may
       take it later with a workaround. So no list of what an axis supports is needed in its description; a
       client learns it from the rejection.
+    - **Decided** by you (2026-12-21): the axis interface is opaque. "The drive interface doesn't need to be
+      literal CiA402, I just want users to not have to think about what drive they're using, so that two
+      drives with the same capabilities could theoretically be swapped in place (for instance if one were
+      to go out of stock). From now on the drive API will be treated as opaque, so drivers must implement
+      as much of the interface as they can and the interface should reasonably support drives that we might
+      expect to use in the future."
+      Where the two built drivers still differ through the interface (read from the draft 2026-12-21,
+      **nothing changed**):
+        - The power stage at the start: the iX7NH switches it on by itself, the ECOMODUL waits for `Enable`.
+        - A power stage lost unasked: the iX7NH walks back up by itself, the ECOMODUL stays off until
+          `Enable`.
+        - `Home` before the power stage is on: queued by the ECOMODUL, and by the iX7NH only at the start.
+        - Commands one takes and the other rejects though it could make them: `MoveProfile` (the ECOMODUL
+          rejects it), `Hold` during a move with speed changes (the iX7NH rejects it).
+        - Conditions: both have `drive_fault`; the iX7NH has `motion_interrupted` and `safe_torque_off`,
+          the ECOMODUL `power_lost` and `homing_failed`. The same event, a power stage lost unasked, has
+          two names and two shapes (one period, or until `Enable`).
+        - Rejection reasons are free text per driver (`Reason::Device`). The common ones have the same
+          name in both by agreement only; nothing holds a third driver to them.
+        - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
+        - A fault takes the reference at once on the iX7NH and at the reset on the ECOMODUL.
+        - An axis without a conversion is in its drive's own units; torque is in parts of the motor's
+          rated torque on both, so the same number is a different force on another motor.
+      Expected to differ and not a gap: the drive's table in the machine file, its fault codes, the limits
+      it declares.
+      **Open:** who "users" are (client and function block authors only, or also who writes the machine
+      file); whether a replacement that lacks something the machine uses is found at the start or on the
+      first rejected command; which of the differences to remove first.
     - A feedback loop (an inverted pendulum, a force-dependent loop), asked by you on 2026-12-17: through a
       client it gets no bound on its delay; it belongs in a function block. You (2026-12-17): "Yes, add all
       three to the draft". **Built, not reviewed:**
@@ -655,6 +685,9 @@ From the review sheet:
       declares one. Its changes are not events, by Claude's choice, as with a measurement's value.
 16. A layer above the port for composition; you set it apart from function blocks on 2026-12-16.
 17. Whether 0.0.5's gRPC interface can stay as a front end.
-18. The mailbox: a write path, and a diagnostic switch for arbitrary SDO access.
+18. The mailbox: a write path, and a diagnostic switch for arbitrary SDO access. **Decided** by you
+    2026-12-21: a server started with a debug flag gives clients SDO read and write; started without it (in
+    production), no SDO access for clients. Not built: the flag and the client's write path; the draft's port
+    has `sdo_read` only and no flag.
 19. More, and more exotic, hardware.
 20. Simulation beyond the devices (parked 2026-12-15).

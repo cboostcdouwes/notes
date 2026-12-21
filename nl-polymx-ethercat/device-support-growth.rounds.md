@@ -1132,3 +1132,11 @@ drives, based on CiA402?" Answered, nothing built: the port's axis commands stay
 drivers; CiA 402 fits one layer below it, as a shared part both drivers' state machines are made from, with a
 drive stating its mapping, modes and deviations. **Open**: what "opaque" means here, and whether the shared
 part is wanted.
+
+**The axis interface is opaque (2026-12-21).** Asked: the shared CiA 402 part now or with a third drive. You:
+"The drive interface doesn't need to be literal CiA402, I just want users to not have to think about what
+drive they're using, so that two drives with the same capabilities could theoretically be swapped in place
+(for instance if one were to go out of stock). From now on the drive API will be treated as opaque, so drivers
+must implement as much of the interface as they can and the interface should reasonably support drives that
+we might expect to use in the future." Recorded as decided under point 15 of `server-architecture.unsettled.md`
+with the differences between the two drivers that stand against it. Nothing built.

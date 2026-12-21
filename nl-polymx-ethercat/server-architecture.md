@@ -119,7 +119,7 @@ tests of those.
 | The server reads the machine file | A utility reads it and gives the realtime part a configuration. Signal names and wiring stay in the file |
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
-| The `Diagnostics` handlers that hold the EtherCrab main device | An SDO read is a request through the port, served by the mailbox thread off the cycle. The rest: TODO, diagnostics and SDO access |
+| The `Diagnostics` handlers that hold the EtherCrab main device | Client SDO reads and writes only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle. The rest: TODO, diagnostics and SDO access |
 | Machine logic in the handlers: the light lift as one axis, its offset, the lights' curve | TODO: machine logic above the port |
 | The gRPC services and the Python client | TODO: the front end and the client protocol |
 
@@ -563,6 +563,11 @@ let (bus, sim) = SimBus::with_ring(simulated_devices, config.period());
 
 The real implementation has not met hardware yet.
 
+**Distributed clocks are postponed.** The bus runs without them and the cycle thread keeps its own time.
+Adding them later changes only the bus and the cycle thread's wait: the bus sets up SYNC0 during the start and
+tells the cycle thread when the next cycle starts, by the reference clock. That stays cheap as long as `Bus`
+has only its two implementations and no code depends on the cycle thread keeping its own time.
+
 ## 12. One cycle
 
 ![](server-cycle.svg)
@@ -938,8 +943,9 @@ only there is it known whether a guard rejects it. In 0.0.5 the handler answers 
 
 **Can a reader get half of a cycle's state?** No. A reader gets one whole cycle or skips cycles. See *The port*.
 
-**Can an SDO be read while the cycle runs?** Yes. A front end queues the read on the port and the mailbox
-thread serves it, off the cycle thread. A read only. See *The bus* and *The port*.
+**Can a client read or write an SDO while the cycle runs?** Only on a server started with the debug flag; in
+production clients have no SDO access. With the flag a front end queues the request on the port and the mailbox
+thread serves it, off the cycle thread. See *The bus* and *The port*.
 
 **Does this design cover personnel safety?** No. That stays with the wiring and the EK1960's program. See
 *Terms*, machine protection.
@@ -998,6 +1004,8 @@ hardware*.
 
 **Does the simulated ring answer SDO requests?** Yes. It is behind the same interface as the real ring. See
 *The bus*.
+
+**Does the server use distributed clocks?** Not yet; they are postponed. See *The bus*.
 
 **Has the design run on the machine?** No. It runs in tests on a simulated ring. See the note at the top and
 *The bus*.
