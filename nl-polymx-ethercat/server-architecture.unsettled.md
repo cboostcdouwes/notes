@@ -731,3 +731,17 @@ From the review sheet:
     has `sdo_read` only and no flag.
 19. More, and more exotic, hardware.
 20. Simulation beyond the devices (parked 2026-12-15).
+21. What a command is, and where a kind of target is defined. Raised by you on 2026-12-21 ("what are
+    commands?"). In the draft a command is one write of one value to one target with one outcome; a level
+    and an axis's commands are two things under that one type, and the closed `Value` puts every axis
+    command into the port. **Leaning**, not decided or built: a kind of target as a trait with the type it
+    takes and the type it reports, defined in the kind's own crate, with typed handles at every use. You:
+    "The general verb sounds much cleaner, but I don't like that it introduces what is essentially duck
+    typing in the server.", then "The proposed trait sounds good, but I would take a different less general
+    name, as "Kind" doesn't tell a reader anything about its function. I would also rename "Reading" to
+    something else for the same reason. I don't really like the idea of having multiple queues in the port,
+    but that may be difficult to work around."
+    **Open**: both names; one queue with a fixed-size cell in place of `Value` (a type check per command
+    when it is taken, two `unsafe` functions) against one typed queue per kind; guards registered per
+    target; the client protocol's kinds (decision of 2026-11-11), which this reopens. The explanation
+    session's review of 2026-12-21 is in `device-support-growth.rounds.md`.

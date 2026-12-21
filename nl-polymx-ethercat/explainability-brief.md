@@ -39,9 +39,13 @@ One session, called in after each design change and on request. It works in thre
 
 | May | May not |
 |---|---|
-| The order of sections, the wording around the design, summaries, diagrams, the deck and the map | What the design decides, the interfaces, or names a code block lists as settled |
-| Propose an abstraction, a rename or a split, with its cost | Apply that proposal without the design owner's yes |
+| The order of sections, the wording around the design, summaries, diagrams, the deck and the map | Change what the design decides, the interfaces, or names a code block lists as settled |
+| Propose an abstraction, a rename or a split, with its cost, including for settled parts and names | Apply that proposal without the design owner's yes |
 | Add to `TODO.md` | Edit `decisions.md` (only on explicit request) |
+
+"Settled" marks what work may build on, so that progress does not wait on open questions. It does not put a
+part beyond change: a proposal to change one is welcome when it improves the architecture as a whole. Such a
+proposal names what already builds on the settled part, since that is what the change costs.
 
 The rules in `~/.claude/CLAUDE.md` apply as in any session, in particular: one source per fact, and docs name
 their source rather than copying a value.
@@ -57,8 +61,9 @@ their source rather than copying a value.
 4. A newcomer check after each change: a fresh session with no context reads the document for a fixed time and
    explains the cycle, the port and the path of a command. What it gets wrong shows what to fix next.
 
-## Open questions for the coordinator
+## Answered (2026-12-21, by the user through the coordinator)
 
-- Who approves an abstraction proposal: the coordinator, the design's owner, or both?
-- When should the role be called in: after every change to the design, or at fixed points?
-- Should the working notes on unsettled parts get the same treatment, or only the settled document?
+- An abstraction proposal is approved by both the coordinator session and the user.
+- The role is called in when a design is proposed, about once an hour at most.
+- Proposed designs in the unsettled working notes are in scope at those points (the coordinator's reading of
+  the user's "see 2").

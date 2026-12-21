@@ -1194,3 +1194,41 @@ with one outcome; a level (digital, analog, number) and an axis verb are two dif
 type, and the verbs are what puts the axis interface into the port. **Open**: whether a command stays a write
 that may carry a verb, becomes only a write of a level (an axis as a group of signals), or becomes a verb in
 general.
+
+**General verbs and duck typing (2026-12-21).** You: "The general verb sounds much cleaner, but I don't like
+that it introduces what is essentially duck typing in the server." Answered in the chat, nothing built or
+decided: a kind as a Rust trait with a command type and a reading type, defined in the kind's own crate, with
+typed handles at every producer and consumer; the port's queue is the only erased part and no user code
+touches it. Unverified sketch. **Open**: whether to try it, as a small separate spike first.
+
+**Explainability role and communication (2026-12-21).** The "EtherCAT architecture explanation" session sent
+`explainability-brief.md` with three open questions. You: "1. both 2. somewhat regularly, when a design is
+proposed for instance, I think about once an hour or so 3. see 2 The communication ban is lifted, but keep the
+communication to a chat relevant to exactly what it works on I'm reviewing the previous message now". Relayed
+to that session with your words quoted, together with the proposal under review (commands as verbs, kinds as
+traits). Claude's reading of "see 2": proposed designs in the unsettled file are in scope at those points.
+Nothing built; the typed-kinds spike waits for your review.
+
+**Explainability view on kinds as traits (2026-12-21).** The "EtherCAT architecture explanation" session
+reviewed the proposal (not the user's words; a proposal for both to approve): kinds as contracts explain
+better than today's model, and gather what the document now defines per kind in six places; "only the queue is
+erased" does not hold, because guards (`on_command(io, &Command)`), `State.readings`, `Event::Changed`, the
+protocol and the description (`TargetInfo`) also carry every kind; wording proposal: "kind" and "what a target
+takes / reports" instead of "verb" or "trait". Checked against `ethercat-port/src/types.rs`: correct. Claude's
+correction, told to the user: every channel across the port becomes one typed channel per kind, not one erased
+queue. Nothing built or decided; no reply sent.
+
+**Trait approved in principle; names and the queues (2026-12-21).** You: "The proposed trait sounds good, but I
+would take a different less general name, as "Kind" doesn't tell a reader anything about its function. I would
+also rename "Reading" to something else for the same reason. I don't really like the idea of having multiple
+queues in the port, but that may be difficult to work around." Answered in the chat, nothing built: names
+proposed (`TargetInterface` with `Command` and `Status`, alternatives listed); one queue is possible with a
+fixed-size cell in place of `Value`, at the price of a type check when a command is taken and two `unsafe`
+functions. Recorded as point 21 of `server-architecture.unsettled.md`. For the explanation session at the next
+call-in: its wording proposal used "kind", which you do not want as the name.
+
+**Rust's own mechanism (2026-12-21).** You: "Doesn't rust already have a mechanism for this?" Answered in the
+chat, nothing built: `std::any::Any` is that mechanism, usable without `unsafe` or heap wherever a value is
+borrowed (cycle to driver, guards, a function block's set) and for the state's slots allocated at the start;
+only a value that moves through a ring (command in, change out) needs a `Box` or an inline cell, which the
+standard library does not have.
