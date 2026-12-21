@@ -150,8 +150,8 @@ fn on_interface(
     config: Config,
     options: &Options,
 ) -> Result<(Trace, Result<(), String>), String> {
-    let bus =
-        ethercat_realtime::EthercrabBus::open(interface).map_err(|error| error.to_string())?;
+    let bus = ethercat_realtime::EthercrabBus::open(interface, None)
+        .map_err(|error| error.to_string())?;
     Ok(run(config, bus, options))
 }
 

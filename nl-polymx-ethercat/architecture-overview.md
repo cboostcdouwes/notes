@@ -1,0 +1,395 @@
+# The split EtherCAT server in half an hour
+
+For readers who know the 0.0.5 server. It starts with the whole design on one page, then follows a command
+from a client to the wire and back, then takes each part in turn.
+
+This is a guide, not the reference. Interfaces, names and values live in their sources, and the text names the
+source rather than repeating them:
+
+- `server-architecture.md`: what is settled. Sections are named in italics, e.g. *The port*.
+- `server-architecture.unsettled.md`: what is still being designed. Its open points are cited as "open point N".
+- `function-blocks.draft/`: the draft code that runs in tests on a simulated ring.
+
+Marks used here:
+
+| Mark | Meaning |
+|---|---|
+| (none) | Settled in `server-architecture.md` |
+| **Draft** | Built in the draft and tested, not decided. It may change. |
+| **Leaning** | The user's stated preference, not decided |
+| **Open** | Not decided. Where it is discussed is named. |
+
+Names in code are provisional unless the settled document lists them as settled.
+
+## 1. The whole design on one page
+
+![](server-runtime.svg)
+
+**The problem it solves.** In 0.0.5 the gRPC handlers call driver methods while the cycle thread calls
+`update()` on the same drivers. Every driver locks its state, and a slow handler can delay the cycle. Logic
+that must react within a cycle has no place to run: a client is too slow for it, and adding it to the cycle
+makes one more party to the locks.
+
+**The cut.** One server process, cut into parts that share one interface:
+
+- **The realtime part** is one thread, the cycle thread. It owns the bus, every driver and the machine's
+  realtime logic, so nothing in it takes a lock.
+- **The front end** serves clients over a protocol, gRPC or another. It never touches a driver.
+- **The port** sits between them. Commands go down, and state and events come up. Nothing the cycle does
+  on the port waits for the front end.
+
+**Generic server, machine crate.** The generic server knows no machine. A machine has a small crate of its
+own. That crate holds its `main`, its function blocks (Rust closures that run in the cycle) and its machine
+file. `main` builds the server from the generic crates and starts it.
+
+**Six statements that carry the rest:**
+
+1. Everything that touches hardware happens on the cycle thread, in a fixed order, once per period.
+2. A client's command is a message. The cycle takes it at the start of a period, decides it, and answers
+   with an outcome that names the period.
+3. Machine logic that must react within a cycle is a function block, not a client and not a machine-file
+   rule.
+4. A driver speaks its device's values only. What a value means (inverted, in mm, behind a linkage) is a
+   conversion the machine attaches, applied by the cycle.
+5. Tests run the real drivers against simulated devices, through the same bus interface as the real ring.
+6. The machine's own abstractions (the light lift as one axis, the lights' curve) sit above the port, in
+   the front end or a layer next to it, never inside the cycle. **Open**: how that layer looks.
+
+What it costs: the answer to a write comes up to about one period later than in 0.0.5, a handler can no
+longer ask a driver anything directly, and the boundary between the generic server and a machine's crate must
+be kept, with versions on both sides.
+
+## 2. One cycle
+
+![](server-cycle.svg)
+
+Every period the cycle thread does six steps, always in this order (*One cycle*):
+
+1. **Exchange.** One process-data exchange with the whole ring.
+2. **Decode.** Each driver reads its device's input bytes and updates its readings. If the exchange failed,
+   no device is decoded. Readings that come from the ring then count as not known, and keep the period they
+   were last fresh in.
+3. **Commands.** Each queued command passes the checks and the guards, then goes to its target (section 3).
+4. **Cycle functions and sequences**, in the order the machine added them. They also run when the exchange
+   failed.
+5. **Encode.** Each driver writes its device's output bytes for the next exchange.
+6. **Publish.** The whole state of this period, and its events, go to the port.
+
+Two timing facts follow from the order:
+
+- A function block sees an input one exchange after it changed. What it sets leaves with the next exchange.
+- What a cycle function sets in step 4 overrides what a command set in step 3 in the same period. The last
+  set wins.
+
+The cycle runs whether or not any client is connected. Function blocks, sequences and supervision keep
+running when no command arrives and when the front end stalls.
+
+## 3. A command, end to end
+
+This is the path that 0.0.5's "handler calls driver" becomes. The example: a client closes a clamp (a digital
+output) and moves the sled (an axis).
+
+**In the front end.** The client names the target. The front end resolved that name to a target number once,
+from the port's description. It builds a `Command { id, target, value }` and calls `submit`, which never
+blocks. A full queue returns `Full`, and the command stays with the front end. The settled rule is that a full
+queue is an error: the cycle fell further behind than the machine allows. **Leaning**: the client gets more
+latency, not a rejection, so the front end holds the command and retries. **Open**: how long it waits, and what
+happens to a command whose client stopped waiting (*Front end and clients* in the unsettled file).
+
+**Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, which takes up to one
+period.
+
+**In step 3, in this order** (**Draft**: the order is the draft's, `apply` in
+`ethercat-realtime/src/cycle.rs`; the settled document gives no order):
+
+1. **General checks**, the same for every target. The ring must match the configuration
+   (`RingMismatch`). The target must exist (`UnknownTarget`), be writable (`ReadOnly`) and take this kind of
+   value (`WrongValueKind`). While the ring is not exchanging, the driver is asked whether it can take the
+   value anyway, and if not the command is rejected with `NotExchanging`.
+2. **The guards**, every `on_command` function in the order added. The first refusal ends the command, with
+   the guard's name and reason.
+3. **The core** (`Core::to_device` in `io.rs`). It applies three checks, then the conversion:
+   - an axis rejects a command it does not have (`NoSuchCommand`; a stop is always taken);
+   - the value must be within the target's limits;
+   - a move by a distance is turned into a move to a position;
+   - the conversion turns the value into the device's value, which is checked against the driver's limits.
+4. **Dispatch.** A binding table maps every target to its owner and its local number on that owner. The
+   owner is either a device slot or the reading itself:
+   - **A device's target** (the clamp, the sled): the core calls `apply(local, value)` on that device's
+     driver. The driver stores what it must send: an output bit, or the axis's next setpoints and state
+     machine. It can still reject with its own reason.
+   - **A virtual signal**: the value is stored in the readings at once.
+
+**Back out.** Step 5 encodes the driver's stored values into the device's output bytes, and the next
+exchange carries them. For the sled, the driver's state machine produces control word and setpoints over
+the following cycles until the move is done. The axis reading shows progress every period.
+
+**The outcome.** Every command the cycle takes gets exactly one outcome: `Applied`, or `Rejected` with a
+reason. It arrives as an event, and the front end routes it to the client that sent the command.
+
+- The settled document says the outcome is published in step 6 of the cycle that took the command.
+- **Draft**: a virtual signal is answered in that cycle. A device's target is answered in the cycle whose
+  exchange carried the value, one period later.
+- **Open**: what "applied" means (open point 13, and *The port: open points*). Either way, a cycle function
+  that sets the target again later does not change the outcome.
+
+A guard is the only part of a machine's code that rejects a command. A cycle function that overrules clients
+on a target therefore comes with a guard on that target, so that clients are told (*Function blocks*, the
+rules).
+
+## 4. The port
+
+The port is the only interface between the realtime part and the front end, and the one most worth
+understanding exactly. It is defined in *The port*, with its types, and in the draft's `ethercat-port`
+crate. It has five channels:
+
+| Channel | Direction | Mechanism |
+|---|---|---|
+| Description | up, once | Fixed after the start: every target with its name, kind, limits and unit; the function blocks; the boot id; differences between the ring and the configuration |
+| Commands | down | Bounded queue, one writer, one reader; `submit` never blocks |
+| State | up, every period | Latest value: the reader gets one whole period and may skip periods |
+| Events | up | Bounded queue: outcomes and changes, in order. An outcome always has a reserved slot; a dropped change is counted |
+| Mailbox | both | SDO requests, served off the cycle by a separate thread |
+
+The rules that make it safe:
+
+- The cycle's end of every channel neither waits nor allocates. A stuck front end cannot delay the cycle.
+- Only owned, plain data crosses. The sides share no lock, reference or callback.
+- Loss is always visible. A full queue returns `Full`, a skipped period shows in the period number, and a
+  dropped change is counted in `events_lost`. Outcomes are never dropped.
+- Targets are numbers. Names are resolved once against the description.
+- Values are a closed set (`Value`). A target's kind fixes which values it takes and which it reports.
+- The queue sizes come from one number: how many periods the machine allows to stay unprocessed. **Draft**:
+  that one setting sizes both queues (`RealtimeConfig::capacities`). **Open**: what a full queue triggers
+  beyond the refusal, and whether one number for both directions is meant.
+
+**What a command is** (decided 2026-12-21, open point 21). A command is one write of one value to one target,
+with one outcome. For an axis, that value is one of the axis's commands. `Value` stays a closed set, so a
+machine cannot add a new kind of target without changing the port. No typed interface per kind is added on
+top of `Value`. What holds for every drive stays in the realtime crate on purpose, so that no driver
+implements those rules for itself: conversions, limits, the command list, a move by a distance. Adding a drive
+changes no code in the core. The core still changes while the axis interface is being settled.
+
+## 5. The front end
+
+The front end is the generic abstraction for serving clients. What is settled about it is short, and most of
+it is a boundary rather than an interface.
+
+**What is settled:**
+
+- A front end is given the port by `main` and serves until shutdown. A server has exactly one, because the
+  port has one owner per side (decided 2026-12-16).
+- It is exchangeable: gRPC, ROS 2 and a plain socket were named, and the split exists partly for this.
+- The protocol has the kinds of target; the names come from the machine (decided 2026-11-11). The front end
+  needs no change for a new machine: a client asks for `Sled` and gets an axis.
+- It never touches a driver. All it knows of the machine is the description, the state and the events.
+
+**What every front end does.** These jobs follow from the port and are the same for every protocol:
+
+1. **Resolve names** to target numbers from the description, once.
+2. **Fan out**: one reader waits on `Updates` and hands each period's state to every client stream. The port
+   has one reader, so the fan-out is the front end's.
+3. **Route outcomes**: keep a ledger from command id to the client waiting for it, and answer that client
+   when the outcome event arrives.
+4. **Hold back-pressure**: keep a command the port refused as full, and decide how long a client waits.
+5. **Answer reads** from the latest state. A reading carries the period it was last fresh in, so a client
+   can see its age.
+
+The prototype's gRPC part (`crates/ethercat-grpc` in `nl-cboost-ethercat-lib`) does these with one pump
+thread that waits on the port and a ledger of outcomes. Its service definition, `proto/ethercat.proto`, has
+calls for each port channel and a handshake. The design carries that part over without having looked at it
+again, but drops its tracking of who holds a guard. Nothing of a front end is built in the draft.
+
+**Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
+disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
+heartbeat virtual signal, a guard and a cycle function (*A client that goes quiet* shows the whole block). A
+stalled front end is covered by the same block, since the heartbeat stops then too.
+
+**The layer above the port.** 0.0.5's gRPC handlers do machine logic: the light lift's two axes as one, the
+lift offset, the lights' curve. In the split design these cannot go into the cycle as conversions or function
+blocks unless they must react within a period. They belong above the port. The user called this "the
+frontend abstraction layer". The PolyMX-specific behaviour is expected there, for instance sending the
+`Enable` that the drivers now wait for (open point 15).
+
+- **Proposed** (`composition-layer.md`, 2026-12-15, not decided): a layer takes the realtime part's port and
+  offers a port of the same shape to the front end. It has its own targets, and splits their commands into
+  commands on real targets and merges the outcomes. A generic server skips it.
+- Its limits are settled by the cycle's design. The layer reacts a period or more late, and not at all while
+  it stalls. **Nothing in it may protect the machine**: that is a guard's or a cycle function's job.
+- It is listed separately from function blocks (open point 16, set apart by the user 2026-12-16).
+
+**Open** for the front end as a whole:
+
+- Its interface beyond "takes the port": how it is stopped, and what `main` does when it ends (open point 9).
+- How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
+  typed configuration of its own (open point after 1).
+- Whether 0.0.5's gRPC interface can stay as a front end, so clients change little (open point 17).
+- The client protocol and the Python client (*TODO* in the settled document).
+- The debug flag that gives clients SDO writes (decided, not built; open point 18).
+
+## 6. Machine logic in the cycle: function blocks
+
+A function block is a machine's code that runs in the cycle (*Function blocks*). It replaces 0.0.5's
+`[[interlock]]` rules and any logic a client is too slow for. It can do everything a client can, on every
+kind of target, axes included, and set what a client cannot.
+
+There is no trait to implement. A machine adds closures to the configuration in `main`:
+
+| Call | Runs | May |
+|---|---|---|
+| `on_cycle` | Every period, step 4 | Read and set any target |
+| `on_command` (a guard) | For every client command, step 3 | Read and set; reject the command |
+| `sequence` | An `async` function resumed once per period | As `on_cycle`, plus wait for periods or a condition |
+
+The rules (*Function blocks*, the rules):
+
+- **Order.** Commands first, each through the guards in the order added; then cycle functions and sequences
+  in the order added. The last `set` in a period wins, so a function that must have the last word is added
+  last. The configuration code reads in the order it runs.
+- **A function's own `set` is not a command.** It passes no guard: code in the cycle is trusted.
+- **An input that is not known reads as nothing**, after a failed exchange for instance. Each function
+  decides what that means. Outputs and virtual signals are always known.
+- **Realtime rules.** No blocking, no allocating, bounded work per period. Only review and tests enforce
+  them.
+- **Few and careful.** Most work belongs in clients.
+
+**Virtual signals** connect clients and function blocks (*Virtual signals*). A virtual signal is a value no
+terminal backs. It is read-only for clients, or client-writable, in which case a client's write is a command
+that passes the guards. A client switches a function block on through one, and two function blocks share
+state through one. After a restart every virtual signal is back at its initial value. The server does not
+track who wrote one.
+
+**What a function block is not for:** an axis's travel. The machine states travel as a limit on the axis, the
+cycle rejects a move beyond it, and the drive's own limit is the backstop. A guard is for a limit that depends
+on something else, such as no travel past a position while the flipper is up.
+
+## 7. Values and their meaning
+
+**Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
+function to a signal: `Inverted`, `Linear`, or its own, such as a linkage. Function blocks and clients see the
+converted value under the signal's one name, so a guard and a client never disagree. The cycle applies the
+conversion at every read and write. For an axis it converts moves only; a stop or a home reaches the drive as
+given.
+
+**Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
+the machine states what its mechanics fix, in the signal's unit. The cycle checks both in one place. A value
+outside a limit is rejected, never lowered as 0.0.5 lowers a speed. An axis without stated travel has none,
+which suits a rotary table.
+
+**The axis interface is opaque** (decided 2026-12-21, open point 15). Clients and function blocks should not
+need to know which drive is fitted, so two drives with the same capabilities can be swapped with only a
+machine-file edit. Drivers implement as much of the interface as they can. Settled and **Draft** together:
+
+- One command set for every drive (`AxisCommand` in the draft's `ethercat-port/src/types.rs`). A command a
+  drive lacks is rejected (`NoSuchCommand`), and the machine can make the start refuse a drive that lacks a
+  command it uses.
+- **Draft**: the power stage stays off until `Enable`, on every driver.
+- **Draft**: one set of refusals and condition codes for every drive (`AxisRefusal`, `axis_condition`).
+- **Draft**: relative moves and endless axes are built above the drivers, on moves to a position. This keeps
+  them the same on every drive.
+- Where the two built drivers still differ through the interface is listed under open point 15.
+
+## 8. Drivers and the bus
+
+**The device family interface** is not settled: the settled document has it as a TODO, and the draft's
+interface was tried, never chosen (open point 8). What the draft does, so that "a driver" is concrete:
+
+- A **device family** is a crate per vendor or device class, with the drivers and their simulated devices
+  (`ethercat-devices-beckhoff`, `-jat`, `-ls`, `-iolink` in the draft). It knows its hardware and nothing of
+  signal names or the machine.
+- A **driver** implements the `Device` trait (`ethercat-realtime/src/device.rs`). It configures its device at
+  the start, decodes input bytes into readings, applies a command, and encodes output bytes. It may also ask
+  for SDO transfers while the cycle runs, answered in a later period.
+- The cycle holds one **slot** per device: the driver, its ring position, its input and output byte buffers,
+  and the targets it owns. Decode, apply and encode all go through the slot, all on the cycle thread.
+
+**The bus** (*The bus*) is one interface with two implementations: the real ring through EtherCrab, and a
+simulated ring. Nothing outside the real implementation names an EtherCrab type.
+
+- The start is a fixed order: discover the ring (PRE-OP), let the devices configure themselves over SDO, lay
+  out the process image from what they declare, then SAFE-OP and OP. During the start, SDO access may block.
+- Each period has one exchange for the whole ring. An exchange that not every device acknowledged is an
+  error, and it must not allocate.
+- While the cycle runs, SDO goes through a separate mailbox handle, used by the mailbox thread and never by
+  the cycle thread.
+- Distributed clocks are postponed. Adding them changes only the bus and the cycle's wait.
+
+**SDO for clients**: only on a server started with a debug flag. In production clients have none (decided
+2026-12-21, not built).
+
+## 9. A machine's crate and its `main`
+
+*The parts* lists the crates. A machine's crate takes these from the generic server: the machine-file utility,
+the device families, the realtime part, a front end, and the test kit. It writes its own `main`, its function
+blocks, its machine file and their tests.
+
+`main` builds everything as local values; nothing calls back into it (*A machine's server: `main`*):
+
+1. Read the arguments.
+2. The machine-file utility turns the file into a configuration, given the device families the file may
+   name. The bus is not touched, so a machine file can be checked without hardware.
+3. Attach conversions and limits, and add function blocks, in code.
+4. Open a bus: the real ring, or a simulated one.
+5. Start the realtime part. This returns the port and a handle on the cycle thread.
+6. Hand the port to the front end, which serves until shutdown.
+7. Stop the cycle thread.
+
+**The machine file** stays, so rewiring needs no rebuild: which signal is on which channel, and its name, are
+in the file. What changes is who reads it. The realtime part depends on no file format and only sees a
+configuration built by code. Each device family's configuration is a plain Rust type, and the file's keys for
+a device are that type's field names (*The machine file*). Function blocks, axis limits and supervision are
+the machine crate's own, not the file's.
+
+**Open**: the file's format and where the ring's devices are listed; what happens when the ring does not
+match the configuration (open point 1).
+
+## 10. Testing without hardware
+
+*Testing without hardware*: the whole stack runs on the real driver code, with a simulated device per model
+below each driver and a simulated ring as the bus. A test builds a configuration, steps the cycle one period
+at a time, sets simulated inputs, and checks readings, outcomes and the bytes the drivers wrote. The generic
+server and a machine's function blocks are each tested on their own. 0.0.5's `Simulated` driver goes away.
+
+## 11. From 0.0.5
+
+*Where each piece of 0.0.5 goes* maps every part of 0.0.5 to its place in the split server. The changes most
+likely to surprise someone who knows 0.0.5:
+
+- A handler no longer gets a driver's answer at once. It gets an outcome event up to about a period later.
+- `[[interlock]]` becomes a guard in code. Sessions, leases, heartbeats and fallbacks leave the generic
+  server and become a function block a machine may add.
+- `active_low` and `uu_per_mm` leave the drivers and become conversions.
+- A speed above the maximum is rejected, not lowered.
+- Device profile files become code in the driver.
+- One gRPC service per device becomes named targets of a fixed set of kinds.
+
+## 12. What is open
+
+The settled document's TODO headings, and the unsettled file's open points, in the order a reader meets
+them above:
+
+| Area | Where |
+|---|---|
+| What "applied" means, and when its outcome is published | open point 13; *The port: open points* |
+| What a full queue triggers | *The port: open points* |
+| The front end's interface, the client protocol, the Python client | open points 9, 17; *Front end and clients* |
+| The layer above the port for machine logic | open point 16; `composition-layer.md` |
+| What the front end gets from the machine file | the open point after 1 |
+| A stop path from machine protection to the hardware | open point 11 |
+| Several writes taken in one period or not at all | open point 12 |
+| The event queue running over | open point 14 |
+| Failures and who notices them | *Failures* in the unsettled file |
+| The device family interface | open point 8 |
+| The machine file's format; a ring that does not match | open point 1; *The start* |
+| Axis behaviour the port has no place for yet | open point 15 |
+| SDO writes for clients behind a debug flag | open point 18 |
+| Converting 0.0.5 step by step | *TODO* in the settled document |
+
+## Upkeep
+
+Kept current by the explanation session (`explainability-brief.md`) whenever a design decision changes
+something above. The sources stay the authority: where this guide and a source disagree, the source is
+right and this guide is out of date.
+
+Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
+on 2026-12-21.

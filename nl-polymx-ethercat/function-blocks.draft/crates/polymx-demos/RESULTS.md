@@ -120,3 +120,52 @@ The coupler has no mailbox, and EtherCrab refuses such a read before it sends a 
 covers the port's queue, the mailbox thread and the reply's way back, and no CoE traffic. On the
 simulated ring the same lines give an object's bytes (`sdo 3 0x1018 2` on `config/machine.toml`:
 the product code) and an abort code for an object the device does not have.
+
+## 2026-12-21, where the late cycle starts come from
+
+Coalescing off, `--priority 80`, 125 µs, 20 s per run. "Busy" is one `SCHED_OTHER` busy-loop
+pinned to each of the 12 cores, started after the thread priorities were set; the TX/RX thread
+set with `chrt -f -p 79` 1.5 s after the start.
+
+| TX/RX thread | Load | Cycles overrun | Longest between two cycles in a row |
+|---|---|---|---|
+| `SCHED_OTHER` | busy | 13140 | 5.18 ms |
+| `SCHED_FIFO` 79 | busy | 4 and 2 | 422 and 315 µs |
+| `SCHED_OTHER` | idle | 34 | 885 µs |
+| `SCHED_FIFO` 79 | idle | 23 | 536 µs |
+
+The same without EtherCAT, a scratch C program: a `SCHED_FIFO` 80 thread wakes every 125 µs at
+an absolute deadline, wakes a second thread through an eventfd and waits for its answer, as the
+cycle thread waits for the TX/RX thread.
+
+| Second thread | Load | Longest round trip | Round trips over 1 ms |
+|---|---|---|---|
+| none (wake-up only) | idle / busy | 156 µs / 38 µs late | 0 / 0 |
+| `SCHED_OTHER` | idle, four runs | 2.8 ms, then 0.30, 0.27, 0.41 ms | 2, then 0 |
+| `SCHED_OTHER` | busy | 5.4 ms | 124 |
+| `SCHED_FIFO` 79 | idle, four runs | 0.29 to 0.39 ms | 0 |
+| `SCHED_FIFO` 79 | busy | 14 µs | 0 |
+
+- **The milliseconds:** every exchange waits for the TX/RX thread, and the draft leaves it under
+  `SCHED_OTHER`. When another runnable task shares its core, it waits for that task's time slice;
+  how often depends on what else the PC runs, hence the spread between runs.
+- **The rest, up to about 0.5 ms, only when the PC is idle:** the busy-loops remove it. That fits the
+  wake-up of idle cores: C2 and C3 on this CPU list 151 and 1034 µs exit latency, governor
+  `powersave`. Not confirmed: holding `/dev/cpu_dma_latency` at 0 needs root.
+- Not shown to matter: `ksoftirqd/4` (the card's interrupt is on CPU 4; busy-loops everywhere but CPU 4
+  still gave milliseconds while the TX/RX thread was `SCHED_OTHER`) and the `async-io` thread
+  (realtime as well, no change). Both checks predate the fix to the measurement and were not
+  repeated with it.
+- The earlier TX/RX-thread check above ran without load, so it saw mostly the idle part.
+
+**Idle-state wake-ups confirmed** (the user, 2026-12-21, as root): the scratch program with a
+`SCHED_FIFO` second thread and `/dev/cpu_dma_latency` held at 0, PC idle: longest round trip
+88.8 µs, none over 0.1 ms (0.27 to 0.41 ms without). Wake-ups: 3 over 0.1 ms, longest 255 µs.
+
+**With the TX/RX thread under `SCHED_FIFO`** (`EthercrabBus::open` takes the cycle thread's
+priority, 80 here; nothing set from outside), same runs:
+
+| Load | Cycles overrun | Longest between two cycles in a row |
+|---|---|---|
+| busy | 27 | 533 µs |
+| idle | 13 | 348 µs |

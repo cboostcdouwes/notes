@@ -113,6 +113,7 @@ the choice.
 | D16 | A machine's own repo adds support for a device without a release of the generic part | Not needed as far as the user sees now | user, round 2: "I'm unsure of the implications of the choice. My gut feeling is that it's fine for the generic repo to hold all device drivers, possibly in a separate crate or a crate per manufacturer." | won't for now | no (a gut feeling; implications explained after the answer) |
 | D15 | The simulated devices can be driven by a simulation of the whole machine (a digital twin) | "it would be nice for the simulated drivers to be able to talk to a digital twin of sorts, some kind of simulation program of the full machine" | user, round 1: "This may be separate from this decision" | won't for now; comes back with a decision on machine simulation. The design should not block it: whatever sets a simulated device's inputs from a test must be reachable from another program | yes (2026-12-14) |
 | D11 | Runtime-loadable drivers | No machine needs them | `generic-polymx-split.md` W1 (assumption) | won't | no |
+| D19 | A machine's own repo adds a new kind of target without a change to the shared port | Not needed | user, 2026-12-21: "A machine does not have to add a target", in answer to "Must a machine's own repository be able to add a new kind of target without a change to the shared port?" | won't | yes (2026-12-21) |
 
 ## Options
 

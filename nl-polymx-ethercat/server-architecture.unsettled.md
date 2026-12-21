@@ -546,6 +546,113 @@ a function block (`server-architecture.md`, *A client that goes quiet*).
 
 The proposal's text is not edited for any of this.
 
+## Proposal: the axis's logic outside the realtime crate
+
+Asked by you on 2026-12-21 ("work it out"), after "Right now it seems a lot of work is being done in the core
+crate for driver support". **Claude's proposal, nothing built, nothing decided.** `Value` stays closed (point
+21), so the port keeps the axis's types; this is about the logic.
+
+**Your objection** (2026-12-21): "This doesn't seem ideal either as it breaks the single interface and
+introduces new concepts for the axis". Claude agrees and recommends not taking it: with the kinds closed and
+the axis one of them, what holds for every drive belongs in the core, and the core's recent changes were the
+axis's interface being designed, not support for one drive. Kept below as the record of what was weighed.
+
+**Decided** by you (2026-12-21): "Yes, leave the axis's logic in the realtime crate". Nothing below is built
+or to be built.
+
+What is in the realtime crate today, read from the draft:
+
+| Where | What | Goes to |
+|---|---|---|
+| `convert.rs` | `AxisConversion`, `Linear`, the endless axis's conversion, `AxisMode`, `Direction` | axis crate, machine side |
+| `cycle.rs`, at the start | building the endless conversion from mode and scale; comparing `Stated` with `Taken`; the command list of an axis | axis crate: the first on the machine side, the other two on the driver side |
+| `io.rs`, per command | rejecting a command the axis lacks; a move by a distance made into a move to a position; where the last move ends (`AxisReading::target`) | axis crate, driver side |
+| `config.rs` | `AxisSetup`, `Config::configure` | axis crate, machine side |
+
+What the realtime crate keeps, each general and without knowledge of what an axis does:
+
+1. Limits per quantity of a target, checked before and after the conversion (as now).
+2. One conversion hook per target, stateless, over `Value`:
+   ```rust
+   // ethercat-realtime. Provisional names.
+   pub trait Conversion: Send + 'static {
+       fn unit(&self) -> Option<&'static str>;
+       fn from_device(&self, value: Value) -> Value;
+       fn to_device(&self, value: Value, now: Value) -> Result<Value, Reason>;
+       fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
+       fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
+   }
+   ```
+   It replaces the closed `Conversion::{Digital, Axis}`. A conversion still fits only the handle of its kind,
+   checked by the compiler.
+3. What the machine states about a target, passed to its driver unread. `Stated` stays plain data (limits,
+   turn, kept reference, and now the stated commands); `Device::stated` answers `Result<(), String>`. `Taken`
+   goes: the driver's side does the comparing.
+
+The new crate, `ethercat-axis` (provisional name), depends on the realtime crate; the drive crates and a
+machine's crate depend on it. Two halves:
+
+- **Machine side: units.** `Linear`, the endless conversion, and one call per axis:
+  ```rust
+  use ethercat_axis::{AxisSetup, Linear, configure};
+  configure(&mut config, sled, AxisSetup { scale: Some(Linear::new(uu_per_mm, "mm")), ..Default::default() });
+  configure(&mut config, light, AxisSetup { keeps_reference: true, ..Default::default() });
+  config.limit(sled, Quantity::Position, travel);            // unchanged, general
+  ```
+  It attaches the conversion and states the facts. The scale becomes part of the setup because an endless
+  axis's conversion is built from both, which the cycle's start does today.
+- **Driver side: behaviour.** One value per axis that a drive's driver owns and calls at three places:
+  ```rust
+  // Provisional names.
+  pub struct AxisPart { /* the commands the drive takes, what the machine stated, where the last move ends */ }
+  impl AxisPart {
+      /// In `Device::stated`. An `Err` is a problem of the configuration: a kept reference the drive
+      /// does not keep, a stated command it does not take.
+      pub fn stated(&mut self, stated: &Stated) -> Result<(), String>;
+      /// In `Device::apply`, first. Rejects a command the axis lacks; a move by a distance comes out as
+      /// the move to the position it ends at, held to the position's limits.
+      pub fn command(&mut self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
+      /// Where the driver sets its reading: fills in where the last move ends.
+      pub fn reading(&mut self, reading: AxisReading) -> AxisReading;
+  }
+  ```
+  One sentence each: a conversion changes units; the axis part makes every drive behave the same.
+
+What it costs:
+
+- The cycle no longer enforces the command list and the move by a distance for every driver; a driver that
+  does not use `AxisPart` lacks them. Proposed against that: one set of tests of the axis's rules in the axis
+  crate, which every drive crate runs against its simulated drive. The two drivers test those rules
+  separately today, under different names.
+- A move by a distance is resolved in the drive's units, so its end position is checked against the limits
+  in `AxisPart`, not in the cycle: a second place where a limit is checked.
+- A machine's `main` calls `configure` from the axis crate instead of `config.convert` and
+  `config.configure` for an axis.
+- Unverified until built: that the endless axis behaves the same with where its last move ends kept on the
+  driver's side.
+
+Alternatives weighed:
+
+- A stateful hook per target in the cycle, above the driver, holding all of it. Keeps the cycle's
+  enforcement; the hook then needs the driver's answers, so the cycle has to carry them both ways. More
+  surface in the core than the above.
+- Only the conversions move (the largest part) and the per-command logic stays in the cycle. Smaller step, no
+  loss of enforcement; the core keeps about eighty lines that know axis commands.
+- Only files move within the realtime crate. No gain for the core.
+
+Proposed steps, each a step of its own in the trial:
+
+1. The conversion hook; `Linear`, the endless conversion, `AxisSetup` and `configure` in the new crate.
+2. `AxisPart` with the command list, the move by a distance and where the last move ends; `Taken`, and the
+   cycle's lists per axis, removed.
+3. The axis's rules as one set of tests that both drive crates run.
+4. A separate decision, not part of this: the power stage, hold and resume, speed changes and homing as
+   shared code in the axis crate, which the two drivers now each implement. It would end the differences
+   listed under point 15.
+
+**Open**: whether the per-command logic leaves the cycle (step 2) or stays; whether the scale becomes part of
+the axis's setup.
+
 ## Open points
 
 In a proposed order of discussion: first what the interfaces above still leave undecided, then the larger
@@ -741,7 +848,22 @@ From the review sheet:
     name, as "Kind" doesn't tell a reader anything about its function. I would also rename "Reading" to
     something else for the same reason. I don't really like the idea of having multiple queues in the port,
     but that may be difficult to work around."
-    **Open**: both names; one queue with a fixed-size cell in place of `Value` (a type check per command
+    You, later on 2026-12-21, on carrying values of any kind through the port: "This type erasure seems
+    like it would cause more problems than it would solve". Claude agrees: what changes often is the
+    content of one kind (the axis's commands), not the set of kinds, and erasure only helps the second.
+    Proposed instead, not decided: `Value` stays closed; the trait gives typed handles at every use over
+    it; the axis's types get their own file or crate and its logic leaves the realtime crate.
+    **Decided** by you (2026-12-21): "A machine does not have to add a target", asked whether a machine's
+    repository must be able to add a new kind of target without a change to the shared port. So `Value`
+    stays a closed set and no value of an unknown kind is carried through the port (requirement D19 in
+    `device-support-growth.md`).
+    Names, you (2026-12-21): "The names are otherwise fine", on `TargetInterface` with `Command` and
+    `Status`, sent while asking "Does the trait add any actual improvement over just using the value
+    enum?". Claude's answer: little over a closed `Value`; recommended not to add it. Whether it is built
+    is open, so the names hold only if it is.
+    **Decided** by you (2026-12-21): "Yes, leave the axis's logic in the realtime crate". With `Value`
+    closed and no trait added, the draft stays as it is: this point leaves nothing to build.
+    The lines below are from before those statements and no longer open: both names; one queue with a fixed-size cell in place of `Value` (a type check per command
     when it is taken, two `unsafe` functions) against one typed queue per kind; guards registered per
     target; the client protocol's kinds (decision of 2026-11-11), which this reopens. The explanation
     session's review of 2026-12-21 is in `device-support-growth.rounds.md`.

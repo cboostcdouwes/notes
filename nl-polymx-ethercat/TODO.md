@@ -17,14 +17,18 @@
 - [ ] ECOMODUL bench unit: a new setpoint with Change Set Immediately during a move (its move with
       speed changes rests on it)
 - [ ] PolyMX front end: send `Enable` for the sled (every axis's power stage waits for it)
+- [x] The axis's logic stays in the realtime crate (decided 2026-12-21;
+      [record](server-architecture.unsettled.md#proposal-the-axiss-logic-outside-the-realtime-crate))
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure
 - [ ] Decide: capability launcher into the repository ([README](capability-launcher.draft/README.md))
-- [ ] Bench: late cycle starts, fault paths, a CoE device ([results](function-blocks.draft/crates/polymx-demos/RESULTS.md))
+- [ ] Bench: what to do about idle-state wake-ups (`/dev/cpu_dma_latency` needs root), fault paths, a CoE
+      device ([results](function-blocks.draft/crates/polymx-demos/RESULTS.md))
 - [ ] Ring loopback: 3 ms between edges ([results](old/ring-loopback.spike/RESULTS.md))
 - [ ] Rig `igb`: keep `rx-usecs 0` across reboots
-- [ ] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
+- [x] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
+- [ ] Keep [architecture-overview.md](architecture-overview.md) current after each design change; its last check date is at its end
 
 ## JAT ECOMODUL axis ([HANDOFF.md](ecomodul/HANDOFF.md))
 

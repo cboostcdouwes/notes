@@ -58,8 +58,8 @@ outputs. The file does not name them, so they stay off.
 
        ./sorter machine.toml --interface <interface> [--priority <1-99>]
 
-   `--priority` runs the cycle thread under `SCHED_FIFO` with all memory locked, and needs the
-   rights for both.
+   `--priority` runs the cycle thread and the TX/RX thread under `SCHED_FIFO` with all memory
+   locked, and needs the rights for both.
 5. `quit` or Ctrl-C ends it: the closing commands are sent (the comet goes dark), the cycle stops,
    and the terminals' own watchdogs switch off whatever output was still on.
 6. Start the production server again.

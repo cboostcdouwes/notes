@@ -31,6 +31,8 @@ One session, called in after each design change and on request. It works in thre
    edits the design to fit the proposal.
 3. **It keeps the explaining material in step with the design:**
    - the order of the design document and a one-page "how it behaves" section;
+   - [architecture-overview.md](architecture-overview.md): the whole architecture, the front end included, for a
+     reader who knows 0.0.5, in about half an hour (asked by the user 2026-12-21);
    - the slide deck: https://claude.ai/artifact/ENh8jY8mfjtHj2YxsY99Pj
    - the architecture map: https://claude.ai/artifact/2PGuKgFja5XLPF9BbqNbrQ
      ([architecture-map/README.md](architecture-map/README.md) says how to rebuild it).

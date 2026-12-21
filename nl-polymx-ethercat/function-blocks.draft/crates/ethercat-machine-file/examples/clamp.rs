@@ -3,8 +3,8 @@
 //! local values of `main`; nothing calls `main`'s code back.
 //!
 //! This one runs on a simulated ring, so it needs no hardware. A machine on its ring opens
-//! `EthercrabBus::open(interface)` where this opens the `SimBus`, and hands the port to its
-//! front end where this prints a reading.
+//! `EthercrabBus::open(interface, priority)` where this opens the `SimBus`, and hands the port
+//! to its front end where this prints a reading.
 //!
 //! `cargo run --offline -p ethercat-machine-file --example clamp [machine file]`
 

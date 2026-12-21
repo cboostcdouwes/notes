@@ -174,19 +174,66 @@ fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
                 return Err(format!("pinning to core {core}: {}", errno()));
             }
         }
-        if let Some(priority) = config.priority {
-            // Zeroed, then one field: musl's `sched_param` has more fields than glibc's.
-            let mut param: libc::sched_param = std::mem::zeroed();
-            param.sched_priority = priority;
-            let error = libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param);
-            if error != 0 {
-                return Err(format!(
-                    "SCHED_FIFO priority {priority}: {}",
-                    std::io::Error::from_raw_os_error(error)
-                ));
-            }
-        }
     }
+    if let Some(priority) = config.priority {
+        set_fifo(priority)?;
+    }
+    Ok(())
+}
+
+/// Puts the calling thread under `SCHED_FIFO` at `priority`.
+#[cfg(target_os = "linux")]
+fn set_fifo(priority: i32) -> Result<(), String> {
+    // SAFETY: a plain libc call on the current thread with an initialised argument.
+    let error = unsafe {
+        // Zeroed, then one field: musl's `sched_param` has more fields than glibc's.
+        let mut param: libc::sched_param = std::mem::zeroed();
+        param.sched_priority = priority;
+        libc::pthread_setschedparam(libc::pthread_self(), libc::SCHED_FIFO, &param)
+    };
+    if error != 0 {
+        return Err(format!(
+            "SCHED_FIFO priority {priority}: {}",
+            std::io::Error::from_raw_os_error(error)
+        ));
+    }
+    Ok(())
+}
+
+/// Spawns a thread that runs `body` under `SCHED_FIFO` at `priority`, or under the default
+/// scheduler with `None`. Returns once the thread runs at its priority, or with why it could
+/// not; `body` then never runs. Used by the real bus only.
+#[cfg(any(feature = "ethercrab", test))]
+pub(crate) fn spawn_realtime(
+    name: &str,
+    priority: Option<i32>,
+    body: impl FnOnce() + Send + 'static,
+) -> Result<JoinHandle<()>, String> {
+    let (ready_tx, ready_rx) = mpsc::sync_channel(1);
+    let handle = thread::Builder::new()
+        .name(name.into())
+        .spawn(move || {
+            let set = match priority {
+                Some(priority) => set_fifo(priority),
+                None => Ok(()),
+            };
+            let started = set.is_ok();
+            let _ = ready_tx.send(set);
+            if started {
+                body();
+            }
+        })
+        .map_err(|error| format!("spawning the {name} thread: {error}"))?;
+    ready_rx
+        .recv()
+        .map_err(|_| format!("the {name} thread ended during setup"))?
+        .map_err(|error| format!("the {name} thread: {error}"))?;
+    Ok(handle)
+}
+
+#[cfg(all(not(target_os = "linux"), any(feature = "ethercrab", test)))]
+fn set_fifo(_priority: i32) -> Result<(), String> {
+    log::warn!("realtime thread priority is Linux-only; running the thread without it");
     Ok(())
 }
 
@@ -201,7 +248,9 @@ fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::Pacer;
+    use super::{Pacer, spawn_realtime};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     const PERIOD: Duration = Duration::from_millis(10);
@@ -231,5 +280,56 @@ mod tests {
             pacer.advance(start + Duration::from_millis(36)),
             (Duration::from_millis(4), 0)
         );
+    }
+
+    /// The policy and priority of the calling thread.
+    #[cfg(target_os = "linux")]
+    fn scheduling() -> (i32, i32) {
+        let mut policy = 0;
+        // SAFETY: zeroed, then filled in by the call; plain libc on the current thread.
+        let mut param: libc::sched_param = unsafe { std::mem::zeroed() };
+        let error =
+            unsafe { libc::pthread_getschedparam(libc::pthread_self(), &mut policy, &mut param) };
+        assert_eq!(error, 0);
+        (policy, param.sched_priority)
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_thread_without_a_priority_runs_under_the_default_scheduler() {
+        let handle = spawn_realtime("test", None, || {
+            assert_eq!(scheduling().0, libc::SCHED_OTHER)
+        });
+        handle
+            .expect("spawned")
+            .join()
+            .expect("the body's assertion held");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "needs CAP_SYS_NICE: run the test binary through ethercat-launch"]
+    fn a_thread_with_a_priority_runs_its_body_under_sched_fifo_at_that_priority() {
+        let handle = spawn_realtime("test", Some(10), || {
+            assert_eq!(scheduling(), (libc::SCHED_FIFO, 10))
+        });
+        handle
+            .expect("spawned")
+            .join()
+            .expect("the body's assertion held");
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_thread_that_cannot_get_its_priority_is_refused_and_its_body_never_runs() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let body_ran = ran.clone();
+        // Above SCHED_FIFO's highest priority, so refused with or without the capability.
+        let result = spawn_realtime("test", Some(100), move || {
+            body_ran.store(true, Ordering::SeqCst)
+        });
+        let error = result.err().expect("refused");
+        assert!(error.contains("100"), "{error}");
+        assert!(!ran.load(Ordering::SeqCst));
     }
 }

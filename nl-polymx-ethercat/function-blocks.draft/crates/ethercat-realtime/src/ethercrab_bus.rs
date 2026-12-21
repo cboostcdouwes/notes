@@ -102,8 +102,9 @@ pub struct EthercrabMailbox {
 
 impl EthercrabBus {
     /// Opens the network interface and starts the TX/RX thread. Once per process: the PDU
-    /// storage is static.
-    pub fn open(interface: &str) -> Result<EthercrabBus, BusError> {
+    /// storage is static. `priority` is the cycle thread's `SCHED_FIFO` priority; the TX/RX
+    /// thread runs at it too, since every exchange waits for that thread.
+    pub fn open(interface: &str, priority: Option<i32>) -> Result<EthercrabBus, BusError> {
         let (tx, rx, pdu_loop) = PDU_STORAGE
             .try_split()
             .map_err(|_| BusError("the EtherCrab bus can be opened once per process".into()))?;
@@ -119,25 +120,23 @@ impl EthercrabBus {
         )));
 
         let interface = interface.to_owned();
-        std::thread::Builder::new()
-            .name("ethercat-txrx".into())
-            .spawn(move || {
-                #[cfg(target_os = "linux")]
-                let result = ethercrab::std::tx_rx_task_io_uring(&interface, tx, rx).map(drop);
-                #[cfg(target_os = "windows")]
-                let result = ethercrab::std::tx_rx_task_blocking(
-                    &interface,
-                    tx,
-                    rx,
-                    ethercrab::std::TxRxTaskConfig { spinloop: false },
-                )
-                .map(drop);
-                // Ending this thread stops frames; the cycle sees failed exchanges and reports them.
-                if let Err(error) = result {
-                    log::error!("EtherCAT TX/RX on {interface} ended: {error}");
-                }
-            })
-            .map_err(|error| BusError(format!("spawning the TX/RX thread: {error}")))?;
+        crate::runtime::spawn_realtime("ethercat-txrx", priority, move || {
+            #[cfg(target_os = "linux")]
+            let result = ethercrab::std::tx_rx_task_io_uring(&interface, tx, rx).map(drop);
+            #[cfg(target_os = "windows")]
+            let result = ethercrab::std::tx_rx_task_blocking(
+                &interface,
+                tx,
+                rx,
+                ethercrab::std::TxRxTaskConfig { spinloop: false },
+            )
+            .map(drop);
+            // Ending this thread stops frames; the cycle sees failed exchanges and reports them.
+            if let Err(error) = result {
+                log::error!("EtherCAT TX/RX on {interface} ended: {error}");
+            }
+        })
+        .map_err(BusError)?;
         Ok(EthercrabBus {
             main,
             group: Group::Undiscovered,

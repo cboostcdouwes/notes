@@ -1232,3 +1232,51 @@ chat, nothing built: `std::any::Any` is that mechanism, usable without `unsafe` 
 borrowed (cycle to driver, guards, a function block's set) and for the state's slots allocated at the start;
 only a value that moves through a ring (command in, change out) needs a `Box` or an inline cell, which the
 standard library does not have.
+
+**Type erasure weighed (2026-12-21).** You: "This type erasure seems like it would cause more problems than it
+would solve". Answered in the chat, nothing built: agreed. Erasure only buys adding a kind of target without
+editing the port, and the kinds were closed on purpose (2026-11-11); the frequent change is inside one kind.
+Proposed instead: closed `Value`, the trait as typed handles over it, the axis's types in their own file or
+crate, the axis's logic out of the realtime crate. **Open**: whether a machine's repository must be able to add
+a kind of target without a change to the shared port (asked at the start of this research, never answered).
+
+**No new kind of target from a machine (2026-12-21).** Asked: must a machine's own repository be able to add a
+new kind of target without a change to the shared port? You: "A machine does not have to add a target".
+Recorded as requirement D19 (won't) and in point 21 of `server-architecture.unsettled.md`: `Value` stays
+closed, type erasure is dropped. Nothing built. **Open**: the names of the trait and of what a target reports;
+whether to build the trait over the closed `Value`, the axis's types in their own file, and the axis's logic
+outside the realtime crate.
+
+**Does the trait improve on the enum? (2026-12-21).** You: "Does the trait add any actual improvement over just
+using the value enum?" Answered in the chat, nothing built: little. Its reason was to keep open kinds typed;
+over a closed `Value` the exhaustive `match` and the function blocks' existing `Read`/`Set` handles already
+give most of it. Left over: a wrong value kind from a Rust client of the port caught at compile time instead
+of as `WrongValueKind`, typed guards, and one definition per kind; the first two can be had by extending the
+existing handles. Claude's recommendation: no new trait; the step that answers the concern about driver work
+in the core is moving the axis's logic out of the realtime crate.
+
+**Names (2026-12-21).** You, while the previous question was being answered: "The names are otherwise fine".
+Claude's reading: `TargetInterface`, `Command` and `Status` are accepted for the case that the trait is built.
+Recorded in point 21 of `server-architecture.unsettled.md`.
+
+**The axis's logic outside the realtime crate: proposal (2026-12-21).** Asked: work out how the axis's logic
+would leave the realtime crate, as a proposal before building anything? You: "work it out". Written as the
+section *Proposal: the axis's logic outside the realtime crate* of `server-architecture.unsettled.md`: the
+realtime crate keeps limits, one stateless conversion hook over `Value`, and the machine's stated facts passed
+to the driver unread; an `ethercat-axis` crate gets the conversions and the setup (machine side) and an
+`AxisPart` a driver calls (driver side). Nothing built. **Open**: whether the per-command logic leaves the
+cycle; whether the scale becomes part of the axis's setup. Not yet sent to the explanation session: two
+messages went to it within the last hour.
+
+**Objection to moving the axis's logic (2026-12-21).** You: "This doesn't seem ideal either as it breaks the
+single interface and introduces new concepts for the axis". Answered in the chat, nothing built: agreed; the
+proposal's section in `server-architecture.unsettled.md` carries the objection and stays as a record. Claude's
+recommendation: the axis's logic stays in the realtime crate; the measure for the solid core is that adding a
+drive changes no core code, and each core change of 2026-12-17 to 2026-12-21 was a change of the axis's
+interface that you asked for, not support for one drive. **Open**: your confirmation.
+
+**The axis's logic stays in the realtime crate (2026-12-21).** Asked: do you agree to leave the axis's logic in
+the realtime crate? You: "Yes, leave the axis's logic in the realtime crate". Recorded on the proposal's
+section and in point 21 of `server-architecture.unsettled.md`. Outcome of the whole question since "what are
+commands?": `Value` stays closed (D19), no trait is added, nothing moves; the draft is unchanged by it. The
+explanation session is told.

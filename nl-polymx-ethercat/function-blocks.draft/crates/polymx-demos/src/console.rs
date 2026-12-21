@@ -39,7 +39,7 @@ pub enum Ring {
 pub struct Arguments {
     pub machine: PathBuf,
     pub ring: Ring,
-    /// `SCHED_FIFO` priority of the cycle thread, with all memory locked.
+    /// `SCHED_FIFO` priority of the cycle thread and the TX/RX thread, with all memory locked.
     pub priority: Option<i32>,
     /// The demonstration's own options, each a number.
     numbers: HashMap<String, u64>,
@@ -134,7 +134,7 @@ fn start_on_interface(
     config: Config,
     realtime: RealtimeConfig,
 ) -> Result<(Port, ethercat_realtime::CycleThread), Box<dyn Error>> {
-    let bus = ethercat_realtime::EthercrabBus::open(interface)?;
+    let bus = ethercat_realtime::EthercrabBus::open(interface, realtime.priority)?;
     Ok(start(config, bus, realtime)?)
 }
 
