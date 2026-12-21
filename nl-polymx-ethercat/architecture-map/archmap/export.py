@@ -144,6 +144,7 @@ def build_data(
                 "rules": {"must_not_depend": node.must_not_depend, "must_not_use_packages": node.must_not_use_packages},
                 "packages": node.packages,
                 "boundary": node.boundary,
+                "role": node.role,
             }
         )
     for auto in analysis.auto_nodes:
@@ -183,6 +184,7 @@ def build_data(
                 "consumers": interface.consumers,
                 "doc": [s for s in (_section_id(r, documents) for r in interface.doc) if s],
                 "note": interface.note,
+                "shared": interface.shared,
                 "spec": analysis.specs.get(interface.id, []),
                 "uses": sorted(uses, key=lambda u: -u["count"]),
                 "designed": len([i for i in item_ids if i in designed]),

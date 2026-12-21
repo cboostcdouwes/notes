@@ -20,6 +20,10 @@ NODE_KINDS = {
 }
 BOUNDARY_KINDS = {"part", "crate"}
 STATUSES = {"built", "planned", "todo", "external"}
+ROLES = {
+    "wiring",  # puts the other parts together, so it uses all of them: its arrows are drawn faint
+    "tool",  # development and test support: hidden unless the page's view asks for it
+}
 INTERFACE_STATUSES = {"todo", "planned"}
 
 
@@ -47,6 +51,7 @@ class Node:
     packages: list[str]
     collect_externals: bool
     boundary: bool
+    role: str | None
     order: int
 
 
@@ -61,6 +66,7 @@ class Interface:
     status: str | None
     consumers: list[str]
     note: str
+    shared: bool  # types every side names: its uses are listed, not drawn
     order: int
 
 
@@ -143,7 +149,7 @@ def load(path: Path) -> Model:
     nodes: dict[str, Node] = {}
     node_keys = {
         "id", "name", "kind", "parent", "status", "code", "doc", "row", "note", "must_not_depend",
-        "must_not_use_packages", "packages", "collect_externals", "boundary",
+        "must_not_use_packages", "packages", "collect_externals", "boundary", "role",
     }
     for order, raw in enumerate(data.get("node", [])):
         where = f"node {raw.get('id', f'#{order + 1}')}"
@@ -160,6 +166,9 @@ def load(path: Path) -> Model:
         status = raw.get("status")
         if status is not None and status not in STATUSES:
             problems.append(f"{where}: status `{status}` is not one of {sorted(STATUSES)}")
+        role = raw.get("role")
+        if role is not None and role not in ROLES:
+            problems.append(f"{where}: role `{role}` is not one of {sorted(ROLES)}")
         nodes[raw["id"]] = Node(
             id=raw["id"],
             name=raw.get("name", raw["id"]),
@@ -175,6 +184,7 @@ def load(path: Path) -> Model:
             packages=_strings(raw.get("packages"), where, problems),
             collect_externals=bool(raw.get("collect_externals", False)),
             boundary=bool(raw.get("boundary", kind in BOUNDARY_KINDS)),
+            role=role,
             order=order,
         )
     for node in nodes.values():
@@ -194,7 +204,7 @@ def load(path: Path) -> Model:
             current = nodes[current].parent
 
     interfaces: dict[str, Interface] = {}
-    interface_keys = {"id", "name", "owner", "items", "exclude", "doc", "status", "consumers", "note"}
+    interface_keys = {"id", "name", "owner", "items", "exclude", "doc", "status", "consumers", "note", "shared"}
     for order, raw in enumerate(data.get("interface", [])):
         where = f"interface {raw.get('id', f'#{order + 1}')}"
         _keys(raw, interface_keys, where, problems)
@@ -223,6 +233,7 @@ def load(path: Path) -> Model:
             status=status,
             consumers=consumers,
             note=raw.get("note", ""),
+            shared=bool(raw.get("shared", False)),
             order=order,
         )
 

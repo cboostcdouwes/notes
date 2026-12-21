@@ -24,6 +24,7 @@
 - [ ] Bench: late cycle starts, fault paths, a CoE device ([results](function-blocks.draft/crates/polymx-demos/RESULTS.md))
 - [ ] Ring loopback: 3 ms between edges ([results](old/ring-loopback.spike/RESULTS.md))
 - [ ] Rig `igb`: keep `rx-usecs 0` across reboots
+- [ ] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
 
 ## JAT ECOMODUL axis ([HANDOFF.md](ecomodul/HANDOFF.md))
 

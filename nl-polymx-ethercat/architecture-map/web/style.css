@@ -227,4 +227,7 @@ a { color: var(--iface) }
 #canvas .map-label { font-weight: 800; fill: var(--contour); opacity: .85; text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke; stroke: var(--sea); stroke-width: 5px }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
 #canvas .edge.crossing .line { stroke-opacity: .6 }
+#canvas .edge.wiring .line, #canvas .edge.crossing.wiring .line { stroke-opacity: .22 }
+#canvas .edge.wiring:hover .line, #canvas .edge.wiring.sel .line { stroke-opacity: 1 }
+.ln.wiring { border-color: var(--internal); opacity: .5 }
 #canvas .edge.crossing:hover .line, #canvas .edge.crossing.sel .line { stroke-opacity: 1 }

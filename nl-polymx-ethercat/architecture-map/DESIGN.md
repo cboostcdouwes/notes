@@ -62,8 +62,21 @@ each into a buffer of its own and stalled the page.
 the front end and the realtime part, which both use the port crate, put the port below both. In a
 box whose children have `[[flow]]`s between them, only the flows go to the layout, each turned
 away from where data enters the box (a walk from the boxes that outside flows reach; a flow back to a
-box on the walk's path is the way back). Code uses are still drawn there, and decide the order
-inside crates, where no flow runs. A part with no flow is placed apart from the chain.
+box on the walk's path is the way back). Code uses decide the order inside crates, where no flow
+runs. A part with no flow is placed apart from the chain.
+
+**Two views, not one drawing of both.** Flows and code uses between the same parts point in
+opposite directions (port data flows from the front end through the port to the cycle thread; both
+use the port crate), so drawn together they crossed everywhere. The runtime view draws flows and
+leaves out the code uses between parts a flow places; the dependencies view draws only code uses,
+laid out by them, which puts the port at the bottom.
+
+**Not every use is a dependency worth an arrow.** Types every side names (`shared`, such as the
+values crossing the port) are listed on the interface but not drawn between parts, unless a rule
+forbids the use. The crate that wires the parts together (`role = "wiring"`) uses all of them, so
+its arrows are faint until hovered or selected. Development tools and demos (`role = "tool"`) are
+hidden unless asked for. The server's parts are grouped as a reader thinks of them: the client side
+above the port, the cycle thread below it.
 
 **Semantic zoom.** Zooming opens the box under the pointer once it fills a third of the view and
 closes open boxes that have shrunk to a sixth, after the gesture ends; the relayout keeps the box at

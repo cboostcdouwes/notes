@@ -104,6 +104,10 @@ class ModelFile(unittest.TestCase):
         problems = self.problems('[[node]]\nid = "a"\nparent = "b"\n[[node]]\nid = "b"\nparent = "a"\n')
         self.assertTrue(any("loop" in p for p in problems))
 
+    def test_unknown_role_is_a_problem(self):
+        problems = self.problems('[[node]]\nid = "a"\nrole = "boss"\n')
+        self.assertTrue(any("boss" in p for p in problems))
+
     def test_interface_owner_must_be_a_node(self):
         problems = self.problems('[[interface]]\nid = "i"\nowner = "nobody"\n')
         self.assertTrue(any("nobody" in p for p in problems))

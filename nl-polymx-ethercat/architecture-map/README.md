@@ -64,6 +64,8 @@ of each design document; `design`, the key of the one whose Rust blocks define t
   use. Both are checked in the code and in Cargo.toml.
 - `boundary`: whether uses across its edge are checked; the default is true for parts and crates.
 - `packages`, `collect_externals`: where third-party crates are drawn.
+- `role`: `wiring` for a crate that puts the parts together and so uses all of them (its arrows are
+  faint); `tool` for development and test support (hidden unless View → Tools and demos).
 
 `[[interface]]`: a port on its owner's box.
 
@@ -72,13 +74,18 @@ of each design document; `design`, the key of the one whose Rust blocks define t
   `*`. `exclude` takes items out.
 - `doc`: the sections that define it. `status`: `todo` or `planned` when it has no code yet.
 - `consumers`: the nodes meant to use it, drawn while no code does.
+- `shared`: types every side names, such as the values that cross the port. Uses of it are listed in
+  the users' panels, not drawn as arrows, unless a rule forbids the use.
 
-`[[flow]]`: a runtime flow between two nodes, `from`, `to`, `label`. The flows place the boxes:
-in a box whose children have flows between them, the children stand in the flows' order, and a
-child with no flow stands apart. Give a part a flow to put it in the chain.
+`[[flow]]`: a runtime flow between two nodes, `from`, `to`, `label`. In the runtime view the flows
+place the boxes: in a box whose children have flows between them, the children stand in the flows'
+order, and a child with no flow stands apart. Give a part a flow to put it in the chain.
 
 ## The page
 
+- **Two views.** *Runtime* lays out and draws what moves while the server runs: the flows, and code
+  uses only inside boxes no flow orders, such as a crate. *Dependencies* lays out and draws which
+  code uses which, users above what they use. Each draws only the relation it is laid out by.
 - **Zoom.** Scrolling into a box opens it; scrolling out closes boxes that have become small. Double
   click or the `+` opens and closes one. The depth buttons open the model level by level.
 - **Arrows.** Every use of one item by another is lifted to the boxes that are open, one arrow per

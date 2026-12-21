@@ -29,6 +29,10 @@
       <button data-depth="4" title="Modules">Modules</button>
       <button data-depth="9" title="Every item">All</button>
     </div>
+    <div class="group" role="group" aria-label="View">
+      <button data-view="runtime" title="Laid out and drawn by what moves while the server runs">Runtime</button>
+      <button data-view="code" title="Laid out and drawn by which code uses which: users above what they use">Dependencies</button>
+    </div>
     <button id="interface-view" aria-pressed="false" title="Show only what interfaces expose (i)">Interfaces only</button>
     <button id="fit" title="Fit to screen (f)">Fit</button>
     <button id="show-hidden" hidden title="Show every hidden box again"></button>
@@ -37,8 +41,6 @@
       <form id="view-menu" hidden>
         <fieldset>
           <legend>Edges</legend>
-          <label><input type="checkbox" id="opt-uses" checked> Code that uses code</label>
-          <label><input type="checkbox" id="opt-flows" checked> Runtime flows</label>
           <label><input type="checkbox" id="opt-impl"> Trait implementations</label>
           <label><input type="checkbox" id="opt-internal" checked> Uses within a part</label>
         </fieldset>
@@ -46,6 +48,7 @@
           <legend>Items</legend>
           <label><input type="checkbox" id="opt-private" checked> Private items</label>
           <label><input type="checkbox" id="opt-tests"> Tests and examples</label>
+          <label><input type="checkbox" id="opt-tools"> Tools and demos</label>
           <label><input type="checkbox" id="opt-external" checked> Third-party crates</label>
         </fieldset>
         <fieldset>
@@ -99,8 +102,10 @@
         <li><i class="ln forbidden"></i>Use the rules forbid</li>
         <li><i class="ln internal"></i>Use within a part</li>
         <li><i class="ln flow"></i>Runtime flow</li>
+        <li><i class="ln wiring"></i>Use by the crate that wires it all</li>
         <li><i class="port-sw"></i>Interface (click it)</li>
       </ul>
+      <p>Uses of shared types, such as the port's values, are listed in a box's panel, not drawn.</p>
       <p>Scroll to zoom; zooming into a box opens it. Double-click opens or closes a box; h hides the selected one.</p>
     </details>
   </section>

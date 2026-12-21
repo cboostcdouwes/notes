@@ -51,9 +51,27 @@ name = "A machine's server process"
 kind = "process"
 doc = "settled#In one page"
 
+# The two sides of the process, as *In one page* tells them. Groups for the view only: the parts in
+# them keep their own rules.
+[[node]]
+id = "client-side"
+parent = "server"
+name = "Client side"
+kind = "group"
+note = "Serves the clients and never touches a driver."
+doc = "settled#In one page"
+
+[[node]]
+id = "cycle-thread"
+parent = "server"
+name = "Cycle thread"
+kind = "group"
+note = "Owns the bus, every driver and the machine's realtime logic, and takes no lock."
+doc = "settled#In one page"
+
 [[node]]
 id = "front-end"
-parent = "server"
+parent = "client-side"
 name = "Front end"
 kind = "part"
 status = "todo"
@@ -81,7 +99,7 @@ must_not_depend = ["realtime", "bus", "families", "machine-file", "machine", "fr
 
 [[node]]
 id = "realtime"
-parent = "server"
+parent = "cycle-thread"
 name = "Realtime part"
 kind = "part"
 code = ["ethercat-realtime"]
@@ -125,7 +143,7 @@ doc = "settled#section about the device family interface: how a driver is writte
 
 [[node]]
 id = "bus"
-parent = "server"
+parent = "cycle-thread"
 name = "Bus"
 kind = "part"
 code = ["ethercat-realtime/bus"]
@@ -152,7 +170,7 @@ doc = "settled#The bus"
 
 [[node]]
 id = "families"
-parent = "server"
+parent = "cycle-thread"
 name = "Device families"
 kind = "part"
 row = "settled#The parts/Device family"
@@ -202,6 +220,7 @@ id = "machine"
 parent = "server"
 name = "PolyMX's server crate"
 kind = "part"
+role = "wiring"
 row = "settled#The parts/Machine's server crate"
 doc = "settled#A machine's server: `main`"
 
@@ -217,11 +236,12 @@ id = "polymx-demos"
 parent = "machine"
 name = "Demonstrations"
 kind = "crate"
+role = "tool"
 code = ["polymx-demos"]
 
 [[node]]
 id = "machine-logic"
-parent = "server"
+parent = "client-side"
 name = "Machine logic above the port"
 kind = "part"
 status = "todo"
@@ -249,6 +269,7 @@ doc = "settled#section about diagnostics and SDO access beyond a read"
 id = "dev"
 name = "Development and test tools"
 kind = "group"
+role = "tool"
 
 [[node]]
 id = "testkit"
@@ -371,6 +392,8 @@ doc = ["settled#The port"]
 id = "port-data"
 name = "Port: what crosses"
 owner = "port"
+# The values, targets and reasons every side names: their uses are listed, not drawn.
+shared = true
 # An item a selector names outright belongs to that interface, not to one that takes it with `*`.
 items = ["ethercat_port::*"]
 doc = ["settled#The port"]
@@ -536,6 +559,11 @@ label = "state and events every cycle"
 from = "port"
 to = "cycle"
 label = "commands"
+
+[[flow]]
+from = "cycle"
+to = "families"
+label = "runs every driver each cycle"
 
 [[flow]]
 from = "cycle"

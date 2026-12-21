@@ -172,8 +172,8 @@ function itemPath(it) { return (it.paths && it.paths[0]) || it.id; }
 // View state
 
 const opt = Object.assign({
-  uses: true, flows: true, impl: false, internal: true,
-  private: true, tests: false, external: false,
+  view: 'runtime', impl: false, internal: true,
+  private: true, tests: false, external: false, tools: false,
   members: 'public', auto: true, right: false, interfaceOnly: false,
 }, store.get('options', {}));
 let expanded = new Set();
@@ -189,12 +189,18 @@ function saveState() {
   store.set('expanded', [...expanded]);
   store.set('hidden', [...hiddenBoxes]);
 }
+// The role a node has from the model, its own or its nearest ancestor's.
+function roleOf(id) {
+  for (let n = N.get(id); n; n = n.parent ? N.get(n.parent) : null) if (n.role) return n.role;
+  return null;
+}
 const hiddenCache = new Map();
+// Hidden by the viewer, or a tool while the view leaves tools out.
 function isHidden(id) {
-  if (id == null || !hiddenBoxes.size) return false;
+  if (id == null) return false;
   if (hiddenCache.has(id)) return hiddenCache.get(id);
-  let out = false;
-  for (let n = N.get(id); n; n = n.parent ? N.get(n.parent) : null) if (hiddenBoxes.has(n.id)) { out = true; break; }
+  let out = !opt.tools && roleOf(id) === 'tool';
+  if (!out && hiddenBoxes.size) for (let n = N.get(id); n; n = n.parent ? N.get(n.parent) : null) if (hiddenBoxes.has(n.id)) { out = true; break; }
   hiddenCache.set(id, out);
   return out;
 }
@@ -224,7 +230,7 @@ function renderHiddenMarks() {
 function isShown(n) {
   if (shownCache.has(n.id)) return shownCache.get(n.id);
   let shown;
-  if (hiddenBoxes.has(n.id)) shown = false;
+  if (hiddenBoxes.has(n.id) || (!opt.tools && n.role === 'tool')) shown = false;
   else if (n.model) {
     shown = !(n.kind === 'library' && !opt.external) && !(n.auto && !opt.external);
     // A group with no code of its own goes when everything in it does.
@@ -295,7 +301,8 @@ function computeEdges() {
     if (label) e.labels.add(label);
   };
   const related = (a, b) => a === b || within(a, b) || within(b, a);
-  if (opt.uses) {
+  const runtime = opt.view === 'runtime';
+  {
     const refs = D.refs;
     for (let r = 0; r < refs.length; r++) {
       const [si, ti, kind, count] = refs[r];
@@ -313,6 +320,7 @@ function computeEdges() {
       if (ti >= 0 && sb && tb && sb !== tb && !within(sb, tb) && !within(tb, sb)) {
         const face = ifaceOfItem(ti);
         if (forbidden(sb, targetNode)) cls = 'forbidden';
+        else if (face && ifaces.get(face).shared) continue; // listed in the panel, not drawn
         else cls = face ? 'iface' : 'undeclared';
         if (face) {
           const f = ifaces.get(face);
@@ -330,7 +338,7 @@ function computeEdges() {
       add(s, t, cls, count, r);
     }
   }
-  if (opt.flows) {
+  if (runtime) {
     for (const f of D.flows) {
       if (isHidden(f.from) || isHidden(f.to)) continue;
       const s = visibleAncestor(f.from), t = visibleAncestor(f.to);
@@ -347,7 +355,15 @@ function computeEdges() {
       if (!used) add(s, portsShown(f.owner) ? 'port:' + f.id : f.owner, 'planned', 1, null);
     }
   }
-  return [...agg.values()].map((e, n) => ({ ...e, id: 'e' + n, label: [...e.labels].join('; ') }));
+  // Each view draws the relation it lays out by: in the runtime view a use shows only inside a box
+  // that no flow orders, such as a crate.
+  const byFlows = runtime ? new Set(flowOrder().keys()) : new Set();
+  const drawn = [...agg.values()].filter(e => {
+    if (!runtime || e.cls === 'flow' || e.cls === 'planned') return true;
+    const l = lift(e.s, e.t);
+    return !l || !byFlows.has(l.lca);
+  });
+  return drawn.map((e, n) => ({ ...e, id: 'e' + n, label: [...e.labels].join('; ') }));
 }
 
 const USE_WORDS = { iface: 'through an interface', undeclared: 'outside every interface', forbidden: 'forbidden by the rules', internal: 'within a part', flow: 'runtime flow', planned: 'planned use', exposes: 'the interface exposes' };
@@ -513,7 +529,7 @@ function proxies(edges) {
     }
     return id;
   };
-  for (const [lca, pairs] of flowOrder()) {
+  for (const [lca, pairs] of opt.view === 'runtime' ? flowOrder() : []) {
     byFlows.add(lca);
     for (const [a, b] of pairs) proxy(lca, a, b, 'flow');
   }
@@ -884,6 +900,7 @@ function drawEdge(e) {
   const g = el('g', { class: 'edge ' + e.cls, 'data-edge': e.id }, layers.edges);
   const d = e.d;
   if (e.crossing) g.classList.add('crossing');
+  if (roleOf(e.s) === 'wiring') g.classList.add('wiring');
   el('path', { class: 'hitline', d }, g);
   const width = e.cls.startsWith('flow') ? 2.2 : Math.min(5, 1 + Math.log2(1 + e.count) * 0.7);
   el('path', { class: 'line', d, 'stroke-width': width }, g);
@@ -1317,7 +1334,7 @@ function modelPanel(n) {
     }
     if (consumed.length) {
       body += '<h3>Interfaces it uses</h3><ul class="list">' + consumed.sort((a, b) => b.u.count - a.u.count).map(({ f, u }) =>
-        `<li><a data-port="${esc(f.id)}">${esc(f.name)}</a> <span class="n">${esc(N.get(f.owner)?.name)} · ${u.count}×</span></li>`).join('') + '</ul>';
+        `<li><a data-port="${esc(f.id)}">${esc(f.name)}</a>${f.shared ? ' <span class="chip" title="Shared types: their uses are listed here, not drawn">shared</span>' : ''} <span class="n">${esc(N.get(f.owner)?.name)} · ${u.count}×</span></li>`).join('') + '</ul>';
     }
     const rules = n.rules || {};
     if (rules.must_not_depend?.length || rules.must_not_use_packages?.length) {
@@ -1452,7 +1469,7 @@ function interfacePanel(f) {
   } else if (panelTab === 'design') {
     body += f.doc.length ? f.doc.map(s => `<h3>${sectionLink(s)}</h3><div class="doc">${md(D.sections[s].text)}</div>`).join('') : '<p>No design section.</p>';
   } else body += findingsHtml(own);
-  return `<div class="crumbs"><a data-go="${esc(owner.id)}">${esc(owner.name)}</a></div><h2>${esc(f.name)}</h2>${chips('<span class="chip">interface</span>', `<span class="chip ${esc(f.status)}">${esc(f.status)}</span>`, own.length ? `<span class="chip warning">${own.length} finding(s)</span>` : '')}
+  return `<div class="crumbs"><a data-go="${esc(owner.id)}">${esc(owner.name)}</a></div><h2>${esc(f.name)}</h2>${chips('<span class="chip">interface</span>', `<span class="chip ${esc(f.status)}">${esc(f.status)}</span>`, f.shared ? '<span class="chip" title="Types every side names: their uses are listed under Users, not drawn">shared</span>' : '', own.length ? `<span class="chip warning">${own.length} finding(s)</span>` : '')}
     <p class="links"><a class="go" data-zoom-port="${esc(f.id)}">Zoom to it</a></p>${t}${body}`;
 }
 function memberRow(m) {
@@ -1871,6 +1888,12 @@ function setDepth(depth) {
 }
 $$('[data-depth]').forEach(b => b.addEventListener('click', () => setDepth(+b.dataset.depth)));
 $('#fit').addEventListener('click', fit);
+$$('[data-view]').forEach(b => b.addEventListener('click', () => {
+  if (opt.view === b.dataset.view) return;
+  opt.view = b.dataset.view;
+  syncOptions();
+  relayout().then(fit);
+}));
 $('#show-hidden').addEventListener('click', () => setHidden([...hiddenBoxes], false));
 $('#interface-view').addEventListener('click', () => {
   opt.interfaceOnly = !opt.interfaceOnly;
@@ -1880,11 +1903,13 @@ $('#interface-view').addEventListener('click', () => {
 const viewButton = $('#view-button'), viewMenu = $('#view-menu');
 viewButton.addEventListener('click', () => { viewMenu.hidden = !viewMenu.hidden; viewButton.setAttribute('aria-expanded', String(!viewMenu.hidden)); });
 document.addEventListener('pointerdown', ev => { if (!ev.target.closest('.menu')) { viewMenu.hidden = true; viewButton.setAttribute('aria-expanded', 'false'); } });
-const OPTION_BOXES = { uses: 'opt-uses', flows: 'opt-flows', impl: 'opt-impl', internal: 'opt-internal', private: 'opt-private', tests: 'opt-tests', external: 'opt-external', auto: 'opt-auto', right: 'opt-right' };
+const OPTION_BOXES = { tools: 'opt-tools', impl: 'opt-impl', internal: 'opt-internal', private: 'opt-private', tests: 'opt-tests', external: 'opt-external', auto: 'opt-auto', right: 'opt-right' };
 function syncOptions() {
   for (const [k, id] of Object.entries(OPTION_BOXES)) $('#' + id).checked = !!opt[k];
   for (const r of $$('input[name=members]')) r.checked = r.value === opt.members;
   $('#interface-view').setAttribute('aria-pressed', String(opt.interfaceOnly));
+  for (const b of $$('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === opt.view));
+  hiddenCache.clear();
   store.set('options', opt);
 }
 viewMenu.addEventListener('change', ev => {

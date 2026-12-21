@@ -1180,3 +1180,17 @@ repeated setpoints with Change Set Immediately; hold and resume of a move with s
 added. Nothing ran on a drive; that the ECOMODUL takes a new setpoint while it moves is assumed. Claude's
 choices and the differences left: point 15 of `server-architecture.unsettled.md`. **Open**: whether a move
 whose speed changes come too fast is given up (iX7NH) or made late (ECOMODUL) on every drive.
+
+**Driver support out of the core? (2026-12-21).** You: "Right now it seems a lot of work is being done in the
+core crate for driver support, would it be possible to abstract away driver support somehow and put it in a
+separate crate or interface?" Answered in the chat, nothing built: the driver traits can move mechanically; the
+axis logic in the realtime crate can move into an axis crate that wraps a drive's driver, given a general hook
+in the core; the axis types cannot leave the port while `Value` is a closed set (2026-11-11). **Open**: which
+of the three is meant.
+
+**What is a command? (2026-12-21).** You: "Let's zoom out to a more fundamental question: what are commands?"
+Answered in the chat, nothing built or decided: in the draft a command is one write of one value to one target
+with one outcome; a level (digital, analog, number) and an axis verb are two different things under that one
+type, and the verbs are what puts the axis interface into the port. **Open**: whether a command stays a write
+that may carry a verb, becomes only a write of a level (an axis as a group of signals), or becomes a verb in
+general.
