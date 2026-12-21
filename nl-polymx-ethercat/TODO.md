@@ -14,6 +14,8 @@
 - [ ] ECOMODUL bench unit: new process data mapping, modes 3 and 4
 - [ ] Axis drivers: the differences left through the opaque interface
       ([point 15](server-architecture.unsettled.md#open-points))
+- [ ] ECOMODUL bench unit: a new setpoint with Change Set Immediately during a move (its move with
+      speed changes rests on it)
 - [ ] PolyMX front end: send `Enable` for the sled (every axis's power stage waits for it)
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
@@ -46,6 +48,14 @@
 
 - [ ] What a dropped browser link does to a tab's claims
 - [ ] Interlock pairs as a three-way switch
+
+## Architecture map ([README](architecture-map/README.md))
+
+- [ ] Review the map's findings: design vs draft signatures (`doc-differs`, `doc-incomplete`),
+      types interfaces name but do not include (`interface-leak`), interface items with no design
+      block (`undesigned`)
+- [ ] Decide when the interfaces are settled enough for `./build.py --accept` (the baseline)
+- [ ] Untrack `architecture-map/archmap/__pycache__/` (committed before `.gitignore` had it)
 
 ## Small fixes
 

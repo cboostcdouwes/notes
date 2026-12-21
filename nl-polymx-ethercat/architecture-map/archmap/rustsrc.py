@@ -111,6 +111,12 @@ def body_start(masked: str, after: int, stops: str = "{;") -> int | None:
     k, n = after, len(masked)
     while k < n:
         c = masked[k]
+        if depth == 0 and angle == 0 and c in stops:
+            # `=` in `==`, `=>`, `>=`, `<=`, `!=` is no stop.
+            if c == "=" and (masked[k + 1 : k + 2] in ("=", ">") or masked[k - 1 : k] in "<>!="):
+                k += 1
+                continue
+            return k
         if c in "([":
             depth += 1
         elif c in ")]":
@@ -119,12 +125,6 @@ def body_start(masked: str, after: int, stops: str = "{;") -> int | None:
             angle += 1
         elif c == ">" and k > 0 and masked[k - 1] not in "-=":
             angle = max(0, angle - 1)
-        elif depth == 0 and angle == 0 and c in stops:
-            # `=` in `==`, `=>`, `>=`, `<=`, `!=` is no stop.
-            if c == "=" and (masked[k + 1 : k + 2] in ("=", ">") or masked[k - 1 : k] in "<>!="):
-                k += 1
-                continue
-            return k
         elif depth == 0 and angle == 0 and c == "}":
             return None
         k += 1
@@ -191,3 +191,36 @@ def cfg_test_before(masked: str, offset: int) -> bool:
             continue
         return False
     return False
+
+
+def split_top(masked: str, start: int, end: int) -> list[tuple[int, int]]:
+    """(start, end) of each comma-separated part at bracket and generics depth 0."""
+    parts, depth, angle, begin = [], 0, 0, start
+    for k in range(start, end):
+        c = masked[k]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "<":
+            angle += 1
+        elif c == ">" and masked[k - 1] not in "-=":
+            angle -= 1
+        elif c == "," and depth == 0 and angle == 0:
+            parts.append((begin, k))
+            begin = k + 1
+    parts.append((begin, end))
+    return parts
+
+
+def strip_attributes(masked: str) -> str:
+    """Removes `#[...]` and `#![...]` attributes."""
+    out, k = [], 0
+    while k < len(masked):
+        if masked[k] == "#" and (masked.startswith("#[", k) or masked.startswith("#![", k)):
+            open_at = masked.index("[", k)
+            k = matching_brace(masked, open_at) + 1
+            continue
+        out.append(masked[k])
+        k += 1
+    return "".join(out)

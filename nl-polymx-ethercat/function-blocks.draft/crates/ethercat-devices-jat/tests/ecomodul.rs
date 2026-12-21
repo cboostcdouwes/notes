@@ -3,11 +3,12 @@
 
 use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
+    Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisCapabilities, AxisMode, Config, Direction, Linear, SimDevice, StartError,
+    AxisSetup, AxisMode, Config, Direction, Linear, SimDevice, StartError,
 };
 use std::num::NonZeroU32;
 use ethercat_testkit::{CountingAllocator, Rig, ring};
@@ -225,7 +226,7 @@ fn an_unverified_quick_stop_option_starts_and_blocks_motion_on_that_axis_only() 
     enable(&mut rig, 2);
     assert_eq!(
         command(&mut rig, 2, AxisCommand::Home),
-        Some(Outcome::Rejected(Reason::Device("setup_unverified")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SetupUnverified)))
     );
     enable(&mut rig, 1);
     home(&mut rig, 1);
@@ -237,7 +238,7 @@ fn an_input_function_the_module_does_not_keep_starts_and_blocks_motion() {
     for number in [1, 2] {
         assert_eq!(
             command(&mut rig, number, AxisCommand::Home),
-            Some(Outcome::Rejected(Reason::Device("setup_unverified")))
+            Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SetupUnverified)))
         );
     }
 }
@@ -247,7 +248,7 @@ fn a_position_scale_the_module_does_not_keep_starts_and_blocks_motion() {
     let mut rig = started(|m| m.forget(0x608F, 1));
     assert_eq!(
         command(&mut rig, 1, AxisCommand::Home),
-        Some(Outcome::Rejected(Reason::Device("setup_unverified")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SetupUnverified)))
     );
 }
 
@@ -368,7 +369,7 @@ fn a_home_before_enable_is_refused() {
     let mut rig = started(|_| ());
     assert_eq!(
         command(&mut rig, 1, AxisCommand::Home),
-        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
     );
 }
 
@@ -386,7 +387,7 @@ fn a_move_before_enable_is_refused() {
     let mut rig = started(|_| ());
     assert_eq!(
         command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
     );
 }
 
@@ -397,7 +398,7 @@ fn a_move_before_homing_is_refused() {
     assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
     assert_eq!(
         command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Device("not_homed")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHomed)))
     );
 }
 
@@ -415,7 +416,7 @@ fn a_move_during_a_move_is_refused() {
     let mut rig = moving();
     assert_eq!(
         command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Device("busy")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)))
     );
 }
 
@@ -480,7 +481,7 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_
     home(&mut rig, 1);
     assert_eq!(
         command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Device("speed_not_stated")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SpeedNotStated)))
     );
     let named = AxisCommand::MoveTo {
         position: 1000,
@@ -568,7 +569,7 @@ fn disable_drops_the_power_stage_and_the_axis_is_homed_again() {
 fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
     let mut config = config(LIGHTS);
     let kept = config.axis(LIGHT[0]);
-    config.capabilities(kept, AxisCapabilities { keeps_reference: true, ..Default::default() });
+    config.configure(kept, AxisSetup { keeps_reference: true, ..Default::default() });
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
     rig.steps(2);
     enable(&mut rig, 1);
@@ -622,7 +623,7 @@ fn a_fault_on_one_axis_leaves_the_other_moving_is_raised_once_with_its_code_and_
     assert_eq!(axis(&rig, 2).state, AxisState::Moving);
     assert_eq!(
         command(&mut rig, 1, AxisCommand::Enable),
-        Some(Outcome::Rejected(Reason::Device("faulted")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted)))
     );
 
     rig.sim.record();
@@ -649,7 +650,7 @@ fn a_reset_without_a_fault_is_refused() {
     let mut rig = homed();
     assert_eq!(
         command(&mut rig, 1, AxisCommand::ResetFault),
-        Some(Outcome::Rejected(Reason::Device("not_faulted")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotFaulted)))
     );
 }
 
@@ -809,7 +810,7 @@ fn rotary(direction: Direction) -> Rig {
     let per_turn = NonZeroU32::new(increments_per_revolution()).unwrap();
     let degrees = Linear::ratio(per_turn, turn, "deg");
     config.convert(table, degrees);
-    config.mode(table, AxisMode::Endless { turn, direction });
+    config.configure(table, AxisSetup { mode: AxisMode::Endless { turn, direction }, ..Default::default() });
     state_speeds(&mut config, LIGHT[0], (turn.get().into(), per_turn.get().into()));
     state_speeds(&mut config, LIGHT[1], (1, 1));
     config.limit(table, Quantity::Position, Limits::UNBOUNDED);
@@ -907,7 +908,7 @@ fn a_machine_that_uses_an_axis_with_a_torque_starts_only_where_its_rated_current
         let mut config = config(machine);
         let light = config.axis(LIGHT[0]);
         let commands = &[AxisCommandKind::Torque];
-        config.capabilities(light, AxisCapabilities { commands, ..Default::default() });
+        config.configure(light, AxisSetup { commands, ..Default::default() });
         Rig::start(config, ring![SimEcomodul::new()])
     };
     assert!(uses_a_torque(&rated).is_ok());
@@ -917,20 +918,107 @@ fn a_machine_that_uses_an_axis_with_a_torque_starts_only_where_its_rated_current
     assert!(problems.iter().any(|problem| problem.contains(LIGHT[0])));
 }
 
-#[test]
-fn a_move_with_speed_changes_is_a_command_the_axis_lacks() {
-    let mut rig = homed();
-    let profile = AxisCommand::MoveProfile {
-        position: 1000,
-        speed: 100,
-        acceleration: 100,
-        changes: Default::default(),
-        changes_len: 0,
+/// Where the move of [`one_speed_change`] changes its speed, and the speeds before and from
+/// there.
+const CHANGE_AT: i32 = 20_000;
+const SLOW: u32 = 10_000;
+const FAST: u32 = 40_000;
+
+/// A move to 60 000 at [`SLOW`] that goes on at [`FAST`] from [`CHANGE_AT`]. Its ramp makes
+/// the axis brake over many periods, so a hold shortly before the change stands past it.
+fn one_speed_change() -> AxisCommand {
+    let mut changes = [SpeedChange::default(); MAX_SPEED_CHANGES];
+    changes[0] = SpeedChange {
+        position: CHANGE_AT,
+        speed: FAST,
     };
-    assert_eq!(
-        command(&mut rig, 1, profile),
-        Some(Outcome::Rejected(Reason::NoSuchCommand))
-    );
+    AxisCommand::MoveProfile {
+        position: 60_000,
+        speed: SLOW,
+        acceleration: 20_000,
+        changes,
+        changes_len: 1,
+    }
+}
+
+/// The fastest axis 1 went before and from [`CHANGE_AT`], until its move ends.
+fn fastest_around_the_change(rig: &mut Rig) -> (i32, i32) {
+    let (mut before, mut after) = (0, 0);
+    rig.step_until("the move ends", 3000, |rig| {
+        let reading = axis(rig, 1);
+        let fastest = if reading.position < CHANGE_AT { &mut before } else { &mut after };
+        *fastest = reading.speed.max(*fastest);
+        reading.state == AxisState::Idle
+    });
+    (before, after)
+}
+
+#[test]
+fn a_move_with_speed_changes_changes_speed_as_it_passes_each_and_reaches_its_target() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 1, one_speed_change()), Some(Outcome::Applied));
+    let (before, after) = fastest_around_the_change(&mut rig);
+    assert_eq!(module(&rig, |m| m.position(1)), 60_000);
+    assert!(before <= SLOW as i32, "{before}");
+    assert!(after > 2 * SLOW as i32, "{after}");
+}
+
+#[test]
+fn a_move_with_a_speed_change_that_is_not_on_its_way_is_refused() {
+    let mut rig = homed();
+    let AxisCommand::MoveProfile { position: target, .. } = one_speed_change() else {
+        unreachable!()
+    };
+    // Where the axis stands, the target, and behind the target; each within the travel.
+    for position in [0, target, target + 1] {
+        let mut profile = one_speed_change();
+        if let AxisCommand::MoveProfile { changes, .. } = &mut profile {
+            changes[0].position = position;
+        }
+        assert_eq!(
+            command(&mut rig, 1, profile),
+            Some(Outcome::Rejected(Reason::Axis(AxisRefusal::InvalidProfile))),
+            "a change at {position}"
+        );
+    }
+    assert_eq!(axis(&rig, 1).state, AxisState::Idle);
+}
+
+#[test]
+fn a_held_move_makes_the_speed_changes_still_ahead_of_it_after_a_resume() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 1, one_speed_change()), Some(Outcome::Applied));
+    rig.step_until("the move is under way", 500, |rig| axis(rig, 1).position >= CHANGE_AT / 4);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Hold), Some(Outcome::Applied));
+    rig.step_until("axis 1 stands", 500, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert!(axis(&rig, 1).held);
+    assert!(axis(&rig, 1).position < CHANGE_AT);
+
+    assert_eq!(command(&mut rig, 1, AxisCommand::Resume), Some(Outcome::Applied));
+    let (before, after) = fastest_around_the_change(&mut rig);
+    assert_eq!(module(&rig, |m| m.position(1)), 60_000);
+    assert!(before <= SLOW as i32, "{before}");
+    assert!(after > 2 * SLOW as i32, "{after}");
+}
+
+#[test]
+fn a_speed_change_the_axis_brakes_past_into_a_hold_is_made_at_the_resume() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 1, one_speed_change()), Some(Outcome::Applied));
+    rig.step_until("axis 1 is about to pass the change", 2000, |rig| {
+        axis(rig, 1).position > CHANGE_AT - 1_000
+    });
+    assert_eq!(command(&mut rig, 1, AxisCommand::Hold), Some(Outcome::Applied));
+    assert!(axis(&rig, 1).position < CHANGE_AT, "the hold came after the change");
+    rig.step_until("axis 1 stands", 500, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert!(axis(&rig, 1).position > CHANGE_AT, "it stood before the change");
+
+    assert_eq!(command(&mut rig, 1, AxisCommand::Resume), Some(Outcome::Applied));
+    rig.step_until("axis 1 moves again", 100, |rig| axis(rig, 1).speed > 0);
+    assert_eq!(object(&rig, 0x6081), FAST * 64);
+    let (_, after) = fastest_around_the_change(&mut rig);
+    assert_eq!(module(&rig, |m| m.position(1)), 60_000);
+    assert!(after > SLOW as i32, "{after}");
 }
 
 #[test]

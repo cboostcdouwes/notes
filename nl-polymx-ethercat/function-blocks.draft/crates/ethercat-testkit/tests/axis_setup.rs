@@ -1,9 +1,9 @@
-//! What the machine states about an axis with `Config::capabilities`, against a driver defined
+//! What the machine states about an axis with `Config::configure`, against a driver defined
 //! here that keeps no reference and takes the commands a test gives it.
 
 use ethercat_port::{AxisCommand, AxisCommandKind, AxisReading, Outcome, Reason, TargetKind, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisCapabilities, Binder, Config, Device, DeviceIo, Factory, Identity, Local,
+    ABORT_NO_OBJECT, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity, Local,
     Signal, SimDevice, StartError, Stated, Taken,
 };
 use ethercat_testkit::{Rig, ring};
@@ -81,13 +81,13 @@ impl SimDevice for SimPlain {
 /// The axis on a driver that takes `taken`, with each of `stated` stated for it, in that order.
 fn start(
     taken: &'static [AxisCommandKind],
-    stated: &[AxisCapabilities],
+    stated: &[AxisSetup],
 ) -> Result<Rig, StartError> {
     let mut config = Config::new("plain", Duration::from_millis(1));
     config.device(0, MODEL, Taking(taken), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
-    for capabilities in stated {
-        config.capabilities(axis, *capabilities);
+    for setup in stated {
+        config.configure(axis, *setup);
     }
     Rig::start(config, ring![SimPlain])
 }
@@ -103,8 +103,8 @@ fn problems(start: Result<Rig, StartError>) -> usize {
     }
 }
 
-fn used_with(commands: &'static [AxisCommandKind]) -> AxisCapabilities {
-    AxisCapabilities {
+fn used_with(commands: &'static [AxisCommandKind]) -> AxisSetup {
+    AxisSetup {
         commands,
         ..Default::default()
     }
@@ -132,7 +132,7 @@ use AxisCommandKind::{Home, MoveBy, MoveTo, Speed};
 
 #[test]
 fn a_kept_reference_stated_for_an_axis_whose_driver_keeps_none_stops_the_start() {
-    let kept = AxisCapabilities {
+    let kept = AxisSetup {
         keeps_reference: true,
         ..Default::default()
     };
@@ -140,13 +140,13 @@ fn a_kept_reference_stated_for_an_axis_whose_driver_keeps_none_stops_the_start()
 }
 
 #[test]
-fn capabilities_at_their_defaults_start_with_a_driver_that_takes_none() {
-    assert_eq!(problems(start(&[], &[AxisCapabilities::default()])), 0);
+fn a_setup_at_its_defaults_starts_with_a_driver_that_takes_none() {
+    assert_eq!(problems(start(&[], &[AxisSetup::default()])), 0);
 }
 
 #[test]
-fn capabilities_stated_twice_for_one_axis_are_a_configuration_problem() {
-    let unstated = AxisCapabilities::default();
+fn an_axis_configured_twice_is_a_configuration_problem() {
+    let unstated = AxisSetup::default();
     assert_eq!(problems(start(&[], &[unstated, unstated])), 1);
 }
 

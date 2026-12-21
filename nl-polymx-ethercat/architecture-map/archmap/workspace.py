@@ -92,6 +92,18 @@ def scip_index(root: Path, output: Path, target_dir: Path) -> tuple[bytes, float
     return output.read_bytes(), started
 
 
+def sources(root: Path) -> list[str]:
+    """The workspace's Rust sources and manifests, relative to `root`, build output left out."""
+    out = []
+    for path in root.rglob("*"):
+        relative = path.relative_to(root)
+        if any(part == "target" or part.startswith(".") for part in relative.parts):
+            continue
+        if path.suffix == ".rs" or path.name == "Cargo.toml":
+            out.append(relative.as_posix())
+    return sorted(out)
+
+
 def changed_since(root: Path, files: list[str], moment: float) -> list[str]:
     """The files written after `moment`: the index may not match them."""
     return [f for f in files if (root / f).exists() and (root / f).stat().st_mtime > moment]

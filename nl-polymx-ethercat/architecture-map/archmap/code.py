@@ -63,6 +63,7 @@ class Item:
     end_line: int
     test: bool  # in a test target or a #[cfg(test)] module
     trait: str | None = None  # a method of a trait impl: the trait's item id or external name
+    source: str = ""  # the declaration as written: up to a body, without attributes or comments
     api: bool = False
     api_paths: list[str] = field(default_factory=list)
     symbol: str = ""
@@ -113,18 +114,25 @@ def _target_and_path(symbol: Symbol) -> tuple[str, list]:
 
 
 def external_name(symbol: Symbol) -> str:
-    """`ext:<package>::<path>` up to the first type or function."""
+    """`ext:<package>::<path>` up to the first type or function; a macro's name ends with `!`.
+
+    A path that names only modules ends with `::`."""
     package = "std" if symbol.package in STD_PACKAGES else symbol.package
     _, path = _target_and_path(symbol)
     names = []
     for descriptor in path:
-        if descriptor.suffix in ("type_parameter", "parameter", "meta"):
+        if descriptor.suffix in ("type_parameter", "parameter"):
             break
         if descriptor.name == "impl":
             break
-        names.append(descriptor.name)
-        if descriptor.suffix in ("type", "method", "macro", "term"):
+        if descriptor.suffix in ("meta", "macro"):
+            names.append(descriptor.name + "!")
             break
+        names.append(descriptor.name)
+        if descriptor.suffix in ("type", "method", "term"):
+            break
+    else:
+        names.append("")
     return f"ext:{rust_name(package)}::" + "::".join(names)
 
 
@@ -344,7 +352,7 @@ class _Builder:
             kind = "method"
         if kind == "module" and descriptor.suffix != "namespace":
             return
-        item_id = f"{parent_id}::{descriptor.name}"
+        item_id = f"{parent_id}::{descriptor.name}" + ("()" if kind in ("fn", "method") else "")
         if item_id in self.items:
             # A second symbol for one name, such as a tuple struct's constructor.
             self.by_symbol[text] = item_id
@@ -442,7 +450,7 @@ class _Builder:
             kind = "assoc_const"
         if kind is None:
             return
-        item_id = f"{parent_id}::{prefix}{descriptor.name}"
+        item_id = f"{parent_id}::{prefix}{descriptor.name}" + ("()" if kind == "method" else "")
         if item_id in self.items:
             self.by_symbol[text] = item_id
             return
@@ -583,10 +591,12 @@ class _Builder:
                     target = self._target_id(occurrence.symbol)
                     if target is None:
                         continue
+                    is_path = self.items[target].kind in ("module", "crate", "target")
                 else:
                     if symbol.is_local or not symbol.descriptors:
                         continue
                     target = external_name(symbol)
+                    is_path = target.endswith("::")
                 offset = lines.offset(at_line, occurrence.range.start_char)
                 if slot is None:
                     module_refs[doc.path].append((offset, lines.offset(at_line, occurrence.range.end_char), target))
@@ -596,17 +606,57 @@ class _Builder:
                 if source_item.kind in ("module", "crate", "target"):
                     module_refs[doc.path].append((offset, lines.offset(at_line, occurrence.range.end_char), target))
                     continue
-                if target == source or target.startswith(source + "::") or source.startswith(target + "::"):
+                if is_path or target == source or target.startswith(source + "::") or source.startswith(target + "::"):
                     continue
                 if region == "impl_header":
                     kind = "impl"
                 elif source_item.kind in BODY_KINDS:
                     kind = "body" if offset >= self._body_offset(source_item) else "sig"
+                elif source_item.kind == "struct" and self._in_private_tuple_field(source_item, offset):
+                    kind = "body"
                 else:
                     kind = "sig"
                 counts[(source, target, kind)].append(at_line + 1)
         refs = [Ref(s, t, k, len(v), sorted(set(v))[:20]) for (s, t, k), v in counts.items()]
         return refs, list(implementations.values()), module_refs
+
+    def _in_private_tuple_field(self, item: Item, offset: int) -> bool:
+        spans = getattr(item, "_private", None)
+        if spans is None:
+            spans = []
+            _, name_range, _ = self._location(item.symbol)
+            if name_range is not None:
+                masked = self.masked[item.file]
+                after = self._offset(item.file, name_range.end_line, name_range.end_char)
+                stop = rustsrc.body_start(masked, after, "{;(")
+                if stop is not None and masked[stop] == "(":
+                    end = rustsrc.matching_brace(masked, stop)
+                    for a, b in rustsrc.split_top(masked, stop + 1, end):
+                        if not re.match(r"\s*(#\[[^\]]*\]\s*)*pub\b", masked[a:b]):
+                            spans.append((a, b))
+            item._private = spans  # type: ignore[attr-defined]
+        return any(a <= offset < b for a, b in spans)
+
+    def build_sources(self) -> None:
+        for item in self.items.values():
+            if not item.file or not item.symbol or item.kind in ("module", "crate", "target", "impl"):
+                continue
+            path, name_range, whole = self._location(item.symbol)
+            if name_range is None or path not in self.masked:
+                continue
+            masked = self.masked[path]
+            start = self._offset(path, whole.start_line, whole.start_char)
+            name_end = self._offset(path, name_range.end_line, name_range.end_char)
+            if item.kind in ("field", "variant"):
+                end = self._offset(path, whole.end_line, whole.end_char)
+            elif item.kind in ("const", "static", "assoc_const"):
+                end = rustsrc.body_start(masked, name_end, "=;") or name_end
+            elif item.kind in ("alias", "assoc_type"):
+                end = rustsrc.body_start(masked, name_end, ";") or name_end
+            else:
+                end = rustsrc.body_start(masked, name_end, "{;") or name_end
+            text = rustsrc.strip_attributes(masked[start:end])
+            item.source = re.sub(r"\s+", " ", text).strip().rstrip(",;").strip()
 
     def _body_offset(self, item: Item) -> int:
         cached = getattr(item, "_body", None)
@@ -746,6 +796,7 @@ def build(root: Path, documents: list[Document], crates: dict[str, str]) -> Code
     builder = _Builder(root, documents, crates)
     builder.read()
     builder.build_items()
+    builder.build_sources()
     refs, implementations, module_refs = builder.build_refs()
     builder.build_api(module_refs)
     if builder.unknown_kinds:

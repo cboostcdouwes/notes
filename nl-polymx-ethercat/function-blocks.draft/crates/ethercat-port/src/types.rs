@@ -554,8 +554,54 @@ pub enum Reason {
     /// The axis does not have this command: its driver does not take it, or the machine states
     /// the commands the axis is used with and this is not one of them.
     NoSuchCommand,
+    /// The axis has the command and does not take it now.
+    Axis(AxisRefusal),
     /// The device refused it, with the device's own reason.
     Device(&'static str),
+}
+
+/// Why an axis does not take a command now. The same on every drive: a driver gives a reason
+/// of its own ([`Reason::Device`]) only for what no other drive has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisRefusal {
+    /// The power stage is off or still coming on.
+    NotEnabled,
+    /// The axis has no reference.
+    NotHomed,
+    /// The drive is in a fault, or a move that failed left the axis in error.
+    Faulted,
+    /// A fault reset where the drive reports no fault.
+    NotFaulted,
+    /// Something is queued, running or held.
+    Busy,
+    /// A hold where no move is queued or under way.
+    NoMove,
+    /// A resume where no move is held.
+    NotHeld,
+    /// The safety circuit keeps the torque off.
+    SafeTorqueOff,
+    /// A move names no speed and the machine states no highest speed for the axis.
+    SpeedNotStated,
+    /// A move with speed changes that do not lie in order between its start and its target.
+    InvalidProfile,
+    /// The driver could not verify at the start how the drive is set up, so nothing that
+    /// moves the axis is taken.
+    SetupUnverified,
+}
+
+/// The codes of the conditions an axis can have, the same on every drive: an axis's condition
+/// is the signal named `<axis>.<code>`. A driver declares those it can tell, and codes of its
+/// own only for what no other drive has.
+pub mod axis_condition {
+    /// The drive is in a fault.
+    pub const DRIVE_FAULT: &str = "drive_fault";
+    /// The power stage went off without a `Disable` and without a fault; lasts until the next
+    /// `Enable`.
+    pub const POWER_LOST: &str = "power_lost";
+    /// The last homing run failed; lasts until the next one starts.
+    pub const HOMING_FAILED: &str = "homing_failed";
+    /// The safety circuit keeps the torque off.
+    pub const SAFE_TORQUE_OFF: &str = "safe_torque_off";
 }
 
 #[cfg(test)]

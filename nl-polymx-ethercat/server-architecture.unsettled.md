@@ -169,7 +169,7 @@ until then; the copy lasts as long as 0.0.5 does.
     Claude read it:
     ```rust
     // In the machine's code. Provisional names.
-    config.capabilities(light, AxisCapabilities { keeps_reference: true });
+    config.configure(light, AxisSetup { keeps_reference: true, ..Default::default() });
 
     // What a driver gets, once per target before the start touches the bus, and what it answers.
     fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String>;
@@ -189,9 +189,13 @@ until then; the copy lasts as long as 0.0.5 does.
       whatever the machine states.
     - iX7NH with a kept reference: nothing that would move the axis is taken before the drive is back
       in Operation Enabled (`not_enabled`), so no move waits for the power stage and starts by itself.
-      Its `motion_interrupted` condition is then raised only when something was running.
-    - `Config::mode` stays a call of its own beside `Config::capabilities`. **Open**: whether the mode
-      belongs in the capabilities.
+      Its `motion_interrupted` condition is `power_lost` since 2026-12-21 (point 15).
+    - One configuration per axis since 2026-12-21 (you: "Could the capabilities be a simple part of the
+      axis configuration?", and "Yes" to building it): `Config::configure(axis, AxisSetup { mode,
+      keeps_reference, commands })` replaces `Config::mode` and `Config::capabilities`; every field has
+      a default, so a plain linear axis needs no call. Conversions and limits stay the calls every
+      signal has. Claude's choice: the name `AxisSetup`, because each drive crate has an `AxisConfig`
+      for its table in the machine file.
     - Not in the description for clients.
   - A move by a distance reaching a driver is rejected by both: the cycle resolves it before.
   **Not verified** on a drive or in the manual's text: the ECOMODUL's ramps in mode 3, its status bits and
@@ -598,7 +602,7 @@ From the review sheet:
         - `Linear::ratio`: the drive's units per so many units, for a gear. Readings are now rounded to the
           nearest, where they were rounded towards zero, so that a position reads back as set.
         - The axis mode. You (2026-12-17): "The modulo should be determined by the machine, probably as the
-          axis mode of some kind." `config.mode(axis, AxisMode::Endless { turn, direction })`, beside the
+          axis mode of some kind." `AxisMode::Endless { turn, direction }` in the axis's `AxisSetup` (`Config::configure`), beside the
           conversion, which stays a scale; an axis without a stated mode is linear. The position reads
           within one turn, a move to a position goes the shorter, the positive or the negative way, a move
           by a distance turns that far. The direction is fixed per axis; a move with speed changes is
@@ -637,7 +641,7 @@ From the review sheet:
         - The start refuses a drive that lacks a command the machine uses ("I would take the start refusal
           option, but I'm worried about bloating the core."):
           ```rust
-          config.capabilities(sled, AxisCapabilities { commands: &[Home, MoveTo], ..Default::default() });
+          config.configure(sled, AxisSetup { commands: &[Home, MoveTo], ..Default::default() });
           ```
           Claude's choices, made to keep the core small: the port has the commands' kinds
           (`AxisCommandKind`, `AxisCommand::kind`); a driver answers the kinds it takes once, in
@@ -650,16 +654,35 @@ From the review sheet:
           ECOMODUL takes a torque only on an axis whose rated current is stated, so a machine that uses a
           torque there without it does not start. This replaces the decision of 2026-12-17 only in where
           the rejection is made: an axis without stated commands still has what its driver takes.
+      **Built, not reviewed** (you, 2026-12-21, asked which of the two came next: "Do both"):
+        - One set of reasons and condition codes in the port, for every drive:
+          ```rust
+          Reason::Axis(AxisRefusal::NotEnabled)   // was Reason::Device("not_enabled")
+          ethercat_port::axis_condition::POWER_LOST
+          ```
+          The values are the enum `AxisRefusal` and the module `axis_condition` in
+          [types.rs](function-blocks.draft/crates/ethercat-port/src/types.rs). `Reason::Device` stays
+          for what one drive alone has. Claude's choices: the two type names and each value's name; the
+          iX7NH's `stop_unverified` and the ECOMODUL's `setup_unverified` are one value; a hold with no
+          move is its own value on both (the iX7NH answered `busy`); the iX7NH's `motion_interrupted` is
+          gone and it raises `power_lost` as the ECOMODUL does: the power stage went off without a
+          `Disable` and without a fault, until the next `Enable`.
+        - The ECOMODUL takes a move with speed changes: at each change it sends the same target again
+          at the change's speed, with Change Set Immediately. **Assumed, not verified on a module**:
+          that it takes such a setpoint while it moves (the simulated module does).
+        - The iX7NH holds a move with speed changes; `profile_hold_unsupported` is gone. Claude's choice,
+          on both drivers: a resume makes the changes still ahead, and goes on at the speed of a change
+          the axis braked past.
       Where the two built drivers still differ through the interface, **not changed**:
-        - Commands one takes and the other lacks though it could make them: `MoveProfile` (the ECOMODUL),
-          `Hold` during a move with speed changes (the iX7NH rejects it).
-        - Conditions: both have `drive_fault`; the iX7NH has `motion_interrupted` and `safe_torque_off`,
-          the ECOMODUL `power_lost` and `homing_failed`. The same event, a power stage lost unasked, has
-          two names and two shapes (one period, or until `Enable`).
-        - The other rejection reasons are free text per driver (`Reason::Device`). The common ones have
-          the same name in both by agreement only; nothing holds a third driver to them.
+        - A move whose speed changes come faster than the drive takes them: the iX7NH gives the move up
+          (the axis reads `Error`, with one of its four `profile_…` conditions), the ECOMODUL makes the
+          change late. Open: which of the two holds for every drive.
+        - Conditions one cannot tell: the iX7NH has no `homing_failed`, the ECOMODUL no
+          `safe_torque_off`. The iX7NH's own: `halt_unconfirmed` and the `profile_…` four.
+        - Reasons of one drive: the iX7NH's `modulo_inactive`.
         - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
-        - A fault takes the reference at once on the iX7NH and at the reset on the ECOMODUL.
+        - Where the reference is stated as kept, a fault takes it at once on the iX7NH and at the reset
+          on the ECOMODUL.
         - An axis without a conversion is in its drive's own units; torque is in parts of the motor's
           rated torque on both, so the same number is a different force on another motor.
       Expected to differ and not a gap: the drive's table in the machine file, its fault codes, the limits

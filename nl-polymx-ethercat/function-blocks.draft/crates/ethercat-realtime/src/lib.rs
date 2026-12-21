@@ -18,7 +18,7 @@ mod sim;
 
 pub use bind::{Binder, Entry, Signal};
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
-pub use config::{AxisCapabilities, Config, NewVirtual, Refusal};
+pub use config::{AxisSetup, Config, NewVirtual, Refusal};
 pub use convert::{
     AxisConversion, AxisMode, Convertible, Direction, DigitalConversion, Inverted, Linear,
 };

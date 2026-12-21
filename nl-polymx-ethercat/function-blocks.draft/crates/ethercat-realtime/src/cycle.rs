@@ -200,8 +200,7 @@ pub fn build<B: Bus>(
         every_command,
         conversions: attached,
         stated,
-        modes,
-        capabilities,
+        axes,
         allow_undeclared,
         mut errors,
         ..
@@ -225,8 +224,9 @@ pub fn build<B: Bus>(
     }
     // An endless axis's conversion is its scale and the position within one turn.
     let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
-    for (target, mode) in modes {
-        let AxisMode::Endless { turn, direction } = mode else {
+    for (target, setup) in &axes {
+        let target = *target;
+        let AxisMode::Endless { turn, direction } = setup.mode else {
             continue;
         };
         let info = &targets[usize::from(target)];
@@ -280,12 +280,12 @@ pub fn build<B: Bus>(
                 ));
             }
             let turn = device_turns[usize::from(*target)];
-            let capabilities = capabilities
+            let setup = axes
                 .iter()
                 .find(|(of, _)| of == target)
-                .map(|(_, capabilities)| *capabilities)
+                .map(|(_, setup)| *setup)
                 .unwrap_or_default();
-            let keeps_reference = capabilities.keeps_reference;
+            let keeps_reference = setup.keeps_reference;
             let facts = Stated {
                 limits: &device,
                 turn,
@@ -302,7 +302,7 @@ pub fn build<B: Bus>(
                             info.name
                         ));
                     }
-                    let (has, missing) = axis_commands(taken.commands, capabilities.commands);
+                    let (has, missing) = axis_commands(taken.commands, setup.commands);
                     errors.extend(missing.iter().map(|kind| {
                         format!("{}: its driver does not take {kind:?}", info.name)
                     }));

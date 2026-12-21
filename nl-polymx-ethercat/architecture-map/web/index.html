@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__: architecture map</title>
+<meta name="claude:search" content="An interactive, zoomable architecture map of a split EtherCAT server: parts, crates, modules, types and the interfaces between them, drawn as nested boxes you zoom into. It compares the design document's interfaces with the code and lists every mismatch, leak and undeclared dependency. Similar to a C4 or Structurizr diagram with drill-down, built from a Rust workspace.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <div id="brand">
+    <h1 id="title">Architecture map</h1>
+    <p id="stamp">Loading…</p>
+  </div>
+  <div id="search-box">
+    <input id="search" type="search" placeholder="Search parts, interfaces, types, members, sections  ( / )" autocomplete="off" spellcheck="false" aria-label="Search">
+    <ol id="results" hidden></ol>
+  </div>
+  <nav id="tools">
+    <div class="group" role="group" aria-label="Detail level">
+      <span class="label">Depth</span>
+      <button data-depth="1" title="Only the system's top boxes">System</button>
+      <button data-depth="2" title="The parts of the server">Parts</button>
+      <button data-depth="3" title="Crates and components">Crates</button>
+      <button data-depth="4" title="Modules">Modules</button>
+      <button data-depth="9" title="Every item">All</button>
+    </div>
+    <button id="interface-view" aria-pressed="false" title="Show only what interfaces expose (i)">Interfaces only</button>
+    <button id="fit" title="Fit to screen (f)">Fit</button>
+    <button id="show-hidden" hidden title="Show every hidden box again"></button>
+    <div class="menu">
+      <button id="view-button" aria-haspopup="true" aria-expanded="false">View ▾</button>
+      <form id="view-menu" hidden>
+        <fieldset>
+          <legend>Edges</legend>
+          <label><input type="checkbox" id="opt-uses" checked> Code that uses code</label>
+          <label><input type="checkbox" id="opt-flows" checked> Runtime flows</label>
+          <label><input type="checkbox" id="opt-impl"> Trait implementations</label>
+          <label><input type="checkbox" id="opt-internal" checked> Uses within a part</label>
+        </fieldset>
+        <fieldset>
+          <legend>Items</legend>
+          <label><input type="checkbox" id="opt-private" checked> Private items</label>
+          <label><input type="checkbox" id="opt-tests"> Tests and examples</label>
+          <label><input type="checkbox" id="opt-external" checked> Third-party crates</label>
+        </fieldset>
+        <fieldset>
+          <legend>Members in type boxes</legend>
+          <label><input type="radio" name="members" value="none"> None</label>
+          <label><input type="radio" name="members" value="public" checked> Public</label>
+          <label><input type="radio" name="members" value="all"> All</label>
+        </fieldset>
+        <fieldset>
+          <legend>Zoom</legend>
+          <label><input type="checkbox" id="opt-auto" checked> Zooming opens and closes boxes</label>
+          <label><input type="checkbox" id="opt-right"> Lay out left to right</label>
+        </fieldset>
+      </form>
+    </div>
+    <button id="checks-button" title="Checks">Checks</button>
+  </nav>
+</header>
+
+<main id="main">
+  <aside id="left">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="outline" aria-selected="true">Outline</button>
+      <button role="tab" data-tab="checks" aria-selected="false">Checks <span id="checks-count"></span></button>
+      <button role="tab" data-tab="changes" aria-selected="false">Changes <span id="changes-count"></span></button>
+    </div>
+    <div id="outline" class="pane"></div>
+    <div id="checks" class="pane" hidden></div>
+    <div id="changes" class="pane" hidden></div>
+  </aside>
+
+  <section id="canvas-wrap" aria-label="Map">
+    <svg id="canvas" tabindex="0">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z"/></marker>
+        <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6"/></pattern>
+      </defs>
+      <g id="viewport"><g id="layer-containers"></g><g id="layer-edges"></g><g id="layer-leaves"></g><g id="layer-ports"></g><g id="layer-labels"></g></g>
+    </svg>
+    <div id="busy" hidden>Laying out…</div>
+    <div id="tooltip" hidden></div>
+    <details id="legend">
+      <summary>Legend</summary>
+      <ul>
+        <li><i class="sw built"></i>In the code</li>
+        <li><i class="sw planned"></i>Planned, no code</li>
+        <li><i class="sw todo"></i>A TODO in the design</li>
+        <li><i class="sw external"></i>Outside the server</li>
+        <li><i class="ln iface"></i>Use through an interface</li>
+        <li><i class="ln undeclared"></i>Use outside every interface</li>
+        <li><i class="ln forbidden"></i>Use the rules forbid</li>
+        <li><i class="ln internal"></i>Use within a part</li>
+        <li><i class="ln flow"></i>Runtime flow</li>
+        <li><i class="port-sw"></i>Interface (click it)</li>
+      </ul>
+      <p>Scroll to zoom; zooming into a box opens it. Double-click opens or closes a box; h hides the selected one.</p>
+    </details>
+  </section>
+
+  <aside id="right">
+    <div id="panel"><p class="empty">Select a box, an interface (the circles on a box's edge) or an arrow.</p></div>
+  </aside>
+</main>
+
+<script src="vendor/elk-api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

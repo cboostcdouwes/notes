@@ -380,7 +380,7 @@ id = "fb-api"
 name = "Configuration and function blocks"
 owner = "fb-api"
 items = ["ethercat_realtime::Config", "ethercat_realtime::NewVirtual", "ethercat_realtime::Refusal",
-         "ethercat_realtime::AxisCapabilities", "ethercat_realtime::Io", "ethercat_realtime::SequenceIo",
+         "ethercat_realtime::AxisSetup", "ethercat_realtime::Io", "ethercat_realtime::SequenceIo",
          "ethercat_realtime::NextCycle", "ethercat_realtime::Input", "ethercat_realtime::Output",
          "ethercat_realtime::AnalogInput", "ethercat_realtime::AnalogOutput", "ethercat_realtime::NumberInput",
          "ethercat_realtime::Axis", "ethercat_realtime::Measured", "ethercat_realtime::Virtual",

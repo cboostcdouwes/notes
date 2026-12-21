@@ -11,7 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 
 from .code import MEMBER_KINDS, TYPE_KINDS, CodeGraph, Item
-from .docs import DocItem, Document, Section
+from .docs import DocItem, Document, Section, find_row, find_section
 from .model import Model
 from .workspace import Crate
 
@@ -80,11 +80,86 @@ def _key(signature: str) -> str:
     text = re.sub(r"#\[[^\]]*\]", "", signature)
     text = re.sub(r"\bpub(\([^)]*\))?\s+", "", text)
     text = re.sub(r"\b(?:[a-z_][a-z0-9_]*::)+(?=[A-Za-z_])", "", text)
-    text = re.sub(r"\s+", " ", text).strip().rstrip(";")
+    text = re.sub(r"\s+", " ", text).strip().rstrip(";,").strip()
     text = re.sub(r"(?<=\W) | (?=\W)", "", text)
     text = re.sub(r",(?=[)>\]}])", "", text)
-    text = re.sub(r"where([^{]*?),$", r"where\1", text)
-    return text
+    # `mut` on a parameter binds it; it is not part of the interface.
+    text = re.sub(r"(?<=[(,])mut (?=\w)", "", text)
+    return _canonical_bounds(text)
+
+
+def _close(text: str, start: int) -> int:
+    pairs = {"<": ">", "(": ")", "[": "]", "{": "}"}
+    opener, closer, depth = text[start], pairs[text[start]], 0
+    for k in range(start, len(text)):
+        if text[k] == opener and not (opener == "<" and text[k - 1 : k] == "-"):
+            depth += 1
+        elif text[k] == closer and not (closer == ">" and text[k - 1 : k] in ("-", "=")):
+            depth -= 1
+            if depth == 0:
+                return k
+    return len(text) - 1
+
+
+def _split(text: str, separator: str) -> list[str]:
+    parts, depth, begin = [], 0, 0
+    for k, c in enumerate(text):
+        if c in "<([{" and not (c == "<" and text[k - 1 : k] == "-"):
+            depth += 1
+        elif c in ">)]}" and not (c == ">" and text[k - 1 : k] in ("-", "=")):
+            depth -= 1
+        elif depth == 0 and text.startswith(separator, k):
+            parts.append(text[begin:k])
+            begin = k + len(separator)
+    parts.append(text[begin:])
+    return [p for p in parts if p]
+
+
+def _bound_split(entry: str) -> tuple[str, str]:
+    """`F::Config:DeserializeOwned` -> (`F::Config`, `DeserializeOwned`)."""
+    for k, c in enumerate(entry):
+        if c == ":" and entry[k + 1 : k + 2] != ":" and entry[k - 1 : k] != ":":
+            return entry[:k], entry[k + 1 :]
+    return entry, ""
+
+
+def _canonical_bounds(key: str) -> str:
+    """A function's bounds in one sorted list, whether written in `<...>` or in `where`."""
+    head = re.match(r"^(.*?\bfn \w+)", key)
+    if not head:
+        return key
+    rest = key[head.end() :]
+    generics = ""
+    if rest.startswith("<"):
+        end = _close(rest, 0)
+        generics, rest = rest[1:end], rest[end + 1 :]
+    if not rest.startswith("("):
+        return key
+    end = _close(rest, 0)
+    params, rest = rest[: end + 1], rest[end + 1 :]
+    where = re.search(r"(?:(?<=\W)|(?<= ))where ", rest)
+    clause = ""
+    if where:
+        rest, clause = rest[: where.start()].strip(), rest[where.end() :]
+    names, bounds = [], set()
+    for entry in _split(generics, ","):
+        name, bound = _bound_split(entry)
+        names.append(name)
+        for b in _split(bound, "+"):
+            bounds.add(f"{name}:{b}")
+    for entry in _split(clause, ","):
+        name, bound = _bound_split(entry.strip())
+        for b in _split(bound, "+"):
+            bounds.add(f"{name}:{b}")
+    out = f"{head.group(1)}<{','.join(names)}>{params}{rest}" if names else f"{head.group(1)}{params}{rest}"
+    return out + (" where " + ",".join(sorted(bounds)) if bounds else "")
+
+
+def _code_signature(item: Item) -> str:
+    return item.source or item.signature
+
+
+_MEMBER_MATCH = {"fn": {"method", "fn"}, "field": {"field"}, "variant": {"variant"}, "assoc_type": {"assoc_type"}, "const": {"assoc_const", "const"}}
 
 
 class _Analyser:
@@ -110,23 +185,10 @@ class _Analyser:
 
     # -- sections ----------------------------------------------------------------------------
     def section(self, reference: str) -> Section | None:
-        key, _, title = reference.partition("#")
-        document = self.documents.get(key)
-        return document.section(title.split("/")[0]) if document else None
+        return find_section(self.documents, reference)
 
     def row(self, reference: str) -> tuple[list[str], list[str]] | None:
-        key, _, rest = reference.partition("#")
-        title, _, row = rest.rpartition("/")
-        document = self.documents.get(key)
-        section = document.section(title) if document else None
-        if section is None:
-            return None
-        for table in document.tables:
-            if table.section == section.id:
-                for cells in table.rows:
-                    if cells and re.sub(r"[`*]", "", cells[0]).strip().lower() == row.strip().lower():
-                        return table.header, cells
-        return None
+        return find_row(self.documents, reference)
 
     def check_references(self) -> None:
         for node in self.model.nodes.values():
@@ -394,6 +456,8 @@ class _Analyser:
                     for ref in refs_by_source.get(source, []):
                         if ref.target.startswith("ext:"):
                             package = ref.target.split("::")[0][4:]
+                            if ref.target.endswith("!"):
+                                continue  # a derive or other macro, not a type the signature names
                             if package not in allowed and package not in self._own_packages():
                                 leaks[ref.target].append(self._evidence(ref))
                             continue
@@ -403,6 +467,8 @@ class _Analyser:
                         top = _top(ref.target, self.items)
                         if self.items[top].kind not in TOP_KINDS or self.items[top].test:
                             continue
+                        if self.items[top].kind == "trait" and self.items[top].visibility == "pub" and not self.items[top].api:
+                            continue  # a sealed trait: public, but nothing outside can name it
                         if top not in self.interface_of:
                             leaks[top].append(self._evidence(ref))
             for target, evidence in sorted(leaks.items()):
@@ -504,7 +570,7 @@ class _Analyser:
             spec_by_item[match].append(entry)
             code_item = self.items[match]
             if doc_item.kind == "fn":
-                same = _key(doc_item.signature) == _key(code_item.signature)
+                same = _key(doc_item.signature) == _key(_code_signature(code_item))
                 entry["same"] = same
                 if not same:
                     self.add(
@@ -520,7 +586,7 @@ class _Analyser:
                 by_name[member.name].append(member)
             seen = set()
             for doc_member in doc_item.members:
-                found = by_name.get(doc_member.name, [])
+                found = [m for m in by_name.get(doc_member.name, []) if m.kind in _MEMBER_MATCH.get(doc_member.kind, {m.kind})]
                 if doc_item.kind == "impl" and doc_item.trait is None:
                     found = [m for m in found if not m.trait] or found
                 row = {"name": doc_member.name, "kind": doc_member.kind, "doc": doc_member.signature, "line": doc_member.line}
@@ -538,8 +604,8 @@ class _Analyser:
                     code_member = found[0]
                     seen.add(code_member.id)
                     row["code"] = code_member.id
-                    row["code_signature"] = code_member.signature
-                    if _key(doc_member.signature) == _key(code_member.signature):
+                    row["code_signature"] = _code_signature(code_member)
+                    if _key(doc_member.signature) == _key(_code_signature(code_member)):
                         row["status"] = "same"
                     else:
                         row["status"] = "differs"
@@ -554,7 +620,7 @@ class _Analyser:
                 if member.id in seen or not member.api:
                     continue
                 if doc_item.kind in ("struct", "enum") and member.kind in ("field", "variant"):
-                    entry["members"].append({"name": member.name, "kind": member.kind, "code": member.id, "code_signature": member.signature, "status": "not-in-doc"})
+                    entry["members"].append({"name": member.name, "kind": member.kind, "code": member.id, "code_signature": _code_signature(member), "status": "not-in-doc"})
                     self.add(
                         "doc-incomplete",
                         f"`{doc_item.name}` has the {member.kind} `{member.name}` in the code, not in the design",
@@ -568,7 +634,7 @@ class _Analyser:
                 entries = spec_by_item.get(item_id, [])
                 listed = {m.get("code") for e in entries for m in e["members"]}
                 extra = [
-                    {"name": m.name, "kind": m.kind, "code": m.id, "code_signature": m.signature, "status": "not-in-doc"}
+                    {"name": m.name, "kind": m.kind, "code": m.id, "code_signature": _code_signature(m), "status": "not-in-doc"}
                     for m in self.items.values()
                     if m.parent == item_id and m.kind in MEMBER_KINDS and m.api and m.id not in listed
                     and not (m.trait and not m.trait.startswith(item_id.split("::")[0]))
@@ -652,7 +718,7 @@ def analyse(model: Model, graph: CodeGraph, crates: list[Crate], documents: dict
     analyser.check_undesigned()
     analyser.check_public_unused()
     for path in stale:
-        analyser.add("stale-index", f"{path} changed while the code was indexed; build again", [], [{"file": path, "line": 0}])
+        analyser.add("stale-index", f"{path} changed while the code was indexed and is left out of the map; build again", [], [{"file": path, "line": 0}])
     return Analysis(
         owner=analyser.owner,
         interface_of=analyser.interface_of,

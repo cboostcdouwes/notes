@@ -251,10 +251,12 @@ pub enum Direction {
     Negative,
 }
 
-/// How an axis's positions run, as its machine states it with `Config::mode`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How an axis's positions run, as its machine states it in the axis's
+/// [`AxisSetup`](crate::AxisSetup).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AxisMode {
     /// Positions along a travel.
+    #[default]
     Linear,
     /// The axis turns without an end and its position starts over after every turn: a rotary
     /// table. Its position reads from zero up to the turn; a move to a position goes there the

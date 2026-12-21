@@ -1,0 +1,67 @@
+# Each node and interface here breaks one rule of the analysis on purpose; tests/test_archmap.py
+# checks that every rule finds its case.
+[map]
+title = "Fixture"
+workspace = "."
+documents = { design = "design.md" }
+
+[[node]]
+id = "a"
+code = "alpha"
+
+[[node]]
+id = "b"
+code = "beta"
+
+[[node]]
+id = "c"
+code = "gamma"
+must_not_depend = "a"
+doc = "design#No such heading"
+
+[[node]]
+id = "delta"
+kind = "group"
+code = "delta"
+
+[[node]]
+id = "dx"
+parent = "delta"
+code = "delta/x"
+
+[[node]]
+id = "dy"
+parent = "delta"
+code = "delta/y"
+
+[[interface]]
+id = "a-api"
+owner = "a"
+items = "alpha::api::*"
+doc = "design#Alpha API"
+
+[[interface]]
+id = "a-twice-1"
+owner = "a"
+items = "alpha::Twice"
+
+[[interface]]
+id = "a-twice-2"
+owner = "a"
+items = "alpha::Twice"
+
+[[interface]]
+id = "a-empty"
+owner = "a"
+items = "alpha::Nothing"
+
+[[interface]]
+id = "b-foreign"
+owner = "b"
+items = "alpha::foreign_one"
+
+[[interface]]
+id = "c-api"
+owner = "c"
+items = "gamma::*"
+doc = "design#section about gamma"

@@ -4,11 +4,12 @@
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, SpeedChange, Value,
+    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason,
+    SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisCapabilities, AxisConversion, AxisMode, Config, Direction, Linear, StartError,
+    AxisSetup, AxisConversion, AxisMode, Config, Direction, Linear, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
@@ -254,7 +255,7 @@ fn a_drive_whose_halt_option_cant_be_verified_starts_and_refuses_motion() {
     let mut rig = started(|drive| drive.refuse_write(0x605D, 0));
     assert_eq!(
         command(&mut rig, AxisCommand::Home),
-        Some(Outcome::Rejected(Reason::Device("stop_unverified")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SetupUnverified)))
     );
 }
 
@@ -464,7 +465,7 @@ fn a_move_before_homing_is_refused() {
     let mut rig = started(|_| ());
     assert_eq!(
         command(&mut rig, move_to(100, 100)),
-        Some(Outcome::Rejected(Reason::Device("not_homed")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHomed)))
     );
 }
 
@@ -508,7 +509,7 @@ fn a_move_during_a_move_is_refused() {
     let mut rig = moving();
     assert_eq!(
         command(&mut rig, move_to(50, 100)),
-        Some(Outcome::Rejected(Reason::Device("busy")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)))
     );
 }
 
@@ -548,6 +549,24 @@ fn a_held_move_stands_until_resumed_and_then_reaches_its_target() {
 }
 
 #[test]
+fn a_hold_without_a_move_is_refused() {
+    let mut rig = homed();
+    assert_eq!(
+        command(&mut rig, AxisCommand::Hold),
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NoMove)))
+    );
+}
+
+#[test]
+fn a_resume_without_a_held_move_is_refused() {
+    let mut rig = homed();
+    assert_eq!(
+        command(&mut rig, AxisCommand::Resume),
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHeld)))
+    );
+}
+
+#[test]
 fn a_profile_move_changes_speed_at_its_threshold_and_reaches_the_target() {
     let mut rig = homed();
     let mut changes = [SpeedChange::default(); 2];
@@ -582,6 +601,74 @@ fn a_profile_move_changes_speed_at_its_threshold_and_reaches_the_target() {
     assert!(fastest_after > 150, "{fastest_after}");
 }
 
+/// A move to 300 at a speed of 50 that goes on at 200 from 100.
+fn one_speed_change() -> AxisCommand {
+    let mut changes = [SpeedChange::default(); 2];
+    changes[0] = SpeedChange {
+        position: 100,
+        speed: 200,
+    };
+    AxisCommand::MoveProfile {
+        position: 300,
+        speed: 50,
+        acceleration: 500,
+        changes,
+        changes_len: 1,
+    }
+}
+
+/// The fastest the axis went before and from the speed change of [`one_speed_change`], until
+/// the move ends.
+fn fastest_around_the_change(rig: &mut Rig) -> (i32, i32) {
+    let (mut before, mut after) = (0, 0);
+    rig.step_until("the move ends", 2000, |rig| {
+        let reading = axis(rig);
+        let fastest = if reading.position < 100 { &mut before } else { &mut after };
+        *fastest = reading.speed.max(*fastest);
+        reading.state == AxisState::Idle
+    });
+    (before, after)
+}
+
+#[test]
+fn a_held_move_makes_the_speed_changes_still_ahead_of_it_after_a_resume() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, one_speed_change()), Some(Outcome::Applied));
+    rig.step_until("the move is under way", 1000, |rig| axis(rig).position >= 20);
+    assert_eq!(command(&mut rig, AxisCommand::Hold), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).speed == 0);
+    assert!(axis(&rig).held);
+    assert!(axis(&rig).position < 100);
+
+    assert_eq!(command(&mut rig, AxisCommand::Resume), Some(Outcome::Applied));
+    let (before, after) = fastest_around_the_change(&mut rig);
+    assert_eq!(axis(&rig).position, 300);
+    assert!(before <= 50, "{before}");
+    assert!(after > 150, "{after}");
+}
+
+#[test]
+fn a_speed_change_the_axis_brakes_past_into_a_hold_is_made_at_the_resume() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, one_speed_change()), Some(Outcome::Applied));
+    let change = 100 * UU_PER_MM;
+    rig.step_until("the axis is about to pass the change", 5000, |rig| {
+        drive(rig, |drive| drive.position_uu()) > change - 3 * UU_PER_MM / 2
+    });
+    assert_eq!(command(&mut rig, AxisCommand::Hold), Some(Outcome::Applied));
+    assert!(
+        drive(&rig, |drive| drive.position_uu()) < change,
+        "the hold came after the change"
+    );
+    rig.step_until("the axis stands", 200, |rig| axis(rig).speed == 0);
+    assert!(drive(&rig, |drive| drive.position_uu()) > change, "it stood before the change");
+
+    assert_eq!(command(&mut rig, AxisCommand::Resume), Some(Outcome::Applied));
+    let (_, after) = fastest_around_the_change(&mut rig);
+    assert_eq!(axis(&rig).position, 300);
+    assert!(after > 150, "{after}");
+}
+
 #[test]
 fn a_profile_move_with_a_threshold_behind_the_target_is_refused() {
     let mut rig = homed();
@@ -602,7 +689,7 @@ fn a_profile_move_with_a_threshold_behind_the_target_is_refused() {
     );
     assert_eq!(
         outcome,
-        Some(Outcome::Rejected(Reason::Device("invalid_profile")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::InvalidProfile)))
     );
 }
 
@@ -638,7 +725,7 @@ fn a_drive_fault_is_raised_once_and_cleared_by_one_reset_pulse() {
     assert_eq!(rig.edges("Slide.drive_fault"), (1, 0));
     assert_eq!(
         command(&mut rig, move_to(20, 100)),
-        Some(Outcome::Rejected(Reason::Device("faulted")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted)))
     );
 
     rig.sim.record();
@@ -663,7 +750,7 @@ fn a_reset_without_a_fault_is_refused() {
     let mut rig = homed();
     assert_eq!(
         command(&mut rig, AxisCommand::ResetFault),
-        Some(Outcome::Rejected(Reason::Device("not_faulted")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotFaulted)))
     );
 }
 
@@ -676,7 +763,7 @@ fn an_opened_safety_circuit_stops_a_move_for_good_and_refuses_motion() {
     assert_eq!(rig.edges("Slide.safe_torque_off"), (1, 0));
     assert_eq!(
         command(&mut rig, move_to(20, 100)),
-        Some(Outcome::Rejected(Reason::Device("safe_torque_off")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SafeTorqueOff)))
     );
     let stopped_at = drive(&rig, |drive| drive.position_uu());
 
@@ -1060,7 +1147,7 @@ fn table(direction: Direction) -> Config {
     let table = config.axis("Slide");
     config.convert(table, Linear::new(NonZeroU32::new(UU).unwrap(), "deg"));
     let turn = NonZeroU32::new(TURN).unwrap();
-    config.mode(table, AxisMode::Endless { turn, direction });
+    config.configure(table, AxisSetup { mode: AxisMode::Endless { turn, direction }, ..Default::default() });
     state_speeds(&mut config, 1);
     config
 }
@@ -1229,7 +1316,7 @@ fn a_move_is_refused_while_a_speed_is_followed_and_reaches_its_target_after_a_st
     let mut rig = following();
     assert_eq!(
         command(&mut rig, move_to(20, 100)),
-        Some(Outcome::Rejected(Reason::Device("busy")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)))
     );
     stopped(&mut rig);
     moved(&mut rig, move_to(20, 100));
@@ -1265,7 +1352,7 @@ fn a_speed_or_a_torque_before_homing_is_refused() {
     for setpoint in [speed(10), torque(10)] {
         assert_eq!(
             command(&mut rig, setpoint),
-            Some(Outcome::Rejected(Reason::Device("not_homed")))
+            Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHomed)))
         );
     }
 }
@@ -1408,7 +1495,7 @@ fn the_power_stage_is_off_from_the_start_until_an_enable() {
     assert_eq!(axis(&rig).state, AxisState::Disabled);
     assert_eq!(
         command(&mut rig, AxisCommand::Home),
-        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
     );
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
@@ -1433,7 +1520,7 @@ fn a_home_while_the_power_stage_is_still_coming_on_is_refused() {
     rig.steps(2);
     assert_eq!(
         rig.outcome(home),
-        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
     );
 }
 
@@ -1448,6 +1535,26 @@ fn a_power_stage_lost_unasked_stays_off_until_an_enable() {
     rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
     rig.step();
     assert_eq!(axis(&rig).state, AxisState::NotHomed);
+}
+
+#[test]
+fn a_power_stage_lost_unasked_is_raised_until_the_axis_is_enabled_again() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.drop_power());
+    rig.steps(5);
+    assert_eq!(rig.edges("Slide.power_lost"), (1, 0));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step();
+    assert_eq!(rig.edges("Slide.power_lost"), (1, 1));
+}
+
+#[test]
+fn a_power_stage_a_fault_takes_is_a_drive_fault_and_no_lost_power() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(5);
+    assert_eq!(rig.edges("Slide.drive_fault"), (1, 0));
+    assert_eq!(rig.edges("Slide.power_lost"), (0, 0));
 }
 
 #[test]
@@ -1478,7 +1585,7 @@ fn a_disable_switches_the_power_stage_off_until_an_enable_and_the_axis_is_homed_
     assert_eq!(axis(&rig).state, AxisState::Disabled);
     rig.steps(50);
     assert!(!drive(&rig, |drive| drive.powered()), "the stage came back on by itself");
-    assert_eq!(rig.edges("Slide.motion_interrupted"), (0, 0));
+    assert_eq!(rig.edges("Slide.power_lost"), (0, 0));
 
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
@@ -1513,7 +1620,7 @@ fn a_disabled_axis_refuses_every_command_that_would_move_it_and_takes_a_stop() {
     for refused in would_move {
         assert_eq!(
             command(&mut rig, refused),
-            Some(Outcome::Rejected(Reason::Device("not_enabled"))),
+            Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled))),
             "{refused:?}"
         );
     }
@@ -1537,7 +1644,7 @@ fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled
     rig.steps(2);
     assert_eq!(
         command(&mut rig, AxisCommand::Enable),
-        Some(Outcome::Rejected(Reason::Device("faulted")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted)))
     );
     assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
     rig.steps(20);
@@ -1554,7 +1661,7 @@ fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled
 fn keeping_its_reference() -> Rig {
     let mut config = config(SLIDE);
     let slide = config.axis("Slide");
-    config.capabilities(slide, AxisCapabilities { keeps_reference: true, ..Default::default() });
+    config.configure(slide, AxisSetup { keeps_reference: true, ..Default::default() });
     let mut rig = started_with(config, |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
@@ -1592,7 +1699,7 @@ fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
     });
     rig.step();
     assert_eq!(axis(&rig).state, AxisState::Idle);
-    assert_eq!(rig.edges("Slide.motion_interrupted"), (0, 0));
+    assert_eq!(rig.edges("Slide.power_lost"), (0, 0));
     assert_eq!(command(&mut rig, move_to(100, 100)), Some(Outcome::Applied));
 }
 
@@ -1617,7 +1724,7 @@ fn behind_a_kept_reference_nothing_is_queued_before_the_power_stage_is_back_on()
     for id in queued {
         assert_eq!(
             rig.outcome(id),
-            Some(Outcome::Rejected(Reason::Device("not_enabled")))
+            Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
         );
     }
 }
@@ -1659,7 +1766,7 @@ fn a_move_that_names_no_speed_is_refused_where_the_machine_states_no_highest_spe
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     assert_eq!(
         command(&mut rig, UNNAMED),
-        Some(Outcome::Rejected(Reason::Device("speed_not_stated")))
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SpeedNotStated)))
     );
     let at_its_own_speed = AxisCommand::MoveTo {
         position: 1000,

@@ -7,8 +7,8 @@
 //! powered.
 
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Quantity, Reason, TargetKind,
-    Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
+    Quantity, Reason, SpeedChange, TargetKind, Value, axis_condition,
 };
 use ethercat_realtime::{
     Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
@@ -553,22 +553,26 @@ enum MotionError {
     NoMove,
     /// A resume needs a held move.
     NotHeld,
+    /// A move's speed changes must lie strictly between its start and its target, in the
+    /// order the axis passes them.
+    InvalidProfile,
 }
 
 impl From<MotionError> for Reason {
     fn from(error: MotionError) -> Reason {
-        match error {
-            MotionError::SetupUnverified => Reason::Device("setup_unverified"),
-            MotionError::Faulted => Reason::Device("faulted"),
-            MotionError::NotFaulted => Reason::Device("not_faulted"),
-            MotionError::NotEnabled => Reason::Device("not_enabled"),
-            MotionError::NotHomed => Reason::Device("not_homed"),
-            MotionError::Busy => Reason::Device("busy"),
-            MotionError::SpeedNotStated => Reason::Device("speed_not_stated"),
-            MotionError::RatedCurrentNotStated => Reason::NoSuchCommand,
-            MotionError::NoMove => Reason::Device("no_move"),
-            MotionError::NotHeld => Reason::Device("not_held"),
-        }
+        Reason::Axis(match error {
+            MotionError::SetupUnverified => AxisRefusal::SetupUnverified,
+            MotionError::Faulted => AxisRefusal::Faulted,
+            MotionError::NotFaulted => AxisRefusal::NotFaulted,
+            MotionError::NotEnabled => AxisRefusal::NotEnabled,
+            MotionError::NotHomed => AxisRefusal::NotHomed,
+            MotionError::Busy => AxisRefusal::Busy,
+            MotionError::SpeedNotStated => AxisRefusal::SpeedNotStated,
+            MotionError::RatedCurrentNotStated => return Reason::NoSuchCommand,
+            MotionError::NoMove => AxisRefusal::NoMove,
+            MotionError::NotHeld => AxisRefusal::NotHeld,
+            MotionError::InvalidProfile => AxisRefusal::InvalidProfile,
+        })
     }
 }
 
@@ -606,6 +610,72 @@ struct Move {
     velocity: u32,
     /// Profile Acceleration and Profile Deceleration (0x6083, 0x6084), in 16 inc/s².
     ramp: u32,
+    changes: SpeedChanges,
+}
+
+/// The speed changes a move has still to make, in the order the axis passes them. The drive
+/// has no object for them, so each is a new setpoint to the same target at the change's
+/// speed, which Change Set Immediately makes the drive take while it moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct SpeedChanges {
+    /// The position in increments from which each counts, and its Profile Velocity (0x6081).
+    at: [(i32, u32); MAX_SPEED_CHANGES],
+    len: usize,
+    next: usize,
+    increasing: bool,
+}
+
+impl SpeedChanges {
+    /// The changes of a move from `start` to `target`, which must lie strictly between the
+    /// two in the order the axis passes them.
+    fn between(start: i32, target: i32, changes: &[SpeedChange]) -> Result<SpeedChanges, Reason> {
+        if changes.is_empty() || changes.len() > MAX_SPEED_CHANGES || start == target {
+            return Err(MotionError::InvalidProfile.into());
+        }
+        let mut made = SpeedChanges {
+            len: changes.len(),
+            increasing: target > start,
+            ..SpeedChanges::default()
+        };
+        let mut previous = start;
+        for (at, change) in made.at.iter_mut().zip(changes) {
+            let ahead = if made.increasing {
+                previous < change.position && change.position < target
+            } else {
+                previous > change.position && change.position > target
+            };
+            if !ahead {
+                return Err(MotionError::InvalidProfile.into());
+            }
+            *at = (change.position, profile_velocity(change.speed)?);
+            previous = change.position;
+        }
+        Ok(made)
+    }
+
+    /// The speed of the last change an axis at `position` is at or past, with every change up
+    /// to it taken off those still to make.
+    fn passed(&mut self, position: i32) -> Option<u32> {
+        let mut velocity = None;
+        while let Some(&(at, to)) = self.at[..self.len].get(self.next) {
+            let reached = if self.increasing { position >= at } else { position <= at };
+            if !reached {
+                break;
+            }
+            velocity = Some(to);
+            self.next += 1;
+        }
+        velocity
+    }
+}
+
+/// The drive's Profile Velocity for a speed in increments per second. A speed of zero would
+/// never arrive, and the object takes no value above its highest.
+fn profile_velocity(speed: u32) -> Result<u32, Reason> {
+    if speed == 0 || speed > MAX_VELOCITY_VALUE / 64 {
+        return Err(Reason::OutOfRange);
+    }
+    Ok(velocity_value(speed))
 }
 
 /// What an axis follows from period to period, in the drive's values.
@@ -724,6 +794,8 @@ struct Control {
     /// The target and the speed of the move under way or last made.
     target: i32,
     velocity: u32,
+    /// The speed changes the move under way has still to make.
+    changes: SpeedChanges,
     /// The ramps of the move or the followed setpoint under way or last made. A Quick Stop
     /// brakes on them.
     ramp: u32,
@@ -757,6 +829,7 @@ impl Control {
             phase: Phase::Idle,
             target: 0,
             velocity: 0,
+            changes: SpeedChanges::default(),
             ramp: MIN_ACCELERATION_VALUE,
             held: None,
             follow: None,
@@ -844,7 +917,19 @@ impl Control {
             AxisCommand::Hold => self.hold(status)?,
             AxisCommand::Resume => self.resume(status)?,
             AxisCommand::ResetFault => self.reset_fault(status)?,
-            AxisCommand::MoveProfile { .. } => return Err(Reason::NoSuchCommand),
+            AxisCommand::MoveProfile {
+                position,
+                speed,
+                acceleration,
+                changes,
+                changes_len,
+            } => {
+                let moved = self.a_move(position, Some(speed), Some(acceleration))?;
+                let changes = changes
+                    .get(..usize::from(changes_len))
+                    .ok_or(MotionError::InvalidProfile)?;
+                self.move_through(status, moved, changes)?
+            }
             AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
         }
         Ok(())
@@ -860,14 +945,14 @@ impl Control {
     ) -> Result<Move, Reason> {
         let speed = speed.or(self.highest_speed).ok_or(MotionError::SpeedNotStated)?;
         let ramp = acceleration.map_or(self.highest_ramp, acceleration_value);
-        // A speed of zero would never arrive, and neither object takes a value outside these.
-        if speed == 0 || speed > MAX_VELOCITY_VALUE / 64 || ramp < MIN_ACCELERATION_VALUE {
+        if ramp < MIN_ACCELERATION_VALUE {
             return Err(Reason::OutOfRange);
         }
         Ok(Move {
             position,
-            velocity: velocity_value(speed),
+            velocity: profile_velocity(speed)?,
             ramp,
+            changes: SpeedChanges::default(),
         })
     }
 
@@ -944,6 +1029,24 @@ impl Control {
         Ok(())
     }
 
+    /// A move whose speed changes as the axis passes positions on the way. The changes are
+    /// judged from where the axis stands, so only once it is free to move.
+    fn move_through(
+        &mut self,
+        status: Option<AxisStatus>,
+        mut moved: Move,
+        changes: &[SpeedChange],
+    ) -> Result<(), Reason> {
+        self.ready(status)?;
+        if self.is_running() || self.held.is_some() {
+            return Err(MotionError::Busy.into());
+        }
+        let start = status.ok_or(MotionError::NotEnabled)?.position;
+        moved.changes = SpeedChanges::between(start, moved.position, changes)?;
+        self.pending = Some(Request::Move(moved));
+        Ok(())
+    }
+
     /// Follow a speed or a current from now on, or replace the one followed with another of its
     /// kind. Taken at standstill and while a setpoint of that kind is followed; a move, and a
     /// setpoint of the other kind, must be stopped first.
@@ -1013,6 +1116,7 @@ impl Control {
                 position: self.target,
                 velocity: self.velocity,
                 ramp: self.ramp,
+                changes: self.changes,
             },
             _ => return Err(MotionError::NoMove),
         };
@@ -1114,7 +1218,10 @@ impl Control {
                 }
                 Some(Request::Move(moved)) => {
                     self.target = moved.position;
-                    self.velocity = moved.velocity;
+                    self.changes = moved.changes;
+                    // A held move may have braked past changes it had still to make.
+                    self.velocity =
+                        self.changes.passed(status.position).unwrap_or(moved.velocity);
                     self.ramp = moved.ramp;
                     self.phase = Phase::MoveArm;
                     return ENABLE_OPERATION;
@@ -1166,7 +1273,14 @@ impl Control {
             // Target Reached is cleared when the drive takes a new setpoint, which it has
             // acknowledged by now, so it cannot be left over from the previous move.
             Phase::MoveRunning if reached => (Phase::Idle, ENABLE_OPERATION),
-            Phase::MoveRunning => (Phase::MoveRunning, ENABLE_OPERATION),
+            Phase::MoveRunning => match self.changes.passed(status.position) {
+                // The same target again at the change's speed, armed as a move is.
+                Some(velocity) => {
+                    self.velocity = velocity;
+                    (Phase::MoveArm, ENABLE_OPERATION)
+                }
+                None => (Phase::MoveRunning, ENABLE_OPERATION),
+            },
             // At Enable Operation the drive acts on the setpoint of the mode it shows.
             Phase::FollowArm if self.follow.is_some_and(|to| status.mode == to.mode()) => {
                 (Phase::Following, ENABLE_OPERATION)
@@ -1226,13 +1340,6 @@ fn state(io: &mut DeviceIo, condition: Local, present: bool) {
         io.clear(condition);
     }
 }
-
-/// The axis reports a fault in its statusword.
-const DRIVE_FAULT: &str = "drive_fault";
-/// The last homing run ended in the drive's homing error, until the next run starts.
-const HOMING_FAILED: &str = "homing_failed";
-/// The power stage left Operation Enabled unasked, until the axis is enabled again.
-const POWER_LOST: &str = "power_lost";
 
 /// The conditions of an axis with a signal, declared on its target.
 #[derive(Debug, Clone, Copy)]
@@ -1589,14 +1696,13 @@ fn highest(limits: &[(Quantity, Limits)]) -> Result<(Option<u32>, u32), String> 
 }
 
 /// The commands an axis takes, a torque last: it is made as a share of the motor's rated
-/// current, so only an axis with that stated takes it. No move with speed changes on the way:
-/// the drive's set of position segments with their velocities (0x2300) is the ECOVARIO's, not
-/// the ECOMODUL's.
-static COMMANDS: [AxisCommandKind; 9] = [
+/// current, so only an axis with that stated takes it.
+static COMMANDS: [AxisCommandKind; 10] = [
     AxisCommandKind::Enable,
     AxisCommandKind::Disable,
     AxisCommandKind::Home,
     AxisCommandKind::MoveTo,
+    AxisCommandKind::MoveProfile,
     AxisCommandKind::Speed,
     AxisCommandKind::Hold,
     AxisCommandKind::Resume,
@@ -1796,9 +1902,9 @@ impl Factory for EcomodulFactory {
             binder.unit(target, "inc");
             binder.fault_codes(target, &crate::ecomodul_faults::ERRORS);
             let conditions = Conditions {
-                drive_fault: binder.condition_of(target, DRIVE_FAULT),
-                homing_failed: binder.condition_of(target, HOMING_FAILED),
-                power_lost: binder.condition_of(target, POWER_LOST),
+                drive_fault: binder.condition_of(target, axis_condition::DRIVE_FAULT),
+                homing_failed: binder.condition_of(target, axis_condition::HOMING_FAILED),
+                power_lost: binder.condition_of(target, axis_condition::POWER_LOST),
             };
             wired[number - 1] = Some(Wired { target, conditions });
         }
@@ -1812,7 +1918,7 @@ impl Factory for EcomodulFactory {
         let unwired: [Option<Local>; AXES] = std::array::from_fn(|axis| {
             wired[axis]
                 .is_none()
-                .then(|| binder.condition(&format!("axis_{}.{DRIVE_FAULT}", axis + 1)))
+                .then(|| binder.condition(&format!("axis_{}.{}", axis + 1, axis_condition::DRIVE_FAULT)))
         });
         Ok(Box::new(Ecomodul::new(std::array::from_fn(|axis| {
             (configs[axis], wired[axis], unwired[axis])
@@ -2736,15 +2842,21 @@ mod tests {
     }
 
     #[test]
-    fn a_move_with_speed_changes_is_refused_as_one_the_drive_does_not_have() {
-        let profile = AxisCommand::MoveProfile {
-            position: 5000,
-            speed: 1000,
-            acceleration: 3200,
-            changes: Default::default(),
-            changes_len: 0,
-        };
-        assert_eq!(homed().command(profile), Err(Reason::NoSuchCommand));
+    fn a_move_with_speed_changes_that_counts_none_or_more_than_it_carries_is_refused() {
+        for changes_len in [0, MAX_SPEED_CHANGES as u8 + 1] {
+            let profile = AxisCommand::MoveProfile {
+                position: 5000,
+                speed: 1000,
+                acceleration: 3200,
+                changes: Default::default(),
+                changes_len,
+            };
+            assert_eq!(
+                homed().command(profile),
+                Err(MotionError::InvalidProfile.into()),
+                "{changes_len} changes"
+            );
+        }
     }
 
     #[test]

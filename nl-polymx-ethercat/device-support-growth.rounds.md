@@ -1164,3 +1164,19 @@ else in between; two items added in its new form.
 of the axis configuration?" Answered, nothing built: yes, as plain fields of one value per axis together with
 the mode, in place of `Config::mode` and `Config::capabilities`; conversions and limits stay the calls every
 signal has. **Open**: whether that is what is meant, or keys in the machine file.
+
+**One configuration per axis (2026-12-21).** Asked: build the single axis configuration, replacing `mode` and
+`capabilities`? You: "Yes". Built in `function-blocks.draft/`, not reviewed: `Config::configure(axis, AxisSetup
+{ mode, keeps_reference, commands })`; `Config::mode`, `Config::capabilities` and `AxisCapabilities` are gone.
+525 tests pass; no new fault check for this step. Claude's choice: the name `AxisSetup`.
+
+**Shared reasons and conditions; a move with speed changes on both drivers (2026-12-21).** Asked: which comes
+next, the ECOMODUL's move with speed changes together with the iX7NH's hold during one, or one set of
+condition and reason names in the port? You: "Do both". Built in `function-blocks.draft/`, not reviewed:
+`Reason::Axis(AxisRefusal)` and `axis_condition` in the port, used by both drivers; the iX7NH's
+`motion_interrupted` replaced by `power_lost` with the ECOMODUL's meaning; `MoveProfile` on the ECOMODUL as
+repeated setpoints with Change Set Immediately; hold and resume of a move with speed changes on the iX7NH.
+534 tests pass; 22 deliberate faults each failed a test, three of them only after a test was corrected or
+added. Nothing ran on a drive; that the ECOMODUL takes a new setpoint while it moves is assumed. Claude's
+choices and the differences left: point 15 of `server-architecture.unsettled.md`. **Open**: whether a move
+whose speed changes come too fast is given up (iX7NH) or made late (ECOMODUL) on every drive.

@@ -118,7 +118,7 @@ pub struct Stated<'a> {
     /// ([`AxisMode::Endless`](crate::AxisMode)).
     pub turn: Option<NonZeroU32>,
     /// For an axis: its reference still holds after its power stage was off
-    /// ([`AxisCapabilities::keeps_reference`](crate::AxisCapabilities)).
+    /// ([`AxisSetup::keeps_reference`](crate::AxisSetup)).
     pub keeps_reference: bool,
 }
 

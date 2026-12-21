@@ -87,6 +87,31 @@ class Document:
         return None
 
 
+def find_section(documents: dict[str, Document], reference: str | None) -> Section | None:
+    """The section `<document key>#<heading>` names; a `/<row>` after the heading is ignored."""
+    if not reference:
+        return None
+    key, _, rest = reference.partition("#")
+    document = documents.get(key)
+    return document.section(rest.split("/")[0]) if document else None
+
+
+def find_row(documents: dict[str, Document], reference: str) -> tuple[list[str], list[str]] | None:
+    """(header, cells) of the table row `<document key>#<heading>/<first cell>` names."""
+    key, _, rest = reference.partition("#")
+    title, _, row = rest.rpartition("/")
+    document = documents.get(key)
+    section = document.section(title) if document else None
+    if section is None:
+        return None
+    for table in document.tables:
+        if table.section == section.id:
+            for cells in table.rows:
+                if cells and re.sub(r"[`*]", "", cells[0]).strip().lower() == row.strip().lower():
+                    return table.header, cells
+    return None
+
+
 def _norm_title(title: str) -> str:
     return re.sub(r"\s+", " ", title.strip().strip("*").strip()).lower()
 
@@ -384,28 +409,9 @@ def _members(code: str, masked: str, start: int, end: int, block: Block, index: 
     return out
 
 
-def _split_top(masked: str, start: int, end: int) -> list[tuple[int, int]]:
-    parts, depth, angle, begin = [], 0, 0, start
-    for k in range(start, end):
-        c = masked[k]
-        if c in "([{":
-            depth += 1
-        elif c in ")]}":
-            depth -= 1
-        elif c == "<":
-            angle += 1
-        elif c == ">" and masked[k - 1] != "-":
-            angle -= 1
-        elif c == "," and depth == 0 and angle == 0:
-            parts.append((begin, k))
-            begin = k + 1
-    parts.append((begin, end))
-    return parts
-
-
 def _fields(code: str, masked: str, start: int, end: int, block: Block, index: rustsrc.LineIndex, kind: str, tuple_: bool) -> list[DocMember]:
     out = []
-    for position, (a, b) in enumerate(_split_top(masked, start, end)):
+    for position, (a, b) in enumerate(rustsrc.split_top(masked, start, end)):
         text = masked[a:b]
         stripped = re.sub(r"#\[[^\]]*\]", "", text).strip()
         if not stripped:

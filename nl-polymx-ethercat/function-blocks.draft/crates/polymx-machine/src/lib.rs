@@ -13,7 +13,7 @@ use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
-use ethercat_realtime::{AxisCapabilities, Config, Linear, SimDevice, mutually_exclusive};
+use ethercat_realtime::{AxisSetup, Config, Linear, SimDevice, mutually_exclusive};
 use std::num::NonZeroU32;
 use toml::{Table, Value};
 
@@ -106,7 +106,7 @@ pub struct Interlock {
 }
 
 /// Attaches the machine's conversions to its configuration and states its axes' limits and
-/// capabilities: the sled is commanded, read and limited in millimetres, the lights in their
+/// setup: the sled is commanded, read and limited in millimetres, the lights in their
 /// drive's increments.
 pub fn conversions(config: &mut Config, translated: &Translated) {
     let sled = config.axis(SLED);
@@ -121,7 +121,7 @@ pub fn conversions(config: &mut Config, translated: &Translated) {
         config.limit(light, Quantity::Acceleration, translated.light_acceleration);
         // A light is driven through a worm screw, which nothing moves while its power stage
         // is off.
-        config.capabilities(light, AxisCapabilities { keeps_reference: true, ..Default::default() });
+        config.configure(light, AxisSetup { keeps_reference: true, ..Default::default() });
     }
 }
 

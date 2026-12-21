@@ -1,0 +1,230 @@
+:root {
+  color-scheme: light dark;
+  --sea: light-dark(#bfe3ee, #0d1c24);
+  --land: light-dark(#fbfbf2, #15303d);
+  --land-2: light-dark(#f1f1e4, #1b3a48);
+  --ink: light-dark(#13242e, #e6f0f3);
+  --ink-2: light-dark(#4b5c66, #a9bcc4);
+  --contour: light-dark(#a8551b, #d08a4e);
+  --route: light-dark(#d6127e, #ff5bb0);
+  --line: light-dark(#c9d7dc, #2a4b5a);
+  --iface: light-dark(#1c6e8c, #5fc3e4);
+  --forbidden: light-dark(#c62828, #ff6b6b);
+  --internal: light-dark(#8a9aa3, #6d8692);
+  --flow: light-dark(#a8551b, #d08a4e);
+  --error: light-dark(#c62828, #ff6b6b);
+  --warning: light-dark(#b7791f, #f0b44c);
+  --info: light-dark(#1c6e8c, #5fc3e4);
+  --ok: light-dark(#2e7d32, #7bd389);
+  --panel: light-dark(#ffffff, #102530);
+  --mono: "Overpass Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --sans: Overpass, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+html, body { height: 100% }
+body { margin: 0; background: var(--sea); color: var(--ink); font: 15px/1.5 var(--sans); overflow: hidden; display: flex; flex-direction: column }
+button, input, select { font: inherit; color: inherit }
+button { background: var(--land); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; min-height: 34px }
+button:hover { border-color: var(--contour) }
+button[aria-pressed=true], button.on { background: var(--ink); color: var(--land); border-color: var(--ink) }
+:focus-visible { outline: 2px solid var(--route); outline-offset: 2px }
+code, pre, .mono { font-family: var(--mono); font-size: 13px }
+code { overflow-wrap: anywhere }
+pre { overflow-x: auto; margin: 6px 0; padding: 8px 10px; background: var(--land-2); border-radius: 6px; line-height: 1.45 }
+#panel pre { white-space: pre-wrap; overflow-wrap: anywhere }
+a { color: var(--iface) }
+
+/* Bar */
+#bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 8px 14px; background: var(--land); border-bottom: 2px solid var(--contour); z-index: 5 }
+#brand { flex: 1 1 260px }
+#title { margin: 0; font-size: 22px; line-height: 1.1; font-weight: 800 }
+#stamp { margin: 2px 0 0; font-size: 13px; color: var(--ink-2) }
+#stamp .warn { color: var(--warning); font-weight: 600 }
+#search-box { position: relative; flex: 2 1 300px }
+#search { width: 100%; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); font-size: 16px }
+#results { position: absolute; left: 0; right: 0; top: 100%; margin: 4px 0 0; padding: 4px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; max-height: 60vh; overflow: auto; z-index: 20; box-shadow: 0 8px 24px #0003 }
+#results li { padding: 6px 8px; border-radius: 6px; cursor: pointer; display: flex; gap: 8px; align-items: baseline }
+#results li[aria-selected=true], #results li:hover { background: var(--land-2) }
+#results .k { font-size: 12px; color: var(--ink-2); flex: none; width: 76px }
+#results .s { font-size: 12px; color: var(--ink-2); margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+.group { display: flex; align-items: center; gap: 2px }
+.group .label { font-size: 13px; color: var(--ink-2); margin-right: 4px }
+.group button { border-radius: 0; padding: 6px 8px }
+.group button:first-of-type { border-radius: 6px 0 0 6px }
+.group button:last-of-type { border-radius: 0 6px 6px 0 }
+.menu { position: relative }
+#view-menu { position: absolute; right: 0; top: 100%; margin-top: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; z-index: 20; width: 280px; box-shadow: 0 8px 24px #0003 }
+#view-menu fieldset { border: 0; margin: 0 0 6px; padding: 0 }
+#view-menu legend { font-weight: 600; font-size: 13px; color: var(--ink-2) }
+#view-menu label { display: flex; gap: 8px; align-items: center; min-height: 30px; font-size: 14px }
+#checks-button .n { margin-left: 4px }
+.chip { display: inline-block; font-size: 12px; line-height: 1; padding: 3px 6px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; vertical-align: middle }
+.chip.error { color: var(--error) } .chip.warning { color: var(--warning) } .chip.info { color: var(--info) }
+.chip.built { color: var(--ok) } .chip.planned { color: var(--ink-2); border-style: dashed } .chip.todo { color: var(--warning); border-style: dashed } .chip.external { color: var(--ink-2) }
+.chip.designed { color: var(--ok) } .chip.undesigned { color: var(--warning) }
+
+/* Layout */
+#main { flex: 1; display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr) minmax(0, 440px); min-height: 0 }
+#left, #right { background: var(--panel); overflow: auto; min-height: 0 }
+#left { border-right: 1px solid var(--line); display: flex; flex-direction: column }
+#right { border-left: 1px solid var(--line) }
+.tabs { display: flex; gap: 2px; padding: 6px 6px 0; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 2; flex-wrap: wrap }
+.tabs button { border-radius: 6px 6px 0 0; border-bottom: 0; min-height: 32px; padding: 4px 10px; font-size: 14px }
+.tabs button[aria-selected=true] { background: var(--ink); color: var(--land); border-color: var(--ink) }
+.pane { padding: 8px 10px 40px; overflow: auto; flex: 1 }
+@media (max-width: 1100px) { #main { grid-template-columns: minmax(0, 1fr) minmax(0, 380px) } #left { display: none } }
+@media (max-width: 720px) { body { overflow: auto } #main { grid-template-columns: 1fr; grid-template-rows: 60vh auto } #right { border-left: 0; border-top: 1px solid var(--line) } }
+
+/* Outline */
+.tree, .tree ul { list-style: none; margin: 0; padding: 0 }
+.tree ul { padding-left: 14px; border-left: 1px dotted var(--line); margin-left: 7px }
+.tree li > div { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: 5px; cursor: pointer; font-size: 14px; min-height: 28px }
+.tree li > div:hover { background: var(--land-2) }
+.tree li > div.sel { background: var(--ink); color: var(--land) }
+.tree .eye { margin-left: auto; flex: none; min-height: 0; padding: 1px 6px; font-size: 11px; border: 1px solid var(--line); border-radius: 4px; background: none; color: var(--ink-2); display: none }
+.tree li > div:hover .eye, .tree li > div.off .eye { display: inline-block }
+.tree li > div.off > span { color: var(--ink-2); text-decoration: line-through }
+.tree .cnt + .eye { margin-left: 4px }
+.tree li > div .eye[hidden] { display: none }
+.tree .tw { width: 16px; flex: none; text-align: center; color: var(--ink-2); border: 0; background: none; min-height: 0; padding: 0 }
+.tree .dot { width: 9px; height: 9px; border-radius: 2px; border: 1.5px solid var(--contour); flex: none }
+.tree .dot.planned, .tree .dot.todo { border-style: dashed }
+.tree .dot.todo { border-color: var(--warning) }
+.tree .dot.external { border-color: var(--internal) }
+.tree .iface-dot { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--iface); flex: none }
+.tree .cnt { margin-left: auto; font-size: 12px }
+
+/* Checks */
+.rule { margin: 8px 0 12px }
+.rule h3 { font-size: 14px; margin: 0 0 4px; display: flex; gap: 6px; align-items: center }
+.rule h3 .txt { font-weight: 400; color: var(--ink-2); font-size: 13px }
+.finding { padding: 6px 8px; border-left: 3px solid var(--line); margin: 4px 0; cursor: pointer; font-size: 14px; border-radius: 0 6px 6px 0 }
+.finding:hover { background: var(--land-2) }
+.finding.error { border-color: var(--error) } .finding.warning { border-color: var(--warning) } .finding.info { border-color: var(--info) }
+.finding .ev { font-size: 12px; color: var(--ink-2); margin-top: 2px }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px }
+.filters label { display: flex; gap: 4px; align-items: center; font-size: 14px; min-height: 30px }
+
+/* Panel */
+#panel { padding: 12px 14px 60px }
+#panel .empty { color: var(--ink-2) }
+#panel h2 { margin: 0 0 2px; font-size: 22px; line-height: 1.15; overflow-wrap: anywhere }
+#panel h3 { margin: 18px 0 6px; font-size: 15px; border-bottom: 1px solid var(--line); padding-bottom: 3px }
+#panel .crumbs { font-size: 13px; color: var(--ink-2); margin-bottom: 6px }
+#panel .crumbs a { cursor: pointer }
+#panel .meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 }
+#panel dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 6px 0; font-size: 14px }
+#panel dt { color: var(--ink-2) }
+#panel dd { margin: 0 }
+#panel .doc { font-size: 14px }
+#panel .doc p { margin: 6px 0 }
+#panel .doc table { border-collapse: collapse; font-size: 13px; margin: 6px 0; display: block; overflow-x: auto }
+#panel .doc th, #panel .doc td { border: 1px solid var(--line); padding: 3px 6px; vertical-align: top; text-align: left }
+#panel .links a, #panel a.go { cursor: pointer }
+#panel ul.list { list-style: none; padding: 0; margin: 4px 0 }
+#panel ul.list li { padding: 3px 0; border-bottom: 1px dotted var(--line); font-size: 14px; display: flex; gap: 8px; align-items: baseline }
+#panel ul.list li .n { margin-left: auto; color: var(--ink-2); font-size: 12px; flex: none }
+#panel .ptabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 4px }
+#panel .ptabs button { min-height: 30px; padding: 3px 10px; font-size: 14px }
+.bar-meter { height: 8px; background: var(--land-2); border-radius: 4px; overflow: hidden; margin: 4px 0 }
+.bar-meter i { display: block; height: 100%; background: var(--ok) }
+.spec { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0 }
+.spec td { border-top: 1px solid var(--line); padding: 4px; vertical-align: top }
+.spec td.st { width: 20px; text-align: center; font-weight: 700 }
+.spec .same { color: var(--ok) } .spec .differs { color: var(--warning) } .spec .missing { color: var(--error) } .spec .not-in-doc { color: var(--ink-2) }
+.spec code { display: block; white-space: pre-wrap }
+.spec code.doc-side::before { content: "design  "; color: var(--ink-2) }
+.spec code.code-side::before { content: "code    "; color: var(--ink-2) }
+.spec tr.item td { background: var(--land-2); font-weight: 600 }
+.src { font-family: var(--mono); font-size: 12.5px; line-height: 1.5; background: var(--land-2); border-radius: 6px; overflow: auto; max-height: 70vh; padding: 6px 0 }
+.src div { white-space: pre; padding: 0 8px 0 0 }
+.src div.hl { background: color-mix(in srgb, var(--route) 13%, transparent) }
+.src .ln { display: inline-block; width: 4.5em; color: var(--ink-2); text-align: right; padding-right: 10px; user-select: none }
+.tok-k { color: light-dark(#8a2be2, #c79bff) } .tok-s { color: light-dark(#2e7d32, #7bd389) } .tok-c { color: var(--ink-2); font-style: italic } .tok-t { color: var(--iface) } .tok-n { color: var(--contour) } .tok-l { color: var(--route) }
+.diff-del { background: color-mix(in srgb, var(--error) 18%, transparent) } .diff-add { background: color-mix(in srgb, var(--ok) 20%, transparent) }
+
+/* Canvas */
+#canvas-wrap { position: relative; overflow: hidden; min-height: 0; background: var(--sea) }
+#canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none }
+#canvas.dragging { cursor: grabbing }
+#busy { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--land); padding: 4px 12px; border-radius: 12px; font-size: 13px; pointer-events: none }
+#tooltip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-size: 13px; max-width: 420px; box-shadow: 0 4px 14px #0003; z-index: 10 }
+#tooltip code { font-size: 12px }
+#legend { position: absolute; left: 10px; bottom: 10px; background: color-mix(in srgb, var(--land) 92%, transparent); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 13px; max-width: 280px }
+#legend summary { cursor: pointer; font-weight: 600 }
+#legend ul { list-style: none; margin: 6px 0; padding: 0 }
+#legend li { display: flex; align-items: center; gap: 8px; min-height: 22px }
+#legend p { margin: 4px 0 0; color: var(--ink-2); font-size: 12px }
+.sw { width: 22px; height: 13px; border: 2px solid var(--contour); border-radius: 3px; background: var(--land); flex: none }
+.sw.planned { border-style: dashed; background: transparent }
+.sw.todo { border-style: dashed; border-color: var(--warning); background: transparent }
+.sw.external { border-color: var(--internal); background: var(--land-2) }
+.ln { width: 22px; height: 0; border-top: 2px solid; flex: none }
+.ln.iface { border-color: var(--iface) } .ln.undeclared { border-color: var(--route); border-top-style: dashed } .ln.forbidden { border-color: var(--forbidden); border-top-width: 3px } .ln.internal { border-color: var(--internal); border-top-width: 1px } .ln.flow { border-color: var(--flow); border-top-style: dotted; border-top-width: 3px }
+.port-sw { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid var(--iface); background: var(--land); flex: none; margin: 0 5px }
+
+/* SVG */
+#canvas text { fill: var(--ink); font-family: var(--sans) }
+#canvas .box { fill: var(--land); stroke: var(--contour); stroke-width: 1.5 }
+#canvas .container > .box { fill: color-mix(in srgb, var(--land) 55%, transparent) }
+#canvas .depth-0 > .box { fill: color-mix(in srgb, var(--land) 35%, transparent); stroke-width: 2.2 }
+#canvas .planned > .box, #canvas .todo > .box { stroke-dasharray: 7 4; fill: color-mix(in srgb, var(--land) 30%, transparent) }
+#canvas .todo > .box { stroke: var(--warning) }
+#canvas .external > .box { stroke: var(--internal); fill: var(--land-2) }
+#canvas .code > .box { stroke: var(--line); stroke-width: 1.2 }
+#canvas .code.container > .box { stroke: var(--internal); stroke-dasharray: 2 3 }
+#canvas .code.api > .box { stroke: var(--iface); stroke-width: 1.6 }
+#canvas .code.test > .box { stroke-dasharray: 2 2 }
+#canvas .node { cursor: pointer }
+#canvas .node:hover > .box { stroke: var(--route) }
+#canvas .node.sel > .box { stroke: var(--route); stroke-width: 3 }
+#canvas .node.hit > .box { stroke: var(--route); stroke-width: 2 }
+/* Edges fade with stroke-opacity: opacity would paint each of them into a buffer of its own. */
+#canvas .edge.dim .line { stroke-opacity: .18 } #canvas .edge.dim .line { marker-end: none }
+#canvas .title { font-weight: 800; font-size: 14px }
+#canvas .sub { font-size: 11px; fill: var(--ink-2) }
+#canvas .kind { font-size: 10px; fill: var(--ink-2); font-family: var(--mono) }
+#canvas .member { font-family: var(--mono); font-size: 10.5px }
+#canvas .member.priv { fill: var(--ink-2) }
+#canvas .member.differs { fill: var(--warning) }
+#canvas .sep { stroke: var(--line) }
+#canvas .toggle { fill: var(--land); stroke: var(--contour) }
+#canvas .toggle-t { font-size: 13px; font-weight: 800; text-anchor: middle; dominant-baseline: central; pointer-events: none }
+#canvas .badge circle { stroke: var(--land); stroke-width: 1.5 }
+#canvas .badge.error circle { fill: var(--error) } #canvas .badge.warning circle { fill: var(--warning) } #canvas .badge.info circle { fill: var(--info) }
+#canvas .badge text { fill: #fff; font-size: 10px; font-weight: 800; text-anchor: middle; dominant-baseline: central }
+#canvas .delta { fill: var(--route); font-weight: 800; font-size: 12px }
+#canvas .tg { cursor: pointer }
+#canvas .ctitle { paint-order: stroke; stroke: var(--sea); stroke-width: 4px }
+/* Level of detail: what is too small to read is not drawn. */
+#canvas .no-members .member, #canvas .no-members .sep { display: none }
+#canvas .no-subs .sub, #canvas .no-subs .kind, #canvas .no-subs .port text, #canvas .no-subs .edge-label, #canvas .no-subs .badge { display: none }
+#canvas .no-titles .leaf .title, #canvas .no-titles .tg { display: none }
+#canvas.dragging { cursor: grabbing }
+#canvas .edge path { fill: none; stroke-linejoin: round }
+#canvas .edge .hitline { stroke: transparent; stroke-width: 10 }
+#canvas .edge .line { marker-end: url(#arrow) }
+#canvas .edge.iface .line { stroke: var(--iface) } #canvas .edge.iface marker path, #canvas #arrow path { fill: var(--ink-2) }
+#canvas .edge.undeclared .line { stroke: var(--route); stroke-dasharray: 6 4 }
+#canvas .edge.forbidden .line { stroke: var(--forbidden) }
+#canvas .edge.internal .line { stroke: var(--internal) }
+#canvas .edge.flow .line { stroke: var(--flow); stroke-dasharray: 2 5; stroke-linecap: round }
+#canvas .edge.planned .line { stroke: var(--internal); stroke-dasharray: 8 5 }
+#canvas .edge.exposes .line { stroke: var(--iface); stroke-dasharray: 1 4; marker-end: none; stroke-opacity: .7 }
+#canvas .edge.impl .line { stroke-dasharray: 1 3 }
+#canvas .edge:hover .line, #canvas .edge.sel .line { stroke-width: 3.5 !important }
+#canvas .edge-label { font-size: 11px; fill: var(--flow); paint-order: stroke; stroke: var(--sea); stroke-width: 4px }
+#canvas .port circle { fill: var(--land); stroke: var(--iface); stroke-width: 2.5 }
+#canvas .port.todo circle, #canvas .port.planned circle { stroke-dasharray: 3 2; stroke: var(--warning) }
+#canvas .port.undesigned circle { stroke: var(--warning) }
+#canvas .port.sel circle { stroke: var(--route); stroke-width: 3.5 }
+#canvas .port text { font-size: 11px; font-weight: 600; fill: var(--iface); paint-order: stroke; stroke: var(--sea); stroke-width: 3px }
+#canvas .port { cursor: pointer }
+#canvas .lod-hide { display: none }
+#canvas .map-label { font-weight: 800; fill: var(--contour); opacity: .85; text-anchor: middle; dominant-baseline: central; pointer-events: none; paint-order: stroke; stroke: var(--sea); stroke-width: 5px }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+#canvas .edge.crossing .line { stroke-opacity: .6 }
+#canvas .edge.crossing:hover .line, #canvas .edge.crossing.sel .line { stroke-opacity: 1 }
