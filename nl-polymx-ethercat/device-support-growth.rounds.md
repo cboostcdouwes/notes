@@ -1124,3 +1124,11 @@ machine states about an axis 2: no 3: no". Built in `function-blocks.draft/`, no
 it for the lights. 510 tests pass; sixteen deliberate faults each failed a test, one of them only after a test
 was tightened. Nothing ran on a drive. Claude's choices: *Axis commands on both drives* in
 `server-architecture.unsettled.md`.
+
+**CiA 402 and the axis interface (2026-12-21).** You: "Does the axis interface support full CiA 402?" Answered:
+no; it covers the profile and homing modes and the common transitions, no position per period, few optional
+functions. You: "Can a single opaque axis interface be made that covers the current drives and most future
+drives, based on CiA402?" Answered, nothing built: the port's axis commands stay the one interface above the
+drivers; CiA 402 fits one layer below it, as a shared part both drivers' state machines are made from, with a
+drive stating its mapping, modes and deviations. **Open**: what "opaque" means here, and whether the shared
+part is wanted.
