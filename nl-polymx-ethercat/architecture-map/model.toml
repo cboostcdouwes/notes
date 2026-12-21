@@ -1,0 +1,593 @@
+# The system model behind architecture-map.html.
+#
+# This file holds only what neither the code nor the design document says: how the parts nest,
+# which code belongs to which part, the parts that have no code yet, which public items form an
+# interface, the runtime flows, and the dependency rules. Names, signatures, doc comments and
+# references come from the code; prose, settled names and the parts table come from the document.
+# The schema is in README.md.
+
+[map]
+title = "The split EtherCAT server"
+workspace = "../function-blocks.draft"
+# Document keys are used in `doc` and `row` references: "<key>#<heading>" and "<key>#<heading>/<row>".
+documents = { settled = "../server-architecture.md", unsettled = "../server-architecture.unsettled.md" }
+# The document whose Rust blocks define the interfaces checked against the code.
+design = "settled"
+
+# --- Clients --------------------------------------------------------------------------------
+
+[[node]]
+id = "clients"
+name = "Clients"
+kind = "group"
+
+[[node]]
+id = "qc-app"
+parent = "clients"
+name = "QC application"
+kind = "client"
+status = "external"
+
+[[node]]
+id = "panel"
+parent = "clients"
+name = "Operator panel"
+kind = "client"
+status = "external"
+
+[[node]]
+id = "python-client"
+parent = "clients"
+name = "Python client"
+kind = "client"
+status = "todo"
+doc = "settled#section about the front end, the client protocol and the Python client"
+
+# --- The server process ----------------------------------------------------------------------
+
+[[node]]
+id = "server"
+name = "A machine's server process"
+kind = "process"
+doc = "settled#In one page"
+
+[[node]]
+id = "front-end"
+parent = "server"
+name = "Front end"
+kind = "part"
+status = "todo"
+row = "settled#The parts/Front end"
+doc = "unsettled#Front end and clients"
+must_not_depend = ["realtime", "bus", "families"]
+
+[[node]]
+id = "grpc"
+parent = "front-end"
+name = "gRPC front end"
+kind = "component"
+status = "planned"
+note = "The prototype's gRPC part is carried over, not looked at again: ~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc."
+
+[[node]]
+id = "port"
+parent = "server"
+name = "Port"
+kind = "part"
+code = ["ethercat-port"]
+row = "settled#The parts/Port"
+doc = "settled#The port"
+must_not_depend = ["realtime", "bus", "families", "machine-file", "machine", "front-end"]
+
+[[node]]
+id = "realtime"
+parent = "server"
+name = "Realtime part"
+kind = "part"
+code = ["ethercat-realtime"]
+row = "settled#The parts/Realtime part"
+doc = "settled#One cycle"
+must_not_depend = ["machine-file", "families", "machine", "front-end", "machine-file-data"]
+must_not_use_packages = ["serde", "toml"]
+
+[[node]]
+id = "fb-api"
+parent = "realtime"
+name = "Configuration and function blocks"
+kind = "component"
+code = ["ethercat-realtime/config", "ethercat-realtime/io", "ethercat-realtime/functions"]
+doc = "settled#Function blocks"
+
+[[node]]
+id = "conversions"
+parent = "realtime"
+name = "Conversions"
+kind = "component"
+code = ["ethercat-realtime/convert"]
+doc = "settled#Conversions"
+
+[[node]]
+id = "cycle"
+parent = "realtime"
+name = "Cycle thread and start"
+kind = "component"
+code = ["ethercat-realtime/cycle", "ethercat-realtime/runtime"]
+doc = "settled#One cycle"
+
+[[node]]
+id = "device-api"
+parent = "realtime"
+name = "Device interface"
+kind = "component"
+status = "todo"
+code = ["ethercat-realtime/device", "ethercat-realtime/bind", "ethercat-realtime/device_mail"]
+doc = "settled#section about the device family interface: how a driver is written and added"
+
+[[node]]
+id = "bus"
+parent = "server"
+name = "Bus"
+kind = "part"
+code = ["ethercat-realtime/bus"]
+row = "settled#The parts/Bus"
+doc = "settled#The bus"
+note = "In the draft the bus lives in the ethercat-realtime crate."
+must_not_depend = ["machine-file", "families", "machine", "front-end", "fb-api", "cycle"]
+
+[[node]]
+id = "sim-ring"
+parent = "bus"
+name = "Simulated ring"
+kind = "component"
+code = ["ethercat-realtime/sim"]
+doc = "settled#Testing without hardware"
+
+[[node]]
+id = "ethercrab-bus"
+parent = "bus"
+name = "Real ring through EtherCrab"
+kind = "component"
+code = ["ethercat-realtime/ethercrab_bus"]
+doc = "settled#The bus"
+
+[[node]]
+id = "families"
+parent = "server"
+name = "Device families"
+kind = "part"
+row = "settled#The parts/Device family"
+doc = "settled#section about the device family interface: how a driver is written and added"
+must_not_depend = ["machine-file", "machine", "front-end", "cycle"]
+
+[[node]]
+id = "beckhoff"
+parent = "families"
+name = "Beckhoff"
+kind = "crate"
+code = ["ethercat-devices-beckhoff"]
+
+[[node]]
+id = "iolink"
+parent = "families"
+name = "IO-Link devices"
+kind = "crate"
+code = ["ethercat-devices-iolink"]
+
+[[node]]
+id = "jat"
+parent = "families"
+name = "JAT"
+kind = "crate"
+code = ["ethercat-devices-jat"]
+
+[[node]]
+id = "ls"
+parent = "families"
+name = "LS Electric"
+kind = "crate"
+code = ["ethercat-devices-ls"]
+
+[[node]]
+id = "machine-file"
+parent = "server"
+name = "Machine-file utility"
+kind = "part"
+code = ["ethercat-machine-file"]
+row = "settled#The parts/Machine-file utility"
+doc = "settled#The machine file"
+must_not_depend = ["machine", "front-end", "cycle"]
+
+[[node]]
+id = "machine"
+parent = "server"
+name = "PolyMX's server crate"
+kind = "part"
+row = "settled#The parts/Machine's server crate"
+doc = "settled#A machine's server: `main`"
+
+[[node]]
+id = "polymx-machine"
+parent = "machine"
+name = "PolyMX machine"
+kind = "crate"
+code = ["polymx-machine"]
+
+[[node]]
+id = "polymx-demos"
+parent = "machine"
+name = "Demonstrations"
+kind = "crate"
+code = ["polymx-demos"]
+
+[[node]]
+id = "machine-logic"
+parent = "server"
+name = "Machine logic above the port"
+kind = "part"
+status = "todo"
+doc = "settled#section about machine logic above the port: the light lift as one axis, the stop record"
+
+[[node]]
+id = "stop-path"
+parent = "server"
+name = "Stop path to the hardware"
+kind = "part"
+status = "todo"
+doc = "settled#section about a stop path from machine protection to the hardware"
+
+[[node]]
+id = "diagnostics"
+parent = "server"
+name = "Diagnostics and SDO access"
+kind = "part"
+status = "todo"
+doc = "settled#section about diagnostics and SDO access beyond a read"
+
+# --- Development and test tools ----------------------------------------------------------------
+
+[[node]]
+id = "dev"
+name = "Development and test tools"
+kind = "group"
+
+[[node]]
+id = "testkit"
+parent = "dev"
+name = "Test kit"
+kind = "crate"
+code = ["ethercat-testkit"]
+doc = "settled#Testing without hardware"
+must_not_depend = ["machine", "front-end"]
+
+[[node]]
+id = "bus-recorder"
+parent = "dev"
+name = "Bus recorder"
+kind = "crate"
+code = ["ethercat-bus-recorder"]
+
+# --- Third-party crates --------------------------------------------------------------------------
+
+[[node]]
+id = "third-party"
+name = "Third-party crates"
+kind = "group"
+# Every external crate the code names and no node below lists gets a node of its own here.
+collect_externals = true
+
+[[node]]
+id = "ethercrab"
+parent = "third-party"
+name = "EtherCrab"
+kind = "library"
+packages = ["ethercrab"]
+
+[[node]]
+id = "queues"
+parent = "third-party"
+name = "Lock-free queues"
+kind = "library"
+packages = ["rtrb", "triple_buffer"]
+
+# --- Data and hardware ---------------------------------------------------------------------------
+
+[[node]]
+id = "machine-file-data"
+name = "Machine file"
+kind = "data"
+status = "external"
+doc = "settled#The machine file"
+
+[[node]]
+id = "ring"
+name = "EtherCAT ring"
+kind = "hardware"
+status = "external"
+
+[[node]]
+id = "dev-terminals"
+parent = "ring"
+name = "Coupler and plain terminals"
+kind = "device"
+status = "external"
+
+[[node]]
+id = "dev-ek1960"
+parent = "ring"
+name = "EK1960 TwinSAFE controller"
+kind = "device"
+status = "external"
+
+[[node]]
+id = "dev-el6224"
+parent = "ring"
+name = "EL6224 IO-Link master"
+kind = "device"
+status = "external"
+
+[[node]]
+id = "dev-ilr1040"
+parent = "dev-el6224"
+name = "ILR1040 distance sensor"
+kind = "device"
+status = "external"
+
+[[node]]
+id = "dev-ecomodul"
+parent = "ring"
+name = "JAT ECOMODUL drive"
+kind = "device"
+status = "external"
+
+[[node]]
+id = "dev-ix7nh"
+parent = "ring"
+name = "LS iX7NH drive"
+kind = "device"
+status = "external"
+
+# --- Interfaces ----------------------------------------------------------------------------------
+# `items` are public paths as the code exports them; `path::*` is everything public below `path`.
+# A type brings its public members. `doc` names the sections whose Rust blocks define it.
+
+[[interface]]
+id = "port-front"
+name = "Port: the front end's end"
+owner = "port"
+items = ["ethercat_port::Port", "ethercat_port::Commands", "ethercat_port::Updates", "ethercat_port::Update",
+         "ethercat_port::Events", "ethercat_port::Full", "ethercat_port::Mailbox", "ethercat_port::SdoReply"]
+doc = ["settled#The port"]
+consumers = ["front-end"]
+
+[[interface]]
+id = "port-cycle"
+name = "Port: the cycle's end"
+owner = "port"
+items = ["ethercat_port::port", "ethercat_port::Capacities", "ethercat_port::CycleEnd", "ethercat_port::mailbox",
+         "ethercat_port::MailboxEnd", "ethercat_port::MailboxRequest", "ethercat_port::MailboxWake"]
+doc = ["settled#The port"]
+
+[[interface]]
+id = "port-data"
+name = "Port: what crosses"
+owner = "port"
+# An item a selector names outright belongs to that interface, not to one that takes it with `*`.
+items = ["ethercat_port::*"]
+doc = ["settled#The port"]
+
+[[interface]]
+id = "fb-api"
+name = "Configuration and function blocks"
+owner = "fb-api"
+items = ["ethercat_realtime::Config", "ethercat_realtime::NewVirtual", "ethercat_realtime::Refusal",
+         "ethercat_realtime::AxisCapabilities", "ethercat_realtime::Io", "ethercat_realtime::SequenceIo",
+         "ethercat_realtime::NextCycle", "ethercat_realtime::Input", "ethercat_realtime::Output",
+         "ethercat_realtime::AnalogInput", "ethercat_realtime::AnalogOutput", "ethercat_realtime::NumberInput",
+         "ethercat_realtime::Axis", "ethercat_realtime::Measured", "ethercat_realtime::Virtual",
+         "ethercat_realtime::VirtualNumber", "ethercat_realtime::VirtualValue", "ethercat_realtime::Read",
+         "ethercat_realtime::Set", "ethercat_realtime::Limited", "ethercat_realtime::held_guard",
+         "ethercat_realtime::mutually_exclusive"]
+doc = ["settled#Function blocks", "settled#Virtual signals", "settled#A client that goes quiet"]
+
+[[interface]]
+id = "conversion-api"
+name = "Conversions"
+owner = "conversions"
+items = ["ethercat_realtime::DigitalConversion", "ethercat_realtime::AxisConversion", "ethercat_realtime::Inverted",
+         "ethercat_realtime::Linear", "ethercat_realtime::Convertible", "ethercat_realtime::Direction",
+         "ethercat_realtime::AxisMode"]
+doc = ["settled#Conversions"]
+
+[[interface]]
+id = "start-api"
+name = "Starting the realtime part"
+owner = "cycle"
+items = ["ethercat_realtime::start", "ethercat_realtime::RealtimeConfig", "ethercat_realtime::CycleThread",
+         "ethercat_realtime::build", "ethercat_realtime::Cycle", "ethercat_realtime::Started",
+         "ethercat_realtime::MailboxServer", "ethercat_realtime::StartError"]
+doc = ["settled#A machine's server: `main`", "settled#One cycle"]
+
+[[interface]]
+id = "device-api"
+name = "Device interface"
+owner = "device-api"
+status = "todo"
+items = ["ethercat_realtime::Factory", "ethercat_realtime::Device", "ethercat_realtime::DeviceIo",
+         "ethercat_realtime::Startup", "ethercat_realtime::Local", "ethercat_realtime::Moment",
+         "ethercat_realtime::Stated", "ethercat_realtime::Taken", "ethercat_realtime::Binder",
+         "ethercat_realtime::Entry", "ethercat_realtime::Signal", "ethercat_realtime::SdoError",
+         "ethercat_realtime::SdoRefused", "ethercat_realtime::SDO_BYTES"]
+doc = ["settled#section about the device family interface: how a driver is written and added"]
+
+[[interface]]
+id = "bus-api"
+name = "The bus"
+owner = "bus"
+items = ["ethercat_realtime::Bus", "ethercat_realtime::BusMailbox", "ethercat_realtime::BusError",
+         "ethercat_realtime::ExchangeError", "ethercat_realtime::Identity"]
+doc = ["settled#The bus"]
+
+[[interface]]
+id = "sim-ring-api"
+name = "Simulated ring"
+owner = "sim-ring"
+items = ["ethercat_realtime::SimBus", "ethercat_realtime::SimDevice", "ethercat_realtime::SimHandle",
+         "ethercat_realtime::SimMailbox", "ethercat_realtime::ABORT_NO_OBJECT", "ethercat_realtime::ABORT_READ_ONLY"]
+doc = ["settled#The bus", "settled#Testing without hardware"]
+
+[[interface]]
+id = "ethercrab-bus-api"
+name = "Real ring"
+owner = "ethercrab-bus"
+items = ["ethercat_realtime::EthercrabBus"]
+doc = ["settled#The bus"]
+
+[[interface]]
+id = "beckhoff-api"
+name = "Beckhoff family"
+owner = "beckhoff"
+items = ["ethercat_devices_beckhoff::*"]
+doc = ["settled#The machine file"]
+
+[[interface]]
+id = "iolink-api"
+name = "IO-Link devices"
+owner = "iolink"
+items = ["ethercat_devices_iolink::*"]
+
+[[interface]]
+id = "jat-api"
+name = "JAT family"
+owner = "jat"
+items = ["ethercat_devices_jat::*"]
+
+[[interface]]
+id = "ls-api"
+name = "LS Electric family"
+owner = "ls"
+items = ["ethercat_devices_ls::*"]
+
+[[interface]]
+id = "machine-file-api"
+name = "Machine-file utility"
+owner = "machine-file"
+items = ["ethercat_machine_file::*"]
+doc = ["settled#The machine file"]
+
+[[interface]]
+id = "polymx-api"
+name = "PolyMX machine"
+owner = "polymx-machine"
+items = ["polymx_machine::*"]
+
+[[interface]]
+id = "testkit-api"
+name = "Test kit"
+owner = "testkit"
+items = ["ethercat_testkit::*"]
+doc = ["settled#Testing without hardware"]
+
+[[interface]]
+id = "bus-recorder-api"
+name = "Bus recorder"
+owner = "bus-recorder"
+items = ["ethercat_bus_recorder::*"]
+
+[[interface]]
+id = "front-end-api"
+name = "Serving the port"
+owner = "front-end"
+status = "todo"
+doc = ["settled#section about the front end, the client protocol and the Python client"]
+consumers = ["machine"]
+
+[[interface]]
+id = "client-protocol"
+name = "Client protocol"
+owner = "front-end"
+status = "todo"
+doc = ["settled#section about the front end, the client protocol and the Python client"]
+consumers = ["qc-app", "panel", "python-client"]
+
+# --- Runtime flows -------------------------------------------------------------------------------
+# What moves while the server runs, as opposed to which code uses which.
+
+[[flow]]
+from = "clients"
+to = "front-end"
+label = "calls over the client protocol"
+
+[[flow]]
+from = "front-end"
+to = "port"
+label = "commands, mailbox requests"
+
+[[flow]]
+from = "port"
+to = "front-end"
+label = "description, state, events, replies"
+
+[[flow]]
+from = "cycle"
+to = "port"
+label = "state and events every cycle"
+
+[[flow]]
+from = "port"
+to = "cycle"
+label = "commands"
+
+[[flow]]
+from = "cycle"
+to = "bus"
+label = "one exchange per cycle"
+
+[[flow]]
+from = "ethercrab-bus"
+to = "ring"
+label = "EtherCAT frames"
+
+[[flow]]
+from = "machine-file-data"
+to = "machine-file"
+label = "read at the start"
+
+[[flow]]
+from = "machine-file"
+to = "realtime"
+label = "configuration"
+
+[[flow]]
+from = "machine"
+to = "front-end"
+label = "hands over the port"
+
+[[flow]]
+from = "beckhoff"
+to = "dev-terminals"
+label = "drives"
+
+[[flow]]
+from = "beckhoff"
+to = "dev-ek1960"
+label = "drives"
+
+[[flow]]
+from = "beckhoff"
+to = "dev-el6224"
+label = "drives"
+
+[[flow]]
+from = "iolink"
+to = "dev-ilr1040"
+label = "decodes"
+
+[[flow]]
+from = "jat"
+to = "dev-ecomodul"
+label = "drives"
+
+[[flow]]
+from = "ls"
+to = "dev-ix7nh"
+label = "drives"

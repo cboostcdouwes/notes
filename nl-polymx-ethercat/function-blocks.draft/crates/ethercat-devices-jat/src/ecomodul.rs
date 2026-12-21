@@ -7,7 +7,8 @@
 //! powered.
 
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Limits, Quantity, Reason, TargetKind, Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Quantity, Reason, TargetKind,
+    Value,
 };
 use ethercat_realtime::{
     Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
@@ -564,19 +565,12 @@ impl From<MotionError> for Reason {
             MotionError::NotHomed => Reason::Device("not_homed"),
             MotionError::Busy => Reason::Device("busy"),
             MotionError::SpeedNotStated => Reason::Device("speed_not_stated"),
-            MotionError::RatedCurrentNotStated => Reason::Device("rated_current_not_stated"),
+            MotionError::RatedCurrentNotStated => Reason::NoSuchCommand,
             MotionError::NoMove => Reason::Device("no_move"),
             MotionError::NotHeld => Reason::Device("not_held"),
         }
     }
 }
-
-/// Why the driver takes no move with speed changes on the way: the drive's set of position
-/// segments with their velocities (0x2300) is the ECOVARIO's, not the ECOMODUL's.
-const NO_MOVE_PROFILE: Reason = Reason::Device("no_move_profile");
-/// Why the driver takes no move by a distance: the cycle works out where it ends and gives the
-/// driver a `MoveTo`.
-const MOVE_BY_UNRESOLVED: Reason = Reason::Device("move_by_unresolved");
 
 /// What an axis is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -850,8 +844,8 @@ impl Control {
             AxisCommand::Hold => self.hold(status)?,
             AxisCommand::Resume => self.resume(status)?,
             AxisCommand::ResetFault => self.reset_fault(status)?,
-            AxisCommand::MoveProfile { .. } => return Err(NO_MOVE_PROFILE),
-            AxisCommand::MoveBy { .. } => return Err(MOVE_BY_UNRESOLVED),
+            AxisCommand::MoveProfile { .. } => return Err(Reason::NoSuchCommand),
+            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
         }
         Ok(())
     }
@@ -905,14 +899,17 @@ impl Control {
         self.drop_enable();
     }
 
-    /// Find the axis's reference with its configured homing method. May be requested before
-    /// `enable`; it runs once the axis reaches Operation Enabled.
+    /// Find the axis's reference with its configured homing method. Like every motion it
+    /// needs the power stage on.
     fn home(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
         if !self.setup_verified {
             return Err(MotionError::SetupUnverified);
         }
         if status.is_some_and(|status| status.is_faulted()) {
             return Err(MotionError::Faulted);
+        }
+        if !self.enabled || !self.operational {
+            return Err(MotionError::NotEnabled);
         }
         if self.is_running() || self.held.is_some() {
             return Err(MotionError::Busy);
@@ -1591,6 +1588,22 @@ fn highest(limits: &[(Quantity, Limits)]) -> Result<(Option<u32>, u32), String> 
     Ok((speed, acceleration))
 }
 
+/// The commands an axis takes, a torque last: it is made as a share of the motor's rated
+/// current, so only an axis with that stated takes it. No move with speed changes on the way:
+/// the drive's set of position segments with their velocities (0x2300) is the ECOVARIO's, not
+/// the ECOMODUL's.
+static COMMANDS: [AxisCommandKind; 9] = [
+    AxisCommandKind::Enable,
+    AxisCommandKind::Disable,
+    AxisCommandKind::Home,
+    AxisCommandKind::MoveTo,
+    AxisCommandKind::Speed,
+    AxisCommandKind::Hold,
+    AxisCommandKind::Resume,
+    AxisCommandKind::ResetFault,
+    AxisCommandKind::Torque,
+];
+
 impl Device for Ecomodul {
     fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String> {
         let mut taken = Taken::default();
@@ -1600,6 +1613,10 @@ impl Device for Ecomodul {
             if let Some(control) = axis.control.as_mut() {
                 control.state_highest(speed, acceleration);
                 control.keeps_reference = stated.keeps_reference;
+                taken.commands = match control.config.rated_current {
+                    Some(_) => &COMMANDS,
+                    None => &COMMANDS[..COMMANDS.len() - 1],
+                };
             }
             taken.keeps_reference = true;
         }
@@ -2246,13 +2263,13 @@ mod tests {
     }
 
     #[test]
-    fn a_home_requested_before_enable_runs_once_the_axis_is_enabled() {
+    fn a_home_before_the_power_stage_is_on_is_refused() {
         let mut axis = movable();
-        axis.home().unwrap();
-        assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
+        assert_eq!(axis.home(), Err(MotionError::NotEnabled));
         axis.enable().unwrap();
-        let command = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
-        assert_eq!(command.mode, HOMING);
+        assert_eq!(axis.home(), Err(MotionError::NotEnabled));
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        assert_eq!(axis.home(), Ok(()));
     }
 
     #[test]
@@ -2727,7 +2744,7 @@ mod tests {
             changes: Default::default(),
             changes_len: 0,
         };
-        assert_eq!(homed().command(profile), Err(NO_MOVE_PROFILE));
+        assert_eq!(homed().command(profile), Err(Reason::NoSuchCommand));
     }
 
     #[test]
@@ -2737,6 +2754,6 @@ mod tests {
             speed: None,
             acceleration: None,
         };
-        assert_eq!(homed().command(by), Err(MOVE_BY_UNRESOLVED));
+        assert_eq!(homed().command(by), Err(Reason::NoSuchCommand));
     }
 }

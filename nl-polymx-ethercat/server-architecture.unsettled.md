@@ -174,7 +174,7 @@ until then; the copy lasts as long as 0.0.5 does.
     // What a driver gets, once per target before the start touches the bus, and what it answers.
     fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String>;
     pub struct Stated<'a> { pub limits: &'a [(Quantity, Limits)], pub turn: Option<NonZeroU32>, pub keeps_reference: bool }
-    pub struct Taken { pub wraps: bool, pub keeps_reference: bool }
+    pub struct Taken { pub wraps: bool, pub keeps_reference: bool, pub commands: &'static [AxisCommandKind] }
     ```
     Claude's choices:
     - Unstated means the reference goes when the power stage is off, asked for or not. This changes the
@@ -625,28 +625,45 @@ From the review sheet:
       to go out of stock). From now on the drive API will be treated as opaque, so drivers must implement
       as much of the interface as they can and the interface should reasonably support drives that we might
       expect to use in the future."
-      Where the two built drivers still differ through the interface (read from the draft 2026-12-21,
-      **nothing changed**):
-        - The power stage at the start: the iX7NH switches it on by itself, the ECOMODUL waits for `Enable`.
-        - A power stage lost unasked: the iX7NH walks back up by itself, the ECOMODUL stays off until
-          `Enable`.
-        - `Home` before the power stage is on: queued by the ECOMODUL, and by the iX7NH only at the start.
-        - Commands one takes and the other rejects though it could make them: `MoveProfile` (the ECOMODUL
-          rejects it), `Hold` during a move with speed changes (the iX7NH rejects it).
+      Users are the authors of clients and function blocks; a swap may mean editing the machine file (you,
+      2026-12-21: "That's fine, editing the machine file is a change that can be made easily.").
+      **Decided** by you (2026-12-21), **built, not reviewed** as Claude read it:
+        - The power stage waits for `Enable` ("Take the more general route, the polymx frontend can
+          implement the special behavior on top of the port."). On both drivers it is off from the start,
+          and after a `Disable`, a fault or a loss of power, until an `Enable`. Claude's choices: while it
+          is off, also while it is still coming on, the axis reads as `Disabled` and nothing that would
+          move it is taken, `Home` included (`not_enabled`); a faulted axis answers `faulted` first. The
+          PolyMX front end does not send `Enable` yet: there is none in the draft.
+        - The start refuses a drive that lacks a command the machine uses ("I would take the start refusal
+          option, but I'm worried about bloating the core."):
+          ```rust
+          config.capabilities(sled, AxisCapabilities { commands: &[Home, MoveTo], ..Default::default() });
+          ```
+          Claude's choices, made to keep the core small: the port has the commands' kinds
+          (`AxisCommandKind`, `AxisCommand::kind`); a driver answers the kinds it takes once, in
+          `Taken::commands`; the cycle keeps one list per axis and rejects every other command before it
+          reaches the driver, with one reason for all drivers (`Reason::NoSuchCommand`). The list is the
+          machine's where it states one, else the driver's. So a driver no longer has reasons of its own
+          for a command it lacks (`no_move_profile`, `move_by_unresolved` and `rated_current_not_stated`
+          are gone), and the stated list cannot fall behind what clients send. A stop needs no stating
+          and no listing. A move by a distance is there where the driver takes a move to a position. The
+          ECOMODUL takes a torque only on an axis whose rated current is stated, so a machine that uses a
+          torque there without it does not start. This replaces the decision of 2026-12-17 only in where
+          the rejection is made: an axis without stated commands still has what its driver takes.
+      Where the two built drivers still differ through the interface, **not changed**:
+        - Commands one takes and the other lacks though it could make them: `MoveProfile` (the ECOMODUL),
+          `Hold` during a move with speed changes (the iX7NH rejects it).
         - Conditions: both have `drive_fault`; the iX7NH has `motion_interrupted` and `safe_torque_off`,
           the ECOMODUL `power_lost` and `homing_failed`. The same event, a power stage lost unasked, has
           two names and two shapes (one period, or until `Enable`).
-        - Rejection reasons are free text per driver (`Reason::Device`). The common ones have the same
-          name in both by agreement only; nothing holds a third driver to them.
+        - The other rejection reasons are free text per driver (`Reason::Device`). The common ones have
+          the same name in both by agreement only; nothing holds a third driver to them.
         - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
         - A fault takes the reference at once on the iX7NH and at the reset on the ECOMODUL.
         - An axis without a conversion is in its drive's own units; torque is in parts of the motor's
           rated torque on both, so the same number is a different force on another motor.
       Expected to differ and not a gap: the drive's table in the machine file, its fault codes, the limits
       it declares.
-      **Open:** who "users" are (client and function block authors only, or also who writes the machine
-      file); whether a replacement that lacks something the machine uses is found at the start or on the
-      first rejected command; which of the differences to remove first.
     - A feedback loop (an inverted pendulum, a force-dependent loop), asked by you on 2026-12-17: through a
       client it gets no bound on its delay; it belongs in a function block. You (2026-12-17): "Yes, add all
       three to the draft". **Built, not reviewed:**

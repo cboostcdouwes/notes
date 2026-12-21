@@ -14,8 +14,8 @@ use crate::io::{
     Owner, SequenceIo, Virtual, VirtualValue,
 };
 use ethercat_port::{
-    Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind,
-    Value,
+    AxisCommandKind, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
+    TargetInfo, TargetKind, Value,
 };
 use std::future::Future;
 use std::pin::Pin;
@@ -31,6 +31,11 @@ pub struct AxisCapabilities {
     /// Only a driver that can keep the reference takes it; with any other the start reports a
     /// problem of the configuration.
     pub keeps_reference: bool,
+    /// The commands clients and function blocks use the axis with. The start reports a problem
+    /// of the configuration where the axis's driver does not take one of them, and the cycle
+    /// rejects every command that is not among them. A stop needs no stating. Left empty, the
+    /// axis has every command its driver takes.
+    pub commands: &'static [AxisCommandKind],
 }
 
 /// Why an `on_command` function refuses a command. The client gets it with the function's name.

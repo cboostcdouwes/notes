@@ -121,7 +121,7 @@ pub fn conversions(config: &mut Config, translated: &Translated) {
         config.limit(light, Quantity::Acceleration, translated.light_acceleration);
         // A light is driven through a worm screw, which nothing moves while its power stage
         // is off.
-        config.capabilities(light, AxisCapabilities { keeps_reference: true });
+        config.capabilities(light, AxisCapabilities { keeps_reference: true, ..Default::default() });
     }
 }
 

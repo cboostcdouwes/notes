@@ -187,6 +187,10 @@ fn command(rig: &mut Rig, name: &str, command: AxisCommand) -> Option<Outcome> {
 }
 
 fn home_sled(rig: &mut Rig) {
+    assert_eq!(command(rig, SLED, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the sled is powered", 50, |rig| {
+        axis(rig, SLED).state != AxisState::Disabled
+    });
     assert_eq!(command(rig, SLED, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("the sled is homed", 300, |rig| {
         axis(rig, SLED).state == AxisState::Idle

@@ -140,7 +140,16 @@ fn started_on(machine: &str, prepare: impl FnOnce(&mut SimIx7nh)) -> Rig {
     started_with(config(machine), prepare)
 }
 
+/// Started, with the door closed and the power stage on.
 fn started_with(config: Config, prepare: impl FnOnce(&mut SimIx7nh)) -> Rig {
+    let mut rig = switched_off(config, prepare);
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    rig
+}
+
+/// Started, with the door closed and the power stage as the start leaves it.
+fn switched_off(config: Config, prepare: impl FnOnce(&mut SimIx7nh)) -> Rig {
     let mut rig = start_on(config, prepare).expect("the machine starts");
     set_door(&rig, true);
     rig.steps(2);
@@ -646,7 +655,7 @@ fn a_drive_fault_is_raised_once_and_cleared_by_one_reset_pulse() {
         .count();
     assert_eq!(pulses, 1);
     assert_eq!(rig.edges("Slide.drive_fault"), (1, 1));
-    assert_eq!(axis(&rig).state, AxisState::NotHomed);
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
 }
 
 #[test]
@@ -716,6 +725,7 @@ fn a_stop_during_a_bus_failure_is_taken_and_the_first_resumed_exchange_carries_i
 #[test]
 fn periods_with_homing_a_move_a_stop_and_a_fault_dont_allocate() {
     let mut rig = started(|_| ());
+    rig.outcomes.clear();
     let mut allocations = 0;
     let script = [
         (0, AxisCommand::Home),
@@ -1307,6 +1317,8 @@ fn a_fault_ends_a_followed_speed_for_good() {
     assert_eq!(axis(&rig).state, AxisState::Error);
     assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
     rig.steps(20);
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     assert!(stays(&mut rig));
@@ -1387,6 +1399,70 @@ fn a_fault_code_the_axis_reports_is_explained_in_its_description_and_an_unknown_
 }
 
 // -- the power stage on request --
+
+#[test]
+fn the_power_stage_is_off_from_the_start_until_an_enable() {
+    let mut rig = switched_off(config(SLIDE), |_| ());
+    rig.steps(50);
+    assert!(!drive(&rig, |drive| drive.powered()));
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+    assert_eq!(
+        command(&mut rig, AxisCommand::Home),
+        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+    );
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+}
+
+#[test]
+fn an_axis_reads_as_disabled_until_its_power_stage_is_on() {
+    let mut rig = switched_off(config(SLIDE), |_| ());
+    rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
+    rig.step_until("the power stage is on", 20, |rig| {
+        let powered = drive(rig, |drive| drive.powered());
+        assert_eq!(axis(rig).state == AxisState::Disabled, !powered);
+        powered
+    });
+}
+
+#[test]
+fn a_home_while_the_power_stage_is_still_coming_on_is_refused() {
+    let mut rig = switched_off(config(SLIDE), |_| ());
+    rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
+    let home = rig.send("Slide", Value::AxisCommand(AxisCommand::Home));
+    rig.steps(2);
+    assert_eq!(
+        rig.outcome(home),
+        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+    );
+}
+
+#[test]
+fn a_power_stage_lost_unasked_stays_off_until_an_enable() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.drop_power());
+    rig.steps(50);
+    assert!(!drive(&rig, |drive| drive.powered()), "the stage came back on by itself");
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    rig.step();
+    assert_eq!(axis(&rig).state, AxisState::NotHomed);
+}
+
+#[test]
+fn a_fault_while_the_power_stage_comes_on_leaves_it_off_until_an_enable() {
+    let mut rig = switched_off(config(SLIDE), |_| ());
+    rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
+    rig.step();
+    assert!(!drive(&rig, |drive| drive.powered()), "the stage is on within one period");
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(5);
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(50);
+    assert!(!drive(&rig, |drive| drive.powered()), "the stage came on without an enable");
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+}
 
 /// The slide homed, then switched off by a `Disable` the drive has acted on.
 fn disabled() -> Rig {
@@ -1478,7 +1554,7 @@ fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled
 fn keeping_its_reference() -> Rig {
     let mut config = config(SLIDE);
     let slide = config.axis("Slide");
-    config.capabilities(slide, AxisCapabilities { keeps_reference: true });
+    config.capabilities(slide, AxisCapabilities { keeps_reference: true, ..Default::default() });
     let mut rig = started_with(config, |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
@@ -1511,11 +1587,24 @@ fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
     assert_eq!(axis(&rig).state, AxisState::Disabled);
     rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
     rig.step_until("the power stage is on", 20, |rig| {
-        assert_eq!(axis(rig).state, AxisState::Idle);
+        assert_ne!(axis(rig).state, AxisState::NotHomed);
         drive(rig, |drive| drive.powered())
     });
+    rig.step();
+    assert_eq!(axis(&rig).state, AxisState::Idle);
     assert_eq!(rig.edges("Slide.motion_interrupted"), (0, 0));
     assert_eq!(command(&mut rig, move_to(100, 100)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_reference_the_machine_states_as_kept_outlasts_a_power_stage_lost_unasked() {
+    let mut rig = keeping_its_reference();
+    drive(&rig, |drive| drive.drop_power());
+    rig.steps(5);
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    rig.step();
+    assert_eq!(axis(&rig).state, AxisState::Idle);
 }
 
 #[test]

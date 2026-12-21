@@ -201,6 +201,14 @@ impl SimIx7nh {
         self.stop_dead();
     }
 
+    /// The power stage goes off without a fault and without being asked: the drive falls back
+    /// to Switch on Disabled. Assumed for a drive that loses its main supply and keeps its
+    /// control supply; not read from the manual.
+    pub fn drop_power(&mut self) {
+        self.power = Power::SwitchOnDisabled;
+        self.stop_dead();
+    }
+
     /// Opens or closes the safe-torque-off input.
     pub fn set_sto_open(&mut self, open: bool) {
         self.sto_open = open;

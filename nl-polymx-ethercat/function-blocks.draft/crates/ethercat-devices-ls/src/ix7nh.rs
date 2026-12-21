@@ -4,8 +4,8 @@
 
 use crate::ix7nh_startup::{self, ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Limits, MAX_SPEED_CHANGES, Quantity, Reason, SpeedChange,
-    TargetKind, Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, MAX_SPEED_CHANGES, Quantity,
+    Reason, SpeedChange, TargetKind, Value,
 };
 use ethercat_realtime::{
     Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
@@ -320,10 +320,6 @@ impl Setpoint {
     }
 }
 
-/// Why the driver takes no move by a distance: the cycle works out where it ends and gives the
-/// driver a `MoveTo`.
-const MOVE_BY_UNRESOLVED: Reason = Reason::Device("move_by_unresolved");
-
 /// Controlword command Disable Voltage: bit 1 clear takes the drive to Switch on Disabled from
 /// any state, with the power stage off (manual 5.1, state machine control commands).
 const DISABLE_VOLTAGE: u16 = 0x0000;
@@ -380,8 +376,9 @@ impl Inner {
 #[derive(Debug)]
 struct Inner {
     phase: Phase,
-    /// A `Disable` switched the power stage off: the drive is held in Switch on Disabled, not
-    /// walked up to Operation Enabled, until an `Enable`.
+    /// The power stage is to be off: the drive is held in Switch on Disabled, not walked up to
+    /// Operation Enabled. So from the start, after a `Disable`, a fault and a power stage that
+    /// went off unasked, until an `Enable`.
     disabled: bool,
     /// Hold the stopped trajectory until an explicit replacement command is accepted.
     halt_latched: bool,
@@ -495,7 +492,7 @@ impl Ix7nh {
             highest_acceleration: 0,
             inner: Inner {
                 phase: Phase::Init,
-                disabled: false,
+                disabled: true,
                 halt_latched: false,
                 held_target: None,
                 follow: None,
@@ -535,7 +532,11 @@ impl Ix7nh {
             AxisCommand::Enable | AxisCommand::Disable | AxisCommand::Stop | AxisCommand::ResetFault
         );
         if self.inner.disabled && !switches {
-            return Err(Refusal::NotEnabled.into());
+            let why = match self.drive_fault {
+                true => Refusal::Faulted,
+                false => Refusal::NotEnabled,
+            };
+            return Err(why.into());
         }
         match command {
             AxisCommand::Enable => self.enable()?,
@@ -552,7 +553,7 @@ impl Ix7nh {
                 acceleration.unwrap_or(self.highest_acceleration),
                 None,
             )?,
-            AxisCommand::MoveBy { .. } => return Err(MOVE_BY_UNRESOLVED),
+            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
             AxisCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
             AxisCommand::Torque { torque } => {
                 let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
@@ -578,16 +579,13 @@ impl Ix7nh {
         Ok(())
     }
 
-    /// Switch the power stage back on after a `disable`: the walk up to Operation Enabled is
-    /// taken up again. The drive powers its stage by itself once the ring runs, so without a
-    /// `disable` before it there is nothing to do. A faulted drive is reset first.
+    /// Switch the power stage on: the drive is walked up to Operation Enabled over the next
+    /// periods. A faulted drive is reset first.
     fn enable(&mut self) -> Result<(), Refusal> {
         if self.drive_fault {
             return Err(Refusal::Faulted);
         }
-        if std::mem::take(&mut self.inner.disabled) {
-            self.status.state = derive_state(false, self.inner.homed, Phase::Init);
-        }
+        self.inner.disabled = false;
         Ok(())
     }
 
@@ -649,8 +647,8 @@ impl Ix7nh {
         if inner.pending.is_some() || inner.phase != Phase::Init {
             return Err(Refusal::Busy);
         }
-        // A reference kept through a power stage that is off: nothing is queued behind it.
-        if inner.homed && !inner.operational {
+        // Nothing is queued behind a power stage that is still coming on.
+        if !inner.operational {
             return Err(Refusal::NotEnabled);
         }
         inner.profile_failed = None;
@@ -960,22 +958,20 @@ fn advance_pp_phase(
     }
 }
 
-/// Out of Operation Enabled the reference is gone, even without an in-flight command, unless
-/// the machine states that it holds; an interrupted homing run leaves none either way.
-/// Preserve queued startup homing while the controller walks into Operation Enabled.
+/// Out of Operation Enabled whatever was queued or running is abandoned, and the reference is
+/// gone unless the machine states that it holds; an interrupted homing run leaves none either
+/// way.
 fn lose_operation_enable(inner: &mut Inner) {
     inner.operational = false;
     inner.motion_profile = None;
     inner.held_target = None;
-    if inner.phase != Phase::Init || inner.homed {
-        inner.pending = None;
-        let homing = matches!(
-            inner.phase,
-            Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp
-        );
-        if homing || !inner.keeps_reference {
-            inner.homed = false;
-        }
+    inner.pending = None;
+    let homing = matches!(
+        inner.phase,
+        Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp
+    );
+    if homing || !inner.keeps_reference {
+        inner.homed = false;
     }
     inner.phase = Phase::Init;
 }
@@ -1028,7 +1024,7 @@ fn reported_state(drive_fault: bool, inner: &Inner) -> AxisState {
     let profile_fault_at_rest =
         inner.profile_failed.is_some() && !matches!(inner.phase, Phase::Halting(_));
     let fault = drive_fault || profile_fault_at_rest;
-    if inner.disabled && !fault {
+    if (inner.disabled || !inner.operational) && !fault {
         return AxisState::Disabled;
     }
     derive_state(fault, inner.homed, inner.phase)
@@ -1340,6 +1336,20 @@ impl Ix7nh {
     }
 }
 
+/// The commands the axis takes.
+static COMMANDS: [AxisCommandKind; 10] = [
+    AxisCommandKind::Enable,
+    AxisCommandKind::Disable,
+    AxisCommandKind::Home,
+    AxisCommandKind::MoveTo,
+    AxisCommandKind::MoveProfile,
+    AxisCommandKind::Speed,
+    AxisCommandKind::Torque,
+    AxisCommandKind::Hold,
+    AxisCommandKind::Resume,
+    AxisCommandKind::ResetFault,
+];
+
 impl Device for Ix7nh {
     fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String> {
         let mut taken = Taken::default();
@@ -1361,6 +1371,7 @@ impl Device for Ix7nh {
         self.inner.accel = self.highest_acceleration;
         self.inner.keeps_reference = stated.keeps_reference;
         taken.keeps_reference = true;
+        taken.commands = &COMMANDS;
         Ok(taken)
     }
 
@@ -1412,6 +1423,11 @@ impl Device for Ix7nh {
 
         let state_bits = statusword & 0x6F;
         let fault = is_fault(state_bits);
+        // A fault, or a power stage that went off unasked, leaves the stage off until an
+        // `Enable`.
+        if fault || (self.inner.operational && state_bits != 0x27) {
+            self.inner.disabled = true;
+        }
         self.inner.operational = state_bits == 0x27;
         let target_reached = (statusword & (1 << 10)) != 0;
         // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
@@ -1712,11 +1728,12 @@ mod tests {
             encoder_output_pulses: None,
         };
         let mut drive = Ix7nh::new(config, Duration::from_millis(10));
+        drive.inner.disabled = false;
         let by = AxisCommand::MoveBy {
             distance: 10,
             speed: None,
             acceleration: None,
         };
-        assert_eq!(drive.command(by), Err(MOVE_BY_UNRESOLVED));
+        assert_eq!(drive.command(by), Err(Reason::NoSuchCommand));
     }
 }

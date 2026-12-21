@@ -393,7 +393,9 @@ pub const MAX_SPEED_CHANGES: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisCommand {
-    /// Switch the power stage on, for a drive that doesn't do so by itself.
+    /// Switch the power stage on. It is off from the start, and after a `Disable`, a fault or a
+    /// loss of power, until this. While it is off the axis reads as disabled and takes nothing
+    /// that would move it.
     Enable,
     /// Switch the power stage off.
     Disable,
@@ -434,6 +436,42 @@ pub enum AxisCommand {
     Hold,
     Resume,
     ResetFault,
+}
+
+/// Which command an [`AxisCommand`] is, without what it carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisCommandKind {
+    Enable,
+    Disable,
+    Home,
+    MoveTo,
+    MoveBy,
+    Speed,
+    Torque,
+    MoveProfile,
+    Stop,
+    Hold,
+    Resume,
+    ResetFault,
+}
+
+impl AxisCommand {
+    pub fn kind(&self) -> AxisCommandKind {
+        match self {
+            AxisCommand::Enable => AxisCommandKind::Enable,
+            AxisCommand::Disable => AxisCommandKind::Disable,
+            AxisCommand::Home => AxisCommandKind::Home,
+            AxisCommand::MoveTo { .. } => AxisCommandKind::MoveTo,
+            AxisCommand::MoveBy { .. } => AxisCommandKind::MoveBy,
+            AxisCommand::Speed { .. } => AxisCommandKind::Speed,
+            AxisCommand::Torque { .. } => AxisCommandKind::Torque,
+            AxisCommand::MoveProfile { .. } => AxisCommandKind::MoveProfile,
+            AxisCommand::Stop => AxisCommandKind::Stop,
+            AxisCommand::Hold => AxisCommandKind::Hold,
+            AxisCommand::Resume => AxisCommandKind::Resume,
+            AxisCommand::ResetFault => AxisCommandKind::ResetFault,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -513,6 +551,9 @@ pub enum Reason {
     ReadOnly,
     WrongValueKind,
     OutOfRange,
+    /// The axis does not have this command: its driver does not take it, or the machine states
+    /// the commands the axis is used with and this is not one of them.
+    NoSuchCommand,
     /// The device refused it, with the device's own reason.
     Device(&'static str),
 }

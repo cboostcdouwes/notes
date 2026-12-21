@@ -7,7 +7,7 @@
 use crate::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
 use crate::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
-use ethercat_port::{Limits, Quantity, Reading, Reason, TargetId, Value};
+use ethercat_port::{AxisCommandKind, Limits, Quantity, Reading, Reason, TargetId, Value};
 use std::num::NonZeroU32;
 
 /// A device's own number for one of its targets: the order it declared them in.
@@ -135,6 +135,11 @@ pub struct Taken {
     /// the machine states a kept reference, the start reports a problem of the configuration:
     /// a drive that loses its position by itself is not overruled.
     pub keeps_reference: bool,
+    /// The commands the driver takes for an axis. The cycle rejects every other one before it
+    /// reaches the driver, and the start reports a problem of the configuration where the
+    /// machine uses the axis with one that is missing. Not listed, because every axis has
+    /// them: a stop, and a move by a distance where the driver takes a move to a position.
+    pub commands: &'static [AxisCommandKind],
 }
 
 /// A device's side of one period: the readings of the targets it declared, and SDO access to

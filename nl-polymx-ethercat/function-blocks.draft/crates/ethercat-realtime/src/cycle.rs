@@ -12,8 +12,9 @@ use crate::device::{DeviceIo, DeviceSlot, Local, Moment, SdoAccess, Startup, Sta
 use crate::device_mail::{DeviceMailEnd, device_mail};
 use crate::io::{Binding, Core, Io, Owner, SequenceIo};
 use ethercat_port::{
-    BusState, Command, CommandId, CycleEnd, Description, FunctionId, Limits, MailboxEnd, Origin,
-    Outcome, Port, Quantity, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
+    AxisCommandKind, BusState, Command, CommandId, CycleEnd, Description, FunctionId, Limits,
+    MailboxEnd, Origin, Outcome, Port, Quantity, Reading, Reason, State, TargetId, TargetInfo,
+    TargetKind, Value, port,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -159,6 +160,25 @@ impl<M: BusMailbox> MailboxServer<M> {
     }
 }
 
+/// The commands an axis has besides a stop, and those of `used` it lacks: `used` where the
+/// machine states what it uses the axis with, else all its driver takes. A move by a distance
+/// is made from the driver's move to a position.
+fn axis_commands(
+    taken: &[AxisCommandKind],
+    used: &[AxisCommandKind],
+) -> (Box<[AxisCommandKind]>, Vec<AxisCommandKind>) {
+    let moves_by = taken
+        .contains(&AxisCommandKind::MoveTo)
+        .then_some(AxisCommandKind::MoveBy);
+    let all: Vec<AxisCommandKind> = taken.iter().copied().chain(moves_by).collect();
+    if used.is_empty() {
+        return (all.into(), Vec::new());
+    }
+    let has = |kind: &&AxisCommandKind| **kind == AxisCommandKind::Stop || all.contains(kind);
+    let missing = used.iter().filter(|kind| !has(kind)).copied().collect();
+    (used.into(), missing)
+}
+
 /// Builds the cycle without starting a thread, on the thread that will step it: reports the
 /// configuration's problems, checks the ring against the configured devices and, when it
 /// matches, takes the declared devices to OP through every device's startup. On a mismatch the
@@ -232,6 +252,8 @@ pub fn build<B: Bus>(
     let mut turns: Vec<Option<i32>> = targets.iter().map(|_| None).collect();
     let mut device_limits: Vec<Box<[(Quantity, Limits)]>> =
         targets.iter().map(|_| Box::default()).collect();
+    let mut commands: Vec<Box<[AxisCommandKind]>> =
+        targets.iter().map(|_| Box::default()).collect();
     for slot in &mut devices {
         for (local, target) in slot.targets.iter().enumerate() {
             let info = &mut targets[usize::from(*target)];
@@ -258,9 +280,12 @@ pub fn build<B: Bus>(
                 ));
             }
             let turn = device_turns[usize::from(*target)];
-            let keeps_reference = capabilities
+            let capabilities = capabilities
                 .iter()
-                .any(|(of, capabilities)| of == target && capabilities.keeps_reference);
+                .find(|(of, _)| of == target)
+                .map(|(_, capabilities)| *capabilities)
+                .unwrap_or_default();
+            let keeps_reference = capabilities.keeps_reference;
             let facts = Stated {
                 limits: &device,
                 turn,
@@ -277,6 +302,11 @@ pub fn build<B: Bus>(
                             info.name
                         ));
                     }
+                    let (has, missing) = axis_commands(taken.commands, capabilities.commands);
+                    errors.extend(missing.iter().map(|kind| {
+                        format!("{}: its driver does not take {kind:?}", info.name)
+                    }));
+                    commands[usize::from(*target)] = has;
                 }
                 Err(problem) => errors.push(format!("{}: {problem}", info.name)),
             }
@@ -347,6 +377,7 @@ pub fn build<B: Bus>(
         conversions,
         ends: vec![None; kinds.len()],
         turns,
+        commands,
         devices,
         mail,
     };

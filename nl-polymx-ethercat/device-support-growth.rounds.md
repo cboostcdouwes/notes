@@ -1140,3 +1140,27 @@ drive they're using, so that two drives with the same capabilities could theoret
 must implement as much of the interface as they can and the interface should reasonably support drives that
 we might expect to use in the future." Recorded as decided under point 15 of `server-architecture.unsettled.md`
 with the differences between the two drivers that stand against it. Nothing built.
+
+**Opaque axis interface, three answers (2026-12-21).** Asked: the power stage's behaviour; who the users are;
+how a missing capability is found. You: "1. What is the more general or simple behavior? 2. That's fine,
+editing the machine file is a change that can be made easily. 3. Which of the two options would be best
+moving forward? Make a comparison." Answered in the chat (wait for `Enable`; the start refuses, with the
+stated commands enforced); recorded as open under point 15 of `server-architecture.unsettled.md`. Nothing built.
+
+**Power stage waits for `Enable`; the start refuses a lacked command (2026-12-21).** Asked: build both? You:
+"1. Take the more general route, the polymx frontend can implement the special behavior on top of the port.
+3. I would take the start refusal option, but I'm worried about bloating the core. Update the draft with the
+decisions made so far, include the start refusal." Built in `function-blocks.draft/`, not reviewed: both
+drivers' power stage is off until an `Enable` (start, `Disable`, fault, loss of power) and nothing that moves
+the axis is taken while it is off; `AxisCapabilities::commands`, `Taken::commands`, `AxisCommandKind` and
+`Reason::NoSuchCommand`, with the cycle rejecting a command an axis lacks before it reaches the driver. 525
+tests pass; sixteen deliberate faults each failed a test, three of them only after a test was corrected or run
+with its feature. Nothing ran on a drive. Not built: the other differences between the two drivers, a client's
+SDO access behind a debug flag (decided in another chat), an `Enable` from the PolyMX front end. Claude's
+choices: point 15 of `server-architecture.unsettled.md`. `TODO.md` was rewritten into a short list by someone
+else in between; two items added in its new form.
+
+**Capabilities as part of the axis configuration (2026-12-21).** You: "Could the capabilities be a simple part
+of the axis configuration?" Answered, nothing built: yes, as plain fields of one value per axis together with
+the mode, in place of `Config::mode` and `Config::capabilities`; conversions and limits stay the calls every
+signal has. **Open**: whether that is what is meant, or keys in the machine file.

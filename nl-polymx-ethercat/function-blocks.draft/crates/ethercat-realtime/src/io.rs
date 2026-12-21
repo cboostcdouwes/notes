@@ -5,8 +5,8 @@ use crate::convert::Conversion;
 use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
 use crate::device_mail::DeviceMail;
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Limits, Quantity, Reading, Reason, TargetId,
-    TargetKind, Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Quantity, Reading, Reason,
+    TargetId, TargetKind, Value,
 };
 use std::cell::RefCell;
 use std::future::Future;
@@ -154,6 +154,8 @@ pub(crate) struct Core {
     /// Per target, one turn in the device's values where its drive starts its position over
     /// after every turn.
     pub turns: Vec<Option<i32>>,
+    /// Per target, the commands its axis has besides a stop.
+    pub commands: Vec<Box<[AxisCommandKind]>>,
     pub devices: Vec<DeviceSlot>,
     /// The devices' SDO transfers to the mailbox thread, and its answers.
     pub mail: DeviceMail,
@@ -216,11 +218,18 @@ impl Core {
         }
     }
 
-    /// A value written to a target, as the target's owner takes it. A value outside the
-    /// target's limits is rejected; so is one its conversion refuses, and one that is outside
+    /// A value written to a target, as the target's owner takes it. A command its axis does not
+    /// have is rejected. A value outside the target's limits is rejected; so is one its conversion refuses, and one that is outside
     /// the limits of the target's driver once converted. A move by a distance comes out as the
     /// move to the position it ends at, and that position is held to the same limits.
     pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
+        if let Value::AxisCommand(command) = &value {
+            let kind = command.kind();
+            let has = self.commands[usize::from(target)].contains(&kind);
+            if kind != AxisCommandKind::Stop && !has {
+                return Err(Reason::NoSuchCommand);
+            }
+        }
         let limits = &self.limits[usize::from(target)];
         within(limits, &value)?;
         let now = self.device(target);

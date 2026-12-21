@@ -3,7 +3,7 @@
 
 use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Outcome, Quantity, Reason, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
@@ -364,18 +364,18 @@ fn both_axes_home_and_move_independently() {
 }
 
 #[test]
-fn a_home_requested_before_enable_runs_once_the_axis_is_enabled() {
+fn a_home_before_enable_is_refused() {
     let mut rig = started(|_| ());
-    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
-    rig.steps(20);
-    assert!(!module(&rig, |m| m.powered(1)));
-    assert_eq!(command(&mut rig, 1, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert_eq!(
+        command(&mut rig, 1, AxisCommand::Home),
+        Some(Outcome::Rejected(Reason::Device("not_enabled")))
+    );
 }
 
 #[test]
 fn a_queued_command_shows_before_the_drive_takes_it() {
     let mut rig = started(|_| ());
+    enable(&mut rig, 1);
     rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Home));
     rig.step();
     assert_eq!(axis(&rig, 1).state, AxisState::Homing);
@@ -568,7 +568,7 @@ fn disable_drops_the_power_stage_and_the_axis_is_homed_again() {
 fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
     let mut config = config(LIGHTS);
     let kept = config.axis(LIGHT[0]);
-    config.capabilities(kept, AxisCapabilities { keeps_reference: true });
+    config.capabilities(kept, AxisCapabilities { keeps_reference: true, ..Default::default() });
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
     rig.steps(2);
     enable(&mut rig, 1);
@@ -883,11 +883,59 @@ fn a_speed_is_followed_either_way_round_until_a_stop_ends_it() {
     assert_eq!(module(&rig, |m| m.position(1)), 10_000);
 }
 
-#[test]
-fn a_torque_accelerates_an_axis_whose_rated_current_is_stated_until_a_stop_brakes_it() {
+/// The lights' machine file with the rated current of the first axis's motor stated.
+fn with_rated_current() -> String {
     let scale = "increments_per_revolution = 8000";
     let machine = LIGHTS.replacen(scale, &format!("{scale}\nrated_current = 2000"), 1);
-    let mut rig = started_on(&machine, |_| ());
+    assert_ne!(machine, LIGHTS, "the machine file has no such line");
+    machine
+}
+
+#[test]
+fn a_torque_is_a_command_an_axis_lacks_where_its_rated_current_is_not_stated() {
+    let mut rig = homed();
+    assert_eq!(
+        command(&mut rig, 1, AxisCommand::Torque { torque: 100 }),
+        Some(Outcome::Rejected(Reason::NoSuchCommand))
+    );
+}
+
+#[test]
+fn a_machine_that_uses_an_axis_with_a_torque_starts_only_where_its_rated_current_is_stated() {
+    let rated = with_rated_current();
+    let uses_a_torque = |machine: &str| {
+        let mut config = config(machine);
+        let light = config.axis(LIGHT[0]);
+        let commands = &[AxisCommandKind::Torque];
+        config.capabilities(light, AxisCapabilities { commands, ..Default::default() });
+        Rig::start(config, ring![SimEcomodul::new()])
+    };
+    assert!(uses_a_torque(&rated).is_ok());
+    let Some(StartError::Config(problems)) = uses_a_torque(LIGHTS).err() else {
+        panic!("the start does not fail on the configuration");
+    };
+    assert!(problems.iter().any(|problem| problem.contains(LIGHT[0])));
+}
+
+#[test]
+fn a_move_with_speed_changes_is_a_command_the_axis_lacks() {
+    let mut rig = homed();
+    let profile = AxisCommand::MoveProfile {
+        position: 1000,
+        speed: 100,
+        acceleration: 100,
+        changes: Default::default(),
+        changes_len: 0,
+    };
+    assert_eq!(
+        command(&mut rig, 1, profile),
+        Some(Outcome::Rejected(Reason::NoSuchCommand))
+    );
+}
+
+#[test]
+fn a_torque_accelerates_an_axis_whose_rated_current_is_stated_until_a_stop_brakes_it() {
+    let mut rig = started_on(&with_rated_current(), |_| ());
     enable(&mut rig, 1);
     home(&mut rig, 1);
     assert_eq!(command(&mut rig, 1, AxisCommand::Torque { torque: 100 }), Some(Outcome::Applied));
