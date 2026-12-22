@@ -13,10 +13,11 @@ use ethercat_devices_beckhoff::{
 use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory, SimEcomodul};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory, SimIx7nh};
+use ethercat_frontend::guards;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
-    AxisSetup, Config, Homing, Linear, SimDevice, functions,
+    AxisSetup, Config, Homing, Linear, SimDevice,
 };
 use std::num::NonZeroU32;
 use toml::{Table, Value};
@@ -132,11 +133,9 @@ pub fn conversions(config: &mut Config, translated: &Translated) {
     config.limit(sled, Quantity::Position, translated.sled_travel_um);
     config.limit(sled, Quantity::Speed, translated.sled_speed_um);
     config.limit(sled, Quantity::Acceleration, translated.sled_acceleration_um);
-    let reference = AxisSetup {
-        homing: Some(translated.sled_homing),
-        position_window: Some(translated.sled_position_window_um),
-        ..Default::default()
-    };
+    let reference = AxisSetup::default()
+        .homing(translated.sled_homing)
+        .position_window(translated.sled_position_window_um);
     config.configure(sled, reference);
     for light in LIGHTS {
         let light = config.axis(light);
@@ -145,11 +144,9 @@ pub fn conversions(config: &mut Config, translated: &Translated) {
         config.limit(light, Quantity::Acceleration, translated.light_acceleration);
         // A light is driven through a worm screw, which nothing moves while its power stage
         // is off.
-        let setup = AxisSetup {
-            keeps_reference: true,
-            homing: Some(translated.light_homing),
-            ..Default::default()
-        };
+        let setup = AxisSetup::default()
+            .keeps_reference(true)
+            .homing(translated.light_homing);
         config.configure(light, setup);
     }
 }
@@ -260,7 +257,7 @@ fn up_to(max: i64) -> Limits {
 pub fn function_blocks(config: &mut Config, interlocks: &[Interlock]) {
     for interlock in interlocks {
         let members: Vec<&str> = interlock.members.iter().map(String::as_str).collect();
-        functions::mutually_exclusive(config, &interlock.name, &members);
+        guards::mutually_exclusive(config, &interlock.name, &members);
     }
 }
 

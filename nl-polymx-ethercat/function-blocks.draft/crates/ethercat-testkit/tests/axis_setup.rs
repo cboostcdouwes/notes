@@ -91,7 +91,7 @@ fn start(
     config.device(0, MODEL, Having(had), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
     for setup in stated {
-        config.configure(axis, *setup);
+        config.configure(axis, setup.clone());
     }
     Rig::start(config, ring![SimPlain])
 }
@@ -108,10 +108,7 @@ fn problems(start: Result<Rig, StartError>) -> usize {
 }
 
 fn used_for(features: &'static [AxisFeature]) -> AxisSetup {
-    AxisSetup {
-        features,
-        ..Default::default()
-    }
+    AxisSetup::default().features(features)
 }
 
 fn outcome(rig: &mut Rig, command: AxisCommand) -> Option<Outcome> {
@@ -137,10 +134,7 @@ use AxisFeature::{Positioning, Speed, Torque};
 
 #[test]
 fn a_kept_reference_stated_for_an_axis_whose_driver_keeps_none_stops_the_start() {
-    let kept = AxisSetup {
-        keeps_reference: true,
-        ..Default::default()
-    };
+    let kept = AxisSetup::default().keeps_reference(true);
     assert_eq!(problems(start(&[], &[kept])), 1);
 }
 
@@ -152,19 +146,15 @@ fn a_setup_at_its_defaults_starts_with_a_driver_that_takes_none() {
 #[test]
 fn an_axis_configured_twice_is_a_configuration_problem() {
     let unstated = AxisSetup::default();
-    assert_eq!(problems(start(&[], &[unstated, unstated])), 1);
+    assert_eq!(problems(start(&[], &[unstated.clone(), unstated])), 1);
 }
 
 // -- a rotary axis --
 
 #[test]
 fn a_rotary_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_the_start() {
-    let rotary = AxisSetup {
-        mode: AxisMode::Rotary {
-            turn: NonZeroU32::new(360).unwrap(),
-        },
-        ..Default::default()
-    };
+    let turn = NonZeroU32::new(360).unwrap();
+    let rotary = AxisSetup::default().mode(AxisMode::Rotary { turn });
     assert_eq!(problems(start(&[], &[rotary])), 1);
 }
 
@@ -228,4 +218,16 @@ fn every_axis_can_be_switched_on_and_off_homed_stopped_and_reset_whatever_it_is_
 fn a_move_by_a_distance_reaches_the_driver_as_a_move_to_a_position() {
     let mut rig = start(&[Positioning], &[]).unwrap();
     assert_eq!(outcome(&mut rig, MOVE_BY), Some(Outcome::Applied));
+}
+
+#[test]
+fn the_description_shows_the_features_an_axis_is_used_for() {
+    let shown = |stated: &[AxisSetup]| {
+        let rig = start(&[Positioning, Speed], stated).unwrap();
+        let description = &rig.port.description;
+        let axis = description.target(AXIS).unwrap();
+        description.targets[usize::from(axis)].features.clone()
+    };
+    assert_eq!(shown(&[]), [Positioning, Speed]);
+    assert_eq!(shown(&[used_for(&[Speed])]), [Speed]);
 }

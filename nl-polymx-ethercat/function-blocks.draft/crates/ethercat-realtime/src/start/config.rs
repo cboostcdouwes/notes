@@ -13,6 +13,7 @@ use crate::cycle::io::{
     AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, NumberInput, Output,
     Owner,
 };
+use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
     TargetInfo, TargetKind, Value,
@@ -20,9 +21,14 @@ use ethercat_port::{
 use std::time::Duration;
 
 /// What holds for an axis because of how the machine is built, as its machine states it with
-/// [`Config::configure`].
+/// [`Config::configure`]. A machine starts from `AxisSetup::default()`, or from the axis's
+/// `setup` table in its machine file, and calls the setter of each field it states itself.
 // Provisional name.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Setters)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(default, deny_unknown_fields))]
+#[setters(strip_option)]
+#[non_exhaustive]
 pub struct AxisSetup {
     /// How the axis's positions run.
     pub mode: AxisMode,
@@ -34,7 +40,8 @@ pub struct AxisSetup {
     /// What clients and function blocks use the axis for. The start reports a problem of the
     /// configuration where the axis's driver lacks one of them, and the cycle rejects every
     /// command of another feature. Left empty, the axis has every feature its driver has.
-    pub features: &'static [AxisFeature],
+    #[setters(into)]
+    pub features: Vec<AxisFeature>,
     /// How the axis finds its reference, in the axis's unit. A driver that homes its axis needs
     /// it.
     pub homing: Option<Homing>,
@@ -98,7 +105,7 @@ impl Config {
                 kind: TargetKind::DigitalIn,
                 origin: Origin::Virtual,
                 device: None,
-                group: None,
+                features: Vec::new(),
                 limits: Vec::new(),
                 unit: None,
                 fault_codes: &[],

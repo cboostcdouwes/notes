@@ -12,15 +12,12 @@
 //!   the two, thread priorities.
 //! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
 //! - `device`: what a device's driver implements and is given, at the start and in a period.
-//! - `functions`: ready-made function blocks, written against what this crate exports. The one
-//!   public module: a caller names it, and so sees that such a block is no part of the core.
 
 #![forbid(unsafe_code)]
 
 mod bus;
 mod cycle;
 mod device;
-pub mod functions;
 mod runtime;
 mod start;
 

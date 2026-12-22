@@ -318,6 +318,14 @@ fn with_undeclared_devices_allowed_the_declared_devices_go_operational() {
 }
 
 #[test]
+fn the_description_lists_every_device_on_the_ring_also_an_undeclared_one() {
+    let (rig, _) = clamp_on_a_longer_ring();
+    let mut ring: Vec<Identity> = clamp_ring().iter().map(|device| device.identity()).collect();
+    ring.push(KeptInPreOp { exchanges: Arc::default() }.identity());
+    assert_eq!(rig.port.description.devices, ring);
+}
+
+#[test]
 fn an_allowed_undeclared_device_is_neither_asked_for_safe_op_nor_exchanged() {
     let (mut rig, exchanges) = clamp_on_a_longer_ring();
     rig.steps(3);

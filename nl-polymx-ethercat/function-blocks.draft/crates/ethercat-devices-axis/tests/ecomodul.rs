@@ -41,18 +41,15 @@ const ACCELERATION: u32 = 400_000;
 /// How each light of the test machine finds its reference: on its positive limit switch, in
 /// increments per second and per second squared.
 fn light_setup() -> AxisSetup {
-    AxisSetup {
-        homing: Some(Homing {
-            method: HomingMethod::LimitSwitch {
-                at: Side::Positive,
-                at_index_pulse: false,
-            },
-            switch_speed: 40_000,
-            zero_speed: Some(800),
-            acceleration: Some(400_000),
-        }),
-        ..Default::default()
-    }
+    AxisSetup::default().homing(Homing {
+        method: HomingMethod::LimitSwitch {
+            at: Side::Positive,
+            at_index_pulse: false,
+        },
+        switch_speed: 40_000,
+        zero_speed: Some(800),
+        acceleration: Some(400_000),
+    })
 }
 
 /// The configuration a machine file gives with the test's device models: every signal in its
@@ -87,7 +84,7 @@ fn state_speeds(config: &mut Config, axis: &str, per_unit: (i64, i64)) {
 /// A machine file's configuration with the speeds stated for every light it wires, and no
 /// travel.
 fn devices(machine: &str) -> Config {
-    devices_set_up(machine, [light_setup(); 2])
+    devices_set_up(machine, [light_setup(), light_setup()])
 }
 
 fn devices_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
@@ -103,7 +100,7 @@ fn devices_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
 /// A machine file's configuration with the travel and the speeds stated for every light it
 /// wires.
 fn config(machine: &str) -> Config {
-    config_set_up(machine, [light_setup(); 2])
+    config_set_up(machine, [light_setup(), light_setup()])
 }
 
 fn config_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
@@ -390,7 +387,8 @@ fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the
         ..light_setup().homing.unwrap()
     };
     for homing in [Some(too_slow), None] {
-        let setup = AxisSetup { homing, ..light_setup() };
+        let mut setup = light_setup();
+        setup.homing = homing;
         let config = config_set_up(LIGHTS, [setup, light_setup()]);
         let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
         assert!(matches!(error, StartError::Config(_)), "{homing:?}: {error:?}");
@@ -509,7 +507,7 @@ fn a_move_that_names_no_speed_or_acceleration_is_made_at_the_highest_the_machine
 
 #[test]
 fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let mut config = set_up(LIGHTS, [light_setup(); 2]);
+    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
         let axis = config.axis(light);
         config.limit(axis, Quantity::Speed, Limits::between(1, SPEED.into()));
@@ -520,7 +518,7 @@ fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is
 
 #[test]
 fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_move_names() {
-    let mut config = set_up(LIGHTS, [light_setup(); 2]);
+    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
         let axis = config.axis(light);
         config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION.into()));
@@ -545,7 +543,7 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_
 
 #[test]
 fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touched() {
-    let mut config = set_up(LIGHTS, [light_setup(); 2]);
+    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
         let axis = config.axis(light);
         config.limit(axis, Quantity::Speed, Limits::between(1, i64::from(u32::MAX)));
@@ -618,7 +616,7 @@ fn disable_drops_the_power_stage_and_the_axis_is_homed_again() {
 
 #[test]
 fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
-    let kept = AxisSetup { keeps_reference: true, ..light_setup() };
+    let kept = light_setup().keeps_reference(true);
     let config = config_set_up(LIGHTS, [kept, light_setup()]);
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
     rig.steps(2);
@@ -895,7 +893,7 @@ fn a_machine_that_uses_an_axis_with_a_torque_starts_only_where_its_rated_current
     let rated = with_rated_current();
     let uses_a_torque = |machine: &str| {
         let features = &[AxisFeature::Torque];
-        let uses = AxisSetup { features, ..light_setup() };
+        let uses = light_setup().features(features);
         let config = config_set_up(machine, [uses, light_setup()]);
         Rig::start(config, ring![SimEcomodul::new()])
     };

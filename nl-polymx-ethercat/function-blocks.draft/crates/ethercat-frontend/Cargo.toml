@@ -1,0 +1,17 @@
+[package]
+name = "ethercat-frontend"
+description = "What every front end needs, whatever its protocol: one port shared by many clients, and the guards clients meet"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+derive_setters.workspace = true
+thiserror.workspace = true
+# Its channels only: they work under any async runtime.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

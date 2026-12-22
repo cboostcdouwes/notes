@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 
 use ethercat_port::TargetKind;
-use ethercat_realtime::{Config, Factory, Inverted};
+use ethercat_realtime::{AxisSetup, Config, Factory, Inverted};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -60,9 +60,14 @@ pub struct Signal {
     pub device: u16,
     /// Optional in the file; when given it must be the kind the device declares for the signal.
     pub kind: Option<String>,
+    /// Which signals a front end shows together.
     pub group: Option<String>,
     /// The signal is true when its wire is low. For a digital signal, read or driven.
     pub active_low: bool,
+    /// The `setup` table, for an axis: what holds for it because of how the machine is built. A
+    /// field the table leaves out has its default, and the machine's code can state it on what
+    /// was read here before it calls [`Machine::config`].
+    pub setup: Option<AxisSetup>,
     /// The rest of the `[signal.<name>]` table: what wires the signal to its device.
     pub config: toml::Table,
 }
@@ -107,7 +112,6 @@ where
                 Ok(wiring) => wired.push(ethercat_realtime::Signal {
                     name: signal.name.clone(),
                     kind: signal.kind.clone(),
-                    group: signal.group.clone(),
                     wiring,
                 }),
                 Err(problem) => problems.push(format!("{}: {problem}", signal.name)),
@@ -249,6 +253,15 @@ impl Machine {
                     false
                 }
             };
+            let setup = match take(&mut config, "setup").map(|setup| setup.try_into()) {
+                None => None,
+                Some(Ok(setup)) => Some(setup),
+                Some(Err(error)) => {
+                    let error: toml::de::Error = error;
+                    errors.push(format!("{name}: `setup`: {error}"));
+                    None
+                }
+            };
             let Some(device) = device else {
                 errors.push(format!("{name}: needs `device = <ring position>`"));
                 continue;
@@ -262,6 +275,7 @@ impl Machine {
                 kind,
                 group,
                 active_low,
+                setup,
                 config,
             });
         }
@@ -322,6 +336,23 @@ impl Machine {
                 }
                 Some(kind) => config.problem(format_args!(
                     "{}: active_low is for a digital signal, not a {}",
+                    signal.name,
+                    kind.name()
+                )),
+                // Its device was not added, and the configuration holds that problem.
+                None => {}
+            }
+        }
+        for signal in &self.signals {
+            let Some(setup) = &signal.setup else { continue };
+            let declared = config.targets().iter().find(|target| target.name == signal.name);
+            match declared.map(|target| target.kind) {
+                Some(TargetKind::Axis) => {
+                    let axis = config.axis(&signal.name);
+                    config.configure(axis, setup.clone());
+                }
+                Some(kind) => config.problem(format_args!(
+                    "{}: a setup is for an axis, not a {}",
                     signal.name,
                     kind.name()
                 )),

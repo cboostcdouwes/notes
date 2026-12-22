@@ -12,12 +12,14 @@ publish = false
 [workspace.dependencies]
 ethercat-port = { path = "crates/ethercat-port" }
 ethercat-realtime = { path = "crates/ethercat-realtime", default-features = false }
+ethercat-frontend = { path = "crates/ethercat-frontend" }
 ethercat-machine-file = { path = "crates/ethercat-machine-file" }
 rtrb = "0.4.1"
 triple_buffer = "9.0.1"
 serde = { version = "1.0", features = ["derive"] }
 toml = { version = "0.8", features = ["preserve_order"] }
 log = "0.4"
+derive_setters = "0.1.9"
 thiserror = "2"
 ethercrab-wire = "0.3"
 proptest = { version = "1", default-features = false, features = ["std"] }

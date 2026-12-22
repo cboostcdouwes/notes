@@ -12,7 +12,6 @@ pub struct Signal<W> {
     pub name: String,
     /// When given, the name of the kind the device must declare for the signal.
     pub kind: Option<String>,
-    pub group: Option<String>,
     pub wiring: W,
 }
 
@@ -21,14 +20,8 @@ impl<W> Signal<W> {
         Signal {
             name: name.to_owned(),
             kind: None,
-            group: None,
             wiring,
         }
-    }
-
-    pub fn group(mut self, group: &str) -> Signal<W> {
-        self.group = Some(group.to_owned());
-        self
     }
 
     /// Refuses the start unless the device declares a target of this kind for the signal.
@@ -121,7 +114,7 @@ impl<'a, W> Binder<'a, W> {
                 kind,
                 origin: Origin::Wired,
                 device: Some(self.position),
-                group: signal.group.clone(),
+                features: Vec::new(),
                 limits: Vec::new(),
                 unit: None,
                 fault_codes: &[],
@@ -172,7 +165,7 @@ impl<'a, W> Binder<'a, W> {
                 kind: TargetKind::DigitalIn,
                 origin: Origin::Virtual,
                 device: Some(self.position),
-                group: None,
+                features: Vec::new(),
                 limits: Vec::new(),
                 unit: None,
                 fault_codes: &[],

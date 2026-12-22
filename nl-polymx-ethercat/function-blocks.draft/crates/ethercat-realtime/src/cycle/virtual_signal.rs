@@ -20,7 +20,7 @@ impl Config {
             kind: read_only,
             origin: Origin::Virtual,
             device: None,
-            group: None,
+            features: Vec::new(),
             limits: Vec::new(),
             unit: None,
             fault_codes: &[],

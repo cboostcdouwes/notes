@@ -108,6 +108,8 @@ pub trait Device: Send + 'static {
 
 /// A side of the travel, or the direction towards it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 pub enum Side {
     Negative,
     Positive,
@@ -115,6 +117,8 @@ pub enum Side {
 
 /// Where the reference is, at a point where a home switch changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 pub enum SwitchReference {
     /// The first index pulse on this side of the point.
     IndexPulse(Side),
@@ -125,6 +129,8 @@ pub enum SwitchReference {
 /// What an axis takes as its reference when it homes: the same name on every drive, whatever
 /// number the drive has for it. A drive that has no such method stops the start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 pub enum HomingMethod {
     /// Where the axis stands. Nothing moves.
     Here,
@@ -167,6 +173,8 @@ pub enum HomingMethod {
 /// speeds and the acceleration are in the axis's unit, per second and per second squared.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 pub struct Homing {
     pub method: HomingMethod,
     /// The speed while the axis searches the switch or the stop.

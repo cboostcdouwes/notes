@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
+ethercat-frontend.workspace = true
 ethercat-machine-file.workspace = true
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }

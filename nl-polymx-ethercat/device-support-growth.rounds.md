@@ -1756,3 +1756,26 @@ I'd like to enforce this in code, why does this not work exactly?" And: "What it
 change the port as an interface? If there are none then I'd like to start work on the generic frontend crate."
 Claude compared the port with what 0.0.5's gRPC services give their clients; what is missing or undecided is in
 section 5 of the unsettled document. Nothing built yet.
+
+**The deadline for all commands, the port made stable, the front-end crate (2026-12-22).** You: "The shared deadline
+seems like a good change." On writing a setup as changes to its default: "I suppose this is acceptable if the
+builder pattern is used, use a crate for the derive. Make sure it works with in combination with reading the
+config from the machine file." "Apply the recommendations for keeping the port stable." "I want to make the generic
+frontend two crates, one for general utilities as mentioned, and another with utilities for creating a gRPC server.
+1. This seems like it would be a good configuration option with a sane default. 2. No, the gRPC server will come
+later, after the generic frontend crate. 3. Go ahead, see my comments." (1: the longest a command waits for room in
+the queue. 2: `research:design` for the gRPC interface.)
+
+Built, a failing test first for the deadline:
+
+- `command_not_taken` on both drives, in place of `speed_change_not_taken`. 1 s for a homing, a move or a followed
+  setpoint. 10 s for `Enable` (Claude's choice): the iX7NH takes it up to 3 s after its supply came on (V1.7
+  p. 3-23) and can search its commutation for up to 5 s (0x201C). The ECOMODUL's manual gives no time.
+- `AxisSetup` is `#[non_exhaustive]`, with setters made by the crate `derive_setters` (MIT/Apache-2.0). `bon` and
+  `derive_builder` make a separate builder type; with setters on the setup itself, code goes on from a setup read
+  from the machine file. That file has it as a `setup` table on the axis's signal.
+- Port: `TargetInfo::features`, `Description::devices`, no `TargetInfo::group`, the enums a front end reads
+  `#[non_exhaustive]`. `Event` is not: the demos, which are not Claude's, match on it. Added for the shared port:
+  `Commands::capacity`, `Updates::last`.
+- `ethercat-frontend` (names Claude's): `SharedPort`, `ClientLimits` (`queue_wait`, 1 s), and the two guard functions
+  as `guards`, moved from the realtime crate.

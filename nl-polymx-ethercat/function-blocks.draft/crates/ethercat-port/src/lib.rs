@@ -4,6 +4,10 @@
 //! plus a mailbox for SDO access outside the cycle. Only owned, plain data crosses. The cycle
 //! thread's end ([`CycleEnd`]) is wait-free and allocation-free; that property is the reason for
 //! the port's shape.
+//!
+//! The enums that are `#[non_exhaustive]` can get new values: a `match` on
+//! one says what a value it does not know means. What a driver has to handle, such as
+//! [`AxisCommand`], is not.
 
 #![forbid(unsafe_code)]
 

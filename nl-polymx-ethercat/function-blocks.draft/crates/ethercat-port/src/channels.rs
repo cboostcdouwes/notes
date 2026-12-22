@@ -75,6 +75,11 @@ pub struct Commands {
 }
 
 impl Commands {
+    /// The most commands the queue holds, so the most that can be submitted together.
+    pub fn capacity(&self) -> usize {
+        self.queue.buffer().capacity()
+    }
+
     /// Never blocks. `Full` means the command was not queued and will not take effect.
     pub fn submit(&mut self, command: Command) -> Result<(), Full> {
         self.queue.push(command).map_err(|_| Full)
@@ -99,6 +104,12 @@ pub struct Updates {
 }
 
 impl Updates {
+    /// The state the last [`wait`](Self::wait) gave, and before the first one the state the
+    /// cycle started with, in which no exchange has brought a reading yet.
+    pub fn last(&self) -> &State {
+        self.state.output_buffer()
+    }
+
     /// Blocks until the cycle thread has published a newer period. `None` once the cycle has
     /// ended and everything it published was read.
     ///

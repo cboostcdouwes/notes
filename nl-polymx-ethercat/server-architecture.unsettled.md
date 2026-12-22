@@ -19,16 +19,14 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ## 1. The machine file
 
-- **Open**: the machine file has no key for what a machine states about an axis (limits, homing, position
-  window), so a machine states them in code. Where it reads the numbers from follows from how the front end
+- **Open**: the machine file has no key for an axis's limits and conversion, so a machine states them in code. The
+  rest of what it states about an axis can be in the file. Where it reads the numbers from follows from how the front end
   gets its part of the file (section 6).
 
 ## 2. The device interface
 
 - **Open**: whether a target's description should carry its driver's table of what a fault code means
   (`Binder::fault_codes`). It does today; 0.0.5's severity per row is not taken over.
-- **Postponed**: where the two guard functions live (`ethercat_realtime::functions`), until the generic
-  shared front-end crate exists (you, 2026-12-22).
 
 ## 3. Axes
 
@@ -130,29 +128,28 @@ Listed for you on 2026-12-17, none asked for:
 - **Postponed** (2026-12-22): limits on a virtual signal, and a virtual signal that holds a measurement. A
   measurement that clients write also needs a new kind of target.
 - **Open**: what a full events queue triggers beyond a dropped change being counted.
-- **Open**, to decide before the front end is built (Claude's findings, 2026-12-22):
-  - `TargetInfo` does not say which features an axis has, so a front end cannot tell its clients (0.0.5:
-    `GetProfileCapabilities`).
-  - `Description` does not list the devices of the ring with their name and identity (0.0.5: `ListDevices`).
-  - Whether `TargetInfo::group` leaves the port, see section 6.
-  - Whether the port's enums that a front end matches on are marked `#[non_exhaustive]`, so that a new value
-    does not break a front end.
+- **Open**: whether an axis used for `MoveProfile` only can hold its move. `Hold` belongs to `Positioning` today.
+- **Open**: whether `Event` is marked `#[non_exhaustive]` like the port's other enums. Then a new kind of event
+  breaks no front end, but a front end can miss it without noticing.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.
 
 ## 6. Front end and clients
 
-Nothing of a front end is built in the trial.
+Two generic crates (you, 2026-12-22): `ethercat-frontend`, built in the trial, with what every front end needs;
+and later one with utilities for making a gRPC server. Neither knows a machine.
 
-- **Open**: a front end's interface beyond "takes the port": how it is stopped, what `main` does when it
-  ends.
-- **Open**: a full command queue. Your direction of 2026-12-17: a client gets more latency, not a rejection.
-  The port never waits, so the waiting is the front end's. Still to decide: the bound on that waiting, and
-  what happens to a command whose client stopped waiting.
+- **Open**: whether a `Stop` goes ahead of the commands that wait for room in the queue. It waits in order today.
+- **Open**: whether the guards leave `ethercat-frontend` for a crate of their own, so that a front end depends on
+  the port only.
+- **Open**: how a front end is stopped, and what `main` does when it ends.
+- **Open**: an SDO read for a client that does not block a thread. `SharedPort::mailbox` gives the port's own,
+  whose reply is waited for on a thread.
 - **Open**: whether 0.0.5's gRPC interface can stay as a front end.
 - **Open**, with the front end's decisions (you, 2026-12-22): how the front end gets what it needs of the machine file. Your leaning of 2026-12-17: `main` reads
-  the file and hands each part a typed configuration of its own. `Signal::group` and `Signal::kind` would then
-  leave the realtime part (`ethercat-realtime/src/start/bind.rs`).
+  the file and hands each part a typed configuration of its own. The signals' groups have left the port and the
+  realtime part (2026-12-22): `ethercat_machine_file::Machine` has them for `main`. `Signal::kind` would leave
+  as well (`ethercat-realtime/src/start/bind.rs`).
 - **Carried over**: the prototype's gRPC part (`~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc`), without
   its holder tracking.
 
@@ -164,7 +161,7 @@ Nothing of a front end is built in the trial.
 |---|---|---|
 | The front end stalls | Keeps cycling; function blocks keep running; state is overwritten, changes are dropped and counted; while the events queue has no room for every outcome no command is taken | Catches up on the outcomes, none of which was lost |
 | The front end ends | Keeps cycling until `main` stops it | `main` decides whether the process exits |
-| More commands than the queue holds | Unaffected | Open, see section 6 |
+| More commands than the queue holds | Unaffected | A client waits, then is told that its command was dropped |
 | An exchange fails | Function blocks still run; the affected readings are not known | Reads show the age; commands to those devices are rejected |
 | A cycle overruns its period | Counted in the bus's state | Visible to clients |
 | A panic on the cycle thread | The process exits; the devices' own watchdogs take their outputs to their fallback | The connection drops; a new boot id after the restart |

@@ -7,7 +7,7 @@ use ethercat_port::{
     AxisCommand, AxisReading, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity,
     Reason, SpeedChange, Value, axis_condition,
 };
-use ethercat_machine_file::Families;
+use ethercat_machine_file::{Families, LoadError, Machine};
 use ethercat_realtime::{
     AxisSetup, AxisConversion, AxisMode, Config, Homing, HomingMethod, Identity, Linear, Side,
     SimDevice, StartError, SwitchReference,
@@ -58,11 +58,9 @@ const ACCELERATION_MAX_MM: i64 = 2000;
 /// How the test machine's slide finds its reference and how close to a target counts as there,
 /// with speeds and distances `per_mm` to the millimetre.
 fn slide_setup(per_mm: u32) -> AxisSetup {
-    AxisSetup {
-        homing: Some(homing(INTO_THE_NEGATIVE_STOP, per_mm)),
-        position_window: Some(per_mm),
-        ..Default::default()
-    }
+    AxisSetup::default()
+        .homing(homing(INTO_THE_NEGATIVE_STOP, per_mm))
+        .position_window(per_mm)
 }
 
 const INTO_THE_NEGATIVE_STOP: HomingMethod = HomingMethod::Stop {
@@ -426,11 +424,7 @@ fn without_stopper() -> String {
 
 /// A machine file's configuration with the slide homing by `method`.
 fn homing_by(machine: &str, method: HomingMethod) -> Config {
-    let setup = AxisSetup {
-        homing: Some(homing(method, 1)),
-        ..slide_setup(1)
-    };
-    config_set_up(machine, setup)
+    config_set_up(machine, slide_setup(1).homing(homing(method, 1)))
 }
 
 /// Stopper Torque Limit and Stopper Hold Time.
@@ -458,11 +452,63 @@ fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
 
 #[test]
 fn an_axis_without_a_stated_homing_or_position_window_is_refused_before_the_bus_is_touched() {
-    let no_homing = AxisSetup { homing: None, ..slide_setup(1) };
+    let mut no_homing = slide_setup(1);
+    no_homing.homing = None;
     // Without the stopper's settings, so that nothing else about a homing is amiss.
     refused_before_the_bus(config_set_up(&without_stopper(), no_homing));
-    let no_window = AxisSetup { position_window: None, ..slide_setup(1) };
+    let mut no_window = slide_setup(1);
+    no_window.position_window = None;
     refused_before_the_bus(config_set_up(SLIDE, no_window));
+}
+
+/// The slide's machine file with the setup of `slide_setup(1)` in it.
+fn with_setup() -> String {
+    format!(
+        r#"{SLIDE}
+[signal.Slide.setup]
+position_window = 1
+
+[signal.Slide.setup.homing]
+method = {{ stop = {{ at = "negative", at_index_pulse = false }} }}
+switch_speed = 50
+zero_speed = 10
+"#
+    )
+}
+
+#[test]
+fn a_setup_in_the_machine_file_is_the_one_stated_in_code_and_code_can_add_to_it() {
+    let mut machine = Machine::parse(&with_setup()).unwrap();
+    let slide = machine.signals.iter_mut().find(|signal| signal.name == "Slide").unwrap();
+    assert_eq!(slide.setup, Some(slide_setup(1)));
+    slide.setup = slide.setup.take().map(|setup| setup.keeps_reference(true));
+
+    let mut config = machine.config(&families());
+    let axis = config.axis("Slide");
+    config.convert(axis, mm());
+    config.limit(axis, Quantity::Position, TRAVEL_MM);
+    state_speeds(&mut config, 1);
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| self::axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.step_until("the power stage is off", 20, |rig| !drive(rig, |drive| drive.powered()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the reference still holds", 20, |rig| {
+        self::axis(rig).state == AxisState::Idle
+    });
+}
+
+#[test]
+fn a_setup_with_a_field_no_axis_has_is_refused_with_the_signals_name() {
+    let LoadError(problems) =
+        Machine::parse(&with_setup().replace("position_window", "window")).unwrap_err();
+    assert!(problems.iter().any(|problem| problem.contains("Slide")), "{problems:?}");
+}
+
+#[test]
+fn a_setup_for_a_signal_that_is_no_axis_stops_the_start() {
+    refused_before_the_bus(file(&format!("{SLIDE}\n[signal.DoorClosed.setup]\n")));
 }
 
 #[test]
@@ -1353,7 +1399,7 @@ fn table() -> Config {
     let table = config.axis("Slide");
     config.convert(table, Linear::new(NonZeroU32::new(UU).unwrap(), "deg"));
     let turn = NonZeroU32::new(TURN).unwrap();
-    config.configure(table, AxisSetup { mode: AxisMode::Rotary { turn }, ..slide_setup(1) });
+    config.configure(table, slide_setup(1).mode(AxisMode::Rotary { turn }));
     state_speeds(&mut config, 1);
     config
 }
@@ -1953,7 +1999,7 @@ fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled
 /// The slide homed, on a machine that states its reference to hold while the power stage is
 /// off.
 fn keeping_its_reference() -> Rig {
-    let kept = AxisSetup { keeps_reference: true, ..slide_setup(1) };
+    let kept = slide_setup(1).keeps_reference(true);
     let mut rig = started_with(config_set_up(SLIDE, kept), |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);

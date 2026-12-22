@@ -10,6 +10,7 @@ fn description() -> Arc<Description> {
         fingerprint: 2,
         period: Duration::from_millis(1),
         targets: vec![],
+        devices: vec![],
         functions: vec![],
         ring_mismatches: vec![],
     })

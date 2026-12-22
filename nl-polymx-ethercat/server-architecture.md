@@ -40,8 +40,8 @@ task coordinates sessions, faults and health between them.
 
 What it costs:
 
-- The answer to a write comes up to about a cycle later. The cycle that takes the command gives it, because
-  only there is it known whether a guard rejects it. See *One cycle*.
+- The answer to a write comes later: up to about one cycle for a rejection or a virtual signal, and up to about
+  two for a device, whose answer waits for the exchange that carries the value. See *One cycle*.
 - A handler can no longer ask a driver something directly. What a client can know is what the cycle publishes.
 - There is a boundary between the generic server and the machine's crate to keep, with versions on both sides.
 
@@ -130,7 +130,7 @@ What crosses:
 
 | Part of the port | Direction | Content |
 |---|---|---|
-| Description | out, fixed after the start | The machine's name, the period, a boot id that is new on every start, a fingerprint of the interface, every target with its name, kind, group, limits, unit, the device it belongs to and whether it is wired or virtual, the function blocks by name, and every difference between the ring and the configuration |
+| Description | out, fixed after the start | The machine's name, the period, a boot id that is new on every start, a fingerprint of the interface, every target with its name, kind, limits, unit, the features of an axis, the device it belongs to and whether it is wired or virtual, every device found on the ring, the function blocks by name, and every difference between the ring and the configuration |
 | Commands | in | A command: an id the sender chose, a target by number, a value |
 | State | out, every cycle | One complete cycle: its number, its time, the bus's state, one reading per target |
 | Events | out | A command's outcome with its cycle; a change of a target's value with its cycle |
@@ -152,6 +152,7 @@ pub struct Description {
     pub fingerprint: u64,               // hash of target names, kinds and units
     pub period: Duration,
     pub targets: Vec<TargetInfo>,
+    pub devices: Vec<Identity>,         // name, vendor, product, revision; by ring position
     pub functions: Vec<FunctionInfo>,   // the function blocks, in the order added
     pub ring_mismatches: Vec<String>,   // not empty: the bus stays in PRE-OP, every command is rejected
 }
@@ -161,7 +162,7 @@ pub struct TargetInfo {
     pub kind: TargetKind,
     pub origin: Origin,                 // Wired or Virtual
     pub device: Option<u16>,            // ring position; None for a virtual signal
-    pub group: Option<String>,
+    pub features: Vec<AxisFeature>,     // of an axis: what it can be used for
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
     pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
@@ -233,6 +234,12 @@ pub enum Reason {
 A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on
 every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
 workaround of its own where its drive has no function for it.
+
+The enums a front end reads, such as `Reason`, `TargetKind` and `Value`, are `#[non_exhaustive]`: a new value
+does not stop a front end from compiling, and each front end says what it does with a value it does not know.
+What a driver has to handle, `AxisCommand`, is not marked, so the compiler names every driver that lacks a new
+command. `Event` is not marked either: a front end that skips an event leaves its clients without it. Nor are
+`Outcome`, `Origin` and `MailboxError`.
 
 The channels:
 
@@ -358,7 +365,35 @@ For the port as a whole:
   moves every cycle is not reported as changes; a client reads it from the state. An analog input's counts are
   such a value.
 
-## TODO: section about the front end, the client protocol and the Python client
+### Many clients on one port
+
+The port has one owner, and a front end has many clients. `SharedPort` in the crate `ethercat-frontend`
+(provisional names) does what every front end needs for that, whatever its protocol:
+
+```rust
+// Provisional names.
+let port = SharedPort::new(port, ClientLimits::default())?;   // cloned for every client
+
+let outcome = port.command(target, value).await?;             // the outcome of this command
+let state = port.state();                                     // the latest cycle
+let mut changes = port.changes();                             // every change from now on
+```
+
+- **A full command queue makes a client wait, not fail.** Commands wait in the order they were given, up to
+  `ClientLimits::queue_wait`. One that found no room by then is dropped, and its client is told: a command must
+  not take effect long after it was given. This bounds the wait for room only: a queued command has its outcome
+  when the cycle gives it, which can take as long as exchanges fail.
+- **A `Stop` has no precedence.** It waits in the same order as every other command, and can be dropped likewise.
+- **A client that stops waiting** withdraws a command that is not in the queue yet. One that is in the queue is
+  carried out.
+- **A client that reads too slowly** is told how many changes it missed, and delays nobody else.
+- **Instead of an outcome** a client can get: `QueueFull`, the command was dropped; `TooManyTogether`, the queue
+  never holds that many at once; or `Ended`, the realtime part ended, and whether the command took effect is not
+  known.
+
+The guards every machine can use, `mutually_exclusive` and `held_guard`, are in the same crate.
+
+## TODO: section about the client protocol and the Python client
 
 ## 6. A client that goes quiet
 
@@ -436,6 +471,9 @@ The crate names are provisional.
 | Port | The one interface between the realtime part and a front end | Targets, values, commands | Clients |
 | Front end | One per server; serves clients over a protocol | Clients and the protocol | The bus, the drivers, the cycle's internals |
 
+`ethercat-frontend` is a library for front ends and for `main`, not a front end itself. It depends on the realtime
+part only for the guards, which `main` adds to the configuration.
+
 What a machine's server crate takes from the generic server:
 
 | Crate | Used for |
@@ -443,7 +481,8 @@ What a machine's server crate takes from the generic server:
 | `ethercat-machine-file` (provisional name) | Turning its machine file into a configuration |
 | Device family crates | The families its machine file may name; in tests, their simulated devices |
 | `ethercat-realtime` (provisional name) | Adding function blocks to the configuration, opening the bus, starting the cycle |
-| A front end crate | Serving clients from the port |
+| `ethercat-frontend` (provisional name) | Guards every machine can use; sharing the port among clients |
+| A crate for a protocol, such as gRPC | Serving clients over it |
 | `ethercat-testkit` (provisional name; tests only) | Running its configuration and function blocks on a simulated ring |
 
 What it writes itself: `main`, the list of its device families, its function blocks, its machine file, and the
@@ -648,7 +687,7 @@ fn ejector(config: &mut Config) {
 
 ```rust
 // Provisional name.
-ethercat_realtime::functions::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+ethercat_frontend::guards::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
 ```
 
 The rules:
@@ -989,7 +1028,7 @@ pub struct AxisReading {
 }
 ```
 
-What holds for an axis because of how the machine is built, its machine states once, in code:
+What holds for an axis because of how the machine is built, its machine states once, in code or in its machine file:
 
 ```rust
 // Provisional names.
@@ -997,15 +1036,37 @@ config.convert(sled, Linear::ratio(uu_per_mm, um_per_mm, "um"));
 config.limit(sled, Quantity::Position, travel);
 config.limit(sled, Quantity::Speed, highest_speed);
 config.limit(sled, Quantity::Acceleration, highest_acceleration);
-config.configure(sled, AxisSetup {
-    mode: AxisMode::Linear,                // or Rotary { turn }
-    keeps_reference: false,                // its reference holds while its power stage is off
-    features: &[Positioning],              // what it is used for; empty: all its driver has
-    homing: Some(Homing { method, switch_speed, zero_speed, acceleration }),
-    position_window: Some(250),            // how close to its target counts as there
-    ..Default::default()                   // a setting added later then breaks no machine
-});
+config.configure(sled, AxisSetup::default()
+    .mode(AxisMode::Linear)                // or Rotary { turn }
+    .keeps_reference(false)                // its reference holds while its power stage is off
+    .features([Positioning])               // what it is used for; empty: all its driver has
+    .homing(Homing { method, switch_speed, zero_speed, acceleration })
+    .position_window(250));                // how close to its target counts as there
 ```
+
+A machine calls only the setters it needs. Another crate cannot build an `AxisSetup` in any other way than from
+its defaults, so a setting added later breaks no machine. The same setup can be in the machine file, as the
+`setup` table of the axis's signal, and code can change what was read before it makes the configuration:
+
+```toml
+[signal.Sled.setup]
+position_window = 250
+
+[signal.Sled.setup.homing]
+method = { stop = { at = "negative", at_index_pulse = true } }
+switch_speed = 50000
+zero_speed = 10000
+```
+
+```rust
+let mut machine = Machine::load(path)?;
+if let Some(sled) = machine.signals.iter_mut().find(|signal| signal.name == "Sled") {
+    sled.setup = sled.setup.take().map(|setup| setup.keeps_reference(true));
+}
+let mut config = machine.config(&families);   // configures every axis that has a setup
+```
+
+An axis that has a setup in the file is not configured in code as well: the start refuses an axis configured twice.
 
 - **One unit per axis.** Positions are in the conversion's unit, speeds in that per second, accelerations in
   that per second squared, all whole numbers. The unit is therefore also the resolution: an axis with a value
@@ -1013,7 +1074,7 @@ config.configure(sled, AxisSetup {
 - **Without a conversion an axis is in its drive's own units.** A machine that wants a device's values as
   they are attaches none. The same holds for every other signal.
 - **The power stage waits for `Enable`.** It is off from the start, and after a `Disable`, a fault or a loss
-  of power. While it is off the axis reads `Disabled`, or `Error` until a fault is reset, and takes
+  of power. While it is off the axis reads `Disabled`, or `Error` while the drive is in a fault, and takes
   nothing that would move it.
 - **Limits are the machine's.** It states the travel, the highest speed and the highest acceleration. A move
   outside them is rejected. A move that names no speed or acceleration is made at the highest. An axis whose
@@ -1032,14 +1093,26 @@ config.configure(sled, AxisSetup {
   drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's
   table.
 - **Every axis can be enabled, disabled, homed, stopped, and reset after a fault.** The other commands belong
-  to a feature, which a drive may lack: `Positioning` (`MoveTo`, `MoveBy`, `Hold`, `Resume`), `MoveProfile`,
+  to a feature, which a drive may lack: `Positioning` (`MoveTo`, `MoveBy`, `Hold`, `Resume`), `MoveProfile`
+  (which has no hold without `Positioning`),
   `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
   start refuses a machine that uses an axis for a feature its driver lacks, and a command of a feature an axis
   lacks is rejected the same way on every drive.
-- **A `MoveProfile` whose speed changes come too fast is given up.** When the axis passes a change before the
-  drive has taken the one before it, it brakes, reads `Error` and raises a condition that says why. It is homed
-  before it moves again. The changes have to lie further apart than the axis travels while the drive takes one,
-  which is a few cycles.
+- **A `MoveProfile` whose speed changes come too fast is given up**: the axis brakes, reads `Error` and raises the
+  condition that says why. It is homed before it moves again. The conditions are `speed_changes_skipped` (it
+  passed two changes in one cycle), `speed_change_too_early` (it passed a change before the drive had taken the
+  one before it) and `target_before_speed_changes` (it was at its target with changes still to make). The changes
+  have to lie further apart than the axis travels while the drive takes one, which is a few cycles.
+- **Two kinds of `Error`.** A fault of the drive ends with `ResetFault`. A command the axis gave up ends with
+  `Home`; `ResetFault` is refused there, as the drive has no fault.
+- **A command the drive does not take in time is given up**, with the condition `command_not_taken`. Its outcome
+  was already applied: the drive received it and did not act on it. A client sees it in the axis's state and in
+  this condition. The drive
+  gets 1 s to answer a step of a homing, a move or a followed setpoint; the axis then stops and reads `Error`
+  until it is homed. It gets 10 s to switch its power stage on, because a drive that was just powered, or that
+  searches its commutation, takes seconds. After that the stage stays off until the next `Enable`, so it does not
+  come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
+  has no deadline.
 - **While exchanges fail, an axis takes only `Stop` and `Disable`.** Nothing reaches the drive then. The first
   exchange that works carries the stop or the disable, and not the interrupted move.
 - **A fault takes the reference**, also one the machine states as kept.

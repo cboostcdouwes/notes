@@ -53,7 +53,7 @@ No crate was fetched; `Cargo.lock` differs from the redraft's only by the new wo
   `Reason::Refused { function, why }` and `Reason::Overridden { function }`.
 - `ethercat-realtime`: `rules.rs`, `builtin.rs`, `View`, `Actions`, the forces and the binder's
   rule side are removed. New: `config.rs` (the calls below), `io.rs` (handles, `Io`,
-  `SequenceIo`), `functions.rs` (`mutually_exclusive`, `held_guard` as plain functions).
+  `SequenceIo`). `mutually_exclusive` and `held_guard` are in `ethercat-frontend`, `guards.rs`.
 - One period: exchange, decode, clients' commands (each through the `on_command` functions in the
   order added), cycle functions in the order added (a sequence is one of them), encode, publish.
 - A device's conditions are read-only digital signals with `Origin::Virtual`; the cycle's own

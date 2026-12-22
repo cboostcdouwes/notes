@@ -9,15 +9,19 @@ publish.workspace = true
 default = ["ethercrab"]
 # The real bus. Off, the crate builds with SimBus only.
 ethercrab = ["dep:ethercrab", "dep:heapless", "dep:async-io"]
+# What a machine states about an axis can be read from a machine file's tables.
+machine-file = ["dep:serde", "ethercat-port/machine-file"]
 
 [dependencies]
 ethercat-port.workspace = true
+derive_setters.workspace = true
 log.workspace = true
 rtrb.workspace = true
 ethercrab = { version = "0.7.1", optional = true }
 heapless = { version = "0.8", optional = true }
 async-io = { version = "2", optional = true }
 thiserror.workspace = true
+serde = { workspace = true, optional = true }
 
 
 [target.'cfg(target_os = "linux")'.dependencies]

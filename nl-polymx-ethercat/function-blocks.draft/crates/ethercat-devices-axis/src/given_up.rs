@@ -83,9 +83,9 @@ mod tests {
 
     #[test]
     fn a_deadline_passes_only_after_waiting_that_long_without_a_break() {
-        let mut deadline = Deadline::of_a_command(COMMAND_DEADLINE / 3);
+        let mut deadline = Deadline::of_a_command(COMMAND_DEADLINE / 4);
         let waits = [true, true, false, true, true, true, true];
         let passed = waits.map(|waiting| deadline.passed(waiting));
-        assert_eq!(passed, [false, false, false, false, false, true, false]);
+        assert_eq!(passed, [false, false, false, false, false, false, true]);
     }
 }

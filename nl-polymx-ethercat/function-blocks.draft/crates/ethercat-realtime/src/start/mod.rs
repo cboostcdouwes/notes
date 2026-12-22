@@ -197,7 +197,7 @@ pub fn build<B: Bus>(
             let setup = axes
                 .iter()
                 .find(|(of, _)| of == target)
-                .map(|(_, setup)| *setup)
+                .map(|(_, setup)| setup.clone())
                 .unwrap_or_default();
             let keeps_reference = setup.keeps_reference;
             let setup_in_device_values = TargetSetup {
@@ -226,10 +226,11 @@ pub fn build<B: Bus>(
                             info.name
                         ));
                     }
-                    let (has, missing) = axis_features(capabilities.features, setup.features);
+                    let (has, missing) = axis_features(capabilities.features, &setup.features);
                     errors.extend(missing.iter().map(|feature| {
                         format!("{}: its driver has no {feature:?}", info.name)
                     }));
+                    info.features = has.to_vec();
                     kept[usize::from(*target)].features = has;
                 }
                 Err(problem) => errors.push(format!("{}: {problem}", info.name)),
@@ -280,6 +281,7 @@ pub fn build<B: Bus>(
         fingerprint: fingerprint(&targets),
         period,
         targets,
+        devices: discovered,
         functions,
         ring_mismatches,
     };

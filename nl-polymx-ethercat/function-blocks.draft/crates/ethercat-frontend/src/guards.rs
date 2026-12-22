@@ -1,7 +1,7 @@
-//! Function blocks every machine can use, as plain functions that add to a configuration. No
-//! part of the cycle or the start: they use what a machine's own code can use and nothing else.
+//! Guards every machine can use, as plain functions that add a function block to a
+//! configuration.
 
-use crate::{Config, Input, Io, Output, Refusal, Virtual};
+use ethercat_realtime::{Config, Input, Io, Output, Refusal, Virtual};
 use ethercat_port::{TargetId, TargetKind, Value};
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while

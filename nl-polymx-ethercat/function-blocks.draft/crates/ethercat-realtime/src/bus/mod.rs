@@ -17,14 +17,7 @@ pub(crate) const PDI_LEN: usize = 1024;
 /// a longer ring states its own number: `EthercrabBus::<64>::with_max_devices(..)`.
 pub(crate) const DEFAULT_MAX_DEVICES: usize = 16;
 
-/// What a device on the ring says it is.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Identity {
-    pub name: String,
-    pub vendor: u32,
-    pub product: u32,
-    pub revision: u32,
-}
+pub use ethercat_port::Identity;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]

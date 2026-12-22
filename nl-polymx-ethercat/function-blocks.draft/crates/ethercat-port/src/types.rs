@@ -18,6 +18,9 @@ pub struct Description {
     pub fingerprint: u64,
     pub period: Duration,
     pub targets: Vec<TargetInfo>,
+    /// Every device found on the ring, by ring position, whether the configuration declares it
+    /// or not.
+    pub devices: Vec<Identity>,
     /// The function blocks running in the realtime part, in the order they were added.
     pub functions: Vec<FunctionInfo>,
     /// Every difference between the ring and the configuration. Not empty means the bus stays in
@@ -32,6 +35,15 @@ impl Description {
     }
 }
 
+/// What a device on the ring says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    pub name: String,
+    pub vendor: u32,
+    pub product: u32,
+    pub revision: u32,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TargetInfo {
     pub name: String,
@@ -40,7 +52,9 @@ pub struct TargetInfo {
     /// Ring position of the device that declared it; `None` for a virtual signal of the
     /// configuration and for the cycle's own.
     pub device: Option<u16>,
-    pub group: Option<String>,
+    /// What an axis can be used for beyond what every axis takes; a command of another feature
+    /// is rejected. Empty for a target of another kind.
+    pub features: Vec<AxisFeature>,
     /// The limits of the target's quantities. A quantity that is not listed has none, as the
     /// position of a rotary axis.
     pub limits: Vec<(Quantity, Limits)>,
@@ -67,6 +81,7 @@ impl TargetInfo {
 
 /// What of a target's value a limit bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Quantity {
     /// The value itself, where a target has one number: an analog output's counts.
     Value,
@@ -139,6 +154,7 @@ pub enum Origin {
 
 /// The closed set of capabilities a target can have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TargetKind {
     DigitalIn,
     DigitalOut,
@@ -207,6 +223,7 @@ pub struct FunctionInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Value {
     Digital(bool),
     /// Terminal counts.
@@ -338,6 +355,7 @@ impl Value {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AxisState {
     /// The power stage is off and stays off until it is enabled.
     Disabled,
@@ -454,6 +472,9 @@ pub enum AxisCommand {
 /// stop and a fault reset.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
 pub enum AxisFeature {
     /// A move to a position or by a distance, with hold and resume.
     Positioning,
@@ -550,6 +571,7 @@ pub enum Outcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Reason {
     /// A function called for every command refused it, with the function's own reason.
     Refused {
@@ -574,6 +596,7 @@ pub enum Reason {
 /// Why an axis does not take a command now. The same on every drive: a driver gives a reason
 /// of its own ([`Reason::Device`]) only for what no other drive has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AxisRefusal {
     /// The power stage is off or still coming on.
     NotEnabled,

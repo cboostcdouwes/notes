@@ -5,7 +5,12 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# What a machine states about an axis can be read from a machine file's tables.
+machine-file = ["dep:serde"]
+
 [dependencies]
+serde = { workspace = true, optional = true }
 rtrb.workspace = true
 triple_buffer.workspace = true
 thiserror.workspace = true

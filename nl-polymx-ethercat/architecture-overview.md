@@ -55,7 +55,7 @@ file. `main` builds the server from the generic crates and starts it.
 6. The machine's own abstractions (the light lift as one axis, the lights' curve) sit above the port, in
    the front end or a layer next to it, never inside the cycle. **Open**: how that layer looks.
 
-What it costs: the answer to a write comes up to about one period later than in 0.0.5, a handler can no
+What it costs: the answer to a write to a device comes up to about two periods later than in 0.0.5, a handler can no
 longer ask a driver anything directly, and the boundary between the generic server and a machine's crate must
 be kept, with versions on both sides.
 
@@ -99,10 +99,9 @@ The example: a client closes a clamp (a digital output) and moves the sled (an a
 
 **In the front end.** The client names the target. The front end resolved that name to a target number once,
 from the port's description. It builds a `Command { id, target, value }` and calls `submit`, which never
-blocks. A full queue returns `Full`: the front end has more commands than one cycle takes. It still has the
-command and submits it for the next cycle. **Leaning**: the client gets more latency, not a rejection.
-**Open**: how long the front end waits, and what happens to a command whose client stopped waiting
-(unsettled, *Front end and clients*).
+blocks. A full queue returns `Full`: the front end has more commands than one cycle takes. The shared
+front-end crate then keeps the command and submits it again, in the order given, for a time the server sets.
+After that the command is dropped and its client is told (section 5).
 
 **Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them
 all, in order. Each still has its own outcome: one can be rejected while the others are applied.
@@ -121,7 +120,7 @@ events: while there is no room for an outcome of every queued command, the cycle
 2. **The guards**, every `on_command` function in the order added. The first refusal ends the command, with
    the guard's name and reason.
 3. **The core** (`Core::to_device` in `cycle/io.rs`). It applies three checks, then the conversion:
-   - an axis rejects a command it does not have (`NoSuchCommand`; a stop is always taken);
+   - an axis rejects a command it does not have (`NoSuchCommand`; section 7 says which those are);
    - the value must be within the target's limits;
    - a move by a distance is turned into a move to a position;
    - the conversion turns the value into the device's value, which is checked against the driver's limits.
@@ -139,11 +138,12 @@ the following cycles until the move is done. The axis reading shows progress eve
 **The outcome.** Every command the cycle takes gets exactly one outcome: `Applied`, or `Rejected` with a
 reason. It arrives as an event, and the front end routes it to the client that sent the command.
 
-- The settled document says the outcome is published in step 6 of the cycle that took the command.
-- **Draft**: a virtual signal is answered in that cycle. A device's target is answered in the cycle whose
-  exchange carried the value, one period later.
-- **Open**: what "applied" means (unsettled, *The port*). Either way, a cycle function
-  that sets the target again later does not change the outcome.
+- **`Applied`** means that the device on the ring received the value, or that the virtual signal holds it. It
+  does not mean that a move is done: that shows in the axis's reading.
+- A rejection, and a write to a virtual signal, is answered in the cycle that took the command. A device's
+  target is answered one period later, in the cycle whose exchange carried the value. While exchanges fail,
+  that outcome waits.
+- A cycle function that sets the target again later does not change the outcome.
 
 A guard is the only part of a machine's code that rejects a command. A cycle function that overrules clients
 on a target therefore comes with a guard on that target, so that clients are told (*Function blocks*, the
@@ -159,7 +159,7 @@ crate. It has five channels. How the threads use them, with the front end dashed
 
 | Channel | Direction | Mechanism |
 |---|---|---|
-| Description | up, once | Fixed after the start: every target with its name, kind, limits and unit; the function blocks; the boot id; differences between the ring and the configuration |
+| Description | up, once | Fixed after the start: every target with its name, kind, limits, unit, device and an axis's features; the devices; the function blocks; the boot id; differences between the ring and the configuration |
 | Commands | down | Bounded queue, one writer, one reader; submitting never blocks; a cycle takes everything queued |
 | State | up, every period | Latest value: the reader gets one whole period and may skip periods |
 | Events | up | Bounded queue: outcomes and changes, in order. An outcome always has a reserved slot; a dropped change is counted |
@@ -183,13 +183,16 @@ The rules that make it safe:
 with one outcome. For an axis, that value is one of the axis's commands. `Value` stays a closed set, so a
 machine cannot add a new kind of target without changing the port. No typed interface per kind is added on
 top of `Value`. What holds for every drive stays in the realtime crate on purpose, so that no driver
-implements those rules for itself: conversions, limits, the command list, a move by a distance. Adding a drive
-changes no code in the core. The core still changes while the axis interface is being settled.
+implements those rules for itself: conversions, limits, an axis's features, a move by a distance. Adding a drive
+changes no code in the core.
+
+**Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, so a new value does not stop a front
+end from compiling. `AxisCommand` is not, so the compiler names every driver that lacks a new command.
 
 ## 5. The front end
 
-The front end is the generic abstraction for serving clients. What is settled about it is short, and most of
-it is a boundary rather than an interface.
+The front end is the generic abstraction for serving clients. Its boundary and the part
+that every protocol shares are settled; the protocols themselves are not.
 
 **What is settled:**
 
@@ -200,21 +203,27 @@ it is a boundary rather than an interface.
   needs no change for a new machine: a client asks for `Sled` and gets an axis.
 - It never touches a driver. All it knows of the machine is the description, the state and the events.
 
-**What every front end does.** These jobs follow from the port and are the same for every protocol:
+**What every front end does** is the same for every protocol, and the crate `ethercat-frontend` does most of it.
+Its `SharedPort` takes the one port and is cloned for every client (*Many clients on one port*):
 
-1. **Resolve names** to target numbers from the description, once.
-2. **Fan out**: one reader waits on `Updates` and hands each period's state to every client stream. The port
-   has one reader, so the fan-out is the front end's.
-3. **Route outcomes**: keep a ledger from command id to the client waiting for it, and answer that client
-   when the outcome event arrives.
-4. **Hold back-pressure**: keep a command the port refused as full, and decide how long a client waits.
-5. **Answer reads** from the latest state. A reading carries the period it was last fresh in, so a client
-   can see its age.
+1. **Fan out**: one thread reads the port and hands each period's state, and every change, to all clients. A
+   client that reads too slowly is told how many changes it missed, and delays nobody else.
+2. **Route outcomes**: `command(target, value).await` gives the client the outcome of its own command.
+3. **Hold back-pressure**: commands wait for room in the queue, in the order given, as section 3 describes. A
+   client that stops waiting withdraws a command that is not in the queue yet; one in the queue is carried out.
+4. **Tell the clients** when the realtime part ends.
 
+What is left to the protocol's own part: resolving names from the description, and answering reads from the
+latest state. A reading carries the period it was last fresh in, so a client can see its age.
+
+The crate also holds the guards every machine can use, `mutually_exclusive` and `held_guard`. Those run in the
+cycle like any guard; the machine's `main` adds them.
+
+A second generic crate, with utilities for a gRPC server, comes later (decided 2026-12-22, not designed).
 The prototype's gRPC part (`crates/ethercat-grpc` in `nl-cboost-ethercat-lib`) does these with one pump
 thread that waits on the port and a ledger of outcomes. Its service definition, `proto/ethercat.proto`, has
 calls for each port channel and a handshake. The design carries that part over without having looked at it
-again, but drops its tracking of who holds a guard. Nothing of a front end is built in the draft.
+again, but drops its tracking of who holds a guard. The draft has no front end that serves clients.
 
 **Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
 disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
@@ -236,7 +245,6 @@ frontend abstraction layer". The PolyMX-specific behaviour is expected there, fo
 
 **Open** for the front end as a whole:
 
-- What a generic crate shared by front ends holds. The user expects one (2026-12-22); nothing of it is designed.
 - Its interface beyond "takes the port": how it is stopped, and what `main` does when it ends (unsettled, *Front end and clients*).
 - How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
   typed configuration of its own (unsettled, *Front end and clients*).
@@ -298,15 +306,22 @@ which suits a rotary table.
 **An axis is the same on every drive** (*Axes*). Clients and function blocks do not know which drive is fitted,
 so a drive is exchanged for another by editing the machine file.
 
-- **One command set.** An axis has the commands its driver takes, or of those the ones its machine states. A
-  command an axis lacks is rejected with the same reason on every drive, and the start refuses a drive that
-  lacks a command the machine states.
+- **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault. The other
+  commands belong to a feature (`AxisFeature`), such as positioning or following a speed. An axis has its
+  driver's features, or of those the ones its machine states. A command of a feature it lacks is rejected with
+  the same reason on every drive, and the start refuses a drive that lacks a feature the machine states.
 - **The machine states what depends on its mechanics**, once and in the axis's unit: travel, highest speed and
-  acceleration, homing, position window. They reach the driver in the drive's units. Values are whole
+  acceleration, homing, position window. All but the limits can also be in the machine file, as the `setup` table
+  of the axis's signal. They reach the driver in the drive's units. Values are whole
   numbers, so the unit is also the resolution.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
 - **The power stage waits for `Enable`**: after the start, a `Disable`, a fault or a loss of power.
+- **A command can fail after it was `Applied`.** A drive that does not take it in time, or a move whose speed
+  changes come too fast, makes the axis give it up and raise a condition that says why. After a homing, a move
+  or a followed setpoint the axis reads `Error` until it is homed; after an `Enable` it stays off until the next
+  one.
+- **While exchanges fail** an axis takes only `Stop` and `Disable`.
 - **A move by a distance** is worked out by the cycle and reaches the driver as a move to a position.
 - **A rotary axis** starts its position over after every turn, and only a drive that can do that has one. A move
   to a position may name the way round; without one it goes the shorter way.
@@ -333,7 +348,7 @@ device model: what a device's bytes mean is known only to its driver.
   | Every cycle | Decodes input bytes to readings, applies commands, encodes output bytes |
 
 - **What the machine states must meet what the drive can do.** A rotary axis, a reference kept without power,
-  the commands in use: where the drive cannot do it, the start reports it.
+  the features in use: where the drive cannot do it, the start reports it.
 - **SDO while the cycle runs.** A driver asks without waiting, the mailbox thread carries the transfer out,
   and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.
 - **Adding a driver changes no code of the generic server.**
@@ -377,7 +392,7 @@ blocks, its machine file and their tests.
 **The machine file** stays, so rewiring needs no rebuild: which signal is on which channel, and its name, are
 in the file. What changes is who reads it. The realtime part depends on no file format and only sees a
 configuration built by code. Each device family's configuration is a plain Rust type, and the file's keys for
-a device are that type's field names (*The machine file*). Function blocks, axis limits and supervision are
+a device are that type's field names (*The machine file*). Function blocks, limits and supervision are
 the machine crate's own, not the file's.
 
 A machine lists its ring's devices in the file or builds them in code. **Open**: the file's format (*TODO* in
@@ -400,7 +415,8 @@ server and a machine's function blocks are each tested on their own. 0.0.5's `Si
 *Where each piece of 0.0.5 goes* maps every part of 0.0.5 to its place in the split server. The changes most
 likely to surprise someone who knows 0.0.5:
 
-- A handler no longer gets a driver's answer at once. It gets an outcome event up to about a period later.
+- A handler no longer gets a driver's answer at once. It gets an outcome event up to about two
+  periods later.
 - `[[interlock]]` becomes a guard in code. Sessions, leases, heartbeats and fallbacks leave the generic
   server and become a function block a machine may add.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
@@ -415,14 +431,12 @@ them above:
 
 | Area | Where |
 |---|---|
-| What "applied" means, and when its outcome is published | unsettled, *The port* |
-| How long a front end waits on a full command queue | unsettled, *Front end and clients* |
 | What a full event queue triggers | unsettled, *The port* |
 | SDO writes for clients behind a debug flag | unsettled, *The port* |
 | The front end's interface; whether 0.0.5's gRPC interface stays | unsettled, *Front end and clients* |
 | The client protocol and the Python client | *TODO* in the settled document |
 | The layer above the port for machine logic | unsettled, *Larger questions*; `composition-layer.md` |
-| What the front end gets from the machine file; a key for an axis's limits and homing | unsettled, *Front end and clients*, *The machine file* |
+| What the front end gets from the machine file; a key for an axis's limits | unsettled, *Front end and clients*, *The machine file* |
 | A stop path from machine protection to the hardware | unsettled, *Failures* |
 | Failures and who notices them | unsettled, *Failures* |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
@@ -437,4 +451,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-22, after the call-in about homing names and sequences.
+on 2026-12-22, after the call-in about the shared port and the axis features.
