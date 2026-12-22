@@ -178,6 +178,10 @@ impl<B: Bus> Bus for Recording<B> {
         (inputs, outputs)
     }
 
+    fn pdi_len(&self) -> usize {
+        self.inner.pdi_len()
+    }
+
     fn exchange(&mut self) -> Result<(), ExchangeError> {
         let result = self.inner.exchange();
         if let Some(cyclic) = &mut lock(&self.shared).cyclic {
@@ -473,6 +477,10 @@ mod tests {
         /// Not told: the wrapper asks every device's sizes itself when the ring reaches OP.
         fn image_sizes(&self, position: u16) -> (usize, usize) {
             SIZES[usize::from(position)]
+        }
+
+        fn pdi_len(&self) -> usize {
+            usize::MAX
         }
 
         fn exchange(&mut self) -> Result<(), ExchangeError> {

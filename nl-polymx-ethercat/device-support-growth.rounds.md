@@ -1388,3 +1388,49 @@ moved. The guard functions are not moved yet: asked which crate is meant, since 
 functions to a `Config`, so their crate depends on the realtime crate. The remaining work behind the port was
 listed in the chat from `server-architecture.unsettled.md`.
 
+**A direction per command (2026-12-22).** You: "I'd like a direction per command on axes, is that possible?"
+Answered: yes; the way round is already worked out per move in the realtime crate (`Rotary`), only its input
+is the axis's mode today. Proposed, not built: a `direction` on `AxisCommand::MoveTo`, `Direction` in the
+port. It keeps the way round in the server, so candidate 7 of the realtime crate's simplifications falls
+away with it. **Open**: what a move without a direction does on an endless axis, and a direction given to a
+linear axis.
+
+**A direction per command, built (2026-12-22).** You: "Looks good, the names are also good 1. There are no
+existing callers, this is a draft 2. Reject", then: "Some machines might opt to not map for instance
+accelleration or speed in their PDO to keep the PDO short. Is that covered, or should the decision be made to
+always map it?" Built, not reviewed: `Direction` in the port, `direction: Option<Direction>` on
+`AxisCommand::MoveTo`; the per-axis direction is gone from `AxisMode::Endless` (Claude's reading of answer 1);
+without a direction the shorter way; a direction on an axis that does not turn without end is rejected with
+`AxisRefusal::NotEndless` (name Claude's); a driver never gets a direction. The whole workspace passes; four
+deliberate faults each failed a test. Simplification candidate 7 is off. On the PDO: answered in the chat that
+both drivers have one fixed output mapping with speed and acceleration in it and a machine has no say.
+**Open**: whether "always mapped" is the rule.
+
+**Undeclared devices, the direction and drives, the short PDO (2026-12-22).** You: "The allow undeclared seems
+good, as it would allow machines to specify their behavior however they want, as either a command line flag
+or a machine file option." On "Drivers never see a direction": "How would that work for drives with the
+modulo position?" On the rejection on a linear axis: "It seems like the move direction only applies to rotary
+axes, or does it also apply to endless axes?" On the PDO: "Another limit would be the maximum frame size of
+the ethernet port, 1600 bytes. I suppose the short PDO can wait until a machine actually runs into the limit,
+leave it for now and add it to the FAQ (or the Q&A I suppose, these questions have only been asked a single
+time)." Then: "Where is the communication diagram in the server architecture document?" Done: section 16 of
+`server-architecture.md` is "Q&A" and has the short mapping's entry; the short mapping is under *Postponed*
+in `TODO.md`. Answered in the chat: the cycle gives the drive the way round as a position beyond the turn or
+below zero; rotary and endless are one mode. Found while checking the frame limit: the draft's real bus
+allows less process data than the PolyMX ring has (measured on the simulated ring), 0.0.5 allows more; in
+`TODO.md`, told to the session that edits that file.
+
+**Communication diagram, the PDI length in the bus, rotary and endless (2026-12-22).** You: "I'd like the updated
+communication diagram to be in the document, I want to get a feeling for how the driver SDO works through it.
+The unsettled communication front end parts can be dashed boxes. Are rotary and endless axes two different
+things, conceptually? "Endless" feels like a linear axis without limits. Change the bus trait to include the
+PDI length." Then, on the list of machine-specific code in the drivers of 2026-12-17: "how much of this still
+holds?" Done: `server-communication.puml` and `.svg`, in section 5 of `server-architecture.md`, the front end
+dashed and the driver's SDO marked as not reviewed. `Bus::pdi_len`, built, not reviewed: the start compares
+the ring's process data with it; `PDI_LEN` moved from the real bus to `bus/mod.rs` and is 256, 0.0.5's value
+(it was 128, below the PolyMX ring's 183); the simulated ring carries the same unless a test sets another;
+one test of the rule in `ethercat-devices-beckhoff/tests/in_code.rs`; the bus block in `server-architecture.md`
+has the method. Answered in the chat: an axis without limits and an axis whose position starts over are two
+things, the draft's `Endless` is the second, and a rename was proposed (**open**: the name). The list of
+2026-12-17 was checked against the code and answered in the chat.
+

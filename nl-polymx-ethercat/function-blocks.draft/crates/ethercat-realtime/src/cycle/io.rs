@@ -5,8 +5,8 @@ use super::convert::Conversion;
 use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Quantity, Reading, Reason,
-    TargetId, TargetKind, Value,
+    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reading,
+    Reason, TargetId, TargetKind, Value,
 };
 use std::cell::RefCell;
 use std::future::Future;
@@ -180,6 +180,7 @@ fn absolute(value: Value, now: Value) -> Result<Value, Reason> {
         position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
         speed,
         acceleration,
+        direction: None,
     }))
 }
 
@@ -219,7 +220,7 @@ impl Core {
     }
 
     /// A value written to a target, as the target's owner takes it. A command its axis does not
-    /// have is rejected. A value outside the target's limits is rejected; so is one its conversion refuses, and one that is outside
+    /// have is rejected, and so is a move with a direction on an axis that is not rotary. A value outside the target's limits is rejected; so is one its conversion refuses, and one that is outside
     /// the limits of the target's driver once converted. A move by a distance comes out as the
     /// move to the position it ends at, and that position is held to the same limits.
     pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
@@ -229,6 +230,12 @@ impl Core {
             if kind != AxisCommandKind::Stop && !has {
                 return Err(Reason::NoSuchCommand);
             }
+        }
+        let rotary = self.turns[usize::from(target)].is_some();
+        if let Value::AxisCommand(AxisCommand::MoveTo { direction: Some(_), .. }) = value
+            && !rotary
+        {
+            return Err(Reason::Axis(AxisRefusal::NotRotary));
         }
         let limits = &self.limits[usize::from(target)];
         within(limits, &value)?;
@@ -591,6 +598,7 @@ mod tests {
             position,
             speed: Some(7),
             acceleration: None,
+            direction: None,
         })
     }
 

@@ -20,10 +20,10 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 - **Open**: what the start does on a ring that does not match the configuration. **Carried over** and built:
   the ring stays in PRE-OP, the port opens, the description lists the mismatches, every command is rejected.
-- **Built, not reviewed**: `Config::allow_undeclared_devices` (`ethercat-realtime/src/start/config.rs`). The
-  ring may then hold devices nothing declares; each stays in PRE-OP. A declared position that holds another
-  device, or none, still keeps the whole ring in PRE-OP. **Open**: whether this is the flag you named on
-  2026-12-16.
+- **Built, not reviewed** (you, 2026-12-22: it is good as it is; a machine offers it as a command line flag or
+  a machine file option, as it wants): `Config::allow_undeclared_devices`
+  (`ethercat-realtime/src/start/config.rs`). The ring may then hold devices nothing declares; each stays in
+  PRE-OP. A declared position that holds another device, or none, still keeps the whole ring in PRE-OP.
 - **Built, not reviewed**: a wrong signal name is reported at the start with every other problem of the
   configuration, not at the call that asks for the handle.
 
@@ -54,8 +54,14 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
     front end can explain a code without knowing the driver. 0.0.5's severity per row is not taken over.
     **Open**: whether the description should carry the table.
   - `Binder::period`: a driver counts its timeouts in the machine's period.
+- **Built, not reviewed**: `Bus::pdi_len` (you, 2026-12-22: "Change the bus trait to include the PDI
+  length."). A bus states how many bytes of process data one exchange carries, and the start refuses a ring
+  that needs more. Both rings carry the same number (`PDI_LEN` in `ethercat-realtime/src/bus/mod.rs`, 0.0.5's
+  value), so a ring too large for the real one fails on the simulated one; a test can give the simulated ring
+  another (`SimHandle::set_pdi_len`). **Open**: whether a machine chooses the number, which needs the real
+  bus's type to take it at build time. The real bus's `MAX_SUBDEVICES` is a fixed number of the same kind.
 - **Built, not reviewed**: SDO for a driver during a period (you, 2026-12-18: "Drivers should probably have
-  access to SDO."). `DeviceIo::sdo_read` and `sdo_write` never wait; the mailbox thread carries the transfer
+  access to SDO."). Drawn in `server-communication.svg`, in section 5 of `server-architecture.md`. `DeviceIo::sdo_read` and `sdo_write` never wait; the mailbox thread carries the transfer
   out; `Device::sdo_done` gets the answer in a later period (`ethercat-realtime/src/runtime/device_mail.rs`).
   - One transfer per device at a time, at most `SDO_BYTES` bytes, only to the device's own object
     dictionary. A driver may write.
@@ -134,18 +140,26 @@ nothing that would move it is taken, `Home` included. A faulted axis answers `Fa
 ### An endless axis
 
 **Built, not reviewed** (you, 2026-12-17: the machine determines the modulo, as an axis mode; 2026-12-21: only
-a drive with the capability has one):
+a drive with the capability has one; 2026-12-22: a direction per command, names accepted):
 
-- `AxisMode::Endless { turn, direction }`. The position reads within one turn; a move to a position goes the
-  shorter, the positive or the negative way; a move by a distance turns that far. The direction is fixed per
-  axis. A move with speed changes is refused.
+- `AxisMode::Endless { turn }`. The position reads within one turn; a move by a distance turns that far. A
+  move with speed changes is refused.
+- `AxisCommand::MoveTo { .., direction: Option<Direction> }`, `Direction::{Shortest, Positive, Negative}` in
+  the port. Without a direction the move goes the shorter way. A guard sees the direction. The driver gets the
+  move without one: the cycle has made the way round into the position the drive counts to.
+- A direction on an axis that does not turn without end is rejected, `AxisRefusal::NotEndless` (the reason's
+  name is Claude's).
+- **Open**: a drive that picks the way round by an object of its own (CiA 402's positioning option code
+  0x60F2, from the standard, seen on no drive) needs the direction itself. The cycle would then leave it on
+  the command for a driver that says so; today no driver can.
+- "Rotary" and "endless" are one thing in the draft: the mode is `AxisMode::Endless`, the private conversion
+  behind it is named `Rotary`, and tests say "rotary axis".
 - A driver answers whether its drive starts the position over itself (`Taken::wraps`). Where it does not, the
   start reports a problem of the configuration. The ECOMODUL does not.
 - The iX7NH does: modulo mode 4 and the turn as modulo factor, stored in the drive. Both take effect at the
   drive's next power-on, so a start that had to change them stops and asks for a power cycle; so does a
   linear axis on a drive with a modulo stored. A move is rejected when the position reads outside one turn.
 - Which way round is worked out in the realtime crate (`Rotary` in `ethercat-realtime/src/cycle/convert.rs`).
-  It is candidate 7 in section 9.
 
 ### A speed or a torque to follow, and function blocks
 
@@ -195,6 +209,8 @@ conversion):
 - ECOMODUL: the speed and the ramps of a move travel in the process data. Each axis's RxPDO carries 0x6081,
   0x6083, 0x6084, 0x60FF and 0x6071 beside the three objects it had: the eight objects the manual allows one
   PDO. This replaces the mapping that ran on the bench unit.
+- A machine has no say in a drive's mapping. **Postponed** by you on 2026-12-22: a short mapping, until a
+  machine runs into a limit.
 
 Left as they are:
 
@@ -234,7 +250,6 @@ declares.
 
 ### Open
 
-- A direction per command on an endless axis.
 - Turning at a speed on an endless axis: the manual says the iX7NH's modulo holds in profile position mode
   only.
 - A guard that limits positions has to know `MoveBy` too, or get the position a move ends at from the cycle.
@@ -365,17 +380,20 @@ lines and tests, counted that day.
 | 4 | One record per target in place of the parallel lists in `Core` and `Cycle` | 30 | Nothing |
 | 5 | Sequences (`Config::sequence`, `SequenceIo`, `NextCycle`) | 60 | A wait in a function block becomes a counter in `on_cycle`. You asked for them on 2026-12-16. |
 | 6 | SDO for a driver during a period | 190 | Nothing today: no driver uses it |
-| 7 | Which way round on an endless axis (`Rotary`, `Direction`) | 65 | A move to a position goes there directly, never across zero; across zero is a move by a distance |
 | 8 | Conversions as a closed set (`Inverted`, `Linear`) | 60 | A nonlinear axis would change the crate. Not recommended. |
 
 - Candidate 5 also removes why `Io` is an `Rc<RefCell<Core>>`: the 12 `borrow()` sites, the rule that no
   borrow is alive across a function call, and the cycle being built on its own thread.
-- Candidate 7 cannot go to the driver instead: the cycle makes a move by a distance into a move to a
-  position, so a driver cannot tell the two apart.
+- Candidate 7, removing the way round on an endless axis, is off: you asked for a direction per command on
+  2026-12-22, which keeps it in the server.
 
 Looked at and left: a move by a distance in the drivers (rounds every step separately, so repeated moves
 drift where the scale is no whole number); the typed handles of `cycle/io.rs`; the limits path; outcomes
 after the next exchange.
+
+**Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
+thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`, by
+the session "Ethercat server higher-level abstractions".
 
 ## 10. Larger questions
 

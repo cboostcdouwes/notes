@@ -202,6 +202,7 @@ fn sled_to(position: i32) -> AxisCommand {
         position,
         speed: Some(200),
         acceleration: Some(1000),
+        direction: None,
     }
 }
 
@@ -210,6 +211,7 @@ fn light_to(position: i32) -> AxisCommand {
         position,
         speed: None,
         acceleration: None,
+        direction: None,
     }
 }
 

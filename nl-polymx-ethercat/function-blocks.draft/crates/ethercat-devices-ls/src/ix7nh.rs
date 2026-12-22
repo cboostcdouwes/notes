@@ -230,7 +230,7 @@ enum Refusal {
     NoMove,
     NotHeld,
     SafeTorqueOff,
-    /// The position of an axis that turns without end reads outside one turn: the drive's
+    /// The position of a rotary axis reads outside one turn: the drive's
     /// Modulo function is not active.
     ModuloInactive,
 }
@@ -410,7 +410,7 @@ struct Inner {
     /// condition code that says why.
     profile_failed: Option<&'static str>,
     position_actual: i32,
-    /// One turn in UU where the machine states the axis to turn without end: the drive's
+    /// One turn in UU where the machine states the axis as rotary: the drive's
     /// Modulo Factor, after which its position starts over.
     turn: Option<i32>,
     /// [`PROFILE_HANDSHAKE_DEADLINE`] and [`HALT_DEADLINE`] in periods of the machine's cycle.
@@ -567,6 +567,7 @@ impl Ix7nh {
                 position,
                 speed,
                 acceleration,
+                ..
             } => self.accept_move(
                 position,
                 speed.or(self.highest_speed).ok_or(Refusal::SpeedNotStated)?,
@@ -1309,7 +1310,7 @@ impl Ix7nh {
         Ok(())
     }
 
-    /// Switches the drive's Modulo function on for an axis that turns without end, with one
+    /// Switches the drive's Modulo function on for a rotary axis, with one
     /// turn as its factor, and off for every other axis. A change stops the start: until the
     /// drive's next power-on its position runs as before.
     fn modulo(&self, bus: &mut dyn Startup) -> Result<(), String> {

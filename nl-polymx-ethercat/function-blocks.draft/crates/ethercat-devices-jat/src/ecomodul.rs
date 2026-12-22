@@ -902,6 +902,7 @@ impl Control {
                 position,
                 speed,
                 acceleration,
+                ..
             } => {
                 let moved = self.a_move(position, speed, acceleration)?;
                 self.move_to(status, moved)?
@@ -2284,6 +2285,7 @@ mod tests {
                 position,
                 speed: None,
                 acceleration: None,
+                direction: None,
             })
         }
 
@@ -2630,6 +2632,7 @@ mod tests {
             position: 5000,
             speed: Some(1000),
             acceleration: Some(3200),
+            direction: None,
         };
         axis.command(named).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
@@ -2656,6 +2659,7 @@ mod tests {
             position: 10,
             speed: Some(speed),
             acceleration: Some(acceleration),
+            direction: None,
         };
         let highest = MAX_VELOCITY_VALUE / 64;
         for refused in [move_at(0, 3200), move_at(highest + 1, 3200), move_at(1000, 15)] {
@@ -2790,6 +2794,7 @@ mod tests {
             position: 5000,
             speed: Some(1000),
             acceleration: Some(3200),
+            direction: None,
         };
         axis.command(named).unwrap();
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);

@@ -114,8 +114,8 @@ pub struct Stated<'a> {
     /// machine stated. A device that keeps a backstop of its own, or cannot work without a
     /// limit, takes it from here.
     pub limits: &'a [(Quantity, Limits)],
-    /// One turn, for an axis the machine states to turn without end
-    /// ([`AxisMode::Endless`](crate::AxisMode)).
+    /// One turn, for an axis the machine states as rotary
+    /// ([`AxisMode::Rotary`](crate::AxisMode)).
     pub turn: Option<NonZeroU32>,
     /// For an axis: its reference still holds after its power stage was off
     /// ([`AxisSetup::keeps_reference`](crate::AxisSetup)).
@@ -129,7 +129,7 @@ pub struct Stated<'a> {
 pub struct Taken {
     /// The drive starts its own position over after every stated turn, reads from zero up to
     /// the turn, and takes a move to a position beyond the turn or below zero as a move that
-    /// far on from where it stands. Left false where the machine states an endless axis, the
+    /// far on from where it stands. Left false where the machine states a rotary axis, the
     /// start reports a problem of the configuration: a counted position ends where the drive's
     /// counter is full.
     pub wraps: bool,

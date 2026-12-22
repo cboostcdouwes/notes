@@ -127,6 +127,7 @@ fn move_to(position: i32) -> AxisCommand {
         position,
         speed: None,
         acceleration: None,
+        direction: None,
     }
 }
 
@@ -425,6 +426,7 @@ fn a_move_is_made_at_the_speed_and_the_acceleration_it_names() {
         position: 100_000,
         speed: Some(speed),
         acceleration: Some(acceleration),
+        direction: None,
     };
     assert_eq!(command(&mut rig, 1, named), Some(Outcome::Applied));
     let mut fastest = 0;
@@ -484,6 +486,7 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_
         position: 1000,
         speed: Some(SPEED),
         acceleration: None,
+        direction: None,
     };
     moved(&mut rig, 1, named);
     assert_eq!(module(&rig, |m| m.position(1)), 1000);

@@ -28,7 +28,7 @@ pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandl
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 pub use cycle::Cycle;
 pub use cycle::convert::{
-    AxisConversion, AxisMode, Convertible, Direction, DigitalConversion, Inverted, Linear,
+    AxisConversion, AxisMode, Convertible, DigitalConversion, Inverted, Linear,
 };
 pub use cycle::io::{
     AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, NumberInput, Output,

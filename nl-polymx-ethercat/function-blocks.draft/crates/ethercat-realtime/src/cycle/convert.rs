@@ -8,7 +8,7 @@
 
 use super::io::{Axis, Input, Output};
 use ethercat_port::{
-    AxisCommand, AxisReading, Limits, Quantity, Reason, SpeedChange, TargetId, Value,
+    AxisCommand, AxisReading, Direction, Limits, Quantity, Reason, SpeedChange, TargetId, Value,
 };
 use std::num::NonZeroU32;
 
@@ -57,12 +57,13 @@ pub trait AxisConversion: Send + 'static {
             position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
             speed,
             acceleration,
+            direction: None,
         };
         self.command(to, now)
     }
 
-    /// This conversion as a proportion, where it is one. An axis that turns without end
-    /// ([`AxisMode::Endless`]) needs it: one turn is then the same distance everywhere.
+    /// This conversion as a proportion, where it is one. A rotary axis
+    /// ([`AxisMode::Rotary`]) needs it: one turn is then the same distance everywhere.
     fn proportional(&self) -> Option<Linear> {
         None
     }
@@ -168,10 +169,12 @@ impl AxisConversion for Linear {
                 position,
                 speed,
                 acceleration,
+                direction,
             } => AxisCommand::MoveTo {
                 position: self.position(position.into())?,
                 speed: speed.map(|speed| self.rate(speed)).transpose()?,
                 acceleration: acceleration.map(|rate| self.rate(rate)).transpose()?,
+                direction,
             },
             AxisCommand::MoveProfile {
                 position,
@@ -242,52 +245,39 @@ impl AxisConversion for Linear {
     }
 }
 
-/// Which way round a [`Rotary`] axis goes to a position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    /// The shorter way; the positive one where both are as long.
-    Shortest,
-    Positive,
-    Negative,
-}
-
 /// How an axis's positions run, as its machine states it in the axis's
 /// [`AxisSetup`](crate::AxisSetup).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum AxisMode {
-    /// Positions along a travel.
+    /// Positions that keep counting: along a travel, or without limits where the machine states
+    /// no travel.
     #[default]
     Linear,
-    /// The axis turns without an end and its position starts over after every turn: a rotary
-    /// table. Its position reads from zero up to the turn; a move to a position goes there the
-    /// way round `direction` says, and a move by a distance goes that far, however many turns
-    /// that is. `turn` is one turn in the unit the axis is shown in: 360 where that is a
-    /// degree.
+    /// The axis's position starts over after every turn, so a position is one place of the
+    /// turn: a rotary table. Its position reads from zero up to the turn; a move to a position goes there the
+    /// way round the move says ([`AxisCommand::MoveTo`]), and a move by a distance goes that far,
+    /// however many turns that is. `turn` is one turn in the unit the axis is shown in: 360
+    /// where that is a degree.
     ///
     /// Only a drive that starts its own position over after every turn has one: its driver
     /// tells it to ([`Taken::wraps`](crate::Taken)). On any other drive the start reports a
     /// problem of the configuration.
-    Endless {
-        turn: NonZeroU32,
-        direction: Direction,
-    },
+    Rotary { turn: NonZeroU32 },
 }
 
-/// What an endless axis's conversion is: its scale, and the position within one turn.
+/// What a rotary axis's conversion is: its scale, and the position within one turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Rotary {
     scale: Linear,
     turn: i64,
-    direction: Direction,
 }
 
 impl Rotary {
     /// `turn` is one turn in `scale`'s unit: 360 where that is a degree.
-    pub fn new(scale: Linear, turn: NonZeroU32, direction: Direction) -> Rotary {
+    pub fn new(scale: Linear, turn: NonZeroU32) -> Rotary {
         Rotary {
             scale,
             turn: turn.get().into(),
-            direction,
         }
     }
 
@@ -323,11 +313,12 @@ impl AxisConversion for Rotary {
                 position,
                 speed,
                 acceleration,
+                direction,
             } => {
                 let counted = i64::from(self.scale.reading(*now).position);
                 let ahead = (i64::from(position) - counted).rem_euclid(self.turn);
                 let back = ahead - self.turn;
-                let distance = match self.direction {
+                let distance = match direction.unwrap_or(Direction::Shortest) {
                     _ if ahead == 0 => 0,
                     Direction::Positive => ahead,
                     Direction::Negative => back,
@@ -338,6 +329,8 @@ impl AxisConversion for Rotary {
                     position: self.scale.position(counted + distance)?,
                     speed: speed.map(|speed| self.scale.rate(speed)).transpose()?,
                     acceleration: acceleration.map(|rate| self.scale.rate(rate)).transpose()?,
+                    // The drive gets the way round as the position it is to count to.
+                    direction: None,
                 })
             }
             // A speed change at a position has no one meaning on a position that starts over.
@@ -507,6 +500,7 @@ mod tests {
             position,
             speed: Some(speed),
             acceleration: None,
+            direction: None,
         }
     }
 
@@ -623,13 +617,22 @@ mod tests {
         assert_eq!(position_of(converted), 7000);
     }
 
-    fn rotary(direction: Direction) -> Rotary {
-        Rotary::new(linear(1000), NonZeroU32::new(360).unwrap(), direction)
+    fn rotary() -> Rotary {
+        Rotary::new(linear(1000), NonZeroU32::new(360).unwrap())
+    }
+
+    fn round(direction: Option<Direction>, position: i32) -> AxisCommand {
+        AxisCommand::MoveTo {
+            position,
+            speed: Some(1),
+            acceleration: None,
+            direction,
+        }
     }
 
     #[test]
     fn a_rotary_reading_starts_over_after_every_turn() {
-        let shown = rotary(Direction::Shortest).reading(standing_at(-10_000, Some(725_000)));
+        let shown = rotary().reading(standing_at(-10_000, Some(725_000)));
         assert_eq!((shown.position, shown.target), (350, Some(5)));
     }
 
@@ -638,7 +641,7 @@ mod tests {
         // Standing at 30 after one whole turn.
         let now = standing_at(390_000, None);
         let to = |direction, position| {
-            position_of(rotary(direction).command(move_to(position, 1), &now))
+            position_of(rotary().command(round(Some(direction), position), &now))
         };
         assert_eq!(to(Direction::Positive, 20), 740_000);
         assert_eq!(to(Direction::Negative, 40), 40_000);
@@ -651,27 +654,40 @@ mod tests {
     }
 
     #[test]
-    fn a_rotary_move_by_a_distance_turns_that_far_whatever_the_direction() {
+    fn a_rotary_move_without_a_direction_goes_the_shorter_way() {
+        let now = standing_at(390_000, None);
+        let to = |position| position_of(rotary().command(round(None, position), &now));
+        assert_eq!((to(350), to(200)), (350_000, 560_000));
+    }
+
+    #[test]
+    fn the_drive_gets_a_rotary_move_without_a_direction() {
+        let now = standing_at(390_000, None);
+        let command = rotary().command(round(Some(Direction::Negative), 40), &now);
+        assert!(matches!(command, Ok(AxisCommand::MoveTo { direction: None, .. })), "{command:?}");
+    }
+
+    #[test]
+    fn a_rotary_move_by_a_distance_turns_that_far() {
         let now = standing_at(390_000, Some(390_000));
-        for direction in [Direction::Positive, Direction::Negative, Direction::Shortest] {
-            let conversion = rotary(direction);
-            assert_eq!(position_of(conversion.command_by(-400, None, None, &now)), -10_000);
-            assert_eq!(position_of(conversion.command_by(725, None, None, &now)), 1_115_000);
-        }
+        let conversion = rotary();
+        assert_eq!(position_of(conversion.command_by(-400, None, None, &now)), -10_000);
+        assert_eq!(position_of(conversion.command_by(725, None, None, &now)), 1_115_000);
     }
 
     #[test]
     fn a_rotary_move_the_drives_position_cannot_hold_any_more_is_out_of_range() {
         let turns = i32::MAX / 360_000;
         let now = standing_at(turns * 360_000, None);
-        let conversion = rotary(Direction::Positive);
-        assert_eq!(conversion.command(move_to(359, 1), &now), Err(Reason::OutOfRange));
+        let conversion = rotary();
+        let on = round(Some(Direction::Positive), 359);
+        assert_eq!(conversion.command(on, &now), Err(Reason::OutOfRange));
         assert_eq!(conversion.command_by(360, None, None, &now), Err(Reason::OutOfRange));
     }
 
     #[test]
     fn a_rotary_axis_shows_one_turn_as_its_positions_and_gives_the_drive_no_range_of_them() {
-        let conversion = rotary(Direction::Shortest);
+        let conversion = rotary();
         let speed = (Quantity::Speed, Limits::between(1000, 9000));
         let shown = conversion.limits(&[speed, (Quantity::Position, Limits::between(0, 5))]);
         assert!(shown.contains(&(Quantity::Position, Limits::between(0, 359))));

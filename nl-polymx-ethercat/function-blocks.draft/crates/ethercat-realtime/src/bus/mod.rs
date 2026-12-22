@@ -8,6 +8,11 @@ pub(crate) mod sim;
 
 pub use ethercat_port::MailboxError;
 
+/// Bytes of process data the two rings below carry. The real ring's is fixed at build time; the
+/// simulated ring carries as much unless a test says otherwise, so that a ring too large for the
+/// real one fails in a test.
+pub(crate) const PDI_LEN: usize = 256;
+
 /// What a device on the ring says it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Identity {
@@ -78,6 +83,10 @@ pub trait Bus: Send + 'static {
     /// Process data bytes `(inputs, outputs)` the device at `position` exchanges. Valid after
     /// [`map_process_data`](Bus::map_process_data).
     fn image_sizes(&self, position: u16) -> (usize, usize);
+
+    /// Bytes of process data one exchange carries at most: the inputs and outputs of every
+    /// declared device together. The start refuses a ring that needs more.
+    fn pdi_len(&self) -> usize;
 
     /// One process data exchange with the whole ring. An exchange that not every device
     /// acknowledged is an error. Must not allocate.

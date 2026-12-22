@@ -9,6 +9,7 @@
 - [ ] Draft's real bus: working-counter check before the rig (`TODO` in
       [bus/ethercrab.rs](function-blocks.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))
 - [ ] Draft's real bus: report an SDO abort as `MailboxError::Abort`, not `Bus` text
+- [x] Draft's real bus: `PDI_LEN` was below the PolyMX ring's process data; now in the `Bus` trait, at 0.0.5's value (2026-12-22)
 - [ ] iX7NH on the rig: which start-up object the drive refuses
 - [ ] EL6224 on the rig: one diagnosis history message (0x10F3) after an IO-Link event
 - [ ] ECOMODUL bench unit: new process data mapping, modes 3 and 4
@@ -19,8 +20,8 @@
 - [ ] PolyMX front end: send `Enable` for the sled (every axis's power stage waits for it)
 - [x] The axis's logic stays in the realtime crate (decided 2026-12-21;
       [record](old/server-architecture.unsettled.2026-12-22.md#proposal-the-axiss-logic-outside-the-realtime-crate))
-- [ ] Realtime crate: bring it down to a size that can be reviewed closely ([candidates](server-architecture.unsettled.md#9-the-realtime-crate-layout-and-size): 1 to 3 built as modules 2026-12-22; 4 to 8 open)
-- [x] Endless axis only on a drive that starts its own position over (2026-12-21); the way round still in the realtime crate (candidate 7)
+- [ ] Realtime crate: bring it down to a size that can be reviewed closely ([candidates](server-architecture.unsettled.md#9-the-realtime-crate-layout-and-size): 1 to 3 built as modules 2026-12-22; 4, 5, 6, 8 open)
+- [x] Endless axis only on a drive that starts its own position over (2026-12-21); a direction per move (2026-12-22)
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure
@@ -82,3 +83,5 @@
 - [ ] Simulation beyond the devices, Gazebo (`~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`)
 - [ ] Bus recorder ([crate](function-blocks.draft/crates/ethercat-bus-recorder/))
 - [ ] Calibration curve
+- [ ] A short process data mapping for a drive (until a machine runs into a limit)
+- [ ] Realtime setup of an industrial PC ([realtime-limits.md](realtime-limits.md))

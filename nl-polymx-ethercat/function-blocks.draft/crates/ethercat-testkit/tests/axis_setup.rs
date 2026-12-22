@@ -1,10 +1,13 @@
 //! What the machine states about an axis with `Config::configure`, against a driver defined
 //! here that keeps no reference and takes the commands a test gives it.
 
-use ethercat_port::{AxisCommand, AxisCommandKind, AxisReading, Outcome, Reason, TargetKind, Value};
+use ethercat_port::{
+    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, Direction, Outcome, Reason, TargetKind,
+    Value,
+};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Direction, Factory,
-    Identity, Local, Signal, SimDevice, StartError, Stated, Taken,
+    ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
+    Local, Signal, SimDevice, StartError, Stated, Taken,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroU32;
@@ -119,6 +122,7 @@ const MOVE_TO: AxisCommand = AxisCommand::MoveTo {
     position: 10,
     speed: None,
     acceleration: None,
+    direction: None,
 };
 const MOVE_BY: AxisCommand = AxisCommand::MoveBy {
     distance: 10,
@@ -151,18 +155,31 @@ fn an_axis_configured_twice_is_a_configuration_problem() {
     assert_eq!(problems(start(&[], &[unstated, unstated])), 1);
 }
 
-// -- an endless axis --
+// -- a rotary axis --
 
 #[test]
-fn an_endless_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_the_start() {
-    let endless = AxisSetup {
-        mode: AxisMode::Endless {
+fn a_rotary_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_the_start() {
+    let rotary = AxisSetup {
+        mode: AxisMode::Rotary {
             turn: NonZeroU32::new(360).unwrap(),
-            direction: Direction::Shortest,
         },
         ..Default::default()
     };
-    assert_eq!(problems(start(&[], &[endless])), 1);
+    assert_eq!(problems(start(&[], &[rotary])), 1);
+}
+
+#[test]
+fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
+    let mut rig = start(&[MoveTo], &[]).unwrap();
+    let round = AxisCommand::MoveTo {
+        position: 10,
+        speed: None,
+        acceleration: None,
+        direction: Some(Direction::Positive),
+    };
+    let not_rotary = Reason::Axis(AxisRefusal::NotRotary);
+    assert_eq!(outcome(&mut rig, round), Some(Outcome::Rejected(not_rotary)));
+    assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
 }
 
 // -- the commands an axis is used with --

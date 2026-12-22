@@ -3,7 +3,7 @@
 
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_port::Value;
-use ethercat_realtime::{Config, Signal, StartError};
+use ethercat_realtime::{Config, RealtimeConfig, Signal, SimBus, StartError, build};
 use ethercat_testkit::{Rig, SimDevice, ring};
 use std::time::Duration;
 
@@ -97,4 +97,17 @@ fn a_signal_its_device_cant_wire_is_a_configuration_error() {
     ring.push(Box::new(SimTerminal::new("EL2008")));
     let rig = Rig::start(config, ring);
     assert!(matches!(rig.err(), Some(StartError::Config(_))));
+}
+
+#[test]
+fn a_ring_with_more_process_data_than_the_bus_carries_does_not_start() {
+    let start = |carried| {
+        let config = devices();
+        let (bus, sim) = SimBus::with_ring(terminals(), config.period());
+        sim.set_pdi_len(carried);
+        build(config, bus, &RealtimeConfig::default()).map(drop)
+    };
+    let needed: usize = terminals().iter().map(|device| device.image_sizes()).map(|(i, o)| i + o).sum();
+    assert!(matches!(start(needed - 1), Err(StartError::Bus(_))));
+    assert!(start(needed).is_ok());
 }

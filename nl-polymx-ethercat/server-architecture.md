@@ -110,6 +110,11 @@ The port is the one interface between the realtime part and a front end. It has 
 cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
 outcome to the client that sent the command, are that front end's work.
 
+How the threads communicate. Two parts of the picture are not settled: the front end, drawn dashed, and a
+driver's SDO while the cycle runs, drawn in orange, which is in the draft and not reviewed.
+
+![](server-communication.svg)
+
 What crosses:
 
 | Part of the port | Direction | Content |
@@ -828,6 +833,10 @@ pub trait Bus: Send + 'static {
     /// Process data bytes (inputs, outputs) of the device at `position`.
     fn image_sizes(&self, position: u16) -> (usize, usize);
 
+    /// Bytes of process data one exchange carries at most, for every declared device together.
+    /// The start refuses a ring that needs more.
+    fn pdi_len(&self) -> usize;
+
     /// One process data exchange with the whole ring. Must not allocate.
     fn exchange(&mut self) -> Result<(), ExchangeError>;
     fn read_inputs(&mut self, position: u16, into: &mut [u8]);     // of the last exchange
@@ -926,7 +935,7 @@ assert!(matches!(
 
 ## TODO: section about converting 0.0.5, step by step
 
-## 16. FAQ
+## 16. Q&A
 
 Each answer is short and names the section that holds the rule.
 
@@ -1006,6 +1015,10 @@ hardware*.
 *The bus*.
 
 **Does the server use distributed clocks?** Not yet; they are postponed. See *The bus*.
+
+**Can a machine leave an axis's speed or acceleration out of the process data to keep it short?** Not yet. A
+drive's driver has one mapping, with both in it. A short mapping waits until a machine runs into a limit: what
+one Ethernet frame carries, or how many objects a drive lets one PDO hold.
 
 **Has the design run on the machine?** No. It runs in tests on a simulated ring. See the note at the top and
 *The bus*.

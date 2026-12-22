@@ -4,12 +4,12 @@
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason,
-    SpeedChange, Value,
+    AxisCommand, AxisReading, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity,
+    Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisSetup, AxisConversion, AxisMode, Config, Direction, Linear, StartError,
+    AxisSetup, AxisConversion, AxisMode, Config, Linear, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
@@ -173,6 +173,7 @@ fn move_to(position_mm: i32, speed_mm_s: u32) -> AxisCommand {
         position: position_mm,
         speed: Some(speed_mm_s),
         acceleration: Some(500),
+        direction: None,
     }
 }
 
@@ -426,6 +427,7 @@ fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_takes_a_move_to_any_p
         position: (travel_uu().max.unwrap() * 2).try_into().unwrap(),
         speed: Some((SPEED_MAX_MM * i64::from(UU_PER_MM)).try_into().unwrap()),
         acceleration: Some((ACCELERATION_MAX_MM * i64::from(UU_PER_MM)).try_into().unwrap()),
+        direction: None,
     };
     assert_eq!(command(&mut rig, beyond_the_slide), Some(Outcome::Applied));
 }
@@ -877,6 +879,7 @@ fn without_a_conversion_the_axis_is_described_commanded_and_read_in_the_drives_u
         position: target,
         speed: Some(100 * UU_PER_MM.unsigned_abs()),
         acceleration: Some(500 * UU_PER_MM.unsigned_abs()),
+        direction: None,
     };
     assert_eq!(command(&mut rig, in_uu), Some(Outcome::Applied));
     rig.step_until("the move ends", 500, |rig| axis(rig).state == AxisState::Idle);
@@ -974,6 +977,7 @@ fn a_move_its_conversion_puts_outside_the_drivers_limits_is_rejected_as_out_of_r
             position: i32::MAX,
             speed: Some(1),
             acceleration: Some(1),
+            direction: None,
         })
     });
     assert_eq!(
@@ -993,6 +997,7 @@ fn move_at(speed: i64, acceleration: i64) -> AxisCommand {
         position: 20,
         speed: Some(speed.try_into().unwrap()),
         acceleration: Some(acceleration.try_into().unwrap()),
+        direction: None,
     }
 }
 
@@ -1038,6 +1043,7 @@ fn to_uu(position: i32) -> AxisCommand {
         position,
         speed: Some(100 * UU),
         acceleration: Some(500 * UU),
+        direction: None,
     }
 }
 
@@ -1142,12 +1148,12 @@ const TURN: u32 = 360;
 
 /// The slide's configuration as a rotary table: positions in degrees, at the slide's scale, a
 /// turn of 360.
-fn table(direction: Direction) -> Config {
+fn table() -> Config {
     let mut config = file(SLIDE);
     let table = config.axis("Slide");
     config.convert(table, Linear::new(NonZeroU32::new(UU).unwrap(), "deg"));
     let turn = NonZeroU32::new(TURN).unwrap();
-    config.configure(table, AxisSetup { mode: AxisMode::Endless { turn, direction }, ..Default::default() });
+    config.configure(table, AxisSetup { mode: AxisMode::Rotary { turn }, ..Default::default() });
     state_speeds(&mut config, 1);
     config
 }
@@ -1160,14 +1166,27 @@ fn store_modulo(drive: &mut SimIx7nh) {
 }
 
 /// The table homed, on a drive that has the modulo of one turn stored and active.
-fn rotary(direction: Direction) -> Rig {
-    let mut rig = started_with(table(direction), |drive| {
+fn rotary() -> Rig {
+    let mut rig = started_with(table(), |drive| {
         store_modulo(drive);
         drive.power_cycle();
     });
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     rig
+}
+
+/// A move to a position, the stated way round.
+fn round(direction: Direction, to: AxisCommand) -> AxisCommand {
+    match to {
+        AxisCommand::MoveTo { position, speed, acceleration, .. } => AxisCommand::MoveTo {
+            position,
+            speed,
+            acceleration,
+            direction: Some(direction),
+        },
+        other => other,
+    }
 }
 
 /// Makes a move and gives how far the drive turned for it, in degrees.
@@ -1178,17 +1197,19 @@ fn turned(rig: &mut Rig, to: AxisCommand) -> i64 {
 }
 
 #[test]
-fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_stated_way_and_the_position_starts_over() {
-    let mut rig = rotary(Direction::Positive);
-    assert_eq!(turned(&mut rig, move_to(300, 300)), 300);
-    assert_eq!(turned(&mut rig, move_to(30, 300)), 90);
+fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_way_it_says_and_the_position_starts_over() {
+    let mut rig = rotary();
+    assert_eq!(turned(&mut rig, round(Direction::Positive, move_to(300, 300))), 300);
+    assert_eq!(turned(&mut rig, round(Direction::Positive, move_to(30, 300))), 90);
     assert_eq!((axis(&rig).position, axis(&rig).target), (30, Some(30)));
+    assert_eq!(turned(&mut rig, round(Direction::Negative, move_to(300, 300))), -90);
+    assert_eq!((axis(&rig).position, axis(&rig).target), (300, Some(300)));
 }
 
 #[test]
 fn on_a_rotary_axis_a_move_by_more_than_a_turn_turns_that_far_and_the_shorter_way_back_crosses_zero()
 {
-    let mut rig = rotary(Direction::Shortest);
+    let mut rig = rotary();
     assert_eq!(turned(&mut rig, move_by(360 + 30, 300)), 360 + 30);
     assert_eq!(axis(&rig).position, 30);
     assert_eq!(turned(&mut rig, move_to(350, 300)), -40);
@@ -1197,16 +1218,16 @@ fn on_a_rotary_axis_a_move_by_more_than_a_turn_turns_that_far_and_the_shorter_wa
 
 #[test]
 fn after_a_move_past_zero_a_move_by_a_distance_starts_from_within_the_turn() {
-    let mut rig = rotary(Direction::Positive);
-    moved(&mut rig, move_to(300, 300));
-    moved(&mut rig, move_to(30, 300));
+    let mut rig = rotary();
+    moved(&mut rig, round(Direction::Positive, move_to(300, 300)));
+    moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
     assert_eq!(turned(&mut rig, move_by(20, 300)), 20);
     assert_eq!(axis(&rig).position, 50);
 }
 
 #[test]
 fn the_position_of_a_drive_that_starts_over_stays_within_one_turn_however_far_the_axis_turns() {
-    let mut rig = rotary(Direction::Positive);
+    let mut rig = rotary();
     for _ in 0..8 {
         moved(&mut rig, move_by(100, 300));
         let position = drive(&rig, |drive| drive.position_uu());
@@ -1218,7 +1239,7 @@ fn the_position_of_a_drive_that_starts_over_stays_within_one_turn_however_far_th
 #[test]
 fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyond_it_is_rejected()
 {
-    let mut rig = rotary(Direction::Shortest);
+    let mut rig = rotary();
     let one_turn = Limits::between(0, i64::from(TURN) - 1);
     assert_eq!(limits(&rig, Quantity::Position), one_turn);
     assert_eq!(
@@ -1228,8 +1249,8 @@ fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyo
 }
 
 #[test]
-fn an_endless_axis_on_a_drive_without_its_modulo_stored_stops_the_start() {
-    let error = start_on(table(Direction::Shortest), |_| ()).err().expect("the start fails");
+fn a_rotary_axis_on_a_drive_without_its_modulo_stored_stops_the_start() {
+    let error = start_on(table(), |_| ()).err().expect("the start fails");
     assert!(matches!(error, StartError::Bus(_)), "{error:?}");
 }
 
@@ -1240,9 +1261,9 @@ fn a_linear_axis_on_a_drive_with_a_modulo_stored_stops_the_start() {
 }
 
 #[test]
-fn a_move_is_refused_once_an_endless_axis_reads_a_position_outside_one_turn() {
+fn a_move_is_refused_once_a_rotary_axis_reads_a_position_outside_one_turn() {
     // Stored, and not active: the drive was not switched off and on since.
-    let mut rig = started_with(table(Direction::Shortest), store_modulo);
+    let mut rig = started_with(table(), store_modulo);
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     moved(&mut rig, move_by(360 + 30, 300));
@@ -1735,6 +1756,7 @@ const UNNAMED: AxisCommand = AxisCommand::MoveTo {
     position: 300,
     speed: None,
     acceleration: None,
+    direction: None,
 };
 
 #[test]
@@ -1772,6 +1794,7 @@ fn a_move_that_names_no_speed_is_refused_where_the_machine_states_no_highest_spe
         position: 1000,
         speed: Some(100 * UU),
         acceleration: None,
+        direction: None,
     };
     moved(&mut rig, at_its_own_speed);
     assert_eq!(drive(&rig, |drive| drive.position_uu()), 1000);

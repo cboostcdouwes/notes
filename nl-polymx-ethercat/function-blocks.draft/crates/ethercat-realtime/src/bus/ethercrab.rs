@@ -5,7 +5,7 @@
 //! their own. The declared devices and their process image live in one group sized by the
 //! constants below. Every other device is put in a second group that is never taken out of PRE-OP.
 
-use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, PDI_LEN};
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
@@ -19,8 +19,6 @@ use std::time::Duration;
 const MAX_SUBDEVICES: usize = 16;
 const MAX_FRAMES: usize = 16;
 const MAX_PDU_DATA: usize = PduStorage::element_size(1100);
-/// Bytes of process data for the whole ring.
-const PDI_LEN: usize = 128;
 /// Bytes one mailbox read returns at most.
 const MAX_SDO_LEN: usize = 64;
 
@@ -269,6 +267,10 @@ impl Bus for EthercrabBus {
         .map_err(error)?;
         self.group = Group::Op(Arc::new(group));
         Ok(())
+    }
+
+    fn pdi_len(&self) -> usize {
+        PDI_LEN
     }
 
     fn image_sizes(&self, position: u16) -> (usize, usize) {

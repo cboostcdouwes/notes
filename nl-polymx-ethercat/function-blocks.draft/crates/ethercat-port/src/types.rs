@@ -42,7 +42,7 @@ pub struct TargetInfo {
     pub device: Option<u16>,
     pub group: Option<String>,
     /// The limits of the target's quantities. A quantity that is not listed has none, as the
-    /// position of an axis that turns without end.
+    /// position of a rotary axis.
     pub limits: Vec<(Quantity, Limits)>,
     /// The unit of the target's values where its kind doesn't fix one: an axis's length unit
     /// (speeds are that per second), a measurement's unit.
@@ -92,7 +92,7 @@ pub struct Limits {
 
 impl Limits {
     /// No bound on either side. Stating it says that a quantity has no limits, as the position
-    /// of an axis that turns without end.
+    /// of a rotary axis.
     pub const UNBOUNDED: Limits = Limits {
         min: None,
         max: None,
@@ -266,6 +266,7 @@ impl Value {
                 position,
                 speed,
                 acceleration,
+                ..
             }) => {
                 each(Quantity::Position, position.into());
                 if let Some(speed) = speed {
@@ -391,6 +392,15 @@ pub struct SpeedChange {
 
 pub const MAX_SPEED_CHANGES: usize = 2;
 
+/// Which way round a rotary axis goes to a position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// The shorter way; the positive one where both are as long.
+    Shortest,
+    Positive,
+    Negative,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisCommand {
     /// Switch the power stage on. It is off from the start, and after a `Disable`, a fault or a
@@ -402,11 +412,13 @@ pub enum AxisCommand {
     Home,
     /// Position in the target's unit, speed and acceleration in that unit per second and per
     /// second squared. `None` asks for the highest speed or acceleration the machine states for
-    /// the axis.
+    /// the axis. `direction` is for a rotary axis: which way round it goes
+    /// there, the shorter way where none is given. On any other axis a direction is refused.
     MoveTo {
         position: i32,
         speed: Option<u32>,
         acceleration: Option<u32>,
+        direction: Option<Direction>,
     },
     /// A move by a distance in the target's unit, from where the axis's last move ends
     /// ([`AxisReading::target`]), or from its position where it has no such end. Speed and
@@ -584,6 +596,9 @@ pub enum AxisRefusal {
     SpeedNotStated,
     /// A move with speed changes that do not lie in order between its start and its target.
     InvalidProfile,
+    /// A move names a direction and the axis is not rotary.
+    // Provisional name.
+    NotRotary,
     /// The driver could not verify at the start how the drive is set up, so nothing that
     /// moves the axis is taken.
     SetupUnverified,
@@ -652,6 +667,7 @@ mod tests {
             position: 20,
             speed: Some(100),
             acceleration: None,
+            direction: None,
         });
         assert_eq!(
             quantities(given),

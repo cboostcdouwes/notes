@@ -1,0 +1,81 @@
+' How the threads of the split server communicate, with a driver's SDO during a cycle.
+' Read from function-blocks.draft/crates: ethercat-port/src/{channels,mailbox}.rs,
+' ethercat-realtime/src/cycle/mod.rs, runtime/{mod,mailbox,device_mail}.rs, bus/{mod,ethercrab}.rs.
+' The front end is not designed: its box is dashed and has no parts.
+' Render: plantuml -tsvg server-communication.puml
+
+@startuml server-communication
+title How the threads communicate\nAn arrow points the way the data moves. Orange and numbered: a driver's SDO while the cycle runs (in the draft, not reviewed).\nDashed: not designed
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 220
+skinparam nodesep 40
+skinparam ranksep 55
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+
+rectangle "Clients" as CL #FFFFFF
+
+package "Server process" {
+  component "**Front end**\nits threads, and how it fans state out\nand routes outcomes to clients" as FE #FFFFFF;line.dashed
+
+  package "Port: one owner per end. Nothing on it makes the cycle thread wait" as PORT {
+    database "**Commands**\nbounded queue\nfull: the sender is told" as CMD
+    database "**State**\nthe latest whole cycle;\na slow reader skips cycles" as ST
+    database "**Events**\nbounded queue:\noutcomes and changes" as EV
+    database "**Mailbox**\nbounded queue of SDO requests;\none reply per request" as MBX
+  }
+
+  package "Realtime part" as RP {
+    component "**Cycle thread**\nowns the drivers, the function blocks\nand the readings; takes no lock\n\nper cycle: exchange, decode, SDO answers,\ncommands, function blocks, encode, publish" as CY
+    database "**Transfers**\nbounded queue,\none slot per device" as TR #FFE9D6
+    database "**Answers**\nbounded queue,\none slot per device" as AN #FFE9D6
+    component "**Mailbox thread**\nmay block; one SDO at a time,\nthe drivers' before the front end's;\nsleeps until woken" as MB
+  }
+
+  package "Bus (an interface): the real ring or a simulated one" as BUS {
+    component "Process data\none exchange per cycle" as PD #FFFFFF
+    component "Mailbox handle\nSDO, blocking" as BM #FFFFFF
+    component "TX/RX thread\nreal ring only: frames" as TX #FFFFFF
+  }
+}
+
+rectangle "EtherCAT ring\nor simulated devices" as RING #FFFFFF
+
+CL <-down-> FE : the protocol
+FE -down-> CMD : submit
+ST -up-> FE : read
+EV -up-> FE : read; woken after\nevery publish
+FE <-down-> MBX : request, reply
+
+CMD -down-> CY : at most N per cycle
+CY -up-> ST : publish, every cycle
+CY -up-> EV
+MBX <-down-> MB
+
+CY -[#D9730D,bold]right-> TR : **1** a driver asks in decode or apply:\nio.sdo_read, io.sdo_write.\nNever waits; wakes the mailbox thread
+TR -[#D9730D,bold]right-> MB : **2**
+MB <-[#D9730D,bold]down-> BM : **3** the SDO on the ring;\nblocks until answered or timed out
+MB -[#D9730D,bold]left-> AN : **4**
+AN -[#D9730D,bold]left-> CY : **5** a later cycle, after decode\nand before the commands:\nDevice::sdo_done
+
+CY <-down-> PD
+PD <-down-> TX
+BM <-down-> TX
+TX <-down-> RING
+
+@enduml

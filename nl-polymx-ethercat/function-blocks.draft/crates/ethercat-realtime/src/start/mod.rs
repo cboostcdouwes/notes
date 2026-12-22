@@ -118,11 +118,11 @@ pub fn build<B: Bus>(
     for converted in attached {
         conversions[usize::from(converted.target)] = Some(converted.conversion);
     }
-    // An endless axis's conversion is its scale and the position within one turn.
+    // A rotary axis's conversion is its scale and the position within one turn.
     let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let target = *target;
-        let AxisMode::Endless { turn, direction } = setup.mode else {
+        let AxisMode::Rotary { turn } = setup.mode else {
             continue;
         };
         let info = &targets[usize::from(target)];
@@ -131,11 +131,11 @@ pub fn build<B: Bus>(
             Some(Conversion::Axis(conversion)) => conversion.proportional(),
             Some(Conversion::Digital(_)) => None,
         };
-        let rotary = scale.map(|scale| Rotary::new(scale, turn, direction));
+        let rotary = scale.map(|scale| Rotary::new(scale, turn));
         let Some((rotary, device_turn)) = rotary.and_then(|rotary| Some((rotary, rotary.device_turn()?)))
         else {
             errors.push(format!(
-                "{}: an endless axis needs a proportional conversion under which one turn is a \
+                "{}: a rotary axis needs a proportional conversion under which one turn is a \
                  whole number of the drive's units",
                 info.name
             ));
@@ -195,7 +195,7 @@ pub fn build<B: Bus>(
                         }
                         Some(_) => errors.push(format!(
                             "{}: its drive does not start its position over, so it has no \
-                             endless axis",
+                             rotary axis",
                             info.name
                         )),
                         None => {}
@@ -379,6 +379,14 @@ fn bring_up<B: Bus>(
     call(bus, slots, Moment::PreOp)?;
     bus.map_process_data()
         .map_err(|error| StartError::Bus(format!("laying out the process image: {error}")))?;
+    let sizes = slots.iter().map(|slot| bus.image_sizes(slot.position));
+    let needed: usize = sizes.map(|(inputs, outputs)| inputs + outputs).sum();
+    if needed > bus.pdi_len() {
+        return Err(StartError::Bus(format!(
+            "the ring exchanges {needed} bytes of process data, the bus carries {}",
+            bus.pdi_len()
+        )));
+    }
     call(bus, slots, Moment::BeforeSafeOp)?;
     bus.go_safe_op()
         .map_err(|error| StartError::Bus(format!("going to SAFE-OP: {error}")))?;

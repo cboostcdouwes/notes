@@ -6,7 +6,7 @@
 //! The world sits behind one mutex shared by the cycle thread, the mailbox thread and the test's
 //! [`SimHandle`]. That lock exists only in simulation; the real bus shares none with the cycle.
 
-use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, PDI_LEN};
 use std::any::Any;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -69,6 +69,7 @@ struct World {
     /// What the devices received in the last exchange.
     exchanged: Vec<Vec<u8>>,
     period: Duration,
+    pdi_len: usize,
     exchanges: u64,
     operational: bool,
     failing: bool,
@@ -90,6 +91,7 @@ impl SimBus {
             exchanged: outputs.clone(),
             outputs,
             period,
+            pdi_len: PDI_LEN,
             exchanges: 0,
             operational: false,
             failing: false,
@@ -206,6 +208,10 @@ impl Bus for SimBus {
         (world.inputs[position].len(), world.outputs[position].len())
     }
 
+    fn pdi_len(&self) -> usize {
+        lock(&self.world).pdi_len
+    }
+
     fn exchange(&mut self) -> Result<(), ExchangeError> {
         let world = &mut *lock(&self.world);
         assert!(world.operational, "exchange before the ring is operational");
@@ -295,6 +301,12 @@ impl SimHandle {
     }
 
     /// Makes every exchange fail, as a pulled cable would, until set back.
+    /// How much process data the ring carries, where a test wants another length than the real
+    /// ring's.
+    pub fn set_pdi_len(&self, bytes: usize) {
+        lock(&self.world).pdi_len = bytes;
+    }
+
     pub fn set_failing(&self, failing: bool) {
         lock(&self.world).failing = failing;
     }
