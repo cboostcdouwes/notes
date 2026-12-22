@@ -34,9 +34,6 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ### Open
 
-- A move whose speed changes come faster than the drive takes them. The iX7NH gives the move up (the axis
-  reads `Error`, with one of its four `profile_…` conditions); the ECOMODUL makes the change late. Which of
-  the two holds for every drive?
 - A drive that picks the way round by an object of its own (CiA 402's positioning option code 0x60F2, from
   the standard, seen on no drive) needs the direction itself. Today the cycle makes the way round into the
   position the drive counts to, and no driver can ask for the direction.
@@ -53,8 +50,7 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ### Where the two drivers differ through the interface
 
-- Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`. The iX7NH's own: `halt_unconfirmed` and
-  the `profile_…` four.
+- Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`. The iX7NH's own: `halt_unconfirmed`.
 - A reason of one drive: the iX7NH's `modulo_inactive`.
 - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
 - The iX7NH needs a position window and a zero search speed; the ECOMODUL needs a homing acceleration and
@@ -92,6 +88,9 @@ declares.
 
 ### Postponed
 
+- Going on at the speed of the last change passed, with a count of the changes missed, in place of giving up the
+  move, as an option of the machine (you, 2026-12-22). For a machine where one axis giving up a move stops the
+  whole machine.
 - An axis without a position reference, such as a conveyor. Today it is a linear axis with no stated travel
   that follows a speed; both drivers still want a homed axis first, and the drive's position counter runs
   full.
@@ -131,6 +130,13 @@ Listed for you on 2026-12-17, none asked for:
 - **Postponed** (2026-12-22): limits on a virtual signal, and a virtual signal that holds a measurement. A
   measurement that clients write also needs a new kind of target.
 - **Open**: what a full events queue triggers beyond a dropped change being counted.
+- **Open**, to decide before the front end is built (Claude's findings, 2026-12-22):
+  - `TargetInfo` does not say which features an axis has, so a front end cannot tell its clients (0.0.5:
+    `GetProfileCapabilities`).
+  - `Description` does not list the devices of the ring with their name and identity (0.0.5: `ListDevices`).
+  - Whether `TargetInfo::group` leaves the port, see section 6.
+  - Whether the port's enums that a front end matches on are marked `#[non_exhaustive]`, so that a new value
+    does not break a front end.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.
 

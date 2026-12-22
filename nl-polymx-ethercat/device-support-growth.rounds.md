@@ -1733,3 +1733,26 @@ dropped a reset given during the fault reaction, though Claude had said in the c
 in the code both drivers share: the reset waits until the drive is in the fault state, and is dropped when the
 fault goes away by itself. A failing test on each drive came first. The whole workspace passes; the real-bus
 check is clean.
+
+**A move whose speed changes come too fast (2026-12-22).** Asked whether the ECOMODUL should give up the move as
+the iX7NH does, you: "Could an axis driver give an overrun count, or could it be a configuration option?"
+Claude proposed an option (stop, or catch up with a count) and, without a machine that needs it, only the stop.
+You: "Build only the stop on both drives for now, the CatchUp option could be added later to the config without
+breaking the interface, as I believe the configuration can be marked as non exhaustive, any users would then
+use the default for all unknown options. The stop option might not be ideal for the current machine, where the
+move profile would trigger a stop on for instance the sled and stop the whole machine, but I don't think that
+will ever happen on the machine, as its moves and speed changes are far apart."
+
+Built, a failing test first: the rule is in `speed_changes.rs`, shared by both drivers, with four conditions of
+the same name on both (names Claude's, in place of the iX7NH's `profile_…`). New on the ECOMODUL: the deadline
+for the drive's answer to a setpoint. `AxisSetup` is not marked `non_exhaustive`: Rust then forbids another
+crate the `AxisSetup { .. }` form altogether, `..Default::default()` included. A machine that ends its setup
+with `..Default::default()` keeps building when a setting is added. The whole workspace passes; the real-bus
+check is clean.
+
+**The deadline, `non_exhaustive`, and what may still change the port (2026-12-22).** You, on the 1 s within which
+a drive has to take a speed change: "Could this be generalized to all commands?" On marking `AxisSetup`: "Ideally
+I'd like to enforce this in code, why does this not work exactly?" And: "What items are still open that might
+change the port as an interface? If there are none then I'd like to start work on the generic frontend crate."
+Claude compared the port with what 0.0.5's gRPC services give their clients; what is missing or undecided is in
+section 5 of the unsettled document. Nothing built yet.

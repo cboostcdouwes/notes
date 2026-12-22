@@ -229,6 +229,7 @@ pub struct SimEcomodul {
     /// The acceleration, in increments/s², that one unit of target current gives an axis in the
     /// current mode.
     pub acceleration_per_current: f64,
+    answering: bool,
 }
 
 impl Default for SimEcomodul {
@@ -341,6 +342,7 @@ impl SimEcomodul {
             axes: std::array::from_fn(|_| SimAxis::new()),
             homing_periods: 20,
             acceleration_per_current: 100.0,
+            answering: true,
         }
     }
 
@@ -371,6 +373,12 @@ impl SimEcomodul {
     /// Axis `axis`'s next homing run ends in the homing error.
     pub fn fail_next_homing(&mut self, axis: usize) {
         self.axes[axis - 1].fail_homing = true;
+    }
+
+    /// Whether the module acts on what the ring sends it. While it does not, it goes on with
+    /// what it was last told and still reports.
+    pub fn set_answering(&mut self, answering: bool) {
+        self.answering = answering;
     }
 
     /// Takes axis `axis`'s power stage off, as a lost enable signal would.
@@ -752,7 +760,7 @@ impl SimDevice for SimEcomodul {
 
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
         let mut at = 0;
-        for &(index, bytes) in &self.layout.0 {
+        for &(index, bytes) in self.layout.0.iter().filter(|_| self.answering) {
             let received = &outputs[at..at + bytes];
             let raw = value(received);
             // Process data writes its object, which is where the ramps are read from.

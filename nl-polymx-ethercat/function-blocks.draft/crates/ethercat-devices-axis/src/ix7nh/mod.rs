@@ -16,6 +16,7 @@ use crate::cia402::{
 use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
 use crate::limits::{highest, highest_acceleration, travel};
 use crate::power::PowerStage;
+use crate::given_up::{Deadline, GIVEN_UP, periods, state_given_up};
 use crate::speed_changes::SpeedChanges;
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
@@ -181,23 +182,6 @@ impl AxisConfig {
     }
 }
 
-/// How long the drive may take to acknowledge a setpoint. A missing PP acknowledgement must
-/// halt instead of silently continuing at the previous speed.
-const PROFILE_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(1);
-
-/// The periods a time takes, rounded up; as many as the count holds where it is longer.
-fn periods(time: Duration, period: Duration) -> u16 {
-    u16::try_from(time.as_nanos().div_ceil(period.as_nanos().max(1))).unwrap_or(u16::MAX)
-}
-
-/// The speed changes a move has still to make, and for how many periods the drive has left
-/// the last setpoint unacknowledged.
-#[derive(Debug, Clone, Copy)]
-struct MotionProfile {
-    changes: SpeedChanges,
-    handshake_cycles: u16,
-}
-
 #[derive(Debug, Clone, Copy)]
 struct MoveParams {
     position_uu: i32,
@@ -209,7 +193,7 @@ struct MoveParams {
 #[derive(Debug, Clone, Copy)]
 struct HeldMove {
     target: MoveParams,
-    profile: Option<MotionProfile>,
+    profile: SpeedChanges,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -263,13 +247,35 @@ enum Phase {
     Following,
     /// Ramping to a stop, holding controlword bit 8 (Halt). The counter is only a backstop;
     /// the phase normally ends as soon as the axis reports standstill.
-    Halting(u16),
+    Halting(u32),
 }
 
 /// Diagnostic deadline only. Expiry must never release Halt while velocity is nonzero.
 const HALT_DEADLINE: Duration = Duration::from_secs(3);
 
+/// How long a homing error at the start of a homing run can still be the last run's.
+const STALE_HOMING_ERROR: Duration = Duration::from_secs(1);
+
 impl Inner {
+    /// Whether the phase ends only when the drive answers what it was sent.
+    fn waits_for_drive(&self) -> bool {
+        match self.phase {
+            Phase::HomingArm
+            | Phase::SwitchToPp
+            | Phase::PpWaitAckLow
+            | Phase::PpSendSetpoint
+            | Phase::PpDropSetpoint
+            | Phase::FollowArm => true,
+            Phase::HomingStart => !self.homing_cleared,
+            Phase::Init
+            | Phase::HomingFinish
+            | Phase::PpSettle(_)
+            | Phase::PpMoving
+            | Phase::Following
+            | Phase::Halting(_) => false,
+        }
+    }
+
     /// How far a position is from the move's target. On an axis whose position starts over
     /// the target counts from any turn.
     fn off_target(&self, position: i32) -> u64 {
@@ -298,17 +304,19 @@ struct Inner {
     /// The stop under way ends a followed setpoint: it brakes at a speed of zero in Cyclic
     /// Synchronous Velocity mode, which needs no Halt function in that mode.
     follow_brake: bool,
-    motion_profile: Option<MotionProfile>,
+    motion_profile: SpeedChanges,
     /// A failed profile stays Error after Halt; only an explicit Home clears it. Holds the
     /// condition code that says why.
-    profile_failed: Option<&'static str>,
+    given_up: Option<&'static str>,
     position_actual: i32,
     /// One turn in UU where the machine states the axis as rotary: the drive's
     /// Modulo Factor, after which its position starts over.
     turn: Option<i32>,
-    /// [`PROFILE_HANDSHAKE_DEADLINE`] and [`HALT_DEADLINE`] in periods of the machine's cycle.
-    handshake_periods: u16,
-    halt_periods: u16,
+    command_deadline: Deadline,
+    enable_deadline: Deadline,
+    /// [`HALT_DEADLINE`] and [`STALE_HOMING_ERROR`] in periods of the machine's cycle.
+    halt_periods: u32,
+    stale_homing_error_periods: u32,
     homed: bool,
     /// The machine states that the reference holds while the power stage is off.
     keeps_reference: bool,
@@ -321,7 +329,7 @@ struct Inner {
     homing_cleared: bool,
     /// Periods left in which a homing error can still be the last run's: the drive clears it
     /// once it processes the start of this one. 0 once the error was seen low.
-    stale_homing_error: u16,
+    stale_homing_error: u32,
     /// The last homing run failed.
     homing_failed: bool,
 }
@@ -337,20 +345,14 @@ const POWER_LOST: Local = 2;
 const SAFE_TORQUE_OFF: Local = 3;
 const HOMING_FAILED: Local = 4;
 const HALT_UNCONFIRMED: Local = 5;
-const FIRST_PROFILE_FAILURE: Local = 6;
+/// The first of [`GIVEN_UP`].
+const FIRST_GIVEN_UP: Local = 6;
 const CONDITIONS: [&str; 5] = [
     axis_condition::DRIVE_FAULT,
     axis_condition::POWER_LOST,
     axis_condition::SAFE_TORQUE_OFF,
     axis_condition::HOMING_FAILED,
     "halt_unconfirmed",
-];
-/// Why a motion profile was given up; at most one lasts at a time.
-const PROFILE_FAILURES: [&str; 4] = [
-    "profile_target_before_speed_changes",
-    "profile_thresholds_skipped",
-    "profile_ack_deadline",
-    "profile_threshold_before_ack",
 ];
 /// RxPDO 0x1600 as the drive gets it.
 #[derive(EtherCrabWireWrite)]
@@ -477,12 +479,14 @@ impl Ix7nh {
                 held_move: None,
                 follow: None,
                 follow_brake: false,
-                motion_profile: None,
-                profile_failed: None,
+                motion_profile: SpeedChanges::default(),
+                given_up: None,
                 position_actual: 0,
                 turn: None,
-                handshake_periods: periods(PROFILE_HANDSHAKE_DEADLINE, period),
+                command_deadline: Deadline::of_a_command(period),
+                enable_deadline: Deadline::of_an_enable(period),
                 halt_periods: periods(HALT_DEADLINE, period),
+                stale_homing_error_periods: periods(STALE_HOMING_ERROR, period),
                 homed: false,
                 keeps_reference: false,
                 pending: None,
@@ -586,7 +590,7 @@ impl Ix7nh {
         inner.held_move = None;
         inner.homed = false;
         inner.halt_latched = true;
-        inner.motion_profile = None;
+        inner.motion_profile = SpeedChanges::default();
         Ok(())
     }
 
@@ -605,7 +609,7 @@ impl Ix7nh {
             return Err(AxisRefusal::Busy);
         }
         if self.status.state == AxisState::Error
-            && (inner.profile_failed.is_none() || self.drive_fault)
+            && (inner.given_up.is_none() || self.drive_fault)
         {
             return Err(AxisRefusal::Faulted);
         }
@@ -616,7 +620,7 @@ impl Ix7nh {
         if !inner.power.operational {
             return Err(AxisRefusal::NotEnabled);
         }
-        inner.profile_failed = None;
+        inner.given_up = None;
         inner.pending = Some(Pending::Home);
         // Reflect the accepted command at once, so a client that reads right after it doesn't
         // see a stale Idle/NotHomed and conclude nothing is happening.
@@ -640,7 +644,7 @@ impl Ix7nh {
         if inner.held_move.is_some() {
             return Err(AxisRefusal::Busy.into());
         }
-        if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
+        if inner.given_up.is_some() || self.status.state == AxisState::Error {
             return Err(AxisRefusal::Faulted.into());
         }
         if !inner.power.operational {
@@ -663,10 +667,7 @@ impl Ix7nh {
         let changes = transitions
             .map(|points| SpeedChanges::between(inner.position_actual, position_uu, points, Ok))
             .transpose()?;
-        inner.motion_profile = changes.map(|changes| MotionProfile {
-            changes,
-            handshake_cycles: 0,
-        });
+        inner.motion_profile = changes.unwrap_or_default();
         inner.pending = Some(Pending::Move(MoveParams {
             position_uu,
             speed_uu,
@@ -686,7 +687,7 @@ impl Ix7nh {
         if inner.held_move.is_some() {
             return Err(AxisRefusal::Busy);
         }
-        if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
+        if inner.given_up.is_some() || self.status.state == AxisState::Error {
             return Err(AxisRefusal::Faulted);
         }
         if !inner.power.operational {
@@ -730,7 +731,7 @@ impl Ix7nh {
     /// Homing cannot be resumed.
     fn hold(&mut self) -> Result<(), AxisRefusal> {
         let inner = &mut self.inner;
-        if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
+        if inner.given_up.is_some() || self.status.state == AxisState::Error {
             return Err(AxisRefusal::Faulted);
         }
         if inner.held_move.is_some() {
@@ -773,7 +774,7 @@ impl Ix7nh {
             return Err(AxisRefusal::SafeTorqueOff);
         }
         let inner = &mut self.inner;
-        if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
+        if inner.given_up.is_some() || self.status.state == AxisState::Error {
             return Err(AxisRefusal::Faulted);
         }
         if inner.phase != Phase::Init || inner.pending.is_some() {
@@ -786,12 +787,9 @@ impl Ix7nh {
             mut target,
             mut profile,
         } = inner.held_move.take().ok_or(AxisRefusal::NotHeld)?;
-        if let Some(profile) = &mut profile {
-            // The axis braked past these, so the move goes on at the speed of the last.
-            if let Some(speed) = profile.changes.passed(inner.position_actual) {
-                target.speed_uu = speed;
-            }
-            profile.handshake_cycles = 0;
+        // The axis braked past these, so the move goes on at the speed of the last.
+        if let Some(speed) = profile.passed(inner.position_actual) {
+            target.speed_uu = speed;
         }
         inner.motion_profile = profile;
         inner.pending = Some(Pending::Move(target));
@@ -802,7 +800,7 @@ impl Ix7nh {
 }
 
 fn request_halt(inner: &mut Inner) {
-    inner.motion_profile = None;
+    inner.motion_profile = SpeedChanges::default();
     if inner.pending.is_none() && inner.phase == Phase::Init {
         return;
     }
@@ -826,8 +824,8 @@ fn request_halt(inner: &mut Inner) {
 }
 
 /// Retains Halt; only an explicit home recovers. `code` is the condition that says why.
-fn fail_profile(inner: &mut Inner, code: &'static str) -> Phase {
-    inner.profile_failed = Some(code);
+fn give_up(inner: &mut Inner, code: &'static str) -> Phase {
+    inner.given_up = Some(code);
     inner.held_move = None;
     request_halt(inner);
     inner.phase
@@ -845,31 +843,15 @@ fn advance_pp_phase(
     velocity: i32,
     window: u32,
 ) -> Phase {
-    if let Some(mut profile) = inner.motion_profile {
-        let changes = &mut profile.changes;
-        if changes.crossed(position, inner.target_position) && !changes.done() {
-            return fail_profile(inner, "profile_target_before_speed_changes");
+    let acknowledged = inner.phase == Phase::PpMoving;
+    match inner.motion_profile.step(position, inner.target_position, acknowledged) {
+        Ok(Some(speed)) => {
+            inner.velocity = speed;
+            // Drop bit 4/observe ACK low before generating the next rising edge.
+            inner.phase = Phase::PpWaitAckLow;
         }
-        if inner.phase == Phase::PpMoving {
-            profile.handshake_cycles = 0;
-            if let Some(speed) = changes.pass(position) {
-                if changes.due(position) {
-                    return fail_profile(inner, "profile_thresholds_skipped");
-                }
-                inner.velocity = speed;
-                // Drop bit 4/observe ACK low before generating the next rising edge.
-                inner.phase = Phase::PpWaitAckLow;
-            }
-        } else {
-            profile.handshake_cycles = profile.handshake_cycles.saturating_add(1);
-            if profile.handshake_cycles >= inner.handshake_periods {
-                return fail_profile(inner, "profile_ack_deadline");
-            }
-            if changes.due(position) {
-                return fail_profile(inner, "profile_threshold_before_ack");
-            }
-        }
-        inner.motion_profile = Some(profile);
+        Ok(None) => {}
+        Err(why) => return give_up(inner, why),
     }
     match inner.phase {
         Phase::PpSettle(0) => Phase::PpWaitAckLow,
@@ -882,7 +864,7 @@ fn advance_pp_phase(
         Phase::PpMoving
             if move_complete(reached, velocity, inner.off_target(position), window) =>
         {
-            inner.motion_profile = None;
+            inner.motion_profile = SpeedChanges::default();
             Phase::Init
         }
         phase => phase,
@@ -893,7 +875,7 @@ fn advance_pp_phase(
 /// gone unless the machine states that it holds; an interrupted homing run leaves none either
 /// way.
 fn lose_operation_enable(inner: &mut Inner) {
-    inner.motion_profile = None;
+    inner.motion_profile = SpeedChanges::default();
     inner.held_move = None;
     inner.pending = None;
     let homing = matches!(
@@ -933,7 +915,7 @@ fn move_complete(reached: bool, velocity: i32, off_target: u64, window: u32) -> 
     reached && velocity == 0 && off_target <= u64::from(window)
 }
 
-fn next_halt_phase(remaining: u16, velocity_actual: i32) -> Phase {
+fn next_halt_phase(remaining: u32, velocity_actual: i32) -> Phase {
     if velocity_actual == 0 {
         Phase::Init
     } else {
@@ -945,7 +927,7 @@ fn reported_state(drive_fault: bool, inner: &Inner) -> AxisState {
     // A handshake failure requests a controlled Halt; it stays Moving until raw velocity
     // confirms standstill, then exposes the latched Error.
     let profile_fault_at_rest =
-        inner.profile_failed.is_some() && !matches!(inner.phase, Phase::Halting(_));
+        inner.given_up.is_some() && !matches!(inner.phase, Phase::Halting(_));
     let busy = match inner.phase {
         Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp => {
             Some(AxisState::Homing)
@@ -1344,7 +1326,7 @@ impl Device for Ix7nh {
 
         let followed = matches!(inner.phase, Phase::FollowArm | Phase::Following);
         if fault {
-            inner.motion_profile = None;
+            inner.motion_profile = SpeedChanges::default();
             inner.held_move = None;
             inner.phase = Phase::Init;
             inner.pending = None;
@@ -1357,7 +1339,7 @@ impl Device for Ix7nh {
                     Some(Pending::Home) => {
                         inner.phase = Phase::HomingArm;
                         inner.homing_cleared = false;
-                        inner.stale_homing_error = inner.handshake_periods;
+                        inner.stale_homing_error = inner.stale_homing_error_periods;
                         inner.homing_failed = false;
                     }
                     Some(Pending::Move(params)) => {
@@ -1444,6 +1426,12 @@ impl Device for Ix7nh {
             };
         }
         let inner = &mut self.inner;
+        if inner.enable_deadline.passed(inner.power.coming_on()) {
+            inner.power.give_up_enable();
+        }
+        if inner.command_deadline.passed(inner.waits_for_drive()) {
+            inner.phase = give_up(inner, axis_condition::COMMAND_NOT_TAKEN);
+        }
         if !matches!(inner.phase, Phase::Halting(_)) {
             inner.follow_brake = false;
         }
@@ -1461,10 +1449,7 @@ impl Device for Ix7nh {
             matches!(inner.phase, Phase::Halting(0)),
         );
         state(io, HOMING_FAILED, inner.homing_failed);
-        for (index, code) in PROFILE_FAILURES.iter().enumerate() {
-            let condition = FIRST_PROFILE_FAILURE + index as Local;
-            state(io, condition, inner.profile_failed == Some(*code));
-        }
+        state_given_up(io, FIRST_GIVEN_UP, inner.given_up, inner.power.enable_not_taken);
 
         self.status = AxisReading {
             state: reported_state(fault, inner),
@@ -1595,7 +1580,7 @@ impl Factory for Ix7nhFactory {
             ));
         };
         let axis = declare_axis(binder, entry, 1, &faults::ALARMS)?;
-        for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {
+        for code in CONDITIONS.into_iter().chain(GIVEN_UP) {
             binder.condition_of(axis, code);
         }
         Ok(Box::new(Ix7nh::new(config, binder.period())))

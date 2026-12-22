@@ -1003,6 +1003,7 @@ config.configure(sled, AxisSetup {
     features: &[Positioning],              // what it is used for; empty: all its driver has
     homing: Some(Homing { method, switch_speed, zero_speed, acceleration }),
     position_window: Some(250),            // how close to its target counts as there
+    ..Default::default()                   // a setting added later then breaks no machine
 });
 ```
 
@@ -1035,6 +1036,10 @@ config.configure(sled, AxisSetup {
   `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
   start refuses a machine that uses an axis for a feature its driver lacks, and a command of a feature an axis
   lacks is rejected the same way on every drive.
+- **A `MoveProfile` whose speed changes come too fast is given up.** When the axis passes a change before the
+  drive has taken the one before it, it brakes, reads `Error` and raises a condition that says why. It is homed
+  before it moves again. The changes have to lie further apart than the axis travels while the drive takes one,
+  which is a few cycles.
 - **While exchanges fail, an axis takes only `Stop` and `Disable`.** Nothing reaches the drive then. The first
   exchange that works carries the stop or the disable, and not the interrupted move.
 - **A fault takes the reference**, also one the machine states as kept.

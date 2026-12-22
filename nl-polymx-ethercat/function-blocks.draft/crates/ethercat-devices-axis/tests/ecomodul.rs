@@ -4,7 +4,7 @@
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
-    Outcome, Quantity, Reason, SpeedChange, Value,
+    Outcome, Quantity, Reason, SpeedChange, Value, axis_condition,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{AxisSetup, Config, Homing, HomingMethod, Side, SimDevice, StartError};
@@ -949,6 +949,78 @@ fn a_move_with_speed_changes_changes_speed_as_it_passes_each_and_reaches_its_tar
     assert_eq!(module(&rig, |m| m.position(1)), 60_000);
     assert!(before <= SLOW as i32, "{before}");
     assert!(after > 2 * SLOW as i32, "{after}");
+}
+
+#[test]
+fn an_axis_that_passes_two_speed_changes_in_one_period_gives_up_the_move_until_it_is_homed() {
+    let mut rig = homed();
+    let mut too_close = one_speed_change();
+    if let AxisCommand::MoveProfile { changes, changes_len, .. } = &mut too_close {
+        changes[1] = SpeedChange {
+            position: CHANGE_AT + 1,
+            speed: SLOW,
+        };
+        *changes_len = 2;
+    }
+    assert_eq!(command(&mut rig, 1, too_close), Some(Outcome::Applied));
+    rig.step_until("the move ends", 3000, |rig| axis(rig, 1).state != AxisState::Moving);
+    rig.step();
+    assert_eq!(axis(&rig, 1).state, AxisState::Error);
+    assert_eq!(axis(&rig, 1).speed, 0);
+    assert!(axis(&rig, 1).position < 60_000);
+    let raised = condition(1, axis_condition::SPEED_CHANGES_SKIPPED);
+    assert_eq!(rig.edges(&raised), (1, 0));
+    assert_eq!(
+        command(&mut rig, 1, move_to(0)),
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted)))
+    );
+    home(&mut rig, 1);
+    assert_eq!(axis(&rig, 1).state, AxisState::Idle);
+    assert_eq!(rig.edges(&raised), (1, 1));
+}
+
+/// More periods than a drive gets to take a command, and than it gets to switch on.
+const LONGER_THAN_THE_DEADLINE: usize = 150;
+const LONGER_THAN_AN_ENABLE: usize = 1_100;
+
+#[test]
+fn a_command_the_drive_does_not_take_in_time_is_given_up_until_the_axis_is_homed() {
+    let raised = condition(1, axis_condition::COMMAND_NOT_TAKEN);
+    let follow = AxisCommand::Speed { speed: 10_000 };
+    for not_taken in [AxisCommand::Home, move_to(300_000), follow] {
+        let mut rig = homed();
+        module(&rig, |m| m.set_answering(false));
+        assert_eq!(command(&mut rig, 1, not_taken), Some(Outcome::Applied));
+        rig.step_until("the command is given up", LONGER_THAN_THE_DEADLINE, |rig| {
+            axis(rig, 1).state == AxisState::Error
+        });
+        rig.step();
+        assert_eq!(rig.edges(&raised), (1, 0), "{not_taken:?}");
+
+        module(&rig, |m| m.set_answering(true));
+        rig.steps(LONGER_THAN_THE_DEADLINE);
+        assert_eq!(axis(&rig, 1).speed, 0, "{not_taken:?}");
+        home(&mut rig, 1);
+        assert_eq!(rig.edges(&raised), (1, 1), "{not_taken:?}");
+    }
+}
+
+#[test]
+fn an_enable_the_drive_does_not_take_in_time_is_given_up_until_the_next_one() {
+    let raised = condition(1, axis_condition::COMMAND_NOT_TAKEN);
+    let mut rig = started(|m| m.set_answering(false));
+    assert_eq!(command(&mut rig, 1, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the enable is given up", LONGER_THAN_AN_ENABLE, |rig| {
+        rig.edges(&raised) == (1, 0)
+    });
+    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
+
+    module(&rig, |m| m.set_answering(true));
+    rig.steps(LONGER_THAN_AN_ENABLE);
+    assert!(!module(&rig, |m| m.powered(1)));
+    enable(&mut rig, 1);
+    rig.step();
+    assert_eq!(rig.edges(&raised), (1, 1));
 }
 
 #[test]

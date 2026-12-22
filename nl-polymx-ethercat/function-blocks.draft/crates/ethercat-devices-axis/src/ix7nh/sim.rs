@@ -89,6 +89,7 @@ pub struct SimIx7nh {
     torque: i16,
     /// The acceleration, in UU/s², that 0.1% of rated torque gives the axis.
     pub acceleration_per_torque: f64,
+    answering: bool,
 }
 
 fn mappable(mapping: u16, entry: u32) -> bool {
@@ -191,6 +192,7 @@ impl SimIx7nh {
             homing_periods: 20,
             torque: 0,
             acceleration_per_torque: 1000.0,
+            answering: true,
         }
     }
 
@@ -224,6 +226,12 @@ impl SimIx7nh {
     pub fn drop_power(&mut self) {
         self.power = Power::SwitchOnDisabled;
         self.stop_dead();
+    }
+
+    /// Whether the drive acts on what the ring sends it. While it does not, it goes on with
+    /// what it was last told and still reports.
+    pub fn set_answering(&mut self, answering: bool) {
+        self.answering = answering;
     }
 
     /// Opens or closes the safe-torque-off input.
@@ -549,7 +557,7 @@ impl SimDevice for SimIx7nh {
         };
         let (mut target_velocity, mut target_torque) = (0i32, 0i16);
         let mut at = 0;
-        for &(index, bytes) in &self.layout.0 {
+        for &(index, bytes) in self.layout.0.iter().filter(|_| self.answering) {
             let mut word = [0; 4];
             word[..bytes].copy_from_slice(&outputs[at..at + bytes]);
             let value = u32::from_le_bytes(word);

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod cia402;
+mod given_up;
 // Provisional name.
 mod interface;
 // Provisional name.

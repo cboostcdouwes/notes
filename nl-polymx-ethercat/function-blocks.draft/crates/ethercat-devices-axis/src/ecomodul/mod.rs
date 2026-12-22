@@ -15,6 +15,7 @@ use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
 use crate::limits;
 use crate::power::PowerStage;
+use crate::given_up::{Deadline, GIVEN_UP, state_given_up};
 use crate::speed_changes::SpeedChanges;
 use crate::cia402::{
     self,
@@ -31,6 +32,7 @@ use ethercat_realtime::{
 };
 use log::{error, info};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 /// The name the module reports on the ring.
 pub(crate) const BUS_NAME: &str = "ECOMODUL";
@@ -553,6 +555,8 @@ struct Motion {
     homing_failed: bool,
     /// A move is held for `resume`.
     held: bool,
+    /// The last move was given up, and the axis was not homed since.
+    given_up: bool,
 }
 
 /// A move as the drive takes it.
@@ -646,6 +650,23 @@ impl Phase {
         )
     }
 
+    /// Whether the phase ends only when the drive answers what it was sent.
+    fn waits_for_drive(self) -> bool {
+        match self {
+            Phase::HomingArm
+            | Phase::HomingRun { started: false }
+            | Phase::MoveArm
+            | Phase::MoveSetpoint
+            | Phase::FollowArm => true,
+            Phase::Idle
+            | Phase::HomingRun { started: true }
+            | Phase::HomingRelease
+            | Phase::MoveRunning
+            | Phase::Following
+            | Phase::Stopping => false,
+        }
+    }
+
     fn is_following(self) -> bool {
         matches!(self, Phase::FollowArm | Phase::Following)
     }
@@ -694,6 +715,10 @@ struct Control {
     velocity: u32,
     /// The speed changes the move under way has still to make.
     changes: SpeedChanges,
+    command_deadline: Deadline,
+    enable_deadline: Deadline,
+    /// Why the last motion was given up, one of [`GIVEN_UP`]. Only a home recovers.
+    given_up: Option<&'static str>,
     /// The ramps of the move or the followed setpoint under way or last made. A Quick Stop
     /// brakes on them.
     ramp: u32,
@@ -707,7 +732,7 @@ struct Control {
 }
 
 impl Control {
-    fn new(config: AxisConfig) -> Control {
+    fn new(config: AxisConfig, period: Duration) -> Control {
         Control {
             config,
             setup_verified: false,
@@ -722,6 +747,9 @@ impl Control {
             target: 0,
             velocity: 0,
             changes: SpeedChanges::default(),
+            command_deadline: Deadline::of_a_command(period),
+            enable_deadline: Deadline::of_an_enable(period),
+            given_up: None,
             ramp: MIN_ACCELERATION_VALUE,
             held: None,
             follow: None,
@@ -752,6 +780,7 @@ impl Control {
             activity,
             homing_failed: self.homing_failed,
             held: self.held.is_some(),
+            given_up: self.given_up.is_some(),
         }
     }
 
@@ -885,6 +914,7 @@ impl Control {
         if self.is_running() || self.held.is_some() {
             return Err(AxisRefusal::Busy);
         }
+        self.given_up = None;
         self.pending = Some(Request::Home);
         Ok(())
     }
@@ -894,7 +924,7 @@ impl Control {
         if !self.setup_verified {
             return Err(AxisRefusal::SetupUnverified);
         }
-        if status.is_some_and(|status| status.is_faulted()) {
+        if status.is_some_and(|status| status.is_faulted()) || self.given_up.is_some() {
             return Err(AxisRefusal::Faulted);
         }
         if !self.power.enabled || !self.power.operational {
@@ -988,7 +1018,7 @@ impl Control {
     /// Brake a move as `stop` does and keep it for `resume`. The drive's own Halt switches the
     /// power stage off (0x605D), so the hold is a Quick Stop and the resume a new setpoint.
     fn hold(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
-        if status.is_some_and(|status| status.is_faulted()) {
+        if status.is_some_and(|status| status.is_faulted()) || self.given_up.is_some() {
             return Err(AxisRefusal::Faulted);
         }
         if self.held.is_some() {
@@ -1011,7 +1041,7 @@ impl Control {
 
     /// Make the held move, once the axis stands.
     fn resume(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
-        if status.is_some_and(|status| status.is_faulted()) {
+        if status.is_some_and(|status| status.is_faulted()) || self.given_up.is_some() {
             return Err(AxisRefusal::Faulted);
         }
         let moved = self.held.ok_or(AxisRefusal::NotHeld)?;
@@ -1071,18 +1101,31 @@ impl Control {
                 DISABLE_VOLTAGE
             };
         }
+        self.power.operational |=
+            self.power.enabled && state == Some(DriveState::OperationEnabled);
+        if self.enable_deadline.passed(self.power.coming_on()) {
+            self.drop_enable();
+            self.power.give_up_enable();
+        }
+        if self.command_deadline.passed(self.phase.waits_for_drive()) {
+            return self.give_up(axis_condition::COMMAND_NOT_TAKEN);
+        }
         if !self.power.enabled {
             return DISABLE_VOLTAGE;
         }
         match state {
-            Some(DriveState::OperationEnabled) => {
-                self.power.operational = true;
-                self.operate(status)
-            }
+            Some(DriveState::OperationEnabled) => self.operate(status),
             Some(DriveState::QuickStopActive) => self.leave_quick_stop(status),
             Some(state) => towards_operation(state).unwrap_or(DISABLE_VOLTAGE),
             None => DISABLE_VOLTAGE,
         }
+    }
+
+    /// Stop and take no motion until a home; `why` is one of [`GIVEN_UP`].
+    fn give_up(&mut self, why: &'static str) -> u16 {
+        self.stop();
+        self.given_up = Some(why);
+        QUICK_STOP
     }
 
     /// One cycle at Operation Enabled: start a queued request, or advance the one running.
@@ -1113,6 +1156,19 @@ impl Control {
                     return ENABLE_OPERATION;
                 }
                 None => {}
+            }
+        }
+        if self.phase.activity() == Activity::Moving && !self.phase.is_following() {
+            let running = self.phase == Phase::MoveRunning;
+            match self.changes.step(status.position, self.target, running) {
+                Ok(None) => {}
+                // The same target again at the change's speed, armed as a move is.
+                Ok(Some(velocity)) => {
+                    self.velocity = velocity;
+                    self.phase = Phase::MoveArm;
+                    return ENABLE_OPERATION;
+                }
+                Err(why) => return self.give_up(why),
             }
         }
         let statusword = status.statusword;
@@ -1153,14 +1209,7 @@ impl Control {
             // Target Reached is cleared when the drive takes a new setpoint, which it has
             // acknowledged by now, so it cannot be left over from the previous move.
             Phase::MoveRunning if reached => (Phase::Idle, ENABLE_OPERATION),
-            Phase::MoveRunning => match self.changes.passed(status.position) {
-                // The same target again at the change's speed, armed as a move is.
-                Some(velocity) => {
-                    self.velocity = velocity;
-                    (Phase::MoveArm, ENABLE_OPERATION)
-                }
-                None => (Phase::MoveRunning, ENABLE_OPERATION),
-            },
+            Phase::MoveRunning => (Phase::MoveRunning, ENABLE_OPERATION),
             // At Enable Operation the drive acts on the setpoint of the mode it shows.
             Phase::FollowArm if self.follow.is_some_and(|to| status.mode == to.mode()) => {
                 (Phase::Following, ENABLE_OPERATION)
@@ -1193,7 +1242,14 @@ fn reading(status: AxisStatus, motion: Motion) -> AxisReading {
         Activity::Idle => None,
     };
     AxisReading {
-        state: derive_state(faulted, busy, motion.powered, motion.homed),
+        // Given up, the axis reads Moving until it stands, also where the drive does not show
+        // the stop.
+        state: derive_state(
+            faulted || (motion.given_up && (busy.is_none() || status.velocity == 0)),
+            busy,
+            motion.powered,
+            motion.homed,
+        ),
         position: status.position,
         speed: increments_per_second(status.velocity),
         target: None,
@@ -1210,6 +1266,8 @@ struct Conditions {
     drive_fault: Local,
     homing_failed: Local,
     power_lost: Local,
+    /// The first of [`GIVEN_UP`].
+    first_given_up: Local,
 }
 
 /// What the driver keeps of an axis's signal: its target and the conditions declared on it.
@@ -1258,11 +1316,11 @@ struct Ecomodul {
 }
 
 impl Ecomodul {
-    fn new(axes: [(Option<AxisConfig>, Option<Wired>, Option<Local>); AXES]) -> Ecomodul {
+    fn new(period: Duration, axes: [(Option<AxisConfig>, Option<Wired>, Option<Local>); AXES]) -> Ecomodul {
         Ecomodul {
             axes: axes.map(|(config, wired, unwired_fault)| Axis {
                 status: None,
-                control: config.map(Control::new),
+                control: config.map(|config| Control::new(config, period)),
                 target: wired.map(|wired| wired.target),
                 conditions: wired.map(|wired| wired.conditions),
                 unwired_fault,
@@ -1599,6 +1657,12 @@ impl Device for Ecomodul {
                 // What the motion control's last step left.
                 state(io, conditions.homing_failed, control.homing_failed);
                 state(io, conditions.power_lost, control.power.power_lost);
+                state_given_up(
+                    io,
+                    conditions.first_given_up,
+                    control.given_up,
+                    control.power.enable_not_taken,
+                );
             }
             if let (Some(fault), Some(status)) = (axis.unwired_fault, status) {
                 state(io, fault, status.is_faulted());
@@ -1725,6 +1789,7 @@ impl Factory for EcomodulFactory {
                 drive_fault: binder.condition_of(target, axis_condition::DRIVE_FAULT),
                 homing_failed: binder.condition_of(target, axis_condition::HOMING_FAILED),
                 power_lost: binder.condition_of(target, axis_condition::POWER_LOST),
+                first_given_up: GIVEN_UP.map(|code| binder.condition_of(target, code))[0],
             };
             wired[number - 1] = Some(Wired { target, conditions });
         }
@@ -1740,7 +1805,7 @@ impl Factory for EcomodulFactory {
                 .is_none()
                 .then(|| binder.condition(&format!("axis_{}.{}", axis + 1, axis_condition::DRIVE_FAULT)))
         });
-        Ok(Box::new(Ecomodul::new(std::array::from_fn(|axis| {
+        Ok(Box::new(Ecomodul::new(binder.period(), std::array::from_fn(|axis| {
             (configs[axis], wired[axis], unwired[axis])
         }))))
     }
@@ -1752,6 +1817,8 @@ mod tests {
     use crate::cia402::{SHUTDOWN, SWITCH_ON};
     use ethercat_realtime::SwitchReference;
     use ethercat_port::MAX_SPEED_CHANGES;
+
+    const PERIOD: Duration = Duration::from_millis(10);
 
     /// An axis's table and the homing its machine states, checked as the start checks them.
     #[derive(Debug, Clone, Copy)]
@@ -2073,7 +2140,7 @@ mod tests {
     #[test]
     fn a_code_without_a_fault_is_not_a_fault_code() {
         let status = decode_axis(&image(SWITCH_ON_DISABLED, 0, 0, 0, ENCODER_A)).unwrap();
-        let reading = reading(status, Control::new(config()).motion());
+        let reading = reading(status, Control::new(config(), PERIOD).motion());
         assert_eq!(reading.fault_code, None);
     }
 
@@ -2135,7 +2202,7 @@ mod tests {
 
     /// An axis whose setup startup has verified.
     fn movable() -> TestAxis {
-        let mut control = Control::new(config());
+        let mut control = Control::new(config(), PERIOD);
         control.state_highest(Some(HIGHEST_SPEED), HIGHEST_ACCELERATION);
         control.setup_verified = true;
         TestAxis {

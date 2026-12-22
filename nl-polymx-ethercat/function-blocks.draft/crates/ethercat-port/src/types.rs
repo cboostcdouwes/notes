@@ -614,6 +614,16 @@ pub mod axis_condition {
     pub const POWER_LOST: &str = "power_lost";
     /// The last homing run failed; lasts until the next one starts.
     pub const HOMING_FAILED: &str = "homing_failed";
+    /// A move with speed changes was given up because the axis passed several of them in one
+    /// period. Like the next two it lasts until the axis is homed.
+    pub const SPEED_CHANGES_SKIPPED: &str = "speed_changes_skipped";
+    /// Given up because the axis passed a change before the drive had taken the one before it.
+    pub const SPEED_CHANGE_TOO_EARLY: &str = "speed_change_too_early";
+    /// Given up because the axis reached its target with changes still to make.
+    pub const TARGET_BEFORE_SPEED_CHANGES: &str = "target_before_speed_changes";
+    /// The drive did not take a command in time, so the axis gave it up: a home, a move or a
+    /// followed setpoint until the axis is homed, an `Enable` until the next one.
+    pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
     /// The safety circuit keeps the torque off.
     pub const SAFE_TORQUE_OFF: &str = "safe_torque_off";
 }

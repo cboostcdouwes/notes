@@ -15,6 +15,8 @@ pub(crate) struct PowerStage {
     pub(crate) operational: bool,
     /// The stage went off without a `Disable` or a fault and no `Enable` came since.
     pub(crate) power_lost: bool,
+    /// The drive did not switch the stage on in time and no `Enable` came since.
+    pub(crate) enable_not_taken: bool,
     /// One Fault Reset pulse asked for by a reset command. It waits for the fault state while
     /// the drive still reacts to the fault, and for nothing else: it never fires on a later
     /// fault. The drive acts on the bit's rising edge.
@@ -30,7 +32,20 @@ impl PowerStage {
         }
         self.enabled = true;
         self.power_lost = false;
+        self.enable_not_taken = false;
         Ok(())
+    }
+
+    /// Whether the stage is to be on and has not come on yet.
+    pub(crate) fn coming_on(&self) -> bool {
+        self.enabled && !self.operational
+    }
+
+    /// The drive did not switch the stage on in time: it stays off, so that it does not come on
+    /// unexpectedly later.
+    pub(crate) fn give_up_enable(&mut self) {
+        self.off();
+        self.enable_not_taken = true;
     }
 
     /// The stage is off, asked for or not; it comes back on only through `enable`.

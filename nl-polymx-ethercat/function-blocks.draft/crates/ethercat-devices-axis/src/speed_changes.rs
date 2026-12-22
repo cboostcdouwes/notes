@@ -1,5 +1,8 @@
 //! The speed changes of a move, as a driver keeps them while the axis passes them.
 
+use ethercat_port::axis_condition::{
+    SPEED_CHANGE_TOO_EARLY, SPEED_CHANGES_SKIPPED, TARGET_BEFORE_SPEED_CHANGES,
+};
 use ethercat_port::{AxisRefusal, MAX_SPEED_CHANGES, Reason, SpeedChange};
 
 /// The speed changes a move has still to make, in the order the axis passes them. A drive has
@@ -50,7 +53,7 @@ impl SpeedChanges {
     }
 
     /// Whether an axis at `position` is at or past `threshold`, the way the move goes.
-    pub(crate) fn crossed(&self, position: i32, threshold: i32) -> bool {
+    fn crossed(&self, position: i32, threshold: i32) -> bool {
         if self.increasing {
             position >= threshold
         } else {
@@ -60,28 +63,57 @@ impl SpeedChanges {
 
     /// Whether an axis at `position` is at or past the next change still to make.
     // Provisional name.
-    pub(crate) fn due(&self, position: i32) -> bool {
+    fn due(&self, position: i32) -> bool {
         let next = self.at[..self.len].get(self.next);
         next.is_some_and(|(at, _)| self.crossed(position, *at))
     }
 
     /// Whether every change is made.
     // Provisional name.
-    pub(crate) fn done(&self) -> bool {
+    fn done(&self) -> bool {
         self.next == self.len
     }
 
     /// The speed of the next change where an axis at `position` is at or past it, with that
     /// change taken off those still to make.
     // Provisional name.
-    pub(crate) fn pass(&mut self, position: i32) -> Option<u32> {
+    fn pass(&mut self, position: i32) -> Option<u32> {
         let speed = self.due(position).then(|| self.at[self.next].1)?;
         self.next += 1;
         Some(speed)
     }
 
-    /// The speed of the last change an axis at `position` is at or past, with every change up
-    /// to it taken off those still to make.
+    /// One period of the move: the speed of a change to make now, or why the move is given up,
+    /// one of [`GIVEN_UP`](crate::given_up::GIVEN_UP). `acknowledged` is whether the drive has
+    /// taken the last setpoint and is ready for a next one.
+    // Provisional name.
+    pub(crate) fn step(
+        &mut self,
+        position: i32,
+        target: i32,
+        acknowledged: bool,
+    ) -> Result<Option<u32>, &'static str> {
+        if self.len == 0 {
+            return Ok(None);
+        }
+        if self.crossed(position, target) && !self.done() {
+            return Err(TARGET_BEFORE_SPEED_CHANGES);
+        }
+        if acknowledged {
+            let speed = self.pass(position);
+            return match speed.is_some() && self.due(position) {
+                true => Err(SPEED_CHANGES_SKIPPED),
+                false => Ok(speed),
+            };
+        }
+        match self.due(position) {
+            true => Err(SPEED_CHANGE_TOO_EARLY),
+            false => Ok(None),
+        }
+    }
+
+    /// For a move that starts again after a hold: the speed of the last change an axis at
+    /// `position` braked past, with every change up to it taken off those still to make.
     pub(crate) fn passed(&mut self, position: i32) -> Option<u32> {
         let mut speed = None;
         while let Some(to) = self.pass(position) {
@@ -157,6 +189,42 @@ mod tests {
         assert!(!changes.done());
         assert_eq!(changes.pass(60), Some(9));
         assert!(changes.done());
+    }
+
+    fn two_changes() -> SpeedChanges {
+        changes(0, 100, &[(10, 5), (60, 9)]).unwrap()
+    }
+
+    #[test]
+    fn each_change_is_made_once_the_axis_passes_it_with_the_last_setpoint_acknowledged() {
+        let mut changes = two_changes();
+        assert_eq!(changes.step(5, 100, true), Ok(None));
+        assert_eq!(changes.step(12, 100, true), Ok(Some(5)));
+        assert_eq!(changes.step(14, 100, false), Ok(None));
+        assert_eq!(changes.step(61, 100, true), Ok(Some(9)));
+        assert_eq!(changes.step(100, 100, true), Ok(None));
+    }
+
+    #[test]
+    fn a_move_is_given_up_when_two_changes_are_passed_in_one_period() {
+        assert_eq!(two_changes().step(60, 100, true), Err(SPEED_CHANGES_SKIPPED));
+    }
+
+    #[test]
+    fn a_move_is_given_up_when_a_change_is_passed_before_the_last_setpoint_is_acknowledged() {
+        assert_eq!(two_changes().step(10, 100, false), Err(SPEED_CHANGE_TOO_EARLY));
+    }
+
+    #[test]
+    fn a_move_is_given_up_when_the_target_is_reached_with_changes_still_to_make() {
+        let reached = two_changes().step(100, 100, true);
+        assert_eq!(reached, Err(TARGET_BEFORE_SPEED_CHANGES));
+    }
+
+    #[test]
+    fn a_move_without_speed_changes_is_never_given_up() {
+        let mut none = SpeedChanges::default();
+        assert_eq!(none.step(100, 100, false), Ok(None));
     }
 
     #[test]
