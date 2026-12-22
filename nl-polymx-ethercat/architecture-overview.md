@@ -81,6 +81,10 @@ Two timing facts follow from the order:
 - What a cycle function sets in step 4 overrides what a command set in step 3 in the same period. The last
   set wins.
 
+**Draft**: the realtime crate's modules are laid out by when their code runs. `cycle` runs every period,
+`start` runs once before the first period, and `runtime` holds the threads. The bus and the driver interface
+each have a module of their own.
+
 The cycle runs whether or not any client is connected. Function blocks, sequences and supervision keep
 running when no command arrives and when the front end stalls.
 
@@ -108,7 +112,7 @@ period.
    value anyway, and if not the command is rejected with `NotExchanging`.
 2. **The guards**, every `on_command` function in the order added. The first refusal ends the command, with
    the guard's name and reason.
-3. **The core** (`Core::to_device` in `io.rs`). It applies three checks, then the conversion:
+3. **The core** (`Core::to_device` in `cycle/io.rs`). It applies three checks, then the conversion:
    - an axis rejects a command it does not have (`NoSuchCommand`; a stop is always taken);
    - the value must be within the target's limits;
    - a move by a distance is turned into a move to a position;
@@ -285,8 +289,11 @@ machine-file edit. Drivers implement as much of the interface as they can. Settl
   command it uses.
 - **Draft**: the power stage stays off until `Enable`, on every driver.
 - **Draft**: one set of refusals and condition codes for every drive (`AxisRefusal`, `axis_condition`).
-- **Draft**: relative moves and endless axes are built above the drivers, on moves to a position. This keeps
-  them the same on every drive.
+- **Draft**: a move by a distance is built above the drivers, on moves to a position, so it is the same on
+  every drive.
+- **Draft**: an endless axis is a capability of the drive. The start reports a configuration problem when
+  the machine asks for one on a drive that cannot wrap its position itself. The realtime crate still decides
+  which way round a move to a position goes.
 - Where the two built drivers still differ through the interface is listed under open point 15.
 
 ## 8. Drivers and the bus
@@ -383,6 +390,7 @@ them above:
 | The machine file's format; a ring that does not match | open point 1; *The start* |
 | Axis behaviour the port has no place for yet | open point 15 |
 | SDO writes for clients behind a debug flag | open point 18 |
+| Simplifying the realtime crate: candidates the user has not decided on | *Simplifying the realtime crate* |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
 
 ## Upkeep
@@ -392,4 +400,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-21.
+on 2026-12-22.

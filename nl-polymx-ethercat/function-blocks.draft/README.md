@@ -24,14 +24,15 @@ A machine's `main`, on the simulated ring:
 
 ## Where to read
 
-- `crates/ethercat-realtime/src/config.rs`: the configuration a machine builds in code: devices,
+- `crates/ethercat-realtime/src/lib.rs`: the realtime crate's modules, by when their code runs.
+- `crates/ethercat-realtime/src/start/config.rs`: the configuration a machine builds in code: devices,
   virtual signals, `on_cycle`, `on_command`, `sequence`.
-- `crates/ethercat-realtime/src/io.rs`: the handles and what a function is called with.
+- `crates/ethercat-realtime/src/cycle/io.rs`: the handles and what a function is called with.
 - `crates/ethercat-realtime/src/functions.rs`: `mutually_exclusive` and `held_guard` as plain
   functions over the configuration.
 - `crates/ethercat-realtime/src/cycle.rs`: one period: where commands, `on_command` functions and
   cycle functions run, and how a command's outcome is decided.
-- `crates/ethercat-realtime/src/device.rs`, `bind.rs`: what a device model is given.
+- `crates/ethercat-realtime/src/device.rs`, `start/bind.rs`: what a device model is given.
 - `crates/ethercat-machine-file/src/lib.rs`: the machine file and the device families it may name.
 - `crates/ethercat-machine-file/examples/clamp.rs`: a machine's `main`.
 - `crates/ethercat-machine-file/tests/cycle.rs`: one test per rule of the cycle.

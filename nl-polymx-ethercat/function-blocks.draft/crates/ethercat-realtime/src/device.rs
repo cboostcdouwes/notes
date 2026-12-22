@@ -4,9 +4,9 @@
 //! moments and at decode, apply and encode of every period. It names no model and reads no
 //! value.
 
-use crate::bind::Binder;
+use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
-use crate::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
+use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
 use ethercat_port::{AxisCommandKind, Limits, Quantity, Reading, Reason, TargetId, Value};
 use std::num::NonZeroU32;
 
@@ -129,7 +129,9 @@ pub struct Stated<'a> {
 pub struct Taken {
     /// The drive starts its own position over after every stated turn, reads from zero up to
     /// the turn, and takes a move to a position beyond the turn or below zero as a move that
-    /// far on from where it stands. Left false, the drive keeps counting.
+    /// far on from where it stands. Left false where the machine states an endless axis, the
+    /// start reports a problem of the configuration: a counted position ends where the drive's
+    /// counter is full.
     pub wraps: bool,
     /// The driver keeps the axis's reference while the power stage is off. Left false where
     /// the machine states a kept reference, the start reports a problem of the configuration:

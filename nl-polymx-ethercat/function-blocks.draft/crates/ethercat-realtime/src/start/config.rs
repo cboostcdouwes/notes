@@ -6,10 +6,10 @@
 //! together before it touches the bus. A handle given out for a name with a problem is never
 //! used, because that start fails.
 
-use crate::bind::{Binder, Signal};
-use crate::convert::{Attached, AxisMode, Converted, Convertible};
+use super::bind::{Binder, Signal};
+use crate::cycle::convert::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Local};
-use crate::io::{
+use crate::cycle::io::{
     AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, NumberInput, Output,
     Owner, SequenceIo, Virtual, VirtualValue,
 };
@@ -253,11 +253,6 @@ impl Config {
     /// Any target, to recognise it in a command.
     pub fn target(&mut self, name: &str) -> TargetId {
         self.resolve(name, None)
-    }
-
-    pub(crate) fn kind_of(&self, name: &str) -> Option<TargetKind> {
-        let target = self.targets.iter().find(|target| target.name == name)?;
-        Some(target.kind)
     }
 
     fn resolve(&mut self, name: &str, kind: Option<TargetKind>) -> TargetId {

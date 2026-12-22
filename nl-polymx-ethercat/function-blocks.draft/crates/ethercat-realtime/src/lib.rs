@@ -1,36 +1,43 @@
 //! The realtime part: everything that must happen every period. One cycle thread owns the bus,
 //! the device drivers and the machine's function blocks; a front end reaches it only through the
-//! [`ethercat_port::Port`] that [`start`] returns.
+//! [`ethercat_port::Port`] that [`start()`] returns.
+//!
+//! The modules, by when their code runs:
+//!
+//! - `cycle`: in every period, on the cycle thread. One period, what a function block is called
+//!   with, the conversions.
+//! - `start`: once, before the first period. The configuration, binding, and the way from a
+//!   configuration to a cycle.
+//! - `runtime`: the threads. The cycle thread's pacing, the mailbox thread, the queue between
+//!   the two, thread priorities.
+//! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
+//! - `device`: what a device's driver implements and is given, at the start and in a period.
+//! - `functions`: ready-made function blocks, written against what this crate exports.
 
-mod bind;
 mod bus;
-mod config;
-mod convert;
 mod cycle;
 mod device;
-mod device_mail;
-#[cfg(feature = "ethercrab")]
-mod ethercrab_bus;
 mod functions;
-mod io;
 mod runtime;
-mod sim;
+mod start;
 
-pub use bind::{Binder, Entry, Signal};
+#[cfg(feature = "ethercrab")]
+pub use bus::ethercrab::EthercrabBus;
+pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
-pub use config::{AxisSetup, Config, NewVirtual, Refusal};
-pub use convert::{
+pub use cycle::Cycle;
+pub use cycle::convert::{
     AxisConversion, AxisMode, Convertible, Direction, DigitalConversion, Inverted, Linear,
 };
-pub use cycle::{Cycle, MailboxServer, StartError, Started, build};
-pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup, Stated, Taken};
-pub use device_mail::{SDO_BYTES, SdoError, SdoRefused};
-#[cfg(feature = "ethercrab")]
-pub use ethercrab_bus::EthercrabBus;
-pub use functions::{held_guard, mutually_exclusive};
-pub use io::{
+pub use cycle::io::{
     AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, NumberInput, Output,
     Read, SequenceIo, Set, Virtual, VirtualNumber, VirtualValue,
 };
+pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup, Stated, Taken};
+pub use functions::{held_guard, mutually_exclusive};
+pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
+pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};
-pub use sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};
+pub use start::bind::{Binder, Entry, Signal};
+pub use start::config::{AxisSetup, Config, NewVirtual, Refusal};
+pub use start::{StartError, Started, build};

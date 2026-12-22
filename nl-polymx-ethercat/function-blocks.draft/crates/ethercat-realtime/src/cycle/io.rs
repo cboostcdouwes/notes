@@ -1,9 +1,9 @@
 //! What a function block is called with: [`Io`] reads and sets any signal, wired or virtual,
 //! through the typed handles the configuration gave out.
 
-use crate::convert::Conversion;
+use super::convert::Conversion;
 use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
-use crate::device_mail::DeviceMail;
+use crate::runtime::device_mail::DeviceMail;
 use ethercat_port::{
     AxisCommand, AxisCommandKind, AxisReading, AxisState, Limits, Quantity, Reading, Reason,
     TargetId, TargetKind, Value,

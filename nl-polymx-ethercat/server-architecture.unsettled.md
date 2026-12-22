@@ -653,6 +653,50 @@ Proposed steps, each a step of its own in the trial:
 **Open**: whether the per-command logic leaves the cycle (step 2) or stays; whether the scale becomes part of
 the axis's setup.
 
+## Simplifying the realtime crate
+
+Candidates found on 2026-12-21 after you asked "Search for other simplifications". 1 to 3 are built, 4 to 8 are **open**. Line
+numbers are code lines without comments, blank lines and tests, counted that day.
+
+Moves, no behaviour changes. You on 1 to 3 (2026-12-22): "I suppose they don't have to be different
+crates, modules works too as long as the split is apparent." **Built, not reviewed**, as modules of the
+realtime crate by when their code runs; `src/lib.rs` lists them. Module names are Claude's, provisional.
+
+1. The two bus implementations below the bus's module: `bus/sim.rs`, `bus/ethercrab.rs`. They use `bus.rs`
+   and nothing else of the crate, bar the real bus's one call to `runtime::priority::spawn_realtime`.
+2. `functions.rs` (`mutually_exclusive`, `held_guard`) stays where it was and now uses only what the crate
+   exports; `Config::kind_of` is gone.
+3. `cycle.rs` holds one period and nothing else, with what a function is called with and the conversions
+   below it (`cycle/`). The start is `start.rs` with the configuration and binding below it (`start/`).
+   The threads are `runtime.rs` with the mailbox thread, the queue to it and the thread priorities below
+   it (`runtime/`); `runtime/priority.rs` holds all of the crate's `unsafe`. New code: `Cycle::new` and
+   `MailboxServer::new`, because the start no longer sees their fields.
+4. One record per target in place of the parallel lists (`Core`: readings, bindings, always_known, limits,
+   conversions, ends, turns, commands; `Cycle`: kinds, reported). About 30 lines of glue in `build` fewer.
+
+Removals, each takes something away:
+
+5. Sequences (`Config::sequence`, `SequenceIo`, `NextCycle`), about 60 lines. They are also why `Io` is an
+   `Rc<RefCell<Core>>`: a sequence keeps its `Io` across periods. Without them a function gets `&mut Io`
+   that borrows the core for the call, the 12 `borrow()` sites and the rule "no borrow is alive across a
+   function call" go, and the cycle no longer has to be built on its own thread. Used by the sorter demo
+   and tests. You asked for them (2026-12-16).
+6. SDO for a driver during a period (`device_mail.rs`, the SDO half of `DeviceIo`, `Device::sdo_done`,
+   `Cycle::answer_devices`), about 190 lines. No driver uses it. You: "Drivers should probably have access
+   to SDO" (2026-12-17); a driver keeps SDO at the start either way.
+7. Which way round on an endless axis (`Rotary`, `Direction`), about 65 lines and 5 unit tests. A move to a
+   position then goes there directly, never across zero; across zero is a move by a distance, and the
+   shorter way is worked out above the port. Cannot go to the driver instead: the cycle makes a move by a
+   distance into a move to a position, so a driver cannot tell the two apart.
+8. Conversions as a closed set (`Inverted`, `Linear`) in place of the two traits and `Convertible`, about
+   60 lines. Nothing outside the crate defines a conversion but one test. Against your "some axes could
+   also be nonlinear (for example with a linkage)" (2026-12-17): such an axis would then change the crate.
+   Not recommended.
+
+Looked at and left: a move by a distance in the drivers (rounds every step separately, so repeated moves
+drift where the scale is no whole number); the typed handles of `io.rs` (230 lines, but they are what
+makes a wrong kind a compile error); the limits path; outcomes after the next exchange.
+
 ## Open points
 
 In a proposed order of discussion: first what the interfaces above still leave undecided, then the larger
@@ -721,10 +765,12 @@ From the review sheet:
           cycle; so does a linear axis on a drive with a modulo stored. A move is rejected when the
           position reads outside one turn. Reading or writing the mode object failing stops the start,
           where 0.0.5 logs it. From the manual and the simulated drive only: no drive on the bench.
-        - A drive that does not (the ECOMODUL): the cycle wraps what it shows, the drive's position counts
-          every turn, and a move it cannot hold any more is rejected as out of range.
-      **Open:** an axis without end on a drive that keeps counting, short of setting its reference again at
-      standstill; a direction per command; turning at a speed, where the manual says the iX7NH's modulo
+        - A drive that does not (the ECOMODUL) has no endless axis: the start reports a problem of the
+          configuration. **Decided** by you (2026-12-21): "Make it a capability, it sounds like it would
+          simplify the realtime core". Built, not reviewed. Which way round a move to a position goes is
+          still worked out in the realtime crate (`Rotary` in `convert.rs`): see the candidates under
+          *Simplifying the realtime crate*.
+      **Open:** a direction per command; turning at a speed, where the manual says the iX7NH's modulo
       holds in profile position mode only; a guard that limits positions has to know `MoveBy` too, or get
       the position a move ends at from the cycle.
     - **Decided** by you (2026-12-17): a command a driver does not have is rejected by the driver, which may

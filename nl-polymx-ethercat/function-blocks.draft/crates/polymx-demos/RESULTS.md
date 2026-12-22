@@ -169,3 +169,39 @@ priority, 80 here; nothing set from outside), same runs:
 |---|---|---|
 | busy | 27 | 533 µs |
 | idle | 13 | 348 µs |
+
+**What is left, split per part of the cycle** (2026-12-21): a copy of the draft in the scratchpad,
+not in the notes, measured per cycle how late the cycle thread woke, how long the exchange took
+(`Bus::exchange`, normally about 30 µs) and the rest of the cycle. 125 µs, 20 s per run, TX/RX
+thread realtime as above; "CPU 4" is both threads pinned to the core the card's interrupt is on.
+
+| Load | Threads | Cycles overrun | Exchanges over 0.1 ms | Longest exchange | Wake-ups over 0.1 ms | Longest gap |
+|---|---|---|---|---|---|---|
+| busy | anywhere | 62, 7 | 560, 491 | 406, 359 µs | 12, 0 | 493, 360 µs |
+| busy | CPU 4 | 1, 0 | 131, 236 | 275, 219 µs | 0, 28 | 276, 327 µs |
+| idle | anywhere | 12, 55 | 312, 981 | 561, 442 µs | 470, 36 | 562, 444 µs |
+| idle | CPU 4 | 10, 41 | 728, 695 | 324, 326 µs | 42, 62 | 417, 431 µs |
+
+The rest of the cycle stayed under 0.2 ms in every run. The card's own interrupt moderation is
+off (`ethtool -c`: `rx-usecs 0`, `rx-frames 1`).
+
+- Most of what is left is the exchange: the frame's way back through the card's interrupt, the
+  kernel's receive work on CPU 4, the TX/RX thread and the wake-up of the cycle thread.
+- With busy cores, keeping it all on one core cut the overruns to 0 and 1: wake-ups across cores
+  cost part of it.
+- With idle cores, pinning does not help: the core itself has to wake up, which fits the
+  idle-state result above.
+- Left over pinned and busy: exchanges and wake-ups up to about 0.3 ms, a few hundred per 20 s.
+  The probe without a card shows the same order. Where in the kernel needs tracing as root.
+
+**The same, idle, with `/dev/cpu_dma_latency` held at 0** (by the user, as root, during the runs):
+
+| Threads | Cycles overrun | Exchanges over 0.1 ms | Over 0.2 ms | Longest exchange | Wake-ups over 0.1 ms | Longest gap |
+|---|---|---|---|---|---|---|
+| CPU 4 | 0, 3, 0 | 743, 774, 749 | 2, 23, 13 | 231, 348, 220 µs | 8, 6, 3 | 280, 350, 244 µs |
+| anywhere | 2 | 784 | 7 | 372 µs | 2 | 373 µs |
+
+- Blocking the deep idle states takes the PC idle to what busy cores gave: overruns 0 to 3 at
+  125 µs. Pinning adds little once the cores don't sleep.
+- About 750 exchanges per 20 s (about 37 a second) take just over 0.1 ms in every run, with or
+  without pinning: a steady share, mostly under 0.2 ms. Not looked into.

@@ -6,7 +6,7 @@
 //! The world sits behind one mutex shared by the cycle thread, the mailbox thread and the test's
 //! [`SimHandle`]. That lock exists only in simulation; the real bus shares none with the cycle.
 
-use crate::bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 use std::any::Any;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;

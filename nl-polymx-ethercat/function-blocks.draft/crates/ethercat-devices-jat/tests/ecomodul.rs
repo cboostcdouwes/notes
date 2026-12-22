@@ -7,10 +7,7 @@ use ethercat_port::{
     Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{
-    AxisSetup, AxisMode, Config, Direction, Linear, SimDevice, StartError,
-};
-use std::num::NonZeroU32;
+use ethercat_realtime::{AxisSetup, Config, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
 #[global_allocator]
@@ -789,78 +786,6 @@ fn a_move_by_a_distance_that_ends_outside_the_travel_is_rejected_as_out_of_range
         Some(Outcome::Rejected(Reason::OutOfRange))
     );
     assert_eq!(command(&mut rig, 1, move_by(left)), Some(Outcome::Applied));
-}
-
-// -- a rotary axis --
-
-/// The first axis's increments per revolution, from the machine file.
-fn increments_per_revolution() -> u32 {
-    let file: toml::Table = LIGHTS.parse().unwrap();
-    let module = &file["device"].as_array().unwrap()[usize::from(MODULE)];
-    let increments = module["axis"]["1"]["increments_per_revolution"].as_integer();
-    increments.unwrap().try_into().unwrap()
-}
-
-/// The first axis as a rotary table, both axes homed: its positions in degrees, one revolution
-/// of the motor a turn, without travel limits.
-fn rotary(direction: Direction) -> Rig {
-    let mut config = file(LIGHTS);
-    let (table, light) = (config.axis(LIGHT[0]), config.axis(LIGHT[1]));
-    let turn = NonZeroU32::new(360).unwrap();
-    let per_turn = NonZeroU32::new(increments_per_revolution()).unwrap();
-    let degrees = Linear::ratio(per_turn, turn, "deg");
-    config.convert(table, degrees);
-    config.configure(table, AxisSetup { mode: AxisMode::Endless { turn, direction }, ..Default::default() });
-    state_speeds(&mut config, LIGHT[0], (turn.get().into(), per_turn.get().into()));
-    state_speeds(&mut config, LIGHT[1], (1, 1));
-    config.limit(table, Quantity::Position, Limits::UNBOUNDED);
-    config.limit(light, Quantity::Position, TRAVEL);
-    let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
-    rig.steps(2);
-    for number in [1, 2] {
-        enable(&mut rig, number);
-        home(&mut rig, number);
-    }
-    rig
-}
-
-/// What the module's axis 1 stands at, in whole degrees since homing.
-fn degrees_turned(rig: &Rig) -> i64 {
-    let increments = i64::from(module(rig, |m| m.position(1)));
-    let per_turn = i64::from(increments_per_revolution());
-    (increments * 360 + per_turn / 2).div_euclid(per_turn)
-}
-
-#[test]
-fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_stated_way_and_the_position_starts_over() {
-    let mut rig = rotary(Direction::Positive);
-    moved(&mut rig, 1, move_to(300));
-    moved(&mut rig, 1, move_to(30));
-    assert_eq!(degrees_turned(&rig), 360 + 30);
-    assert_eq!((axis(&rig, 1).position, axis(&rig, 1).target), (30, Some(30)));
-}
-
-#[test]
-fn on_a_rotary_axis_a_move_by_more_than_a_turn_turns_that_far_and_the_shorter_way_back_crosses_zero()
-{
-    let mut rig = rotary(Direction::Shortest);
-    moved(&mut rig, 1, move_by(360 + 30));
-    assert_eq!(degrees_turned(&rig), 360 + 30);
-    assert_eq!(axis(&rig, 1).position, 30);
-    moved(&mut rig, 1, move_to(350));
-    assert_eq!(degrees_turned(&rig), 350);
-}
-
-#[test]
-fn whole_turns_by_a_distance_end_on_whole_revolutions_of_the_motor() {
-    let mut rig = rotary(Direction::Shortest);
-    // 100 degrees is no whole number of increments.
-    for _ in 0..18 {
-        moved(&mut rig, 1, move_by(100));
-    }
-    let turns = 18 * 100 / 360;
-    let increments = i32::try_from(increments_per_revolution()).unwrap();
-    assert_eq!(module(&rig, |m| m.position(1)), turns * increments);
 }
 
 // -- a speed and a torque to follow --

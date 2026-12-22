@@ -5,7 +5,7 @@
 //! their own. The declared devices and their process image live in one group sized by the
 //! constants below. Every other device is put in a second group that is never taken out of PRE-OP.
 
-use crate::bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
@@ -120,7 +120,7 @@ impl EthercrabBus {
         )));
 
         let interface = interface.to_owned();
-        crate::runtime::spawn_realtime("ethercat-txrx", priority, move || {
+        crate::runtime::priority::spawn_realtime("ethercat-txrx", priority, move || {
             #[cfg(target_os = "linux")]
             let result = ethercrab::std::tx_rx_task_io_uring(&interface, tx, rx).map(drop);
             #[cfg(target_os = "windows")]

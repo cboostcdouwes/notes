@@ -6,7 +6,7 @@
 //! A conversion is a pure function: it runs on the cycle thread, any number of times per period,
 //! and must not allocate or block.
 
-use crate::io::{Axis, Input, Output};
+use super::io::{Axis, Input, Output};
 use ethercat_port::{
     AxisCommand, AxisReading, Limits, Quantity, Reason, SpeedChange, TargetId, Value,
 };
@@ -264,9 +264,9 @@ pub enum AxisMode {
     /// that is. `turn` is one turn in the unit the axis is shown in: 360 where that is a
     /// degree.
     ///
-    /// A drive that can start its own position over after every turn is told to by its driver,
-    /// and then turns without end. Any other drive keeps counting, and a move its position
-    /// cannot hold any more is rejected as out of range.
+    /// Only a drive that starts its own position over after every turn has one: its driver
+    /// tells it to ([`Taken::wraps`](crate::Taken)). On any other drive the start reports a
+    /// problem of the configuration.
     Endless {
         turn: NonZeroU32,
         direction: Direction,

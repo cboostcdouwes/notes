@@ -1,5 +1,10 @@
 //! Everything the realtime part uses from the ring. Devices and the cycle see only this, never an
 //! EtherCrab type, so a simulated ring can stand in for the real one below the real device code.
+//! The two rings are the modules below this one; they use nothing of the crate but this file.
+
+#[cfg(feature = "ethercrab")]
+pub(crate) mod ethercrab;
+pub(crate) mod sim;
 
 pub use ethercat_port::MailboxError;
 

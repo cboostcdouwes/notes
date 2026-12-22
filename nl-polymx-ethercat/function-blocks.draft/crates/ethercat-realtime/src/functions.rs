@@ -1,7 +1,7 @@
-//! Function blocks every machine can use, as plain functions that add to a configuration.
+//! Function blocks every machine can use, as plain functions that add to a configuration. They
+//! use what a machine's own code can use and nothing else.
 
-use crate::config::{Config, Refusal};
-use crate::io::{Input, Io, Output, Virtual};
+use crate::{Config, Input, Io, Output, Refusal, Virtual};
 use ethercat_port::{TargetId, TargetKind, Value};
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
@@ -54,7 +54,8 @@ pub fn held_guard(
     let require: Vec<(Requirement, bool)> = require
         .iter()
         .map(|(signal, level)| {
-            let requirement = match config.kind_of(signal) {
+            let found = config.targets().iter().find(|target| target.name == *signal);
+            let requirement = match found.map(|target| target.kind) {
                 Some(TargetKind::DigitalOut) => Requirement::Output(config.output(signal)),
                 _ => Requirement::Input(config.input(signal)),
             };

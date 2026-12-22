@@ -3,10 +3,11 @@
 
 use ethercat_port::{AxisCommand, AxisCommandKind, AxisReading, Outcome, Reason, TargetKind, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity, Local,
-    Signal, SimDevice, StartError, Stated, Taken,
+    ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Direction, Factory,
+    Identity, Local, Signal, SimDevice, StartError, Stated, Taken,
 };
 use ethercat_testkit::{Rig, ring};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 const MODEL: &str = "PLAIN";
@@ -148,6 +149,20 @@ fn a_setup_at_its_defaults_starts_with_a_driver_that_takes_none() {
 fn an_axis_configured_twice_is_a_configuration_problem() {
     let unstated = AxisSetup::default();
     assert_eq!(problems(start(&[], &[unstated, unstated])), 1);
+}
+
+// -- an endless axis --
+
+#[test]
+fn an_endless_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_the_start() {
+    let endless = AxisSetup {
+        mode: AxisMode::Endless {
+            turn: NonZeroU32::new(360).unwrap(),
+            direction: Direction::Shortest,
+        },
+        ..Default::default()
+    };
+    assert_eq!(problems(start(&[], &[endless])), 1);
 }
 
 // -- the commands an axis is used with --
