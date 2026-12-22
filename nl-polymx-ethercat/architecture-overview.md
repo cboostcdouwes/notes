@@ -7,7 +7,7 @@ This is a guide, not the reference. Interfaces, names and values live in their s
 source rather than repeating them:
 
 - `server-architecture.md`: what is settled. Sections are named in italics, e.g. *The port*.
-- `server-architecture.unsettled.md`: what is still being designed. Its open points are cited as "open point N".
+- `server-architecture.unsettled.md`: what is still being designed. Its sections are cited as "unsettled §N".
 - `function-blocks.draft/`: the draft code that runs in tests on a simulated ring.
 
 Marks used here:
@@ -98,13 +98,13 @@ from the port's description. It builds a `Command { id, target, value }` and cal
 blocks. A full queue returns `Full`, and the command stays with the front end. The settled rule is that a full
 queue is an error: the cycle fell further behind than the machine allows. **Leaning**: the client gets more
 latency, not a rejection, so the front end holds the command and retries. **Open**: how long it waits, and what
-happens to a command whose client stopped waiting (*Front end and clients* in the unsettled file).
+happens to a command whose client stopped waiting (unsettled §7).
 
 **Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, which takes up to one
 period.
 
 **In step 3, in this order** (**Draft**: the order is the draft's, `apply` in
-`ethercat-realtime/src/cycle.rs`; the settled document gives no order):
+`ethercat-realtime/src/cycle/mod.rs`; the settled document gives no order):
 
 1. **General checks**, the same for every target. The ring must match the configuration
    (`RingMismatch`). The target must exist (`UnknownTarget`), be writable (`ReadOnly`) and take this kind of
@@ -134,7 +134,7 @@ reason. It arrives as an event, and the front end routes it to the client that s
 - The settled document says the outcome is published in step 6 of the cycle that took the command.
 - **Draft**: a virtual signal is answered in that cycle. A device's target is answered in the cycle whose
   exchange carried the value, one period later.
-- **Open**: what "applied" means (open point 13, and *The port: open points*). Either way, a cycle function
+- **Open**: what "applied" means (unsettled §6). Either way, a cycle function
   that sets the target again later does not change the outcome.
 
 A guard is the only part of a machine's code that rejects a command. A cycle function that overrules clients
@@ -164,10 +164,10 @@ The rules that make it safe:
 - Targets are numbers. Names are resolved once against the description.
 - Values are a closed set (`Value`). A target's kind fixes which values it takes and which it reports.
 - The queue sizes come from one number: how many periods the machine allows to stay unprocessed. **Draft**:
-  that one setting sizes both queues (`RealtimeConfig::capacities`). **Open**: what a full queue triggers
+  that one setting sizes both queues (`RealtimeConfig::max_unprocessed_periods`). **Open**: what a full queue triggers
   beyond the refusal, and whether one number for both directions is meant.
 
-**What a command is** (decided 2026-12-21, open point 21). A command is one write of one value to one target,
+**What a command is** (decided 2026-12-21; the user's words are in `device-support-growth.rounds.md`). A command is one write of one value to one target,
 with one outcome. For an axis, that value is one of the axis's commands. `Value` stays a closed set, so a
 machine cannot add a new kind of target without changing the port. No typed interface per kind is added on
 top of `Value`. What holds for every drive stays in the realtime crate on purpose, so that no driver
@@ -213,23 +213,23 @@ stalled front end is covered by the same block, since the heartbeat stops then t
 lift offset, the lights' curve. In the split design these cannot go into the cycle as conversions or function
 blocks unless they must react within a period. They belong above the port. The user called this "the
 frontend abstraction layer". The PolyMX-specific behaviour is expected there, for instance sending the
-`Enable` that the drivers now wait for (open point 15).
+`Enable` that the drivers now wait for (unsettled §4, *The power stage*).
 
 - **Proposed** (`composition-layer.md`, 2026-12-15, not decided): a layer takes the realtime part's port and
   offers a port of the same shape to the front end. It has its own targets, and splits their commands into
   commands on real targets and merges the outcomes. A generic server skips it.
 - Its limits are settled by the cycle's design. The layer reacts a period or more late, and not at all while
   it stalls. **Nothing in it may protect the machine**: that is a guard's or a cycle function's job.
-- It is listed separately from function blocks (open point 16, set apart by the user 2026-12-16).
+- It is listed separately from function blocks (unsettled §10; set apart by the user 2026-12-16).
 
 **Open** for the front end as a whole:
 
-- Its interface beyond "takes the port": how it is stopped, and what `main` does when it ends (open point 9).
+- Its interface beyond "takes the port": how it is stopped, and what `main` does when it ends (unsettled §7).
 - How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
-  typed configuration of its own (open point after 1).
-- Whether 0.0.5's gRPC interface can stay as a front end, so clients change little (open point 17).
+  typed configuration of its own (unsettled §2).
+- Whether 0.0.5's gRPC interface can stay as a front end, so clients change little (unsettled §7).
 - The client protocol and the Python client (*TODO* in the settled document).
-- The debug flag that gives clients SDO writes (decided, not built; open point 18).
+- The debug flag that gives clients SDO writes (decided, not built; unsettled §6).
 
 ## 6. Machine logic in the cycle: function blocks
 
@@ -244,6 +244,9 @@ There is no trait to implement. A machine adds closures to the configuration in 
 | `on_cycle` | Every period, step 4 | Read and set any target |
 | `on_command` (a guard) | For every client command, step 3 | Read and set; reject the command |
 | `sequence` | An `async` function resumed once per period | As `on_cycle`, plus wait for periods or a condition |
+
+**Open**: sequences are settled, but removing them is one of the simplification candidates (unsettled §9).
+Without them, a wait becomes a counter in an `on_cycle` function.
 
 The rules (*Function blocks*, the rules):
 
@@ -280,7 +283,7 @@ the machine states what its mechanics fix, in the signal's unit. The cycle check
 outside a limit is rejected, never lowered as 0.0.5 lowers a speed. An axis without stated travel has none,
 which suits a rotary table.
 
-**The axis interface is opaque** (decided 2026-12-21, open point 15). Clients and function blocks should not
+**The axis interface is opaque** (decided 2026-12-21, unsettled §4). Clients and function blocks should not
 need to know which drive is fitted, so two drives with the same capabilities can be swapped with only a
 machine-file edit. Drivers implement as much of the interface as they can. Settled and **Draft** together:
 
@@ -294,19 +297,20 @@ machine-file edit. Drivers implement as much of the interface as they can. Settl
 - **Draft**: an endless axis is a capability of the drive. The start reports a configuration problem when
   the machine asks for one on a drive that cannot wrap its position itself. The realtime crate still decides
   which way round a move to a position goes.
-- Where the two built drivers still differ through the interface is listed under open point 15.
+- Where the two built drivers still differ through the interface is listed in unsettled §4, *Where the two drivers still differ through the interface*.
 
 ## 8. Drivers and the bus
 
 **The device family interface** is not settled: the settled document has it as a TODO, and the draft's
-interface was tried, never chosen (open point 8). What the draft does, so that "a driver" is concrete:
+interface was tried, never chosen (unsettled §3). What the draft does, so that "a driver" is concrete:
 
 - A **device family** is a crate per vendor or device class, with the drivers and their simulated devices
   (`ethercat-devices-beckhoff`, `-jat`, `-ls`, `-iolink` in the draft). It knows its hardware and nothing of
   signal names or the machine.
 - A **driver** implements the `Device` trait (`ethercat-realtime/src/device.rs`). It configures its device at
   the start, decodes input bytes into readings, applies a command, and encodes output bytes. It may also ask
-  for SDO transfers while the cycle runs, answered in a later period.
+  for SDO transfers while the cycle runs, answered in a later period. No driver uses this yet, and it is a
+  candidate for removal (unsettled §9).
 - The cycle holds one **slot** per device: the driver, its ring position, its input and output byte buffers,
   and the targets it owns. Decode, apply and encode all go through the slot, all on the cycle thread.
 
@@ -348,7 +352,7 @@ a device are that type's field names (*The machine file*). Function blocks, axis
 the machine crate's own, not the file's.
 
 **Open**: the file's format and where the ring's devices are listed; what happens when the ring does not
-match the configuration (open point 1).
+match the configuration (unsettled §1 and §2).
 
 ## 10. Testing without hardware
 
@@ -372,25 +376,25 @@ likely to surprise someone who knows 0.0.5:
 
 ## 12. What is open
 
-The settled document's TODO headings, and the unsettled file's open points, in the order a reader meets
+The settled document's TODO headings, and what the unsettled file marks open, in the order a reader meets
 them above:
 
 | Area | Where |
 |---|---|
-| What "applied" means, and when its outcome is published | open point 13; *The port: open points* |
-| What a full queue triggers | *The port: open points* |
-| The front end's interface, the client protocol, the Python client | open points 9, 17; *Front end and clients* |
-| The layer above the port for machine logic | open point 16; `composition-layer.md` |
-| What the front end gets from the machine file | the open point after 1 |
-| A stop path from machine protection to the hardware | open point 11 |
-| Several writes taken in one period or not at all | open point 12 |
-| The event queue running over | open point 14 |
-| Failures and who notices them | *Failures* in the unsettled file |
-| The device family interface | open point 8 |
-| The machine file's format; a ring that does not match | open point 1; *The start* |
-| Axis behaviour the port has no place for yet | open point 15 |
-| SDO writes for clients behind a debug flag | open point 18 |
-| Simplifying the realtime crate: candidates the user has not decided on | *Simplifying the realtime crate* |
+| What "applied" means, and when its outcome is published | unsettled §6 |
+| What a full command or event queue triggers | unsettled §6 |
+| Several writes taken in one period or not at all | unsettled §6 |
+| SDO writes for clients behind a debug flag | unsettled §6 |
+| The front end's interface; whether 0.0.5's gRPC interface stays | unsettled §7 |
+| The client protocol and the Python client | *TODO* in the settled document |
+| The layer above the port for machine logic | unsettled §10; `composition-layer.md` |
+| What the front end gets from the machine file | unsettled §2 |
+| A stop path from machine protection to the hardware | unsettled §8 |
+| Failures and who notices them | unsettled §8 |
+| The device family interface | unsettled §3 |
+| The machine file's format; a ring that does not match | unsettled §1 and §2 |
+| Axis behaviour: where drives differ, what is open, what has no place yet | unsettled §4 |
+| Simplifying the realtime crate: candidates the user has not decided on | unsettled §9 |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
 
 ## Upkeep

@@ -4,7 +4,7 @@
 
 - [ ] ECOMODUL with `0x6007 = 0`: outputs when the server is killed (rig)
 - [ ] Settle its `TODO:` parts
-      ([open points](server-architecture.unsettled.md#open-points))
+      ([what is not settled](server-architecture.unsettled.md))
 - [ ] Review the [function blocks draft](function-blocks.draft/REPORT.md) (built, not reviewed)
 - [ ] Draft's real bus: working-counter check before the rig (`TODO` in
       [bus/ethercrab.rs](function-blocks.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))
@@ -13,13 +13,13 @@
 - [ ] EL6224 on the rig: one diagnosis history message (0x10F3) after an IO-Link event
 - [ ] ECOMODUL bench unit: new process data mapping, modes 3 and 4
 - [ ] Axis drivers: the differences left through the opaque interface
-      ([point 15](server-architecture.unsettled.md#open-points))
+      ([list](server-architecture.unsettled.md#where-the-two-drivers-still-differ-through-the-interface))
 - [ ] ECOMODUL bench unit: a new setpoint with Change Set Immediately during a move (its move with
       speed changes rests on it)
 - [ ] PolyMX front end: send `Enable` for the sled (every axis's power stage waits for it)
 - [x] The axis's logic stays in the realtime crate (decided 2026-12-21;
-      [record](server-architecture.unsettled.md#proposal-the-axiss-logic-outside-the-realtime-crate))
-- [ ] Realtime crate: bring it down to a size that can be reviewed closely ([candidates](server-architecture.unsettled.md#simplifying-the-realtime-crate): 1 to 3 built as modules 2026-12-22; 4 to 8 open)
+      [record](old/server-architecture.unsettled.2026-12-22.md#proposal-the-axiss-logic-outside-the-realtime-crate))
+- [ ] Realtime crate: bring it down to a size that can be reviewed closely ([candidates](server-architecture.unsettled.md#9-the-realtime-crate-layout-and-size): 1 to 3 built as modules 2026-12-22; 4 to 8 open)
 - [x] Endless axis only on a drive that starts its own position over (2026-12-21); the way round still in the realtime crate (candidate 7)
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
@@ -30,6 +30,7 @@
 - [ ] Ring loopback: 3 ms between edges ([results](old/ring-loopback.spike/RESULTS.md))
 - [ ] Rig `igb`: keep `rx-usecs 0` across reboots
 - [x] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
+- [ ] Write the decisions the settled document lacks into it (list: rounds log, 2026-12-22, *The unsettled document cut down*)
 - [ ] Keep [architecture-overview.md](architecture-overview.md) current after each design change; its last check date is at its end
 
 ## JAT ECOMODUL axis ([HANDOFF.md](ecomodul/HANDOFF.md))

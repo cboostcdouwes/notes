@@ -30,7 +30,7 @@ A machine's `main`, on the simulated ring:
 - `crates/ethercat-realtime/src/cycle/io.rs`: the handles and what a function is called with.
 - `crates/ethercat-realtime/src/functions.rs`: `mutually_exclusive` and `held_guard` as plain
   functions over the configuration.
-- `crates/ethercat-realtime/src/cycle.rs`: one period: where commands, `on_command` functions and
+- `crates/ethercat-realtime/src/cycle/mod.rs`: one period: where commands, `on_command` functions and
   cycle functions run, and how a command's outcome is decided.
 - `crates/ethercat-realtime/src/device.rs`, `start/bind.rs`: what a device model is given.
 - `crates/ethercat-machine-file/src/lib.rs`: the machine file and the device families it may name.

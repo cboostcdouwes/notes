@@ -5,7 +5,7 @@ use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason
 use ethercat_machine_file::{Families, Machine};
 use ethercat_realtime::{
     Config, Cycle, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, build,
-    held_guard, mutually_exclusive,
+    functions,
 };
 use std::collections::HashMap;
 
@@ -28,8 +28,8 @@ pub const KEEP_CLOSED: &str = "KeepClosed";
 /// The clamp with its function blocks.
 pub fn clamp() -> Config {
     let mut config = devices(CLAMP);
-    mutually_exclusive(&mut config, CLAMP_VALVES, &["Close", "Open"]);
-    held_guard(
+    functions::mutually_exclusive(&mut config, CLAMP_VALVES, &["Close", "Open"]);
+    functions::held_guard(
         &mut config,
         KEEP_CLOSED,
         &[("Close", true), ("Closed", true)],

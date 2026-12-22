@@ -607,7 +607,7 @@ fn ejector(config: &mut Config) {
 
 ```rust
 // Provisional name.
-mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+ethercat_realtime::functions::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
 ```
 
 The rules:

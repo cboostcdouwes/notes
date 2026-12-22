@@ -12,12 +12,13 @@
 //!   the two, thread priorities.
 //! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
 //! - `device`: what a device's driver implements and is given, at the start and in a period.
-//! - `functions`: ready-made function blocks, written against what this crate exports.
+//! - `functions`: ready-made function blocks, written against what this crate exports. The one
+//!   public module: a caller names it, and so sees that such a block is no part of the core.
 
 mod bus;
 mod cycle;
 mod device;
-mod functions;
+pub mod functions;
 mod runtime;
 mod start;
 
@@ -34,7 +35,6 @@ pub use cycle::io::{
     Read, SequenceIo, Set, Virtual, VirtualNumber, VirtualValue,
 };
 pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup, Stated, Taken};
-pub use functions::{held_guard, mutually_exclusive};
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};

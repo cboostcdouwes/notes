@@ -13,7 +13,7 @@ use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
-use ethercat_realtime::{AxisSetup, Config, Linear, SimDevice, mutually_exclusive};
+use ethercat_realtime::{AxisSetup, Config, Linear, SimDevice, functions};
 use std::num::NonZeroU32;
 use toml::{Table, Value};
 
@@ -185,7 +185,7 @@ fn up_to(max: i64) -> Limits {
 pub fn function_blocks(config: &mut Config, interlocks: &[Interlock]) {
     for interlock in interlocks {
         let members: Vec<&str> = interlock.members.iter().map(String::as_str).collect();
-        mutually_exclusive(config, &interlock.name, &members);
+        functions::mutually_exclusive(config, &interlock.name, &members);
     }
 }
 

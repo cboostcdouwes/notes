@@ -1329,3 +1329,62 @@ be different crates, modules works too as long as the split is apparent." Taken 
 the mailbox thread (`runtime/mailbox.rs`); nothing the crate exports changed, no other crate was edited. The
 whole workspace passes as before the move. **Open**: candidates 4 to 8.
 
+**Folder style of 0.0.5 (2026-12-22).** You: "What convention does the 0.0.5 code use for modules?", then "Use
+the folder style". 0.0.5 has one module folder, `drivers/mod.rs`. The realtime crate's four modules with a
+folder are now `bus/mod.rs`, `cycle/mod.rs`, `start/mod.rs` and `runtime/mod.rs`; no other draft crate has a
+module folder. Not taken over from 0.0.5, said in the chat: public modules without re-exports, and the flat
+grouping by subject.
+
+**A utility module (2026-12-22).** You, on `mutually_exclusive` and `held_guard`: "Put these in a utility
+module". Read by Claude as a module of the realtime crate, after "modules works too" of the same day:
+`functions.rs` is now `utility.rs`. Both are still exported from the crate's root, so no caller changed.
+Not done, offered: the module public, so that a caller writes `ethercat_realtime::utility::...`.
+
+**Back to `functions.rs` (2026-12-22).** You, told that the utility module had been `functions.rs`: "That sounds
+like a better name, was it mixed with anything else?" It was not: the two function blocks and the private
+helper of one of them. Read by Claude as "then keep the old name": `utility.rs` is `functions.rs` again.
+
+**The functions module public (2026-12-22).** You: "Make it public". `ethercat_realtime::functions` is the
+crate's one public module, and the crate's root no longer exports `mutually_exclusive` and `held_guard`.
+Callers changed: `polymx-machine/src/lib.rs`, and `examples/clamp.rs` and `tests/common/mod.rs` of
+`ethercat-machine-file`; the code block in `server-architecture.md` names the module. The whole workspace
+passes.
+
+**The unsettled document cut down (2026-12-22).** You: "The unsettled document seems to have some old
+information, update it and remove the settled items". `server-architecture.unsettled.md` rewritten by topic,
+with only what is open, built and not reviewed, decided and not built, or not verified; paths follow the
+realtime crate's new layout. The text before is `old/server-architecture.unsettled.2026-12-22.md`. The
+numbered open points are gone; the explanation session got the mapping. Removed as settled, and **not in
+`server-architecture.md`** (they are in this log and in the old text):
+
+- The axis interface is opaque; the power stage waits for `Enable`; the start refuses a drive that lacks a
+  command the machine uses; an endless axis only on a drive with the capability (2026-12-21).
+- Whether an axis keeps its reference is the machine's to state, and the machine does not overrule a drive
+  that loses its position by itself (2026-12-18).
+- An axis whose travel is not stated has none; the axis length is not the driver's; the iX7NH's wiring as
+  named options, unstated meaning none wired; speed and acceleration caps are the machine's (2026-12-17).
+- An IO-Link sensor's driver runs in the realtime part, its trait in `ethercat-devices-iolink`, the EL6224
+  behind the Beckhoff crate's `iolink` feature, a sensor model per port; quality is a signal; what an event
+  is (2026-12-17, 2026-12-18).
+- `Value` stays a closed set (D19); the axis's logic stays in the realtime crate (2026-12-21).
+- The EK1960's stop trigger wired active low is not supported (2026-12-17).
+- Kinds the settled document's `TargetKind` and `Value` do not show: a number (`NumberIn`, `NumberOut`), an
+  axis's commands beyond a move.
+
+Removed as old: the code blocks copied from the draft, the comparison with the split proposal, the weighed
+proposal for the axis's logic outside the realtime crate, point 21's history, candidates 1 to 3 as
+candidates.
+
+**Where the draft lives (2026-12-22).** You: "The draft seems like it will become the final code over time, it
+may be better to use `~/Cboost/nl-cboost-ethercat-lib` as the working tree". Looked at, nothing moved: that
+folder is not a git repository; it holds the prototype (four crates, two of them with the names of draft
+crates, and a gRPC part and a server crate built on the prototype's port). Answered in the chat with what a
+move changes and what has to be decided first. **Open**: your answers.
+
+**The draft stays in the notes; the guard functions' place (2026-12-22).** You: "Keep working in the notes I
+suppose. I changed my mind about the guard utility functions, it might be better to put them in what will
+become the generic frontend crate. What remains for the parts of the server behind the port?" The draft is not
+moved. The guard functions are not moved yet: asked which crate is meant, since they add `on_command`
+functions to a `Config`, so their crate depends on the realtime crate. The remaining work behind the port was
+listed in the chat from `server-architecture.unsettled.md`.
+
