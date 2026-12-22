@@ -450,38 +450,37 @@ pub enum AxisCommand {
     ResetFault,
 }
 
-/// Which command an [`AxisCommand`] is, without what it carries.
+/// What an axis can be used for beyond what every axis takes: an enable, a disable, a home, a
+/// stop and a fault reset.
+// Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AxisCommandKind {
-    Enable,
-    Disable,
-    Home,
-    MoveTo,
-    MoveBy,
-    Speed,
-    Torque,
+pub enum AxisFeature {
+    /// A move to a position or by a distance, with hold and resume.
+    Positioning,
+    /// A move that changes its speed at positions on its way.
     MoveProfile,
-    Stop,
-    Hold,
-    Resume,
-    ResetFault,
+    /// Following a speed.
+    Speed,
+    /// Following a torque.
+    Torque,
 }
 
 impl AxisCommand {
-    pub fn kind(&self) -> AxisCommandKind {
+    /// The feature an axis needs for this command, or `None` where every axis takes it.
+    pub fn feature(&self) -> Option<AxisFeature> {
         match self {
-            AxisCommand::Enable => AxisCommandKind::Enable,
-            AxisCommand::Disable => AxisCommandKind::Disable,
-            AxisCommand::Home => AxisCommandKind::Home,
-            AxisCommand::MoveTo { .. } => AxisCommandKind::MoveTo,
-            AxisCommand::MoveBy { .. } => AxisCommandKind::MoveBy,
-            AxisCommand::Speed { .. } => AxisCommandKind::Speed,
-            AxisCommand::Torque { .. } => AxisCommandKind::Torque,
-            AxisCommand::MoveProfile { .. } => AxisCommandKind::MoveProfile,
-            AxisCommand::Stop => AxisCommandKind::Stop,
-            AxisCommand::Hold => AxisCommandKind::Hold,
-            AxisCommand::Resume => AxisCommandKind::Resume,
-            AxisCommand::ResetFault => AxisCommandKind::ResetFault,
+            AxisCommand::Enable
+            | AxisCommand::Disable
+            | AxisCommand::Home
+            | AxisCommand::Stop
+            | AxisCommand::ResetFault => None,
+            AxisCommand::MoveTo { .. }
+            | AxisCommand::MoveBy { .. }
+            | AxisCommand::Hold
+            | AxisCommand::Resume => Some(AxisFeature::Positioning),
+            AxisCommand::MoveProfile { .. } => Some(AxisFeature::MoveProfile),
+            AxisCommand::Speed { .. } => Some(AxisFeature::Speed),
+            AxisCommand::Torque { .. } => Some(AxisFeature::Torque),
         }
     }
 }

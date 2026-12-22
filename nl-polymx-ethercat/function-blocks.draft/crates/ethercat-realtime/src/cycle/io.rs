@@ -5,7 +5,7 @@ use super::convert::Conversion;
 use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reading,
+    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reading,
     Reason, TargetId, TargetKind, Value,
 };
 use std::cell::RefCell;
@@ -31,52 +31,6 @@ pub struct Measured(pub(crate) TargetId);
 /// its measurement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberInput(pub(crate) TargetId);
-/// A virtual signal the configuration made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Virtual(pub(crate) TargetId);
-/// A virtual signal that holds a number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VirtualNumber(pub(crate) TargetId);
-
-/// A value a virtual signal can hold: a level (`bool`) or a number (`i32`).
-pub trait VirtualValue: sealed::Value {
-    /// The signal's handle.
-    type Handle;
-    #[doc(hidden)]
-    fn value(self) -> Value;
-    /// The signal's kind while only functions set it, and once a client writes it too.
-    #[doc(hidden)]
-    fn kinds() -> (TargetKind, TargetKind);
-    #[doc(hidden)]
-    fn handle(target: TargetId) -> Self::Handle;
-}
-
-impl VirtualValue for bool {
-    type Handle = Virtual;
-    fn value(self) -> Value {
-        Value::Digital(self)
-    }
-    fn kinds() -> (TargetKind, TargetKind) {
-        (TargetKind::DigitalIn, TargetKind::DigitalOut)
-    }
-    fn handle(target: TargetId) -> Virtual {
-        Virtual(target)
-    }
-}
-
-impl VirtualValue for i32 {
-    type Handle = VirtualNumber;
-    fn value(self) -> Value {
-        Value::Number(self)
-    }
-    fn kinds() -> (TargetKind, TargetKind) {
-        (TargetKind::NumberIn, TargetKind::NumberOut)
-    }
-    fn handle(target: TargetId) -> VirtualNumber {
-        VirtualNumber(target)
-    }
-}
-
 macro_rules! handle_id {
     ($($handle:ident),*) => {$(
         impl $handle {
@@ -87,6 +41,7 @@ macro_rules! handle_id {
         }
     )*};
 }
+pub(super) use handle_id;
 handle_id!(
     Input,
     Output,
@@ -94,9 +49,7 @@ handle_id!(
     AnalogOutput,
     Axis,
     Measured,
-    NumberInput,
-    Virtual,
-    VirtualNumber
+    NumberInput
 );
 
 /// A handle of a signal whose quantities a machine can state limits for: what is commanded.
@@ -150,8 +103,8 @@ pub(crate) struct Target {
     pub end: Option<i32>,
     /// One turn in the device's values, for a rotary axis.
     pub turn: Option<i32>,
-    /// The commands its axis has besides a stop.
-    pub commands: Box<[AxisCommandKind]>,
+    /// What its axis can be used for.
+    pub features: Box<[AxisFeature]>,
 }
 
 /// Everything a function's [`Io`] reaches. The cycle borrows it for its own steps and lets go
@@ -230,12 +183,10 @@ impl Core {
     /// move to the position it ends at, and that position is held to the same limits.
     pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
         let of = &self.targets[usize::from(target)];
-        if let Value::AxisCommand(command) = &value {
-            let kind = command.kind();
-            let has = of.commands.contains(&kind);
-            if kind != AxisCommandKind::Stop && !has {
-                return Err(Reason::NoSuchCommand);
-            }
+        if let Value::AxisCommand(command) = &value
+            && command.feature().is_some_and(|feature| !of.features.contains(&feature))
+        {
+            return Err(Reason::NoSuchCommand);
         }
         let rotary = of.turn.is_some();
         if let Value::AxisCommand(AxisCommand::MoveTo { direction: Some(_), .. }) = value
@@ -343,23 +294,20 @@ impl Io {
 
     /// The target's value, and whether it is known: its own state, or carried by this period's
     /// exchange.
-    fn value(&self, target: TargetId) -> (Value, bool) {
+    pub(super) fn value(&self, target: TargetId) -> (Value, bool) {
         let core = self.core.borrow();
         let of = &core.targets[usize::from(target)];
         let known = of.always_known || of.reading.fresh_at == Some(core.period);
         (core.shown(target), known)
     }
 
-    fn write(&self, target: TargetId, value: Value) -> Result<(), Reason> {
+    pub(super) fn write(&self, target: TargetId, value: Value) -> Result<(), Reason> {
         self.core.borrow_mut().write(target, value)
     }
 }
 
-mod sealed {
+pub(super) mod sealed {
     pub trait Handle {}
-    pub trait Value {}
-    impl Value for bool {}
-    impl Value for i32 {}
 }
 
 /// A handle [`Io::read`] takes.
@@ -386,10 +334,8 @@ impl sealed::Handle for AnalogOutput {}
 impl sealed::Handle for Axis {}
 impl sealed::Handle for Measured {}
 impl sealed::Handle for NumberInput {}
-impl sealed::Handle for Virtual {}
-impl sealed::Handle for VirtualNumber {}
 
-fn digital(value: Value) -> bool {
+pub(super) fn digital(value: Value) -> bool {
     match value {
         Value::Digital(level) => level,
         _ => unreachable!("a digital handle on another kind of target"),
@@ -488,23 +434,7 @@ impl Read for Measured {
     }
 }
 
-impl Read for Virtual {
-    type Reading = bool;
-    fn read(self, io: &Io) -> bool {
-        digital(io.value(self.0).0)
-    }
-}
-
-impl Set for Virtual {
-    type Value = bool;
-    type Done = ();
-    fn set(self, io: &Io, level: bool) {
-        io.write(self.0, Value::Digital(level))
-            .expect("a virtual signal takes either level");
-    }
-}
-
-fn number(value: Value) -> i32 {
+pub(super) fn number(value: Value) -> i32 {
     match value {
         Value::Number(number) => number,
         _ => unreachable!("a number's handle on another kind of target"),
@@ -517,22 +447,6 @@ impl Read for NumberInput {
     fn read(self, io: &Io) -> Option<i32> {
         let (value, known) = io.value(self.0);
         known.then(|| number(value))
-    }
-}
-
-impl Read for VirtualNumber {
-    type Reading = i32;
-    fn read(self, io: &Io) -> i32 {
-        number(io.value(self.0).0)
-    }
-}
-
-impl Set for VirtualNumber {
-    type Value = i32;
-    type Done = ();
-    fn set(self, io: &Io, number: i32) {
-        io.write(self.0, Value::Number(number))
-            .expect("a virtual signal takes every number");
     }
 }
 

@@ -530,6 +530,34 @@ fn homing_ends_idle_at_the_reference() {
 }
 
 #[test]
+fn a_failed_homing_is_raised_leaves_the_axis_unhomed_and_clears_when_homing_starts_again() {
+    let mut rig = started(|drive| drive.fail_next_homing());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::NotHomed);
+    assert_eq!(rig.edges("Slide.homing_failed"), (1, 0));
+    // The drive still shows the last run's error when this one starts.
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(rig.edges("Slide.homing_failed"), (1, 1));
+}
+
+#[test]
+fn a_fault_the_drive_has_no_code_for_reads_as_a_fault_without_a_code() {
+    let mut rig = started(|_| ());
+    drive(&rig, |drive| drive.inject_fault(0));
+    rig.step();
+    assert_eq!(axis(&rig).state, AxisState::Error);
+    assert_eq!(axis(&rig).fault_code, None);
+}
+
+#[test]
+fn a_hold_on_an_axis_that_is_not_homed_is_refused_for_having_no_move() {
+    let mut rig = started(|_| ());
+    let no_move = Reason::Axis(AxisRefusal::NoMove);
+    assert_eq!(command(&mut rig, AxisCommand::Hold), Some(Outcome::Rejected(no_move)));
+}
+
+#[test]
 fn a_move_before_homing_is_refused() {
     let mut rig = started(|_| ());
     assert_eq!(
@@ -842,6 +870,26 @@ fn an_opened_safety_circuit_stops_a_move_for_good_and_refuses_motion() {
     assert_eq!(rig.edges("Slide.safe_torque_off"), (1, 1));
 }
 
+#[test]
+fn a_reset_during_the_fault_reaction_is_sent_once_the_drive_is_in_the_fault_state() {
+    let mut rig = started(|_| ());
+    drive(&rig, |drive| drive.react_to_fault(0x21));
+    rig.step();
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.sim.record();
+    rig.steps(5);
+    let resets = |rig: &Rig| {
+        let images = rig.sim.recorded();
+        let sent = images.iter().map(|images| controlword(&images[usize::from(DRIVE)]));
+        sent.filter(|word| word & FAULT_RESET != 0).count()
+    };
+    assert_eq!(resets(&rig), 0);
+    drive(&rig, |drive| drive.inject_fault(0x21));
+    rig.steps(5);
+    assert_eq!(resets(&rig), 1);
+    assert_ne!(axis(&rig).state, AxisState::Error);
+}
+
 // -- bus failure --
 
 #[test]
@@ -874,6 +922,19 @@ fn a_stop_during_a_bus_failure_is_taken_and_the_first_resumed_exchange_carries_i
     let stopped_at = drive(&rig, |drive| drive.position_uu());
     rig.steps(100);
     assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at);
+}
+
+#[test]
+fn a_disable_during_a_bus_failure_is_taken_and_switches_the_stage_off_once_the_drive_reports() {
+    let mut rig = started_with(devices(SLIDE), |_| ());
+    rig.sim.set_failing(true);
+    rig.step();
+    let disable = rig.send("Slide", Value::AxisCommand(AxisCommand::Disable));
+    rig.steps(3);
+    rig.sim.set_failing(false);
+    rig.steps(3);
+    assert_eq!(rig.outcome(disable), Some(Outcome::Applied));
+    assert!(!drive(&rig, |drive| drive.powered()));
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --

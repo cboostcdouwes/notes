@@ -1,5 +1,6 @@
 //! The power stage of an axis as its driver keeps it, whatever the drive.
 
+use crate::cia402::DriveState;
 use ethercat_port::AxisRefusal;
 
 /// One axis's power stage: off from the start, and after a `Disable`, a fault and a stage that
@@ -14,9 +15,9 @@ pub(crate) struct PowerStage {
     pub(crate) operational: bool,
     /// The stage went off without a `Disable` or a fault and no `Enable` came since.
     pub(crate) power_lost: bool,
-    /// One Fault Reset pulse asked for by a reset command. The driver takes it with the next
-    /// image it builds on fresh inputs, whatever the drive's state, so a request never waits
-    /// to fire later. The drive acts on the bit's rising edge.
+    /// One Fault Reset pulse asked for by a reset command. It waits for the fault state while
+    /// the drive still reacts to the fault, and for nothing else: it never fires on a later
+    /// fault. The drive acts on the bit's rising edge.
     reset_requested: bool,
 }
 
@@ -52,10 +53,14 @@ impl PowerStage {
         Ok(())
     }
 
-    /// Whether a Fault Reset pulse was asked for since the last call.
+    /// Whether to send the Fault Reset pulse asked for, with the image built on inputs that show
+    /// the drive in `state`.
     // Provisional name.
-    pub(crate) fn take_reset(&mut self) -> bool {
-        std::mem::take(&mut self.reset_requested)
+    pub(crate) fn take_reset(&mut self, state: Option<DriveState>) -> bool {
+        if state == Some(DriveState::FaultReactionActive) {
+            return false;
+        }
+        std::mem::take(&mut self.reset_requested) && state == Some(DriveState::Fault)
     }
 
     /// Takes what the drive's state says: whether it reports a `fault`, and whether its stage
@@ -75,6 +80,8 @@ impl PowerStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FAULT: Option<DriveState> = Some(DriveState::Fault);
 
     /// Enabled, with the drive at Operation Enabled.
     fn on() -> PowerStage {
@@ -142,7 +149,15 @@ mod tests {
     fn a_reset_is_refused_while_the_axis_moves() {
         let mut power = PowerStage::default();
         assert_eq!(power.reset_fault(true, 120), Err(AxisRefusal::Busy));
-        assert!(!power.take_reset());
+        assert!(!power.take_reset(FAULT));
+    }
+
+    #[test]
+    fn a_reset_whose_fault_is_gone_does_not_fire_on_a_later_one() {
+        let mut power = PowerStage::default();
+        power.reset_fault(true, 0).unwrap();
+        assert!(!power.take_reset(Some(DriveState::SwitchOnDisabled)));
+        assert!(!power.take_reset(FAULT));
     }
 
     #[test]
@@ -150,8 +165,8 @@ mod tests {
         let mut power = PowerStage::default();
         assert_eq!(power.reset_fault(true, 0), Ok(()));
         assert_eq!(power.reset_fault(true, 0), Err(AxisRefusal::Busy));
-        assert!(power.take_reset());
-        assert!(!power.take_reset());
+        assert!(power.take_reset(FAULT));
+        assert!(!power.take_reset(FAULT));
         assert_eq!(power.reset_fault(true, 0), Ok(()));
     }
 }

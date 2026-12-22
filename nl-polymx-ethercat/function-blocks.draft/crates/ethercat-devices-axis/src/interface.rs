@@ -2,7 +2,7 @@
 //! stating a condition's level, deriving the state the axis shows, and refusing a command.
 
 use ethercat_port::{
-    AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetKind, Value,
+    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetKind, Value,
 };
 use ethercat_realtime::{Binder, DeviceIo, Entry, Local};
 
@@ -35,6 +35,13 @@ pub(crate) fn state(io: &mut DeviceIo, condition: Local, present: bool) {
     } else {
         io.clear(condition);
     }
+}
+
+/// While the exchange fails nothing reaches the drive, so an axis takes only what makes it
+/// stand or powerless: the first exchange after the failure then carries that, and not the
+/// interrupted move.
+pub(crate) fn accepts_without_exchange(value: &Value) -> bool {
+    matches!(value, Value::AxisCommand(AxisCommand::Stop | AxisCommand::Disable))
 }
 
 /// The state an axis shows. A fault outranks everything; an axis that is not `busy` homing or

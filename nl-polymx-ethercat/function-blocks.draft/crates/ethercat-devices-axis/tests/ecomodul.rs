@@ -3,7 +3,7 @@
 
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
+    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
     Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
@@ -707,7 +707,7 @@ fn a_reset_without_a_fault_is_refused() {
 // -- bus failure --
 
 #[test]
-fn a_failed_exchange_keeps_the_outputs_takes_commands_and_acts_on_them_once_the_module_reports() {
+fn a_failed_exchange_keeps_the_outputs_and_a_disable_is_acted_on_once_the_module_reports() {
     let mut rig = moving();
     let carried = rig.sim.outputs(MODULE);
     let fresh = rig.reading(LIGHT[0]).fresh_at;
@@ -730,6 +730,17 @@ fn a_failed_exchange_keeps_the_outputs_takes_commands_and_acts_on_them_once_the_
     assert_eq!(controlword(&images[2][usize::from(MODULE)], 1), 0);
     assert_eq!(rig.outcome(disable), Some(Outcome::Applied));
     assert!(!module(&rig, |m| m.powered(1)));
+}
+
+#[test]
+fn a_command_that_would_move_the_axis_is_refused_while_the_exchange_fails() {
+    let mut rig = homed();
+    rig.sim.set_failing(true);
+    rig.step();
+    assert_eq!(
+        command(&mut rig, 1, move_to(400_000)),
+        Some(Outcome::Rejected(Reason::NotExchanging))
+    );
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --
@@ -883,8 +894,8 @@ fn a_torque_is_a_command_an_axis_lacks_where_its_rated_current_is_not_stated() {
 fn a_machine_that_uses_an_axis_with_a_torque_starts_only_where_its_rated_current_is_stated() {
     let rated = with_rated_current();
     let uses_a_torque = |machine: &str| {
-        let commands = &[AxisCommandKind::Torque];
-        let uses = AxisSetup { commands, ..light_setup() };
+        let features = &[AxisFeature::Torque];
+        let uses = AxisSetup { features, ..light_setup() };
         let config = config_set_up(machine, [uses, light_setup()]);
         Rig::start(config, ring![SimEcomodul::new()])
     };

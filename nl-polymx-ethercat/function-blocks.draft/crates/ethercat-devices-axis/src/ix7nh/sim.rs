@@ -39,6 +39,7 @@ enum Power {
     ReadyToSwitchOn,
     SwitchedOn,
     OperationEnabled,
+    FaultReaction,
     Fault,
 }
 
@@ -77,6 +78,9 @@ pub struct SimIx7nh {
     setpoint_ack: bool,
     homing_left: Option<u32>,
     homing_attained: bool,
+    /// Stays until the drive starts the next homing run.
+    homing_error: bool,
+    fail_homing: bool,
     alarm: u16,
     sto_open: bool,
     /// How many exchanges a homing run takes.
@@ -180,6 +184,8 @@ impl SimIx7nh {
             setpoint_ack: false,
             homing_left: None,
             homing_attained: false,
+            homing_error: false,
+            fail_homing: false,
             alarm: 0,
             sto_open: false,
             homing_periods: 20,
@@ -198,6 +204,18 @@ impl SimIx7nh {
         self.alarm = alarm;
         self.power = Power::Fault;
         self.stop_dead();
+    }
+
+    /// The drive stands and still reacts to a fault, until [`inject_fault`](Self::inject_fault)
+    /// ends that in the fault state.
+    pub fn react_to_fault(&mut self, alarm: u16) {
+        self.inject_fault(alarm);
+        self.power = Power::FaultReaction;
+    }
+
+    /// The next homing run ends in the homing error.
+    pub fn fail_next_homing(&mut self) {
+        self.fail_homing = true;
     }
 
     /// The power stage goes off without a fault and without being asked: the drive falls back
@@ -292,6 +310,7 @@ impl SimIx7nh {
                 Power::ReadyToSwitchOn => 0x0021,
                 Power::SwitchedOn => 0x0023,
                 Power::OperationEnabled => 0x0027,
+                Power::FaultReaction => 0x000F,
                 Power::Fault => 0x0008,
             };
         let standing = self.velocity == 0.0;
@@ -319,6 +338,9 @@ impl SimIx7nh {
         if bit12 {
             word |= 1 << 12;
         }
+        if self.mode_display == 6 && self.homing_error {
+            word |= 1 << 13;
+        }
         word
     }
 
@@ -334,6 +356,7 @@ impl SimIx7nh {
                 self.alarm = 0;
                 Power::SwitchOnDisabled
             }
+            Power::FaultReaction => Power::FaultReaction,
             Power::Fault => Power::Fault,
             _ if command & 0x02 == 0 => Power::SwitchOnDisabled,
             Power::SwitchOnDisabled if command == 0x06 => Power::ReadyToSwitchOn,
@@ -353,6 +376,7 @@ impl SimIx7nh {
     fn homing(&mut self, controlword: u16, rising: u16) {
         if rising & (1 << 4) != 0 {
             self.homing_attained = false;
+            self.homing_error = false;
             self.homing_left = Some(self.homing_periods);
         }
         let Some(left) = self.homing_left else {
@@ -366,6 +390,10 @@ impl SimIx7nh {
         } else if left == 0 {
             self.homing_left = None;
             self.velocity = 0.0;
+            if std::mem::take(&mut self.fail_homing) {
+                self.homing_error = true;
+                return;
+            }
             self.position = 0.0;
             self.homing_attained = true;
         } else {

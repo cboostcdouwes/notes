@@ -10,16 +10,16 @@ pub use faults::ALARMS;
 pub use sim::SimIx7nh;
 
 use crate::cia402::{
-    self, ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
+    self, ACKNOWLEDGE, HOMING_ERROR, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
     PROFILE_POSITION, SHUTDOWN, START, TARGET_REACHED, towards_operation,
 };
-use crate::interface::{Refused, declare_axis, derive_state, state};
+use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
 use crate::limits::{highest, highest_acceleration, travel};
 use crate::power::PowerStage;
 use crate::speed_changes::SpeedChanges;
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Quantity, Reason,
+    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Quantity, Reason,
     SpeedChange, Value, axis_condition,
 };
 use ethercat_realtime::{
@@ -319,6 +319,11 @@ struct Inner {
     /// Set once `homing_attained` (statusword bit 12) has been observed low during the
     /// current HomingStart, so a stale latched-high value can't look like an instant completion.
     homing_cleared: bool,
+    /// Periods left in which a homing error can still be the last run's: the drive clears it
+    /// once it processes the start of this one. 0 once the error was seen low.
+    stale_homing_error: u16,
+    /// The last homing run failed.
+    homing_failed: bool,
 }
 
 /// The axis is the device's only signal; its conditions are declared after it, in this order.
@@ -330,12 +335,14 @@ const POWER_LOST: Local = 2;
 /// The safety circuit has removed the drive's torque. Its own condition because this drive
 /// leaves the statusword's fault bit clear under STO.
 const SAFE_TORQUE_OFF: Local = 3;
-const HALT_UNCONFIRMED: Local = 4;
-const FIRST_PROFILE_FAILURE: Local = 5;
-const CONDITIONS: [&str; 4] = [
+const HOMING_FAILED: Local = 4;
+const HALT_UNCONFIRMED: Local = 5;
+const FIRST_PROFILE_FAILURE: Local = 6;
+const CONDITIONS: [&str; 5] = [
     axis_condition::DRIVE_FAULT,
     axis_condition::POWER_LOST,
     axis_condition::SAFE_TORQUE_OFF,
+    axis_condition::HOMING_FAILED,
     "halt_unconfirmed",
 ];
 /// Why a motion profile was given up; at most one lasts at a time.
@@ -402,6 +409,7 @@ impl Reference {
     fn of(homing: Option<Homing>, stopper: Option<Stopper>) -> Result<Reference, String> {
         let homing = homing.ok_or("the machine states no homing for the axis")?;
         let method = homing_number(homing.method)?;
+        cia402::refuse_unverified(homing.method)?;
         let zero_speed = homing.zero_speed.ok_or("the homing needs a zero_speed")?;
         if homing.switch_speed == 0 || zero_speed == 0 {
             return Err("homing speeds must be positive".into());
@@ -482,6 +490,8 @@ impl Ix7nh {
                 velocity: 0,
                 accel: 0,
                 homing_cleared: false,
+                stale_homing_error: 0,
+                homing_failed: false,
             },
             config,
             status: AxisReading::INITIAL,
@@ -725,9 +735,6 @@ impl Ix7nh {
         }
         if inner.held_move.is_some() {
             return Ok(());
-        }
-        if !inner.homed {
-            return Err(AxisRefusal::NotHomed);
         }
         let target = match inner.pending {
             Some(Pending::Move(target)) => target,
@@ -1221,18 +1228,12 @@ impl Ix7nh {
     }
 }
 
-/// The commands the axis takes.
-static COMMANDS: [AxisCommandKind; 10] = [
-    AxisCommandKind::Enable,
-    AxisCommandKind::Disable,
-    AxisCommandKind::Home,
-    AxisCommandKind::MoveTo,
-    AxisCommandKind::MoveProfile,
-    AxisCommandKind::Speed,
-    AxisCommandKind::Torque,
-    AxisCommandKind::Hold,
-    AxisCommandKind::Resume,
-    AxisCommandKind::ResetFault,
+/// What the axis can be used for.
+static FEATURES: [AxisFeature; 4] = [
+    AxisFeature::Positioning,
+    AxisFeature::MoveProfile,
+    AxisFeature::Speed,
+    AxisFeature::Torque,
 ];
 
 impl Device for Ix7nh {
@@ -1259,7 +1260,7 @@ impl Device for Ix7nh {
         self.inner.accel = self.highest_acceleration;
         self.inner.keeps_reference = setup.keeps_reference;
         capabilities.keeps_reference = true;
-        capabilities.commands = &COMMANDS;
+        capabilities.features = &FEATURES;
         Ok(capabilities)
     }
 
@@ -1356,6 +1357,8 @@ impl Device for Ix7nh {
                     Some(Pending::Home) => {
                         inner.phase = Phase::HomingArm;
                         inner.homing_cleared = false;
+                        inner.stale_homing_error = inner.handshake_periods;
+                        inner.homing_failed = false;
                     }
                     Some(Pending::Move(params)) => {
                         inner.target_position = params.position_uu;
@@ -1387,7 +1390,17 @@ impl Device for Ix7nh {
                     if !homing_attained {
                         inner.homing_cleared = true;
                     }
-                    if inner.homing_cleared && homing_attained && target_reached {
+                    let homing_error = statusword & HOMING_ERROR != 0;
+                    inner.stale_homing_error = match homing_error {
+                        true => inner.stale_homing_error.saturating_sub(1),
+                        false => 0,
+                    };
+                    if homing_error && inner.stale_homing_error == 0 {
+                        inner.homing_failed = true;
+                        // Leaves the axis unhomed, and in Halt until it stands.
+                        request_halt(inner);
+                        inner.phase
+                    } else if inner.homing_cleared && homing_attained && target_reached {
                         Phase::HomingFinish
                     } else {
                         Phase::HomingStart
@@ -1447,6 +1460,7 @@ impl Device for Ix7nh {
             HALT_UNCONFIRMED,
             matches!(inner.phase, Phase::Halting(0)),
         );
+        state(io, HOMING_FAILED, inner.homing_failed);
         for (index, code) in PROFILE_FAILURES.iter().enumerate() {
             let condition = FIRST_PROFILE_FAILURE + index as Local;
             state(io, condition, inner.profile_failed == Some(*code));
@@ -1459,7 +1473,7 @@ impl Device for Ix7nh {
             target: None,
             torque: Some(i32::from(torque_actual)),
             held: inner.held_move.is_some(),
-            fault_code: if fault { alarm.map(u32::from) } else { None },
+            fault_code: alarm.filter(|code| fault && *code != 0).map(u32::from),
             safe_torque_off: sto_open,
         };
         io.set(AXIS, Value::Axis(self.status));
@@ -1476,10 +1490,8 @@ impl Device for Ix7nh {
         Ok(())
     }
 
-    /// A stop must reach the drive's next image also when it arrives during a bus failure:
-    /// the first exchange after the failure then carries Halt, not the interrupted move.
     fn accepts_without_exchange(&self, _target: Local, value: &Value) -> bool {
-        matches!(value, Value::AxisCommand(AxisCommand::Stop))
+        accepts_without_exchange(value)
     }
 
     fn encode(&mut self, outputs: &mut [u8]) {
@@ -1498,8 +1510,7 @@ impl Device for Ix7nh {
             },
         };
         // The reset pulse goes into an image built on fresh inputs, once.
-        let faulted = self.state.is_some_and(DriveState::is_fault);
-        if self.decoded && inner.power.take_reset() && faulted {
+        if self.decoded && inner.power.take_reset(self.state) {
             controlword |= FAULT_RESET;
         }
         self.decoded = false;

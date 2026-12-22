@@ -37,18 +37,6 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 - A move whose speed changes come faster than the drive takes them. The iX7NH gives the move up (the axis
   reads `Error`, with one of its four `profile_…` conditions); the ECOMODUL makes the change late. Which of
   the two holds for every drive?
-- Where the two drivers still behave differently in the same situation, found while their code was merged
-  on 2026-12-22 (three others were made the same that day):
-  - A failed homing run: the ECOMODUL raises `homing_failed`; the iX7NH never reads the drive's homing error
-    and stays "homing" until a stop.
-  - The iX7NH sends the fault reset also while the drive is still reacting to the fault; the ECOMODUL only
-    once it is in fault.
-  - A fault whose code is 0 reads as code 0 on the iX7NH and as no code on the ECOMODUL.
-  - Travel limits with the same lower and upper value: the iX7NH takes them, the ECOMODUL refuses them.
-  - During a failed exchange the iX7NH takes only a stop, the ECOMODUL every command.
-  - The iX7NH's hold wants a homed axis, the ECOMODUL's does not.
-- An axis whose machine lists its commands without `Enable` can never be switched on, and the start does not
-  say so; without `Disable` or `ResetFault` those are lost the same way. Only a stop needs no listing.
 - A drive that picks the way round by an object of its own (CiA 402's positioning option code 0x60F2, from
   the standard, seen on no drive) needs the direction itself. Today the cycle makes the way round into the
   position the drive counts to, and no driver can ask for the direction.
@@ -65,12 +53,10 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ### Where the two drivers differ through the interface
 
-- Conditions one cannot tell: the iX7NH has no `homing_failed`, the ECOMODUL no `safe_torque_off`. The
-  iX7NH's own: `halt_unconfirmed` and the `profile_…` four.
+- Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`. The iX7NH's own: `halt_unconfirmed` and
+  the `profile_…` four.
 - A reason of one drive: the iX7NH's `modulo_inactive`.
 - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
-- Where the reference is stated as kept, a fault takes it at once on the iX7NH and at the reset on the
-  ECOMODUL.
 - The iX7NH needs a position window and a zero search speed; the ECOMODUL needs a homing acceleration and
   has no position window.
 - Of the drives' own homing methods only the stops and the present position have a shared name. The
@@ -90,8 +76,11 @@ declares.
 - iX7NH: what it does on a disable in motion; the modulo function, on any drive; a homing acceleration
   written to 0x609A; the simulated drive's behaviour in the cyclic velocity and torque modes.
 - Which names belong to the home switch methods 8, 9, 12 and 13, and to 24, 25, 28 and 29 without the index
-  pulse. Neither drive manual tells them apart; the draft places them by the pattern of 7, 10, 11 and 14.
-  Check the reference on the drive before a machine uses one.
+  pulse. Neither drive manual tells them apart; the draft places them by the pattern of 7, 10, 11 and 14. The
+  start refuses them (`refuse_unverified` in `ethercat-devices-axis/src/cia402.rs`) until a drive has shown
+  where its reference is.
+- Failed homing: whether the drive clears its homing error when the next run starts. The iX7NH driver waits up
+  to a second for that; the ECOMODUL driver takes an error left from the last run as a new one.
 - iX7NH: that Fault Reaction Active is rightly counted as a fault. No test states it.
 - Which iX7NH start-up write the drive refuses: the sync mode on 0x1C32:01 or on 0x1C33:01. The rig's log of
   0.0.5 (read 2026-12-22) has one abort per start, where only those two writes go unlogged, and no refusal of
@@ -139,12 +128,8 @@ Listed for you on 2026-12-17, none asked for:
 
 ## 5. The port
 
-- **Open**: what "applied" means. Today: carried by an exchange the devices acknowledged. It says nothing
-  about the target's level after the function blocks ran. The settled document's section 4 says otherwise: that
-  the outcome is published in the cycle that took the command. The draft does that for a virtual signal only,
-  and answers for a device's target one cycle later. The section, its picture and section 9 follow the choice.
-- **Not built**: limits on a virtual signal, and a virtual signal that holds a measurement. The settled document
-  has both; the draft takes an on/off value and an `i32`, without limits.
+- **Postponed** (2026-12-22): limits on a virtual signal, and a virtual signal that holds a measurement. A
+  measurement that clients write also needs a new kind of target.
 - **Open**: what a full events queue triggers beyond a dropped change being counted.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.

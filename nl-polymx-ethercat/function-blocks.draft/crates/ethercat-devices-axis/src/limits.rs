@@ -16,7 +16,7 @@ pub(crate) fn travel(
     };
     let bound = |bound: i64| i32::try_from(bound).ok();
     match (bound(min), bound(max)) {
-        (Some(min), Some(max)) if min <= max => Ok(Some((min, max))),
+        (Some(min), Some(max)) if min < max => Ok(Some((min, max))),
         _ => Err(format!(
             "position limits {min}..={max} {unit} must be two 32-bit positions, the lower first"
         )),
@@ -66,6 +66,7 @@ mod tests {
         let travel = |min, max| travel(&stated(Quantity::Position, min, max), "inc");
         assert_eq!(travel(Some(-5), Some(9)), Ok(Some((-5, 9))));
         assert!(travel(Some(9), Some(-5)).is_err());
+        assert!(travel(Some(9), Some(9)).is_err());
         assert!(travel(Some(0), Some(i64::from(i32::MAX) + 1)).is_err());
     }
 

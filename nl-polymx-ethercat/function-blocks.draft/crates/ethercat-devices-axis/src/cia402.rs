@@ -72,8 +72,7 @@ pub(crate) fn homing_number(method: HomingMethod) -> Option<i8> {
             stretch_end,
             reference,
         } => {
-            // The iX7NH's and the ECOMODUL's manuals do not tell 8 from 9 nor 12 from 13:
-            // these four are placed by the pattern of 7, 10, 11 and 14.
+            // 8, 9, 12 and 13 are placed by the pattern of the others: see `refuse_unverified`.
             let with_index_pulse = match (search_towards, stretch_end, side_of(reference)) {
                 (Positive, Negative, Negative) => 7,
                 (Positive, Negative, Positive) => 8,
@@ -88,6 +87,22 @@ pub(crate) fn homing_number(method: HomingMethod) -> Option<i8> {
         }
         HomingMethod::Stop { .. } | HomingMethod::DriveSpecific(_) => return None,
     })
+}
+
+/// Refuses a homing method whose number is not certain. The iX7NH's and the ECOMODUL's manuals
+/// do not tell 8 from 9 nor 12 from 13, nor these without the index pulse: a wrong one leaves
+/// the reference at another point. Remove a method here once a drive has shown its reference.
+pub(crate) fn refuse_unverified(method: HomingMethod) -> Result<(), String> {
+    match method {
+        HomingMethod::HomeSwitchInTravel {
+            stretch_end,
+            reference: SwitchReference::IndexPulse(side) | SwitchReference::Passing(side),
+            ..
+        } if side != stretch_end => Err(format!(
+            "{method:?}: its number is not verified on a drive, see `refuse_unverified`"
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// Every homing method that has a name.
@@ -180,6 +195,15 @@ pub(crate) fn towards_operation(state: DriveState) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_homing_method_whose_number_is_not_verified_is_refused() {
+        let refused = |method: &HomingMethod| refuse_unverified(*method).is_err();
+        let methods = named_homing_methods().into_iter().filter(refused);
+        let mut numbers: Vec<i8> = methods.filter_map(homing_number).collect();
+        numbers.sort();
+        assert_eq!(numbers, [8, 9, 12, 13, 24, 25, 28, 29]);
+    }
 
     #[test]
     fn no_two_homing_methods_have_the_same_number() {

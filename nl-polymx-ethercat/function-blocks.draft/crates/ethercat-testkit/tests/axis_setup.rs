@@ -1,8 +1,8 @@
 //! What the machine states about an axis with `Config::configure`, against a driver defined
-//! here that keeps no reference and takes the commands a test gives it.
+//! here that keeps no reference and has the features a test gives it.
 
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, Direction, Outcome, Reason, TargetKind,
+    AxisCommand, AxisFeature, AxisReading, AxisRefusal, Direction, Outcome, Reason, TargetKind,
     Value,
 };
 use ethercat_realtime::{
@@ -16,10 +16,10 @@ use std::time::Duration;
 const MODEL: &str = "PLAIN";
 const AXIS: &str = "Table";
 
-/// An axis driver that takes these commands and nothing else of what the machine states.
-struct Taking(&'static [AxisCommandKind]);
+/// An axis driver that has these features and nothing else of what the machine states.
+struct Having(&'static [AxisFeature]);
 
-impl Factory for Taking {
+impl Factory for Having {
     type Config = ();
     type Wiring = ();
 
@@ -35,17 +35,17 @@ impl Factory for Taking {
         for entry in binder.entries() {
             binder.target(entry, TargetKind::Axis, Value::Axis(AxisReading::INITIAL))?;
         }
-        Ok(Box::new(Taking(self.0)))
+        Ok(Box::new(Having(self.0)))
     }
 }
 
 /// What the driver answers to a move by a distance that reaches it.
 const UNRESOLVED: Reason = Reason::Device("unresolved");
 
-impl Device for Taking {
+impl Device for Having {
     fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
-        capabilities.commands = self.0;
+        capabilities.features = self.0;
         Ok(capabilities)
     }
 
@@ -82,13 +82,13 @@ impl SimDevice for SimPlain {
     fn exchange(&mut self, _outputs: &[u8], _inputs: &mut [u8], _period: Duration) {}
 }
 
-/// The axis on a driver that takes `taken`, with each of `stated` stated for it, in that order.
+/// The axis on a driver that has `had`, with each of `stated` stated for it, in that order.
 fn start(
-    taken: &'static [AxisCommandKind],
+    had: &'static [AxisFeature],
     stated: &[AxisSetup],
 ) -> Result<Rig, StartError> {
     let mut config = Config::new("plain", Duration::from_millis(1));
-    config.device(0, MODEL, Taking(taken), (), vec![Signal::new(AXIS, ())]);
+    config.device(0, MODEL, Having(had), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
     for setup in stated {
         config.configure(axis, *setup);
@@ -107,9 +107,9 @@ fn problems(start: Result<Rig, StartError>) -> usize {
     }
 }
 
-fn used_with(commands: &'static [AxisCommandKind]) -> AxisSetup {
+fn used_for(features: &'static [AxisFeature]) -> AxisSetup {
     AxisSetup {
-        commands,
+        features,
         ..Default::default()
     }
 }
@@ -131,7 +131,7 @@ const MOVE_BY: AxisCommand = AxisCommand::MoveBy {
 };
 const LACKED: Option<Outcome> = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
-use AxisCommandKind::{Home, MoveBy, MoveTo, Speed};
+use AxisFeature::{Positioning, Speed, Torque};
 
 // -- a kept reference --
 
@@ -170,7 +170,7 @@ fn a_rotary_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_
 
 #[test]
 fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
-    let mut rig = start(&[MoveTo], &[]).unwrap();
+    let mut rig = start(&[Positioning], &[]).unwrap();
     let round = AxisCommand::MoveTo {
         position: 10,
         speed: None,
@@ -182,44 +182,50 @@ fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
     assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
 }
 
-// -- the commands an axis is used with --
+// -- what an axis is used for --
 
 #[test]
-fn each_command_the_machine_uses_and_the_driver_lacks_is_a_problem_that_stops_the_start() {
-    let lacked = [used_with(&[Home, Speed, AxisCommandKind::Torque])];
-    assert_eq!(problems(start(&[Home, MoveTo], &lacked)), 2);
+fn each_feature_the_machine_uses_and_the_driver_lacks_is_a_problem_that_stops_the_start() {
+    let lacked = [used_for(&[Positioning, Speed, Torque])];
+    assert_eq!(problems(start(&[Positioning], &lacked)), 2);
 }
 
 #[test]
-fn the_machine_starts_where_the_driver_takes_every_command_it_uses() {
-    assert_eq!(problems(start(&[Home, MoveTo], &[used_with(&[Home, MoveTo])])), 0);
+fn the_machine_starts_where_the_driver_has_every_feature_it_uses() {
+    assert_eq!(problems(start(&[Positioning, Speed], &[used_for(&[Speed])])), 0);
 }
 
 #[test]
-fn a_command_the_machine_did_not_state_is_rejected_though_the_driver_takes_it() {
-    let mut rig = start(&[Home, MoveTo], &[used_with(&[Home])]).unwrap();
-    assert_eq!(outcome(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+fn a_command_of_a_feature_the_machine_did_not_state_is_rejected_though_the_driver_has_it() {
+    let mut rig = start(&[Positioning, Speed], &[used_for(&[Speed])]).unwrap();
+    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1 }), Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, MOVE_TO), LACKED);
 }
 
 #[test]
-fn without_stated_commands_an_axis_has_what_its_driver_takes_and_nothing_else() {
-    let mut rig = start(&[Home, MoveTo], &[]).unwrap();
+fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
+    let mut rig = start(&[Positioning], &[]).unwrap();
     assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1 }), LACKED);
 }
 
 #[test]
-fn a_stop_is_taken_without_being_stated_by_the_machine_or_listed_by_the_driver() {
-    assert_eq!(problems(start(&[], &[used_with(&[AxisCommandKind::Stop])])), 0);
-    let mut rig = start(&[Home], &[used_with(&[Home])]).unwrap();
-    assert_eq!(outcome(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+fn every_axis_can_be_switched_on_and_off_homed_stopped_and_reset_whatever_it_is_used_for() {
+    let mut rig = start(&[Speed], &[used_for(&[Speed])]).unwrap();
+    let always = [
+        AxisCommand::Enable,
+        AxisCommand::Disable,
+        AxisCommand::Home,
+        AxisCommand::Stop,
+        AxisCommand::ResetFault,
+    ];
+    for command in always {
+        assert_eq!(outcome(&mut rig, command), Some(Outcome::Applied), "{command:?}");
+    }
 }
 
 #[test]
-fn a_move_by_a_distance_is_made_from_the_drivers_move_to_a_position() {
-    assert_eq!(problems(start(&[MoveTo], &[used_with(&[MoveBy])])), 0);
-    assert_eq!(problems(start(&[Home], &[used_with(&[MoveBy])])), 1);
-    let mut rig = start(&[MoveTo], &[]).unwrap();
+fn a_move_by_a_distance_reaches_the_driver_as_a_move_to_a_position() {
+    let mut rig = start(&[Positioning], &[]).unwrap();
     assert_eq!(outcome(&mut rig, MOVE_BY), Some(Outcome::Applied));
 }

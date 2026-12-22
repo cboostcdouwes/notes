@@ -1692,3 +1692,44 @@ fifteen points. All hold. Corrected in the settled document: everything but two 
 are in `server-architecture.unsettled.md`: a list of axis commands without `Enable`, and when a command counts as
 applied. Correction to the entry on the device count: the real ring of 16 ran on the bench with a coupler only,
 never on the rig.
+
+**The drives made alike; axis features; what "applied" means (2026-12-22).** You, on the homing methods that are
+not verified: "Could the server give a warning, or would that message allocate? Maybe just change these to
+`todo!()` so it is always caught at first use." On the differences: "Failed homing should probably be
+reported. Is fault code 0 an actual fault, or is it no fault? If it is no fault then follow the ECOMODUL."; on
+equal travel limits: "I don't quite understand this one"; "Can axes be commanded at all during a failed
+exchange?"; "I don't think a hold has any reason it should require a home."; on the kept reference: "Follow the
+iX7NH I suppose."; "We have noticed that the debug panel on PolyMX could hang when homing the sled, could that
+have been caused by the failed homing behavior?" On the list of commands: "It would be better to switch it per
+feature/capability instead, for instance for an axis that can be powered on or off at will. (do all of them
+support this? if so omit it entirely)". On applied: "The draft is correct, "applied" means the device on the
+ring (or the virtual signal) received it." And: "How large would the virtual signal limits and measurements
+be? Are virtual signals their own file? If yes, could that file be omitted without breaking the rest of the
+code? (as a test for proper separation of concerns)"
+
+Built, a failing test first for each driver change:
+- The start refuses the eight homing methods whose number is not verified. Not `todo!()`: the search for the
+  name of a drive's number tries every method, so it would panic for the others too.
+- iX7NH: `homing_failed`; a fault without a code reads as no code; a hold needs no reference.
+- ECOMODUL: a fault takes a kept reference at once.
+- Both take only a stop and a disable while the exchange fails (Claude's choice: the disable too).
+- `AxisFeature` (Claude's name) replaces `AxisCommandKind` and the lists of commands. Both drives can be
+  enabled, disabled, homed, stopped and reset, so none of those is a feature.
+- Virtual signals are in `cycle/virtual_signal.rs`. With that file taken out, the realtime crate compiles but
+  for `functions.rs`, whose `held_guard` makes one.
+
+Open: equal travel limits, explained again in the chat; the size of limits and measurements for virtual
+signals is given there. The whole workspace passes; the real-bus check is clean.
+
+**Travel limits; virtual signals stay as they are (2026-12-22).** You: "1. Make the drives refuse limits that are
+zero or a negative distance. 2. Would the limits and measurements make them match with the device interface?
+Probably leave it for now, put it under postponed. 3. No need, this will be the basis for the next version."
+(3: the failed homing in 0.0.5.) Built: the check both drivers share refuses a travel whose upper limit is not
+above its lower; the ECOMODUL's own check is gone. Limits and measurements for virtual signals are out of the
+settled document and postponed. The whole workspace passes; the real-bus check is clean.
+
+**The fault reset (2026-12-22).** You: "Yes, follow the ECOMODUL for the fault reset". The ECOMODUL's driver
+dropped a reset given during the fault reaction, though Claude had said in the chat that it would wait. Built
+in the code both drivers share: the reset waits until the drive is in the fault state, and is dropped when the
+fault goes away by itself. A failing test on each drive came first. The whole workspace passes; the real-bus
+check is clean.

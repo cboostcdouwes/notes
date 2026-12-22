@@ -4,7 +4,7 @@
 ' Render: plantuml -tsvg server-write.puml
 
 @startuml server-write
-title One write: the cycle that takes the command also answers it
+title One write: its answer comes once the device has received it
 
 skinparam shadowing false
 skinparam defaultFontName Helvetica
@@ -40,10 +40,11 @@ PORT -> CY : 3 the command is taken
 CY -> CY : 3 guards: rejected, or on to its target
 CY -> CY : 4 cycle functions and sequences
 CY -> CY : 5 encode
-CY -> PORT : 6 the outcome, with cycle n
-PORT -> FE : outcome
-FE -> CL : answer
+CY -> PORT : 6 publish: a rejection, or applied for a virtual signal
 
 == cycle n + 1 ==
-CY <-> RING : 1 exchange: the written value leaves
+CY <-> RING : 1 exchange: the written value leaves,\nthe devices acknowledge it
+CY -> PORT : 6 publish: applied, for a device
+PORT -> FE : outcome
+FE -> CL : answer
 @enduml

@@ -14,7 +14,7 @@ use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use config::Config;
 use ethercat_port::{
-    AxisCommandKind, BusState, Description, Limits, Origin, Port, Quantity, Reading, State,
+    AxisFeature, BusState, Description, Limits, Origin, Port, Quantity, Reading, State,
     TargetId, TargetInfo, port,
 };
 use std::collections::BTreeMap;
@@ -42,23 +42,15 @@ pub struct Started<B: Bus> {
     pub mailbox: MailboxServer<B::Mailbox>,
 }
 
-/// The commands an axis has besides a stop, and those of `used` it lacks: `used` where the
-/// machine states what it uses the axis with, else all its driver takes. A move by a distance
-/// is made from the driver's move to a position.
-fn axis_commands(
-    taken: &[AxisCommandKind],
-    used: &[AxisCommandKind],
-) -> (Box<[AxisCommandKind]>, Vec<AxisCommandKind>) {
-    let moves_by = taken
-        .contains(&AxisCommandKind::MoveTo)
-        .then_some(AxisCommandKind::MoveBy);
-    let all: Vec<AxisCommandKind> = taken.iter().copied().chain(moves_by).collect();
-    if used.is_empty() {
-        return (all.into(), Vec::new());
-    }
-    let has = |kind: &&AxisCommandKind| **kind == AxisCommandKind::Stop || all.contains(kind);
-    let missing = used.iter().filter(|kind| !has(kind)).copied().collect();
-    (used.into(), missing)
+/// The features an axis has, and those of `used` its driver lacks: `used` where the machine
+/// states what it uses the axis for, else all its driver has.
+fn axis_features(
+    driver: &[AxisFeature],
+    used: &[AxisFeature],
+) -> (Box<[AxisFeature]>, Vec<AxisFeature>) {
+    let missing = used.iter().filter(|feature| !driver.contains(feature));
+    let has = if used.is_empty() { driver } else { used };
+    (has.into(), missing.copied().collect())
 }
 
 /// Builds the cycle without starting a thread, on the thread that will step it: reports the
@@ -118,7 +110,7 @@ pub fn build<B: Bus>(
                 conversion: None,
                 end: None,
                 turn: None,
-                commands: Box::default(),
+                features: Box::default(),
             }
         })
         .collect();
@@ -234,11 +226,11 @@ pub fn build<B: Bus>(
                             info.name
                         ));
                     }
-                    let (has, missing) = axis_commands(capabilities.commands, setup.commands);
-                    errors.extend(missing.iter().map(|kind| {
-                        format!("{}: its driver does not take {kind:?}", info.name)
+                    let (has, missing) = axis_features(capabilities.features, setup.features);
+                    errors.extend(missing.iter().map(|feature| {
+                        format!("{}: its driver has no {feature:?}", info.name)
                     }));
-                    kept[usize::from(*target)].commands = has;
+                    kept[usize::from(*target)].features = has;
                 }
                 Err(problem) => errors.push(format!("{}: {problem}", info.name)),
             }

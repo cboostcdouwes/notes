@@ -34,9 +34,9 @@ pub use cycle::convert::{
 };
 pub use cycle::io::{
     AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NumberInput, Output, Read, Set,
-    Virtual, VirtualNumber, VirtualValue,
 };
 pub use cycle::sequence::{NextCycle, SequenceIo};
+pub use cycle::virtual_signal::{NewVirtual, Virtual, VirtualNumber, VirtualValue};
 pub use device::{
     Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment, Side, Startup,
     SwitchReference, TargetSetup,
@@ -45,5 +45,5 @@ pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};
 pub use start::bind::{Binder, Entry, Signal};
-pub use start::config::{AxisSetup, Config, NewVirtual, Refusal};
+pub use start::config::{AxisSetup, Config, Refusal};
 pub use start::{StartError, Started, build};

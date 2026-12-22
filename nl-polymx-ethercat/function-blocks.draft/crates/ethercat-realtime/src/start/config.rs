@@ -11,10 +11,10 @@ use crate::cycle::convert::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Homing, Local};
 use crate::cycle::io::{
     AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, NumberInput, Output,
-    Owner, Virtual, VirtualValue,
+    Owner,
 };
 use ethercat_port::{
-    AxisCommandKind, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
+    AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
     TargetInfo, TargetKind, Value,
 };
 use std::time::Duration;
@@ -31,11 +31,10 @@ pub struct AxisSetup {
     /// Only a driver that can keep the reference takes it; with any other the start reports a
     /// problem of the configuration.
     pub keeps_reference: bool,
-    /// The commands clients and function blocks use the axis with. The start reports a problem
-    /// of the configuration where the axis's driver does not take one of them, and the cycle
-    /// rejects every command that is not among them. A stop needs no stating. Left empty, the
-    /// axis has every command its driver takes.
-    pub commands: &'static [AxisCommandKind],
+    /// What clients and function blocks use the axis for. The start reports a problem of the
+    /// configuration where the axis's driver lacks one of them, and the cycle rejects every
+    /// command of another feature. Left empty, the axis has every feature its driver has.
+    pub features: &'static [AxisFeature],
     /// How the axis finds its reference, in the axis's unit. A driver that homes its axis needs
     /// it.
     pub homing: Option<Homing>,
@@ -338,39 +337,6 @@ impl Config {
         self.stated.push((target, quantity, limits));
     }
 
-    // -- virtual signals --
-
-    /// Makes a signal no terminal backs, starting at `initial`: a level (`bool`) or a number
-    /// (`i32`). Every function reads and sets it; a client reads it, and watches a level.
-    pub fn virtual_signal<T: VirtualValue>(
-        &mut self,
-        name: &str,
-        initial: T,
-    ) -> NewVirtual<'_, T::Handle> {
-        let id = self.targets.len();
-        let (read_only, client_writable) = T::kinds();
-        self.targets.push(TargetInfo {
-            name: name.to_owned(),
-            kind: read_only,
-            origin: Origin::Virtual,
-            device: None,
-            group: None,
-            limits: Vec::new(),
-            unit: None,
-            fault_codes: &[],
-        });
-        self.initial.push(initial.value());
-        self.bindings.push(Binding {
-            owner: Owner::Reading,
-            local: 0,
-        });
-        NewVirtual {
-            info: &mut self.targets[id],
-            client_writable,
-            handle: T::handle(id as TargetId),
-        }
-    }
-
     // -- function blocks --
 
     /// Calls `function` in every period, after the clients' commands, also when the exchange
@@ -406,28 +372,5 @@ impl Config {
             self.functions.len() - 1
         });
         id as FunctionId
-    }
-}
-
-/// A virtual signal just made. Say who writes it to get its handle.
-#[must_use = "finish with `read_only()` or `client_writable()` to get the signal's handle"]
-pub struct NewVirtual<'a, H = Virtual> {
-    info: &'a mut TargetInfo,
-    /// The signal's kind once a client writes it.
-    client_writable: TargetKind,
-    handle: H,
-}
-
-impl<H> NewVirtual<'_, H> {
-    /// Only functions set it. A client's write is refused, and to a client it shows as an input.
-    pub fn read_only(self) -> H {
-        self.handle
-    }
-
-    /// A client writes it too. Such a write is a command like any other: it passes every
-    /// `on_command` function. To a client the signal shows as an output.
-    pub fn client_writable(self) -> H {
-        self.info.kind = self.client_writable;
-        self.handle
     }
 }

@@ -27,7 +27,9 @@
 - [ ] Bench: start the real ring with a device count above the default (`EthercrabBus::<N>::with_max_devices`)
 - [x] Homing and the position window in the axis's unit, the sled in micrometres (2026-12-22)
 - [x] Names for the CiA 402 homing methods (2026-12-22)
-- [ ] Home switch homing methods 8, 9, 12, 13, 24, 25, 28, 29: check the names on a drive before a machine uses one
+- [ ] Home switch homing methods 8, 9, 12, 13, 24, 25, 28, 29: check on a drive; the start refuses them until then
+- [x] 0.0.5 does not report a failed sled homing: stays as it is, the split server is the basis for the next version (2026-12-22)
+- [x] Axis features in place of a list of commands; both drives alike on failed homing, fault code 0, hold, failed exchange, fault and reference (2026-12-22)
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
 - [x] The device interface's section in the settled document (2026-12-22)
 - [x] Settled document: bus, port and conversion blocks as the draft has them (2026-12-22)

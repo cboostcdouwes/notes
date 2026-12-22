@@ -100,9 +100,13 @@ the cycle sends the value with its next exchange, up to 10 ms later. Here the an
 ![](server-write.svg)
 
 - The command waits in the port until the next cycle starts: up to one period.
-- That cycle takes it in step 3 and publishes its outcome in step 6. The front end answers its client from
-  the outcome, which names the cycle.
-- The written value leaves with the exchange of the cycle after.
+- That cycle takes it in step 3. A rejection is published in step 6 of the same cycle, and so is a write to
+  a virtual signal.
+- A value for a device leaves with the exchange of the next cycle. When the devices acknowledged that
+  exchange, that cycle publishes the outcome: applied. While exchanges fail the outcome waits.
+- The front end answers its client from the outcome.
+
+**Applied** means that the device on the ring received the value, or that the virtual signal holds it.
 
 The cycle answers, and not the front end, for two reasons:
 
@@ -227,8 +231,8 @@ pub enum Reason {
 ```
 
 A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on
-every drive. An axis has the commands its driver takes, or of those the ones its machine states it uses. A
-driver may come to take a command later, with a workaround of its own where its drive has no function for it.
+every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
+workaround of its own where its drive has no function for it.
 
 The channels:
 
@@ -307,7 +311,6 @@ pub struct Limits {
 | Analog output | Its counts | What may be commanded |
 | Axis | Position, speed, acceleration, each on its own | What may be commanded |
 | Measurement | The measured value | What the sensor can measure |
-| Virtual signal that holds a number | Its value | What a client may write |
 
 - Limits have two sources. A driver declares what its device fixes, in the device's values: such as
   an analog terminal's range. The machine states what its mechanics fix, on the signal
@@ -681,25 +684,22 @@ table for instance, has none there.
 ## 10. Virtual signals
 
 A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
-other, and how two function blocks do. It holds a value like any sensor or output does: on or off, a number, a
-measurement. Its kind follows from its initial value.
+other, and how two function blocks do. It is on or off, or holds a whole number. Its kind follows from its initial value.
 
 ```rust
 // Settled names: virtual_signal, client_writable. The rest is provisional.
 impl Config {
-    pub fn virtual_signal<T: SignalValue>(&mut self, name: &str, initial: T) -> NewVirtual<'_, T>;
+    pub fn virtual_signal<T: VirtualValue>(&mut self, name: &str, initial: T)
+        -> NewVirtual<'_, T::Handle>;             // T: bool or i32
 }
 
-impl<T: SignalValue> NewVirtual<'_, T> {
-    pub fn read_only(self) -> Virtual<T>;         // functions set it; a client's write is rejected
-    pub fn client_writable(self) -> Virtual<T>;   // a client's write is a command
+impl<H> NewVirtual<'_, H> {
+    pub fn read_only(self) -> H;                  // functions set it; a client's write is rejected
+    pub fn client_writable(self) -> H;            // a client's write is a command
 }
 
 let service = config.virtual_signal("Service", false).client_writable();
-let near = config
-    .virtual_signal("NearThreshold", 50)
-    .limits(Limits::between(0, 200))
-    .client_writable();
+let near = config.virtual_signal("NearThreshold", 50).client_writable();
 let ejected = config.virtual_signal("Ejected", 0).read_only();
 ```
 
@@ -923,7 +923,7 @@ pub struct TargetSetup<'a> {
 pub struct Capabilities {
     pub wraps: bool,                               // the drive starts its position over after every turn
     pub keeps_reference: bool,
-    pub commands: &'static [AxisCommandKind],      // the commands an axis takes
+    pub features: &'static [AxisFeature],          // what an axis can be used for
 }
 ```
 
@@ -939,7 +939,7 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
 - **A device refuses the start itself.** A configuration it cannot take is refused before the bus is
   touched. A process image it cannot work with is refused during start-up.
 - **What the machine states meets what the drive can do.** The machine states a rotary axis, a kept
-  reference or the commands it uses; the driver answers its capabilities. Where they do not meet, the start
+  reference or what it uses the axis for; the driver answers its capabilities. Where they do not meet, the start
   reports it. A command an axis lacks is rejected with the same reason on every drive.
 - **SDO while the cycle runs.** A driver asks without waiting and gets the answer in a later cycle; the
   mailbox thread carries the transfer out. One transfer per device at a time. A driver has no part that runs
@@ -1000,7 +1000,7 @@ config.limit(sled, Quantity::Acceleration, highest_acceleration);
 config.configure(sled, AxisSetup {
     mode: AxisMode::Linear,                // or Rotary { turn }
     keeps_reference: false,                // its reference holds while its power stage is off
-    commands: &[Home, MoveTo],             // what it is used with; empty: all its driver takes
+    features: &[Positioning],              // what it is used for; empty: all its driver has
     homing: Some(Homing { method, switch_speed, zero_speed, acceleration }),
     position_window: Some(250),            // how close to its target counts as there
 });
@@ -1016,7 +1016,7 @@ config.configure(sled, AxisSetup {
   nothing that would move it.
 - **Limits are the machine's.** It states the travel, the highest speed and the highest acceleration. A move
   outside them is rejected. A move that names no speed or acceleration is made at the highest. An axis whose
-  travel is not stated has none. No driver brings a highest speed of its own.
+  travel is not stated has none, and the start refuses a travel whose upper limit is not above its lower. No driver brings a highest speed of its own.
 - **A move by a distance** starts from where the axis's last move ends. The cycle works out its position, so
   every drive does it the same way.
 - **A rotary axis** starts its position over after every turn. A move to a position names the way round, or
@@ -1030,9 +1030,15 @@ config.configure(sled, AxisSetup {
   `HomeSwitchInTravel`. Their fields are explained in `ethercat-realtime/src/device.rs`. The start refuses a method the drive lacks. A method only one
   drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's
   table.
-- **An axis has the commands its driver takes**, or of those the ones its machine states. The start refuses
-  a machine that uses an axis with a command its driver lacks, and a command an axis lacks is rejected the
-  same way on every drive.
+- **Every axis can be enabled, disabled, homed, stopped, and reset after a fault.** The other commands belong
+  to a feature, which a drive may lack: `Positioning` (`MoveTo`, `MoveBy`, `Hold`, `Resume`), `MoveProfile`,
+  `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
+  start refuses a machine that uses an axis for a feature its driver lacks, and a command of a feature an axis
+  lacks is rejected the same way on every drive.
+- **While exchanges fail, an axis takes only `Stop` and `Disable`.** Nothing reaches the drive then. The first
+  exchange that works carries the stop or the disable, and not the interrupted move.
+- **A fault takes the reference**, also one the machine states as kept.
+- **A fault reset sent while the drive still reacts to the fault** waits until the drive is in the fault state.
 - **A kept reference is the machine's to state**, and a driver that cannot keep one stops the start: a drive
   that loses its position by itself is not overruled.
 - **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as

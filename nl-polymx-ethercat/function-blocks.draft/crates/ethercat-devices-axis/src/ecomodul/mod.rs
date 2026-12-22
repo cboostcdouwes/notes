@@ -12,7 +12,7 @@ pub use faults::ERRORS;
 pub use sim::SimEcomodul;
 
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
-use crate::interface::{Refused, declare_axis, derive_state, state};
+use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
 use crate::limits;
 use crate::power::PowerStage;
 use crate::speed_changes::SpeedChanges;
@@ -22,7 +22,7 @@ use crate::cia402::{
     HOMING, HOMING_ERROR, PROFILE_POSITION, QUICK_STOP, START, TARGET_REACHED, towards_operation,
 };
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason,
+    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason,
     SpeedChange, Value, axis_condition,
 };
 use ethercat_realtime::{
@@ -378,6 +378,7 @@ impl Reference {
         };
         let homing = homing.ok_or("the machine states no homing for the axis")?;
         let method = homing_number(homing.method)?;
+        cia402::refuse_unverified(homing.method)?;
         velocity("homing switch_speed", homing.switch_speed)?;
         match (uses_zero_speed(method), homing.zero_speed) {
             (true, Some(speed)) => velocity("homing zero_speed", speed)?,
@@ -1051,17 +1052,20 @@ impl Control {
     /// The controlword of one cycle: the walk up to Operation Enabled, and there the step of
     /// what is queued or running.
     fn controlword(&mut self, status: AxisStatus) -> u16 {
-        let reset_requested = self.power.take_reset();
         let state = status.state();
+        let reset = self.power.take_reset(state);
         let powered = matches!(
             state,
             Some(DriveState::OperationEnabled | DriveState::QuickStopActive)
         );
+        if status.is_faulted() {
+            self.homed = false;
+        }
         if self.power.observe(status.is_faulted(), powered) {
             self.drop_enable();
             // A fault stays latched until the application asks for a reset; a lost stage is
             // enabled again to continue.
-            return if reset_requested && state == Some(DriveState::Fault) {
+            return if reset {
                 FAULT_RESET
             } else {
                 DISABLE_VOLTAGE
@@ -1517,16 +1521,6 @@ fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -
     verified
 }
 
-/// The travel limits in increments: two different positions, or `None` for an axis without any.
-fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
-    match limits::travel(limits, "inc")? {
-        Some((min, max)) if min == max => Err(format!(
-            "position limits {min}..={max} inc must be two different positions"
-        )),
-        travel => Ok(travel),
-    }
-}
-
 /// The highest speed the machine states for an axis, in increments/s, where the drive's objects
 /// take it. A speed that is not stated is not limited: a move then names its own.
 fn highest_speed(limits: &[(Quantity, Limits)]) -> Result<Option<u32>, String> {
@@ -1540,35 +1534,29 @@ fn highest_speed(limits: &[(Quantity, Limits)]) -> Result<Option<u32>, String> {
     }
 }
 
-/// The commands an axis takes, a torque last: it is made as a share of the motor's rated
-/// current, so only an axis with that stated takes it.
-static COMMANDS: [AxisCommandKind; 10] = [
-    AxisCommandKind::Enable,
-    AxisCommandKind::Disable,
-    AxisCommandKind::Home,
-    AxisCommandKind::MoveTo,
-    AxisCommandKind::MoveProfile,
-    AxisCommandKind::Speed,
-    AxisCommandKind::Hold,
-    AxisCommandKind::Resume,
-    AxisCommandKind::ResetFault,
-    AxisCommandKind::Torque,
+/// What an axis can be used for, a torque last: it is made as a share of the motor's rated
+/// current, so only an axis with that stated has it.
+static FEATURES: [AxisFeature; 4] = [
+    AxisFeature::Positioning,
+    AxisFeature::MoveProfile,
+    AxisFeature::Speed,
+    AxisFeature::Torque,
 ];
 
 impl Device for Ecomodul {
     fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
         if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
-            axis.travel = travel(setup.limits)?;
+            axis.travel = limits::travel(setup.limits, "inc")?;
             let speed = highest_speed(setup.limits)?;
             let acceleration = limits::highest_acceleration(setup.limits)?;
             if let Some(control) = axis.control.as_mut() {
                 axis.reference = Some(Reference::of(setup.homing, &control.config)?);
                 control.state_highest(speed, acceleration);
                 control.keeps_reference = setup.keeps_reference;
-                capabilities.commands = match control.config.rated_current {
-                    Some(_) => &COMMANDS,
-                    None => &COMMANDS[..COMMANDS.len() - 1],
+                capabilities.features = match control.config.rated_current {
+                    Some(_) => &FEATURES,
+                    None => &FEATURES[..FEATURES.len() - 1],
                 };
             }
             capabilities.keeps_reference = true;
@@ -1639,10 +1627,8 @@ impl Device for Ecomodul {
         Ok(())
     }
 
-    /// The driver takes every command while the exchange fails, against the last status it
-    /// read; the motion control acts on it once the drive reports again.
-    fn accepts_without_exchange(&self, _target: Local, _value: &Value) -> bool {
-        true
+    fn accepts_without_exchange(&self, _target: Local, value: &Value) -> bool {
+        accepts_without_exchange(value)
     }
 
     fn encode(&mut self, outputs: &mut [u8]) {
@@ -2267,6 +2253,13 @@ mod tests {
     }
 
     #[test]
+    fn a_fault_takes_the_reference_at_once_also_where_the_machine_states_it_as_kept() {
+        let mut axis = keeping();
+        axis.cycle(FAULT, PROFILE_POSITION, 0);
+        assert!(!axis.motion().homed);
+    }
+
+    #[test]
     fn a_move_is_refused_until_the_axis_is_enabled_and_homed() {
         assert_eq!(movable().move_to(10), Err(Reason::Axis(AxisRefusal::NotEnabled)));
         assert_eq!(enabled().move_to(10), Err(Reason::Axis(AxisRefusal::NotHomed)));
@@ -2352,6 +2345,17 @@ mod tests {
         assert_eq!(controlwords, [DISABLE_VOLTAGE; 4]);
         assert!(!axis.motion().enabled, "a fault left the axis enabled");
         assert_eq!(axis.enable(), Err(AxisRefusal::Faulted), "enabled while faulted");
+    }
+
+    #[test]
+    fn a_reset_during_the_fault_reaction_is_sent_once_the_drive_is_in_the_fault_state() {
+        const FAULT_REACTION_ACTIVE: u16 = 0x000F;
+        let mut axis = enabled();
+        axis.cycle(FAULT_REACTION_ACTIVE, PROFILE_POSITION, 0);
+        axis.reset_fault().unwrap();
+        let states = [FAULT_REACTION_ACTIVE, FAULT, FAULT];
+        let controlwords = states.map(|state| axis.cycle(state, PROFILE_POSITION, 0).controlword);
+        assert_eq!(controlwords, [DISABLE_VOLTAGE, FAULT_RESET, DISABLE_VOLTAGE]);
     }
 
     #[test]
