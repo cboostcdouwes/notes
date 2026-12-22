@@ -1,7 +1,7 @@
 //! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
 //! moving, stops, faults, machine file errors and a bus failure.
 
-use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
+use ethercat_devices_drives::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
     AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
     Outcome, Quantity, Reason, SpeedChange, Value,

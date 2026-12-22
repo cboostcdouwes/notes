@@ -1434,3 +1434,58 @@ has the method. Answered in the chat: an axis without limits and an axis whose p
 things, the draft's `Endless` is the second, and a rename was proposed (**open**: the name). The list of
 2026-12-17 was checked against the code and answered in the chat.
 
+**SDO path accepted, rotary, diagrams, homing (2026-12-22).** You: "The SDO path looks good to me, I don't think
+this would cause any violation of the blocking or allocation rules. I suppose the diagrams in section 4 will
+have to be updated. Is there any use to specifying the PDI length manually at all? Rename the axis mode to
+rotary. I suppose there is still the question of an axis without an absolute position reference like a
+conveyor, but that would be for later if it's not too big of a change. Maybe it is already supported in the
+current design. Is there a fixed set of homing methods? It would be nice if all axes could use the same homing
+configuration, but it might be possible that the homing would have to change between commands, as one concept
+for the sled used homing on the inductive sensor, then homing on the backstop. How could I check the homing
+speed refusal? It might be possible to read the current server ethercat log over SSH, I'll open a connection.
+Try converting all drive units through the conversion layer. Does the official documentation support the
+EL4002 range? If so then it just becomes a driver detail. For the architecture, I'd like a diagram to show the
+driver communication, with all layers (conversion and what have you) and resolver shown." Done:
+`AxisMode::Rotary`, `AxisRefusal::NotRotary` (whole workspace passes); the cycle diagram and step 2 of
+section 4 have the drivers' SDO answers; `server-driver.puml` and `.svg` in section 4, "resolver" drawn as
+the binding from a target to its device (Claude's reading); the communication diagram no longer says "not
+reviewed" of the path; the EL4002's comment names Beckhoff's EL40xx documentation (full scale 32767) and
+it is off the list of what was left. Simplification candidate 6 is off. Not built, proposed in the chat: the
+drive units still in the drives' tables (position window, homing speeds) through the conversion, as part of
+one homing configuration for every drive. **Open**: that proposal; whether the PDI length stays one generous
+number.
+
+**A group of commands (2026-12-22).** You: "There was a concept for grouping commands from the frontend so that it
+knows all are applied at the same time, would it be sufficient to let the frontend query the remaining queue
+space, then wait for a large enough gap to insert all commands at once?" Answered in the chat: enough for the
+group to be queued whole, not for one cycle to take it whole, and not for all-or-nothing. Recorded under
+section 6 of `server-architecture.unsettled.md`. **Open.**
+
+**PDI maximum, homing later, the rig's log, a block of commands (2026-12-22).** You: "Set the higher fixed maximum
+PDI. For the homing interface, would it be bad to leave the multiple homing methods for now? Would that change
+the port later as a breaking change? The SSH connection is open. Does the queue not allow pushing an entire
+array of items atomically?" Done: `PDI_LEN` is 1024. Read on the rig, changing nothing there: the log of the
+0.0.5 server container. Every start has one SDO abort "attempt to write to a read only object" from the
+iX7NH, between the halt option's line and the encoder output's line, and no line of 0.0.5's that a refused
+0x6099 write would make. So the drive takes the homing speeds, and the abort is the sync mode write on 0x1C32:01
+or 0x1C33:01, the two unlogged writes in that stretch. The simulated iX7NH now takes 0x6099 and the driver's
+comment no longer says the drive refuses it; the whole workspace passes. Answered in the chat: leaving several
+homings per axis for later is fine, and adding the choice to `Home` later is a change at every place that
+builds or matches `Home`; the queue takes a block all or none (`write_chunk_uninit`, `commit_all`), read in the
+library's source. **Open**: the homing configuration in the axis's units, one per axis.
+
+**One drives crate, the whole queue per cycle, libraries (2026-12-22).** You: "Would it be possible to move the
+shared axis drivers into one crate now? Would it be better to combine both drives into that one crate, as
+there are only two drives currently? I'm thinking it might be better to use some sort of double buffered queue
+system, so that one cycle always takes an entire queue instead of a maximum number of commands. The refusals
+are accepted as part of the design, if it ever becomes a problem then it will be redesigned." Then: "I've
+noticed the current code is very light on library use, could other libraries be used to simplify and/or shrink
+the current code?" Built, not reviewed: a cycle takes every queued command; `Commands::submit_all` queues a
+group all or none; the command queue holds `max_commands_per_period`; no command is taken while the events
+queue lacks room for every outcome; one queue with its block write, no second buffer (Claude's choice of
+mechanism). Three tests rewritten for the new rules, three added; four deliberate faults each failed a test;
+the whole workspace passes. `server-architecture.md` (the port's channels and `submit_all`) and the
+communication diagram follow. This replaces your rule of 2026-12-17 for the command queue: full now means the
+front end has more than one cycle takes. Answered in the chat, nothing built: one crate for both drives, and
+where libraries could replace hand-written code. **Open**: both.
+

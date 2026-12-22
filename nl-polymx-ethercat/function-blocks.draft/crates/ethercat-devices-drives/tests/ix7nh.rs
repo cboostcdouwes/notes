@@ -2,7 +2,7 @@
 //! faults and a bus failure.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
+use ethercat_devices_drives::ix7nh::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::{
     AxisCommand, AxisReading, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity,
     Reason, SpeedChange, Value,

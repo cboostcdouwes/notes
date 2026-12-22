@@ -6,6 +6,13 @@
 //! target, in the drive's increments. An axis without a signal is mapped and read but never
 //! powered.
 
+mod faults;
+mod sim;
+
+pub use faults::ERRORS;
+pub use sim::SimEcomodul;
+
+use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use ethercat_port::{
     AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
     Quantity, Reason, SpeedChange, TargetKind, Value, axis_condition,
@@ -433,22 +440,30 @@ impl DriveState {
     }
 }
 
-/// What one axis reported in the last exchange.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What one axis reported in the last exchange: its slice of the input image, in the order of
+/// [`TX_ENTRIES`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, EtherCrabWireRead)]
+#[wire(bytes = 13)]
 struct AxisStatus {
     /// Statusword (0x6041), kept raw beside the decoded state: its mode-specific bits (Target
     /// Reached, Setpoint Acknowledge, Following Error) are not part of the state.
+    #[wire(bytes = 2)]
     statusword: u16,
     /// Modes of Operation Display (0x6061).
+    #[wire(bytes = 1)]
     mode: i8,
     /// Position Actual Value (0x6064), in encoder increments.
+    #[wire(bytes = 4)]
     position: i32,
     /// Velocity Actual Value (0x606C), in the drive's raw unit.
+    #[wire(bytes = 4)]
     velocity: i32,
     /// Error Code (0x603F): the DS402 code of the axis's fault, which the profile's fault rows
     /// explain.
+    #[wire(bytes = 2)]
     error_code: u16,
 }
+const _: () = assert!(AxisStatus::PACKED_LEN == TX_BYTES);
 
 impl AxisStatus {
     /// The CiA-402 state, or `None` for a statusword that does not encode one.
@@ -463,16 +478,9 @@ impl AxisStatus {
 }
 
 /// Decode one axis's slice of the input image, or `None` if the image is too short to hold
-/// it. Bounds-checked rather than indexed, so a short image cannot panic inside the cycle.
+/// it, so a short image cannot panic inside the cycle.
 fn decode_axis(image: &[u8]) -> Option<AxisStatus> {
-    let bytes: &[u8; TX_BYTES] = image.get(..TX_BYTES)?.try_into().ok()?;
-    Some(AxisStatus {
-        statusword: u16::from_le_bytes([bytes[0], bytes[1]]),
-        mode: bytes[2] as i8,
-        position: i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]),
-        velocity: i32::from_le_bytes([bytes[7], bytes[8], bytes[9], bytes[10]]),
-        error_code: u16::from_le_bytes([bytes[11], bytes[12]]),
-    })
+    AxisStatus::unpack_from_slice(image).ok()
 }
 
 /// What the master sends one axis in a cycle.
@@ -491,6 +499,29 @@ struct Command {
     target_current: i16,
 }
 
+/// One axis's slice of the output image, in the order of [`RX_ENTRIES`].
+#[derive(EtherCrabWireWrite)]
+#[wire(bytes = 25)]
+struct AxisOutputs {
+    #[wire(bytes = 2)]
+    controlword: u16,
+    #[wire(bytes = 4)]
+    target: i32,
+    #[wire(bytes = 1)]
+    mode: i8,
+    #[wire(bytes = 4)]
+    velocity: u32,
+    #[wire(bytes = 4)]
+    acceleration: u32,
+    #[wire(bytes = 4)]
+    deceleration: u32,
+    #[wire(bytes = 4)]
+    target_velocity: i32,
+    #[wire(bytes = 2)]
+    target_current: i16,
+}
+const _: () = assert!(AxisOutputs::PACKED_LEN == RX_BYTES);
+
 impl Command {
     /// Power stage off, for an axis without motion control. Every value is one its object
     /// takes; the drive acts on none of them outside Operation Enabled.
@@ -504,20 +535,20 @@ impl Command {
         target_current: 0,
     };
 
-    /// Write this axis's slice of the output image, in the order of [`RX_ENTRIES`].
-    /// Bounds-checked like `decode_axis`.
+    /// Write this axis's slice of the output image. An image too short to hold it is left as
+    /// it is.
     fn encode(&self, image: &mut [u8]) {
-        let Some(bytes) = image.get_mut(..RX_BYTES) else {
-            return;
+        let outputs = AxisOutputs {
+            controlword: self.controlword,
+            target: self.target,
+            mode: self.mode,
+            velocity: self.velocity,
+            acceleration: self.ramp,
+            deceleration: self.ramp,
+            target_velocity: self.target_velocity,
+            target_current: self.target_current,
         };
-        bytes[0..2].copy_from_slice(&self.controlword.to_le_bytes());
-        bytes[2..6].copy_from_slice(&self.target.to_le_bytes());
-        bytes[6] = self.mode as u8;
-        bytes[7..11].copy_from_slice(&self.velocity.to_le_bytes());
-        bytes[11..15].copy_from_slice(&self.ramp.to_le_bytes());
-        bytes[15..19].copy_from_slice(&self.ramp.to_le_bytes());
-        bytes[19..23].copy_from_slice(&self.target_velocity.to_le_bytes());
-        bytes[23..25].copy_from_slice(&self.target_current.to_le_bytes());
+        let _ = outputs.pack_to_slice(image);
     }
 }
 
@@ -1901,7 +1932,7 @@ impl Factory for EcomodulFactory {
             // Below 16 the drive's value would be 0, which it does not take.
             binder.limit(target, Quantity::Acceleration, at_least(16));
             binder.unit(target, "inc");
-            binder.fault_codes(target, &crate::ecomodul_faults::ERRORS);
+            binder.fault_codes(target, &faults::ERRORS);
             let conditions = Conditions {
                 drive_fault: binder.condition_of(target, axis_condition::DRIVE_FAULT),
                 homing_failed: binder.condition_of(target, axis_condition::HOMING_FAILED),

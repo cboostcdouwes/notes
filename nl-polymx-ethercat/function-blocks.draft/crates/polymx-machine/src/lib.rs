@@ -9,8 +9,8 @@ use ethercat_devices_beckhoff::{
     Ek1960Factory, El6224Factory, SimEk1960, SimEl6224, SimTerminal, Terminals,
 };
 use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
-use ethercat_devices_jat::{EcomodulFactory, SimEcomodul};
-use ethercat_devices_ls::{Ix7nhFactory, SimIx7nh};
+use ethercat_devices_drives::ecomodul::{EcomodulFactory, SimEcomodul};
+use ethercat_devices_drives::ix7nh::{Ix7nhFactory, SimIx7nh};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{AxisSetup, Config, Linear, SimDevice, functions};

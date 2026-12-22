@@ -7,31 +7,21 @@ use std::thread::{self, Thread};
 
 pub type SdoReply = Result<Vec<u8>, MailboxError>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MailboxError {
-    /// The request queue is full; the request was not sent.
+    /// The request was not sent.
+    #[error("the mailbox queue is full")]
     Full,
-    /// The mailbox thread has ended.
+    #[error("the mailbox thread has ended")]
     Closed,
+    #[error("no device at that ring position")]
     NoSuchDevice,
     /// The device refused, with its SDO abort code.
+    #[error("SDO abort {0:#010x}")]
     Abort(u32),
+    #[error("bus: {0}")]
     Bus(String),
 }
-
-impl std::fmt::Display for MailboxError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            MailboxError::Full => f.write_str("the mailbox queue is full"),
-            MailboxError::Closed => f.write_str("the mailbox thread has ended"),
-            MailboxError::NoSuchDevice => f.write_str("no device at that ring position"),
-            MailboxError::Abort(code) => write!(f, "SDO abort {code:#010x}"),
-            MailboxError::Bus(error) => write!(f, "bus: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for MailboxError {}
 
 /// A read-only SDO request. Clients get no write path.
 pub struct MailboxRequest {

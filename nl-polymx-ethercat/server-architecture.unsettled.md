@@ -56,19 +56,20 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
   - `Binder::period`: a driver counts its timeouts in the machine's period.
 - **Built, not reviewed**: `Bus::pdi_len` (you, 2026-12-22: "Change the bus trait to include the PDI
   length."). A bus states how many bytes of process data one exchange carries, and the start refuses a ring
-  that needs more. Both rings carry the same number (`PDI_LEN` in `ethercat-realtime/src/bus/mod.rs`, 0.0.5's
-  value), so a ring too large for the real one fails on the simulated one; a test can give the simulated ring
-  another (`SimHandle::set_pdi_len`). **Open**: whether a machine chooses the number, which needs the real
-  bus's type to take it at build time. The real bus's `MAX_SUBDEVICES` is a fixed number of the same kind.
-- **Built, not reviewed**: SDO for a driver during a period (you, 2026-12-18: "Drivers should probably have
-  access to SDO."). Drawn in `server-communication.svg`, in section 5 of `server-architecture.md`. `DeviceIo::sdo_read` and `sdo_write` never wait; the mailbox thread carries the transfer
+  that needs more. Both rings carry the same number (`PDI_LEN` in `ethercat-realtime/src/bus/mod.rs`), so a
+  ring too large for the real one fails on the simulated one; a test can give the simulated ring another
+  (`SimHandle::set_pdi_len`). The number is one generous maximum that no machine states (you, 2026-12-22:
+  "Set the higher fixed maximum PDI."). The real bus's `MAX_SUBDEVICES` is a fixed number of the same kind,
+  not raised.
+- SDO for a driver during a period: the path is **accepted** by you (2026-12-22: "The SDO path looks good to
+  me, I don't think this would cause any violation of the blocking or allocation rules."), and is in sections
+  4 and 5 of `server-architecture.md`. The code is **built, not reviewed**. `DeviceIo::sdo_read` and `sdo_write` never wait; the mailbox thread carries the transfer
   out; `Device::sdo_done` gets the answer in a later period (`ethercat-realtime/src/runtime/device_mail.rs`).
   - One transfer per device at a time, at most `SDO_BYTES` bytes, only to the device's own object
     dictionary. A driver may write.
   - The mailbox thread serves the devices before the front end's requests.
   - Not built: a second half of a driver that runs on the mailbox thread and may block.
-  - No driver uses it; one test device does (`ethercat-testkit/tests/device_sdo.rs`). It is candidate 6 in
-    section 9.
+  - No driver uses it; one test device does (`ethercat-testkit/tests/device_sdo.rs`).
   - Known limits, accepted by you on 2026-12-18, none covered by a test:
     - Devices that each ask again as soon as they are answered keep the front end's requests unserved.
     - A mailbox thread that has ended leaves every asking device pending, and nobody is told.
@@ -84,7 +85,7 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 Decided by you on 2026-12-21: the axis interface is opaque. Users do not think about which drive they have,
 a driver implements as much of the interface as it can, and two drives with the same capabilities can be
 swapped by editing the machine file. Everything below is how the draft does that, on the iX7NH
-(`ethercat-devices-ls/src/ix7nh.rs`) and the ECOMODUL (`ethercat-devices-jat/src/ecomodul.rs`).
+(`ethercat-devices-drives/src/ix7nh/`) and the ECOMODUL (`ethercat-devices-drives/src/ecomodul/`).
 
 ### What the machine states about an axis
 
@@ -107,7 +108,7 @@ description for clients.
   - The list is the machine's where it states one, else the driver's.
   - A stop needs no stating. A move by a distance is there where the driver takes a move to a position.
   - The ECOMODUL takes a torque only on an axis whose `rated_current` is stated.
-- `mode`: see *An endless axis*.
+- `mode`: see *A rotary axis*.
 
 ### The power stage
 
@@ -137,23 +138,21 @@ nothing that would move it is taken, `Home` included. A faulted axis answers `Fa
   a move.
 - `Linear::ratio`: the drive's units per so many units, for a gear. Readings are rounded to the nearest.
 
-### An endless axis
+### A rotary axis
 
 **Built, not reviewed** (you, 2026-12-17: the machine determines the modulo, as an axis mode; 2026-12-21: only
 a drive with the capability has one; 2026-12-22: a direction per command, names accepted):
 
-- `AxisMode::Endless { turn }`. The position reads within one turn; a move by a distance turns that far. A
+- `AxisMode::Rotary { turn }` (named so by you on 2026-12-22; an axis without limits is a linear one with no
+  stated travel). The position reads within one turn; a move by a distance turns that far. A
   move with speed changes is refused.
 - `AxisCommand::MoveTo { .., direction: Option<Direction> }`, `Direction::{Shortest, Positive, Negative}` in
   the port. Without a direction the move goes the shorter way. A guard sees the direction. The driver gets the
   move without one: the cycle has made the way round into the position the drive counts to.
-- A direction on an axis that does not turn without end is rejected, `AxisRefusal::NotEndless` (the reason's
-  name is Claude's).
+- A direction on an axis that is not rotary is rejected, `AxisRefusal::NotRotary`.
 - **Open**: a drive that picks the way round by an object of its own (CiA 402's positioning option code
   0x60F2, from the standard, seen on no drive) needs the direction itself. The cycle would then leave it on
   the command for a driver that says so; today no driver can.
-- "Rotary" and "endless" are one thing in the draft: the mode is `AxisMode::Endless`, the private conversion
-  behind it is named `Rotary`, and tests say "rotary axis".
 - A driver answers whether its drive starts the position over itself (`Taken::wraps`). Where it does not, the
   start reports a problem of the configuration. The ECOMODUL does not.
 - The iX7NH does: modulo mode 4 and the turn as modulo factor, stored in the drive. Both take effect at the
@@ -215,7 +214,6 @@ conversion):
 Left as they are:
 
 - iX7NH: the sync mode is written as free run. The draft's bus has no distributed clocks.
-- EL4002: the range of counts is the terminal's, not a machine's.
 - In a drive's table, in drive units: the iX7NH's position window and homing speeds, the ECOMODUL's homing
   speeds. A machine crate converts them itself.
 
@@ -243,14 +241,14 @@ declares.
   unpowered axis given speed 0 in the process data.
 - iX7NH: what it does on a disable in motion; the modulo function, on any drive; the simulated drive's
   behaviour in the cyclic velocity and torque modes.
-- Whether the iX7NH refuses the homing speeds. The manual gives 0x6099:01 and :02 as writable; 0.0.5's code
-  comment says the drive refuses them; 0.0.5's `docs/knowledge/hardware-qualification.md` (HQ-08) records one
-  abort per start without naming the object. One start of the draft on the rig names it. The simulated drive
-  refuses 0x6099.
+- Which iX7NH start-up write the drive refuses: the sync mode on 0x1C32:01 or on 0x1C33:01. The rig's log of
+  0.0.5 (read 2026-12-22) has one abort per start between the halt option and the encoder output, where only
+  those two writes go unlogged. It has no refusal of the homing speeds (0x6099), which 0.0.5 would log; 0.0.5's
+  code comment that the drive refuses them is wrong, and the simulated drive takes them since that day.
 
 ### Open
 
-- Turning at a speed on an endless axis: the manual says the iX7NH's modulo holds in profile position mode
+- Turning at a speed on a rotary axis: the manual says the iX7NH's modulo holds in profile position mode
   only.
 - A guard that limits positions has to know `MoveBy` too, or get the position a move ends at from the cycle.
 - Nothing holds a followed axis within its travel: a speed has no end the cycle can check.
@@ -258,8 +256,16 @@ declares.
 - No torque limit is declared by the iX7NH driver, and none reaches the drive as a backstop.
 - An axis whose travel is not stated gets no software limit written. Whether the drive's stored one has to
   be switched off is not looked up.
+- An axis without a position reference, such as a conveyor (you, 2026-12-22: for later). Today it is a linear
+  axis with no stated travel that follows a speed; both drivers still want a homed axis first, and the
+  drive's position counter runs full.
+- One homing configuration for every drive (you, 2026-12-22). Today each drive's table has its own homing
+  keys, in drive units. Proposed in the chat, not built.
+- A homing chosen per command, for an axis that homes in two stages (you, 2026-12-22: can wait). `Home` takes
+  no argument today; a choice later changes that command for whoever builds or matches it.
 - Shared code for the two axis drivers: the power stage, hold and resume, speed changes and homing are
-  implemented once in each.
+  implemented once in each. Both are in one crate since 2026-12-22 (you: "Do the axis merge."), a module
+  each; nothing is shared between the two yet.
 
 ### Not in the draft
 
@@ -321,12 +327,19 @@ conversion for an analog signal or a measurement, such as a calibration curve, u
 
 - **Open**: what "applied" means. Built: carried by an exchange the devices acknowledged. It says nothing
   about the target's level after the function blocks ran.
-- **Built, not reviewed** (you, 2026-12-17: queue sizes from the maximum unprocessed cycles, a full queue is an
-  error): `RealtimeConfig::max_unprocessed_periods` sizes both queues together with
-  `max_commands_per_period`; the event queue also counts one change per reporting target per period
-  (`ethercat-realtime/src/runtime/mod.rs`). **Open**: what the error is beyond a submit returning `Full` and
-  a dropped change being counted; whether one number for both directions is meant.
-- **Open**: one write, or a group of writes taken in one cycle or not at all.
+- **Built, not reviewed** (you, 2026-12-22: "one cycle always takes an entire queue instead of a maximum number
+  of commands", and refusals within a group "are accepted as part of the design"): a cycle takes every
+  command that is queued when its command step starts, and `Commands::submit_all` queues a group all or none
+  (`ethercat-port/src/channels.rs`). Claude's choices:
+  - No second buffer: the one queue's block write makes a group appear whole, and the cycle takes what is
+    queued at that moment.
+  - The command queue holds `RealtimeConfig::max_commands_per_period`, which is now the bound on a cycle's
+    work. A full command queue is therefore no longer "the cycle fell behind" (your rule of 2026-12-17) but
+    "the front end has more than one cycle takes"; it waits a cycle.
+  - While the events queue has no room for an outcome of every queued command, the cycle takes none, so a
+    group is never split.
+  - `max_unprocessed_periods` sizes the events queue only, with one change per reporting target per period.
+  **Open**: what a full events queue triggers beyond a dropped change being counted.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.
 
@@ -372,6 +385,17 @@ Claude's.
 - `runtime/priority.rs` holds all of the crate's `unsafe`.
 - New code: `Cycle::new` and `MailboxServer::new`.
 
+**Built, not reviewed**, libraries (you, 2026-12-22: `ethercrab-wire`, `thread-priority`, `thiserror`, and
+`proptest` "to test behavior instead of specific cases"):
+
+- `thiserror`: the five error types of the port, the realtime crate and the machine-file crate.
+- `thread-priority`: the scheduling policy and priority of a thread. One `unsafe` block is left in
+  `runtime/priority.rs`, for the memory lock and the core pinning, which that library does not have.
+- `ethercrab-wire`: the four process data layouts of the two drive drivers, as structs. The drivers grew by
+  about 65 lines for it, and its own documentation calls it experimental. The simulated drives keep their
+  own byte handling, so that a wrong layout is not wrong on both sides.
+- `proptest`: the conversions' rules that hold for every value, and the command queue's rule.
+
 **Open**: the candidates of 2026-12-21 that are left. Line numbers are code lines without comments, blank
 lines and tests, counted that day.
 
@@ -379,12 +403,12 @@ lines and tests, counted that day.
 |---|---|---|---|
 | 4 | One record per target in place of the parallel lists in `Core` and `Cycle` | 30 | Nothing |
 | 5 | Sequences (`Config::sequence`, `SequenceIo`, `NextCycle`) | 60 | A wait in a function block becomes a counter in `on_cycle`. You asked for them on 2026-12-16. |
-| 6 | SDO for a driver during a period | 190 | Nothing today: no driver uses it |
 | 8 | Conversions as a closed set (`Inverted`, `Linear`) | 60 | A nonlinear axis would change the crate. Not recommended. |
 
 - Candidate 5 also removes why `Io` is an `Rc<RefCell<Core>>`: the 12 `borrow()` sites, the rule that no
   borrow is alive across a function call, and the cycle being built on its own thread.
-- Candidate 7, removing the way round on an endless axis, is off: you asked for a direction per command on
+- Candidate 6, removing SDO for a driver during a period, is off: you accepted the path on 2026-12-22.
+- Candidate 7, removing the way round on a rotary axis, is off: you asked for a direction per command on
   2026-12-22, which keeps it in the server.
 
 Looked at and left: a move by a distance in the drivers (rounds every step separately, so repeated moves

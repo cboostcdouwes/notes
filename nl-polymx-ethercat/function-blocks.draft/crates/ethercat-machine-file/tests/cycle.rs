@@ -368,51 +368,30 @@ fn missed_periods_are_counted_in_the_state() {
 }
 
 #[test]
-fn the_command_queue_holds_what_the_cycle_takes_in_the_periods_it_may_leave_unprocessed() {
+fn a_period_takes_every_queued_command_and_the_queue_holds_no_more_than_one_period_takes() {
     let config = RealtimeConfig {
         max_commands_per_period: 4,
-        max_unprocessed_periods: 8,
         ..RealtimeConfig::default()
     };
     let mut rig = Rig::start(clamp(), clamp_ring(), &config).unwrap();
     rig.step();
     let target = rig.port.description.target("Lamp").unwrap();
-    let mut accepted = Vec::new();
-    for id in 0..100 {
-        if rig
-            .port
-            .commands
-            .submit(ethercat_port::Command {
-                id,
-                target,
-                value: ON,
-            })
-            .is_ok()
-        {
-            accepted.push(id);
-        }
-    }
-    assert_eq!(
-        accepted.len(),
-        config.max_commands_per_period * config.max_unprocessed_periods,
-        "the rest was refused with Full"
-    );
+    let submit = |rig: &mut Rig, ids: std::ops::Range<u64>| -> Vec<u64> {
+        let command = |id| ethercat_port::Command { id, target, value: ON };
+        ids.filter(|id| rig.port.commands.submit(command(*id)).is_ok()).collect()
+    };
+    let first = submit(&mut rig, 0..100);
+    assert_eq!(first.len(), config.max_commands_per_period, "the rest was refused with Full");
 
     rig.step();
-    let after_one = rig.sim.exchanges();
-    rig.steps(accepted.len() / 4 + 1);
-    assert!(rig.sim.exchanges() > after_one);
-    let applied = accepted
-        .iter()
-        .filter(|id| rig.outcome(**id) == Some(Outcome::Applied))
-        .count();
-    assert_eq!(applied, accepted.len());
-    let first_period = accepted.iter().map(|id| rig.outcomes[id].1).min().unwrap();
-    let in_first = accepted
-        .iter()
-        .filter(|id| rig.outcomes[*id].1 == first_period)
-        .count();
-    assert_eq!(in_first, 4, "at most four commands per period");
+    let second = submit(&mut rig, 100..200);
+    assert_eq!(second.len(), config.max_commands_per_period, "the period emptied the queue");
+    rig.steps(2);
+    for together in [first, second] {
+        let periods: Vec<u64> = together.iter().map(|id| rig.outcomes[id].1).collect();
+        assert!(together.iter().all(|id| rig.outcome(*id) == Some(Outcome::Applied)));
+        assert!(periods.iter().all(|period| *period == periods[0]), "{periods:?}");
+    }
 }
 
 #[test]

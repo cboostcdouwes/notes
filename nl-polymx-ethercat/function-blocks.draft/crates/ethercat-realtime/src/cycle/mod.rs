@@ -41,7 +41,6 @@ pub struct Cycle<B: Bus> {
     period: u64,
     ring_matches: bool,
     bus_state: BusState,
-    max_commands: usize,
 }
 
 struct Pending {
@@ -61,7 +60,6 @@ impl<B: Bus> Cycle<B> {
         kinds: Vec<TargetKind>,
         reported: Vec<Value>,
         ring_matches: bool,
-        max_commands: usize,
         outcomes: usize,
     ) -> Cycle<B> {
         let core = Rc::new(RefCell::new(core));
@@ -98,7 +96,6 @@ impl<B: Bus> Cycle<B> {
             period: 0,
             ring_matches,
             bus_state: BusState::default(),
-            max_commands,
         }
     }
 
@@ -185,13 +182,12 @@ impl<B: Bus> Cycle<B> {
         }
     }
 
-    /// Step 3: at most `max_commands` commands, each put to the `on_command` functions before
-    /// it reaches its target.
+    /// Step 3: every command that is queued when the step starts, each put to the `on_command`
+    /// functions before it reaches its target. One that is submitted later waits for the next
+    /// cycle.
     fn apply_commands(&mut self, period: u64) {
-        for _ in 0..self.max_commands {
-            let Some(command) = self.port.pop_command() else {
-                break;
-            };
+        self.port.take_commands();
+        while let Some(command) = self.port.pop_command() {
             match self.apply(&command) {
                 Ok(Carried::Now) => self.port.outcome(command.id, Outcome::Applied, period),
                 Ok(Carried::NextExchange) => self.pending.push(Pending {

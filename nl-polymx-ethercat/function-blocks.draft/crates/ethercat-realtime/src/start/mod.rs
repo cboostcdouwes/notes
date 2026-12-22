@@ -23,30 +23,16 @@ use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum StartError {
     /// The configuration doesn't hold together. Lists every problem.
+    #[error("{} configuration problem(s): {}", .0.len(), .0.join("; "))]
     Config(Vec<String>),
+    #[error("bus: {0}")]
     Bus(String),
+    #[error("realtime setup: {0}")]
     Realtime(String),
 }
-
-impl std::fmt::Display for StartError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            StartError::Config(errors) => write!(
-                f,
-                "{} configuration problem(s): {}",
-                errors.len(),
-                errors.join("; ")
-            ),
-            StartError::Bus(error) => write!(f, "bus: {error}"),
-            StartError::Realtime(error) => write!(f, "realtime setup: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for StartError {}
 
 /// What [`build`] returns: the cycle, the front end's port, and the mailbox server that
 /// answers the port's SDO requests and carries out the devices' SDO transfers.
@@ -311,7 +297,6 @@ pub fn build<B: Bus>(
         kinds,
         reported,
         ring_matches,
-        realtime.max_commands_per_period,
         capacities.events,
     );
     Ok(Started {

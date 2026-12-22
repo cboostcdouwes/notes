@@ -1,4 +1,5 @@
 use ethercat_port::*;
+use proptest::prelude::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -47,17 +48,53 @@ fn small(commands: usize, events: usize) -> (Port, CycleEnd, MailboxEnd) {
     )
 }
 
+/// Every command the cycle takes now, by id.
+fn taken(cycle: &mut CycleEnd) -> Vec<CommandId> {
+    cycle.take_commands();
+    std::iter::from_fn(|| cycle.pop_command()).map(|c| c.id).collect()
+}
+
 #[test]
 fn a_command_refused_with_full_never_reaches_the_cycle() {
     let (mut port, mut cycle, _mailbox) = small(2, 8);
     port.commands.submit(command(1)).unwrap();
     port.commands.submit(command(2)).unwrap();
     assert_eq!(port.commands.submit(command(3)), Err(Full));
+    assert_eq!(taken(&mut cycle), [1, 2]);
+}
 
-    let popped: Vec<_> = std::iter::from_fn(|| cycle.pop_command())
-        .map(|c| c.id)
-        .collect();
-    assert_eq!(popped, [1, 2]);
+#[test]
+fn commands_submitted_together_are_queued_all_or_none() {
+    let (mut port, mut cycle, _mailbox) = small(3, 8);
+    let together = [command(2), command(3), command(4)];
+    port.commands.submit(command(1)).unwrap();
+    assert_eq!(port.commands.submit_all(&together), Err(Full));
+    assert_eq!(taken(&mut cycle), [1], "none of the three was queued");
+    port.commands.submit_all(&together).unwrap();
+    assert_eq!(taken(&mut cycle), [2, 3, 4]);
+}
+
+#[test]
+fn a_command_submitted_after_a_cycle_took_its_commands_waits_for_the_next() {
+    let (mut port, mut cycle, _mailbox) = small(4, 8);
+    port.commands.submit(command(1)).unwrap();
+    assert_eq!(cycle.take_commands(), 1);
+    port.commands.submit(command(2)).unwrap();
+    assert_eq!(cycle.pop_command().map(|c| c.id), Some(1));
+    assert!(cycle.pop_command().is_none());
+    assert_eq!(taken(&mut cycle), [2]);
+}
+
+#[test]
+fn no_command_is_taken_while_the_events_queue_lacks_room_for_every_outcome() {
+    let (mut port, mut cycle, _mailbox) = small(2, 2);
+    cycle.changed(0, Value::Digital(true), 1);
+    port.commands.submit_all(&[command(1), command(2)]).unwrap();
+    assert_eq!(taken(&mut cycle), [], "room for one outcome, and two commands");
+
+    cycle.publish();
+    assert_eq!(port.updates.wait().unwrap().events.count(), 1);
+    assert_eq!(taken(&mut cycle), [1, 2]);
 }
 
 #[test]
@@ -111,17 +148,14 @@ fn a_dropped_change_is_counted() {
 }
 
 #[test]
-fn the_outcome_of_a_popped_command_is_never_dropped() {
-    let (mut port, mut cycle, _mailbox) = small(4, 2);
-    for id in 0..4 {
+fn the_outcome_of_a_taken_command_is_never_dropped() {
+    let (mut port, mut cycle, _mailbox) = small(2, 2);
+    for id in 0..2 {
         port.commands.submit(command(id)).unwrap();
     }
+    assert_eq!(cycle.take_commands(), 2);
     let first = cycle.pop_command().unwrap();
     let second = cycle.pop_command().unwrap();
-    assert!(
-        cycle.pop_command().is_none(),
-        "no slot left to reserve, so nothing more is popped"
-    );
 
     // The reader stalls: changes find only reserved slots and are dropped.
     for period in 0..10 {
@@ -163,4 +197,48 @@ fn a_full_mailbox_refuses_the_request() {
         port.mailbox.sdo_read(1, 0x1018, 2).err(),
         Some(MailboxError::Full)
     );
+}
+
+#[derive(Debug, Clone)]
+enum Step {
+    /// The front end submits so many commands together.
+    Submit(u64),
+    /// The cycle takes its commands, reports their outcomes, and the front end reads them.
+    Cycle,
+}
+
+proptest! {
+    #[test]
+    fn a_cycle_takes_every_accepted_submission_whole_and_in_the_order_submitted(
+        steps in prop::collection::vec(
+            prop_oneof![(1u64..=4).prop_map(Step::Submit), Just(Step::Cycle)],
+            1..60,
+        ),
+    ) {
+        let (mut port, mut cycle, _mailbox) = small(8, 8);
+        let mut next = 0;
+        let mut accepted: Vec<CommandId> = Vec::new();
+        for step in steps {
+            match step {
+                Step::Submit(count) => {
+                    let together: Vec<Command> = (next..next + count).map(command).collect();
+                    next += count;
+                    if port.commands.submit_all(&together).is_ok() {
+                        accepted.extend(together.iter().map(|command| command.id));
+                    }
+                }
+                Step::Cycle => {
+                    let ids = taken(&mut cycle);
+                    prop_assert_eq!(&ids, &accepted);
+                    accepted.clear();
+                    for id in &ids {
+                        cycle.outcome(*id, Outcome::Applied, 0);
+                    }
+                    cycle.publish();
+                    let outcomes = port.updates.wait().unwrap().events.count();
+                    prop_assert_eq!(outcomes, ids.len());
+                }
+            }
+        }
+    }
 }

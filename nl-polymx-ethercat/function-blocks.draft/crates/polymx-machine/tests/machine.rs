@@ -2,7 +2,7 @@
 //! machine file translated from the 0.0.5 server's own files.
 
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
-use ethercat_devices_ls::SimIx7nh;
+use ethercat_devices_drives::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,

@@ -68,7 +68,7 @@ Every period the cycle thread does six steps, always in this order (*One cycle*)
 1. **Exchange.** One process-data exchange with the whole ring.
 2. **Decode.** Each driver reads its device's input bytes and updates its readings. If the exchange failed,
    no device is decoded. Readings that come from the ring then count as not known, and keep the period they
-   were last fresh in.
+   were last fresh in. Then each driver gets the answer to its SDO transfer, where one came.
 3. **Commands.** Each queued command passes the checks and the guards, then goes to its target (section 3).
 4. **Cycle functions and sequences**, in the order the machine added them. They also run when the exchange
    failed.
@@ -90,7 +90,12 @@ running when no command arrives and when the front end stalls.
 
 ## 3. A command, end to end
 
-This is the path that 0.0.5's "handler calls driver" becomes. The example: a client closes a clamp (a digital
+This is the path that 0.0.5's "handler calls driver" becomes. The layers a write passes on its way down,
+and a reading on its way up:
+
+![](server-driver.svg)
+
+ The example: a client closes a clamp (a digital
 output) and moves the sled (an axis).
 
 **In the front end.** The client names the target. The front end resolved that name to a target number once,
@@ -145,7 +150,10 @@ rules).
 
 The port is the only interface between the realtime part and the front end, and the one most worth
 understanding exactly. It is defined in *The port*, with its types, and in the draft's `ethercat-port`
-crate. It has five channels:
+crate. It has five channels. How the threads use them, with the front end dashed because it is not settled:
+
+![](server-communication.svg)
+
 
 | Channel | Direction | Mechanism |
 |---|---|---|
@@ -294,9 +302,10 @@ machine-file edit. Drivers implement as much of the interface as they can. Settl
 - **Draft**: one set of refusals and condition codes for every drive (`AxisRefusal`, `axis_condition`).
 - **Draft**: a move by a distance is built above the drivers, on moves to a position, so it is the same on
   every drive.
-- **Draft**: an endless axis is a capability of the drive. The start reports a configuration problem when
-  the machine asks for one on a drive that cannot wrap its position itself. The realtime crate still decides
-  which way round a move to a position goes.
+- **Draft**: a rotary axis is a capability of the drive. The machine states the mode with its turn, and the
+  start reports a configuration problem on a drive that does not start its own position over. A move to a
+  position may name a direction; without one it goes the shorter way. The realtime crate works out the way
+  round, so a driver never gets a direction (unsettled §4, *A rotary axis*).
 - Where the two built drivers still differ through the interface is listed in unsettled §4, *Where the two drivers still differ through the interface*.
 
 ## 8. Drivers and the bus
@@ -309,8 +318,9 @@ interface was tried, never chosen (unsettled §3). What the draft does, so that 
   signal names or the machine.
 - A **driver** implements the `Device` trait (`ethercat-realtime/src/device.rs`). It configures its device at
   the start, decodes input bytes into readings, applies a command, and encodes output bytes. It may also ask
-  for SDO transfers while the cycle runs, answered in a later period. No driver uses this yet, and it is a
-  candidate for removal (unsettled §9).
+  for SDO transfers while the cycle runs. It asks without waiting, the mailbox thread carries the transfer
+  out, and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.
+  No driver uses it yet.
 - The cycle holds one **slot** per device: the driver, its ring position, its input and output byte buffers,
   and the targets it owns. Decode, apply and encode all go through the slot, all on the cycle thread.
 
@@ -319,6 +329,8 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 
 - The start is a fixed order: discover the ring (PRE-OP), let the devices configure themselves over SDO, lay
   out the process image from what they declare, then SAFE-OP and OP. During the start, SDO access may block.
+- **Draft**: the bus states how many bytes of process data it carries, and the start refuses a ring that
+  needs more (unsettled §3).
 - Each period has one exchange for the whole ring. An exchange that not every device acknowledged is an
   error, and it must not allocate.
 - While the cycle runs, SDO goes through a separate mailbox handle, used by the mailbox thread and never by
@@ -404,4 +416,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-22.
+on 2026-12-22, after the call-in about the rotary axis and the new diagrams.

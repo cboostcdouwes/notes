@@ -1,6 +1,6 @@
 [package]
-name = "ethercat-devices-ls"
-description = "LS Electric devices behind the device interface: the iX7NH servo drive"
+name = "ethercat-devices-drives"
+description = "Servo drives behind the device interface: the LS Electric iX7NH and the JAT ECOMODUL two-axis amplifier"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -12,6 +12,7 @@ machine-file = ["dep:serde"]
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
+ethercrab-wire.workspace = true
 serde = { workspace = true, optional = true }
 log.workspace = true
 
@@ -23,4 +24,8 @@ ethercat-testkit = { path = "../ethercat-testkit" }
 
 [[test]]
 name = "ix7nh"
+required-features = ["machine-file"]
+
+[[test]]
+name = "ecomodul"
 required-features = ["machine-file"]

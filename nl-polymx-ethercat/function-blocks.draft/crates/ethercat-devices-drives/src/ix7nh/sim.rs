@@ -11,9 +11,9 @@
 //! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
 //! latched Profile Position setpoint outlasts a stay in another mode.
 
-use crate::ix7nh::BUS_NAME;
-use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
-use std::collections::{BTreeMap, BTreeSet};
+use super::BUS_NAME;
+use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice};
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Data type does not match, length of service parameter does not match.
@@ -53,7 +53,6 @@ struct Trajectory {
 
 pub struct SimIx7nh {
     objects: BTreeMap<(u16, u8), Vec<u8>>,
-    read_only: BTreeSet<(u16, u8)>,
     /// Writes a test makes the drive refuse, with the abort code.
     refused: BTreeMap<(u16, u8), u32>,
     /// The highest TxPDO count the drive accepts.
@@ -163,7 +162,6 @@ impl SimIx7nh {
         }
         SimIx7nh {
             objects,
-            read_only: BTreeSet::from([(0x6099, 1), (0x6099, 2)]),
             refused: BTreeMap::new(),
             max_tx_entries: MAPPING_ENTRIES,
             saved: Vec::new(),
@@ -458,9 +456,6 @@ impl SimDevice for SimIx7nh {
         };
         if let Some(abort) = self.refused.get(&key) {
             return Err(*abort);
-        }
-        if self.read_only.contains(&key) {
-            return Err(ABORT_READ_ONLY);
         }
         if current.len() != data.len() {
             return Err(ABORT_LENGTH);

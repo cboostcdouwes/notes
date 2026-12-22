@@ -30,7 +30,7 @@
 //! - the software position limits (0x607D) are stored but not enforced;
 //! - a write the module accepts is kept unless a test says otherwise ([`SimEcomodul::forget`]).
 
-use crate::ecomodul::BUS_NAME;
+use super::BUS_NAME;
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;

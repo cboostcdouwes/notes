@@ -490,6 +490,7 @@ impl<C: AxisConversion> Convertible<C> for Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn linear(device_per_unit: u32) -> Linear {
         Linear::new(NonZeroU32::new(device_per_unit).unwrap(), "mm")
@@ -588,25 +589,53 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_position_set_through_a_ratio_reads_back_as_set() {
-        let conversion = geared();
-        for set in -50..50 {
-            let device = position_of(conversion.command(move_to(set, 1), &AxisReading::INITIAL));
-            assert_eq!(conversion.reading(standing_at(device, None)).position, set);
-        }
+    /// So many of the drive's units per so many units, at least one per unit.
+    fn ratios() -> impl Strategy<Value = Linear> {
+        (1u32..=1000, 1u32..=1000).prop_map(|(units, more)| {
+            let device = NonZeroU32::new(units.saturating_mul(more) / 7 + units).unwrap();
+            Linear::ratio(device, NonZeroU32::new(units).unwrap(), "deg")
+        })
     }
 
-    #[test]
-    fn moves_by_a_distance_through_a_ratio_end_where_their_sum_does() {
-        let conversion = geared();
-        let mut end = None;
-        for _ in 0..30 {
-            let now = standing_at(end.unwrap_or(0), end);
-            end = Some(position_of(conversion.command_by(1, None, None, &now)));
+    proptest! {
+        #[test]
+        fn a_position_set_through_a_ratio_reads_back_as_set(
+            conversion in ratios(),
+            set in -100_000i32..=100_000,
+        ) {
+            let device = conversion.command(move_to(set, 1), &AxisReading::INITIAL);
+            prop_assert_eq!(conversion.reading(standing_at(position_of(device), None)).position, set);
         }
-        let at_once = position_of(conversion.command(move_to(30, 1), &AxisReading::INITIAL));
-        assert_eq!(end, Some(at_once));
+
+        #[test]
+        fn moves_by_a_distance_through_a_ratio_end_where_their_sum_does(
+            conversion in ratios(),
+            distances in prop::collection::vec(-1000i32..=1000, 1..40),
+        ) {
+            let mut end = None;
+            for distance in &distances {
+                let now = standing_at(end.unwrap_or(0), end);
+                end = Some(position_of(conversion.command_by(*distance, None, None, &now)));
+            }
+            let sum = distances.iter().sum();
+            let at_once = conversion.command(move_to(sum, 1), &AxisReading::INITIAL);
+            prop_assert_eq!(end, Some(position_of(at_once)));
+        }
+
+        #[test]
+        fn every_position_within_the_shown_limits_reaches_the_drive_within_the_drives_limits(
+            conversion in ratios(),
+            (low, high) in (-1_000_000i64..=1_000_000, 0i64..=1_000_000),
+            part in 0.0f64..=1.0,
+        ) {
+            let device = Limits::between(low, low + high);
+            let shown = conversion.limits(&[(Quantity::Position, device)])[0].1;
+            let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
+            prop_assume!(min <= max);
+            let position = min + ((max - min) as f64 * part) as i64;
+            let sent = conversion.position(position).unwrap();
+            prop_assert!(device.contains(sent.into()), "{position} reaches the drive as {sent}");
+        }
     }
 
     #[test]
@@ -630,34 +659,50 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_rotary_reading_starts_over_after_every_turn() {
-        let shown = rotary().reading(standing_at(-10_000, Some(725_000)));
-        assert_eq!((shown.position, shown.target), (350, Some(5)));
+    fn directions() -> impl Strategy<Value = Direction> {
+        prop::sample::select(vec![Direction::Shortest, Direction::Positive, Direction::Negative])
     }
 
-    #[test]
-    fn a_rotary_move_goes_round_the_way_its_direction_says() {
-        // Standing at 30 after one whole turn.
-        let now = standing_at(390_000, None);
-        let to = |direction, position| {
-            position_of(rotary().command(round(Some(direction), position), &now))
-        };
-        assert_eq!(to(Direction::Positive, 20), 740_000);
-        assert_eq!(to(Direction::Negative, 40), 40_000);
-        assert_eq!(to(Direction::Shortest, 350), 350_000);
-        assert_eq!(to(Direction::Shortest, 200), 560_000);
-        assert_eq!(to(Direction::Shortest, 210), 570_000, "as long both ways: the positive");
-        for direction in [Direction::Positive, Direction::Negative, Direction::Shortest] {
-            assert_eq!(to(direction, 30), 390_000, "already there");
+    proptest! {
+        #[test]
+        fn a_rotary_reading_is_within_one_turn_wherever_the_drive_stands(
+            device in any::<i32>(),
+            target in any::<i32>(),
+        ) {
+            let shown = rotary().reading(standing_at(device, Some(target)));
+            prop_assert!((0..360).contains(&shown.position), "{}", shown.position);
+            prop_assert!((0..360).contains(&shown.target.unwrap()));
         }
-    }
 
-    #[test]
-    fn a_rotary_move_without_a_direction_goes_the_shorter_way() {
-        let now = standing_at(390_000, None);
-        let to = |position| position_of(rotary().command(round(None, position), &now));
-        assert_eq!((to(350), to(200)), (350_000, 560_000));
+        /// From any whole position, any number of turns on.
+        #[test]
+        fn a_rotary_move_ends_at_its_position_and_goes_round_the_way_its_direction_says(
+            from in -3600i32..=3600,
+            position in 0i32..360,
+            direction in directions(),
+        ) {
+            let now = standing_at(from * 1000, None);
+            let sent = position_of(rotary().command(round(Some(direction), position), &now));
+            prop_assert_eq!(rotary().reading(standing_at(sent, None)).position, position);
+            let turned = sent / 1000 - from;
+            let allowed = match direction {
+                Direction::Positive => 0..=359,
+                Direction::Negative => -359..=0,
+                // As long both ways: the positive.
+                Direction::Shortest => -179..=180,
+            };
+            prop_assert!(allowed.contains(&turned), "turned {turned}");
+        }
+
+        #[test]
+        fn a_rotary_move_without_a_direction_goes_the_shorter_way(
+            from in -3600i32..=3600,
+            position in 0i32..360,
+        ) {
+            let now = standing_at(from * 1000, None);
+            let to = |direction| position_of(rotary().command(round(direction, position), &now));
+            prop_assert_eq!(to(None), to(Some(Direction::Shortest)));
+        }
     }
 
     #[test]

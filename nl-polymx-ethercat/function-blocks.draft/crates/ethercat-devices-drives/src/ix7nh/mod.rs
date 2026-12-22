@@ -2,7 +2,14 @@
 //! moves. Ported from 0.0.5's `drivers/ix7nh.rs`; the motion logic is that file's, the edges
 //! (startup, readings, commands, conditions) are the device interface's.
 
-use crate::ix7nh_startup::{self, ApplyResult, SdoKind, SdoWrite};
+mod faults;
+mod sim;
+mod startup;
+
+pub use faults::ALARMS;
+pub use sim::SimIx7nh;
+
+use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
     AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
     Quantity, Reason, SpeedChange, TargetKind, Value, axis_condition,
@@ -10,6 +17,7 @@ use ethercat_port::{
 use ethercat_realtime::{
     Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
 };
+use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
 use std::time::Duration;
 
@@ -469,12 +477,46 @@ const PROFILE_FAILURES: [&str; 4] = [
     "profile_ack_deadline",
     "profile_threshold_before_ack",
 ];
-/// RxPDO 0x1600: Controlword(2) + TargetPosition(4) + ProfileVelocity(4) + ProfileAccel(4)
-/// + ProfileDecel(4) + Mode(1) + TargetVelocity(4) + TargetTorque(2), little-endian.
-const OUTPUT_BYTES: usize = 25;
-/// TxPDO 0x1A00: Statusword(2) + VelocityActual(4) + ModeDisplay(1) + PositionActual(4)
-/// + TorqueActual(2), then the optional ErrorCode(2) and DigitalInputs(4).
-const INPUT_BYTES: [usize; 3] = [13, 15, 19];
+/// RxPDO 0x1600 as the drive gets it.
+#[derive(EtherCrabWireWrite)]
+#[wire(bytes = 25)]
+struct Outputs {
+    #[wire(bytes = 2)]
+    controlword: u16,
+    #[wire(bytes = 4)]
+    target_position: i32,
+    #[wire(bytes = 4)]
+    profile_velocity: u32,
+    #[wire(bytes = 4)]
+    profile_acceleration: u32,
+    #[wire(bytes = 4)]
+    profile_deceleration: u32,
+    #[wire(bytes = 1)]
+    mode: i8,
+    #[wire(bytes = 4)]
+    target_velocity: i32,
+    #[wire(bytes = 2)]
+    target_torque: i16,
+}
+const OUTPUT_BYTES: usize = Outputs::PACKED_LEN;
+
+/// The entries of TxPDO 0x1A00 every drive maps. The optional Error Code (2 bytes) and Digital
+/// Inputs (4 bytes) follow them.
+#[derive(EtherCrabWireRead)]
+#[wire(bytes = 13)]
+struct Inputs {
+    #[wire(bytes = 2)]
+    statusword: u16,
+    #[wire(bytes = 4)]
+    velocity_actual: i32,
+    #[wire(bytes = 1)]
+    mode_display: i8,
+    #[wire(bytes = 4)]
+    position_actual: i32,
+    #[wire(bytes = 2)]
+    torque_actual: i16,
+}
+const INPUT_BYTES: [usize; 3] = [Inputs::PACKED_LEN, 15, 19];
 
 struct Ix7nh {
     config: AxisConfig,
@@ -1129,7 +1171,7 @@ fn input_selection(input: u8, value: i64, note: &'static str) -> SdoWrite {
 /// the drive's next power-on.
 fn keep(bus: &mut dyn Startup, write: &SdoWrite) -> Result<bool, String> {
     // Do not continue with unknown save-mode state or claim a failed save succeeded.
-    let applied = ix7nh_startup::apply(bus, write).map_err(|error| {
+    let applied = startup::apply(bus, write).map_err(|error| {
         format!(
             "{:#06x} ({}) failed: {error}; persistence/activation is unverified",
             write.index, write.note
@@ -1166,7 +1208,7 @@ impl Ix7nh {
         // back this setting fails.
         self.halt_option_verified = false;
         let written = bus.sdo_write(0x605d, 0, &1i16.to_le_bytes());
-        let readback = ix7nh_startup::read(bus, 0x605d, 0, SdoKind::I16);
+        let readback = startup::read(bus, 0x605d, 0, SdoKind::I16);
         self.halt_option_verified = written.is_ok() && readback == Ok(1);
         if self.halt_option_verified {
             info!("axis Halt option 0x605D:00 verified as 1 (profile deceleration)");
@@ -1185,9 +1227,7 @@ impl Ix7nh {
             sdo(bus, 0x2409, 0, stopper.torque.to_le_bytes())?;
             sdo(bus, 0x240A, 0, stopper.hold_ms.to_le_bytes())?;
         }
-        // 0x6099 is read-only on this drive, which rejects both writes, so homing runs at the
-        // speeds stored in the drive, not the ones in the axis config. Logged rather than
-        // swallowed.
+        // A drive that refuses one homes at its stored speed, not the configured one.
         for (sub, speed, what) in [
             (1, homing.switch_speed_uu, "switch"),
             (2, homing.zero_speed_uu, "zero"),
@@ -1340,9 +1380,9 @@ impl Ix7nh {
             let limit = |selection: i64| {
                 [POSITIVE_LIMIT, NEGATIVE_LIMIT].contains(&(selection & INPUT_FUNCTION))
             };
-            let freed = ix7nh_startup::read(bus, free.index, 0, free.kind)
+            let freed = startup::read(bus, free.index, 0, free.kind)
                 .and_then(|selection| match limit(selection) {
-                    true => ix7nh_startup::apply(bus, &free).map(|_| true),
+                    true => startup::apply(bus, &free).map(|_| true),
                     false => Ok(false),
                 });
             match freed {
@@ -1356,7 +1396,7 @@ impl Ix7nh {
         }
         for (input, selection) in self.config.limit_switches() {
             let write = input_selection(input, selection, "limit switch");
-            let applied = ix7nh_startup::apply(bus, &write);
+            let applied = startup::apply(bus, &write);
             applied.map_err(|error| format!("limit switch on DI#{input}: {error}"))?;
         }
         Ok(())
@@ -1437,11 +1477,14 @@ impl Device for Ix7nh {
     }
 
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo) {
-        let statusword = u16::from_le_bytes([inputs[0], inputs[1]]);
-        let velocity_actual = i32::from_le_bytes([inputs[2], inputs[3], inputs[4], inputs[5]]);
-        let mode_display = inputs[6] as i8;
-        let position_actual = i32::from_le_bytes([inputs[7], inputs[8], inputs[9], inputs[10]]);
-        let torque_actual = i16::from_le_bytes([inputs[11], inputs[12]]);
+        let image = Inputs::unpack_from_slice(inputs);
+        let Inputs {
+            statusword,
+            velocity_actual,
+            mode_display,
+            position_actual,
+            torque_actual,
+        } = image.expect("the start refused an image shorter than the mapped entries");
         let alarm = match (inputs.get(13), inputs.get(14)) {
             (Some(low), Some(high)) => Some(u16::from_le_bytes([*low, *high])),
             _ => None,
@@ -1666,14 +1709,18 @@ impl Device for Ix7nh {
             _ => (0, 0),
         };
 
-        outputs[0..2].copy_from_slice(&controlword.to_le_bytes());
-        outputs[2..6].copy_from_slice(&inner.target_position.to_le_bytes());
-        outputs[6..10].copy_from_slice(&inner.velocity.to_le_bytes());
-        outputs[10..14].copy_from_slice(&inner.accel.to_le_bytes());
-        outputs[14..18].copy_from_slice(&inner.accel.to_le_bytes()); // decel = accel
-        outputs[18] = mode_out as u8;
-        outputs[19..23].copy_from_slice(&target_velocity.to_le_bytes());
-        outputs[23..25].copy_from_slice(&target_torque.to_le_bytes());
+        let image = Outputs {
+            controlword,
+            target_position: inner.target_position,
+            profile_velocity: inner.velocity,
+            profile_acceleration: inner.accel,
+            profile_deceleration: inner.accel,
+            mode: mode_out,
+            target_velocity,
+            target_torque,
+        };
+        let packed = image.pack_to_slice(outputs);
+        packed.expect("the start refused an image of another length");
     }
 }
 
@@ -1726,7 +1773,7 @@ impl Factory for Ix7nhFactory {
         };
         binder.limit(axis, Quantity::Speed, above_zero);
         binder.limit(axis, Quantity::Acceleration, above_zero);
-        binder.fault_codes(axis, &crate::ix7nh_faults::ALARMS);
+        binder.fault_codes(axis, &faults::ALARMS);
         for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {
             binder.condition_of(axis, code);
         }

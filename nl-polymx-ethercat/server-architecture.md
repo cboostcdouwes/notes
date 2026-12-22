@@ -78,7 +78,8 @@ front ends, and separation of concerns.
 ![](server-cycle.svg)
 
 1. Exchange with the ring.
-2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known.
+2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known. Then each
+   driver gets the answer to its SDO transfer, where one came.
 3. Commands: each goes through the guards, then to its target.
 4. Cycle functions and sequences, in the order added, also when the exchange failed.
 5. Encode the outputs for the next exchange.
@@ -87,6 +88,11 @@ front ends, and separation of concerns.
 A function block sees an input one exchange after it changed, and what it sets leaves with the next exchange.
 
 A conversion is no step of its own: it runs wherever a converted signal is read or written in steps 3, 4 and 6.
+
+**Between a client and a driver.** What a write passes on its way down to a device's driver, and a reading on
+its way up, as the draft has it:
+
+![](server-driver.svg)
 
 **A write and its answer.** In 0.0.5 the handler stores the written value in the driver and answers at once;
 the cycle sends the value with its next exchange, up to 10 ms later. Here the answer waits for the cycle:
@@ -110,8 +116,9 @@ The port is the one interface between the realtime part and a front end. It has 
 cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
 outcome to the client that sent the command, are that front end's work.
 
-How the threads communicate. Two parts of the picture are not settled: the front end, drawn dashed, and a
-driver's SDO while the cycle runs, drawn in orange, which is in the draft and not reviewed.
+How the threads communicate. The front end is not settled and is drawn dashed. The orange path is a driver's
+SDO while the cycle runs: the driver asks without waiting, the mailbox thread carries the transfer out, and
+the driver gets the answer in a later cycle. Nothing on that path blocks or allocates on the cycle thread.
 
 ![](server-communication.svg)
 
@@ -223,6 +230,10 @@ The channels:
 impl Commands {
     /// Never blocks. `Full`: the command was not queued and will not take effect.
     pub fn submit(&mut self, command: Command) -> Result<(), Full>;
+
+    /// Queues every one of the commands or none of them. One cycle takes them all, in this order.
+    /// Each has an outcome of its own: one can be rejected while the others are applied.
+    pub fn submit_all(&mut self, commands: &[Command]) -> Result<(), Full>;
 }
 
 impl Updates {
@@ -320,9 +331,9 @@ What each channel does when the other side is slow or gone:
 
 | Channel | Mechanism | When the other side is slow or gone |
 |---|---|---|
-| Commands | Bounded queue, one writer, one reader. Its size is calculated: what the cycle takes per period, times the periods the machine allows to stay unprocessed | A full queue is an error: the cycle fell further behind than the machine allows. Submitting returns "full" to the front end, which still has the command |
+| Commands | Bounded queue, one writer, one reader. A cycle takes every command that is queued when its command step starts, so the queue's size is the most commands one cycle handles, and commands submitted together are taken together | A full queue: the front end has more than one cycle takes. Submitting returns "full" to the front end, which still has the command and submits it for the next cycle |
 | State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
-| Events | Bounded queue, its size calculated from the same number of periods; a slot is reserved for the outcome of every command taken from the queue | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. When no slot can be reserved no further command is taken |
+| Events | Bounded queue, its size calculated: what a period can bring, times the periods the machine allows the front end to leave unprocessed; a slot is reserved for the outcome of every command taken | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. While there is no room for an outcome of every queued command, no command is taken |
 | Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected |
 
 For the port as a whole:

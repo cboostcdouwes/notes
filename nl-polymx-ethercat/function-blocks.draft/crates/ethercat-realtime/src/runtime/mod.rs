@@ -24,11 +24,13 @@ pub struct RealtimeConfig {
     pub core: Option<usize>,
     /// Lock all memory, current and future, so the cycle never page-faults (Linux only).
     pub lock_memory: bool,
-    /// Bounds the work in one period, so a flood of commands can't stretch it.
+    /// The most commands one period takes, which bounds its work: the command queue holds that
+    /// many, and a period takes all that are queued. A front end with more to submit waits for
+    /// the next period.
     pub max_commands_per_period: usize,
-    /// The most periods either side of the port may leave unprocessed: the cycle its commands,
-    /// the front end its events. The port's queues hold what those periods can bring, so a
-    /// full queue is an error: a side fell further behind than the machine allows.
+    /// The most periods the front end may leave events unprocessed. The events queue holds what
+    /// those periods can bring, so a full one is an error: the front end fell further behind
+    /// than the machine allows.
     // Provisional name.
     pub max_unprocessed_periods: usize,
     /// The requests the mailbox holds.
@@ -37,11 +39,11 @@ pub struct RealtimeConfig {
 
 impl RealtimeConfig {
     /// The sizes of the port's queues for a machine of which `reporting` targets report their
-    /// changes: every period brings at most `max_commands_per_period` commands and their
+    /// changes: every period takes at most `max_commands_per_period` commands and brings their
     /// outcomes, and one change per reporting target.
     pub fn capacities(&self, reporting: usize) -> Capacities {
         Capacities {
-            commands: self.max_commands_per_period * self.max_unprocessed_periods,
+            commands: self.max_commands_per_period,
             events: (self.max_commands_per_period + reporting) * self.max_unprocessed_periods,
             mailbox: self.mailbox_requests,
         }

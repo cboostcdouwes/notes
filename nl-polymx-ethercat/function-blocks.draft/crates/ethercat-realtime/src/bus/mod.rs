@@ -11,7 +11,7 @@ pub use ethercat_port::MailboxError;
 /// Bytes of process data the two rings below carry. The real ring's is fixed at build time; the
 /// simulated ring carries as much unless a test says otherwise, so that a ring too large for the
 /// real one fails in a test.
-pub(crate) const PDI_LEN: usize = 256;
+pub(crate) const PDI_LEN: usize = 1024;
 
 /// What a device on the ring says it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,16 +22,9 @@ pub struct Identity {
     pub revision: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
 pub struct BusError(pub String);
-
-impl std::fmt::Display for BusError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for BusError {}
 
 /// Why an exchange failed. Plain data, so a failed exchange doesn't allocate on the cycle thread.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

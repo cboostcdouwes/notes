@@ -66,21 +66,9 @@ pub struct Signal {
 }
 
 /// Every problem found in a machine file, so one edit fixes them all.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("machine file has {} problem(s): {}", .0.len(), .0.join("; "))]
 pub struct LoadError(pub Vec<String>);
-
-impl std::fmt::Display for LoadError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "machine file has {} problem(s): {}",
-            self.0.len(),
-            self.0.join("; ")
-        )
-    }
-}
-
-impl std::error::Error for LoadError {}
 
 /// A device family as the file's tables reach it.
 trait Family: Send + Sync {

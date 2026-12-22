@@ -7,6 +7,7 @@ use std::thread::{self, Thread};
 /// Sizes of the bounded channels.
 #[derive(Debug, Clone, Copy)]
 pub struct Capacities {
+    /// The most commands one cycle takes: a cycle takes every command that is queued.
     pub commands: usize,
     /// Outcomes and changes. Also bounds how many commands can await their outcome.
     pub events: usize,
@@ -24,16 +25,9 @@ impl Default for Capacities {
 }
 
 /// `submit` refused the command: it was not queued and will not take effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the command queue is full")]
 pub struct Full;
-
-impl std::fmt::Display for Full {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the command queue is full")
-    }
-}
-
-impl std::error::Error for Full {}
 
 /// Creates both ends. `initial` sets the shape of every published [`State`]: the cycle thread
 /// overwrites it in place and never allocates a new one.
@@ -42,6 +36,10 @@ pub fn port(
     initial: State,
     capacities: Capacities,
 ) -> (Port, CycleEnd, MailboxEnd) {
+    assert!(
+        capacities.events >= capacities.commands,
+        "the events queue holds an outcome for every command one cycle takes"
+    );
     let (command_tx, command_rx) = rtrb::RingBuffer::new(capacities.commands);
     let (event_tx, event_rx) = rtrb::RingBuffer::new(capacities.events);
     let (state_in, state_out) = triple_buffer::triple_buffer(&initial);
@@ -62,6 +60,7 @@ pub fn port(
     };
     let cycle = CycleEnd {
         commands: command_rx,
+        taken: 0,
         state: state_in,
         events: event_tx,
         reserved: 0,
@@ -79,6 +78,15 @@ impl Commands {
     /// Never blocks. `Full` means the command was not queued and will not take effect.
     pub fn submit(&mut self, command: Command) -> Result<(), Full> {
         self.queue.push(command).map_err(|_| Full)
+    }
+
+    /// Queues every one of the commands or none of them, and never blocks. One cycle takes them
+    /// all, in this order. Each still has an outcome of its own: one can be rejected while the
+    /// others are applied.
+    pub fn submit_all(&mut self, commands: &[Command]) -> Result<(), Full> {
+        let chunk = self.queue.write_chunk_uninit(commands.len());
+        chunk.map_err(|_| Full)?.fill_from_iter(commands.iter().copied());
+        Ok(())
     }
 }
 
@@ -139,6 +147,8 @@ impl Iterator for Events<'_> {
 /// The cycle thread's end. Every method is wait-free and allocation-free.
 pub struct CycleEnd {
     commands: rtrb::Consumer<Command>,
+    /// The commands of this cycle that [`pop_command`](Self::pop_command) has not given yet.
+    taken: usize,
     state: triple_buffer::Input<State>,
     events: rtrb::Producer<Event>,
     /// Event slots held for the outcomes of popped commands.
@@ -149,15 +159,28 @@ pub struct CycleEnd {
 }
 
 impl CycleEnd {
-    /// Pops a command only when an event slot can be reserved for its outcome, so the outcome of
-    /// every popped command is guaranteed a place.
+    /// Takes every command that is queued now as this cycle's commands, and gives how many.
+    /// Takes none while the events queue has no room for an outcome of each: the outcome of
+    /// every taken command is guaranteed a place, and commands submitted together are taken
+    /// together.
+    pub fn take_commands(&mut self) -> usize {
+        let queued = self.commands.slots();
+        let free = self.events.slots().saturating_sub(self.reserved);
+        if queued <= free {
+            self.reserved += queued;
+            self.taken += queued;
+            return queued;
+        }
+        0
+    }
+
+    /// The next of the commands [`take_commands`](Self::take_commands) took.
     pub fn pop_command(&mut self) -> Option<Command> {
-        if self.events.slots() <= self.reserved {
+        if self.taken == 0 {
             return None;
         }
-        let command = self.commands.pop().ok()?;
-        self.reserved += 1;
-        Some(command)
+        self.taken -= 1;
+        self.commands.pop().ok()
     }
 
     /// Reports the outcome of a popped command, in the slot reserved for it.

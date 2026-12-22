@@ -1,0 +1,69 @@
+' The way of a value between a client or a function block and a device's driver: every layer it passes
+' in the cycle thread, in both directions.
+' Read from function-blocks.draft/crates/ethercat-realtime/src: cycle/mod.rs (Cycle::apply, exchange,
+' encode, publish), cycle/io.rs (Core::to_device, Core::write, Core::shown, Io), cycle/convert.rs,
+' device.rs (Device, DeviceIo), start/bind.rs.
+' Render: plantuml -tsvg server-driver.puml
+
+@startuml server-driver
+title Between a client and a driver: the layers in the cycle thread\nBlue, downwards: a write. Green, upwards: a reading. Each layer names what it can refuse with
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 300
+skinparam nodesep 70
+skinparam ranksep 28
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #FFF7EB
+  BorderColor #A7793F
+}
+
+database "**Port**\ncommands in; state, outcomes and changes out" as PORT
+
+package "Cycle thread" {
+  component "**Function block**\nio.set and io.read, with typed handles" as FB #FFE9A8
+  component "**Checks of every command**\nthe ring matches; the target exists, is writable and takes this kind of value; the ring is exchanging\n//RingMismatch, UnknownTarget, ReadOnly, WrongValueKind, NotExchanging//" as CHK
+  component "**Guards**\nthe on_command functions, in the order added\n//Refused, with the guard's name//" as GRD #FFE9A8
+  component "**Axis rules**\nthe axis has this command; a direction only on a rotary axis\n//NoSuchCommand, NotRotary//" as AX
+  component "**Limits, in the unit clients see**\n//OutOfRange//" as LIM1
+  component "**Conversion**, the machine's\ndown: the machine's units to the device's values; a move by a distance becomes a move to a position; on a rotary axis the way round becomes the position to count to\nup: the device's values to the machine's units\n//OutOfRange//" as CV
+  component "**Limits, in the device's values**\n//OutOfRange//" as LIM2
+  component "**Binding**\nresolves the target to its device and to the device's own number for it" as BND
+  database "**Readings**\none per target, in the device's values, with the cycle that brought it;\nfor an axis also where its last move ends" as RD
+  component "**Driver** (Device), one per device\napply: takes the value or refuses it, in its own state\nencode: its state to output bytes, every cycle\ndecode: input bytes to readings and conditions, after every good exchange\n//the axis refusals, or a reason of this device alone//" as DRV
+}
+
+component "**Bus**\nprocess data of one device at its ring position" as BUS #FFFFFF
+rectangle "The device on the ring,\nor its simulated device" as DEV #FFFFFF
+
+PORT -[#2F6FB5,bold]down-> CHK : a client's command
+CHK -[#2F6FB5,bold]down-> GRD
+GRD -[#2F6FB5,bold]down-> AX
+FB -[#2F6FB5,bold]down-> AX : io.set: no check\nof the kind, no guard
+AX -[#2F6FB5,bold]down-> LIM1
+LIM1 -[#2F6FB5,bold]down-> CV
+CV -[#2F6FB5,bold]down-> LIM2
+LIM2 -[#2F6FB5,bold]down-> BND
+BND -[#2F6FB5,bold]down-> DRV : apply(number, value)
+DRV -[#2F6FB5,bold]down-> BUS : encode: outputs
+BUS -[#2F6FB5,bold]down-> DEV : the next exchange
+
+DEV -[#3C8D40,bold]up-> BUS : every exchange
+BUS -[#3C8D40,bold]up-> DRV : decode: inputs
+DRV -[#3C8D40,bold]up-> RD : sets its targets'\nreadings
+RD -[#3C8D40,bold]up-> CV
+CV -[#3C8D40,bold]up-> FB : io.read
+CV -[#3C8D40,bold]up-> PORT : publish: the state,\na change of a value
+
+@enduml

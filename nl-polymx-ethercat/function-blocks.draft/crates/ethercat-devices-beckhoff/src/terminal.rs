@@ -51,7 +51,8 @@ const ROWS: &[Row] = &[
         shape: Shape::DigitalOut,
         channels: 8,
     },
-    // 0-10 V over 0..=32767 counts, measured with a meter on the rig (2026-08-27).
+    // 0-10 V over 0..=32767 counts: Beckhoff's EL40xx documentation, "Presentation function"
+    // (full scale value 32767), and a meter on the rig (2026-08-27).
     Row {
         model: "EL4002",
         product: 0x0fa2_3052,
