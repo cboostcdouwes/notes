@@ -15,6 +15,8 @@
 //! - `functions`: ready-made function blocks, written against what this crate exports. The one
 //!   public module: a caller names it, and so sees that such a block is no part of the core.
 
+#![forbid(unsafe_code)]
+
 mod bus;
 mod cycle;
 mod device;
@@ -31,10 +33,14 @@ pub use cycle::convert::{
     AxisConversion, AxisMode, Convertible, DigitalConversion, Inverted, Linear,
 };
 pub use cycle::io::{
-    AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, NumberInput, Output,
-    Read, SequenceIo, Set, Virtual, VirtualNumber, VirtualValue,
+    AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NumberInput, Output, Read, Set,
+    Virtual, VirtualNumber, VirtualValue,
 };
-pub use device::{Device, DeviceIo, Factory, Homing, Local, Moment, Startup, TargetSetup, Capabilities};
+pub use cycle::sequence::{NextCycle, SequenceIo};
+pub use device::{
+    Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment, Startup,
+    TargetSetup,
+};
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};

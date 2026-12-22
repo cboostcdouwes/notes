@@ -12,8 +12,11 @@ pub use ethercat_port::MailboxError;
 /// simulated ring carries as much unless a test says otherwise, so that a ring too large for the
 /// real one fails in a test.
 pub(crate) const PDI_LEN: usize = 1024;
-/// Devices the two rings below carry, likewise. A power of two: the real ring needs that.
-pub(crate) const MAX_DEVICES: usize = 16;
+/// Devices the two rings below carry, likewise. Not EtherCAT's own limit of 65535: the real ring
+/// reserves a record per device up to this number, whether the device is there or not, and
+/// holds them on the stack of the thread that starts the ring.
+/// A power of two: the real ring needs that.
+pub(crate) const MAX_DEVICES: usize = 256;
 
 /// What a device on the ring says it is.
 #[derive(Debug, Clone, PartialEq, Eq)]

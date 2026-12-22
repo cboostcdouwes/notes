@@ -162,7 +162,9 @@ pub struct TargetInfo {
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
 }
 
-pub enum TargetKind { DigitalIn, DigitalOut, AnalogIn, AnalogOut, Axis, Measurement, SafetyBlock }
+pub enum TargetKind {
+    DigitalIn, DigitalOut, AnalogIn, AnalogOut, Axis, Measurement, SafetyBlock, NumberIn, NumberOut,
+}
 
 pub enum Value {
     Digital(bool),
@@ -171,6 +173,7 @@ pub enum Value {
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
     Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
     SafetyBlock(BlockStatus),
+    Number(i32),                        // a number a device reports, or a virtual signal holds
 }
 
 pub struct Command {
@@ -494,6 +497,8 @@ fn families() -> Families {
 - A machine file is checked without a bus: steps 2 and 3 need none.
 - A test does the same with a simulated ring in step 4 and no front end.
 - The call that starts the front end is a placeholder here.
+- A wrong signal name is reported at the start, with every other problem of the configuration, and not at
+  the call that asks for its handle.
 
 ### A ring that does not match the configuration
 
@@ -923,13 +928,100 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
 - **SDO while the cycle runs.** A driver asks without waiting and gets the answer in a later cycle; the
   mailbox thread carries the transfer out. One transfer per device at a time. A driver has no part that runs
   on the mailbox thread. See the picture in *The port*.
+- **What that SDO path does not do**, accepted as it is: devices that ask again as soon as they are answered
+  keep a front end's requests waiting; a device that does not answer delays the other transfers by the bus's
+  mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told.
+- **An IO-Link sensor's driver runs in the realtime part too**, behind the driver of its master. A sensor
+  states its signals; a measurement is a floating point number or none; a sensor's own grade of its reading
+  is a signal of its own.
 - **A simulated device per model**, written from the device's manual and not from its driver, refuses what
   the real device refuses. See *Testing without hardware*.
 - **Adding a driver changes no code of the generic server.**
 
-How an axis behaves through this interface is not settled in every detail yet.
+## 14. Axes
 
-## 14. The bus
+In 0.0.5 the sled and the light lift each have a service of their own, shaped by their drive. Here an axis is
+one kind of target with the same commands and the same reading on every drive. A client or a function block
+does not know which drive moves an axis, and a drive is exchanged for another by editing the machine file.
+
+```rust
+// Provisional names.
+pub enum AxisCommand {
+    Enable,                                // the power stage is off from the start, until this
+    Disable,
+    Home,
+    MoveTo { position: i32, speed: Option<u32>, acceleration: Option<u32>, direction: Option<Direction> },
+    MoveBy { distance: i32, speed: Option<u32>, acceleration: Option<u32> },
+    MoveProfile { /* a move that changes its speed at positions on its way */ },
+    Speed { speed: i32 },                  // followed until the next one, or a stop
+    Torque { torque: i32 },                // in 0.1 % of rated torque, likewise
+    Stop,
+    Hold,                                  // brake, and keep the move
+    Resume,
+    ResetFault,
+}
+
+pub struct AxisReading {
+    pub state: AxisState,                  // Disabled, NotHomed, Idle, Homing, Moving, Error
+    pub position: i32,
+    pub speed: i32,
+    pub target: Option<i32>,               // where its last move ends
+    pub torque: Option<i32>,
+    pub held: bool,
+    pub fault_code: Option<u32>,
+    pub safe_torque_off: Option<bool>,
+}
+```
+
+What holds for an axis because of how the machine is built, its machine states once, in code:
+
+```rust
+// Provisional names.
+config.convert(sled, Linear::ratio(uu_per_mm, um_per_mm, "um"));
+config.limit(sled, Quantity::Position, travel);
+config.limit(sled, Quantity::Speed, highest_speed);
+config.limit(sled, Quantity::Acceleration, highest_acceleration);
+config.configure(sled, AxisSetup {
+    mode: AxisMode::Linear,                // or Rotary { turn }
+    keeps_reference: false,                // its reference holds while its power stage is off
+    commands: &[Home, MoveTo],             // what it is used with; empty: all its driver takes
+    homing: Some(Homing { method, switch_speed, zero_speed, acceleration }),
+    position_window: Some(250),            // how close to its target counts as there
+});
+```
+
+- **One unit per axis.** Positions are in the conversion's unit, speeds in that per second, accelerations in
+  that per second squared, all whole numbers. The unit is therefore also the resolution: an axis with a value
+  below one unit takes a finer unit. The PolyMX sled is in micrometres for that reason.
+- **Without a conversion an axis is in its drive's own units.** A machine that wants a device's values as
+  they are attaches none. The same holds for every other signal.
+- **The power stage waits for `Enable`.** It is off from the start, and after a `Disable`, a fault or a loss
+  of power. While it is off the axis reads `Disabled` and takes nothing that would move it.
+- **Limits are the machine's.** It states the travel, the highest speed and the highest acceleration. A move
+  outside them is rejected. A move that names no speed or acceleration is made at the highest. An axis whose
+  travel is not stated has none. No driver brings a highest speed of its own.
+- **A move by a distance** starts from where the axis's last move ends. The cycle works out its position, so
+  every drive does it the same way.
+- **A rotary axis** starts its position over after every turn. A move to a position names the way round, or
+  goes the shorter way; a move by a distance turns that far. Only a drive that starts its own position over
+  has one.
+- **Homing is stated by the machine** in the axis's unit and reaches the driver in the drive's units, as the
+  position window does. The method has a name that is the same on every drive: the present position, the
+  stop at either end with or without the index pulse, or a CiA 402 method by its number. Each driver knows
+  its drive's number for the name. A method only one drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's table.
+- **An axis has the commands its driver takes**, or of those the ones its machine states. The start refuses
+  a machine that uses an axis with a command its driver lacks, and a command an axis lacks is rejected the
+  same way on every drive.
+- **A kept reference is the machine's to state**, and a driver that cannot keep one stops the start: a drive
+  that loses its position by itself is not overruled.
+- **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as
+  going on, such as a fault or lost power, have the same names on every drive. A drive adds a name of its own
+  only for what it alone has.
+- **A function block commands an axis** as a client does, held to the same limits, and seen by no guard.
+
+Where the two drives of the PolyMX machine still differ through this interface is not settled.
+
+## 15. The bus
 
 The realtime part reaches the ring through one interface with two implementations: the real ring through
 EtherCrab, and a simulated ring. Nothing outside the real implementation names an EtherCrab type.
@@ -1002,7 +1094,7 @@ Adding them later changes only the bus and the cycle thread's wait: the bus sets
 tells the cycle thread when the next cycle starts, by the reference clock. That stays cheap as long as `Bus`
 has only its two implementations and no code depends on the cycle thread keeping its own time.
 
-## 15. Where each piece of 0.0.5 goes
+## 16. Where each piece of 0.0.5 goes
 
 | In 0.0.5 | In the split server |
 |---|---|
@@ -1023,7 +1115,7 @@ has only its two implementations and no code depends on the cycle thread keeping
 | Machine logic in the handlers: the light lift as one axis, its offset, the lights' curve | TODO: machine logic above the port |
 | The gRPC services and the Python client | TODO: the front end and the client protocol |
 
-## 16. Testing without hardware
+## 17. Testing without hardware
 
 The whole stack runs without hardware, on the real driver code. Per device model there is a simulated device
 below the driver, and the bus is an interface with the real ring and a simulated ring behind it.
@@ -1061,7 +1153,7 @@ assert!(matches!(
 
 ## TODO: section about converting 0.0.5, step by step
 
-## 17. Q&A
+## 18. Q&A
 
 Each answer is short and names the section that holds the rule.
 

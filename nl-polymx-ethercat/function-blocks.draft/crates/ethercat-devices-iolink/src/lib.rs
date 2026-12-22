@@ -6,6 +6,8 @@
 //! The device models live here too: those of the IO-Link Smart Sensor Profile as
 //! [`smart_sensor::ProfileSensor`], the others each in a module of their own.
 
+#![forbid(unsafe_code)]
+
 mod ilr1040;
 mod ilr1040_sim;
 mod sensor;

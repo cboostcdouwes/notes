@@ -8,14 +8,14 @@ use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
 use crate::cycle::convert::{AxisConversion, AxisMode, Conversion, Linear, Rotary};
-use crate::cycle::io::Core;
+use crate::cycle::io::{Core, Target};
 use crate::device::{DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use config::Config;
 use ethercat_port::{
     AxisCommandKind, BusState, Description, Limits, Origin, Port, Quantity, Reading, State,
-    TargetId, TargetInfo, TargetKind, Value, port,
+    TargetId, TargetInfo, port,
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -98,20 +98,41 @@ pub fn build<B: Bus>(
             .map(|(name, count)| format!("{count} targets are named {name}")),
     );
 
-    // Per target of a device: the limits the description shows, and the limits in the device's
-    // values, which the device is told and a converted value is checked against.
-    let mut conversions: Vec<Option<Conversion>> = targets.iter().map(|_| None).collect();
+    // What the cycle keeps per target. The start fills each record in as it learns its part.
+    let mut kept: Vec<Target> = targets
+        .iter()
+        .zip(initial)
+        .zip(bindings)
+        .map(|((info, value), binding)| {
+            let always_known = info.origin == Origin::Virtual;
+            Target {
+                kind: info.kind,
+                reading: Reading {
+                    value,
+                    fresh_at: always_known.then_some(0),
+                },
+                reported: value,
+                binding,
+                always_known,
+                limits: Box::default(),
+                conversion: None,
+                end: None,
+                turn: None,
+                commands: Box::default(),
+            }
+        })
+        .collect();
     for converted in attached {
-        conversions[usize::from(converted.target)] = Some(converted.conversion);
+        let record = &mut kept[usize::from(converted.target)];
+        record.conversion = Some((converted.conversion, Box::default()));
     }
-    // A rotary axis's conversion is its scale and the position within one turn.
     // Per target, the homing and the position window its machine states, in the drive's units.
     let mut homings: Vec<Option<Homing>> = targets.iter().map(|_| None).collect();
     let mut windows: Vec<Option<u32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let index = usize::from(*target);
-        let conversion = match &conversions[index] {
-            Some(Conversion::Axis(conversion)) => Some(conversion.as_ref()),
+        let conversion = match &kept[index].conversion {
+            Some((Conversion::Axis(conversion), _)) => Some(conversion.as_ref()),
             _ => None,
         };
         let homing = setup.homing.map(|homing| in_device_units(conversion, homing));
@@ -126,6 +147,7 @@ pub fn build<B: Bus>(
         homings[index] = homing.flatten();
         windows[index] = window.flatten();
     }
+    // A rotary axis's conversion is its scale and the position within one turn.
     let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let target = *target;
@@ -133,10 +155,10 @@ pub fn build<B: Bus>(
             continue;
         };
         let info = &targets[usize::from(target)];
-        let scale = match &conversions[usize::from(target)] {
+        let scale = match &kept[usize::from(target)].conversion {
             None => Some(Linear::new(NonZeroU32::MIN, info.unit.unwrap_or_default())),
-            Some(Conversion::Axis(conversion)) => conversion.proportional(),
-            Some(Conversion::Digital(_)) => None,
+            Some((Conversion::Axis(conversion), _)) => conversion.proportional(),
+            Some((Conversion::Digital(_), _)) => None,
         };
         let rotary = scale.map(|scale| Rotary::new(scale, turn));
         let Some((rotary, device_turn)) = rotary.and_then(|rotary| Some((rotary, rotary.device_turn()?)))
@@ -148,15 +170,12 @@ pub fn build<B: Bus>(
             ));
             continue;
         };
-        conversions[usize::from(target)] = Some(Conversion::Axis(Box::new(rotary)));
+        let rotary = Conversion::Axis(Box::new(rotary));
+        kept[usize::from(target)].conversion = Some((rotary, Box::default()));
         device_turns[usize::from(target)] = Some(device_turn);
     }
-    // Per target, one turn in the device's values where the drive itself starts over after it.
-    let mut turns: Vec<Option<i32>> = targets.iter().map(|_| None).collect();
-    let mut device_limits: Vec<Box<[(Quantity, Limits)]>> =
-        targets.iter().map(|_| Box::default()).collect();
-    let mut commands: Vec<Box<[AxisCommandKind]>> =
-        targets.iter().map(|_| Box::default()).collect();
+    // Per target of a device: the limits the description shows, and the limits in the device's
+    // values, which the device is told and a converted value is checked against.
     for slot in &mut devices {
         for (local, target) in slot.targets.iter().enumerate() {
             let info = &mut targets[usize::from(*target)];
@@ -166,8 +185,8 @@ pub fn build<B: Bus>(
                 .map(|(_, quantity, limits)| (*quantity, *limits))
                 .collect();
             let declared = std::mem::take(&mut info.limits);
-            let (shown, device) = match &conversions[usize::from(*target)] {
-                Some(Conversion::Axis(conversion)) => (
+            let (shown, device) = match &kept[usize::from(*target)].conversion {
+                Some((Conversion::Axis(conversion), _)) => (
                     narrowed(&conversion.limits(&declared), &stated),
                     narrowed(&declared, &conversion.device_limits(&stated)),
                 ),
@@ -200,7 +219,7 @@ pub fn build<B: Bus>(
                 Ok(capabilities) => {
                     match turn {
                         Some(turn) if capabilities.wraps => {
-                            turns[usize::from(*target)] = i32::try_from(turn.get()).ok();
+                            kept[usize::from(*target)].turn = i32::try_from(turn.get()).ok();
                         }
                         Some(_) => errors.push(format!(
                             "{}: its drive does not start its position over, so it has no \
@@ -219,12 +238,16 @@ pub fn build<B: Bus>(
                     errors.extend(missing.iter().map(|kind| {
                         format!("{}: its driver does not take {kind:?}", info.name)
                     }));
-                    commands[usize::from(*target)] = has;
+                    kept[usize::from(*target)].commands = has;
                 }
                 Err(problem) => errors.push(format!("{}: {problem}", info.name)),
             }
+            let record = &mut kept[usize::from(*target)];
+            record.limits = shown.clone().into();
+            if let Some((_, limits)) = &mut record.conversion {
+                *limits = device.into();
+            }
             info.limits = shown;
-            device_limits[usize::from(*target)] = device.into();
         }
     }
     if !errors.is_empty() {
@@ -256,26 +279,7 @@ pub fn build<B: Bus>(
         bring_up(&mut bus, &mut devices, &discovered)?;
     }
 
-    let kinds: Vec<TargetKind> = targets.iter().map(|target| target.kind).collect();
-    let limits = targets.iter().map(|target| target.limits.clone().into());
-    let limits = limits.collect();
-    let conversions = conversions
-        .into_iter()
-        .zip(device_limits)
-        .map(|(conversion, limits)| conversion.map(|conversion| (conversion, limits)))
-        .collect();
-    let always_known: Vec<bool> = targets
-        .iter()
-        .map(|target| target.origin == Origin::Virtual)
-        .collect();
-    let readings: Vec<Reading> = initial
-        .iter()
-        .zip(&always_known)
-        .map(|(value, known)| Reading {
-            value: *value,
-            fresh_at: known.then_some(0),
-        })
-        .collect();
+    let reporting = targets.iter().filter(|target| target.kind.reports_changes()).count();
     let description = Description {
         machine: name,
         boot_id: std::collections::hash_map::RandomState::new()
@@ -288,33 +292,25 @@ pub fn build<B: Bus>(
         ring_mismatches,
     };
     let (mail, device_mail_end) = device_mail(devices.len());
-    let core = Core {
+    let mut core = Core {
         period: 0,
-        readings,
-        bindings,
-        always_known,
-        limits,
-        conversions,
-        ends: vec![None; kinds.len()],
-        turns,
-        commands,
+        targets: kept,
         devices,
         mail,
     };
-    let shown: Vec<Reading> = (0..core.readings.len())
-        .map(|target| Reading {
-            value: core.shown(target as TargetId),
-            fresh_at: core.readings[target].fresh_at,
-        })
-        .collect();
-    let reported: Vec<Value> = shown.iter().map(|reading| reading.value).collect();
+    for target in 0..core.targets.len() {
+        core.targets[target].reported = core.shown(target as TargetId);
+    }
+    let shown = core.targets.iter().map(|target| Reading {
+        value: target.reported,
+        fresh_at: target.reading.fresh_at,
+    });
     let first = State {
         period: 0,
         at: Instant::now(),
         bus: BusState::default(),
-        readings: shown.into(),
+        readings: shown.collect(),
     };
-    let reporting = kinds.iter().filter(|kind| kind.reports_changes()).count();
     let capacities = realtime.capacities(reporting);
     let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
     let mailbox = MailboxServer::new(bus.mailbox(), mailbox_end, device_mail_end);
@@ -324,8 +320,6 @@ pub fn build<B: Bus>(
         core,
         every_cycle,
         every_command,
-        kinds,
-        reported,
         ring_matches,
         capacities.events,
     );

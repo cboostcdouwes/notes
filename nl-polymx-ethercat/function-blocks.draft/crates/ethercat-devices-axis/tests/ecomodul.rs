@@ -7,7 +7,7 @@ use ethercat_port::{
     Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisSetup, Config, Homing, SimDevice, StartError};
+use ethercat_realtime::{AxisSetup, Config, Homing, HomingMethod, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
 #[global_allocator]
@@ -43,7 +43,7 @@ const ACCELERATION: u32 = 400_000;
 fn light_setup() -> AxisSetup {
     AxisSetup {
         homing: Some(Homing {
-            method: 18,
+            method: HomingMethod::Standard(18),
             switch_speed: 40_000,
             zero_speed: Some(800),
             acceleration: Some(400_000),

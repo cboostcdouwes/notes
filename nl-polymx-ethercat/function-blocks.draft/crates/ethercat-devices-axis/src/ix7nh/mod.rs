@@ -10,16 +10,20 @@ pub use faults::ALARMS;
 pub use sim::SimIx7nh;
 
 use crate::cia402::{
-    ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, SHUTDOWN, START,
-    TARGET_REACHED, towards_operation,
+    ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
+    PROFILE_POSITION, SHUTDOWN, START, TARGET_REACHED, towards_operation,
 };
+use crate::interface::{Refused, declare_axis, derive_state, state};
+use crate::limits::{highest, highest_acceleration, travel};
+use crate::power::PowerStage;
+use crate::speed_changes::SpeedChanges;
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
-    Quantity, Reason, SpeedChange, TargetKind, Value, axis_condition,
+    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Quantity, Reason,
+    SpeedChange, Value, axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Factory, Homing, Identity, Local, Moment, Startup,
+    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment, Startup,
     TargetSetup,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
@@ -83,6 +87,24 @@ impl LimitSwitch {
 const HOMING_METHODS: [i8; 21] = [
     1, 2, 7, 8, 9, 10, 11, 12, 13, 14, 24, 28, 33, 34, 35, -1, -2, -3, -4, -5, -6,
 ];
+
+/// The drive's number (0x6098) for a homing method, where it has the method (manual 5.6.1).
+fn homing_number(method: HomingMethod) -> Result<i8, String> {
+    let number = match method {
+        HomingMethod::Here => 35,
+        HomingMethod::NegativeStop { index: true } => -1,
+        HomingMethod::PositiveStop { index: true } => -2,
+        HomingMethod::NegativeStop { index: false } => -3,
+        HomingMethod::PositiveStop { index: false } => -4,
+        HomingMethod::Standard(number) => i8::try_from(number).unwrap_or(0),
+        HomingMethod::DriveSpecific(number) if number < 0 => number,
+        HomingMethod::DriveSpecific(_) => 0,
+    };
+    match HOMING_METHODS.contains(&number) {
+        true => Ok(number),
+        false => Err(format!("{method:?} is no homing method the iX7NH has")),
+    }
+}
 
 /// Whether a homing method drives into a stopper: it then holds per torque and time.
 fn homes_on_stopper(method: i8) -> bool {
@@ -152,86 +174,6 @@ impl AxisConfig {
     }
 }
 
-/// The travel limits as the drive takes them, or `None` for an axis without any: one whose
-/// position limits the machine did not state.
-fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
-    let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
-    let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
-        None | Some((None, None)) => return Ok(None),
-        Some((Some(min), Some(max))) => (min, max),
-        Some(_) => return Err("position limits need both bounds, or neither".into()),
-    };
-    let bound = |bound: i64| i32::try_from(bound).ok();
-    match (bound(min), bound(max)) {
-        (Some(min), Some(max)) if min <= max => Ok(Some((min, max))),
-        _ => Err(format!(
-            "position limits {min}..={max} UU must be two 32-bit positions, the lower first"
-        )),
-    }
-}
-
-/// The highest the machine states for one of the axis's quantities, in the drive's units, or
-/// `None` where it states none.
-fn highest(limits: &[(Quantity, Limits)], of: Quantity, name: &str) -> Result<Option<u32>, String> {
-    let stated = limits.iter().find(|(quantity, _)| *quantity == of);
-    let highest = stated.and_then(|(_, limits)| limits.max);
-    let fits = |highest: i64| {
-        u32::try_from(highest).map_err(|_| format!("the highest {name} {highest} is not 32-bit"))
-    };
-    highest.map(fits).transpose()
-}
-
-/// The highest acceleration the machine states for the axis, which it has to: a stop before the
-/// first move brakes at it, and a move that names none is made at it.
-fn highest_acceleration(limits: &[(Quantity, Limits)]) -> Result<u32, String> {
-    let highest = highest(limits, Quantity::Acceleration, "acceleration")?;
-    let unstated = "state the axis's highest acceleration: a stop before the first move brakes at it";
-    highest.ok_or_else(|| unstated.into())
-}
-
-/// Why the axis refuses a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refusal {
-    NotHomed,
-    Busy,
-    /// The power stage is switched off by a `Disable`.
-    NotEnabled,
-    /// A move names no speed and the machine states no highest speed for the axis.
-    SpeedNotStated,
-    /// Thresholds must lie strictly between start and target, in travel order.
-    InvalidProfile,
-    Faulted,
-    NotFaulted,
-    /// The Halt option has not been written and read back.
-    StopUnverified,
-    /// A hold needs a move queued or under way.
-    NoMove,
-    NotHeld,
-    SafeTorqueOff,
-    /// The position of a rotary axis reads outside one turn: the drive's
-    /// Modulo function is not active.
-    ModuloInactive,
-}
-
-impl From<Refusal> for Reason {
-    fn from(refusal: Refusal) -> Reason {
-        Reason::Axis(match refusal {
-            Refusal::NotHomed => AxisRefusal::NotHomed,
-            Refusal::Busy => AxisRefusal::Busy,
-            Refusal::NotEnabled => AxisRefusal::NotEnabled,
-            Refusal::SpeedNotStated => AxisRefusal::SpeedNotStated,
-            Refusal::InvalidProfile => AxisRefusal::InvalidProfile,
-            Refusal::Faulted => AxisRefusal::Faulted,
-            Refusal::NotFaulted => AxisRefusal::NotFaulted,
-            Refusal::StopUnverified => AxisRefusal::SetupUnverified,
-            Refusal::NoMove => AxisRefusal::NoMove,
-            Refusal::NotHeld => AxisRefusal::NotHeld,
-            Refusal::SafeTorqueOff => AxisRefusal::SafeTorqueOff,
-            Refusal::ModuloInactive => return Reason::Device("modulo_inactive"),
-        })
-    }
-}
-
 /// How long the drive may take to acknowledge a setpoint. A missing PP acknowledgement must
 /// halt instead of silently continuing at the previous speed.
 const PROFILE_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(1);
@@ -241,39 +183,12 @@ fn periods(time: Duration, period: Duration) -> u16 {
     u16::try_from(time.as_nanos().div_ceil(period.as_nanos().max(1))).unwrap_or(u16::MAX)
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct EncoderTransition {
-    position_uu: i32,
-    speed_uu: u32,
-}
-
+/// The speed changes a move has still to make, and for how many periods the drive has left
+/// the last setpoint unacknowledged.
 #[derive(Debug, Clone, Copy)]
 struct MotionProfile {
-    transitions: [EncoderTransition; MAX_SPEED_CHANGES],
-    len: usize,
-    next: usize,
-    increasing: bool,
+    changes: SpeedChanges,
     handshake_cycles: u16,
-}
-
-impl MotionProfile {
-    /// The next speed change where the axis is at or past its position, taken off those
-    /// still to make.
-    fn passed(&mut self, actual: i32) -> Option<EncoderTransition> {
-        let change = *self.transitions[..self.len].get(self.next)?;
-        self.crossed(actual, change.position_uu).then(|| {
-            self.next += 1;
-            change
-        })
-    }
-
-    fn crossed(&self, actual: i32, threshold: i32) -> bool {
-        if self.increasing {
-            actual >= threshold
-        } else {
-            actual <= threshold
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -316,8 +231,6 @@ impl Setpoint {
 }
 
 /// Modes of operation (0x6060).
-const PROFILE_POSITION: i8 = 1;
-const HOMING: i8 = 6;
 const CYCLIC_VELOCITY: i8 = 9;
 const CYCLIC_TORQUE: i8 = 10;
 
@@ -367,10 +280,9 @@ impl Inner {
 #[derive(Debug)]
 struct Inner {
     phase: Phase,
-    /// The power stage is to be off: the drive is held in Switch on Disabled, not walked up to
-    /// Operation Enabled. So from the start, after a `Disable`, a fault and a power stage that
-    /// went off unasked, until an `Enable`.
-    disabled: bool,
+    /// Off holds the drive in Switch on Disabled. `operational` is whether the drive was in
+    /// Operation Enabled at the last exchange.
+    power: PowerStage,
     /// Hold the stopped trajectory until an explicit replacement command is accepted.
     halt_latched: bool,
     held_move: Option<HeldMove>,
@@ -393,10 +305,6 @@ struct Inner {
     homed: bool,
     /// The machine states that the reference holds while the power stage is off.
     keeps_reference: bool,
-    /// The drive was in Operation Enabled at the last exchange.
-    operational: bool,
-    /// The power stage went off without a `Disable` or a fault and no `Enable` came since.
-    power_lost: bool,
     pending: Option<Pending>,
     target_position: i32,
     velocity: u32,
@@ -404,19 +312,6 @@ struct Inner {
     /// Set once `homing_attained` (statusword bit 12) has been observed low during the
     /// current HomingStart, so a stale latched-high value can't look like an instant completion.
     homing_cleared: bool,
-    /// One Fault Reset pulse asked for by a reset command. The next encoded image takes it
-    /// whatever the drive's state and sets controlword bit 7 only if the drive is still
-    /// faulted. The drive acts on the bit's rising edge.
-    reset_requested: bool,
-}
-
-/// States a condition's level: raised while `present`.
-fn state(io: &mut DeviceIo, condition: Local, present: bool) {
-    if present {
-        io.raise(condition);
-    } else {
-        io.clear(condition);
-    }
 }
 
 /// The axis is the device's only signal; its conditions are declared after it, in this order.
@@ -499,10 +394,7 @@ struct Reference {
 impl Reference {
     fn of(homing: Option<Homing>, stopper: Option<Stopper>) -> Result<Reference, String> {
         let homing = homing.ok_or("the machine states no homing for the axis")?;
-        let method = homing.method;
-        if !HOMING_METHODS.contains(&method) {
-            return Err(format!("homing method {method} is not one the iX7NH has"));
-        }
+        let method = homing_number(homing.method)?;
         let zero_speed = homing.zero_speed.ok_or("the homing needs a zero_speed")?;
         if homing.switch_speed == 0 || zero_speed == 0 {
             return Err("homing speeds must be positive".into());
@@ -539,6 +431,8 @@ struct Ix7nh {
     inner: Inner,
     /// The reading as last published.
     status: AxisReading,
+    /// The Halt option read back as written at the start. Without, nothing that moves the axis
+    /// is taken.
     halt_option_verified: bool,
     /// The drive reported a fault in the last decoded statusword.
     drive_fault: bool,
@@ -563,7 +457,7 @@ impl Ix7nh {
             highest_acceleration: 0,
             inner: Inner {
                 phase: Phase::Init,
-                disabled: true,
+                power: PowerStage::default(),
                 halt_latched: false,
                 held_move: None,
                 follow: None,
@@ -576,14 +470,11 @@ impl Ix7nh {
                 halt_periods: periods(HALT_DEADLINE, period),
                 homed: false,
                 keeps_reference: false,
-                operational: false,
-                power_lost: false,
                 pending: None,
                 target_position: 0,
                 velocity: 0,
                 accel: 0,
                 homing_cleared: false,
-                reset_requested: false,
             },
             config,
             status: AxisReading::INITIAL,
@@ -598,20 +489,20 @@ impl Ix7nh {
     }
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
-    fn command(&mut self, command: AxisCommand) -> Result<(), Reason> {
+    fn command(&mut self, command: AxisCommand) -> Result<(), Refused> {
         let switches = matches!(
             command,
             AxisCommand::Enable | AxisCommand::Disable | AxisCommand::Stop | AxisCommand::ResetFault
         );
-        if self.inner.disabled && !switches {
+        if !self.inner.power.enabled && !switches {
             let why = match self.drive_fault {
-                true => Refusal::Faulted,
-                false => Refusal::NotEnabled,
+                true => AxisRefusal::Faulted,
+                false => AxisRefusal::NotEnabled,
             };
             return Err(why.into());
         }
         match command {
-            AxisCommand::Enable => self.enable()?,
+            AxisCommand::Enable => self.inner.power.enable(self.drive_fault)?,
             AxisCommand::Disable => self.disable(),
             AxisCommand::Home => self.home()?,
             // A speed or an acceleration the move leaves out is the highest the machine states.
@@ -622,11 +513,11 @@ impl Ix7nh {
                 ..
             } => self.accept_move(
                 position,
-                speed.or(self.highest_speed).ok_or(Refusal::SpeedNotStated)?,
+                speed.or(self.highest_speed).ok_or(AxisRefusal::SpeedNotStated)?,
                 acceleration.unwrap_or(self.highest_acceleration),
                 None,
             )?,
-            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
+            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
             AxisCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
             AxisCommand::Torque { torque } => {
                 let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
@@ -641,7 +532,7 @@ impl Ix7nh {
             } => {
                 let changes = changes
                     .get(..usize::from(changes_len))
-                    .ok_or(Refusal::InvalidProfile)?;
+                    .ok_or(AxisRefusal::InvalidProfile)?;
                 self.accept_move(position, speed, acceleration, Some(changes))?
             }
             AxisCommand::Stop => self.stop(),
@@ -652,23 +543,12 @@ impl Ix7nh {
         Ok(())
     }
 
-    /// Switch the power stage on: the drive is walked up to Operation Enabled over the next
-    /// periods. A faulted drive is reset first.
-    fn enable(&mut self) -> Result<(), Refusal> {
-        if self.drive_fault {
-            return Err(Refusal::Faulted);
-        }
-        self.inner.disabled = false;
-        self.inner.power_lost = false;
-        Ok(())
-    }
-
     /// Switch the power stage off at once, abandoning anything queued, running or held. The
     /// axis is not braked first. Its reference goes as on any other way out of Operation
     /// Enabled.
     fn disable(&mut self) {
         let inner = &mut self.inner;
-        inner.disabled = true;
+        inner.power.off();
         inner.pending = None;
         inner.follow = None;
         lose_operation_enable(inner);
@@ -682,48 +562,42 @@ impl Ix7nh {
     ///
     /// Only a fault the drive itself reports qualifies. An Error left by a failed continuous
     /// profile has no drive fault behind it and is recovered by a home, not by a pulse.
-    fn reset_fault(&mut self) -> Result<(), Refusal> {
-        if !self.drive_fault {
-            return Err(Refusal::NotFaulted);
-        }
-        if self.status.speed != 0 || self.inner.reset_requested {
-            return Err(Refusal::Busy);
-        }
+    fn reset_fault(&mut self) -> Result<(), AxisRefusal> {
         let inner = &mut self.inner;
+        inner.power.reset_fault(self.drive_fault, self.status.speed)?;
         inner.pending = None;
         inner.held_move = None;
         inner.homed = false;
         inner.halt_latched = true;
         inner.motion_profile = None;
-        inner.reset_requested = true;
         Ok(())
     }
 
-    fn home(&mut self) -> Result<(), Refusal> {
+    fn home(&mut self) -> Result<(), AxisRefusal> {
         if !self.halt_option_verified {
-            return Err(Refusal::StopUnverified);
+            return Err(AxisRefusal::SetupUnverified);
         }
         // Ahead of every state check: an axis with no torque is not busy or unhomed, it is
         // switched off at the safety circuit, and reporting one of those sends an operator
         // looking for a stuck command.
         if self.status.safe_torque_off == Some(true) {
-            return Err(Refusal::SafeTorqueOff);
+            return Err(AxisRefusal::SafeTorqueOff);
         }
         let inner = &mut self.inner;
         if inner.held_move.is_some() {
-            return Err(Refusal::Busy);
+            return Err(AxisRefusal::Busy);
         }
         if self.status.state == AxisState::Error
             && (inner.profile_failed.is_none() || self.drive_fault)
         {
-            return Err(Refusal::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
         if inner.pending.is_some() || inner.phase != Phase::Init {
-            return Err(Refusal::Busy);
+            return Err(AxisRefusal::Busy);
         }
         // Nothing is queued behind a power stage that is still coming on.
-        if !inner.operational {
-            return Err(Refusal::NotEnabled);
+        if !inner.power.operational {
+            return Err(AxisRefusal::NotEnabled);
         }
         inner.profile_failed = None;
         inner.pending = Some(Pending::Home);
@@ -739,44 +613,43 @@ impl Ix7nh {
         speed_uu: u32,
         accel_uu: u32,
         transitions: Option<&[SpeedChange]>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<(), Refused> {
         // After the argument checks, because a request the axis could never accept is a
         // caller's bug whatever the safety circuit is doing.
         if self.status.safe_torque_off == Some(true) {
-            return Err(Refusal::SafeTorqueOff);
+            return Err(AxisRefusal::SafeTorqueOff.into());
         }
         let inner = &mut self.inner;
         if inner.held_move.is_some() {
-            return Err(Refusal::Busy);
+            return Err(AxisRefusal::Busy.into());
         }
         if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
-            return Err(Refusal::Faulted);
+            return Err(AxisRefusal::Faulted.into());
+        }
+        if !inner.power.operational {
+            return Err(AxisRefusal::NotEnabled.into());
         }
         if !inner.homed {
-            return Err(Refusal::NotHomed);
-        }
-        if !inner.operational {
-            return Err(Refusal::NotEnabled);
+            return Err(AxisRefusal::NotHomed.into());
         }
         if !self.halt_option_verified {
-            return Err(Refusal::StopUnverified);
+            return Err(AxisRefusal::SetupUnverified.into());
         }
         if inner.pending.is_some() || inner.phase != Phase::Init {
-            return Err(Refusal::Busy);
+            return Err(AxisRefusal::Busy.into());
         }
+        // The position of a rotary axis reads outside one turn: the drive's Modulo function is
+        // not active.
         if inner.turn.is_some_and(|turn| !(0..turn).contains(&inner.position_actual)) {
-            return Err(Refusal::ModuloInactive);
+            return Err(Reason::Device("modulo_inactive").into());
         }
-        let motion_profile = transitions
-            .map(|points| {
-                validate_profile(
-                    inner.position_actual,
-                    position_uu,
-                    points,
-                )
-            })
+        let changes = transitions
+            .map(|points| SpeedChanges::between(inner.position_actual, position_uu, points, Ok))
             .transpose()?;
-        inner.motion_profile = motion_profile;
+        inner.motion_profile = changes.map(|changes| MotionProfile {
+            changes,
+            handshake_cycles: 0,
+        });
         inner.pending = Some(Pending::Move(MoveParams {
             position_uu,
             speed_uu,
@@ -788,32 +661,32 @@ impl Ix7nh {
 
     /// Follow a speed or a torque from now on, or replace the one followed. Taken at standstill
     /// and while a setpoint is followed; a move must be stopped first.
-    fn follow(&mut self, setpoint: Setpoint) -> Result<(), Refusal> {
+    fn follow(&mut self, setpoint: Setpoint) -> Result<(), AxisRefusal> {
         if self.status.safe_torque_off == Some(true) {
-            return Err(Refusal::SafeTorqueOff);
+            return Err(AxisRefusal::SafeTorqueOff);
         }
         let inner = &mut self.inner;
         if inner.held_move.is_some() {
-            return Err(Refusal::Busy);
+            return Err(AxisRefusal::Busy);
         }
         if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
-            return Err(Refusal::Faulted);
+            return Err(AxisRefusal::Faulted);
+        }
+        if !inner.power.operational {
+            return Err(AxisRefusal::NotEnabled);
         }
         if !inner.homed {
-            return Err(Refusal::NotHomed);
-        }
-        if !inner.operational {
-            return Err(Refusal::NotEnabled);
+            return Err(AxisRefusal::NotHomed);
         }
         if !self.halt_option_verified {
-            return Err(Refusal::StopUnverified);
+            return Err(AxisRefusal::SetupUnverified);
         }
         match (inner.phase, inner.pending) {
             (Phase::FollowArm | Phase::Following, _) => inner.follow = Some(setpoint),
             (Phase::Init, None | Some(Pending::Follow(_))) => {
                 inner.pending = Some(Pending::Follow(setpoint));
             }
-            _ => return Err(Refusal::Busy),
+            _ => return Err(AxisRefusal::Busy),
         }
         self.status.state = AxisState::Moving;
         Ok(())
@@ -838,16 +711,16 @@ impl Ix7nh {
 
     /// Pause a move while retaining its target and the speed changes it has not made yet.
     /// Homing cannot be resumed.
-    fn hold(&mut self) -> Result<(), Refusal> {
+    fn hold(&mut self) -> Result<(), AxisRefusal> {
         let inner = &mut self.inner;
         if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
-            return Err(Refusal::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
         if inner.held_move.is_some() {
             return Ok(());
         }
         if !inner.homed {
-            return Err(Refusal::NotHomed);
+            return Err(AxisRefusal::NotHomed);
         }
         let target = match inner.pending {
             Some(Pending::Move(target)) => target,
@@ -866,7 +739,7 @@ impl Ix7nh {
                     accel_uu: inner.accel,
                 }
             }
-            _ => return Err(Refusal::NoMove),
+            _ => return Err(AxisRefusal::NoMove),
         };
         inner.held_move = Some(HeldMove {
             target,
@@ -879,30 +752,30 @@ impl Ix7nh {
     }
 
     /// Explicitly resume only after the held move reaches standstill.
-    fn resume(&mut self) -> Result<(), Refusal> {
+    fn resume(&mut self) -> Result<(), AxisRefusal> {
         // The held target is already gone if the circuit opened while it was saved, so this
         // is the answer for a circuit that is open right now.
         if self.status.safe_torque_off == Some(true) {
-            return Err(Refusal::SafeTorqueOff);
+            return Err(AxisRefusal::SafeTorqueOff);
         }
         let inner = &mut self.inner;
         if inner.profile_failed.is_some() || self.status.state == AxisState::Error {
-            return Err(Refusal::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
         if inner.phase != Phase::Init || inner.pending.is_some() {
-            return Err(Refusal::Busy);
+            return Err(AxisRefusal::Busy);
         }
         if !inner.homed {
-            return Err(Refusal::NotHomed);
+            return Err(AxisRefusal::NotHomed);
         }
         let HeldMove {
             mut target,
             mut profile,
-        } = inner.held_move.take().ok_or(Refusal::NotHeld)?;
+        } = inner.held_move.take().ok_or(AxisRefusal::NotHeld)?;
         if let Some(profile) = &mut profile {
             // The axis braked past these, so the move goes on at the speed of the last.
-            while let Some(change) = profile.passed(inner.position_actual) {
-                target.speed_uu = change.speed_uu;
+            if let Some(speed) = profile.changes.passed(inner.position_actual) {
+                target.speed_uu = speed;
             }
             profile.handshake_cycles = 0;
         }
@@ -938,40 +811,6 @@ fn request_halt(inner: &mut Inner) {
     }
 }
 
-fn validate_profile(
-    start: i32,
-    target: i32,
-    points: &[SpeedChange],
-) -> Result<MotionProfile, Refusal> {
-    if points.is_empty() || points.len() > MAX_SPEED_CHANGES || start == target {
-        return Err(Refusal::InvalidProfile);
-    }
-    let mut profile = MotionProfile {
-        transitions: [EncoderTransition::default(); MAX_SPEED_CHANGES],
-        len: points.len(),
-        next: 0,
-        increasing: target > start,
-        handshake_cycles: 0,
-    };
-    let mut previous = start;
-    for (i, point) in points.iter().enumerate() {
-        let position = point.position;
-        if !(if profile.increasing {
-            previous < position && position < target
-        } else {
-            previous > position && position > target
-        }) {
-            return Err(Refusal::InvalidProfile);
-        }
-        profile.transitions[i] = EncoderTransition {
-            position_uu: position,
-            speed_uu: point.speed,
-        };
-        previous = position;
-    }
-    Ok(profile)
-}
-
 /// Retains Halt; only an explicit home recovers. `code` is the condition that says why.
 fn fail_profile(inner: &mut Inner, code: &'static str) -> Phase {
     inner.profile_failed = Some(code);
@@ -993,34 +832,26 @@ fn advance_pp_phase(
     window: u32,
 ) -> Phase {
     if let Some(mut profile) = inner.motion_profile {
-        if profile.crossed(position, inner.target_position) && profile.next < profile.len {
+        let changes = &mut profile.changes;
+        if changes.crossed(position, inner.target_position) && !changes.done() {
             return fail_profile(inner, "profile_target_before_speed_changes");
         }
         if inner.phase == Phase::PpMoving {
             profile.handshake_cycles = 0;
-            if profile.next < profile.len {
-                let change = profile.transitions[profile.next];
-                if profile.crossed(position, change.position_uu) {
-                    if profile.next + 1 < profile.len
-                        && profile
-                            .crossed(position, profile.transitions[profile.next + 1].position_uu)
-                    {
-                        return fail_profile(inner, "profile_thresholds_skipped");
-                    }
-                    inner.velocity = change.speed_uu;
-                    profile.next += 1;
-                    // Drop bit 4/observe ACK low before generating the next rising edge.
-                    inner.phase = Phase::PpWaitAckLow;
+            if let Some(speed) = changes.pass(position) {
+                if changes.due(position) {
+                    return fail_profile(inner, "profile_thresholds_skipped");
                 }
+                inner.velocity = speed;
+                // Drop bit 4/observe ACK low before generating the next rising edge.
+                inner.phase = Phase::PpWaitAckLow;
             }
         } else {
             profile.handshake_cycles = profile.handshake_cycles.saturating_add(1);
             if profile.handshake_cycles >= inner.handshake_periods {
                 return fail_profile(inner, "profile_ack_deadline");
             }
-            if profile.next < profile.len
-                && profile.crossed(position, profile.transitions[profile.next].position_uu)
-            {
+            if changes.due(position) {
                 return fail_profile(inner, "profile_threshold_before_ack");
             }
         }
@@ -1048,7 +879,6 @@ fn advance_pp_phase(
 /// gone unless the machine states that it holds; an interrupted homing run leaves none either
 /// way.
 fn lose_operation_enable(inner: &mut Inner) {
-    inner.operational = false;
     inner.motion_profile = None;
     inner.held_move = None;
     inner.pending = None;
@@ -1102,20 +932,9 @@ fn reported_state(drive_fault: bool, inner: &Inner) -> AxisState {
     // confirms standstill, then exposes the latched Error.
     let profile_fault_at_rest =
         inner.profile_failed.is_some() && !matches!(inner.phase, Phase::Halting(_));
-    let fault = drive_fault || profile_fault_at_rest;
-    if (inner.disabled || !inner.operational) && !fault {
-        return AxisState::Disabled;
-    }
-    derive_state(fault, inner.homed, inner.phase)
-}
-
-fn derive_state(fault: bool, homed: bool, phase: Phase) -> AxisState {
-    if fault {
-        return AxisState::Error;
-    }
-    match phase {
+    let busy = match inner.phase {
         Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp => {
-            AxisState::Homing
+            Some(AxisState::Homing)
         }
         Phase::PpSettle(_)
         | Phase::PpWaitAckLow
@@ -1126,15 +945,11 @@ fn derive_state(fault: bool, homed: bool, phase: Phase) -> AxisState {
         | Phase::FollowArm
         | Phase::Following
         // Still decelerating under Halt, so still Moving.
-        | Phase::Halting(_) => AxisState::Moving,
-        Phase::Init => {
-            if homed {
-                AxisState::Idle
-            } else {
-                AxisState::NotHomed
-            }
-        }
-    }
+        | Phase::Halting(_) => Some(AxisState::Moving),
+        Phase::Init => None,
+    };
+    let powered = inner.power.enabled && inner.power.operational;
+    derive_state(drive_fault || profile_fault_at_rest, busy, powered, inner.homed)
 }
 
 fn sdo<const N: usize>(
@@ -1431,7 +1246,7 @@ impl Device for Ix7nh {
         self.reference = Some(Reference::of(setup.homing, self.config.stopper)?);
         let window = setup.position_window.filter(|window| *window > 0);
         self.position_window = window.ok_or("the axis needs a position window above 0")?;
-        self.travel = travel(setup.limits)?;
+        self.travel = travel(setup.limits, "UU")?;
         self.highest_speed = highest(setup.limits, Quantity::Speed, "speed")?;
         self.highest_acceleration = highest_acceleration(setup.limits)?;
         self.inner.accel = self.highest_acceleration;
@@ -1493,14 +1308,10 @@ impl Device for Ix7nh {
         let drive_state = DriveState::from_statusword(statusword);
         let fault = drive_state.is_some_and(DriveState::is_fault);
         let enabled = drive_state == Some(DriveState::OperationEnabled);
-        // A fault, or a power stage that went off unasked, leaves the stage off until an
-        // `Enable`.
-        let lost = self.inner.operational && !enabled;
-        self.inner.power_lost |= lost && !fault;
-        if fault || lost {
-            self.inner.disabled = true;
-        }
-        self.inner.operational = enabled;
+        self.inner.power.observe(fault, enabled);
+        // Only a stage that is to be on has come on: a drive that still shows Operation Enabled
+        // after a `Disable` is on its way down.
+        self.inner.power.operational = self.inner.power.enabled && enabled;
         let target_reached = statusword & TARGET_REACHED != 0;
         // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
         let setpoint_ack = statusword & ACKNOWLEDGE != 0;
@@ -1511,7 +1322,7 @@ impl Device for Ix7nh {
         state(io, SAFE_TORQUE_OFF, sto_open == Some(true));
         let inner = &mut self.inner;
         inner.position_actual = position_actual;
-        state(io, POWER_LOST, inner.power_lost);
+        state(io, POWER_LOST, inner.power.power_lost);
 
         // Losing the torque does not immediately leave Operation Enabled: for as long as the
         // drive stays there, an interrupted move keeps its latched setpoint and would run to
@@ -1670,10 +1481,10 @@ impl Device for Ix7nh {
         }
         let inner = &mut self.inner;
         // Walk the CiA-402 state machine, or hold the drive off it.
-        let mut controlword = match inner.disabled {
-            true => DISABLE_VOLTAGE,
+        let mut controlword = match inner.power.enabled {
+            false => DISABLE_VOLTAGE,
             // A drive fault stays latched: only an asked-for reset below sends Fault Reset.
-            false => match self.state {
+            true => match self.state {
                 Some(state) if state.is_fault() => DISABLE_VOLTAGE,
                 Some(state) => towards_operation(state).unwrap_or(SHUTDOWN),
                 None => SHUTDOWN,
@@ -1681,12 +1492,12 @@ impl Device for Ix7nh {
         };
         // The reset pulse goes into an image built on fresh inputs, once.
         let faulted = self.state.is_some_and(DriveState::is_fault);
-        if self.decoded && std::mem::take(&mut inner.reset_requested) && faulted {
+        if self.decoded && inner.power.take_reset() && faulted {
             controlword |= FAULT_RESET;
         }
         self.decoded = false;
         match inner.phase {
-            _ if inner.disabled => {}
+            _ if !inner.power.enabled => {}
             Phase::HomingStart => controlword |= START,
             Phase::PpSendSetpoint => controlword |= START | CHANGE_IMMEDIATELY,
             // Halt: decelerate to standstill per the halt option code, without leaving
@@ -1694,7 +1505,7 @@ impl Device for Ix7nh {
             Phase::Halting(_) => controlword |= HALT,
             _ => {}
         }
-        if inner.halt_latched && !inner.disabled {
+        if inner.halt_latched && inner.power.enabled {
             controlword |= HALT;
         }
 
@@ -1765,20 +1576,7 @@ impl Factory for Ix7nhFactory {
                 entries.len()
             ));
         };
-        let axis = binder.target(
-            entry,
-            TargetKind::Axis,
-            Value::Axis(AxisReading::INITIAL),
-        )?;
-        // Zero would latch a setpoint the drive can never reach. The highest of each is the
-        // machine's to state.
-        let above_zero = Limits {
-            min: Some(1),
-            max: None,
-        };
-        binder.limit(axis, Quantity::Speed, above_zero);
-        binder.limit(axis, Quantity::Acceleration, above_zero);
-        binder.fault_codes(axis, &faults::ALARMS);
+        let axis = declare_axis(binder, entry, 1, &faults::ALARMS)?;
         for code in CONDITIONS.into_iter().chain(PROFILE_FAILURES) {
             binder.condition_of(axis, code);
         }
@@ -1791,6 +1589,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_homing_method_the_drive_lacks_has_no_number() {
+        for lacked in [HomingMethod::Standard(3), HomingMethod::DriveSpecific(-7), HomingMethod::DriveSpecific(35)] {
+            assert!(homing_number(lacked).is_err(), "{lacked:?}");
+        }
+    }
+
+    #[test]
     fn a_move_by_a_distance_the_cycle_did_not_work_out_is_refused() {
         let config = AxisConfig {
             stopper: None,
@@ -1799,12 +1604,12 @@ mod tests {
             encoder_output_pulses: None,
         };
         let mut drive = Ix7nh::new(config, Duration::from_millis(10));
-        drive.inner.disabled = false;
+        drive.inner.power.enabled = true;
         let by = AxisCommand::MoveBy {
             distance: 10,
             speed: None,
             acceleration: None,
         };
-        assert_eq!(drive.command(by), Err(Reason::NoSuchCommand));
+        assert_eq!(drive.command(by), Err(Reason::NoSuchCommand.into()));
     }
 }

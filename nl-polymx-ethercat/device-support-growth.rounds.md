@@ -1568,3 +1568,86 @@ section 13 and the draft (`Reason::NoSuchCommand`, before the driver), and its `
 `NoSuchCommand` and `Axis`; the unsettled document still said `Taken::wraps`, and in one place that
 `runtime/priority.rs` holds the crate's `unsafe`.
 
+**Settled points out, device count, shared driver code (2026-12-22).** You, on the serial device's open point:
+"This will be settled when a serial device is added that needs a driver, which may be never. Remove the
+settled points, the review will be done on the final design. Can the vendor specific homing methods be unified
+under shared names? I would set the max devices to the maximum allowed by ethercat, or is there a reason to
+not do that? Make the axis drivers share as much code as is reasonably possible. Remind me on the
+simplification candidates." Then: "Is it possible right now for a machine to pass through a device's raw
+values without unit conversion?" Done:
+
+- `server-architecture.unsettled.md` holds only what is open, decided and not built, not verified, or
+  postponed; the version before is `old/server-architecture.unsettled.2026-12-22b.md`. What was built went
+  into `server-architecture.md`: a new section 14, *Axes*, the number kinds in the port, and more in section
+  13 (Claude's reading of "the review will be done on the final design": the settled document has to hold
+  what is built). The later sections moved up one number.
+- `MAX_DEVICES` is 128, not EtherCAT's 65535: EtherCrab reserves a record per device up to that number,
+  whether the device is there or not, some of it while the ring starts (read in its source).
+- The serial device is under *Postponed*.
+- A subagent is merging the two drivers' shared code; its result follows.
+
+Answered in the chat: the drives' own homing methods can have shared names (both manuals read: the iX7NH's
+-1 to -4 and 35, the ECOMODUL's -1, -2, -17, -18 and 34), proposed, not built; a signal without a conversion
+is in its device's values; the simplification candidates left are 4, 5 and 8.
+
+**Device count, homing names, candidates (2026-12-22).** You: "The maximum devices constant would affect all
+previous machines when a machine with more devices is made, should it be decided by the machine instead? Build
+the homing change, I assume it's only an extension of the enum with non-standard methods which is fine. What
+does simplification #4 entail? I'd like to keep sequences, as they are a nice facility for future machines.
+Could the sequence/function block code be unified somehow, for instance by making one a superset of the other
+with a wrapper? Or could the function blocks become a stateful type where sequence is a special wrapper that
+keeps its own state? (I think that could pull the sequence code into its own file) Drop #8, conversions should
+be an open set as machines may specify their own." Recorded: sequences stay; candidate 8 is dropped;
+conversions are an open set. Answered in the chat: the device count, candidate 4, and how a sequence can be a
+wrapper. The homing names are to be built once the subagent that merges the drivers' shared code has
+finished, since both touch the two drivers.
+
+**Shared driver code and homing names, built (2026-12-22).** Built, to be reviewed with the final design:
+
+- A subagent merged what the two drivers share into modules of `ethercat-devices-axis`: `limits` (the
+  machine's travel and highest speed and acceleration), `interface` (declaring an axis, the shown state),
+  `speed_changes`, `power` (enable, off, fault reset, lost power), and two mode numbers in `cia402`. Both
+  drivers use the port's `AxisRefusal` in place of an enum of their own. Its counts: 2,947 code lines before,
+  2,836 after, with 25 unit tests added. Claude ran the build, all tests and the real-bus check again and
+  counted the lines: as reported.
+- Left separate, with the difference that keeps them so: the walk to Operation Enabled, stop and hold, the
+  homing and move handshakes, what a held move keeps, the conditions at bind, the start-up SDO helpers.
+- It found nine places where the drivers behave differently in the same situation, fixed none; they are in
+  `server-architecture.unsettled.md` under *Axes, Open*. One it showed with a probe: a `Disable` raises
+  `power_lost` on the iX7NH when the drive answers an exchange late.
+- Homing methods have shared names (`HomingMethod`: `Here`, `NegativeStop`, `PositiveStop`, `Standard`,
+  `Own`), mapped by each driver to its drive's number, from both manuals: the ECOMODUL's numbers from 32 up
+  are one below CiA 402's. The PolyMX crate turns 0.0.5's numbers into the names.
+- The whole workspace passes; the real-bus check is clean.
+
+**Records, sequences, unsafe, three driver fixes, names (2026-12-22).** You: "What if a future machine needs the
+maximum number of devices that ethercat allows? The same situation would occur as is now, so why not raise it
+to the maximum now? Make simplification #4, this is the reason I will leave the review until the design is
+settled, so changes like these do not have to be re-reviewed. The sequence wrapper concept works, but "maker"
+is a terrible name that is not descriptive at all. I think it would be a good idea to mark the crates as not
+allowing unsafe. The guard helper function location will be figured out once the generic shared frontend crate
+exists. Fix the `power_lost` defect, it probably doesn't affect the real drive but it is a good conceptual fix.
+Not enabled should be refused first, as an axis that is not enabled cannot home. Switching what is followed
+should probably be the iX7NH's behavior, as it seems more general. Can the homing enum explicitly list the
+standard names, or would that break future drives? `Own` should probably be more descriptive, such as
+`AxisInternal` or `DriveInternal` or something else. This descriptive naming problem have come up a lot lately,
+it should probably be a rule in the global claude.md." Built:
+
+- One record per target (`Target` in `cycle/io.rs`) in place of the parallel lists of the core, the cycle
+  and the start.
+- A cycle function is started on the cycle thread by a `StartCycleFunction` the configuration holds (name
+  Claude's, in place of "maker"); a sequence is one that starts its future, in `cycle/sequence.rs` with
+  `SequenceIo` and `NextCycle`. The configuration's special case for sequences is gone.
+- `#![forbid(unsafe_code)]` in every crate without unsafe code; the test kit denies it outside its counting
+  allocator; `polymx-demos` is not Claude's and has one unsafe block.
+- iX7NH: a `Disable` no longer raises `power_lost` when the drive answers an exchange late; "not enabled"
+  is answered before "not homed". ECOMODUL: a speed or torque to follow is taken while one of the other
+  kind is followed, and sent once the drive shows its mode. A failing test came first for each.
+- `HomingMethod::Own` is `DriveSpecific` (Claude's pick among "or something else").
+- `MAX_DEVICES` is 256. Measured: a group reserves about 232 bytes per possible device (31 kB at 128,
+  239 kB at 1024, 15.2 MB at 65536), part of it on the stack of the thread that starts the ring.
+- The whole workspace passes; the real-bus check is clean.
+
+Postponed by you: where the guard functions live. Answered in the chat: why not EtherCAT's maximum; that
+the standard homing methods can be named. Proposed, not done: a naming rule for the global `CLAUDE.md`.
+

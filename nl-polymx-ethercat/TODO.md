@@ -14,15 +14,17 @@
 - [ ] EL6224 on the rig: one diagnosis history message (0x10F3) after an IO-Link event
 - [ ] ECOMODUL bench unit: new process data mapping, modes 3 and 4
 - [ ] Axis drivers: the differences left through the opaque interface
-      ([list](server-architecture.unsettled.md#where-the-two-drivers-still-differ-through-the-interface))
+      ([list](server-architecture.unsettled.md#where-the-two-drivers-differ-through-the-interface))
 - [ ] ECOMODUL bench unit: a new setpoint with Change Set Immediately during a move (its move with
       speed changes rests on it)
 - [ ] PolyMX front end: send `Enable` for the sled (every axis's power stage waits for it)
 - [x] The axis's logic stays in the realtime crate (decided 2026-12-21;
       [record](old/server-architecture.unsettled.2026-12-22.md#proposal-the-axiss-logic-outside-the-realtime-crate))
-- [ ] Realtime crate: bring it down to a size that can be reviewed closely ([candidates](server-architecture.unsettled.md#9-the-realtime-crate-layout-and-size): 1 to 3 built as modules 2026-12-22; 4, 5, 8 open)
+- [x] Realtime crate: one record per target; sequences in a file of their own (2026-12-22)
 - [x] Endless axis only on a drive that starts its own position over (2026-12-21); a direction per move (2026-12-22)
-- [ ] Drive drivers: move what the iX7NH and the ECOMODUL share into shared code, piece by piece (`cia402.rs` done 2026-12-22)
+- [x] Drive drivers: shared code in `ethercat-devices-axis` (`cia402`, `limits`, `interface`, `speed_changes`, `power`; 2026-12-22)
+- [x] iX7NH: no `power_lost` on a `Disable` when the drive answers one exchange late (2026-12-22)
+- [ ] Bench: start the real ring with the device count the bus reserves (`MAX_DEVICES`)
 - [x] Homing and the position window in the axis's unit, the sled in micrometres (2026-12-22)
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
 - [x] The device interface's section in the settled document (2026-12-22)
@@ -37,7 +39,7 @@
 - [ ] Ring loopback: 3 ms between edges ([results](old/ring-loopback.spike/RESULTS.md))
 - [ ] Rig `igb`: keep `rx-usecs 0` across reboots
 - [x] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
-- [ ] Write the decisions the settled document lacks into it (list: rounds log, 2026-12-22, *The unsettled document cut down*)
+- [x] The built decisions are in the settled document: sections 13 and 14 (2026-12-22)
 - [ ] Keep [architecture-overview.md](architecture-overview.md) current after each design change; its last check date is at its end
 
 ## JAT ECOMODUL axis ([HANDOFF.md](ecomodul/HANDOFF.md))
@@ -89,5 +91,6 @@
 - [ ] Simulation beyond the devices, Gazebo (`~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`)
 - [ ] Bus recorder ([crate](function-blocks.draft/crates/ethercat-bus-recorder/))
 - [ ] Calibration curve
+- [ ] A driver for a serial device behind a terminal (when one is needed)
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)
 - [ ] Realtime setup of an industrial PC ([realtime-limits.md](realtime-limits.md))

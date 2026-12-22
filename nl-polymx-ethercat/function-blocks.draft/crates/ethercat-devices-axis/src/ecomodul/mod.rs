@@ -2,9 +2,8 @@
 //! `drivers/ecomodul.rs`; the motion logic is that file's, the edges (startup, readings,
 //! commands, conditions) are the device interface's.
 //!
-//! Each axis is one signal of the device (`axis = 1` or `axis = 2`) and one [`TargetKind::Axis`]
-//! target, in the drive's increments. An axis without a signal is mapped and read but never
-//! powered.
+//! Each axis is one signal of the device (`axis = 1` or `axis = 2`) and one axis target, in the
+//! drive's increments. An axis without a signal is mapped and read but never powered.
 
 mod faults;
 mod sim;
@@ -13,16 +12,20 @@ pub use faults::ERRORS;
 pub use sim::SimEcomodul;
 
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
+use crate::interface::{Refused, declare_axis, derive_state, state};
+use crate::limits;
+use crate::power::PowerStage;
+use crate::speed_changes::SpeedChanges;
 use crate::cia402::{
     ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, ENABLE_OPERATION, FAULT_RESET,
-    HOMING_ERROR, QUICK_STOP, START, TARGET_REACHED, towards_operation,
+    HOMING, HOMING_ERROR, PROFILE_POSITION, QUICK_STOP, START, TARGET_REACHED, towards_operation,
 };
 use ethercat_port::{
-    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
-    Quantity, Reason, SpeedChange, TargetKind, Value, axis_condition,
+    AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason,
+    SpeedChange, Value, axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Factory, Homing, Identity, Local, Moment, Startup,
+    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment, Startup,
     TargetSetup,
 };
 use log::{error, info};
@@ -84,14 +87,11 @@ const fn mapped_bytes(entries: &[MappingEntry]) -> usize {
     bytes
 }
 
-/// Modes of Operation (0x6060), of those the ECOMODUL has (manual 5.5.4).
-const PROFILE_POSITION: i8 = 1;
-/// Velocity mode with position control and following error tracing: follows Target Velocity
-/// (0x60FF).
+/// Modes of Operation (0x6060), of those the ECOMODUL has (manual 5.5.4). Velocity mode with
+/// position control and following error tracing: follows Target Velocity (0x60FF).
 const VELOCITY: i8 = 3;
 /// Profile torque mode: follows Target Current (0x6071).
 const CURRENT: i8 = 4;
-const HOMING: i8 = 6;
 
 /// Quick Stop Option Code (0x605A) 5: brake on the profile deceleration (0x6084) and keep the
 /// power stage on. Every Halt option (0x605D) switches it off, so `stop` and `hold` use Quick
@@ -137,6 +137,23 @@ pub struct EndStopCurrent {
     pub current: u16,
     /// How long that current must flow (0x2699:02), in ms.
     pub time_ms: u16,
+}
+
+/// The drive's number (0x6098) for a homing method, where it has the method (manual 5.14.1).
+/// Its numbers from 32 up are one below CiA 402's.
+fn homing_number(method: HomingMethod) -> Result<i8, String> {
+    let number = match method {
+        HomingMethod::Here => Some(34),
+        HomingMethod::NegativeStop { index: true } => Some(-1),
+        HomingMethod::PositiveStop { index: true } => Some(-2),
+        HomingMethod::NegativeStop { index: false } => Some(-17),
+        HomingMethod::PositiveStop { index: false } => Some(-18),
+        HomingMethod::Standard(number @ 1..=30) => i8::try_from(number).ok(),
+        HomingMethod::Standard(number @ 33..=35) => i8::try_from(number - 1).ok(),
+        HomingMethod::DriveSpecific(number @ -18..=-1) => Some(number),
+        HomingMethod::Standard(_) | HomingMethod::DriveSpecific(_) => None,
+    };
+    number.ok_or_else(|| format!("{method:?} is no homing method the ECOMODUL has"))
 }
 
 /// Whether homing `method` moves at the reference point search speed (0x6099:02). Every
@@ -348,10 +365,7 @@ impl Reference {
             }
         };
         let homing = homing.ok_or("the machine states no homing for the axis")?;
-        let method = homing.method;
-        if !matches!(method, 1..=34 | -18..=-1) {
-            return Err(format!("homing method {method} is not one the ECOMODUL has"));
-        }
+        let method = homing_number(homing.method)?;
         velocity("homing switch_speed", homing.switch_speed)?;
         match (uses_zero_speed(method), homing.zero_speed) {
             (true, Some(speed)) => velocity("homing zero_speed", speed)?,
@@ -503,54 +517,6 @@ fn mapping_value((index, subindex, bits): MappingEntry, axis: usize) -> u32 {
     (u32::from(index) << 16) | (u32::from(subindex) << 8) | u32::from(bits)
 }
 
-/// Why an axis refused a command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum MotionError {
-    /// A setting startup must verify could not be written and read back; the log names which.
-    /// The Quick Stop option, without which `stop` would not be known to brake while keeping
-    /// the axis powered; the position scale, without which every position would be off by an
-    /// unknown factor; or the input functions and polarity, without which homing would search
-    /// for a switch the drive does not read.
-    SetupUnverified,
-    Faulted,
-    /// A fault reset requires a fault the drive itself reports.
-    NotFaulted,
-    NotEnabled,
-    NotHomed,
-    /// A homing run, a move or a setpoint is queued or in progress, or a move is held.
-    Busy,
-    /// A move names no speed and the machine states no highest speed for the axis.
-    SpeedNotStated,
-    /// A torque is a current only through the motor's rated current, which the axis's
-    /// configuration does not state.
-    RatedCurrentNotStated,
-    /// A hold needs a move queued or under way.
-    NoMove,
-    /// A resume needs a held move.
-    NotHeld,
-    /// A move's speed changes must lie strictly between its start and its target, in the
-    /// order the axis passes them.
-    InvalidProfile,
-}
-
-impl From<MotionError> for Reason {
-    fn from(error: MotionError) -> Reason {
-        Reason::Axis(match error {
-            MotionError::SetupUnverified => AxisRefusal::SetupUnverified,
-            MotionError::Faulted => AxisRefusal::Faulted,
-            MotionError::NotFaulted => AxisRefusal::NotFaulted,
-            MotionError::NotEnabled => AxisRefusal::NotEnabled,
-            MotionError::NotHomed => AxisRefusal::NotHomed,
-            MotionError::Busy => AxisRefusal::Busy,
-            MotionError::SpeedNotStated => AxisRefusal::SpeedNotStated,
-            MotionError::RatedCurrentNotStated => return Reason::NoSuchCommand,
-            MotionError::NoMove => AxisRefusal::NoMove,
-            MotionError::NotHeld => AxisRefusal::NotHeld,
-            MotionError::InvalidProfile => AxisRefusal::InvalidProfile,
-        })
-    }
-}
-
 /// What an axis is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Activity {
@@ -586,62 +552,6 @@ struct Move {
     /// Profile Acceleration and Profile Deceleration (0x6083, 0x6084), in 16 inc/s².
     ramp: u32,
     changes: SpeedChanges,
-}
-
-/// The speed changes a move has still to make, in the order the axis passes them. The drive
-/// has no object for them, so each is a new setpoint to the same target at the change's
-/// speed, which Change Set Immediately makes the drive take while it moves.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct SpeedChanges {
-    /// The position in increments from which each counts, and its Profile Velocity (0x6081).
-    at: [(i32, u32); MAX_SPEED_CHANGES],
-    len: usize,
-    next: usize,
-    increasing: bool,
-}
-
-impl SpeedChanges {
-    /// The changes of a move from `start` to `target`, which must lie strictly between the
-    /// two in the order the axis passes them.
-    fn between(start: i32, target: i32, changes: &[SpeedChange]) -> Result<SpeedChanges, Reason> {
-        if changes.is_empty() || changes.len() > MAX_SPEED_CHANGES || start == target {
-            return Err(MotionError::InvalidProfile.into());
-        }
-        let mut made = SpeedChanges {
-            len: changes.len(),
-            increasing: target > start,
-            ..SpeedChanges::default()
-        };
-        let mut previous = start;
-        for (at, change) in made.at.iter_mut().zip(changes) {
-            let ahead = if made.increasing {
-                previous < change.position && change.position < target
-            } else {
-                previous > change.position && change.position > target
-            };
-            if !ahead {
-                return Err(MotionError::InvalidProfile.into());
-            }
-            *at = (change.position, profile_velocity(change.speed)?);
-            previous = change.position;
-        }
-        Ok(made)
-    }
-
-    /// The speed of the last change an axis at `position` is at or past, with every change up
-    /// to it taken off those still to make.
-    fn passed(&mut self, position: i32) -> Option<u32> {
-        let mut velocity = None;
-        while let Some(&(at, to)) = self.at[..self.len].get(self.next) {
-            let reached = if self.increasing { position >= at } else { position <= at };
-            if !reached {
-                break;
-            }
-            velocity = Some(to);
-            self.next += 1;
-        }
-        velocity
-    }
 }
 
 /// The drive's Profile Velocity for a speed in increments per second. A speed of zero would
@@ -745,18 +655,18 @@ impl Phase {
 struct Control {
     config: AxisConfig,
     /// Set at startup once the Quick Stop option, the position scale and the inputs read back
-    /// as written.
+    /// as written; the log names one that did not. Without, nothing that moves the axis is
+    /// taken: `stop` would not be known to brake while keeping the axis powered, every position
+    /// would be off by an unknown factor, or homing would search for a switch the drive does not
+    /// read.
     setup_verified: bool,
-    enabled: bool,
-    /// Operation Enabled has been reached since `enable`, so a later drop out of it is a loss.
-    operational: bool,
+    /// `operational` is whether Operation Enabled has been reached since `enable`.
+    power: PowerStage,
     /// A fault reset discards it, so the axis is homed again before it moves.
     homed: bool,
     /// The machine states that the reference holds while the power stage is off.
     keeps_reference: bool,
     homing_failed: bool,
-    /// The power stage dropped out of Operation Enabled unasked; cleared by `enable`.
-    power_lost: bool,
     /// The highest speed the machine states for the axis, in increments/s: the speed of a move
     /// that names none. `None` where the machine states none.
     highest_speed: Option<u32>,
@@ -781,10 +691,6 @@ struct Control {
     /// The mode a Quick Stop is held in: that of a followed setpoint it brakes, so the mode
     /// does not change under a moving axis, and profile position otherwise.
     stop_mode: i8,
-    /// One Fault Reset pulse asked for by `reset_fault`. The next cycle takes it whatever the
-    /// drive's state and sends Fault Reset only if the drive is still in Fault, so a request
-    /// never waits to fire later. The drive acts on the bit's rising edge.
-    reset_requested: bool,
 }
 
 impl Control {
@@ -792,12 +698,10 @@ impl Control {
         Control {
             config,
             setup_verified: false,
-            enabled: false,
-            operational: false,
+            power: PowerStage::default(),
             homed: false,
             keeps_reference: false,
             homing_failed: false,
-            power_lost: false,
             highest_speed: None,
             highest_ramp: MIN_ACCELERATION_VALUE,
             pending: None,
@@ -809,7 +713,6 @@ impl Control {
             held: None,
             follow: None,
             stop_mode: PROFILE_POSITION,
-            reset_requested: false,
         }
     }
 
@@ -830,8 +733,8 @@ impl Control {
             _ => self.phase.activity(),
         };
         Motion {
-            enabled: self.enabled,
-            powered: self.operational,
+            enabled: self.power.enabled,
+            powered: self.power.operational,
             homed: self.homed,
             activity,
             homing_failed: self.homing_failed,
@@ -860,15 +763,14 @@ impl Control {
     /// reference goes with it unless the machine states that it holds.
     fn drop_enable(&mut self) {
         self.cancel();
-        self.enabled = false;
-        self.operational = false;
+        self.power.off();
         if !self.keeps_reference {
             self.homed = false;
         }
     }
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
-    fn apply(&mut self, status: Option<AxisStatus>, command: AxisCommand) -> Result<(), Reason> {
+    fn apply(&mut self, status: Option<AxisStatus>, command: AxisCommand) -> Result<(), Refused> {
         match command {
             AxisCommand::Enable => self.enable(status)?,
             AxisCommand::Disable => self.disable(),
@@ -903,10 +805,10 @@ impl Control {
                 let moved = self.a_move(position, Some(speed), Some(acceleration))?;
                 let changes = changes
                     .get(..usize::from(changes_len))
-                    .ok_or(MotionError::InvalidProfile)?;
+                    .ok_or(AxisRefusal::InvalidProfile)?;
                 self.move_through(status, moved, changes)?
             }
-            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
+            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
         }
         Ok(())
     }
@@ -918,11 +820,11 @@ impl Control {
         position: i32,
         speed: Option<u32>,
         acceleration: Option<u32>,
-    ) -> Result<Move, Reason> {
-        let speed = speed.or(self.highest_speed).ok_or(MotionError::SpeedNotStated)?;
+    ) -> Result<Move, Refused> {
+        let speed = speed.or(self.highest_speed).ok_or(AxisRefusal::SpeedNotStated)?;
         let ramp = acceleration.map_or(self.highest_ramp, acceleration_value);
         if ramp < MIN_ACCELERATION_VALUE {
-            return Err(Reason::OutOfRange);
+            return Err(Reason::OutOfRange.into());
         }
         Ok(Move {
             position,
@@ -933,9 +835,9 @@ impl Control {
     }
 
     /// The current that makes `torque`, in 0.1% of the motor's rated torque: that share of its
-    /// rated current.
+    /// rated current. An axis whose configuration does not state that does not have the command.
     fn current(&self, torque: i32) -> Result<i16, Reason> {
-        let rated = self.config.rated_current.ok_or(MotionError::RatedCurrentNotStated)?;
+        let rated = self.config.rated_current.ok_or(Reason::NoSuchCommand)?;
         let current = i64::from(torque) * i64::from(rated) / 1000;
         if current.abs() > MAX_CURRENT_VALUE {
             return Err(Reason::OutOfRange);
@@ -945,13 +847,8 @@ impl Control {
 
     /// Switch the power stage on. The drive is walked up to Operation Enabled over the next
     /// cycles; a faulted axis must be reset with `reset_fault` first.
-    fn enable(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
-        if status.is_some_and(|status| status.is_faulted()) {
-            return Err(MotionError::Faulted);
-        }
-        self.enabled = true;
-        self.power_lost = false;
-        Ok(())
+    fn enable(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
+        self.power.enable(status.is_some_and(|status| status.is_faulted()))
     }
 
     /// Switch the power stage off at once, abandoning anything queued, running or held. The
@@ -962,44 +859,44 @@ impl Control {
 
     /// Find the axis's reference with its configured homing method. Like every motion it
     /// needs the power stage on.
-    fn home(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+    fn home(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
         if !self.setup_verified {
-            return Err(MotionError::SetupUnverified);
+            return Err(AxisRefusal::SetupUnverified);
         }
         if status.is_some_and(|status| status.is_faulted()) {
-            return Err(MotionError::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
-        if !self.enabled || !self.operational {
-            return Err(MotionError::NotEnabled);
+        if !self.power.enabled || !self.power.operational {
+            return Err(AxisRefusal::NotEnabled);
         }
         if self.is_running() || self.held.is_some() {
-            return Err(MotionError::Busy);
+            return Err(AxisRefusal::Busy);
         }
         self.pending = Some(Request::Home);
         Ok(())
     }
 
     /// Whether the axis takes motion from a reference: set up, fault-free, powered and homed.
-    fn ready(&self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+    fn ready(&self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
         if !self.setup_verified {
-            return Err(MotionError::SetupUnverified);
+            return Err(AxisRefusal::SetupUnverified);
         }
         if status.is_some_and(|status| status.is_faulted()) {
-            return Err(MotionError::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
-        if !self.enabled || !self.operational {
-            return Err(MotionError::NotEnabled);
+        if !self.power.enabled || !self.power.operational {
+            return Err(AxisRefusal::NotEnabled);
         }
         if !self.homed {
-            return Err(MotionError::NotHomed);
+            return Err(AxisRefusal::NotHomed);
         }
         Ok(())
     }
 
-    fn move_to(&mut self, status: Option<AxisStatus>, moved: Move) -> Result<(), MotionError> {
+    fn move_to(&mut self, status: Option<AxisStatus>, moved: Move) -> Result<(), AxisRefusal> {
         self.ready(status)?;
         if self.is_running() || self.held.is_some() {
-            return Err(MotionError::Busy);
+            return Err(AxisRefusal::Busy);
         }
         self.pending = Some(Request::Move(moved));
         Ok(())
@@ -1012,35 +909,37 @@ impl Control {
         status: Option<AxisStatus>,
         mut moved: Move,
         changes: &[SpeedChange],
-    ) -> Result<(), Reason> {
+    ) -> Result<(), Refused> {
         self.ready(status)?;
         if self.is_running() || self.held.is_some() {
-            return Err(MotionError::Busy.into());
+            return Err(AxisRefusal::Busy.into());
         }
-        let start = status.ok_or(MotionError::NotEnabled)?.position;
-        moved.changes = SpeedChanges::between(start, moved.position, changes)?;
+        let start = status.ok_or(AxisRefusal::NotEnabled)?.position;
+        moved.changes = SpeedChanges::between(start, moved.position, changes, profile_velocity)?;
         self.pending = Some(Request::Move(moved));
         Ok(())
     }
 
-    /// Follow a speed or a current from now on, or replace the one followed with another of its
-    /// kind. Taken at standstill and while a setpoint of that kind is followed; a move, and a
-    /// setpoint of the other kind, must be stopped first.
-    fn follow(&mut self, status: Option<AxisStatus>, setpoint: Setpoint) -> Result<(), MotionError> {
+    /// Follow a speed or a current from now on, or replace the one followed. Taken at standstill
+    /// and while a setpoint is followed; a move must be stopped first. One of the other kind is
+    /// sent once the drive shows its mode.
+    fn follow(&mut self, status: Option<AxisStatus>, setpoint: Setpoint) -> Result<(), AxisRefusal> {
         self.ready(status)?;
         if self.held.is_some() {
-            return Err(MotionError::Busy);
+            return Err(AxisRefusal::Busy);
         }
         let same_kind = |other: Setpoint| other.mode() == setpoint.mode();
         match (self.phase, self.pending) {
-            (Phase::FollowArm | Phase::Following, _) if self.follow.is_some_and(same_kind) => {
+            (Phase::FollowArm | Phase::Following, _) => {
+                if !self.follow.is_some_and(same_kind) {
+                    self.phase = Phase::FollowArm;
+                }
                 self.follow = Some(setpoint);
             }
-            (Phase::Idle, None) => self.pending = Some(Request::Follow(setpoint)),
-            (Phase::Idle, Some(Request::Follow(queued))) if same_kind(queued) => {
+            (Phase::Idle, None | Some(Request::Follow(_))) => {
                 self.pending = Some(Request::Follow(setpoint));
             }
-            _ => return Err(MotionError::Busy),
+            _ => return Err(AxisRefusal::Busy),
         }
         Ok(())
     }
@@ -1048,16 +947,12 @@ impl Control {
     /// Ask for one Fault Reset pulse at standstill. The axis loses its reference and anything
     /// queued or interrupted, and is never resumed: enable and home it before it moves again.
     /// Only a fault the drive itself reports qualifies.
-    fn reset_fault(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
-        let Some(status) = status.filter(AxisStatus::is_faulted) else {
-            return Err(MotionError::NotFaulted);
-        };
-        if status.velocity != 0 || self.reset_requested {
-            return Err(MotionError::Busy);
-        }
+    fn reset_fault(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
+        let faulted = status.is_some_and(|status| status.is_faulted());
+        let velocity = status.map_or(0, |status| status.velocity);
+        self.power.reset_fault(faulted, velocity)?;
         self.drop_enable();
         self.homed = false;
-        self.reset_requested = true;
         Ok(())
     }
 
@@ -1079,9 +974,9 @@ impl Control {
 
     /// Brake a move as `stop` does and keep it for `resume`. The drive's own Halt switches the
     /// power stage off (0x605D), so the hold is a Quick Stop and the resume a new setpoint.
-    fn hold(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+    fn hold(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
         if status.is_some_and(|status| status.is_faulted()) {
-            return Err(MotionError::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
         if self.held.is_some() {
             return Ok(());
@@ -1094,7 +989,7 @@ impl Control {
                 ramp: self.ramp,
                 changes: self.changes,
             },
-            _ => return Err(MotionError::NoMove),
+            _ => return Err(AxisRefusal::NoMove),
         };
         self.stop();
         self.held = Some(moved);
@@ -1102,13 +997,13 @@ impl Control {
     }
 
     /// Make the held move, once the axis stands.
-    fn resume(&mut self, status: Option<AxisStatus>) -> Result<(), MotionError> {
+    fn resume(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
         if status.is_some_and(|status| status.is_faulted()) {
-            return Err(MotionError::Faulted);
+            return Err(AxisRefusal::Faulted);
         }
-        let moved = self.held.ok_or(MotionError::NotHeld)?;
+        let moved = self.held.ok_or(AxisRefusal::NotHeld)?;
         if self.is_running() {
-            return Err(MotionError::Busy);
+            return Err(AxisRefusal::Busy);
         }
         self.held = None;
         self.pending = Some(Request::Move(moved));
@@ -1144,33 +1039,28 @@ impl Control {
     /// The controlword of one cycle: the walk up to Operation Enabled, and there the step of
     /// what is queued or running.
     fn controlword(&mut self, status: AxisStatus) -> u16 {
-        let reset_requested = std::mem::take(&mut self.reset_requested);
+        let reset_requested = self.power.take_reset();
         let state = status.state();
-        if state.is_some_and(DriveState::is_fault) {
+        let powered = matches!(
+            state,
+            Some(DriveState::OperationEnabled | DriveState::QuickStopActive)
+        );
+        if self.power.observe(status.is_faulted(), powered) {
             self.drop_enable();
-            // The fault stays latched until the application asks for a reset.
+            // A fault stays latched until the application asks for a reset; a lost stage is
+            // enabled again to continue.
             return if reset_requested && state == Some(DriveState::Fault) {
                 FAULT_RESET
             } else {
                 DISABLE_VOLTAGE
             };
         }
-        if !self.enabled {
-            return DISABLE_VOLTAGE;
-        }
-        let powered = matches!(
-            state,
-            Some(DriveState::OperationEnabled | DriveState::QuickStopActive)
-        );
-        if self.operational && !powered {
-            // Enable it again to continue.
-            self.power_lost = true;
-            self.drop_enable();
+        if !self.power.enabled {
             return DISABLE_VOLTAGE;
         }
         match state {
             Some(DriveState::OperationEnabled) => {
-                self.operational = true;
+                self.power.operational = true;
                 self.operate(status)
             }
             Some(DriveState::QuickStopActive) => self.leave_quick_stop(status),
@@ -1278,24 +1168,16 @@ impl Control {
     }
 }
 
-/// An axis's reading from what it reported and what its motion control is doing. A fault
-/// outranks every activity; an idle axis is Disabled while its power stage is off, whether or
-/// not it keeps its reference.
+/// An axis's reading from what it reported and what its motion control is doing.
 fn reading(status: AxisStatus, motion: Motion) -> AxisReading {
     let faulted = status.is_faulted();
-    let state = if faulted {
-        AxisState::Error
-    } else {
-        match motion.activity {
-            Activity::Homing => AxisState::Homing,
-            Activity::Moving | Activity::Stopping => AxisState::Moving,
-            Activity::Idle if !motion.powered => AxisState::Disabled,
-            Activity::Idle if !motion.homed => AxisState::NotHomed,
-            Activity::Idle => AxisState::Idle,
-        }
+    let busy = match motion.activity {
+        Activity::Homing => Some(AxisState::Homing),
+        Activity::Moving | Activity::Stopping => Some(AxisState::Moving),
+        Activity::Idle => None,
     };
     AxisReading {
-        state,
+        state: derive_state(faulted, busy, motion.powered, motion.homed),
         position: status.position,
         speed: increments_per_second(status.velocity),
         target: None,
@@ -1303,15 +1185,6 @@ fn reading(status: AxisStatus, motion: Motion) -> AxisReading {
         held: motion.held,
         fault_code: (faulted && status.error_code != 0).then_some(u32::from(status.error_code)),
         safe_torque_off: None,
-    }
-}
-
-/// States a condition's level: raised while `present`.
-fn state(io: &mut DeviceIo, condition: Local, present: bool) {
-    if present {
-        io.raise(condition);
-    } else {
-        io.clear(condition);
     }
 }
 
@@ -1632,48 +1505,27 @@ fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -
     verified
 }
 
-/// The travel limits as the drive takes them, or `None` for an axis without any: one whose
-/// position limits the machine did not state.
+/// The travel limits in increments: two different positions, or `None` for an axis without any.
 fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
-    let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
-    let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
-        None | Some((None, None)) => return Ok(None),
-        Some((Some(min), Some(max))) => (min, max),
-        Some(_) => return Err("position limits need both bounds, or neither".into()),
-    };
-    let bound = |bound: i64| i32::try_from(bound).ok();
-    match (bound(min), bound(max)) {
-        (Some(min), Some(max)) if min < max => Ok(Some((min, max))),
-        _ => Err(format!(
-            "position limits {min}..={max} inc must be two different 32-bit positions, the lower first"
+    match limits::travel(limits, "inc")? {
+        Some((min, max)) if min == max => Err(format!(
+            "position limits {min}..={max} inc must be two different positions"
         )),
+        travel => Ok(travel),
     }
 }
 
-/// The highest speed and the highest acceleration the machine states for an axis, in
-/// increments/s and increments/s². The acceleration has to be stated: a stop before the first
-/// move brakes at it, a followed speed is reached at it, and a move that names none is made at
-/// it. A speed that is not stated is not limited: a move then names its own.
-fn highest(limits: &[(Quantity, Limits)]) -> Result<(Option<u32>, u32), String> {
-    let highest = |of: Quantity, name: &str| {
-        let stated = limits.iter().find(|(quantity, _)| *quantity == of);
-        let highest = stated.and_then(|(_, limits)| limits.max);
-        let fits = |highest: i64| {
-            u32::try_from(highest).map_err(|_| format!("the highest {name} {highest} is not 32-bit"))
-        };
-        highest.map(fits).transpose()
-    };
-    let speed = highest(Quantity::Speed, "speed")?;
-    if let Some(speed) = speed.filter(|speed| *speed > MAX_VELOCITY_VALUE / 64) {
-        return Err(format!(
+/// The highest speed the machine states for an axis, in increments/s, where the drive's objects
+/// take it. A speed that is not stated is not limited: a move then names its own.
+fn highest_speed(limits: &[(Quantity, Limits)]) -> Result<Option<u32>, String> {
+    let speed = limits::highest(limits, Quantity::Speed, "speed")?;
+    match speed.filter(|speed| *speed > MAX_VELOCITY_VALUE / 64) {
+        Some(speed) => Err(format!(
             "the highest speed {speed} inc/s is above the drive's {}",
             MAX_VELOCITY_VALUE / 64
-        ));
+        )),
+        None => Ok(speed),
     }
-    let acceleration = highest(Quantity::Acceleration, "acceleration")?.ok_or(
-        "state the axis's highest acceleration: a stop before the first move brakes at it",
-    )?;
-    Ok((speed, acceleration))
 }
 
 /// The commands an axis takes, a torque last: it is made as a share of the motor's rated
@@ -1696,7 +1548,8 @@ impl Device for Ecomodul {
         let mut capabilities = Capabilities::default();
         if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
             axis.travel = travel(setup.limits)?;
-            let (speed, acceleration) = highest(setup.limits)?;
+            let speed = highest_speed(setup.limits)?;
+            let acceleration = limits::highest_acceleration(setup.limits)?;
             if let Some(control) = axis.control.as_mut() {
                 axis.reference = Some(Reference::of(setup.homing, &control.config)?);
                 control.state_highest(speed, acceleration);
@@ -1745,7 +1598,7 @@ impl Device for Ecomodul {
                 }
                 // What the motion control's last step left.
                 state(io, conditions.homing_failed, control.homing_failed);
-                state(io, conditions.power_lost, control.power_lost);
+                state(io, conditions.power_lost, control.power.power_lost);
             }
             if let (Some(fault), Some(status)) = (axis.unwired_fault, status) {
                 state(io, fault, status.is_faulted());
@@ -1867,22 +1720,9 @@ impl Factory for EcomodulFactory {
                     "axis {number} has no configuration"
                 )));
             }
-            let target = binder.target(
-                entry,
-                TargetKind::Axis,
-                Value::Axis(AxisReading::INITIAL),
-            )?;
-            // The lowest the drive's objects take. The highest of each is the machine's to
-            // state: a highest declared here would stand in for one the machine left out.
-            let at_least = |min: i64| Limits {
-                min: Some(min),
-                max: None,
-            };
-            binder.limit(target, Quantity::Speed, at_least(1));
-            // Below 16 the drive's value would be 0, which it does not take.
-            binder.limit(target, Quantity::Acceleration, at_least(16));
+            // Below an acceleration of 16 the drive's value would be 0, which it does not take.
+            let target = declare_axis(binder, entry, 16, &faults::ERRORS)?;
             binder.unit(target, "inc");
-            binder.fault_codes(target, &faults::ERRORS);
             let conditions = Conditions {
                 drive_fault: binder.condition_of(target, axis_condition::DRIVE_FAULT),
                 homing_failed: binder.condition_of(target, axis_condition::HOMING_FAILED),
@@ -1912,6 +1752,7 @@ impl Factory for EcomodulFactory {
 mod tests {
     use super::*;
     use crate::cia402::{SHUTDOWN, SWITCH_ON};
+    use ethercat_port::MAX_SPEED_CHANGES;
 
     /// An axis's table and the homing its machine states, checked as the start checks them.
     #[derive(Debug, Clone, Copy)]
@@ -1927,11 +1768,32 @@ mod tests {
         }
     }
 
+    /// The name of the drive's homing method `number`.
+    fn named(number: i8) -> HomingMethod {
+        let names = [
+            HomingMethod::Here,
+            HomingMethod::NegativeStop { index: true },
+            HomingMethod::PositiveStop { index: true },
+            HomingMethod::NegativeStop { index: false },
+            HomingMethod::PositiveStop { index: false },
+        ];
+        let standard = (1..=35).map(HomingMethod::Standard);
+        let mut all = names.into_iter().chain(standard);
+        all.find(|method| homing_number(*method) == Ok(number)).expect("a method with a name")
+    }
+
+    #[test]
+    fn a_homing_method_the_drive_lacks_has_no_number() {
+        for lacked in [HomingMethod::Standard(31), HomingMethod::Standard(36), HomingMethod::DriveSpecific(-19)] {
+            assert!(homing_number(lacked).is_err(), "{lacked:?}");
+        }
+    }
+
     fn stated() -> Stated {
         Stated {
             table: config(),
             homing: Homing {
-                method: -17,
+                method: HomingMethod::NegativeStop { index: false },
                 switch_speed: 4000,
                 zero_speed: None,
                 acceleration: Some(80_000),
@@ -1976,7 +1838,7 @@ mod tests {
                     ..config()
                 },
                 homing: Homing {
-                    method: 18,
+                    method: HomingMethod::Standard(18),
                     zero_speed: Some(800),
                     ..stated().homing
                 },
@@ -2036,7 +1898,7 @@ mod tests {
     #[test]
     fn homing_on_the_reference_switch_needs_it_and_not_a_limit_switch() {
         let mut on_reference = homing_on_positive_limit(1);
-        on_reference.homing.method = 19;
+        on_reference.homing.method = HomingMethod::Standard(19);
         let error = on_reference.validate().unwrap_err();
         assert!(error.contains("reference"), "{error}");
         let wired = with_inputs(
@@ -2092,7 +1954,7 @@ mod tests {
                 c.table.increments_per_revolution = i32::MAX as u32 + 1
             }),
             ("acceleration left out", |c| c.homing.acceleration = None),
-            ("method", |c| c.homing.method = 35),
+            ("method", |c| c.homing.method = HomingMethod::Standard(31)),
             ("end stop current", |c| {
                 c.table.end_stop.as_mut().unwrap().current = 16384
             }),
@@ -2103,11 +1965,11 @@ mod tests {
                 c.homing.zero_speed = Some(1000)
             }),
             ("zero_speed missing for a switch method", |c| {
-                c.homing.method = 17;
+                c.homing.method = HomingMethod::Standard(17);
                 c.table.end_stop = None
             }),
             ("zero_speed", |c| {
-                c.homing.method = 17;
+                c.homing.method = HomingMethod::Standard(17);
                 c.table.end_stop = None;
                 c.homing.zero_speed = Some(0)
             }),
@@ -2124,7 +1986,7 @@ mod tests {
     fn only_homing_methods_that_search_the_reference_point_take_a_zero_speed() {
         let with_zero_speed = |method| {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
-            stated.homing.method = method;
+            stated.homing.method = named(method);
             stated.homing.zero_speed = Some(1000);
             if !uses_end_stop(method) {
                 stated.table.end_stop = None;
@@ -2146,7 +2008,7 @@ mod tests {
     fn only_end_stop_homing_methods_take_an_end_stop_current() {
         let with_end_stop = |method, end_stop| {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
-            stated.homing.method = method;
+            stated.homing.method = named(method);
             stated.homing.zero_speed = uses_zero_speed(method).then_some(1000);
             stated.table.end_stop = end_stop;
             stated.validate().is_ok()
@@ -2236,16 +2098,16 @@ mod tests {
             self.control.step(status)
         }
 
-        fn enable(&mut self) -> Result<(), MotionError> {
+        fn enable(&mut self) -> Result<(), AxisRefusal> {
             self.control.enable(self.status)
         }
 
-        fn home(&mut self) -> Result<(), MotionError> {
+        fn home(&mut self) -> Result<(), AxisRefusal> {
             self.control.home(self.status)
         }
 
         fn command(&mut self, command: AxisCommand) -> Result<(), Reason> {
-            self.control.apply(self.status, command)
+            Ok(self.control.apply(self.status, command)?)
         }
 
         /// A move that names no speed and no acceleration.
@@ -2258,7 +2120,7 @@ mod tests {
             })
         }
 
-        fn reset_fault(&mut self) -> Result<(), MotionError> {
+        fn reset_fault(&mut self) -> Result<(), AxisRefusal> {
             self.control.reset_fault(self.status)
         }
 
@@ -2335,16 +2197,16 @@ mod tests {
     fn motion_is_refused_until_the_setup_is_verified() {
         let mut axis = movable();
         axis.control.setup_verified = false;
-        assert_eq!(axis.home(), Err(MotionError::SetupUnverified));
-        assert_eq!(axis.move_to(10), Err(MotionError::SetupUnverified.into()));
+        assert_eq!(axis.home(), Err(AxisRefusal::SetupUnverified));
+        assert_eq!(axis.move_to(10), Err(Reason::Axis(AxisRefusal::SetupUnverified)));
     }
 
     #[test]
     fn a_home_before_the_power_stage_is_on_is_refused() {
         let mut axis = movable();
-        assert_eq!(axis.home(), Err(MotionError::NotEnabled));
+        assert_eq!(axis.home(), Err(AxisRefusal::NotEnabled));
         axis.enable().unwrap();
-        assert_eq!(axis.home(), Err(MotionError::NotEnabled));
+        assert_eq!(axis.home(), Err(AxisRefusal::NotEnabled));
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         assert_eq!(axis.home(), Ok(()));
     }
@@ -2393,8 +2255,8 @@ mod tests {
 
     #[test]
     fn a_move_is_refused_until_the_axis_is_enabled_and_homed() {
-        assert_eq!(movable().move_to(10), Err(MotionError::NotEnabled.into()));
-        assert_eq!(enabled().move_to(10), Err(MotionError::NotHomed.into()));
+        assert_eq!(movable().move_to(10), Err(Reason::Axis(AxisRefusal::NotEnabled)));
+        assert_eq!(enabled().move_to(10), Err(Reason::Axis(AxisRefusal::NotHomed)));
         assert_eq!(homed().move_to(10), Ok(()));
     }
 
@@ -2402,8 +2264,8 @@ mod tests {
     fn a_second_command_while_one_is_queued_is_refused() {
         let mut axis = homed();
         axis.move_to(10).unwrap();
-        assert_eq!(axis.move_to(20), Err(MotionError::Busy.into()));
-        assert_eq!(axis.home(), Err(MotionError::Busy));
+        assert_eq!(axis.move_to(20), Err(Reason::Axis(AxisRefusal::Busy)));
+        assert_eq!(axis.home(), Err(AxisRefusal::Busy));
     }
 
     #[test]
@@ -2476,7 +2338,7 @@ mod tests {
         let controlwords: Vec<u16> = (0..4).map(|_| axis.cycle(FAULT, 0, 0).controlword).collect();
         assert_eq!(controlwords, [DISABLE_VOLTAGE; 4]);
         assert!(!axis.motion().enabled, "a fault left the axis enabled");
-        assert_eq!(axis.enable(), Err(MotionError::Faulted), "enabled while faulted");
+        assert_eq!(axis.enable(), Err(AxisRefusal::Faulted), "enabled while faulted");
     }
 
     #[test]
@@ -2484,7 +2346,7 @@ mod tests {
         let mut axis = keeping();
         axis.cycle(FAULT, 0, 0);
         axis.reset_fault().unwrap();
-        assert_eq!(axis.reset_fault(), Err(MotionError::Busy));
+        assert_eq!(axis.reset_fault(), Err(AxisRefusal::Busy));
         let controlwords: Vec<u16> = (0..3).map(|_| axis.cycle(FAULT, 0, 0).controlword).collect();
         assert_eq!(controlwords, [FAULT_RESET, DISABLE_VOLTAGE, DISABLE_VOLTAGE]);
         let motion = axis.motion();
@@ -2495,16 +2357,16 @@ mod tests {
     #[test]
     fn a_reset_without_a_drive_fault_is_refused_and_keeps_the_reference() {
         let mut axis = homed();
-        assert_eq!(axis.reset_fault(), Err(MotionError::NotFaulted));
+        assert_eq!(axis.reset_fault(), Err(AxisRefusal::NotFaulted));
         assert!(axis.motion().homed);
-        assert_eq!(movable().reset_fault(), Err(MotionError::NotFaulted));
+        assert_eq!(movable().reset_fault(), Err(AxisRefusal::NotFaulted));
     }
 
     #[test]
     fn a_reset_is_refused_while_the_axis_still_moves() {
         let mut axis = homed();
         axis.cycle(FAULT, 0, 120);
-        assert_eq!(axis.reset_fault(), Err(MotionError::Busy));
+        assert_eq!(axis.reset_fault(), Err(AxisRefusal::Busy));
     }
 
     #[test]
@@ -2523,7 +2385,7 @@ mod tests {
         let motion = axis.motion();
         assert!(!motion.enabled);
         assert!(!motion.homed);
-        assert!(axis.control.power_lost);
+        assert!(axis.control.power.power_lost);
         assert_eq!(axis.cycle(0x0040, 0, 0).controlword, DISABLE_VOLTAGE);
     }
 
@@ -2719,7 +2581,7 @@ mod tests {
     #[test]
     fn a_torque_is_refused_where_the_motors_rated_current_is_not_stated() {
         let refused = homed().command(AxisCommand::Torque { torque: 100 });
-        assert_eq!(refused, Err(MotionError::RatedCurrentNotStated.into()));
+        assert_eq!(refused, Err(Reason::NoSuchCommand));
     }
 
     #[test]
@@ -2734,26 +2596,30 @@ mod tests {
     }
 
     #[test]
-    fn a_setpoint_of_the_other_kind_is_refused_while_one_is_followed() {
+    fn a_setpoint_of_the_other_kind_is_taken_while_one_is_followed_and_sent_once_its_mode_shows() {
         let mut axis = following();
         axis.control.config.rated_current = Some(2000);
-        let other = axis.command(AxisCommand::Torque { torque: 100 });
-        assert_eq!(other, Err(MotionError::Busy.into()));
+        axis.command(AxisCommand::Torque { torque: 100 }).unwrap();
+        let waiting = axis.cycle(OPERATION_ENABLED, VELOCITY, 64_000);
+        assert_eq!((waiting.mode, waiting.target_velocity, waiting.target_current), (CURRENT, 0, 0));
+        let shown = axis.cycle(OPERATION_ENABLED, CURRENT, 64_000);
+        assert_eq!((shown.mode, shown.target_current), (CURRENT, 200));
+        assert_eq!(axis.motion().activity, Activity::Moving);
     }
 
     #[test]
     fn a_setpoint_is_refused_until_the_axis_is_enabled_and_homed_and_during_a_move() {
         let speed = AxisCommand::Speed { speed: 100 };
-        assert_eq!(movable().command(speed), Err(MotionError::NotEnabled.into()));
-        assert_eq!(enabled().command(speed), Err(MotionError::NotHomed.into()));
+        assert_eq!(movable().command(speed), Err(Reason::Axis(AxisRefusal::NotEnabled)));
+        assert_eq!(enabled().command(speed), Err(Reason::Axis(AxisRefusal::NotHomed)));
         let mut axis = homed();
         axis.move_to(5000).unwrap();
-        assert_eq!(axis.command(speed), Err(MotionError::Busy.into()));
+        assert_eq!(axis.command(speed), Err(Reason::Axis(AxisRefusal::Busy)));
     }
 
     #[test]
     fn a_move_is_refused_while_a_setpoint_is_followed() {
-        assert_eq!(following().move_to(10), Err(MotionError::Busy.into()));
+        assert_eq!(following().move_to(10), Err(Reason::Axis(AxisRefusal::Busy)));
     }
 
     /// Homed, with a move to 5000 acknowledged and under way.
@@ -2777,7 +2643,7 @@ mod tests {
         let mut axis = moving();
         axis.command(AxisCommand::Hold).unwrap();
         assert_eq!(axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 100).controlword, QUICK_STOP);
-        assert_eq!(axis.command(AxisCommand::Resume), Err(MotionError::Busy.into()));
+        assert_eq!(axis.command(AxisCommand::Resume), Err(Reason::Axis(AxisRefusal::Busy)));
         axis.cycle(0x0007, PROFILE_POSITION, 0);
         axis.command(AxisCommand::Resume).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
@@ -2791,13 +2657,13 @@ mod tests {
 
     #[test]
     fn a_hold_without_a_move_is_refused() {
-        assert_eq!(homed().command(AxisCommand::Hold), Err(MotionError::NoMove.into()));
-        assert_eq!(following().command(AxisCommand::Hold), Err(MotionError::NoMove.into()));
+        assert_eq!(homed().command(AxisCommand::Hold), Err(Reason::Axis(AxisRefusal::NoMove)));
+        assert_eq!(following().command(AxisCommand::Hold), Err(Reason::Axis(AxisRefusal::NoMove)));
     }
 
     #[test]
     fn a_resume_without_a_held_move_is_refused() {
-        assert_eq!(homed().command(AxisCommand::Resume), Err(MotionError::NotHeld.into()));
+        assert_eq!(homed().command(AxisCommand::Resume), Err(Reason::Axis(AxisRefusal::NotHeld)));
     }
 
     #[test]
@@ -2806,12 +2672,12 @@ mod tests {
         axis.command(AxisCommand::Hold).unwrap();
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 100);
         axis.cycle(0x0007, PROFILE_POSITION, 0);
-        assert_eq!(axis.move_to(10), Err(MotionError::Busy.into()));
-        assert_eq!(axis.home(), Err(MotionError::Busy));
+        assert_eq!(axis.move_to(10), Err(Reason::Axis(AxisRefusal::Busy)));
+        assert_eq!(axis.home(), Err(AxisRefusal::Busy));
         let speed = AxisCommand::Speed { speed: 100 };
-        assert_eq!(axis.command(speed), Err(MotionError::Busy.into()));
+        assert_eq!(axis.command(speed), Err(Reason::Axis(AxisRefusal::Busy)));
         axis.command(AxisCommand::Stop).unwrap();
-        assert_eq!(axis.command(AxisCommand::Resume), Err(MotionError::NotHeld.into()));
+        assert_eq!(axis.command(AxisCommand::Resume), Err(Reason::Axis(AxisRefusal::NotHeld)));
         assert_eq!(axis.move_to(10), Ok(()));
     }
 
@@ -2827,7 +2693,7 @@ mod tests {
             };
             assert_eq!(
                 homed().command(profile),
-                Err(MotionError::InvalidProfile.into()),
+                Err(Reason::Axis(AxisRefusal::InvalidProfile)),
                 "{changes_len} changes"
             );
         }

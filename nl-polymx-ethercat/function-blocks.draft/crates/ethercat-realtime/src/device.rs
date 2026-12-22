@@ -6,6 +6,7 @@
 
 use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
+use crate::cycle::io::Target;
 use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
 use ethercat_port::{AxisCommandKind, Limits, Quantity, Reading, Reason, TargetId, Value};
 use std::num::NonZeroU32;
@@ -105,14 +106,31 @@ pub trait Device: Send + 'static {
     fn encode(&mut self, _outputs: &mut [u8]) {}
 }
 
+/// Where an axis takes its reference from: the same name on every drive, whatever number the
+/// drive has for it. A drive that has no such method stops the start.
+// Provisional name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomingMethod {
+    /// The position the axis stands at. Nothing moves.
+    Here,
+    /// The mechanical stop at the negative end, which the axis drives into. With `index`, from
+    /// there the motor's next index pulse.
+    NegativeStop { index: bool },
+    /// Likewise at the positive end.
+    PositiveStop { index: bool },
+    /// The CiA 402 homing method of this number: the ones on switches and on the index pulse.
+    Standard(u8),
+    /// A method of the drive's own by the drive's number, where no name above is it. Another
+    /// drive has another number for it, or none.
+    DriveSpecific(i8),
+}
+
 /// How an axis finds its reference, as its machine states it: the same for every drive. The
 /// speeds and the acceleration are in the axis's unit, per second and per second squared.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Homing {
-    /// The homing method. A number from 1 up is the CiA 402 method of that number, the same on
-    /// every drive that has it; a negative number is a method of the drive's own.
-    pub method: i8,
+    pub method: HomingMethod,
     /// The speed while the axis searches the switch or the stop.
     pub switch_speed: u32,
     /// The speed while it searches the reference point after that, for a method that does.
@@ -171,8 +189,10 @@ pub struct DeviceIo<'a> {
     /// True where a set reading arrived in this period: in decode, by the exchange, and in an
     /// SDO's answer.
     pub(crate) decoding: bool,
-    pub(crate) targets: &'a [TargetId],
-    pub(crate) readings: &'a mut [Reading],
+    /// The device's targets, by its own numbering.
+    pub(crate) own: &'a [TargetId],
+    /// Every target's record.
+    pub(crate) targets: &'a mut [Target],
     pub(crate) sdo: SdoAccess<'a>,
 }
 
@@ -191,7 +211,7 @@ impl DeviceIo<'_> {
     }
 
     fn reading(&mut self, target: Local) -> &mut Reading {
-        &mut self.readings[usize::from(self.targets[usize::from(target)])]
+        &mut self.targets[usize::from(self.own[usize::from(target)])].reading
     }
 
     /// Sets a target's reading. In decode and in an SDO's answer it also marks the reading as
@@ -215,7 +235,7 @@ impl DeviceIo<'_> {
     }
 
     pub fn get(&self, target: Local) -> Value {
-        self.readings[usize::from(self.targets[usize::from(target)])].value
+        self.targets[usize::from(self.own[usize::from(target)])].reading.value
     }
 
     /// States that a condition lasts. A level, not an edge: calling it every period is fine.

@@ -1,5 +1,6 @@
 //! What the CiA 402 drive profile fixes for every drive: the states a drive reports in its
-//! statusword, the controlword's commands, and the bits both words have in every mode.
+//! statusword, the controlword's commands, the bits both words have in every mode, and the
+//! modes of operation every drive has.
 
 /// Controlword commands (CiA-402).
 pub(crate) const DISABLE_VOLTAGE: u16 = 0x00;
@@ -22,6 +23,10 @@ pub(crate) const ACKNOWLEDGE: u16 = 1 << 12;
 pub(crate) const HOMING_ERROR: u16 = 1 << 13;
 /// Controlword bit 8: brake to a standstill and stay in Operation Enabled.
 pub(crate) const HALT: u16 = 1 << 8;
+
+/// Modes of operation (0x6060).
+pub(crate) const PROFILE_POSITION: i8 = 1;
+pub(crate) const HOMING: i8 = 6;
 
 /// The CiA-402 state an axis reports in its statusword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

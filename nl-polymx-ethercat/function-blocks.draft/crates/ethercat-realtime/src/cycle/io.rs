@@ -9,10 +9,7 @@ use ethercat_port::{
     Reason, TargetId, TargetKind, Value,
 };
 use std::cell::RefCell;
-use std::future::Future;
-use std::pin::Pin;
 use std::rc::Rc;
-use std::task::{Context, Poll};
 
 /// A digital input, or any other read-only digital signal: a device's fault, the bus's
 /// `exchange_failed`, a virtual signal.
@@ -134,28 +131,35 @@ pub(crate) struct Binding {
     pub local: Local,
 }
 
+/// What the cycle keeps about one target.
+pub(crate) struct Target {
+    pub kind: TargetKind,
+    /// In the device's values. A converted target's is converted wherever it is read.
+    pub reading: Reading,
+    /// The value the last change event or the description reported.
+    pub reported: Value,
+    pub binding: Binding,
+    /// Its value is the server's own state and so always known.
+    pub always_known: bool,
+    /// The limits of its quantities as the description shows them.
+    pub limits: Box<[(Quantity, Limits)]>,
+    /// Its conversion, with the limits its driver gets.
+    pub conversion: Option<(Conversion, Box<[(Quantity, Limits)]>)>,
+    /// Where the last move its axis took ends, in the device's values: what
+    /// [`AxisReading::target`] shows.
+    pub end: Option<i32>,
+    /// One turn in the device's values, for a rotary axis.
+    pub turn: Option<i32>,
+    /// The commands its axis has besides a stop.
+    pub commands: Box<[AxisCommandKind]>,
+}
+
 /// Everything a function's [`Io`] reaches. The cycle borrows it for its own steps and lets go
 /// of it around every function call.
 pub(crate) struct Core {
     pub period: u64,
-    /// Per target, in description order.
-    pub readings: Vec<Reading>,
-    pub bindings: Vec<Binding>,
-    /// Per target, whether its value is the server's own state and so always known.
-    pub always_known: Vec<bool>,
-    /// Per target, the limits of its quantities as the description shows them.
-    pub limits: Vec<Box<[(Quantity, Limits)]>>,
-    /// Per target, its conversion with the limits its driver stated. A reading holds the
-    /// device's value; a converted target's is converted wherever it is read.
-    pub conversions: Vec<Option<(Conversion, Box<[(Quantity, Limits)]>)>>,
-    /// Per target, where the last move its axis took ends, in the device's values: what
-    /// [`AxisReading::target`] shows.
-    pub ends: Vec<Option<i32>>,
-    /// Per target, one turn in the device's values where its drive starts its position over
-    /// after every turn.
-    pub turns: Vec<Option<i32>>,
-    /// Per target, the commands its axis has besides a stop.
-    pub commands: Vec<Box<[AxisCommandKind]>>,
+    /// In description order.
+    pub targets: Vec<Target>,
     pub devices: Vec<DeviceSlot>,
     /// The devices' SDO transfers to the mailbox thread, and its answers.
     pub mail: DeviceMail,
@@ -201,7 +205,7 @@ impl Core {
     /// A target's value as function blocks and clients see it.
     pub fn shown(&self, target: TargetId) -> Value {
         let value = self.device(target);
-        match &self.conversions[usize::from(target)] {
+        match &self.targets[usize::from(target)].conversion {
             Some((conversion, _)) => conversion.from_device(value),
             None => value,
         }
@@ -210,9 +214,10 @@ impl Core {
     /// A target's value in its device's values: its driver's reading, and for an axis where
     /// its last move ends.
     fn device(&self, target: TargetId) -> Value {
-        match self.readings[usize::from(target)].value {
+        let of = &self.targets[usize::from(target)];
+        match of.reading.value {
             Value::Axis(reading) => Value::Axis(AxisReading {
-                target: self.ends[usize::from(target)],
+                target: of.end,
                 ..reading
             }),
             other => other,
@@ -224,23 +229,24 @@ impl Core {
     /// the limits of the target's driver once converted. A move by a distance comes out as the
     /// move to the position it ends at, and that position is held to the same limits.
     pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
+        let of = &self.targets[usize::from(target)];
         if let Value::AxisCommand(command) = &value {
             let kind = command.kind();
-            let has = self.commands[usize::from(target)].contains(&kind);
+            let has = of.commands.contains(&kind);
             if kind != AxisCommandKind::Stop && !has {
                 return Err(Reason::NoSuchCommand);
             }
         }
-        let rotary = self.turns[usize::from(target)].is_some();
+        let rotary = of.turn.is_some();
         if let Value::AxisCommand(AxisCommand::MoveTo { direction: Some(_), .. }) = value
             && !rotary
         {
             return Err(Reason::Axis(AxisRefusal::NotRotary));
         }
-        let limits = &self.limits[usize::from(target)];
+        let limits = &of.limits;
         within(limits, &value)?;
         let now = self.device(target);
-        let Some((conversion, device_limits)) = &self.conversions[usize::from(target)] else {
+        let Some((conversion, device_limits)) = &of.conversion else {
             let value = absolute(value, now)?;
             within(limits, &value)?;
             return Ok(value);
@@ -253,11 +259,11 @@ impl Core {
     /// Forgets where an axis's last move ends once the axis is neither moving nor standing
     /// ready: homing, switched off or in a fault, it is no longer on its way there.
     pub fn drop_abandoned_ends(&mut self) {
-        for (end, reading) in self.ends.iter_mut().zip(&self.readings) {
-            if let Value::Axis(axis) = reading.value
+        for target in &mut self.targets {
+            if let Value::Axis(axis) = target.reading.value
                 && !matches!(axis.state, AxisState::Idle | AxisState::Moving)
             {
-                *end = None;
+                target.end = None;
             }
         }
     }
@@ -266,15 +272,15 @@ impl Core {
     /// [`to_device`](Self::to_device) rejects doesn't reach the owner.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
         let value = self.to_device(target, value)?;
-        let Binding { owner, local } = self.bindings[usize::from(target)];
+        let Binding { owner, local } = self.targets[usize::from(target)].binding;
         match owner {
             Owner::Device(device) => {
                 let slot = &mut self.devices[device];
                 let mut io = DeviceIo {
                     period: self.period,
                     decoding: false,
-                    targets: &slot.targets,
-                    readings: &mut self.readings,
+                    own: &slot.targets,
+                    targets: &mut self.targets,
                     sdo: SdoAccess {
                         mail: &mut self.mail,
                         pending: &mut slot.sdo_pending,
@@ -284,23 +290,23 @@ impl Core {
                 };
                 slot.device.apply(local, value, &mut io)?;
                 if let Value::AxisCommand(command) = value {
-                    let end = &mut self.ends[usize::from(target)];
+                    let of = &mut self.targets[usize::from(target)];
                     // A drive that starts over after every turn ends within the turn.
-                    let turn = self.turns[usize::from(target)];
-                    *end = match command {
+                    let turn = of.turn;
+                    of.end = match command {
                         AxisCommand::MoveTo { position, .. }
                         | AxisCommand::MoveProfile { position, .. } => {
                             Some(turn.map_or(position, |turn| position.rem_euclid(turn)))
                         }
                         // A held move still ends where it was going.
-                        AxisCommand::Hold | AxisCommand::Resume => *end,
+                        AxisCommand::Hold | AxisCommand::Resume => of.end,
                         _ => None,
                     };
                 }
                 Ok(())
             }
             Owner::Reading => {
-                self.readings[usize::from(target)].value = value;
+                self.targets[usize::from(target)].reading.value = value;
                 Ok(())
             }
         }
@@ -339,9 +345,8 @@ impl Io {
     /// exchange.
     fn value(&self, target: TargetId) -> (Value, bool) {
         let core = self.core.borrow();
-        let reading = core.readings[usize::from(target)];
-        let known =
-            core.always_known[usize::from(target)] || reading.fresh_at == Some(core.period);
+        let of = &core.targets[usize::from(target)];
+        let known = of.always_known || of.reading.fresh_at == Some(core.period);
         (core.shown(target), known)
     }
 
@@ -528,56 +533,6 @@ impl Set for VirtualNumber {
     fn set(self, io: &Io, number: i32) {
         io.write(self.0, Value::Number(number))
             .expect("a virtual signal takes every number");
-    }
-}
-
-/// A sequence's own [`Io`], which it keeps across periods, with the means to wait for a later
-/// one.
-pub struct SequenceIo(pub(crate) Io);
-
-impl std::ops::Deref for SequenceIo {
-    type Target = Io;
-    fn deref(&self) -> &Io {
-        &self.0
-    }
-}
-
-impl SequenceIo {
-    /// Returns in the next period.
-    pub fn next_cycle(&self) -> NextCycle {
-        NextCycle { waited: false }
-    }
-
-    /// Returns `count` periods later.
-    pub async fn wait_cycles(&self, count: u32) {
-        for _ in 0..count {
-            self.next_cycle().await;
-        }
-    }
-
-    /// Returns in the first period in which `condition` holds, this one included.
-    pub async fn until(&self, condition: impl Fn(&Io) -> bool) {
-        while !condition(&self.0) {
-            self.next_cycle().await;
-        }
-    }
-}
-
-/// Suspends a sequence until the cycle polls it again.
-pub struct NextCycle {
-    waited: bool,
-}
-
-impl Future for NextCycle {
-    type Output = ();
-
-    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
-        if self.waited {
-            Poll::Ready(())
-        } else {
-            self.waited = true;
-            Poll::Pending
-        }
     }
 }
 

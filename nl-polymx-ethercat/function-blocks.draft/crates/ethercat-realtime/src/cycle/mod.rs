@@ -5,20 +5,19 @@
 
 pub(crate) mod convert;
 pub(crate) mod io;
+pub(crate) mod sequence;
 
 use crate::bus::Bus;
 use crate::device::{DeviceIo, SdoAccess};
 use crate::start::config::{
-    CommandFunction, CycleFunction, EXCHANGE_FAILED, EveryCycle, Refusal,
+    CommandFunction, CycleFunction, EXCHANGE_FAILED, Refusal, StartCycleFunction,
 };
 use ethercat_port::{
-    BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, TargetId,
-    TargetKind, Value,
+    BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, TargetId, Value,
 };
-use io::{Binding, Core, Io, Owner, SequenceIo};
+use io::{Binding, Core, Io, Owner};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::task::{Context, Waker};
 use std::time::Instant;
 
 /// Stays on the thread that built it: a sequence's future is not required to be `Send`.
@@ -29,13 +28,9 @@ pub struct Cycle<B: Bus> {
     core: Rc<RefCell<Core>>,
     /// What every function is called with.
     io: Io,
-    /// In the order added. A sequence is one of them: a function that polls its future.
+    /// In the order added.
     every_cycle: Vec<(FunctionId, CycleFunction)>,
     every_command: Vec<(FunctionId, CommandFunction)>,
-    /// Per target, in description order.
-    kinds: Vec<TargetKind>,
-    /// Per target, the value the last change event or the description reported.
-    reported: Vec<Value>,
     /// Commands handed to a driver whose exchange hasn't been acknowledged yet.
     pending: Vec<Pending>,
     period: u64,
@@ -49,39 +44,21 @@ struct Pending {
 }
 
 impl<B: Bus> Cycle<B> {
-    /// `outcomes` is the most commands that can wait for their exchange at once.
-    #[allow(clippy::too_many_arguments)]
+    /// Starts every cycle function, on the thread that will step the cycle. `outcomes` is the
+    /// most commands that can wait for their exchange at once.
     pub(crate) fn new(
         bus: B,
         port: CycleEnd,
         core: Core,
-        every_cycle: Vec<(FunctionId, EveryCycle)>,
+        every_cycle: Vec<(FunctionId, StartCycleFunction)>,
         every_command: Vec<(FunctionId, CommandFunction)>,
-        kinds: Vec<TargetKind>,
-        reported: Vec<Value>,
         ring_matches: bool,
         outcomes: usize,
     ) -> Cycle<B> {
         let core = Rc::new(RefCell::new(core));
-        let every_cycle = every_cycle
-            .into_iter()
-            .map(|(id, function)| {
-                let function: CycleFunction = match function {
-                    EveryCycle::Function(function) => function,
-                    EveryCycle::Sequence(start) => {
-                        let mut future = Some(start(SequenceIo(Io { core: core.clone() })));
-                        Box::new(move |_| {
-                            let mut context = Context::from_waker(Waker::noop());
-                            if let Some(running) = &mut future
-                                && running.as_mut().poll(&mut context).is_ready()
-                            {
-                                future = None;
-                            }
-                        })
-                    }
-                };
-                (id, function)
-            })
+        let started = every_cycle.into_iter();
+        let every_cycle = started
+            .map(|(id, start)| (id, start(Io { core: core.clone() })))
             .collect();
         Cycle {
             bus,
@@ -90,8 +67,6 @@ impl<B: Bus> Cycle<B> {
             core,
             every_cycle,
             every_command,
-            kinds,
-            reported,
             pending: Vec::with_capacity(outcomes),
             period: 0,
             ring_matches,
@@ -124,7 +99,7 @@ impl<B: Bus> Cycle<B> {
     fn exchange(&mut self, period: u64) {
         let core = &mut *self.core.borrow_mut();
         let failed = self.bus.exchange().is_err();
-        core.readings[EXCHANGE_FAILED].value = Value::Digital(failed);
+        core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
         self.bus_state.exchanging = !failed;
         if failed {
             self.bus_state.failed_exchanges += 1;
@@ -136,8 +111,8 @@ impl<B: Bus> Cycle<B> {
             let mut io = DeviceIo {
                 period,
                 decoding: true,
-                targets: &slot.targets,
-                readings: &mut core.readings,
+                own: &slot.targets,
+                targets: &mut core.targets,
                 sdo: SdoAccess {
                     mail: &mut core.mail,
                     pending: &mut slot.sdo_pending,
@@ -168,8 +143,8 @@ impl<B: Bus> Cycle<B> {
             let mut io = DeviceIo {
                 period,
                 decoding: true,
-                targets: &slot.targets,
-                readings: &mut core.readings,
+                own: &slot.targets,
+                targets: &mut core.targets,
                 sdo: SdoAccess {
                     mail: &mut core.mail,
                     pending: &mut slot.sdo_pending,
@@ -207,17 +182,17 @@ impl<B: Bus> Cycle<B> {
         if !self.ring_matches {
             return Err(Reason::RingMismatch);
         }
-        let target = usize::from(command.target);
-        let kind = *self.kinds.get(target).ok_or(Reason::UnknownTarget)?;
-        if !kind.writable() {
-            return Err(Reason::ReadOnly);
-        }
-        if !kind.takes(&command.value) {
-            return Err(Reason::WrongValueKind);
-        }
         let owner = {
             let core = self.core.borrow();
-            let Binding { owner, local } = core.bindings[target];
+            let of = core.targets.get(usize::from(command.target));
+            let of = of.ok_or(Reason::UnknownTarget)?;
+            if !of.kind.writable() {
+                return Err(Reason::ReadOnly);
+            }
+            if !of.kind.takes(&command.value) {
+                return Err(Reason::WrongValueKind);
+            }
+            let Binding { owner, local } = of.binding;
             if let Owner::Device(device) = owner
                 && !self.bus_state.exchanging
             {
@@ -270,25 +245,25 @@ impl<B: Bus> Cycle<B> {
     /// value converted.
     fn publish(&mut self, period: u64, at: Instant) {
         let core = &mut *self.core.borrow_mut();
-        for target in 0..core.readings.len() {
-            if core.always_known[target] {
-                core.readings[target].fresh_at = Some(period);
-            }
+        for target in 0..core.targets.len() {
             let shown = core.shown(target as TargetId);
-            if self.kinds[target].reports_changes() && shown.changed(&self.reported[target]) {
+            let of = &mut core.targets[target];
+            if of.always_known {
+                of.reading.fresh_at = Some(period);
+            }
+            if of.kind.reports_changes() && shown.changed(&of.reported) {
                 self.port.changed(target as TargetId, shown, period);
             }
-            self.reported[target] = shown;
+            of.reported = shown;
         }
         let state = self.port.state_mut();
         state.period = period;
         state.at = at;
         state.bus = self.bus_state;
-        let shown = core.readings.iter().zip(&self.reported);
-        for (slot, (reading, shown)) in state.readings.iter_mut().zip(shown) {
+        for (slot, of) in state.readings.iter_mut().zip(&core.targets) {
             *slot = Reading {
-                value: *shown,
-                fresh_at: reading.fresh_at,
+                value: of.reported,
+                fresh_at: of.reading.fresh_at,
             };
         }
         self.port.publish();

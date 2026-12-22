@@ -1,5 +1,7 @@
 //! Beckhoff devices behind the device interface.
 
+#![forbid(unsafe_code)]
+
 mod ek1960;
 mod ek1960_sim;
 #[cfg(feature = "iolink")]

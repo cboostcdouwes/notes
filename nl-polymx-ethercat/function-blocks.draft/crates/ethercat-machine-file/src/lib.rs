@@ -10,6 +10,8 @@
 //! model's own: its [`Factory::Config`] and [`Factory::Wiring`], read with their `Deserialize`.
 //! [`Families`] lists the device models a file may name.
 
+#![forbid(unsafe_code)]
+
 use ethercat_port::TargetKind;
 use ethercat_realtime::{Config, Factory, Inverted};
 use indexmap::IndexMap;

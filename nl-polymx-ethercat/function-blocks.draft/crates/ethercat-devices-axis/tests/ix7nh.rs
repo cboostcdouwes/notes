@@ -9,10 +9,12 @@ use ethercat_port::{
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisSetup, AxisConversion, AxisMode, Config, Homing, Linear, StartError,
+    AxisSetup, AxisConversion, AxisMode, Config, Homing, HomingMethod, Identity, Linear, SimDevice,
+    StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -57,13 +59,13 @@ const ACCELERATION_MAX_MM: i64 = 2000;
 /// with speeds and distances `per_mm` to the millimetre.
 fn slide_setup(per_mm: u32) -> AxisSetup {
     AxisSetup {
-        homing: Some(homing(-3, per_mm)),
+        homing: Some(homing(HomingMethod::NegativeStop { index: false }, per_mm)),
         position_window: Some(per_mm),
         ..Default::default()
     }
 }
 
-fn homing(method: i8, per_mm: u32) -> Homing {
+fn homing(method: HomingMethod, per_mm: u32) -> Homing {
     Homing {
         method,
         switch_speed: 50 * per_mm,
@@ -418,7 +420,7 @@ fn without_stopper() -> String {
 }
 
 /// A machine file's configuration with the slide homing by `method`.
-fn homing_by(machine: &str, method: i8) -> Config {
+fn homing_by(machine: &str, method: HomingMethod) -> Config {
     let setup = AxisSetup {
         homing: Some(homing(method, 1)),
         ..slide_setup(1)
@@ -436,13 +438,14 @@ fn refused_before_the_bus(config: Config) {
 
 #[test]
 fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(homing_by(SLIDE, 3));
+    refused_before_the_bus(homing_by(SLIDE, HomingMethod::Standard(3)));
 }
 
 #[test]
 fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
-    refused_before_the_bus(homing_by(&without_stopper(), -3));
-    refused_before_the_bus(homing_by(SLIDE, 35));
+    let into_the_stop = HomingMethod::NegativeStop { index: false };
+    refused_before_the_bus(homing_by(&without_stopper(), into_the_stop));
+    refused_before_the_bus(homing_by(SLIDE, HomingMethod::Here));
 }
 
 #[test]
@@ -456,7 +459,7 @@ fn an_axis_without_a_stated_homing_or_position_window_is_refused_before_the_bus_
 
 #[test]
 fn a_method_without_a_stopper_is_written_to_the_drive_and_no_stopper_setting_is() {
-    let rig = started_with(homing_by(&without_stopper(), 35), |_| ());
+    let rig = started_with(homing_by(&without_stopper(), HomingMethod::Here), |_| ());
     assert_eq!(drive(&rig, |drive| drive.u32_object(0x6098, 0) as u8 as i8), 35);
     let stopper = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| STOPPER_OBJECTS.contains(index);
     assert!(!rig.sim.sdo_writes().iter().any(stopper));
@@ -1626,6 +1629,79 @@ fn a_power_stage_lost_unasked_is_raised_until_the_axis_is_enabled_again() {
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step();
     assert_eq!(rig.edges("Slide.power_lost"), (1, 1));
+}
+
+/// The slide's drive with its inputs arriving one exchange after it made them.
+struct AnsweringLate {
+    drive: SimIx7nh,
+    made: Vec<u8>,
+}
+
+impl SimDevice for AnsweringLate {
+    fn identity(&self) -> Identity {
+        self.drive.identity()
+    }
+
+    fn image_sizes(&self) -> (usize, usize) {
+        self.drive.image_sizes()
+    }
+
+    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
+        self.drive.sdo_read(index, sub)
+    }
+
+    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
+        self.drive.sdo_write(index, sub, data)
+    }
+
+    fn register_write(&mut self, address: u16, data: &[u8]) {
+        self.drive.register_write(address, data)
+    }
+
+    fn enter_safe_op(&mut self) -> Result<(), String> {
+        self.drive.enter_safe_op()
+    }
+
+    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
+        let mut now = vec![0; inputs.len()];
+        self.drive.exchange(outputs, &mut now, period);
+        let before = std::mem::replace(&mut self.made, now);
+        if before.len() == inputs.len() {
+            inputs.copy_from_slice(&before);
+        }
+    }
+}
+
+#[test]
+fn a_disable_is_no_lost_power_on_a_drive_whose_answer_comes_an_exchange_late() {
+    let late = AnsweringLate {
+        drive: SimIx7nh::new(),
+        made: Vec::new(),
+    };
+    let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL1008"), late];
+    let mut rig = Rig::start(config(SLIDE), ring).expect("the machine starts");
+    set_door(&rig, true);
+    rig.steps(2);
+    let powered = |rig: &Rig| rig.sim.with_device::<AnsweringLate, _>(DRIVE, |late| late.drive.powered());
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, powered);
+    rig.steps(3);
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(10);
+    assert!(!powered(&rig));
+    assert_eq!(rig.edges("Slide.power_lost"), (0, 0));
+}
+
+#[test]
+fn an_axis_whose_power_stage_is_still_coming_on_answers_not_enabled_before_not_homed() {
+    let not_enabled = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)));
+    for moving in [move_to(100, 100), AxisCommand::Speed { speed: 10 }] {
+        let mut rig = switched_off(config(SLIDE), |_| ());
+        rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
+        rig.step();
+        assert_eq!(command(&mut rig, moving), not_enabled, "{moving:?}");
+        assert!(!drive(&rig, |drive| drive.powered()), "the stage was on already");
+    }
 }
 
 #[test]

@@ -5,6 +5,8 @@
 //! thread's end ([`CycleEnd`]) is wait-free and allocation-free; that property is the reason for
 //! the port's shape.
 
+#![forbid(unsafe_code)]
+
 mod channels;
 mod mailbox;
 mod types;

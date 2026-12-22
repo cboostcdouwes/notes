@@ -2,6 +2,8 @@
 //! and what the ring answers, and compares two such recordings. Its only hook into the realtime
 //! part is the [`Bus`](ethercat_realtime::Bus) trait: [`Recording`] wraps any bus.
 
+#![forbid(unsafe_code)]
+
 mod compare;
 pub mod polymx;
 mod record;

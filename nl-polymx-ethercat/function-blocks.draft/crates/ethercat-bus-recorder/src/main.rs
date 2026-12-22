@@ -1,6 +1,8 @@
 //! `record` starts the PolyMX machine through the recording wrapper and writes what was
 //! recorded; `compare` compares two such files. See the README.
 
+#![forbid(unsafe_code)]
+
 use ethercat_bus_recorder::{Recording, Trace, Until, compare, polymx};
 use ethercat_realtime::{Bus, Config, RealtimeConfig, SimBus, start};
 use polymx_machine::simulated_ring;

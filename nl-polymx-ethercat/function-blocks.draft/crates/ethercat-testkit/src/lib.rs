@@ -1,6 +1,8 @@
 //! What a device crate's tests need: a cycle on a simulated ring that the test steps, and a
 //! counter for allocations on the stepping thread.
 
+#![deny(unsafe_code)]
+
 use ethercat_port::{
     Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
 };
@@ -198,6 +200,8 @@ thread_local! {
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
 }
 
+// The one place the crate needs it: an allocator can only be written as `unsafe`.
+#[allow(unsafe_code)]
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if COUNTING.with(Cell::get) {
