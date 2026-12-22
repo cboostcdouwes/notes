@@ -1,6 +1,8 @@
 //! What the CiA 402 drive profile fixes for every drive: the states a drive reports in its
 //! statusword, the controlword's commands, the bits both words have in every mode, and the
-//! modes of operation every drive has.
+//! modes of operation every drive has, the numbers of its homing methods.
+
+use ethercat_realtime::{HomingMethod, Side, SwitchReference};
 
 /// Controlword commands (CiA-402).
 pub(crate) const DISABLE_VOLTAGE: u16 = 0x00;
@@ -27,6 +29,105 @@ pub(crate) const HALT: u16 = 1 << 8;
 /// Modes of operation (0x6060).
 pub(crate) const PROFILE_POSITION: i8 = 1;
 pub(crate) const HOMING: i8 = 6;
+
+/// What CiA 402 adds to a homing method's number (0x6098) for the same method without the
+/// index pulse.
+const WITHOUT_INDEX_PULSE: i8 = 16;
+
+/// CiA 402's number (0x6098) for a homing method, or `None` for one the standard has none for.
+pub(crate) fn homing_number(method: HomingMethod) -> Option<i8> {
+    use Side::{Negative, Positive};
+    let at_switch = |with_index_pulse: i8, reference: SwitchReference| match reference {
+        SwitchReference::IndexPulse(_) => with_index_pulse,
+        SwitchReference::Passing(_) => with_index_pulse + WITHOUT_INDEX_PULSE,
+    };
+    let side_of = |reference: SwitchReference| match reference {
+        SwitchReference::IndexPulse(side) | SwitchReference::Passing(side) => side,
+    };
+    Some(match method {
+        HomingMethod::Here => 35,
+        HomingMethod::IndexPulse { towards: Negative } => 33,
+        HomingMethod::IndexPulse { towards: Positive } => 34,
+        HomingMethod::LimitSwitch { at, at_index_pulse } => {
+            let with_index_pulse = match at {
+                Negative => 1,
+                Positive => 2,
+            };
+            match at_index_pulse {
+                true => with_index_pulse,
+                false => with_index_pulse + WITHOUT_INDEX_PULSE,
+            }
+        }
+        HomingMethod::HomeSwitchToEnd { on_side, reference } => {
+            let with_index_pulse = match (on_side, side_of(reference)) {
+                (Positive, Negative) => 3,
+                (Positive, Positive) => 4,
+                (Negative, Positive) => 5,
+                (Negative, Negative) => 6,
+            };
+            at_switch(with_index_pulse, reference)
+        }
+        HomingMethod::HomeSwitchInTravel {
+            search_towards,
+            stretch_end,
+            reference,
+        } => {
+            // The iX7NH's and the ECOMODUL's manuals do not tell 8 from 9 nor 12 from 13:
+            // these four are placed by the pattern of 7, 10, 11 and 14.
+            let with_index_pulse = match (search_towards, stretch_end, side_of(reference)) {
+                (Positive, Negative, Negative) => 7,
+                (Positive, Negative, Positive) => 8,
+                (Positive, Positive, Negative) => 9,
+                (Positive, Positive, Positive) => 10,
+                (Negative, Positive, Positive) => 11,
+                (Negative, Positive, Negative) => 12,
+                (Negative, Negative, Positive) => 13,
+                (Negative, Negative, Negative) => 14,
+            };
+            at_switch(with_index_pulse, reference)
+        }
+        HomingMethod::Stop { .. } | HomingMethod::DriveSpecific(_) => return None,
+    })
+}
+
+/// Every homing method that has a name.
+pub(crate) fn named_homing_methods() -> Vec<HomingMethod> {
+    const SIDES: [Side; 2] = [Side::Negative, Side::Positive];
+    let mut methods = vec![HomingMethod::Here];
+    for side in SIDES {
+        methods.push(HomingMethod::IndexPulse { towards: side });
+        for at_index_pulse in [true, false] {
+            methods.push(HomingMethod::LimitSwitch {
+                at: side,
+                at_index_pulse,
+            });
+            methods.push(HomingMethod::Stop {
+                at: side,
+                at_index_pulse,
+            });
+        }
+        for reference_side in SIDES {
+            let references = [
+                SwitchReference::IndexPulse(reference_side),
+                SwitchReference::Passing(reference_side),
+            ];
+            for reference in references {
+                methods.push(HomingMethod::HomeSwitchToEnd {
+                    on_side: side,
+                    reference,
+                });
+                for stretch_end in SIDES {
+                    methods.push(HomingMethod::HomeSwitchInTravel {
+                        search_towards: side,
+                        stretch_end,
+                        reference,
+                    });
+                }
+            }
+        }
+    }
+    methods
+}
 
 /// The CiA-402 state an axis reports in its statusword.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +180,14 @@ pub(crate) fn towards_operation(state: DriveState) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_two_homing_methods_have_the_same_number() {
+        let numbers: Vec<i8> = named_homing_methods().into_iter().filter_map(homing_number).collect();
+        for (at, number) in numbers.iter().enumerate() {
+            assert!(!numbers[..at].contains(number), "{number} twice");
+        }
+    }
 
     #[test]
     fn the_statuswords_read_off_the_bench_unit_decode_to_their_states() {

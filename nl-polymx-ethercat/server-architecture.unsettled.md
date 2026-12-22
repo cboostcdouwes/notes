@@ -19,11 +19,9 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ## 1. The machine file
 
-- **Open**: how the front end gets what it needs of the machine file. Your leaning of 2026-12-17: `main` reads
-  the file and hands each part a typed configuration of its own. `Signal::group` and `Signal::kind` would then
-  leave the realtime part (`ethercat-realtime/src/start/bind.rs`).
 - **Open**: the machine file has no key for what a machine states about an axis (limits, homing, position
-  window), so a machine states them in code. Where it reads the numbers from follows from the point above.
+  window), so a machine states them in code. Where it reads the numbers from follows from how the front end
+  gets its part of the file (section 6).
 
 ## 2. The device interface
 
@@ -49,8 +47,8 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
   - Travel limits with the same lower and upper value: the iX7NH takes them, the ECOMODUL refuses them.
   - During a failed exchange the iX7NH takes only a stop, the ECOMODUL every command.
   - The iX7NH's hold wants a homed axis, the ECOMODUL's does not.
-- Names for the CiA 402 homing methods in place of their numbers (`HomingMethod::Standard`). Proposed in the
-  chat, not built.
+- An axis whose machine lists its commands without `Enable` can never be switched on, and the start does not
+  say so; without `Disable` or `ResetFault` those are lost the same way. Only a stop needs no listing.
 - A drive that picks the way round by an object of its own (CiA 402's positioning option code 0x60F2, from
   the standard, seen on no drive) needs the direction itself. Today the cycle makes the way round into the
   position the drive counts to, and no driver can ask for the direction.
@@ -91,6 +89,9 @@ declares.
   change of mode at standstill; an unpowered axis given speed 0 in the process data.
 - iX7NH: what it does on a disable in motion; the modulo function, on any drive; a homing acceleration
   written to 0x609A; the simulated drive's behaviour in the cyclic velocity and torque modes.
+- Which names belong to the home switch methods 8, 9, 12 and 13, and to 24, 25, 28 and 29 without the index
+  pulse. Neither drive manual tells them apart; the draft places them by the pattern of 7, 10, 11 and 14.
+  Check the reference on the drive before a machine uses one.
 - iX7NH: that Fault Reaction Active is rightly counted as a fault. No test states it.
 - Which iX7NH start-up write the drive refuses: the sync mode on 0x1C32:01 or on 0x1C33:01. The rig's log of
   0.0.5 (read 2026-12-22) has one abort per start, where only those two writes go unlogged, and no refusal of
@@ -139,7 +140,11 @@ Listed for you on 2026-12-17, none asked for:
 ## 5. The port
 
 - **Open**: what "applied" means. Today: carried by an exchange the devices acknowledged. It says nothing
-  about the target's level after the function blocks ran.
+  about the target's level after the function blocks ran. The settled document's section 4 says otherwise: that
+  the outcome is published in the cycle that took the command. The draft does that for a virtual signal only,
+  and answers for a device's target one cycle later. The section, its picture and section 9 follow the choice.
+- **Not built**: limits on a virtual signal, and a virtual signal that holds a measurement. The settled document
+  has both; the draft takes an on/off value and an `i32`, without limits.
 - **Open**: what a full events queue triggers beyond a dropped change being counted.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.
@@ -154,6 +159,9 @@ Nothing of a front end is built in the trial.
   The port never waits, so the waiting is the front end's. Still to decide: the bound on that waiting, and
   what happens to a command whose client stopped waiting.
 - **Open**: whether 0.0.5's gRPC interface can stay as a front end.
+- **Open**, with the front end's decisions (you, 2026-12-22): how the front end gets what it needs of the machine file. Your leaning of 2026-12-17: `main` reads
+  the file and hands each part a typed configuration of its own. `Signal::group` and `Signal::kind` would then
+  leave the realtime part (`ethercat-realtime/src/start/bind.rs`).
 - **Carried over**: the prototype's gRPC part (`~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc`), without
   its holder tracking.
 
@@ -175,11 +183,9 @@ Nothing of a front end is built in the trial.
 
 ## 8. The realtime crate
 
-- **Open**: whether the most devices a ring carries is the machine's to choose. It is one number for both
-  rings (`MAX_DEVICES`), which the real ring needs at build time and reserves memory by: about 232 bytes per
-  possible device and group, part of it on the stack of the thread that starts the ring. EtherCAT's own limit
-  of 65535 would be 15 MB per group there.
-- **Not verified**: a start of the real ring with that number above 128, on the bench.
+- **Not verified**: a start of the real ring with more devices than the default of 16, on the bench. The
+  number is the machine's to state (`EthercrabBus::<64>::with_max_devices(..)`): the real ring reserves
+  about 232 bytes per possible device and group, part of it on the stack of the thread that starts the ring.
 
 **Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
 thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.

@@ -9,9 +9,7 @@ pub(crate) mod sequence;
 
 use crate::bus::Bus;
 use crate::device::{DeviceIo, SdoAccess};
-use crate::start::config::{
-    CommandFunction, CycleFunction, EXCHANGE_FAILED, Refusal, StartCycleFunction,
-};
+use crate::start::config::{CommandFunction, CycleFunction, EXCHANGE_FAILED, Refusal};
 use ethercat_port::{
     BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, TargetId, Value,
 };
@@ -29,7 +27,7 @@ pub struct Cycle<B: Bus> {
     /// What every function is called with.
     io: Io,
     /// In the order added.
-    every_cycle: Vec<(FunctionId, CycleFunction)>,
+    every_cycle: Vec<(FunctionId, Box<dyn FnMut(&Io)>)>,
     every_command: Vec<(FunctionId, CommandFunction)>,
     /// Commands handed to a driver whose exchange hasn't been acknowledged yet.
     pending: Vec<Pending>,
@@ -50,7 +48,7 @@ impl<B: Bus> Cycle<B> {
         bus: B,
         port: CycleEnd,
         core: Core,
-        every_cycle: Vec<(FunctionId, StartCycleFunction)>,
+        every_cycle: Vec<(FunctionId, CycleFunction)>,
         every_command: Vec<(FunctionId, CommandFunction)>,
         ring_matches: bool,
         outcomes: usize,

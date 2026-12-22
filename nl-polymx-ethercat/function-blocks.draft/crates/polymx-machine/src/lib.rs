@@ -11,12 +11,12 @@ use ethercat_devices_beckhoff::{
     Ek1960Factory, El6224Factory, SimEk1960, SimEl6224, SimTerminal, Terminals,
 };
 use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
-use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
-use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
+use ethercat_devices_axis::ecomodul::{self, EcomodulFactory, SimEcomodul};
+use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory, SimIx7nh};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
-    AxisSetup, Config, Homing, HomingMethod, Linear, SimDevice, functions,
+    AxisSetup, Config, Homing, Linear, SimDevice, functions,
 };
 use std::num::NonZeroU32;
 use toml::{Table, Value};
@@ -195,34 +195,6 @@ fn homing_number(homing: &Table) -> Result<i8, String> {
     i8::try_from(method).map_err(|_| format!("homing method {method} is no method"))
 }
 
-/// The name of the sled drive's homing method `number` (iX7NH).
-fn sled_homing_method(number: i8) -> HomingMethod {
-    match number {
-        35 => HomingMethod::Here,
-        -1 => HomingMethod::NegativeStop { index: true },
-        -2 => HomingMethod::PositiveStop { index: true },
-        -3 => HomingMethod::NegativeStop { index: false },
-        -4 => HomingMethod::PositiveStop { index: false },
-        1.. => HomingMethod::Standard(number.unsigned_abs()),
-        _ => HomingMethod::DriveSpecific(number),
-    }
-}
-
-/// The name of the light drive's homing method `number` (ECOMODUL), whose numbers from 32 up
-/// are one below CiA 402's.
-fn light_homing_method(number: i8) -> HomingMethod {
-    match number {
-        34 => HomingMethod::Here,
-        -1 => HomingMethod::NegativeStop { index: true },
-        -2 => HomingMethod::PositiveStop { index: true },
-        -17 => HomingMethod::NegativeStop { index: false },
-        -18 => HomingMethod::PositiveStop { index: false },
-        32.. => HomingMethod::Standard(number.unsigned_abs() + 1),
-        1.. => HomingMethod::Standard(number.unsigned_abs()),
-        _ => HomingMethod::DriveSpecific(number),
-    }
-}
-
 /// A speed, an acceleration or a distance of 0.0.5 as the unsigned number a machine states.
 fn stated(amount: i64, what: &str) -> Result<u32, String> {
     u32::try_from(amount).map_err(|_| format!("{what} {amount} is not a positive 32-bit number"))
@@ -235,7 +207,7 @@ fn sled_homing(axis: &Table, uu_per_mm: i64) -> Result<Homing, String> {
         stated(integer(homing, key)? * i64::from(UM_PER_MM) / uu_per_mm, key)
     };
     Ok(Homing {
-        method: sled_homing_method(homing_number(homing)?),
+        method: ix7nh::homing_method(homing_number(homing)?),
         switch_speed: um("switch_speed_uu")?,
         zero_speed: Some(um("zero_speed_uu")?),
         acceleration: None,
@@ -253,7 +225,7 @@ fn light_homing(lift: &Table) -> Result<Homing, String> {
     };
     let switch_speed = increments("switch_speed_um_s")?;
     Ok(Homing {
-        method: light_homing_method(homing_number(homing)?),
+        method: ecomodul::homing_method(homing_number(homing)?),
         switch_speed: switch_speed.ok_or("homing.switch_speed_um_s is missing")?,
         zero_speed: increments("zero_speed_um_s")?,
         acceleration: increments("acceleration_um_s2")?,

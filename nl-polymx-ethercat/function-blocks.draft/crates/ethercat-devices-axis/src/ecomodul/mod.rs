@@ -17,6 +17,7 @@ use crate::limits;
 use crate::power::PowerStage;
 use crate::speed_changes::SpeedChanges;
 use crate::cia402::{
+    self,
     ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, ENABLE_OPERATION, FAULT_RESET,
     HOMING, HOMING_ERROR, PROFILE_POSITION, QUICK_STOP, START, TARGET_REACHED, towards_operation,
 };
@@ -25,8 +26,8 @@ use ethercat_port::{
     SpeedChange, Value, axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment, Startup,
-    TargetSetup,
+    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment,
+    Side, Startup, TargetSetup,
 };
 use log::{error, info};
 use std::collections::BTreeMap;
@@ -143,17 +144,28 @@ pub struct EndStopCurrent {
 /// Its numbers from 32 up are one below CiA 402's.
 fn homing_number(method: HomingMethod) -> Result<i8, String> {
     let number = match method {
-        HomingMethod::Here => Some(34),
-        HomingMethod::NegativeStop { index: true } => Some(-1),
-        HomingMethod::PositiveStop { index: true } => Some(-2),
-        HomingMethod::NegativeStop { index: false } => Some(-17),
-        HomingMethod::PositiveStop { index: false } => Some(-18),
-        HomingMethod::Standard(number @ 1..=30) => i8::try_from(number).ok(),
-        HomingMethod::Standard(number @ 33..=35) => i8::try_from(number - 1).ok(),
-        HomingMethod::DriveSpecific(number @ -18..=-1) => Some(number),
-        HomingMethod::Standard(_) | HomingMethod::DriveSpecific(_) => None,
+        HomingMethod::Stop { at, at_index_pulse } => Some(match (at, at_index_pulse) {
+            (Side::Negative, true) => -1,
+            (Side::Positive, true) => -2,
+            (Side::Negative, false) => -17,
+            (Side::Positive, false) => -18,
+        }),
+        HomingMethod::DriveSpecific(number) => Some(number).filter(|number| (-18..=-1).contains(number)),
+        standard => match cia402::homing_number(standard) {
+            Some(number @ 1..=30) => Some(number),
+            Some(number @ 33..=35) => Some(number - 1),
+            _ => None,
+        },
     };
     number.ok_or_else(|| format!("{method:?} is no homing method the ECOMODUL has"))
+}
+
+/// The name of the drive's homing method `number`.
+pub fn homing_method(number: i8) -> HomingMethod {
+    let mut named = cia402::named_homing_methods().into_iter();
+    named
+        .find(|method| homing_number(*method) == Ok(number))
+        .unwrap_or(HomingMethod::DriveSpecific(number))
 }
 
 /// Whether homing `method` moves at the reference point search speed (0x6099:02). Every
@@ -1752,6 +1764,7 @@ impl Factory for EcomodulFactory {
 mod tests {
     use super::*;
     use crate::cia402::{SHUTDOWN, SWITCH_ON};
+    use ethercat_realtime::SwitchReference;
     use ethercat_port::MAX_SPEED_CHANGES;
 
     /// An axis's table and the homing its machine states, checked as the start checks them.
@@ -1768,32 +1781,26 @@ mod tests {
         }
     }
 
-    /// The name of the drive's homing method `number`.
-    fn named(number: i8) -> HomingMethod {
-        let names = [
-            HomingMethod::Here,
-            HomingMethod::NegativeStop { index: true },
-            HomingMethod::PositiveStop { index: true },
-            HomingMethod::NegativeStop { index: false },
-            HomingMethod::PositiveStop { index: false },
-        ];
-        let standard = (1..=35).map(HomingMethod::Standard);
-        let mut all = names.into_iter().chain(standard);
-        all.find(|method| homing_number(*method) == Ok(number)).expect("a method with a name")
-    }
-
     #[test]
     fn a_homing_method_the_drive_lacks_has_no_number() {
-        for lacked in [HomingMethod::Standard(31), HomingMethod::Standard(36), HomingMethod::DriveSpecific(-19)] {
+        for lacked in [HomingMethod::DriveSpecific(31), HomingMethod::DriveSpecific(-19)] {
             assert!(homing_number(lacked).is_err(), "{lacked:?}");
         }
     }
+
+    const ON_THE_NEGATIVE_LIMIT_SWITCH: HomingMethod = HomingMethod::LimitSwitch {
+        at: Side::Negative,
+        at_index_pulse: false,
+    };
 
     fn stated() -> Stated {
         Stated {
             table: config(),
             homing: Homing {
-                method: HomingMethod::NegativeStop { index: false },
+                method: HomingMethod::Stop {
+                    at: Side::Negative,
+                    at_index_pulse: false,
+                },
                 switch_speed: 4000,
                 zero_speed: None,
                 acceleration: Some(80_000),
@@ -1838,7 +1845,10 @@ mod tests {
                     ..config()
                 },
                 homing: Homing {
-                    method: HomingMethod::Standard(18),
+                    method: HomingMethod::LimitSwitch {
+                        at: Side::Positive,
+                        at_index_pulse: false,
+                    },
                     zero_speed: Some(800),
                     ..stated().homing
                 },
@@ -1898,7 +1908,10 @@ mod tests {
     #[test]
     fn homing_on_the_reference_switch_needs_it_and_not_a_limit_switch() {
         let mut on_reference = homing_on_positive_limit(1);
-        on_reference.homing.method = HomingMethod::Standard(19);
+        on_reference.homing.method = HomingMethod::HomeSwitchToEnd {
+            on_side: Side::Positive,
+            reference: SwitchReference::Passing(Side::Negative),
+        };
         let error = on_reference.validate().unwrap_err();
         assert!(error.contains("reference"), "{error}");
         let wired = with_inputs(
@@ -1954,7 +1967,7 @@ mod tests {
                 c.table.increments_per_revolution = i32::MAX as u32 + 1
             }),
             ("acceleration left out", |c| c.homing.acceleration = None),
-            ("method", |c| c.homing.method = HomingMethod::Standard(31)),
+            ("method", |c| c.homing.method = HomingMethod::DriveSpecific(31)),
             ("end stop current", |c| {
                 c.table.end_stop.as_mut().unwrap().current = 16384
             }),
@@ -1965,11 +1978,11 @@ mod tests {
                 c.homing.zero_speed = Some(1000)
             }),
             ("zero_speed missing for a switch method", |c| {
-                c.homing.method = HomingMethod::Standard(17);
+                c.homing.method = ON_THE_NEGATIVE_LIMIT_SWITCH;
                 c.table.end_stop = None
             }),
             ("zero_speed", |c| {
-                c.homing.method = HomingMethod::Standard(17);
+                c.homing.method = ON_THE_NEGATIVE_LIMIT_SWITCH;
                 c.table.end_stop = None;
                 c.homing.zero_speed = Some(0)
             }),
@@ -1986,7 +1999,7 @@ mod tests {
     fn only_homing_methods_that_search_the_reference_point_take_a_zero_speed() {
         let with_zero_speed = |method| {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
-            stated.homing.method = named(method);
+            stated.homing.method = homing_method(method);
             stated.homing.zero_speed = Some(1000);
             if !uses_end_stop(method) {
                 stated.table.end_stop = None;
@@ -2008,7 +2021,7 @@ mod tests {
     fn only_end_stop_homing_methods_take_an_end_stop_current() {
         let with_end_stop = |method, end_stop| {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
-            stated.homing.method = named(method);
+            stated.homing.method = homing_method(method);
             stated.homing.zero_speed = uses_zero_speed(method).then_some(1000);
             stated.table.end_stop = end_stop;
             stated.validate().is_ok()

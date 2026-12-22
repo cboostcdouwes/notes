@@ -38,8 +38,8 @@ pub use cycle::io::{
 };
 pub use cycle::sequence::{NextCycle, SequenceIo};
 pub use device::{
-    Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment, Startup,
-    TargetSetup,
+    Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment, Side, Startup,
+    SwitchReference, TargetSetup,
 };
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;

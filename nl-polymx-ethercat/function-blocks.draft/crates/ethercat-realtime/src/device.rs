@@ -106,22 +106,60 @@ pub trait Device: Send + 'static {
     fn encode(&mut self, _outputs: &mut [u8]) {}
 }
 
-/// Where an axis takes its reference from: the same name on every drive, whatever number the
-/// drive has for it. A drive that has no such method stops the start.
-// Provisional name.
+/// A side of the travel, or the direction towards it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Negative,
+    Positive,
+}
+
+/// Where the reference is, at a point where a home switch changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitchReference {
+    /// The first index pulse on this side of the point.
+    IndexPulse(Side),
+    /// The point itself, as the axis passes it in this direction.
+    Passing(Side),
+}
+
+/// What an axis takes as its reference when it homes: the same name on every drive, whatever
+/// number the drive has for it. A drive that has no such method stops the start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomingMethod {
-    /// The position the axis stands at. Nothing moves.
+    /// Where the axis stands. Nothing moves.
     Here,
-    /// The mechanical stop at the negative end, which the axis drives into. With `index`, from
-    /// there the motor's next index pulse.
-    NegativeStop { index: bool },
-    /// Likewise at the positive end.
-    PositiveStop { index: bool },
-    /// The CiA 402 homing method of this number: the ones on switches and on the index pulse.
-    Standard(u8),
-    /// A method of the drive's own by the drive's number, where no name above is it. Another
-    /// drive has another number for it, or none.
+    /// The motor's next index pulse in this direction.
+    IndexPulse { towards: Side },
+    /// The limit switch at this end of the travel.
+    LimitSwitch {
+        at: Side,
+        /// The first index pulse back from the switch, not the switch itself.
+        at_index_pulse: bool,
+    },
+    /// The mechanical stop at this end of the travel, which the axis drives into.
+    Stop {
+        at: Side,
+        /// The first index pulse back from the stop, not the stop itself.
+        at_index_pulse: bool,
+    },
+    /// A home switch that changes at one point of the travel: on everywhere on one side of
+    /// that point, off on the other.
+    HomeSwitchToEnd {
+        /// The side of the switching point at which the switch is on.
+        on_side: Side,
+        reference: SwitchReference,
+    },
+    /// A home switch that is on over a short stretch of the travel. The reference is at one
+    /// end of that stretch.
+    HomeSwitchInTravel {
+        /// The way the axis sets off to find the switch. It turns around at that end's limit
+        /// switch.
+        search_towards: Side,
+        /// Which end of the stretch.
+        stretch_end: Side,
+        reference: SwitchReference,
+    },
+    /// A method only this drive has, by the drive's own number.
     DriveSpecific(i8),
 }
 

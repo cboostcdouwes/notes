@@ -2,11 +2,12 @@
 //!
 //! EtherCrab is async. Its futures run on the calling thread with `async_io::block_on`, which
 //! also drives the timers EtherCrab uses for its timeouts; frames go through a TX/RX thread of
-//! their own. The declared devices and their process image live in one group sized by the
-//! constants below. Every other device is put in a second group that is never taken out of PRE-OP.
+//! their own. The declared devices and their process image live in one group. Every other
+//! device is put in a second group that is never taken out of PRE-OP. Both groups hold as many
+//! devices as the bus's type says.
 
 use super::{
-    Bus, BusError, BusMailbox, ExchangeError, Identity, MAX_DEVICES, MailboxError, PDI_LEN,
+    Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
 };
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
@@ -24,13 +25,14 @@ const MAX_SDO_LEN: usize = 64;
 
 static PDU_STORAGE: PduStorage<MAX_FRAMES, MAX_PDU_DATA> = PduStorage::new();
 
-type GroupIn<State> = SubDeviceGroup<MAX_DEVICES, PDI_LEN, DefaultLock, State>;
-type OpGroup = GroupIn<Op>;
+type GroupIn<const MAX_DEVICES: usize, State> =
+    SubDeviceGroup<MAX_DEVICES, PDI_LEN, DefaultLock, State>;
+type OpGroup<const MAX_DEVICES: usize> = GroupIn<MAX_DEVICES, Op>;
 
 /// Where the discovery puts each device.
 #[derive(Default)]
-struct Groups {
-    declared: GroupIn<PreOp>,
+struct Groups<const MAX_DEVICES: usize> {
+    declared: GroupIn<MAX_DEVICES, PreOp>,
     /// Stays in PRE-OP: no process data, no output driven.
     undeclared: SubDeviceGroup<MAX_DEVICES, 1>,
 }
@@ -46,13 +48,13 @@ fn group_index(declared: &[u16], position: u16) -> Option<usize> {
 
 /// The declared devices' group in the state the start-up has reached.
 #[derive(Clone)]
-enum Group {
+enum Group<const MAX_DEVICES: usize> {
     Undiscovered,
-    PreOp(Arc<GroupIn<PreOp>>),
+    PreOp(Arc<GroupIn<MAX_DEVICES, PreOp>>),
     /// PRE-OP with the process image laid out.
-    Mapped(Arc<GroupIn<PreOpPdi>>),
-    SafeOp(Arc<GroupIn<SafeOp>>),
-    Op(Arc<OpGroup>),
+    Mapped(Arc<GroupIn<MAX_DEVICES, PreOpPdi>>),
+    SafeOp(Arc<GroupIn<MAX_DEVICES, SafeOp>>),
+    Op(Arc<OpGroup<MAX_DEVICES>>),
 }
 
 /// Runs `$body` on the declared device at `$position`, whatever state the group is in.
@@ -86,23 +88,34 @@ fn sole<T>(group: Arc<T>) -> T {
     Arc::into_inner(group).unwrap_or_else(|| panic!("the group is shared before the ring is in OP"))
 }
 
-pub struct EthercrabBus {
+/// The real ring, for up to `MAX_DEVICES` devices on it, declared or not. A power of two.
+pub struct EthercrabBus<const MAX_DEVICES: usize = DEFAULT_MAX_DEVICES> {
     main: &'static MainDevice<'static>,
-    group: Group,
+    group: Group<MAX_DEVICES>,
     indexes: Indexes,
 }
 
-pub struct EthercrabMailbox {
+pub struct EthercrabMailbox<const MAX_DEVICES: usize> {
     main: &'static MainDevice<'static>,
-    group: Group,
+    group: Group<MAX_DEVICES>,
     indexes: Indexes,
 }
 
 impl EthercrabBus {
+    /// [`with_max_devices`](Self::with_max_devices) for a ring of the default length.
+    pub fn open(interface: &str, priority: Option<i32>) -> Result<EthercrabBus, BusError> {
+        EthercrabBus::with_max_devices(interface, priority)
+    }
+}
+
+impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
     /// Opens the network interface and starts the TX/RX thread. Once per process: the PDU
     /// storage is static. `priority` is the cycle thread's `SCHED_FIFO` priority; the TX/RX
     /// thread runs at it too, since every exchange waits for that thread.
-    pub fn open(interface: &str, priority: Option<i32>) -> Result<EthercrabBus, BusError> {
+    pub fn with_max_devices(
+        interface: &str,
+        priority: Option<i32>,
+    ) -> Result<EthercrabBus<MAX_DEVICES>, BusError> {
         let (tx, rx, pdu_loop) = PDU_STORAGE
             .try_split()
             .map_err(|_| BusError("the EtherCrab bus can be opened once per process".into()))?;
@@ -147,7 +160,7 @@ impl EthercrabBus {
         self.indexes[usize::from(position)].expect("the cycle reaches only declared devices")
     }
 
-    fn op(&self) -> &OpGroup {
+    fn op(&self) -> &OpGroup<MAX_DEVICES> {
         match &self.group {
             Group::Op(group) => group,
             _ => panic!("process data access before the ring is operational"),
@@ -155,8 +168,8 @@ impl EthercrabBus {
     }
 }
 
-impl Bus for EthercrabBus {
-    type Mailbox = EthercrabMailbox;
+impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
+    type Mailbox = EthercrabMailbox<MAX_DEVICES>;
 
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
         let mut identities = Vec::new();
@@ -164,8 +177,8 @@ impl Bus for EthercrabBus {
         // EtherCrab asks for each device's group in ring order.
         let groups = block_on(self.main.init::<MAX_DEVICES, _>(
             ethercat_now,
-            Groups::default(),
-            |groups: &Groups, device| {
+            Groups::<MAX_DEVICES>::default(),
+            |groups: &Groups<MAX_DEVICES>, device| {
                 let position = identities.len() as u16;
                 let identity = device.identity();
                 identities.push(Identity {
@@ -325,7 +338,7 @@ impl Bus for EthercrabBus {
         device.outputs_raw_mut().copy_from_slice(from);
     }
 
-    fn mailbox(&self) -> EthercrabMailbox {
+    fn mailbox(&self) -> EthercrabMailbox<MAX_DEVICES> {
         EthercrabMailbox {
             main: self.main,
             group: self.group.clone(),
@@ -334,7 +347,7 @@ impl Bus for EthercrabBus {
     }
 }
 
-impl BusMailbox for EthercrabMailbox {
+impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
         with_device!(self, position, |device| block_on(
             device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)

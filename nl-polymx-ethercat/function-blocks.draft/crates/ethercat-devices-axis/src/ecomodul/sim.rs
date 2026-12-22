@@ -658,7 +658,7 @@ fn velocity_mode(axis: &mut SimAxis, ramp: Ramp, seconds: f64) {
 }
 
 /// Changes the axis's velocity towards `wanted` by one period of the ramp that applies: the
-/// deceleration where it slows down or turns round, the acceleration otherwise.
+/// deceleration where it slows down or turns around, the acceleration otherwise.
 fn ramp_towards(axis: &mut SimAxis, wanted: f64, acceleration: f64, deceleration: f64, seconds: f64) {
     let slowing = wanted.abs() < axis.velocity.abs() || wanted * axis.velocity < 0.0;
     let step = if slowing { deceleration } else { acceleration } * seconds;

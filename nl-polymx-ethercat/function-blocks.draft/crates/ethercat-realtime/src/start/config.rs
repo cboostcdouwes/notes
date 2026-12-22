@@ -47,13 +47,12 @@ pub struct AxisSetup {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refusal(pub &'static str);
 
-pub(crate) type CycleFunction = Box<dyn FnMut(&Io)>;
+/// A cycle function as the configuration holds it: called once on the cycle thread, with an `Io`
+/// it may keep, it gives what the cycle calls in every period from then on. The configuration
+/// crosses to the cycle thread, so this does too; what it gives never leaves that thread and so
+/// does not have to.
+pub(crate) type CycleFunction = Box<dyn FnOnce(Io) -> Box<dyn FnMut(&Io)> + Send>;
 pub(crate) type CommandFunction = Box<dyn FnMut(&Io, &Command) -> Result<(), Refusal> + Send>;
-/// Starts a cycle function on the cycle thread, with an `Io` it may keep, and gives the function
-/// the cycle calls from then on. The configuration crosses to the cycle thread, so this does
-/// too; what it starts never leaves that thread and so does not have to.
-// Provisional name.
-pub(crate) type StartCycleFunction = Box<dyn FnOnce(Io) -> CycleFunction + Send>;
 
 /// The cycle's own target: the last exchange failed.
 pub(crate) const EXCHANGE_FAILED: usize = 0;
@@ -77,7 +76,7 @@ pub struct Config {
     pub(crate) axes: Vec<(TargetId, AxisSetup)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
-    pub(crate) every_cycle: Vec<(FunctionId, StartCycleFunction)>,
+    pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
     pub(crate) every_command: Vec<(FunctionId, CommandFunction)>,
     pub(crate) allow_undeclared: bool,
     pub(crate) errors: Vec<String>,
@@ -380,10 +379,9 @@ impl Config {
         self.cycle_function(name, Box::new(move |_| Box::new(function)));
     }
 
-    /// Adds a cycle function by what starts it.
-    pub(crate) fn cycle_function(&mut self, name: &str, start: StartCycleFunction) {
+    pub(crate) fn cycle_function(&mut self, name: &str, function: CycleFunction) {
         let id = self.function(name);
-        self.every_cycle.push((id, start));
+        self.every_cycle.push((id, function));
     }
 
     /// Calls `function` for every command of a client, before the command reaches its target.

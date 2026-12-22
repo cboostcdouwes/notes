@@ -9,8 +9,8 @@ use ethercat_port::{
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisSetup, AxisConversion, AxisMode, Config, Homing, HomingMethod, Identity, Linear, SimDevice,
-    StartError,
+    AxisSetup, AxisConversion, AxisMode, Config, Homing, HomingMethod, Identity, Linear, Side,
+    SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
@@ -59,11 +59,16 @@ const ACCELERATION_MAX_MM: i64 = 2000;
 /// with speeds and distances `per_mm` to the millimetre.
 fn slide_setup(per_mm: u32) -> AxisSetup {
     AxisSetup {
-        homing: Some(homing(HomingMethod::NegativeStop { index: false }, per_mm)),
+        homing: Some(homing(INTO_THE_NEGATIVE_STOP, per_mm)),
         position_window: Some(per_mm),
         ..Default::default()
     }
 }
+
+const INTO_THE_NEGATIVE_STOP: HomingMethod = HomingMethod::Stop {
+    at: Side::Negative,
+    at_index_pulse: false,
+};
 
 fn homing(method: HomingMethod, per_mm: u32) -> Homing {
     Homing {
@@ -438,13 +443,16 @@ fn refused_before_the_bus(config: Config) {
 
 #[test]
 fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(homing_by(SLIDE, HomingMethod::Standard(3)));
+    let on_a_home_switch_to_the_end = HomingMethod::HomeSwitchToEnd {
+        on_side: Side::Positive,
+        reference: SwitchReference::IndexPulse(Side::Negative),
+    };
+    refused_before_the_bus(homing_by(SLIDE, on_a_home_switch_to_the_end));
 }
 
 #[test]
 fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
-    let into_the_stop = HomingMethod::NegativeStop { index: false };
-    refused_before_the_bus(homing_by(&without_stopper(), into_the_stop));
+    refused_before_the_bus(homing_by(&without_stopper(), INTO_THE_NEGATIVE_STOP));
     refused_before_the_bus(homing_by(SLIDE, HomingMethod::Here));
 }
 

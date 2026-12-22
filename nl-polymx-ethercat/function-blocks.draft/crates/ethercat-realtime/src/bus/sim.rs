@@ -7,7 +7,7 @@
 //! [`SimHandle`]. That lock exists only in simulation; the real bus shares none with the cycle.
 
 use super::{
-    Bus, BusError, BusMailbox, ExchangeError, Identity, MAX_DEVICES, MailboxError, PDI_LEN,
+    Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
 };
 use std::any::Any;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -95,7 +95,7 @@ impl SimBus {
             outputs,
             period,
             pdi_len: PDI_LEN,
-            max_devices: MAX_DEVICES,
+            max_devices: DEFAULT_MAX_DEVICES,
             exchanges: 0,
             operational: false,
             failing: false,

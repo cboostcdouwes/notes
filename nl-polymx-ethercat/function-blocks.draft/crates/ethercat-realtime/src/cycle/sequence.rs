@@ -3,7 +3,7 @@
 //! function like any other.
 
 use super::io::Io;
-use crate::start::config::{Config, CycleFunction};
+use crate::start::config::Config;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
@@ -20,7 +20,7 @@ impl Config {
         let start = move |io| {
             let mut running: Option<Pin<Box<dyn Future<Output = ()>>>> =
                 Some(Box::pin(start(SequenceIo(io))));
-            let advance: CycleFunction = Box::new(move |_| {
+            let advance: Box<dyn FnMut(&Io)> = Box::new(move |_| {
                 let mut context = Context::from_waker(Waker::noop());
                 if let Some(sequence) = &mut running
                     && sequence.as_mut().poll(&mut context).is_ready()

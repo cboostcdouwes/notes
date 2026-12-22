@@ -24,11 +24,13 @@
 - [x] Endless axis only on a drive that starts its own position over (2026-12-21); a direction per move (2026-12-22)
 - [x] Drive drivers: shared code in `ethercat-devices-axis` (`cia402`, `limits`, `interface`, `speed_changes`, `power`; 2026-12-22)
 - [x] iX7NH: no `power_lost` on a `Disable` when the drive answers one exchange late (2026-12-22)
-- [ ] Bench: start the real ring with the device count the bus reserves (`MAX_DEVICES`)
+- [ ] Bench: start the real ring with a device count above the default (`EthercrabBus::<N>::with_max_devices`)
 - [x] Homing and the position window in the axis's unit, the sled in micrometres (2026-12-22)
+- [x] Names for the CiA 402 homing methods (2026-12-22)
+- [ ] Home switch homing methods 8, 9, 12, 13, 24, 25, 28, 29: check the names on a drive before a machine uses one
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
 - [x] The device interface's section in the settled document (2026-12-22)
-- [ ] Settled document: its bus block still shows `discover` without the declared positions the draft passes
+- [x] Settled document: bus, port and conversion blocks as the draft has them (2026-12-22)
 - [ ] Crate names: `ethercat` is a reserved name, so the crates are renamed at some point
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))

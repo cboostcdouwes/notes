@@ -10,7 +10,7 @@ pub use faults::ALARMS;
 pub use sim::SimIx7nh;
 
 use crate::cia402::{
-    ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
+    self, ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
     PROFILE_POSITION, SHUTDOWN, START, TARGET_REACHED, towards_operation,
 };
 use crate::interface::{Refused, declare_axis, derive_state, state};
@@ -23,8 +23,8 @@ use ethercat_port::{
     SpeedChange, Value, axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment, Startup,
-    TargetSetup,
+    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment,
+    Side, Startup, TargetSetup,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
@@ -91,19 +91,26 @@ const HOMING_METHODS: [i8; 21] = [
 /// The drive's number (0x6098) for a homing method, where it has the method (manual 5.6.1).
 fn homing_number(method: HomingMethod) -> Result<i8, String> {
     let number = match method {
-        HomingMethod::Here => 35,
-        HomingMethod::NegativeStop { index: true } => -1,
-        HomingMethod::PositiveStop { index: true } => -2,
-        HomingMethod::NegativeStop { index: false } => -3,
-        HomingMethod::PositiveStop { index: false } => -4,
-        HomingMethod::Standard(number) => i8::try_from(number).unwrap_or(0),
-        HomingMethod::DriveSpecific(number) if number < 0 => number,
-        HomingMethod::DriveSpecific(_) => 0,
+        HomingMethod::Stop { at, at_index_pulse } => Some(match (at, at_index_pulse) {
+            (Side::Negative, true) => -1,
+            (Side::Positive, true) => -2,
+            (Side::Negative, false) => -3,
+            (Side::Positive, false) => -4,
+        }),
+        HomingMethod::DriveSpecific(number) => Some(number).filter(|number| *number < 0),
+        standard => cia402::homing_number(standard),
     };
-    match HOMING_METHODS.contains(&number) {
-        true => Ok(number),
-        false => Err(format!("{method:?} is no homing method the iX7NH has")),
-    }
+    number
+        .filter(|number| HOMING_METHODS.contains(number))
+        .ok_or_else(|| format!("{method:?} is no homing method the iX7NH has"))
+}
+
+/// The name of the drive's homing method `number`.
+pub fn homing_method(number: i8) -> HomingMethod {
+    let mut named = cia402::named_homing_methods().into_iter();
+    named
+        .find(|method| homing_number(*method) == Ok(number))
+        .unwrap_or(HomingMethod::DriveSpecific(number))
 }
 
 /// Whether a homing method drives into a stopper: it then holds per torque and time.
@@ -1587,10 +1594,20 @@ impl Factory for Ix7nhFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethercat_realtime::SwitchReference;
 
     #[test]
     fn a_homing_method_the_drive_lacks_has_no_number() {
-        for lacked in [HomingMethod::Standard(3), HomingMethod::DriveSpecific(-7), HomingMethod::DriveSpecific(35)] {
+        let on_a_home_switch_to_the_end = HomingMethod::HomeSwitchToEnd {
+            on_side: Side::Positive,
+            reference: SwitchReference::IndexPulse(Side::Negative),
+        };
+        let lacks = [
+            on_a_home_switch_to_the_end,
+            HomingMethod::DriveSpecific(-7),
+            HomingMethod::DriveSpecific(35),
+        ];
+        for lacked in lacks {
             assert!(homing_number(lacked).is_err(), "{lacked:?}");
         }
     }

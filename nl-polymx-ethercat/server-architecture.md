@@ -160,6 +160,7 @@ pub struct TargetInfo {
     pub group: Option<String>,
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
+    pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
 }
 
 pub enum TargetKind {
@@ -289,6 +290,7 @@ pub enum Quantity {
     Position,       // of an axis, in the target's unit
     Speed,          // of an axis, in that unit per second
     Acceleration,   // of an axis, in that unit per second squared
+    Torque,         // of an axis, in 0.1 % of rated torque
 }
 
 /// The bounds of one quantity, both included. A side that is `None` is not bounded.
@@ -307,15 +309,15 @@ pub struct Limits {
 | Measurement | The measured value | What the sensor can measure |
 | Virtual signal that holds a number | Its value | What a client may write |
 
-- Limits have two sources. A driver declares what its device fixes, in the device's values: an analog
-  terminal's range, the highest speed a drive takes. The machine states what its mechanics fix, on the signal
+- Limits have two sources. A driver declares what its device fixes, in the device's values: such as
+  an analog terminal's range. The machine states what its mechanics fix, on the signal
   and in the unit the signal is shown in: an axis's travel, its highest speed and its highest acceleration.
   No driver's table holds those.
 
   ```rust
   // Provisional name.
-  config.limit(sled, Quantity::Position, Limits::between(0, 1200));
-  config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400) });
+  config.limit(sled, Quantity::Position, Limits::between(0, 1_200_000));
+  config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400_000) });
   ```
 
 - The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
@@ -555,6 +557,7 @@ impl Config {
     pub fn analog_output(&mut self, name: &str) -> AnalogOutput;
     pub fn axis(&mut self, name: &str) -> Axis;
     pub fn measurement(&mut self, name: &str) -> Measured;
+    pub fn number_input(&mut self, name: &str) -> NumberInput;
     pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
 }
 
@@ -652,8 +655,8 @@ The rules:
   last `set` in a cycle wins, so a function that must have the last word is added last. The configuration code
   reads in the order it runs.
 - **Rejection.** A guard that rejects a command ends that command. The client gets the guard's name and its
-  reason as the command's outcome. Nothing else of a machine's code rejects a command: one is rejected by a
-  guard or by its device, or it is applied.
+  reason as the command's outcome. Nothing else of a machine's code rejects a command. The cycle itself and
+  the device can: see `Reason` in *The port*.
 - **A cycle function does not change a command's outcome.** What it sets after the command stands, and the
   command is still answered as applied. A function block that overrules clients on a target therefore adds a
   guard for that target, so that the client is told.
@@ -694,10 +697,10 @@ impl<T: SignalValue> NewVirtual<'_, T> {
 
 let service = config.virtual_signal("Service", false).client_writable();
 let near = config
-    .virtual_signal("NearThreshold", 50_i16)
+    .virtual_signal("NearThreshold", 50)
     .limits(Limits::between(0, 200))
     .client_writable();
-let ejected = config.virtual_signal("Ejected", 0_i16).read_only();
+let ejected = config.virtual_signal("Ejected", 0).read_only();
 ```
 
 - A function reads and sets every virtual signal.
@@ -741,9 +744,9 @@ fn conversions(config: &mut Config, geometry: &LiftGeometry) {
 
     // An axis whose position is proportional to the drive's.
     let sled = config.axis("Sled");
-    config.convert(sled, Linear::new(uu_per_mm, "mm"));
+    config.convert(sled, Linear::ratio(uu_per_mm, um_per_mm, "um"));
     // Its travel, in the conversion's unit.
-    config.limit(sled, Quantity::Position, Limits::between(0, 1200));
+    config.limit(sled, Quantity::Position, Limits::between(0, 1_200_000));
 
     // An axis behind a linkage: the machine's own conversion.
     let lift = config.axis("LightLift");
@@ -770,6 +773,14 @@ pub trait AxisConversion: Send + 'static {
     /// A move as a function block or a client gives it, to the move the drive gets.
     /// `now` is the drive's last reading, in the drive's values.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
+    /// A speed to follow, to the drive's.
+    fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason>;
+    /// A move by a distance, to the move to a position the drive gets. Has a default, which is right
+    /// for every axis but a rotary one.
+    fn command_by(&self, distance: i32, speed: Option<u32>, acceleration: Option<u32>, now: &AxisReading)
+        -> Result<AxisCommand, Reason>;
+    /// This conversion as a proportion, where it is one. A rotary axis needs it. Default: none.
+    fn proportional(&self) -> Option<Linear>;
     /// The limits the description shows, from the limits the drive's driver declared.
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
     /// The limits the drive gets, from the limits the machine stated in the conversion's unit.
@@ -782,7 +793,7 @@ pub trait AxisConversion: Send + 'static {
   a signal.
 - **A conversion is a pure function.** It runs on the cycle thread, at every read of the signal and every write
   to it, and keeps no state. The realtime rules of a function block hold for it.
-- **An axis's conversion is asked for a move only.** Every other command, a stop or a home for instance,
+- **An axis's conversion is asked for a move and for a speed to follow only.** Every other command, a stop or a home for instance,
   reaches the drive as given. A conversion cannot keep a stop from the drive.
 - **Limits go both ways.** What the machine states for the axis is in the conversion's unit and reaches the
   driver in the drive's values. What the driver declares is in the drive's values and reaches the description
@@ -841,7 +852,7 @@ pub struct Ek1960Config {
 
 A driver is the code for one device model. In 0.0.5 the handlers and the cycle both call a driver, so each
 driver locks its own state. Here only the cycle thread calls it, and the cycle knows nothing about what it
-drives: it names no model and reads no value.
+drives: it names no model.
 
 A device family is a crate with a factory for its models:
 
@@ -867,6 +878,9 @@ pub trait Factory: Send + Sync + 'static {
 }
 ```
 
+- `Binder` gives the driver the signals wired to its device and lets it declare the targets.
+- `Local` is the device's own number for one of its targets: the order it declared them in.
+
 The device it binds is what the cycle calls:
 
 ```rust
@@ -876,10 +890,11 @@ pub trait Device: Send + 'static {
     fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String>;
 
     /// At three moments of the ring's start: in PRE-OP, with the process image laid out, and in OP
-    /// before the first cycle. May block; may read and write the device's own objects.
+    /// before the first cycle. May block. `bus` reads and writes the device's own objects.
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String>;
 
-    /// Every cycle after a good exchange: input bytes to readings and conditions.
+    /// Every cycle after a good exchange: input bytes to readings and conditions, which it sets
+    /// through `io`. `io` also asks for an SDO transfer.
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo);
 
     /// The answer to an SDO transfer the device asked for in an earlier cycle.
@@ -919,7 +934,8 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
 - **Its device's values only.** A driver reads and writes the level on the wire and the drive's own units.
   What a value means is the machine's, as a conversion. See *Conversions*.
 - **Names are not the driver's.** A device declares one target per signal wired to it, and the conditions it
-  can report, such as a fault. What a target is called comes from the machine.
+  can report, such as a fault. A condition is a target that is read like a digital input and is true while it
+  lasts. What a target is called comes from the machine.
 - **A device refuses the start itself.** A configuration it cannot take is refused before the bus is
   touched. A process image it cannot work with is refused during start-up.
 - **What the machine states meets what the drive can do.** The machine states a rotary axis, a kept
@@ -996,7 +1012,8 @@ config.configure(sled, AxisSetup {
 - **Without a conversion an axis is in its drive's own units.** A machine that wants a device's values as
   they are attaches none. The same holds for every other signal.
 - **The power stage waits for `Enable`.** It is off from the start, and after a `Disable`, a fault or a loss
-  of power. While it is off the axis reads `Disabled` and takes nothing that would move it.
+  of power. While it is off the axis reads `Disabled`, or `Error` until a fault is reset, and takes
+  nothing that would move it.
 - **Limits are the machine's.** It states the travel, the highest speed and the highest acceleration. A move
   outside them is rejected. A move that names no speed or acceleration is made at the highest. An axis whose
   travel is not stated has none. No driver brings a highest speed of its own.
@@ -1005,10 +1022,14 @@ config.configure(sled, AxisSetup {
 - **A rotary axis** starts its position over after every turn. A move to a position names the way round, or
   goes the shorter way; a move by a distance turns that far. Only a drive that starts its own position over
   has one.
+- **The reference** is the position the axis counts from. It is found by homing; without it an axis
+  whose power stage is on reads `NotHomed`. A kept reference still holds after the power stage was off.
 - **Homing is stated by the machine** in the axis's unit and reaches the driver in the drive's units, as the
-  position window does. The method has a name that is the same on every drive: the present position, the
-  stop at either end with or without the index pulse, or a CiA 402 method by its number. Each driver knows
-  its drive's number for the name. A method only one drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's table.
+  position window does. The method has a name that is the same on every drive (`HomingMethod`), and each
+  driver knows its drive's number for it: `Here`, `IndexPulse`, `LimitSwitch`, `Stop`, `HomeSwitchToEnd`,
+  `HomeSwitchInTravel`. Their fields are explained in `ethercat-realtime/src/device.rs`. The start refuses a method the drive lacks. A method only one
+  drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's
+  table.
 - **An axis has the commands its driver takes**, or of those the ones its machine states. The start refuses
   a machine that uses an axis with a command its driver lacks, and a command an axis lacks is rejected the
   same way on every drive.
@@ -1031,8 +1052,9 @@ EtherCrab, and a simulated ring. Nothing outside the real implementation names a
 pub trait Bus: Send + 'static {
     type Mailbox: BusMailbox;
 
-    /// What is on the ring, in ring order. Leaves the ring in PRE-OP.
-    fn discover(&mut self) -> Result<Vec<Identity>, BusError>;
+    /// What is on the ring, in ring order. Leaves the ring in PRE-OP. Only the devices at the
+    /// `declared` positions take part in anything after it.
+    fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError>;
 
     // Start only, blocking.
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
@@ -1066,6 +1088,10 @@ pub trait Bus: Send + 'static {
 
 pub trait BusMailbox: Send + 'static {
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+
+    /// For a device's own driver only: a front end has no way to write.
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
+        -> Result<(), MailboxError>;
 }
 ```
 
@@ -1081,13 +1107,15 @@ The two implementations, as `main` or a test opens them:
 
 ```rust
 // Provisional names.
-let bus = EthercrabBus::open(interface)?;
+let bus = EthercrabBus::open(interface, priority)?;
+// A machine whose ring can hold more devices than the default states how many.
+let bus = EthercrabBus::<64>::with_max_devices(interface, priority)?;
 
 // `sim` stays with the test: it reaches the simulated devices while the cycle runs.
 let (bus, sim) = SimBus::with_ring(simulated_devices, config.period());
 ```
 
-The real implementation has not met hardware yet.
+The real implementation has run on a bench with a coupler only: no terminal and no drive.
 
 **Distributed clocks are postponed.** The bus runs without them and the cycle thread keeps its own time.
 Adding them later changes only the bus and the cycle thread's wait: the bus sets up SYNC0 during the start and

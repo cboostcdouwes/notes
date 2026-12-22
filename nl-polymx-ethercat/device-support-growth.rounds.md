@@ -1651,3 +1651,44 @@ it should probably be a rule in the global claude.md." Built:
 Postponed by you: where the guard functions live. Answered in the chat: why not EtherCAT's maximum; that
 the standard homing methods can be named. Proposed, not done: a naming rule for the global `CLAUDE.md`.
 
+**The device count is the machine's; `CycleFunction` (2026-12-22).** You: "I'm sorry but that means that 256 is
+NOT safe, as machines may want to use more of the stack themselves. That means it should really be a machine
+option. Could `StartCycleFunction` be simply `CycleFunction`? Draft the homing names with the fields. I would
+change the claude line to state that it should be named after its purpose; what a thing does or holds can
+still leave the name unclear." Built: the real bus's type carries the device count
+(`EthercrabBus<const MAX_DEVICES: usize>`), `EthercrabBus::open` is a ring of the default 16, which ran on
+the rig and the bench, and `EthercrabBus::<N>::with_max_devices` a machine's own; the simulated ring carries
+the default unless a test sets another. `polymx-demos` is untouched and still opens the default. The
+configured cycle function is `CycleFunction`; what the cycle calls after starting it is
+`StartedCycleFunction` (Claude's name). The whole workspace passes; the real-bus check is clean. The homing
+names are drafted in the chat, not built. The global rule is not added: proposed again with your wording.
+
+**No name for a started cycle function; the naming rule (2026-12-22).** You, on `StartedCycleFunction`: "Could it
+just be an anonymous lambda, or does that not work well?"; on "turns round": "turns around"; on the homing
+draft's `on_towards`/`reference`: "I don't quite get the distinction", and on `start`/`edge`/`reference`: "This
+is also a little unclear. Otherwise the names seem good."; "Add the line to the claude.md". Done: the type is
+written out where it is used and has no name; the naming line is in `~/.claude/CLAUDE.md`. The two home switch
+variants explained again in the chat with other field names; **open**: those fields. Not built yet. Looked up
+for it: neither drive manual tells the home switch methods 8, 9, 12 and 13 apart.
+
+**The machine file for the front end goes with the front end (2026-12-22).** You, with that open point selected:
+"This goes with the frontend decisions, to be worked on later." Moved to *Front end and clients* in
+`server-architecture.unsettled.md`. On the homing names: "I will not read the description of the homing, the
+names in the code and the small comment should make it apparent in itself, as other people will read it too.
+Show the draft code, I'll read the description after I understand it from the code alone. Make sure the
+comment does not become a novel; keep it short and descriptive." The draft shown in the chat as code only.
+
+**The homing names built (2026-12-22).** You, on the last draft: "Good, accepted. I still don't quite get why a
+passing reference depends on the direction, but this is clear enough to predict what the drive will do."; then,
+on the comment of `on_side`: "I would word this: "the side of the switching point at which the switch is on"".
+Built: `HomingMethod` names every CiA 402 method, with `Side` and `SwitchReference`; `Standard(number)` is gone.
+The standard's numbers are in `cia402.rs`, shared by both drivers; each driver adds its own numbers for the
+stops. `homing_method(number)` of each driver gives the name of a drive's number, which `polymx-machine` uses
+for 0.0.5's numbers. **Not verified**: the names of 8, 9, 12, 13 and of 24, 25, 28, 29. The whole workspace
+passes; the real-bus check is clean.
+
+**Check by the explanation session (2026-12-22).** It read the settled document against the draft and reported
+fifteen points. All hold. Corrected in the settled document: everything but two that are yours to decide, which
+are in `server-architecture.unsettled.md`: a list of axis commands without `Enable`, and when a command counts as
+applied. Correction to the entry on the device count: the real ring of 16 ran on the bench with a coupler only,
+never on the rig.
