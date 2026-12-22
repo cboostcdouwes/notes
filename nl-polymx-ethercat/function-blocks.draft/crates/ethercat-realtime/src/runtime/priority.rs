@@ -1,4 +1,4 @@
-//! Scheduling of the crate's threads under Linux. The crate's only `unsafe` code.
+//! Scheduling of the crate's threads under Linux.
 
 use super::RealtimeConfig;
 #[cfg(any(feature = "ethercrab", test))]
@@ -8,19 +8,17 @@ use std::thread::{self, JoinHandle};
 
 #[cfg(target_os = "linux")]
 pub(crate) fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
-    let errno = || std::io::Error::last_os_error();
-    // SAFETY: plain libc calls on the current thread with initialised arguments.
-    unsafe {
-        if config.lock_memory && libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) != 0 {
-            return Err(format!("mlockall: {}", errno()));
-        }
-        if let Some(core) = config.core {
-            let mut set: libc::cpu_set_t = std::mem::zeroed();
-            libc::CPU_SET(core, &mut set);
-            if libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set) != 0 {
-                return Err(format!("pinning to core {core}: {}", errno()));
-            }
-        }
+    use nix::sched::{CpuSet, sched_setaffinity};
+    use nix::sys::mman::{MlockAllFlags, mlockall};
+    if config.lock_memory {
+        let all = MlockAllFlags::MCL_CURRENT | MlockAllFlags::MCL_FUTURE;
+        mlockall(all).map_err(|error| format!("mlockall: {error}"))?;
+    }
+    if let Some(core) = config.core {
+        let refused = |error| format!("pinning to core {core}: {error}");
+        let mut cores = CpuSet::new();
+        cores.set(core).map_err(refused)?;
+        sched_setaffinity(nix::unistd::Pid::from_raw(0), &cores).map_err(refused)?;
     }
     if let Some(priority) = config.priority {
         set_fifo(priority)?;
@@ -98,7 +96,8 @@ pub(crate) fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::spawn_realtime;
+    use super::{setup_thread, spawn_realtime};
+    use crate::RealtimeConfig;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -117,6 +116,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     const FIFO: ThreadSchedulePolicy =
         ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo);
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_core_the_machine_cannot_have_is_refused() {
+        let config = RealtimeConfig {
+            core: Some(usize::MAX),
+            ..RealtimeConfig::default()
+        };
+        let error = setup_thread(&config).expect_err("refused");
+        assert!(error.contains("core"), "{error}");
+    }
 
     #[test]
     #[cfg(target_os = "linux")]

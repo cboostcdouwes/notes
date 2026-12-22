@@ -5,7 +5,9 @@
 //! their own. The declared devices and their process image live in one group sized by the
 //! constants below. Every other device is put in a second group that is never taken out of PRE-OP.
 
-use super::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, PDI_LEN};
+use super::{
+    Bus, BusError, BusMailbox, ExchangeError, Identity, MAX_DEVICES, MailboxError, PDI_LEN,
+};
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
@@ -15,8 +17,6 @@ use ethercrab::{
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Devices on the ring. A power of two.
-const MAX_SUBDEVICES: usize = 16;
 const MAX_FRAMES: usize = 16;
 const MAX_PDU_DATA: usize = PduStorage::element_size(1100);
 /// Bytes one mailbox read returns at most.
@@ -24,7 +24,7 @@ const MAX_SDO_LEN: usize = 64;
 
 static PDU_STORAGE: PduStorage<MAX_FRAMES, MAX_PDU_DATA> = PduStorage::new();
 
-type GroupIn<State> = SubDeviceGroup<MAX_SUBDEVICES, PDI_LEN, DefaultLock, State>;
+type GroupIn<State> = SubDeviceGroup<MAX_DEVICES, PDI_LEN, DefaultLock, State>;
 type OpGroup = GroupIn<Op>;
 
 /// Where the discovery puts each device.
@@ -32,7 +32,7 @@ type OpGroup = GroupIn<Op>;
 struct Groups {
     declared: GroupIn<PreOp>,
     /// Stays in PRE-OP: no process data, no output driven.
-    undeclared: SubDeviceGroup<MAX_SUBDEVICES, 1>,
+    undeclared: SubDeviceGroup<MAX_DEVICES, 1>,
 }
 
 /// Per ring position, the device's index in the declared group. `None`: not declared.
@@ -162,7 +162,7 @@ impl Bus for EthercrabBus {
         let mut identities = Vec::new();
         let mut indexes = Indexes::new();
         // EtherCrab asks for each device's group in ring order.
-        let groups = block_on(self.main.init::<MAX_SUBDEVICES, _>(
+        let groups = block_on(self.main.init::<MAX_DEVICES, _>(
             ethercat_now,
             Groups::default(),
             |groups: &Groups, device| {
@@ -271,6 +271,10 @@ impl Bus for EthercrabBus {
 
     fn pdi_len(&self) -> usize {
         PDI_LEN
+    }
+
+    fn max_devices(&self) -> usize {
+        MAX_DEVICES
     }
 
     fn image_sizes(&self, position: u16) -> (usize, usize) {

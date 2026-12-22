@@ -2,7 +2,7 @@
 //! machine file translated from the 0.0.5 server's own files.
 
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
-use ethercat_devices_drives::ix7nh::SimIx7nh;
+use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
@@ -197,11 +197,12 @@ fn home_sled(rig: &mut Rig) {
     });
 }
 
-fn sled_to(position: i32) -> AxisCommand {
+/// A move of the sled to a position in millimetres; the sled itself is in micrometres.
+fn sled_to(position_mm: i32) -> AxisCommand {
     AxisCommand::MoveTo {
-        position,
-        speed: Some(200),
-        acceleration: Some(1000),
+        position: position_mm * 1000,
+        speed: Some(200_000),
+        acceleration: Some(1_000_000),
         direction: None,
     }
 }
@@ -243,13 +244,14 @@ fn the_sleds_scale_travel_and_speeds_are_kept_for_the_machine_and_not_given_to_t
 
     assert_eq!(i64::from(translated.sled_uu_per_mm.get()), source("uu_per_mm"));
     assert!(!drive.contains_key("uu_per_mm"));
+    let um = 1000;
     assert_eq!(
-        translated.sled_travel_mm,
-        Limits::between(source("safety_margin_mm"), source("max_travel_mm"))
+        translated.sled_travel_um,
+        Limits::between(source("safety_margin_mm") * um, source("max_travel_mm") * um)
     );
     let per_mm = source("uu_per_mm");
-    assert_eq!(translated.sled_speed_mm.max, Some(source("speed_max_uu") / per_mm));
-    assert_eq!(translated.sled_acceleration_mm.max, Some(source("accel_max_uu") / per_mm));
+    assert_eq!(translated.sled_speed_um.max, Some(source("speed_max_uu") * um / per_mm));
+    assert_eq!(translated.sled_acceleration_um.max, Some(source("accel_max_uu") * um / per_mm));
     assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
 }
 
@@ -344,7 +346,7 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         axis(rig, SLED).state == AxisState::Idle
             && LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
     });
-    assert_eq!(axis(&rig, SLED).position, 300);
+    assert_eq!(axis(&rig, SLED).position, 300_000);
     for light in LIGHTS {
         assert_eq!(axis(&rig, light).position, -80_000);
     }

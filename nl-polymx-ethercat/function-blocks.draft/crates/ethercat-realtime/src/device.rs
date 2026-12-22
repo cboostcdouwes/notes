@@ -63,8 +63,8 @@ pub trait Device: Send + 'static {
     /// Called once per target before the start touches the bus, with what the machine states
     /// about the target. The answer says which of it the device does itself. An `Err` is a
     /// problem of the configuration.
-    fn stated(&mut self, _target: Local, _stated: &Stated) -> Result<Taken, String> {
-        Ok(Taken::default())
+    fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
+        Ok(Capabilities::default())
     }
 
     /// After every successful exchange: read the inputs, set the readings, raise and clear
@@ -105,11 +105,26 @@ pub trait Device: Send + 'static {
     fn encode(&mut self, _outputs: &mut [u8]) {}
 }
 
-/// What the machine states about one of a device's targets, in the device's values.
+/// How an axis finds its reference, as its machine states it: the same for every drive. The
+/// speeds and the acceleration are in the axis's unit, per second and per second squared.
 // Provisional name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Homing {
+    /// The homing method. A number from 1 up is the CiA 402 method of that number, the same on
+    /// every drive that has it; a negative number is a method of the drive's own.
+    pub method: i8,
+    /// The speed while the axis searches the switch or the stop.
+    pub switch_speed: u32,
+    /// The speed while it searches the reference point after that, for a method that does.
+    pub zero_speed: Option<u32>,
+    /// The acceleration of the homing run, for a drive that takes one.
+    pub acceleration: Option<u32>,
+}
+
+/// What the machine states about one of a device's targets, in the device's values.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
-pub struct Stated<'a> {
+pub struct TargetSetup<'a> {
     /// The limits of the target's quantities: what the device declared, narrowed by what the
     /// machine stated. A device that keeps a backstop of its own, or cannot work without a
     /// limit, takes it from here.
@@ -120,13 +135,18 @@ pub struct Stated<'a> {
     /// For an axis: its reference still holds after its power stage was off
     /// ([`AxisSetup::keeps_reference`](crate::AxisSetup)).
     pub keeps_reference: bool,
+    /// For an axis: how it finds its reference ([`AxisSetup::homing`](crate::AxisSetup)).
+    pub homing: Option<Homing>,
+    /// For an axis: how close to its target it counts as there
+    /// ([`AxisSetup::position_window`](crate::AxisSetup)).
+    pub position_window: Option<u32>,
 }
 
-/// Which of what the machine states a device does itself. `Taken::default()` takes nothing.
-// Provisional name.
+/// What a device can do itself of what the machine states. `Capabilities::default()` is
+/// nothing of it.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
-pub struct Taken {
+pub struct Capabilities {
     /// The drive starts its own position over after every stated turn, reads from zero up to
     /// the turn, and takes a move to a position beyond the turn or below zero as a move that
     /// far on from where it stands. Left false where the machine states a rotary axis, the

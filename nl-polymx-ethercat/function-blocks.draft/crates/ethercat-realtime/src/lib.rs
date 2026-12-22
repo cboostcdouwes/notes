@@ -34,7 +34,7 @@ pub use cycle::io::{
     AnalogInput, AnalogOutput, Axis, Input, Io, Limited, Measured, NextCycle, NumberInput, Output,
     Read, SequenceIo, Set, Virtual, VirtualNumber, VirtualValue,
 };
-pub use device::{Device, DeviceIo, Factory, Local, Moment, Startup, Stated, Taken};
+pub use device::{Device, DeviceIo, Factory, Homing, Local, Moment, Startup, TargetSetup, Capabilities};
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};

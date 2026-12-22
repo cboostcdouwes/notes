@@ -1,13 +1,13 @@
 //! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
 //! moving, stops, faults, machine file errors and a bus failure.
 
-use ethercat_devices_drives::ecomodul::{EcomodulFactory, SimEcomodul};
+use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
     AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
     Outcome, Quantity, Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisSetup, Config, SimDevice, StartError};
+use ethercat_realtime::{AxisSetup, Config, Homing, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
 #[global_allocator]
@@ -38,10 +38,36 @@ const TRAVEL: Limits = Limits {
 const SPEED: u32 = 40_000;
 const ACCELERATION: u32 = 400_000;
 
+/// How each light of the test machine finds its reference: on its positive limit switch, in
+/// increments per second and per second squared.
+fn light_setup() -> AxisSetup {
+    AxisSetup {
+        homing: Some(Homing {
+            method: 18,
+            switch_speed: 40_000,
+            zero_speed: Some(800),
+            acceleration: Some(400_000),
+        }),
+        ..Default::default()
+    }
+}
+
 /// The configuration a machine file gives with the test's device models: every signal in its
-/// device's values, and no limits stated.
+/// device's values, and nothing stated about the lights.
 fn file(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
+}
+
+/// A machine file's configuration with `setup` stated for every light it wires, and no limits.
+fn set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
+    let mut config = file(machine);
+    for (light, setup) in LIGHT.into_iter().zip(setup) {
+        if config.targets().iter().any(|target| target.name == light) {
+            let axis = config.axis(light);
+            config.configure(axis, setup);
+        }
+    }
+    config
 }
 
 /// States the highest speed and acceleration of an axis, each `per_unit` to the increment.
@@ -58,7 +84,11 @@ fn state_speeds(config: &mut Config, axis: &str, per_unit: (i64, i64)) {
 /// A machine file's configuration with the speeds stated for every light it wires, and no
 /// travel.
 fn devices(machine: &str) -> Config {
-    let mut config = file(machine);
+    devices_set_up(machine, [light_setup(); 2])
+}
+
+fn devices_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
+    let mut config = set_up(machine, setup);
     for light in LIGHT {
         if config.targets().iter().any(|target| target.name == light) {
             state_speeds(&mut config, light, (1, 1));
@@ -70,7 +100,11 @@ fn devices(machine: &str) -> Config {
 /// A machine file's configuration with the travel and the speeds stated for every light it
 /// wires.
 fn config(machine: &str) -> Config {
-    let mut config = devices(machine);
+    config_set_up(machine, [light_setup(); 2])
+}
+
+fn config_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
+    let mut config = devices_set_up(machine, setup);
     for light in LIGHT {
         if config.targets().iter().any(|target| target.name == light) {
             let axis = config.axis(light);
@@ -338,12 +372,26 @@ fn an_axis_table_without_a_signal_is_refused() {
 
 #[test]
 fn an_invalid_axis_table_is_refused() {
-    assert_config_error(&LIGHTS.replacen("speed = 40000", "speed = 0", 1));
+    assert_config_error(&LIGHTS.replacen("revolution = 8000", "revolution = 0", 1));
 }
 
 #[test]
 fn an_unknown_key_in_an_axis_table_is_refused() {
-    assert_config_error(&LIGHTS.replacen("speed = 40000", "sped = 40000", 1));
+    assert_config_error(&LIGHTS.replacen("increments_per_revolution", "increments", 1));
+}
+
+#[test]
+fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the_bus_is_touched() {
+    let too_slow = Homing {
+        switch_speed: 0,
+        ..light_setup().homing.unwrap()
+    };
+    for homing in [Some(too_slow), None] {
+        let setup = AxisSetup { homing, ..light_setup() };
+        let config = config_set_up(LIGHTS, [setup, light_setup()]);
+        let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+        assert!(matches!(error, StartError::Config(_)), "{homing:?}: {error:?}");
+    }
 }
 
 // -- motion --
@@ -458,7 +506,7 @@ fn a_move_that_names_no_speed_or_acceleration_is_made_at_the_highest_the_machine
 
 #[test]
 fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let mut config = file(LIGHTS);
+    let mut config = set_up(LIGHTS, [light_setup(); 2]);
     for light in LIGHT {
         let axis = config.axis(light);
         config.limit(axis, Quantity::Speed, Limits::between(1, SPEED.into()));
@@ -469,7 +517,7 @@ fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is
 
 #[test]
 fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_move_names() {
-    let mut config = file(LIGHTS);
+    let mut config = set_up(LIGHTS, [light_setup(); 2]);
     for light in LIGHT {
         let axis = config.axis(light);
         config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION.into()));
@@ -494,7 +542,7 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_only_at_a_speed_a_
 
 #[test]
 fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touched() {
-    let mut config = file(LIGHTS);
+    let mut config = set_up(LIGHTS, [light_setup(); 2]);
     for light in LIGHT {
         let axis = config.axis(light);
         config.limit(axis, Quantity::Speed, Limits::between(1, i64::from(u32::MAX)));
@@ -567,9 +615,8 @@ fn disable_drops_the_power_stage_and_the_axis_is_homed_again() {
 
 #[test]
 fn a_reference_the_machine_states_as_kept_outlasts_a_disable() {
-    let mut config = config(LIGHTS);
-    let kept = config.axis(LIGHT[0]);
-    config.configure(kept, AxisSetup { keeps_reference: true, ..Default::default() });
+    let kept = AxisSetup { keeps_reference: true, ..light_setup() };
+    let config = config_set_up(LIGHTS, [kept, light_setup()]);
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
     rig.steps(2);
     enable(&mut rig, 1);
@@ -833,10 +880,9 @@ fn a_torque_is_a_command_an_axis_lacks_where_its_rated_current_is_not_stated() {
 fn a_machine_that_uses_an_axis_with_a_torque_starts_only_where_its_rated_current_is_stated() {
     let rated = with_rated_current();
     let uses_a_torque = |machine: &str| {
-        let mut config = config(machine);
-        let light = config.axis(LIGHT[0]);
         let commands = &[AxisCommandKind::Torque];
-        config.configure(light, AxisSetup { commands, ..Default::default() });
+        let uses = AxisSetup { commands, ..light_setup() };
+        let config = config_set_up(machine, [uses, light_setup()]);
         Rig::start(config, ring![SimEcomodul::new()])
     };
     assert!(uses_a_torque(&rated).is_ok());

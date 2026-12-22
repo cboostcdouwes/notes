@@ -11,7 +11,7 @@ ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
-ethercat-devices-drives = { path = "../ethercat-devices-drives", features = ["machine-file"] }
+ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
 toml.workspace = true
 
 [dev-dependencies]

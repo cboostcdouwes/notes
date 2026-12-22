@@ -9,13 +9,18 @@ mod startup;
 pub use faults::ALARMS;
 pub use sim::SimIx7nh;
 
+use crate::cia402::{
+    ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, SHUTDOWN, START,
+    TARGET_REACHED, towards_operation,
+};
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
     AxisCommand, AxisCommandKind, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
     Quantity, Reason, SpeedChange, TargetKind, Value, axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup, Stated, Taken,
+    Binder, Capabilities, Device, DeviceIo, Factory, Homing, Identity, Local, Moment, Startup,
+    TargetSetup,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
@@ -95,31 +100,15 @@ pub struct Stopper {
     pub hold_ms: u16,
 }
 
-/// How the axis finds its reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
-#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
-pub struct HomingConfig {
-    /// Homing method (0x6098), one of [`HOMING_METHODS`]. 35 takes the position the axis stands
-    /// at, without a move.
-    pub method: i8,
-    /// Homing switch/zero search speeds (0x6099), in UU/s.
-    pub switch_speed_uu: u32,
-    pub zero_speed_uu: u32,
-    /// Required by the stopper methods, refused by the others; see [`homes_on_stopper`].
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub stopper: Option<Stopper>,
-}
-
-/// Axis-specific calibration: the drive's configuration. Every speed, acceleration and
-/// distance is in the drive's user units (UU): encoder pulses.
+/// What is wired to the drive and how it is set up: the drive's table in the machine file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisConfig {
-    /// Position window (0x6067): how close to the target counts as "reached", in UU.
-    pub pos_window_uu: u32,
-    pub homing: HomingConfig,
+    /// When a homing method that drives into a stopper counts the stopper as found. Required
+    /// by those methods, refused by the others; see [`homes_on_stopper`].
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub stopper: Option<Stopper>,
     /// The switch that prohibits travel in the positive direction. Without one, startup takes
     /// the function off every input: the drive's stored assignment is a normally closed
     /// contact, which with nothing wired reads asserted and blocks every move.
@@ -137,27 +126,8 @@ pub struct AxisConfig {
 
 impl AxisConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.pos_window_uu == 0 {
-            return Err("pos_window_uu must be positive".into());
-        }
-        let homing = &self.homing;
-        if !HOMING_METHODS.contains(&homing.method) {
-            return Err(format!("homing method {} is not one the iX7NH has", homing.method));
-        }
-        if homing.switch_speed_uu == 0 || homing.zero_speed_uu == 0 {
-            return Err("homing speeds must be positive".into());
-        }
-        match (homes_on_stopper(homing.method), homing.stopper) {
-            (true, None) => {
-                return Err(format!("homing method {} needs a stopper", homing.method));
-            }
-            (false, Some(_)) => {
-                return Err(format!("homing method {} uses no stopper", homing.method));
-            }
-            (true, Some(stopper)) if stopper.torque == 0 || stopper.hold_ms == 0 => {
-                return Err("the stopper's torque and hold_ms must be positive".into());
-            }
-            _ => {}
+        if self.stopper.is_some_and(|stopper| stopper.torque == 0 || stopper.hold_ms == 0) {
+            return Err("the stopper's torque and hold_ms must be positive".into());
         }
         let switches = [self.positive_limit, self.negative_limit];
         if switches.iter().flatten().any(|switch| !(1..=INPUTS).contains(&switch.input)) {
@@ -345,10 +315,6 @@ impl Setpoint {
     }
 }
 
-/// Controlword command Disable Voltage: bit 1 clear takes the drive to Switch on Disabled from
-/// any state, with the power stage off (manual 5.1, state machine control commands).
-const DISABLE_VOLTAGE: u16 = 0x0000;
-
 /// Modes of operation (0x6060).
 const PROFILE_POSITION: i8 = 1;
 const HOMING: i8 = 6;
@@ -518,8 +484,50 @@ struct Inputs {
 }
 const INPUT_BYTES: [usize; 3] = [Inputs::PACKED_LEN, 15, 19];
 
+/// How the axis finds its reference, as the machine states it and this drive takes it.
+#[derive(Debug, Clone, Copy)]
+struct Reference {
+    method: i8,
+    /// Homing switch and zero search speeds (0x6099), in UU/s.
+    switch_speed: u32,
+    zero_speed: u32,
+    /// Homing acceleration (0x609A), in UU/s², where the machine states one.
+    acceleration: Option<u32>,
+    stopper: Option<Stopper>,
+}
+
+impl Reference {
+    fn of(homing: Option<Homing>, stopper: Option<Stopper>) -> Result<Reference, String> {
+        let homing = homing.ok_or("the machine states no homing for the axis")?;
+        let method = homing.method;
+        if !HOMING_METHODS.contains(&method) {
+            return Err(format!("homing method {method} is not one the iX7NH has"));
+        }
+        let zero_speed = homing.zero_speed.ok_or("the homing needs a zero_speed")?;
+        if homing.switch_speed == 0 || zero_speed == 0 {
+            return Err("homing speeds must be positive".into());
+        }
+        match (homes_on_stopper(method), stopper) {
+            (true, None) => return Err(format!("homing method {method} needs a stopper")),
+            (false, Some(_)) => return Err(format!("homing method {method} uses no stopper")),
+            _ => {}
+        }
+        Ok(Reference {
+            method,
+            switch_speed: homing.switch_speed,
+            zero_speed,
+            acceleration: homing.acceleration,
+            stopper,
+        })
+    }
+}
+
 struct Ix7nh {
     config: AxisConfig,
+    /// From the machine's homing, once the axis is configured.
+    reference: Option<Reference>,
+    /// Position window (0x6067): how close to the target counts as reached, in UU.
+    position_window: u32,
     /// The travel limits in UU, as the cycle states them before the start: the drive's own
     /// software limits (0x607D). `None` for an axis without travel limits.
     travel: Option<(i32, i32)>,
@@ -536,7 +544,7 @@ struct Ix7nh {
     drive_fault: bool,
     input_bytes: usize,
     /// From the last decoded statusword; the encode step walks the CiA-402 states from it.
-    state_bits: u16,
+    state: Option<DriveState>,
     mode_display: i8,
     /// Inputs were decoded at least once: before that the drive's state is unknown and the
     /// image stays zero.
@@ -548,6 +556,8 @@ struct Ix7nh {
 impl Ix7nh {
     fn new(config: AxisConfig, period: Duration) -> Ix7nh {
         Ix7nh {
+            reference: None,
+            position_window: 0,
             travel: None,
             highest_speed: None,
             highest_acceleration: 0,
@@ -580,7 +590,7 @@ impl Ix7nh {
             halt_option_verified: false,
             drive_fault: false,
             input_bytes: INPUT_BYTES[0],
-            state_bits: 0,
+            state: None,
             mode_display: 0,
             seen: false,
             decoded: false,
@@ -1099,23 +1109,6 @@ fn reported_state(drive_fault: bool, inner: &Inner) -> AxisState {
     derive_state(fault, inner.homed, inner.phase)
 }
 
-fn is_fault(state_bits: u16) -> bool {
-    matches!(state_bits, 0x08 | 0x28 | 0x48 | 0x68)
-}
-
-fn controlword_for_state(state_bits: u16) -> u16 {
-    match state_bits {
-        // Leave a drive fault latched. The application owns recovery; ordinary cycle updates
-        // must never send controlword bit 7 (Fault Reset).
-        0x08 | 0x28 | 0x48 | 0x68 => 0x0000,
-        0x40 | 0x60 => 0x0006, // Switch on Disabled -> Shutdown
-        0x21 => 0x0007,        // Ready to Switch on -> Switch on
-        0x23 => 0x000F,        // Switched on -> Enable Operation
-        0x27 => 0x000F,        // Operation Enabled (mode-specific bits added by the caller)
-        _ => 0x0006,
-    }
-}
-
 fn derive_state(fault: bool, homed: bool, phase: Phase) -> AxisState {
     if fault {
         return AxisState::Error;
@@ -1221,16 +1214,19 @@ impl Ix7nh {
 
         // Homing method (0x6098), e.g. -3: drive into the negative stopper, hold per torque
         // (0x2409) / time (0x240A), then back off and home on the first index pulse.
-        let homing = self.config.homing;
+        let homing = self.reference.ok_or("the axis was not configured before the start")?;
         sdo(bus, 0x6098, 0, homing.method.to_le_bytes())?;
         if let Some(stopper) = homing.stopper {
             sdo(bus, 0x2409, 0, stopper.torque.to_le_bytes())?;
             sdo(bus, 0x240A, 0, stopper.hold_ms.to_le_bytes())?;
         }
+        if let Some(acceleration) = homing.acceleration {
+            sdo(bus, 0x609A, 0, acceleration.to_le_bytes())?;
+        }
         // A drive that refuses one homes at its stored speed, not the configured one.
         for (sub, speed, what) in [
-            (1, homing.switch_speed_uu, "switch"),
-            (2, homing.zero_speed_uu, "zero"),
+            (1, homing.switch_speed, "switch"),
+            (2, homing.zero_speed, "zero"),
         ] {
             if let Err(error) = bus.sdo_write(0x6099, sub, &speed.to_le_bytes()) {
                 warn!(
@@ -1339,7 +1335,7 @@ impl Ix7nh {
             keep(bus, &kept(0x2422, SdoKind::U32, pulses.into(), note))?;
         }
 
-        tolerated(bus, 0x6067, 0, &self.config.pos_window_uu.to_le_bytes(), "position window");
+        tolerated(bus, 0x6067, 0, &self.position_window.to_le_bytes(), "position window");
 
         // Software position limits (0x607D), as a backstop in the drive behind the range check
         // on a move command.
@@ -1418,28 +1414,31 @@ static COMMANDS: [AxisCommandKind; 10] = [
 ];
 
 impl Device for Ix7nh {
-    fn stated(&mut self, target: Local, stated: &Stated) -> Result<Taken, String> {
-        let mut taken = Taken::default();
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
+        let mut capabilities = Capabilities::default();
         if target != AXIS {
-            return Ok(taken);
+            return Ok(capabilities);
         }
-        if let Some(turn) = stated.turn {
+        if let Some(turn) = setup.turn {
             if turn.get() > MODULO_FACTOR_MAX {
                 return Err(format!(
                     "one turn of {turn} UU is above the drive's Modulo Factor of {MODULO_FACTOR_MAX}"
                 ));
             }
             self.inner.turn = Some(turn.get() as i32);
-            taken.wraps = true;
+            capabilities.wraps = true;
         }
-        self.travel = travel(stated.limits)?;
-        self.highest_speed = highest(stated.limits, Quantity::Speed, "speed")?;
-        self.highest_acceleration = highest_acceleration(stated.limits)?;
+        self.reference = Some(Reference::of(setup.homing, self.config.stopper)?);
+        let window = setup.position_window.filter(|window| *window > 0);
+        self.position_window = window.ok_or("the axis needs a position window above 0")?;
+        self.travel = travel(setup.limits)?;
+        self.highest_speed = highest(setup.limits, Quantity::Speed, "speed")?;
+        self.highest_acceleration = highest_acceleration(setup.limits)?;
         self.inner.accel = self.highest_acceleration;
-        self.inner.keeps_reference = stated.keeps_reference;
-        taken.keeps_reference = true;
-        taken.commands = &COMMANDS;
-        Ok(taken)
+        self.inner.keeps_reference = setup.keeps_reference;
+        capabilities.keeps_reference = true;
+        capabilities.commands = &COMMANDS;
+        Ok(capabilities)
     }
 
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
@@ -1491,19 +1490,20 @@ impl Device for Ix7nh {
         };
         let sto_open = sto_input_open(inputs);
 
-        let state_bits = statusword & 0x6F;
-        let fault = is_fault(state_bits);
+        let drive_state = DriveState::from_statusword(statusword);
+        let fault = drive_state.is_some_and(DriveState::is_fault);
+        let enabled = drive_state == Some(DriveState::OperationEnabled);
         // A fault, or a power stage that went off unasked, leaves the stage off until an
         // `Enable`.
-        let lost = self.inner.operational && state_bits != 0x27;
+        let lost = self.inner.operational && !enabled;
         self.inner.power_lost |= lost && !fault;
         if fault || lost {
             self.inner.disabled = true;
         }
-        self.inner.operational = state_bits == 0x27;
-        let target_reached = (statusword & (1 << 10)) != 0;
+        self.inner.operational = enabled;
+        let target_reached = statusword & TARGET_REACHED != 0;
         // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
-        let setpoint_ack = (statusword & (1 << 12)) != 0;
+        let setpoint_ack = statusword & ACKNOWLEDGE != 0;
         let homing_attained = setpoint_ack;
 
         self.drive_fault = fault;
@@ -1518,7 +1518,7 @@ impl Device for Ix7nh {
         // target the moment the circuit is made again. Latching Halt discards the trajectory
         // instead, and it holds until a replacement command, which motion refuses to accept
         // while the circuit is open.
-        if sto_open == Some(true) && state_bits == 0x27 {
+        if sto_open == Some(true) && enabled {
             inner.held_move = None;
             request_halt(inner);
         }
@@ -1530,7 +1530,7 @@ impl Device for Ix7nh {
             inner.phase = Phase::Init;
             inner.pending = None;
             inner.homed = false;
-        } else if state_bits != 0x27 {
+        } else if !enabled {
             lose_operation_enable(inner);
         } else {
             if inner.phase == Phase::Init {
@@ -1595,7 +1595,7 @@ impl Device for Ix7nh {
                     target_reached,
                     position_actual,
                     velocity_actual,
-                    self.config.pos_window_uu,
+                    self.position_window,
                 ),
                 // Halt is released only in the setpoint's own mode: there a positioning that
                 // was halted earlier has nothing to resume.
@@ -1646,7 +1646,7 @@ impl Device for Ix7nh {
         };
         io.set(AXIS, Value::Axis(self.status));
 
-        self.state_bits = state_bits;
+        self.state = drive_state;
         self.mode_display = mode_display;
         self.seen = true;
         self.decoded = true;
@@ -1672,25 +1672,30 @@ impl Device for Ix7nh {
         // Walk the CiA-402 state machine, or hold the drive off it.
         let mut controlword = match inner.disabled {
             true => DISABLE_VOLTAGE,
-            false => controlword_for_state(self.state_bits),
+            // A drive fault stays latched: only an asked-for reset below sends Fault Reset.
+            false => match self.state {
+                Some(state) if state.is_fault() => DISABLE_VOLTAGE,
+                Some(state) => towards_operation(state).unwrap_or(SHUTDOWN),
+                None => SHUTDOWN,
+            },
         };
         // The reset pulse goes into an image built on fresh inputs, once.
-        if self.decoded && std::mem::take(&mut inner.reset_requested) && is_fault(self.state_bits)
-        {
-            controlword |= 1 << 7;
+        let faulted = self.state.is_some_and(DriveState::is_fault);
+        if self.decoded && std::mem::take(&mut inner.reset_requested) && faulted {
+            controlword |= FAULT_RESET;
         }
         self.decoded = false;
         match inner.phase {
             _ if inner.disabled => {}
-            Phase::HomingStart => controlword |= 1 << 4,
-            Phase::PpSendSetpoint => controlword |= (1 << 4) | (1 << 5),
+            Phase::HomingStart => controlword |= START,
+            Phase::PpSendSetpoint => controlword |= START | CHANGE_IMMEDIATELY,
             // Halt: decelerate to standstill per the halt option code, without leaving
             // Operation Enabled the way a Quick Stop would.
-            Phase::Halting(_) => controlword |= 1 << 8,
+            Phase::Halting(_) => controlword |= HALT,
             _ => {}
         }
         if inner.halt_latched && !inner.disabled {
-            controlword |= 1 << 8;
+            controlword |= HALT;
         }
 
         // Mode byte in the PDO: homing while homing, the mode of a followed setpoint, and
@@ -1788,13 +1793,7 @@ mod tests {
     #[test]
     fn a_move_by_a_distance_the_cycle_did_not_work_out_is_refused() {
         let config = AxisConfig {
-            pos_window_uu: 100,
-            homing: HomingConfig {
-                method: 35,
-                switch_speed_uu: 1,
-                zero_speed_uu: 1,
-                stopper: None,
-            },
+            stopper: None,
             positive_limit: None,
             negative_limit: None,
             encoder_output_pulses: None,

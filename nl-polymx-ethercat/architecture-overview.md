@@ -95,18 +95,21 @@ and a reading on its way up:
 
 ![](server-driver.svg)
 
- The example: a client closes a clamp (a digital
-output) and moves the sled (an axis).
+The example: a client closes a clamp (a digital output) and moves the sled (an axis).
 
 **In the front end.** The client names the target. The front end resolved that name to a target number once,
 from the port's description. It builds a `Command { id, target, value }` and calls `submit`, which never
-blocks. A full queue returns `Full`, and the command stays with the front end. The settled rule is that a full
-queue is an error: the cycle fell further behind than the machine allows. **Leaning**: the client gets more
-latency, not a rejection, so the front end holds the command and retries. **Open**: how long it waits, and what
-happens to a command whose client stopped waiting (unsettled §7).
+blocks. A full queue returns `Full`: the front end has more commands than one cycle takes. It still has the
+command and submits it for the next cycle. **Leaning**: the client gets more latency, not a rejection.
+**Open**: how long the front end waits, and what happens to a command whose client stopped waiting
+(unsettled §7).
 
-**Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, which takes up to one
-period.
+**Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them
+all, in order. Each still has its own outcome: one can be rejected while the others are applied.
+
+**Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, up to one period. That
+cycle takes every command queued at that moment. The exception is a front end that is too far behind on
+events: while there is no room for an outcome of every queued command, the cycle takes none.
 
 **In step 3, in this order** (**Draft**: the order is the draft's, `apply` in
 `ethercat-realtime/src/cycle/mod.rs`; the settled document gives no order):
@@ -154,11 +157,10 @@ crate. It has five channels. How the threads use them, with the front end dashed
 
 ![](server-communication.svg)
 
-
 | Channel | Direction | Mechanism |
 |---|---|---|
 | Description | up, once | Fixed after the start: every target with its name, kind, limits and unit; the function blocks; the boot id; differences between the ring and the configuration |
-| Commands | down | Bounded queue, one writer, one reader; `submit` never blocks |
+| Commands | down | Bounded queue, one writer, one reader; submitting never blocks; a cycle takes everything queued |
 | State | up, every period | Latest value: the reader gets one whole period and may skip periods |
 | Events | up | Bounded queue: outcomes and changes, in order. An outcome always has a reserved slot; a dropped change is counted |
 | Mailbox | both | SDO requests, served off the cycle by a separate thread |
@@ -171,9 +173,11 @@ The rules that make it safe:
   dropped change is counted in `events_lost`. Outcomes are never dropped.
 - Targets are numbers. Names are resolved once against the description.
 - Values are a closed set (`Value`). A target's kind fixes which values it takes and which it reports.
-- The queue sizes come from one number: how many periods the machine allows to stay unprocessed. **Draft**:
-  that one setting sizes both queues (`RealtimeConfig::max_unprocessed_periods`). **Open**: what a full queue triggers
-  beyond the refusal, and whether one number for both directions is meant.
+- Each queue has its own size. The command queue holds the most commands one cycle handles. The event queue
+  holds what a period can bring, times the periods the machine allows the front end to leave unprocessed.
+- The two full queues mean different things. A full command queue makes the front end wait a cycle. A full
+  event queue is an error: the front end fell further behind than the machine allows. **Open**: what that
+  error triggers beyond a dropped change being counted (unsettled §6).
 
 **What a command is** (decided 2026-12-21; the user's words are in `device-support-growth.rounds.md`). A command is one write of one value to one target,
 with one outcome. For an axis, that value is one of the axis's commands. `Value` stays a closed set, so a
@@ -296,8 +300,10 @@ need to know which drive is fitted, so two drives with the same capabilities can
 machine-file edit. Drivers implement as much of the interface as they can. Settled and **Draft** together:
 
 - One command set for every drive (`AxisCommand` in the draft's `ethercat-port/src/types.rs`). A command a
-  drive lacks is rejected (`NoSuchCommand`), and the machine can make the start refuse a drive that lacks a
-  command it uses.
+  drive lacks is rejected with the same reason on every drive, and the machine can make the start refuse a
+  drive that lacks a command it uses.
+- **Draft**: the machine states homing and the position window per axis, in the axis's unit. They reach the
+  driver converted, like the limits.
 - **Draft**: the power stage stays off until `Enable`, on every driver.
 - **Draft**: one set of refusals and condition codes for every drive (`AxisRefusal`, `axis_condition`).
 - **Draft**: a move by a distance is built above the drivers, on moves to a position, so it is the same on
@@ -310,18 +316,28 @@ machine-file edit. Drivers implement as much of the interface as they can. Settl
 
 ## 8. Drivers and the bus
 
-**The device family interface** is not settled: the settled document has it as a TODO, and the draft's
-interface was tried, never chosen (unsettled §3). What the draft does, so that "a driver" is concrete:
+*The device interface* settles how a driver is written and added. The cycle knows nothing about what it
+drives: it names no model and reads no value.
 
-- A **device family** is a crate per vendor or device class, with the drivers and their simulated devices
-  (`ethercat-devices-beckhoff`, `-jat`, `-ls`, `-iolink` in the draft). It knows its hardware and nothing of
-  signal names or the machine.
-- A **driver** implements the `Device` trait (`ethercat-realtime/src/device.rs`). It configures its device at
-  the start, decodes input bytes into readings, applies a command, and encodes output bytes. It may also ask
-  for SDO transfers while the cycle runs. It asks without waiting, the mailbox thread carries the transfer
-  out, and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.
-  No driver uses it yet.
-- The cycle holds one **slot** per device: the driver, its ring position, its input and output byte buffers,
+- A **device family** is a crate with a factory for its models, the drivers and their simulated devices (the
+  draft's `ethercat-devices-*` crates). It knows its hardware and nothing of signal names or the machine.
+- The **factory** checks a device's configuration before the bus is touched. It declares one target per
+  signal wired to the device, and returns the driver.
+- A **driver** implements the `Device` trait. Only the cycle thread calls it, so it holds its state without
+  locks:
+
+  | When | What the driver does |
+  |---|---|
+  | Before the bus is touched | Gets what the machine states about each target, and answers what the device can do itself |
+  | During the ring's start | Sets its device up over SDO. It may block here, and only here |
+  | Every cycle | Decodes input bytes to readings, applies commands, encodes output bytes |
+
+- **What the machine states must meet what the drive can do.** A rotary axis, a reference kept without power,
+  the commands in use: where the drive cannot do it, the start reports it.
+- **SDO while the cycle runs.** A driver asks without waiting, the mailbox thread carries the transfer out,
+  and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.
+- **Adding a driver changes no code of the generic server.**
+- **Draft**: the cycle holds one **slot** per device: the driver, its ring position, its input and output byte buffers,
   and the targets it owns. Decode, apply and encode all go through the slot, all on the cycle thread.
 
 **The bus** (*The bus*) is one interface with two implementations: the real ring through EtherCrab, and a
@@ -329,8 +345,8 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 
 - The start is a fixed order: discover the ring (PRE-OP), let the devices configure themselves over SDO, lay
   out the process image from what they declare, then SAFE-OP and OP. During the start, SDO access may block.
-- **Draft**: the bus states how many bytes of process data it carries, and the start refuses a ring that
-  needs more (unsettled §3).
+- The bus states how many devices and how many bytes of process data it carries, and the start refuses a
+  ring that needs more.
 - Each period has one exchange for the whole ring. An exchange that not every device acknowledged is an
   error, and it must not allocate.
 - While the cycle runs, SDO goes through a separate mailbox handle, used by the mailbox thread and never by
@@ -353,7 +369,8 @@ blocks, its machine file and their tests.
    name. The bus is not touched, so a machine file can be checked without hardware.
 3. Attach conversions and limits, and add function blocks, in code.
 4. Open a bus: the real ring, or a simulated one.
-5. Start the realtime part. This returns the port and a handle on the cycle thread.
+5. Start the realtime part. This returns the port and a handle on the cycle thread, also when the ring does
+   not match the configuration (below).
 6. Hand the port to the front end, which serves until shutdown.
 7. Stop the cycle thread.
 
@@ -363,8 +380,13 @@ configuration built by code. Each device family's configuration is a plain Rust 
 a device are that type's field names (*The machine file*). Function blocks, axis limits and supervision are
 the machine crate's own, not the file's.
 
-**Open**: the file's format and where the ring's devices are listed; what happens when the ring does not
-match the configuration (unsettled §1 and §2).
+A machine lists its ring's devices in the file or builds them in code. **Open**: the file's format (*TODO* in
+the settled document).
+
+**A ring that does not match.** When a declared device is missing or is another model, the ring stays in PRE-OP
+and drives no output. The port still opens, its description lists the mismatches, and every command is
+rejected. A device nothing declares has the same effect, unless `main` allowed it; it then stays in PRE-OP
+while the rest runs. `main` decides whether to exit or keep serving so that a client can show the mismatches.
 
 ## 10. Testing without hardware
 
@@ -394,8 +416,8 @@ them above:
 | Area | Where |
 |---|---|
 | What "applied" means, and when its outcome is published | unsettled §6 |
-| What a full command or event queue triggers | unsettled §6 |
-| Several writes taken in one period or not at all | unsettled §6 |
+| How long a front end waits on a full command queue | unsettled §7 |
+| What a full event queue triggers | unsettled §6 |
 | SDO writes for clients behind a debug flag | unsettled §6 |
 | The front end's interface; whether 0.0.5's gRPC interface stays | unsettled §7 |
 | The client protocol and the Python client | *TODO* in the settled document |
@@ -403,8 +425,8 @@ them above:
 | What the front end gets from the machine file | unsettled §2 |
 | A stop path from machine protection to the hardware | unsettled §8 |
 | Failures and who notices them | unsettled §8 |
-| The device family interface | unsettled §3 |
-| The machine file's format; a ring that does not match | unsettled §1 and §2 |
+| Whether the description carries a drive's fault code table; serial devices behind a terminal | unsettled §3 |
+| The machine file's format | *TODO* in the settled document |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled §4 |
 | Simplifying the realtime crate: candidates the user has not decided on | unsettled §9 |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
@@ -416,4 +438,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-22, after the call-in about the rotary axis and the new diagrams.
+on 2026-12-22, after the call-in about the device interface.

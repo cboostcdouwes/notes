@@ -12,6 +12,8 @@ pub use ethercat_port::MailboxError;
 /// simulated ring carries as much unless a test says otherwise, so that a ring too large for the
 /// real one fails in a test.
 pub(crate) const PDI_LEN: usize = 1024;
+/// Devices the two rings below carry, likewise. A power of two: the real ring needs that.
+pub(crate) const MAX_DEVICES: usize = 16;
 
 /// What a device on the ring says it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,9 @@ pub trait Bus: Send + 'static {
     /// Bytes of process data one exchange carries at most: the inputs and outputs of every
     /// declared device together. The start refuses a ring that needs more.
     fn pdi_len(&self) -> usize;
+
+    /// Devices the bus carries at most, declared or not. The start refuses a longer ring.
+    fn max_devices(&self) -> usize;
 
     /// One process data exchange with the whole ring. An exchange that not every device
     /// acknowledged is an error. Must not allocate.

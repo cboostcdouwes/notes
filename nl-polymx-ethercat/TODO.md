@@ -22,6 +22,12 @@
       [record](old/server-architecture.unsettled.2026-12-22.md#proposal-the-axiss-logic-outside-the-realtime-crate))
 - [ ] Realtime crate: bring it down to a size that can be reviewed closely ([candidates](server-architecture.unsettled.md#9-the-realtime-crate-layout-and-size): 1 to 3 built as modules 2026-12-22; 4, 5, 8 open)
 - [x] Endless axis only on a drive that starts its own position over (2026-12-21); a direction per move (2026-12-22)
+- [ ] Drive drivers: move what the iX7NH and the ECOMODUL share into shared code, piece by piece (`cia402.rs` done 2026-12-22)
+- [x] Homing and the position window in the axis's unit, the sled in micrometres (2026-12-22)
+- [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
+- [x] The device interface's section in the settled document (2026-12-22)
+- [ ] Settled document: its bus block still shows `discover` without the declared positions the draft passes
+- [ ] Crate names: `ethercat` is a reserved name, so the crates are renamed at some point
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure

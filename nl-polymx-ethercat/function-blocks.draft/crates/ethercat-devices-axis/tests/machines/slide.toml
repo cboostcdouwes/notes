@@ -14,12 +14,6 @@ model = "EL1008"
 [[device]]
 position = 2
 model = "iX7NH"
-pos_window_uu = 100
-
-[device.homing]
-method = -3
-switch_speed_uu = 50000
-zero_speed_uu = 10000
 stopper = { torque = 300, hold_ms = 100 }
 
 [signal.DoorClosed]

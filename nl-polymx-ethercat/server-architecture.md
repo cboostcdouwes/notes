@@ -216,12 +216,15 @@ pub enum Reason {
     ReadOnly,
     WrongValueKind,
     OutOfRange,
-    Device(&'static str),                                  // the device's own reason
+    NoSuchCommand,                                         // the axis does not have this command
+    Axis(AxisRefusal),                                     // the axis has it and does not take it now
+    Device(&'static str),                                  // a reason of this device alone
 }
 ```
 
-A command a device's driver does not have is rejected by that driver, with `Device`. A driver may take it
-later, with a workaround of its own where its drive has no function for it.
+A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on
+every drive. An axis has the commands its driver takes, or of those the ones its machine states it uses. A
+driver may come to take a command later, with a workaround of its own where its drive has no function for it.
 
 The channels:
 
@@ -492,7 +495,18 @@ fn families() -> Families {
 - A test does the same with a simulated ring in step 4 and no front end.
 - The call that starts the front end is a placeholder here.
 
-### TODO: section about a ring that does not match the configuration
+### A ring that does not match the configuration
+
+The start compares the ring with the devices the configuration declares.
+
+- **A declared position holds another device, or none.** The ring stays in PRE-OP: no process data, no output
+  driven. The start still returns the port. The description lists every mismatch, and every command is
+  rejected.
+- **The ring holds a device nothing declares.** The same, unless `main` allowed it with
+  `allow_undeclared_devices`. Such a device then stays in PRE-OP and the declared ones run.
+- **What follows is the machine's choice.** Its `main` reads the mismatches from the description and exits, or
+  keeps serving so that a client can show them. Whether undeclared devices are allowed is likewise passed by
+  `main`, from a command line flag or a machine file option as the machine wants.
 
 ## 9. Function blocks
 
@@ -779,6 +793,9 @@ pub trait AxisConversion: Send + 'static {
 The machine file stays, and with it rewiring without a rebuild: which signal sits on which channel, and the
 signal's name, come from the file.
 
+A machine lists its ring's devices in the machine file or builds them in code. Both work; the machines will
+probably use the file.
+
 What changes is who reads it. A utility of the generic server turns the file into a configuration, and the
 realtime part only ever sees that configuration:
 
@@ -813,11 +830,106 @@ pub struct Ek1960Config {
 
 - Function blocks are not in the file.
 
-### TODO: section about the machine file's format, and where the ring's devices are listed
+### TODO: section about the machine file's format
 
-## TODO: section about the device family interface: how a driver is written and added
+## 13. The device interface
 
-## 13. The bus
+A driver is the code for one device model. In 0.0.5 the handlers and the cycle both call a driver, so each
+driver locks its own state. Here only the cycle thread calls it, and the cycle knows nothing about what it
+drives: it names no model and reads no value.
+
+A device family is a crate with a factory for its models:
+
+```rust
+// Provisional names.
+pub trait Factory: Send + Sync + 'static {
+    type Config;   // what a device of these models is configured with: its table in the machine file
+    type Wiring;   // what wires one signal to such a device: a channel, a port, an axis
+
+    fn models(&self) -> Vec<&'static str>;
+
+    /// Whether what the ring reports at the device's position is this model.
+    fn is(&self, model: &str, found: &Identity) -> bool;
+
+    /// Once, before the bus is touched: checks the configuration and declares the device's targets,
+    /// one per signal wired to it, and its conditions.
+    fn bind(
+        &self,
+        model: &str,
+        config: Self::Config,
+        binder: &mut Binder<Self::Wiring>,
+    ) -> Result<Box<dyn Device>, String>;
+}
+```
+
+The device it binds is what the cycle calls:
+
+```rust
+pub trait Device: Send + 'static {
+    /// Once per target, before the bus is touched: what the machine states about the target, in
+    /// the device's values. The answer is what the device can do itself.
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String>;
+
+    /// At three moments of the ring's start: in PRE-OP, with the process image laid out, and in OP
+    /// before the first cycle. May block; may read and write the device's own objects.
+    fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String>;
+
+    /// Every cycle after a good exchange: input bytes to readings and conditions.
+    fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo);
+
+    /// The answer to an SDO transfer the device asked for in an earlier cycle.
+    fn sdo_done(&mut self, index: u16, sub: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo);
+
+    /// A command, or a function block's set, for one of its targets: taken, or refused with a reason.
+    fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason>;
+
+    /// Whether this command is taken although the last exchange failed.
+    fn accepts_without_exchange(&self, target: Local, value: &Value) -> bool;
+
+    /// Every cycle: its state to output bytes for the next exchange.
+    fn encode(&mut self, outputs: &mut [u8]);
+}
+
+/// What the machine states about one target, in the device's values.
+pub struct TargetSetup<'a> {
+    pub limits: &'a [(Quantity, Limits)],
+    pub turn: Option<NonZeroU32>,          // a rotary axis: one turn
+    pub keeps_reference: bool,             // an axis: its reference holds while its power stage is off
+    pub homing: Option<Homing>,            // an axis: how it finds its reference
+    pub position_window: Option<u32>,      // an axis: how close to its target counts as there
+}
+
+/// What a device can do itself of what the machine states.
+pub struct Capabilities {
+    pub wraps: bool,                               // the drive starts its position over after every turn
+    pub keeps_reference: bool,
+    pub commands: &'static [AxisCommandKind],      // the commands an axis takes
+}
+```
+
+Every method but `decode` has a default, so an input terminal writes `decode` and nothing else.
+
+- **One thread.** A driver is one object on the cycle thread. `decode`, `sdo_done`, `apply` and `encode` must
+  not allocate or block.
+- **Its device's values only.** A driver reads and writes the level on the wire and the drive's own units.
+  What a value means is the machine's, as a conversion. See *Conversions*.
+- **Names are not the driver's.** A device declares one target per signal wired to it, and the conditions it
+  can report, such as a fault. What a target is called comes from the machine.
+- **A device refuses the start itself.** A configuration it cannot take is refused before the bus is
+  touched. A process image it cannot work with is refused during start-up.
+- **What the machine states meets what the drive can do.** The machine states a rotary axis, a kept
+  reference or the commands it uses; the driver answers its capabilities. Where they do not meet, the start
+  reports it. A command an axis lacks is rejected with the same reason on every drive.
+- **SDO while the cycle runs.** A driver asks without waiting and gets the answer in a later cycle; the
+  mailbox thread carries the transfer out. One transfer per device at a time. A driver has no part that runs
+  on the mailbox thread. See the picture in *The port*.
+- **A simulated device per model**, written from the device's manual and not from its driver, refuses what
+  the real device refuses. See *Testing without hardware*.
+- **Adding a driver changes no code of the generic server.**
+
+How an axis behaves through this interface is not settled in every detail yet.
+
+## 14. The bus
 
 The realtime part reaches the ring through one interface with two implementations: the real ring through
 EtherCrab, and a simulated ring. Nothing outside the real implementation names an EtherCrab type.
@@ -847,6 +959,9 @@ pub trait Bus: Send + 'static {
     /// Bytes of process data one exchange carries at most, for every declared device together.
     /// The start refuses a ring that needs more.
     fn pdi_len(&self) -> usize;
+
+    /// Devices the bus carries at most. The start refuses a longer ring.
+    fn max_devices(&self) -> usize;
 
     /// One process data exchange with the whole ring. Must not allocate.
     fn exchange(&mut self) -> Result<(), ExchangeError>;
@@ -887,7 +1002,7 @@ Adding them later changes only the bus and the cycle thread's wait: the bus sets
 tells the cycle thread when the next cycle starts, by the reference clock. That stays cheap as long as `Bus`
 has only its two implementations and no code depends on the cycle thread keeping its own time.
 
-## 14. Where each piece of 0.0.5 goes
+## 15. Where each piece of 0.0.5 goes
 
 | In 0.0.5 | In the split server |
 |---|---|
@@ -908,7 +1023,7 @@ has only its two implementations and no code depends on the cycle thread keeping
 | Machine logic in the handlers: the light lift as one axis, its offset, the lights' curve | TODO: machine logic above the port |
 | The gRPC services and the Python client | TODO: the front end and the client protocol |
 
-## 15. Testing without hardware
+## 16. Testing without hardware
 
 The whole stack runs without hardware, on the real driver code. Per device model there is a simulated device
 below the driver, and the bus is an interface with the real ring and a simulated ring behind it.
@@ -946,7 +1061,7 @@ assert!(matches!(
 
 ## TODO: section about converting 0.0.5, step by step
 
-## 16. Q&A
+## 17. Q&A
 
 Each answer is short and names the section that holds the rule.
 

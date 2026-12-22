@@ -2,14 +2,14 @@
 //! faults and a bus failure.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_devices_drives::ix7nh::{Ix7nhFactory, SimIx7nh};
+use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::{
     AxisCommand, AxisReading, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity,
     Reason, SpeedChange, Value,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisSetup, AxisConversion, AxisMode, Config, Linear, StartError,
+    AxisSetup, AxisConversion, AxisMode, Config, Homing, Linear, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::num::NonZeroU32;
@@ -53,8 +53,27 @@ fn mm() -> Linear {
 const SPEED_MAX_MM: i64 = 400;
 const ACCELERATION_MAX_MM: i64 = 2000;
 
+/// How the test machine's slide finds its reference and how close to a target counts as there,
+/// with speeds and distances `per_mm` to the millimetre.
+fn slide_setup(per_mm: u32) -> AxisSetup {
+    AxisSetup {
+        homing: Some(homing(-3, per_mm)),
+        position_window: Some(per_mm),
+        ..Default::default()
+    }
+}
+
+fn homing(method: i8, per_mm: u32) -> Homing {
+    Homing {
+        method,
+        switch_speed: 50 * per_mm,
+        zero_speed: Some(10 * per_mm),
+        acceleration: None,
+    }
+}
+
 /// The configuration a machine file gives with the test's device models: every signal in its
-/// device's values, and no limits stated.
+/// device's values, and nothing stated about the slide.
 fn file(machine: &str) -> Config {
     ethercat_machine_file::config(machine, &families()).expect("the machine file loads")
 }
@@ -74,6 +93,8 @@ fn state_speeds(config: &mut Config, per_unit: i64) {
 /// travel.
 fn without_travel(machine: &str) -> Config {
     let mut config = file(machine);
+    let slide = config.axis("Slide");
+    config.configure(slide, slide_setup(UU_PER_MM.unsigned_abs()));
     state_speeds(&mut config, UU_PER_MM.into());
     config
 }
@@ -89,9 +110,15 @@ fn in_device_values(machine: &str) -> Config {
 
 /// A machine file's configuration with the slide commanded, read and limited in millimetres.
 fn devices(machine: &str) -> Config {
+    devices_set_up(machine, slide_setup(1))
+}
+
+/// As `devices`, with what the machine states about the slide given.
+fn devices_set_up(machine: &str, setup: AxisSetup) -> Config {
     let mut config = file(machine);
     let slide = config.axis("Slide");
     config.convert(slide, mm());
+    config.configure(slide, setup);
     config.limit(slide, Quantity::Position, TRAVEL_MM);
     state_speeds(&mut config, 1);
     config
@@ -100,7 +127,11 @@ fn devices(machine: &str) -> Config {
 /// A machine file's configuration with a function that stops the slide in every period that
 /// doesn't read the door closed.
 fn config(machine: &str) -> Config {
-    let mut config = devices(machine);
+    config_set_up(machine, slide_setup(1))
+}
+
+fn config_set_up(machine: &str, setup: AxisSetup) -> Config {
+    let mut config = devices_set_up(machine, setup);
     let (door, slide) = (config.input("DoorClosed"), config.axis("Slide"));
     config.on_cycle(DOOR_STOPS_SLIDE, move |io| {
         if io.read(door) != Some(true) {
@@ -378,41 +409,66 @@ fn a_travel_that_starts_below_zero_is_written_to_the_drive_as_its_backstop() {
 
 // -- homing methods --
 
-/// The slide's machine file with another homing table for the drive.
-fn slide_homing(homing: &str) -> String {
+/// The slide's machine file without the drive's stopper settings.
+fn without_stopper() -> String {
     let mut file: toml::Table = SLIDE.parse().unwrap();
     let drive = &mut file["device"].as_array_mut().unwrap()[usize::from(DRIVE)];
-    let homing = homing.parse::<toml::Table>().unwrap();
-    drive.as_table_mut().unwrap().insert("homing".into(), homing.into());
+    drive.as_table_mut().unwrap().remove("stopper").expect("the slide has a stopper");
     file.to_string()
 }
 
-const SPEEDS: &str = "switch_speed_uu = 50000\nzero_speed_uu = 10000\n";
-const STOPPER: &str = "stopper = { torque = 300, hold_ms = 100 }\n";
+/// A machine file's configuration with the slide homing by `method`.
+fn homing_by(machine: &str, method: i8) -> Config {
+    let setup = AxisSetup {
+        homing: Some(homing(method, 1)),
+        ..slide_setup(1)
+    };
+    config_set_up(machine, setup)
+}
+
 /// Stopper Torque Limit and Stopper Hold Time.
 const STOPPER_OBJECTS: [u16; 2] = [0x2409, 0x240A];
 
-#[test]
-fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
-    let machine = slide_homing(&format!("method = 3\n{SPEEDS}"));
-    let error = start(&machine, |_| ()).err().expect("the start fails");
+fn refused_before_the_bus(config: Config) {
+    let error = start_on(config, |_| ()).err().expect("the start fails");
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
 }
 
 #[test]
+fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
+    refused_before_the_bus(homing_by(SLIDE, 3));
+}
+
+#[test]
 fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
-    for homing in [format!("method = -3\n{SPEEDS}"), format!("method = 35\n{SPEEDS}{STOPPER}")] {
-        let error = start(&slide_homing(&homing), |_| ()).err().expect("the start fails");
-        assert!(matches!(error, StartError::Config(_)), "{homing}: {error:?}");
-    }
+    refused_before_the_bus(homing_by(&without_stopper(), -3));
+    refused_before_the_bus(homing_by(SLIDE, 35));
+}
+
+#[test]
+fn an_axis_without_a_stated_homing_or_position_window_is_refused_before_the_bus_is_touched() {
+    let no_homing = AxisSetup { homing: None, ..slide_setup(1) };
+    // Without the stopper's settings, so that nothing else about a homing is amiss.
+    refused_before_the_bus(config_set_up(&without_stopper(), no_homing));
+    let no_window = AxisSetup { position_window: None, ..slide_setup(1) };
+    refused_before_the_bus(config_set_up(SLIDE, no_window));
 }
 
 #[test]
 fn a_method_without_a_stopper_is_written_to_the_drive_and_no_stopper_setting_is() {
-    let rig = started_on(&slide_homing(&format!("method = 35\n{SPEEDS}")), |_| ());
+    let rig = started_with(homing_by(&without_stopper(), 35), |_| ());
     assert_eq!(drive(&rig, |drive| drive.u32_object(0x6098, 0) as u8 as i8), 35);
     let stopper = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| STOPPER_OBJECTS.contains(index);
     assert!(!rig.sim.sdo_writes().iter().any(stopper));
+}
+
+#[test]
+fn the_homing_and_the_position_window_reach_the_drive_in_its_own_units() {
+    let rig = started_with(devices(SLIDE), |_| ());
+    let object = |index, sub| drive(&rig, |drive| drive.u32_object(index, sub));
+    let uu = UU_PER_MM.unsigned_abs();
+    assert_eq!((object(0x6099, 1), object(0x6099, 2)), (50 * uu, 10 * uu));
+    assert_eq!(object(0x6067, 0), uu);
 }
 
 #[test]
@@ -900,8 +956,10 @@ fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_limits_as_the_m
 
 #[test]
 fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let error = start_on(file(SLIDE), |_| ()).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+    let mut config = file(SLIDE);
+    let slide = config.axis("Slide");
+    config.configure(slide, slide_setup(UU_PER_MM.unsigned_abs()));
+    refused_before_the_bus(config);
 }
 
 #[test]
@@ -953,6 +1011,7 @@ fn homed_converting(to_drive: fn(AxisCommand) -> Result<AxisCommand, Reason>) ->
     let mut config = file(SLIDE);
     let slide = config.axis("Slide");
     config.convert(slide, Moves(to_drive));
+    config.configure(slide, slide_setup(1));
     config.limit(slide, Quantity::Position, TRAVEL_MM);
     state_speeds(&mut config, 1);
     let mut rig = started_with(config, |_| ());
@@ -1153,7 +1212,7 @@ fn table() -> Config {
     let table = config.axis("Slide");
     config.convert(table, Linear::new(NonZeroU32::new(UU).unwrap(), "deg"));
     let turn = NonZeroU32::new(TURN).unwrap();
-    config.configure(table, AxisSetup { mode: AxisMode::Rotary { turn }, ..Default::default() });
+    config.configure(table, AxisSetup { mode: AxisMode::Rotary { turn }, ..slide_setup(1) });
     state_speeds(&mut config, 1);
     config
 }
@@ -1680,10 +1739,8 @@ fn an_enable_is_refused_while_the_drive_is_faulted_and_a_reset_leaves_a_disabled
 /// The slide homed, on a machine that states its reference to hold while the power stage is
 /// off.
 fn keeping_its_reference() -> Rig {
-    let mut config = config(SLIDE);
-    let slide = config.axis("Slide");
-    config.configure(slide, AxisSetup { keeps_reference: true, ..Default::default() });
-    let mut rig = started_with(config, |_| ());
+    let kept = AxisSetup { keeps_reference: true, ..slide_setup(1) };
+    let mut rig = started_with(config_set_up(SLIDE, kept), |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     rig
@@ -1778,6 +1835,7 @@ fn a_move_that_names_no_speed_or_acceleration_is_made_at_the_highest_the_machine
 fn a_move_that_names_no_speed_is_refused_where_the_machine_states_no_highest_speed() {
     let mut config = file(SLIDE);
     let slide = config.axis("Slide");
+    config.configure(slide, slide_setup(UU_PER_MM.unsigned_abs()));
     let highest = Limits {
         min: None,
         max: Some(ACCELERATION_MAX_MM * i64::from(UU_PER_MM)),

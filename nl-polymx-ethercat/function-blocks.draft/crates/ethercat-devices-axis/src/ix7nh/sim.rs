@@ -130,6 +130,7 @@ impl SimIx7nh {
         object(0x6060, 0, &0i8.to_le_bytes());
         object(0x6098, 0, &34i8.to_le_bytes());
         object(0x6099, 1, &500_000u32.to_le_bytes());
+        object(0x609A, 0, &0u32.to_le_bytes());
         object(0x6099, 2, &100_000u32.to_le_bytes());
         object(0x6067, 0, &100u32.to_le_bytes());
         object(0x607D, 1, &i32::MIN.to_le_bytes());

@@ -1,6 +1,6 @@
 [package]
-name = "ethercat-devices-drives"
-description = "Servo drives behind the device interface: the LS Electric iX7NH and the JAT ECOMODUL two-axis amplifier"
+name = "ethercat-devices-axis"
+description = "Axes behind the device interface: the LS Electric iX7NH and the JAT ECOMODUL two-axis amplifier"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

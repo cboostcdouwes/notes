@@ -7,7 +7,7 @@ use ethercat_port::{
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
-    Local, Signal, SimDevice, StartError, Stated, Taken,
+    Local, Signal, SimDevice, StartError, TargetSetup, Capabilities,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroU32;
@@ -43,10 +43,10 @@ impl Factory for Taking {
 const UNRESOLVED: Reason = Reason::Device("unresolved");
 
 impl Device for Taking {
-    fn stated(&mut self, _target: Local, _stated: &Stated) -> Result<Taken, String> {
-        let mut taken = Taken::default();
-        taken.commands = self.0;
-        Ok(taken)
+    fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
+        let mut capabilities = Capabilities::default();
+        capabilities.commands = self.0;
+        Ok(capabilities)
     }
 
     fn decode(&mut self, _inputs: &[u8], _io: &mut DeviceIo) {}

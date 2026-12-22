@@ -18,19 +18,14 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ## 1. The start
 
-- **Open**: what the start does on a ring that does not match the configuration. **Carried over** and built:
-  the ring stays in PRE-OP, the port opens, the description lists the mismatches, every command is rejected.
-- **Built, not reviewed** (you, 2026-12-22: it is good as it is; a machine offers it as a command line flag or
-  a machine file option, as it wants): `Config::allow_undeclared_devices`
-  (`ethercat-realtime/src/start/config.rs`). The ring may then hold devices nothing declares; each stays in
-  PRE-OP. A declared position that holds another device, or none, still keeps the whole ring in PRE-OP.
+- A ring that does not match is settled (2026-12-22, `server-architecture.md`, section 8): the choice is
+  `main`'s. The code for it is **built, not reviewed**: the start in `ethercat-realtime/src/start/mod.rs` and
+  `Config::allow_undeclared_devices`.
 - **Built, not reviewed**: a wrong signal name is reported at the start with every other problem of the
   configuration, not at the call that asks for the handle.
 
 ## 2. The machine file
 
-- **Open**: whether the ring's devices are listed in the machine file or in code, with only the wiring in the
-  file. Your leaning of 2026-12-16 is the file.
 - **Open**: how the front end gets what it needs of the machine file. Your leaning of 2026-12-17: `main` reads
   the file and hands each part a typed configuration of its own. `Signal::group` and `Signal::kind` would then
   leave the realtime part (`ethercat-realtime/src/start/bind.rs`).
@@ -43,40 +38,28 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ## 3. The device interface
 
-`ethercat-realtime/src/device.rs` (`Factory`, `Device`, `Startup`, `DeviceIo`) and `bus/sim.rs` (`SimDevice`).
+Settled on 2026-12-22 and written into section 13 of `server-architecture.md`: the interface as a whole
+(`Device::configure`, `TargetSetup` and `Capabilities` are your names), a driver's SDO while the cycle runs
+without a blocking half on the mailbox thread, and `Bus::pdi_len` and `Bus::max_devices` in the bus. The
+code is in `ethercat-realtime/src/device.rs`, `runtime/device_mail.rs` and `bus/`, and is **built, not
+reviewed**.
 
-- **Open**: the interface as a whole. It is the trial of 2026-12-14, never chosen among the options of
-  `device-support-growth.md`. Added since, each **built, not reviewed**:
-  - `Device::stated`: once per target before the start touches the bus, the driver gets what the machine
-    states (`Stated`: limits, turn, kept reference) and answers which of it it does itself (`Taken`: wraps,
-    kept reference, commands). A further fact adds a field to each and no method.
-  - `Binder::fault_codes`: an axis's description carries its driver's table of what a fault code means, so a
-    front end can explain a code without knowing the driver. 0.0.5's severity per row is not taken over.
-    **Open**: whether the description should carry the table.
-  - `Binder::period`: a driver counts its timeouts in the machine's period.
-- **Built, not reviewed**: `Bus::pdi_len` (you, 2026-12-22: "Change the bus trait to include the PDI
-  length."). A bus states how many bytes of process data one exchange carries, and the start refuses a ring
-  that needs more. Both rings carry the same number (`PDI_LEN` in `ethercat-realtime/src/bus/mod.rs`), so a
-  ring too large for the real one fails on the simulated one; a test can give the simulated ring another
-  (`SimHandle::set_pdi_len`). The number is one generous maximum that no machine states (you, 2026-12-22:
-  "Set the higher fixed maximum PDI."). The real bus's `MAX_SUBDEVICES` is a fixed number of the same kind,
-  not raised.
-- SDO for a driver during a period: the path is **accepted** by you (2026-12-22: "The SDO path looks good to
-  me, I don't think this would cause any violation of the blocking or allocation rules."), and is in sections
-  4 and 5 of `server-architecture.md`. The code is **built, not reviewed**. `DeviceIo::sdo_read` and `sdo_write` never wait; the mailbox thread carries the transfer
-  out; `Device::sdo_done` gets the answer in a later period (`ethercat-realtime/src/runtime/device_mail.rs`).
-  - One transfer per device at a time, at most `SDO_BYTES` bytes, only to the device's own object
-    dictionary. A driver may write.
-  - The mailbox thread serves the devices before the front end's requests.
-  - Not built: a second half of a driver that runs on the mailbox thread and may block.
-  - No driver uses it; one test device does (`ethercat-testkit/tests/device_sdo.rs`).
-  - Known limits, accepted by you on 2026-12-18, none covered by a test:
-    - Devices that each ask again as soon as they are answered keep the front end's requests unserved.
-    - A mailbox thread that has ended leaves every asking device pending, and nobody is told.
-    - A full queue is a panic on the cycle thread when asking and a silently dropped answer when answering;
-      one transfer per device keeps both from happening.
-    - A device that does not answer delays every other transfer by the bus's mailbox timeout.
-    - Waking the sleeping mailbox thread is one system call on the cycle thread per transfer asked for.
+- **Built, not reviewed**: `Binder::fault_codes`. An axis's description carries its driver's table of what a
+  fault code means, so a front end can explain a code without knowing the driver. 0.0.5's severity per row is
+  not taken over. **Open**: whether the description should carry the table.
+- **Built, not reviewed**: both rings carry the same process data length and device count (`PDI_LEN`,
+  `MAX_DEVICES` in `ethercat-realtime/src/bus/mod.rs`), so a ring too large for the real one fails on the
+  simulated one. The device count is not raised: the real ring needs a power of two, and the PolyMX ring is
+  below it.
+- A driver's SDO while the cycle runs: no driver uses it; one test device does
+  (`ethercat-testkit/tests/device_sdo.rs`). Known limits, accepted by you on 2026-12-18, none covered by a
+  test:
+  - Devices that each ask again as soon as they are answered keep the front end's requests unserved.
+  - A mailbox thread that has ended leaves every asking device pending, and nobody is told.
+  - A full queue is a panic on the cycle thread when asking and a silently dropped answer when answering;
+    one transfer per device keeps both from happening.
+  - A device that does not answer delays every other transfer by the bus's mailbox timeout.
+  - Waking the sleeping mailbox thread is one system call on the cycle thread per transfer asked for.
 - **Open**: a serial device behind a terminal. Your decision of 2026-12-17 that a sensor's driver runs in the
   realtime part names IO-Link sensors only.
 
@@ -85,7 +68,7 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 Decided by you on 2026-12-21: the axis interface is opaque. Users do not think about which drive they have,
 a driver implements as much of the interface as it can, and two drives with the same capabilities can be
 swapped by editing the machine file. Everything below is how the draft does that, on the iX7NH
-(`ethercat-devices-drives/src/ix7nh/`) and the ECOMODUL (`ethercat-devices-drives/src/ecomodul/`).
+(`ethercat-devices-axis/src/ix7nh/`) and the ECOMODUL (`ethercat-devices-axis/src/ecomodul/`).
 
 ### What the machine states about an axis
 
@@ -109,6 +92,26 @@ description for clients.
   - A stop needs no stating. A move by a distance is there where the driver takes a move to a position.
   - The ECOMODUL takes a torque only on an axis whose `rated_current` is stated.
 - `mode`: see *A rotary axis*.
+
+### Homing and the position window
+
+**Built, not reviewed** (you, 2026-12-22: one homing configuration for every drive, drive units through the
+conversion, a finer unit where a value is below one unit):
+
+- The machine states them per axis: `AxisSetup { homing: Some(Homing { method, switch_speed, zero_speed,
+  acceleration }), position_window, .. }`, in the axis's unit. `Homing` is Claude's name.
+- They reach the driver in the drive's units (`TargetSetup`), converted as the upper limit of their quantity
+  is: any conversion a machine writes carries them, with no method of its own for it.
+- `method` is a number: from 1 up the CiA 402 method, the same on every drive that has it; negative, the
+  drive's own. So homing on a stop is still a different number on each drive.
+- What stays in a drive's table: when a stop counts as found (the iX7NH's `stopper`: torque and time; the
+  ECOMODUL's `end_stop`: current and time). They are not in an axis's unit.
+- Both drivers refuse the start without a stated homing. The iX7NH also needs a position window and a zero
+  speed; the ECOMODUL needs an acceleration and has no position window.
+- The iX7NH writes a stated homing acceleration to 0x609A. **Not verified** on a drive; the PolyMX sled
+  states none.
+- The PolyMX sled is in micrometres, because its position window and zero search speed are below a
+  millimetre. Converting 0.0.5's values rounds them: the zero speed reaches the drive about 1% lower.
 
 ### The power stage
 
@@ -153,7 +156,7 @@ a drive with the capability has one; 2026-12-22: a direction per command, names 
 - **Open**: a drive that picks the way round by an object of its own (CiA 402's positioning option code
   0x60F2, from the standard, seen on no drive) needs the direction itself. The cycle would then leave it on
   the command for a driver that says so; today no driver can.
-- A driver answers whether its drive starts the position over itself (`Taken::wraps`). Where it does not, the
+- A driver answers whether its drive starts the position over itself (`Capabilities::wraps`). Where it does not, the
   start reports a problem of the configuration. The ECOMODUL does not.
 - The iX7NH does: modulo mode 4 and the turn as modulo factor, stored in the drive. Both take effect at the
   drive's next power-on, so a start that had to change them stops and asks for a power cycle; so does a
@@ -214,8 +217,6 @@ conversion):
 Left as they are:
 
 - iX7NH: the sync mode is written as free run. The draft's bus has no distributed clocks.
-- In a drive's table, in drive units: the iX7NH's position window and homing speeds, the ECOMODUL's homing
-  speeds. A machine crate converts them itself.
 
 ### Where the two drivers still differ through the interface
 
@@ -259,13 +260,13 @@ declares.
 - An axis without a position reference, such as a conveyor (you, 2026-12-22: for later). Today it is a linear
   axis with no stated travel that follows a speed; both drivers still want a homed axis first, and the
   drive's position counter runs full.
-- One homing configuration for every drive (you, 2026-12-22). Today each drive's table has its own homing
-  keys, in drive units. Proposed in the chat, not built.
 - A homing chosen per command, for an axis that homes in two stages (you, 2026-12-22: can wait). `Home` takes
   no argument today; a choice later changes that command for whoever builds or matches it.
-- Shared code for the two axis drivers: the power stage, hold and resume, speed changes and homing are
-  implemented once in each. Both are in one crate since 2026-12-22 (you: "Do the axis merge."), a module
-  each; nothing is shared between the two yet.
+- Shared code for the two axis drivers (you, 2026-12-22: "Merge the shared axis code"). Both are in one
+  crate, `ethercat-devices-axis` (your name), a module each. Shared so far, **built, not reviewed**:
+  `cia402.rs`, the states a drive reports and the control word's commands and bits. With it the iX7NH counts
+  Fault Reaction Active as a fault, where it raised `power_lost`; no test states that. Still once in each:
+  the power stage, hold and resume, speed changes, homing.
 
 ### Not in the draft
 
@@ -367,7 +368,7 @@ quiet is settled (`server-architecture.md`).
 | The front end ends | Keeps cycling until `main` stops it | `main` decides whether the process exits |
 | More commands than the queue holds | Unaffected | Open, see section 7 |
 | An exchange fails | Function blocks still run; the affected readings are not known | Reads show the age; commands to those devices are rejected |
-| The ring does not match | Open, see section 1 | |
+| The ring does not match | Stays in PRE-OP, every command rejected | Reads the mismatches from the description; `main` decides whether the process exits |
 | A cycle overruns its period | Counted in the bus's state | Visible to clients |
 | A panic on the cycle thread | The process exits; the devices' own watchdogs take their outputs to their fallback | The connection drops; a new boot id after the restart |
 | The server restarts | Every virtual signal is back at its initial value | A new boot id tells clients so |
@@ -382,15 +383,14 @@ Claude's.
 
 - The two bus implementations use `bus/mod.rs` and nothing else of the crate, bar the real bus's one call to
   `runtime::priority::spawn_realtime`.
-- `runtime/priority.rs` holds all of the crate's `unsafe`.
 - New code: `Cycle::new` and `MailboxServer::new`.
 
 **Built, not reviewed**, libraries (you, 2026-12-22: `ethercrab-wire`, `thread-priority`, `thiserror`, and
 `proptest` "to test behavior instead of specific cases"):
 
 - `thiserror`: the five error types of the port, the realtime crate and the machine-file crate.
-- `thread-priority`: the scheduling policy and priority of a thread. One `unsafe` block is left in
-  `runtime/priority.rs`, for the memory lock and the core pinning, which that library does not have.
+- `thread-priority`: the scheduling policy and priority of a thread. `nix`: the memory lock and the core
+  pinning. Neither has all three, so both are used; the realtime crate has no `unsafe` left.
 - `ethercrab-wire`: the four process data layouts of the two drive drivers, as structs. The drivers grew by
   about 65 lines for it, and its own documentation calls it experimental. The simulated drives keep their
   own byte handling, so that a wrong layout is not wrong on both sides.

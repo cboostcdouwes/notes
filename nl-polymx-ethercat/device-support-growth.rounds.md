@@ -1489,3 +1489,82 @@ communication diagram follow. This replaces your rule of 2026-12-17 for the comm
 front end has more than one cycle takes. Answered in the chat, nothing built: one crate for both drives, and
 where libraries could replace hand-written code. **Open**: both.
 
+**One drives crate, libraries (2026-12-22).** You: "Do the axis merge. Use libraries where appropriate, I'd go for
+`ethercrab-wire`, `thread-priority`, `thiserror`. `proptest` might also be nice to test behavior instead of
+specific cases." Built, not reviewed:
+
+- `ethercat-devices-ls` and `ethercat-devices-jat` are one crate, `ethercat-devices-drives` (name Claude's),
+  with public modules `ix7nh` and `ecomodul` in the folder style; a pure move, nothing shared yet. The
+  PolyMX crate follows.
+- `thiserror` for five error types. `thread-priority` for `set_fifo` and the scheduling tests; the test that
+  needs the capability passed through the bench launcher. `ethercrab-wire` for the two drivers' four process
+  data layouts.
+- `proptest`: six properties in `cycle/convert.rs` in place of four example tests, one in the port's channel
+  tests. Three deliberate faults in the conversions each failed a test, one of them only a property.
+- The whole workspace passes; the real-bus check is clean.
+
+Told in the chat: `ethercrab-wire` made the drivers longer, not shorter; one `unsafe` block is left;
+`architecture-map/model.toml` still names the two old crates (not Claude's file). **Open**: extracting
+shared drive code; the homing configuration in the axis's units.
+
+**Axis crate, nix, shared code, homing (2026-12-22).** You, on the open point of a ring that does not match: "What
+is the implication of this, and what are the options? I would call the crate `ethercat-devices-axis` (as an
+aside, ethercat is a reserved name so it will have to be renamed at some point) Merge the shared axis code and
+build the homing configuration. Replace `thread-priority` with `nix` if the former does not have the required
+utilities, I suggested `thread-priority` as it seemed to be the lighter crate." Then, on the ring's devices in
+the file or in code: "I believe it's currently built in a way that both are possible, the final machines will
+probably use the machine file, but it's nice that it's also possible in code. This is settled." Done:
+
+- The crate is `ethercat-devices-axis`.
+- `nix` for the memory lock and the core pinning; it cannot set a scheduling policy, so `thread-priority`
+  stays for that. No `unsafe` is left in the realtime crate. A core number that cannot exist is now a start
+  error, with a test.
+- Shared axis code, first piece: `cia402.rs`. Both drivers' tests pass on it.
+- Homing: `Homing`, `AxisSetup::homing`, `AxisSetup::position_window` and `Stated`'s two fields in the
+  realtime crate. Not carried into the drivers: the sled's position window and zero search speed are below
+  one millimetre, the sled's unit, so they cannot be stated in it. Put to you.
+- The ring in the file or in code is in `server-architecture.md` as settled.
+- The whole workspace passes.
+
+**A ring that does not match is main's choice (2026-12-22).** You: "Leave the ring mismatch choice to main. The
+partial ring flag is also already passed by main, so this matches that separation of concerns and the machine
+could then choose to run the ring partially or to exit." Then: "Could various parts (such as speeds) use a
+different unit than the position, or would that create more code to review?" The settled document has the
+section in place of its TODO heading; the unsettled document's open point is gone. The second question
+answered in the chat; **open**: the unit of the sled.
+
+**The device interface counts as settled; the name `stated` (2026-12-22).** You, with the device interface's point
+selected: "The system that is built seems good for now (it will count as settled unless I mark it in the final
+review), but the `stated` name is confusing. How are acceleration units handled?" Recorded; nothing renamed
+yet: names proposed in the chat. The acceleration question answered in the chat. **Open**: the new name; the
+sled's unit.
+
+**Names, the sled in micrometres, homing, the bus's device count (2026-12-22).** You, on `configure`, `TargetSetup`
+and `Capabilities`: "Those names seem good. I suppose the finer unit is good enough for now, if another machine
+needs the split then it will be built at that moment." Then, on the real bus's device count: "This one should
+be in the bus too I suppose, after that that part is settled." Then, on a second half of a driver on the
+mailbox thread: "This will not be used, SDO in a driver should be rare enough that it's not needed.", and "By
+that I mean the "second half of the driver"". Built, not reviewed:
+
+- `Device::configure`, `TargetSetup`, `Capabilities` in place of `stated`, `Stated`, `Taken`.
+- Homing and the position window stated per axis (`AxisSetup::homing`, `AxisSetup::position_window`), in the
+  axis's unit, converted as the upper limit of their quantity is, so any conversion carries them. Both
+  drivers take them from `TargetSetup`; their tables keep only when a stop counts as found (`stopper`,
+  `end_stop`). The method stays a number.
+- The PolyMX sled in micrometres (`Linear::ratio` of 0.0.5's `uu_per_mm` to 1000), with its homing and
+  window from 0.0.5's files; the lights' homing from 0.0.5's light lift file.
+- `Bus::max_devices`; both rings carry `MAX_DEVICES`; the start refuses a longer ring.
+- Seven deliberate faults: six failed a test at once, the seventh after one test was made to isolate its
+  rule. The whole workspace passes; the real-bus check is clean.
+- `server-architecture.md` has section 13, *The device interface*, in place of its TODO heading (the later
+  sections moved up one number), and `max_devices` in the bus block.
+
+Decided and not built: no blocking half of a driver on the mailbox thread.
+
+**Three leftovers from the explanation session (2026-12-22).** Sent on your request by "EtherCAT architecture
+explanation"; each checked against the files and the draft, and corrected: section 5 of
+`server-architecture.md` said a command a driver lacks is rejected by the driver with `Device`, against
+section 13 and the draft (`Reason::NoSuchCommand`, before the driver), and its `Reason` block lacked
+`NoSuchCommand` and `Axis`; the unsettled document still said `Taken::wraps`, and in one place that
+`runtime/priority.rs` holds the crate's `unsafe`.
+

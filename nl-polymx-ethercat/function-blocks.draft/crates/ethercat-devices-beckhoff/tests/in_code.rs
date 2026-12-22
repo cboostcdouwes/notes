@@ -111,3 +111,16 @@ fn a_ring_with_more_process_data_than_the_bus_carries_does_not_start() {
     assert!(matches!(start(needed - 1), Err(StartError::Bus(_))));
     assert!(start(needed).is_ok());
 }
+
+#[test]
+fn a_ring_with_more_devices_than_the_bus_carries_does_not_start() {
+    let start = |carried| {
+        let config = devices();
+        let (bus, sim) = SimBus::with_ring(terminals(), config.period());
+        sim.set_max_devices(carried);
+        build(config, bus, &RealtimeConfig::default()).map(drop)
+    };
+    let on_the_ring = terminals().len();
+    assert!(matches!(start(on_the_ring - 1), Err(StartError::Bus(_))));
+    assert!(start(on_the_ring).is_ok());
+}

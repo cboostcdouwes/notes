@@ -9,11 +9,11 @@ use ethercat_devices_beckhoff::{
     Ek1960Factory, El6224Factory, SimEk1960, SimEl6224, SimTerminal, Terminals,
 };
 use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
-use ethercat_devices_drives::ecomodul::{EcomodulFactory, SimEcomodul};
-use ethercat_devices_drives::ix7nh::{Ix7nhFactory, SimIx7nh};
+use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
+use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
-use ethercat_realtime::{AxisSetup, Config, Linear, SimDevice, functions};
+use ethercat_realtime::{AxisSetup, Config, Homing, Linear, SimDevice, functions};
 use std::num::NonZeroU32;
 use toml::{Table, Value};
 
@@ -83,18 +83,27 @@ pub struct Translated {
     pub interlocks: Vec<Interlock>,
     /// The sled drive's units per millimetre: 0.0.5's `uu_per_mm`.
     pub sled_uu_per_mm: NonZeroU32,
-    /// The sled's travel in millimetres: 0.0.5's `safety_margin_mm` and `max_travel_mm`.
-    pub sled_travel_mm: Limits,
-    /// The sled's highest speed and acceleration in millimetres per second and per second
+    /// The sled's travel in micrometres: 0.0.5's `safety_margin_mm` and `max_travel_mm`.
+    pub sled_travel_um: Limits,
+    /// The sled's highest speed and acceleration in micrometres per second and per second
     /// squared: 0.0.5's `speed_max_uu` and `accel_max_uu`, which are in the drive's units.
-    pub sled_speed_mm: Limits,
-    pub sled_acceleration_mm: Limits,
+    pub sled_speed_um: Limits,
+    pub sled_acceleration_um: Limits,
+    /// How the sled finds its reference, in micrometres per second: 0.0.5's homing method and
+    /// speeds, which are in the drive's units.
+    pub sled_homing: Homing,
+    /// How close to its target the sled counts as there, in micrometres: 0.0.5's
+    /// `pos_window_uu`.
+    pub sled_position_window_um: u32,
     /// Each light's travel in the drive's increments, from 0.0.5's heights above home.
     pub light_travel: Limits,
     /// Each light's speed and acceleration in the drive's increments per second and per second
     /// squared, from 0.0.5's `speed_um_s` and `acceleration_um_s2`.
     pub light_speed: Limits,
     pub light_acceleration: Limits,
+    /// How each light finds its reference, in the drive's increments, from 0.0.5's homing in
+    /// micrometres.
+    pub light_homing: Homing,
     pub dropped: Vec<String>,
 }
 
@@ -105,15 +114,26 @@ pub struct Interlock {
     pub members: Vec<String>,
 }
 
+/// Micrometres per millimetre: the sled is in micrometres, because its position window and its
+/// slower homing speed are below a millimetre.
+const UM_PER_MM: u32 = 1000;
+
 /// Attaches the machine's conversions to its configuration and states its axes' limits and
-/// setup: the sled is commanded, read and limited in millimetres, the lights in their
+/// setup: the sled is commanded, read and limited in micrometres, the lights in their
 /// drive's increments.
 pub fn conversions(config: &mut Config, translated: &Translated) {
     let sled = config.axis(SLED);
-    config.convert(sled, Linear::new(translated.sled_uu_per_mm, "mm"));
-    config.limit(sled, Quantity::Position, translated.sled_travel_mm);
-    config.limit(sled, Quantity::Speed, translated.sled_speed_mm);
-    config.limit(sled, Quantity::Acceleration, translated.sled_acceleration_mm);
+    let per_mm = NonZeroU32::new(UM_PER_MM).expect("above zero");
+    config.convert(sled, Linear::ratio(translated.sled_uu_per_mm, per_mm, "um"));
+    config.limit(sled, Quantity::Position, translated.sled_travel_um);
+    config.limit(sled, Quantity::Speed, translated.sled_speed_um);
+    config.limit(sled, Quantity::Acceleration, translated.sled_acceleration_um);
+    let reference = AxisSetup {
+        homing: Some(translated.sled_homing),
+        position_window: Some(translated.sled_position_window_um),
+        ..Default::default()
+    };
+    config.configure(sled, reference);
     for light in LIGHTS {
         let light = config.axis(light);
         config.limit(light, Quantity::Position, translated.light_travel);
@@ -121,18 +141,25 @@ pub fn conversions(config: &mut Config, translated: &Translated) {
         config.limit(light, Quantity::Acceleration, translated.light_acceleration);
         // A light is driven through a worm screw, which nothing moves while its power stage
         // is off.
-        config.configure(light, AxisSetup { keeps_reference: true, ..Default::default() });
+        let setup = AxisSetup {
+            keeps_reference: true,
+            homing: Some(translated.light_homing),
+            ..Default::default()
+        };
+        config.configure(light, setup);
     }
 }
 
 /// The keys of 0.0.5's `axis.toml` that are the machine's and not the drive's.
-const SLED_OF_THE_MACHINE: [&str; 6] = [
+const SLED_OF_THE_MACHINE: [&str; 8] = [
     "uu_per_mm",
     "axis_length_mm",
     "safety_margin_mm",
     "max_travel_mm",
     "speed_max_uu",
     "accel_max_uu",
+    "pos_window_uu",
+    "homing",
 ];
 
 /// Pulses per motor revolution on the sled drive's encoder output, which 0.0.5 keeps in its
@@ -145,17 +172,60 @@ fn sled_axis(axis: &Table) -> Table {
     out.insert("encoder_output_pulses".into(), SLED_ENCODER_OUTPUT_PULSES.into());
     let of_the_drive = |(key, _): &(&String, &Value)| !SLED_OF_THE_MACHINE.contains(&key.as_str());
     out.extend(axis.iter().filter(of_the_drive).map(|(key, value)| (key.clone(), value.clone())));
-    // 0.0.5 names the stopper's two values beside the method.
-    if let Some(homing) = out.get_mut("homing").and_then(Value::as_table_mut) {
+    // 0.0.5 names the stopper's two values beside the homing method.
+    if let Some(homing) = axis.get("homing").and_then(Value::as_table) {
         let mut stopper = Table::new();
         for (key, from) in [("torque", "stopper_torque"), ("hold_ms", "stopper_hold_ms")] {
-            if let Some(value) = homing.remove(from) {
-                stopper.insert(key.into(), value);
+            if let Some(value) = homing.get(from) {
+                stopper.insert(key.into(), value.clone());
             }
         }
-        homing.insert("stopper".into(), stopper.into());
+        out.insert("stopper".into(), stopper.into());
     }
     out
+}
+
+/// A homing method of 0.0.5, which is the drive's number.
+fn homing_method(homing: &Table) -> Result<i8, String> {
+    let method = integer(homing, "method")?;
+    i8::try_from(method).map_err(|_| format!("homing method {method} is no method"))
+}
+
+/// A speed, an acceleration or a distance of 0.0.5 as the unsigned number a machine states.
+fn stated(amount: i64, what: &str) -> Result<u32, String> {
+    u32::try_from(amount).map_err(|_| format!("{what} {amount} is not a positive 32-bit number"))
+}
+
+/// The sled's homing in micrometres per second, from 0.0.5's in the drive's units.
+fn sled_homing(axis: &Table, uu_per_mm: i64) -> Result<Homing, String> {
+    let homing = table(axis, "homing")?;
+    let um = |key: &str| -> Result<u32, String> {
+        stated(integer(homing, key)? * i64::from(UM_PER_MM) / uu_per_mm, key)
+    };
+    Ok(Homing {
+        method: homing_method(homing)?,
+        switch_speed: um("switch_speed_uu")?,
+        zero_speed: Some(um("zero_speed_uu")?),
+        acceleration: None,
+    })
+}
+
+/// The lights' homing in the drive's increments, from 0.0.5's in micrometres.
+fn light_homing(lift: &Table) -> Result<Homing, String> {
+    let homing = table(lift, "homing")?;
+    let increments = |key: &str| -> Result<Option<u32>, String> {
+        match homing.contains_key(key) {
+            true => Ok(Some(stated(light_increments(lift, integer(homing, key)?)?, key)?)),
+            false => Ok(None),
+        }
+    };
+    let switch_speed = increments("switch_speed_um_s")?;
+    Ok(Homing {
+        method: homing_method(homing)?,
+        switch_speed: switch_speed.ok_or("homing.switch_speed_um_s is missing")?,
+        zero_speed: increments("zero_speed_um_s")?,
+        acceleration: increments("acceleration_um_s2")?,
+    })
 }
 
 /// The sled's travel in millimetres, from 0.0.5's `axis.toml`. As in 0.0.5 it has to fit on the
@@ -170,7 +240,8 @@ fn sled_travel(axis: &Table) -> Result<Limits, String> {
              on an axis of {length} mm"
         ));
     }
-    Ok(Limits::between(margin, max))
+    let um = i64::from(UM_PER_MM);
+    Ok(Limits::between(margin * um, max * um))
 }
 
 /// Limits without a lowest value.
@@ -237,27 +308,13 @@ fn light_increments(lift: &Table, um: i64) -> Result<i64, String> {
     Ok(um * integer(lift, "increments_per_revolution")? / integer(lift, "um_per_revolution")?)
 }
 
-/// The ECOMODUL's per-axis tables, in increments, from the light lift's file in µm.
+/// The ECOMODUL's per-axis tables from the light lift's file.
 fn light_axes(lift: &Table) -> Result<Table, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
-    let um_per_revolution = integer(lift, "um_per_revolution")?;
-    let increments = |um: i64| um * per_revolution / um_per_revolution;
-    let homing = table(lift, "homing")?;
     let inputs = table(lift, "inputs")?;
 
     let mut axes = Table::new();
     for (axis, _) in LIGHTS.iter().enumerate() {
-        let mut homing_out = Table::new();
-        homing_out.insert("method".into(), homing["method"].clone());
-        for (key, from) in [
-            ("switch_speed", "switch_speed_um_s"),
-            ("zero_speed", "zero_speed_um_s"),
-            ("acceleration", "acceleration_um_s2"),
-        ] {
-            if homing.contains_key(from) {
-                homing_out.insert(key.into(), increments(integer(homing, from)?).into());
-            }
-        }
         let mut inputs_out = Table::new();
         for (function, switches) in inputs {
             let switch = switches
@@ -268,7 +325,6 @@ fn light_axes(lift: &Table) -> Result<Table, String> {
         }
         let mut out = Table::new();
         out.insert("increments_per_revolution".into(), per_revolution.into());
-        out.insert("homing".into(), homing_out.into());
         out.insert("inputs".into(), inputs_out.into());
         axes.insert((axis + 1).to_string(), out.into());
     }
@@ -297,6 +353,7 @@ pub fn translate(
     let mut safety_position = None;
     let mut stop_trigger = None;
     let uu_per_mm = integer(&axis, "uu_per_mm")?;
+    let um_per_mm = i64::from(UM_PER_MM);
     let sled_uu_per_mm = u32::try_from(uu_per_mm).ok().and_then(NonZeroU32::new);
     let sled_uu_per_mm = sled_uu_per_mm.ok_or("axis.uu_per_mm must be above 0")?;
 
@@ -436,9 +493,15 @@ pub fn translate(
         machine: toml::to_string(&out).map_err(|error| error.to_string())?,
         interlocks,
         sled_uu_per_mm,
-        sled_travel_mm: sled_travel(&axis)?,
-        sled_speed_mm: up_to(integer(&axis, "speed_max_uu")? / uu_per_mm),
-        sled_acceleration_mm: up_to(integer(&axis, "accel_max_uu")? / uu_per_mm),
+        sled_travel_um: sled_travel(&axis)?,
+        sled_speed_um: up_to(integer(&axis, "speed_max_uu")? * um_per_mm / uu_per_mm),
+        sled_acceleration_um: up_to(integer(&axis, "accel_max_uu")? * um_per_mm / uu_per_mm),
+        sled_homing: sled_homing(&axis, uu_per_mm)?,
+        sled_position_window_um: stated(
+            integer(&axis, "pos_window_uu")? * um_per_mm / uu_per_mm,
+            "pos_window_uu",
+        )?,
+        light_homing: light_homing(&lift)?,
         light_travel: light_travel(&lift)?,
         light_speed: up_to(light_increments(&lift, integer(&lift, "speed_um_s")?)?),
         light_acceleration: up_to(light_increments(&lift, integer(&lift, "acceleration_um_s2")?)?),

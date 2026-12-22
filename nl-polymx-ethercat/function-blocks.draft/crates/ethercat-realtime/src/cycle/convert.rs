@@ -74,7 +74,9 @@ pub trait AxisConversion: Send + 'static {
 
     /// The limits the drive gets, from the limits the machine stated for the axis in the
     /// conversion's unit. A move `command` returns is checked against them and against the
-    /// driver's own, and the driver takes its backstop from them.
+    /// driver's own, and the driver takes its backstop from them. A homing's speeds and
+    /// acceleration and the position window reach the driver the same way: each as the upper
+    /// limit of its quantity.
     fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
 }
 
@@ -260,7 +262,7 @@ pub enum AxisMode {
     /// where that is a degree.
     ///
     /// Only a drive that starts its own position over after every turn has one: its driver
-    /// tells it to ([`Taken::wraps`](crate::Taken)). On any other drive the start reports a
+    /// tells it to ([`Capabilities::wraps`](crate::Capabilities)). On any other drive the start reports a
     /// problem of the configuration.
     Rotary { turn: NonZeroU32 },
 }

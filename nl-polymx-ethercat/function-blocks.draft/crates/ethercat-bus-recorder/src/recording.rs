@@ -182,6 +182,10 @@ impl<B: Bus> Bus for Recording<B> {
         self.inner.pdi_len()
     }
 
+    fn max_devices(&self) -> usize {
+        self.inner.max_devices()
+    }
+
     fn exchange(&mut self) -> Result<(), ExchangeError> {
         let result = self.inner.exchange();
         if let Some(cyclic) = &mut lock(&self.shared).cyclic {
@@ -480,6 +484,10 @@ mod tests {
         }
 
         fn pdi_len(&self) -> usize {
+            usize::MAX
+        }
+
+        fn max_devices(&self) -> usize {
             usize::MAX
         }
 

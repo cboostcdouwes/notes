@@ -8,7 +8,7 @@
 
 use super::bind::{Binder, Signal};
 use crate::cycle::convert::{Attached, AxisMode, Converted, Convertible};
-use crate::device::{DeviceSlot, Factory, Local};
+use crate::device::{DeviceSlot, Factory, Homing, Local};
 use crate::cycle::io::{
     AnalogInput, AnalogOutput, Axis, Binding, Input, Io, Limited, Measured, NumberInput, Output,
     Owner, SequenceIo, Virtual, VirtualValue,
@@ -38,6 +38,11 @@ pub struct AxisSetup {
     /// rejects every command that is not among them. A stop needs no stating. Left empty, the
     /// axis has every command its driver takes.
     pub commands: &'static [AxisCommandKind],
+    /// How the axis finds its reference, in the axis's unit. A driver that homes its axis needs
+    /// it.
+    pub homing: Option<Homing>,
+    /// How close to its target the axis counts as there, in the axis's unit.
+    pub position_window: Option<u32>,
 }
 
 /// Why an `on_command` function refuses a command. The client gets it with the function's name.

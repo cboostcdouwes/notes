@@ -7,9 +7,9 @@ pub(crate) mod config;
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
-use crate::cycle::convert::{AxisMode, Conversion, Linear, Rotary};
+use crate::cycle::convert::{AxisConversion, AxisMode, Conversion, Linear, Rotary};
 use crate::cycle::io::Core;
-use crate::device::{DeviceSlot, Local, Moment, Startup, Stated};
+use crate::device::{DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use config::Config;
@@ -105,6 +105,27 @@ pub fn build<B: Bus>(
         conversions[usize::from(converted.target)] = Some(converted.conversion);
     }
     // A rotary axis's conversion is its scale and the position within one turn.
+    // Per target, the homing and the position window its machine states, in the drive's units.
+    let mut homings: Vec<Option<Homing>> = targets.iter().map(|_| None).collect();
+    let mut windows: Vec<Option<u32>> = targets.iter().map(|_| None).collect();
+    for (target, setup) in &axes {
+        let index = usize::from(*target);
+        let conversion = match &conversions[index] {
+            Some(Conversion::Axis(conversion)) => Some(conversion.as_ref()),
+            _ => None,
+        };
+        let homing = setup.homing.map(|homing| in_device_units(conversion, homing));
+        let window = setup.position_window;
+        let window = window.map(|window| converted(conversion, Quantity::Position, window));
+        if matches!(homing, Some(None)) || matches!(window, Some(None)) {
+            errors.push(format!(
+                "{}: its homing or its position window is beyond what the drive's numbers hold",
+                targets[index].name
+            ));
+        }
+        homings[index] = homing.flatten();
+        windows[index] = window.flatten();
+    }
     let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let target = *target;
@@ -168,15 +189,17 @@ pub fn build<B: Bus>(
                 .map(|(_, setup)| *setup)
                 .unwrap_or_default();
             let keeps_reference = setup.keeps_reference;
-            let facts = Stated {
+            let setup_in_device_values = TargetSetup {
                 limits: &device,
                 turn,
                 keeps_reference,
+                homing: homings[usize::from(*target)],
+                position_window: windows[usize::from(*target)],
             };
-            match slot.device.stated(local as Local, &facts) {
-                Ok(taken) => {
+            match slot.device.configure(local as Local, &setup_in_device_values) {
+                Ok(capabilities) => {
                     match turn {
-                        Some(turn) if taken.wraps => {
+                        Some(turn) if capabilities.wraps => {
                             turns[usize::from(*target)] = i32::try_from(turn.get()).ok();
                         }
                         Some(_) => errors.push(format!(
@@ -186,13 +209,13 @@ pub fn build<B: Bus>(
                         )),
                         None => {}
                     }
-                    if keeps_reference && !taken.keeps_reference {
+                    if keeps_reference && !capabilities.keeps_reference {
                         errors.push(format!(
                             "{}: its driver does not keep a reference while the power stage is off",
                             info.name
                         ));
                     }
-                    let (has, missing) = axis_commands(taken.commands, setup.commands);
+                    let (has, missing) = axis_commands(capabilities.commands, setup.commands);
                     errors.extend(missing.iter().map(|kind| {
                         format!("{}: its driver does not take {kind:?}", info.name)
                     }));
@@ -212,6 +235,13 @@ pub fn build<B: Bus>(
     let discovered = bus
         .discover(&declared)
         .map_err(|error| StartError::Bus(format!("discovering the ring: {error}")))?;
+    if discovered.len() > bus.max_devices() {
+        return Err(StartError::Bus(format!(
+            "the ring has {} devices, the bus carries {}",
+            discovered.len(),
+            bus.max_devices()
+        )));
+    }
     let mut ring_mismatches = ring_mismatches(&devices, &discovered);
     let undeclared = undeclared(&devices, &discovered);
     if allow_undeclared {
@@ -303,6 +333,39 @@ pub fn build<B: Bus>(
         cycle,
         port,
         mailbox,
+    })
+}
+
+/// An amount of one of an axis's quantities in the drive's units: converted as the upper limit of
+/// that quantity is. `None` where the drive's number cannot hold it.
+fn converted(
+    conversion: Option<&dyn AxisConversion>,
+    quantity: Quantity,
+    amount: u32,
+) -> Option<u32> {
+    let Some(conversion) = conversion else {
+        return Some(amount);
+    };
+    let stated = Limits {
+        min: None,
+        max: Some(amount.into()),
+    };
+    let device = conversion.device_limits(&[(quantity, stated)]);
+    let (_, limits) = device.iter().find(|(of, _)| *of == quantity)?;
+    u32::try_from(limits.max?).ok()
+}
+
+/// A homing as its machine states it, in the drive's units.
+fn in_device_units(conversion: Option<&dyn AxisConversion>, homing: Homing) -> Option<Homing> {
+    let rate = |quantity, rate: Option<u32>| match rate {
+        Some(rate) => converted(conversion, quantity, rate).map(Some),
+        None => Some(None),
+    };
+    Some(Homing {
+        method: homing.method,
+        switch_speed: converted(conversion, Quantity::Speed, homing.switch_speed)?,
+        zero_speed: rate(Quantity::Speed, homing.zero_speed)?,
+        acceleration: rate(Quantity::Acceleration, homing.acceleration)?,
     })
 }
 

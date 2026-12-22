@@ -21,8 +21,8 @@ thiserror.workspace = true
 
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
 thread-priority = "3"
+nix = { version = "0.31", default-features = false, features = ["mman", "sched"] }
 
 [dev-dependencies]
 proptest.workspace = true
