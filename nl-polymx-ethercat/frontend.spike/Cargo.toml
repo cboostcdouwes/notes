@@ -1,0 +1,15 @@
+# Throwaway: how many periods pass between an input's change on the ring and the output that
+# reacts to it, by where the reacting code runs. For the front end's design run (../frontend.md).
+[package]
+name = "frontend-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+ethercat-port = { path = "../function-blocks.draft/crates/ethercat-port" }
+ethercat-realtime = { path = "../function-blocks.draft/crates/ethercat-realtime", default-features = false }
+ethercat-devices-beckhoff = { path = "../function-blocks.draft/crates/ethercat-devices-beckhoff" }
+ethercat-testkit = { path = "../function-blocks.draft/crates/ethercat-testkit" }

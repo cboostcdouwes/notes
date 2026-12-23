@@ -1,0 +1,14 @@
+syntax = "proto3";
+package latency;
+
+service Latency {
+  rpc Ping(Payload) returns (Payload);
+  rpc Ticks(TickRequest) returns (stream Tick);
+}
+
+message Payload { bytes data = 1; }
+message TickRequest {
+  uint32 rate = 1; // messages per second
+  uint32 count = 2;
+}
+message Tick { fixed64 sent_ns = 1; } // CLOCK_MONOTONIC

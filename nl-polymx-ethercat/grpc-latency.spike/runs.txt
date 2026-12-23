@@ -1,0 +1,40 @@
+CPU: Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz, governor powersave
+Before:  11:36:30 up 7 days,  2:00,  1 user,  load average: 1.45, 1.15, 0.76
+
+| Case | Unary median | p99 | p99.9 | max | Calls/s | Stream median | p99 | p99.9 | max |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1. Rust, TCP over bridge | 98 | 161 | 293 | 742 | 9791 | 125 | 415 | 585 | 997 |
+| 2. Rust, Unix socket | 75 | 124 | 244 | 869 | 12626 | 88 | 419 | 587 | 2295 |
+| 3. Python, TCP over bridge | 138 | 210 | 343 | 437 | 6936 | 124 | 462 | 2439 | 6597 |
+| 4. Python, Unix socket | 121 | 207 | 329 | 1434 | 7889 | 102 | 420 | 555 | 7365 |
+| 5. Rust, loopback TCP, same container | 92 | 153 | 227 | 318 | 10376 | 117 | 421 | 572 | 703 |
+
+After:  11:38:25 up 7 days,  2:02,  1 user,  load average: 0.65, 0.97, 0.73
+
+CPU: Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz, governor powersave
+Before:  11:38:26 up 7 days,  2:02,  1 user,  load average: 0.65, 0.97, 0.73
+
+| Case | Unary median | p99 | p99.9 | max | Calls/s | Stream median | p99 | p99.9 | max |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1. Rust, TCP over bridge | 95 | 153 | 285 | 647 | 10092 | 133 | 416 | 572 | 1324 |
+| 2. Rust, Unix socket | 75 | 122 | 232 | 2062 | 12644 | 90 | 421 | 571 | 2833 |
+| 3. Python, TCP over bridge | 135 | 202 | 354 | 3401 | 7088 | 155 | 465 | 603 | 998 |
+| 4. Python, Unix socket | 116 | 170 | 319 | 443 | 8283 | 133 | 477 | 643 | 8186 |
+| 5. Rust, loopback TCP, same container | 95 | 162 | 335 | 6411 | 10002 | 125 | 417 | 557 | 681 |
+
+After:  11:40:20 up 7 days,  2:04,  1 user,  load average: 0.67, 0.87, 0.72
+
+CPU: Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz, governor powersave
+Before:  11:40:21 up 7 days,  2:04,  1 user,  load average: 0.67, 0.87, 0.72
+
+| Case | Unary median | p99 | p99.9 | max | Calls/s | Stream median | p99 | p99.9 | max |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 1. Rust, TCP over bridge | 96 | 157 | 282 | 669 | 9956 | 170 | 426 | 571 | 775 |
+| 2. Rust, Unix socket | 74 | 114 | 224 | 369 | 12922 | 61 | 492 | 2862 | 5801 |
+| 3. Python, TCP over bridge | 141 | 237 | 387 | 1149 | 6685 | 117 | 428 | 606 | 2233 |
+| 4. Python, Unix socket | 123 | 267 | 652 | 4960 | 7530 | 97 | 452 | 2278 | 5303 |
+| 5. Rust, loopback TCP, same container | 81 | 143 | 283 | 3162 | 11655 | 80 | 391 | 521 | 2223 |
+
+After:  11:42:16 up 7 days,  2:06,  1 user,  load average: 1.31, 1.08, 0.82
+
+[exited with code 0]

@@ -39,6 +39,8 @@
 - [x] Settled document: bus, port and conversion blocks as the draft has them (2026-12-22)
 - [ ] Crate names: `ethercat` is a reserved name, so the crates are renamed at some point
 - [ ] End-to-end client latency test (needs a gRPC front end)
+- [ ] gRPC latency from another computer through a switch, also with the network congested ([spike](grpc-latency.spike/RESULTS.md)); needs two computers
+- [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure
 - [ ] Decide: capability launcher into the repository ([README](capability-launcher.draft/README.md))

@@ -1857,3 +1857,7 @@ of this redesign." Started as `redesign-fixes.md`, from the notes; three of its 
 the program would also be nice." Started as `design-history.md`: one row per solution under the day it was
 designed, made from the titles of this log's entries and `decisions.md`. Claude's reading of "each solution": each
 part of the design, such as function blocks or the limits type.
+
+**The front end's problem confirmed (2026-12-23).** Your seven answers, in your words, are in `frontend.md`
+(*Situation*, *Requirements*) and its rounds file. Also on your request: the flipper hand-over as a performance
+test to run later, `flipper-handover-performance-test.md`, and a test of gRPC between two containers.

@@ -1,0 +1,19 @@
+[package]
+name = "grpc-latency"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+tonic = "0.12"
+prost = "0.13"
+tokio = { version = "1.46", features = ["rt-multi-thread", "macros", "net", "time"] }
+tokio-stream = { version = "0.1", features = ["net", "time"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower = "0.4"
+libc = "0.2"
+
+[build-dependencies]
+tonic-build = "0.12"

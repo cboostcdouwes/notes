@@ -2,7 +2,7 @@
 
 ## Problem
 
-Not confirmed yet (written back to the user on 2026-12-23).
+Confirmed by the user: 2026-12-23
 
 Programs use a machine through the split server: they give commands, learn what came of each, and get the
 values they asked for. Each of them gets what it asked for and nothing else. Programs of different kinds are
@@ -74,17 +74,18 @@ What the user values (from this project's earlier decisions):
 - No safety claims: "This smells like a safety system, which is explicitly not something that this library is
   designed to do" (user, 2026-12-23).
 
-Not known (asked on 2026-12-23):
+Answered by the user on 2026-12-23:
 
-- Whether "only the messages a client needs" protects against wasted work, or against a client seeing what is not
-  meant for it. assumed: wasted work.
-- Which program on the machine's own computer would use shared memory, and what it needs of it. assumed: none
-  exists yet.
-- How fast "fast, but not realtime" is: how many periods late such behaviour may see the state or have its
-  command taken. assumed: unknown.
-- Which of PolyMX's behaviours belong in that place. assumed: the light lift as one axis, its offset, the lights'
-  curve.
-- When this has to work. assumed: no date.
+- "Only the messages a client needs" is about wasted work and latency, not about hiding anything.
+- Shared memory is an example. One way of connecting is enough if it is fast enough; the user asked for a test of
+  gRPC between two Docker containers.
+- "Fast, but not realtime" is anything that gains from a fast reaction without being critical. The user's case:
+  the flipper taking a plate from the sled, about ten steps of a command and a wait for a signal, each of which
+  could save about 50 ms (the user's estimate) when run in the server. In the QC application the steps are
+  handlers of a ROS 2 node (`nl-polymx-aqc-application/source/polymx_qc_app/polymx_qc_app/flip_controller/node.py`,
+  read by its function names only); its `vacuum_on` polls `FlipperVacuumPresent` with a debounce and then waits a
+  fixed settle time.
+- When: "Ideally ASAP".
 
 ## Related decisions
 
@@ -96,46 +97,257 @@ Not known (asked on 2026-12-23):
 
 | # | Requirement | Reason (what breaks without it) | Source | Priority | Verified |
 |---|---|---|---|---|---|
-| R1 | A client gets what it asked for and nothing else: the outcomes of its own commands, the values and changes of the targets it named | | user, 2026-12-23 (on `SharedPort`) | must | no: reason not known |
+| R1 | A client gets what it asked for and nothing else: the outcomes of its own commands, the values and changes of the targets it named | Work is wasted, and latency may rise: "Clients don't care about signals they don't ask about" | user, 2026-12-23 | must | yes |
 | R2 | Nothing above the port can delay the cycle | The split's reason: a client or handler that delays the cycle makes the machine miss periods | `server-architecture.md` §2, §5 (user-reviewed design) | must | yes |
-| R3 | Every command a client gave is carried out, also when the client is gone by then | A client can be a script that gives one command and disconnects at once | user, 2026-12-23 | must | yes; open: also a command that still waits for room |
+| R3 | A client's leaving cancels no command it gave: the command meets the guards and the queue as any other | A client can be a script that gives one command and disconnects at once | user, 2026-12-23 | must | yes; for a command that still waits for room when its client is gone "either is fine" |
 | R4 | No command goes ahead of another | The server is not a safety system; a privileged kind of message would make it look like one | user, 2026-12-23 | must | yes |
 | R5 | While the command queue is full a client's command waits, up to a time the machine configures, before it fails | A client should get more latency, not a rejection | user, 2026-12-17 and 2026-12-22 | should | yes |
 | R6 | The outcome of every command that was taken reaches the client that gave it, while that client is there | A client that does not learn the outcome cannot know whether the machine acted | `server-architecture.md` §4 | must | no |
 | R7 | A client that reads slowly, or stops reading, costs no other client anything | | inferred | must | no |
 | R8 | What a client did not get, though it asked for it, is visible to that client | "Loss is always visible" holds below the port (`server-architecture.md` §5) | inferred from §5 | should | no |
-| R9 | Programs connected in different ways are served at the same time: on the machine's own computer with little delay, and over a network | | user, 2026-12-23: "it would be nice" | could | no |
-| R10 | A machine's behaviour that is fast but not realtime has a place in the server, written in the machine's crate; adding it changes no generic crate | Another machine must not need a changed generic server (`server-architecture.md` §1) | user, 2026-12-23 | must | no |
-| R11 | That behaviour is fast enough for its job: it sees the state and has its commands taken with a delay the machine can bear | The plotter's moves must reach the port "with enough speed"; the user fears delays of extra queues | user, 2026-12-23 | must | no: no number |
-| R12 | To a client, what such behaviour offers looks like what the realtime part offers: it is described, commanded and followed the same way | Client code for a combined axis is the same as for one axis | `composition-layer.md` (Claude, not judged by the user) | should | no |
-| R13 | A client can get values at an interval, and changes when they happen | Periodic values and edges are two needs (user, 2026-12-15) | user, 2026-12-15, relayed in `composition-layer.md` | should | no |
+| R9 | Programs on the machine's own computer are served with little delay, at the same time as programs over a network | "It is only an example, if the single transport is fast enough that would be fine too" | user, 2026-12-23 | could | yes. Measured: gRPC between two containers costs about 0.1 ms per round trip, so one way of connecting is fast enough for a period of 1 ms or more (`grpc-latency.spike/RESULTS.md`) |
+| R10 | A machine's behaviour that gains from a fast reaction, but is not critical, has a place in the server outside the realtime part; adding it changes no generic code and needs no review as realtime code | In a client each step costs tens of milliseconds (the flipper hand-over: about ten steps per plate). In the realtime part it does not belong: that part "needs to stay small so that it can handle the guards and cycle functions effectively, and because all code in the realtime system is heavily scrutinized" | user, 2026-12-23 | must | yes |
+| R11 | Such behaviour reacts to a change, and has its next command taken, clearly faster than a client can: the fewer periods the better; no fixed number | Its gain is the time saved per step: "If each of these could be handled in the server instead and save 50ms ... The cycle would become 0.5s faster" | user, 2026-12-23 | must | yes; measured later by `flipper-handover-performance-test.md`. Fixed waits in a step (debounce, settle time) are not reaction time and are not saved |
+| R12 | What the front end makes of the machine is what clients use: a client does not deal with the calibration of lights or the limits of axes | "clients do not have to worry about things like the exact calibration of lights or limits of axes after that's done" | user, 2026-12-23 | should | yes. Conversions and limits below the port already do part of it; what remains is what spans targets: two axes as one, an offset, a curve |
+| R13 | A client can get values at an interval, and changes when they happen; a value that moves all the time (an analog input, a position) reports no changes and is read at an interval | Periodic values and edges are two needs (user, 2026-12-15) | user, 2026-12-15, relayed in `composition-layer.md` | should | no |
 | R14 | The generic parts stay small enough to review | The user reviews all code | user, 2026-12-21 | should | no |
 | R15 | Another way of connecting is added without changing what exists | | inferred from R9 | could | no |
-| R16 | A client that waits for a signal needs no more than following that target; a fast reaction to a condition is a virtual signal | | user, 2026-12-23 | won't (a condition checked above the port) | yes |
+| R16 | Clients get no way to state a condition for the server to check: a client that waits for a signal follows that target; a fast reaction is the machine's own code | | user, 2026-12-23 | won't (a condition checked above the port) | yes |
+| R17 | A single signal of the machine can still be driven and read with the front end's abstractions in place | Debugging and calibration | user, 2026-12-23: "One other requirement might be" | should | no |
+| R18 | It works soon | "Ideally ASAP" | user, 2026-12-23 | should | yes |
 
 ## Options
 
-Proposals already on the table, none judged:
+Three questions are in every option: how a client gets what it asked for (delivery), where and how a machine's
+fast behaviour runs (behaviour), and how the machine's targets become what clients use (abstraction). K1 to K9
+are whole designs; the rows under them are the proposals and the generators' options, each naming in its summary
+the design it joins and why.
+
+The design-space map, by where behaviour runs and what form it has:
+
+| | Straight-line code | Step function | Data | Outside the process's own code |
+|---|---|---|---|---|
+| In the cycle | K9 | (the cycle functions of today) | | |
+| On the thread that reads the port | K1 (H1, F2) | K1 (H5, G2, J5) | K5 | K6 |
+| On a thread or task of its own in the server | K2 | K4 | | K6 |
+| Behind queues of its own | K3 | K4 (F3) | | |
+| In a client | K8 | K8 | K5 (J8, given by a client) | |
+
+The bias check named three options the map lacked: K10, K11 and K12.
 
 | # | Summary | Fits | Costs | Reversibility | Verdict |
 |---|---|---|---|---|---|
-| U1 | The user's: a pump thread as in the split proposal's concept, with a possible abstraction layer | | | | not judged yet |
-| U2 | The user's: the layer for machine behaviour as "something like a trait" in place of a port on both sides | | | | not judged yet |
-| U3 | The user's: several transports at once, such as shared memory and a network socket | | | | not judged yet |
-| C1 | Claude's, 2026-12-23: a pump with requests per client and a bounded queue of messages per client; transports as crates (`server-architecture.unsettled.md`, section 6) | | | | not judged yet |
-| C2 | Claude's, 2026-12-15: the layer takes a port and gives a port (`composition-layer.md`) | | | | not judged yet; the user doubts it |
-| C3 | Claude's, 2026-12-22: `SharedPort`, everything to every client | | | | not accepted by the user |
+| K1 | One thread above the port. It reads the port, keeps what each client asked for and gives each only that, calls the machine's own targets (a trait the machine's crate implements), and runs the machine's behaviours on that same thread, polled after every published state | R1, R6 to R8, R10 to R13, R17; a fixed order between behaviours, one whole state per poll, tested by stepping | A behaviour that computes long, hangs or panics stops delivery to every client, and with the events unread the cycle stops taking commands | costly: the client handle and the target trait are what machines and transports are written against | trailing on a tie-break, see *Evaluation* |
+| K2 | As K1 for delivery and for the machine's targets. Behaviours are resident clients: code of the machine's crate that holds the same client handle a transport holds, each on a thread or task of its own | As K1 without its cost; the same behaviour can run outside the server for comparison | Behaviours run beside each other: the order between two is not fixed, and a test waits for a resident instead of stepping it. The machine's targets still run on the delivering thread, so a slow one delays clients | costly, as K1 | runner-up on a tie-break |
+| K3 | A stack of layers, each with the port's shape on both sides and queues and a thread of its own, under the delivering thread | R12; each layer is a part of its own | With the port as it is, one more period per layer (measured: 3 against 2); additions to the port to remove that and to pass on losses; ids and outcomes translated per layer | costly | trailing (R14, R18; R11 with the port as it is) |
+| K4 | The realtime crate's model run again above the port: sequences, guards, conversions, virtual signals, on the thread that reads the port (J1) or on a cycle of its own (F3) | One way of writing machine code in both places | `Io` (509 lines) and `Config` (383 lines) of the realtime crate made generic over what backs them, or copied; a `set` that can fail, and late | costly | trailing (R14, R18) |
+| K5 | Behaviour as data: a list of steps "command, wait for this change, else", run by the delivering thread; given by the machine's crate (G4, F1). Given by a client (H3, J8) it is what R16 leaves out | The hand-over fits; no executor for code | The plotter's computing does not fit; the step format grows into a language | costly: a format | trailing (R10) |
+| K6 | Behaviour as sandboxed modules (scripts or WebAssembly) the generic server loads | A fault is contained; no rebuild of the server | A host interface to design and keep stable, an engine as a dependency, a second build target | one-way: the host interface | trailing (R18; R14 partly; R11 not known) |
+| K7 | Everything to every reader: a broadcast ring or `SharedPort`, each reader filters for itself | Least code | Work per reader for every change, asked for or not | cheap | not applicable (R1, must) |
+| K8 | Nothing in the server: behaviour stays in clients, which are made faster (a local client in Rust) | No design | Every step still crosses a connection and a client's scheduling | cheap | not applicable (R10, must) |
+| K9 | Behaviour as sequences in the realtime part, which has them today | Fastest: one period less | The realtime part grows with every machine's behaviour | cheap | not applicable (R10, must) |
+| K10 | As K2, with one difference: the machine's behaviours are polled by one executor on a behaviours thread, in the order added, once for every published state. A behaviour that computes long gets a thread of its own, as in K2. Proposed by the bias check | As K2; a fixed order and stepping as in K1; a behaviour cannot stop delivery | An executor in the generic crate (the realtime crate's, for sequences, is 85 lines) | costly, as K1 | leading on a tie-break |
+| K11 | Behaviour in a process of its own on the same PC, as a fast client. From the bias check (a title of generator F) | A crash of a behaviour is contained; measured: about 0.1 ms per round trip | The machine's abstractions are then in a client too, or in every client | cheap | not applicable (R10, must); its reason is questioned by the measurement, open question 7 |
+| K12 | Delivery by an existing bus or server (OPC UA, Zenoh, DDS) in place of a thread of our own. From the bias check | Interest per client, several ways of connecting and loss reporting exist there | Not researched this round: how R3, R5 and R6 map onto it; whether gRPC is fixed (open question 8) | costly | not judged: open question 8 |
+| U1 | (joins K1, K2: the pump is the one thread that reads the port in both) The user's: a pump thread as in the split proposal's concept, with a possible abstraction layer | | | | see its row |
+| U2 | (joins K1, K2: the trait is how the machine adds its targets there, called on the thread that reads the port) The user's: the layer for machine behaviour as "something like a trait" in place of a port on both sides | | | | see its row |
+| U3 | (joins K1, K2: a transport is a crate that carries a client's requests and messages; every design with one delivering thread has room for several) The user's: several transports at once, such as shared memory and a network socket | | | | see its row |
+| C1 | (joins K1, K2: their delivery part) Claude's, 2026-12-23: a pump with requests per client and a bounded queue of messages per client; transports as crates (`server-architecture.unsettled.md`, section 6) | | | | see its row |
+| C2 | (joins K3: it is K3) Claude's, 2026-12-15: the layer takes a port and gives a port (`composition-layer.md`) | | | | see its row |
+| C3 | (joins K7: everything to every reader) Claude's, 2026-12-22: `SharedPort`, everything to every client | | | | see its row |
+| H1 | (joins K1: behaviour polled on the thread that reads the port) Machine behaviour is written as ordinary `async fn` sequences, run by a single-threaded executor on the thread that owns the port. | | | | see its row; from r1-other-software.md |
+| H2 | (joins K2: behaviour as a resident client) Machine behaviour is just another client, linked into the server and using the same client interface as remote ones over an in-memory transport. | | | | see its row; from r1-other-software.md |
+| H3 | (joins K5: steps as data) A client or the machine crate submits a whole chain of "command" and "wait for this change" steps as data, and the server runs it, cancelling the rest when a st | | | | see its row; from r1-other-software.md |
+| H4 | (joins K6: a sandbox) Machine behaviour is a sandboxed script or WebAssembly module that the machine crate ships and the generic server runs. | | | | see its row; from r1-other-software.md |
+| H5 | (joins K1: the same place as K1, with a step function where K1 has a sequence; kept as the question of how a behaviour is written) Machine behaviour is level-triggered: on every new state a pure function compares what is with what is wanted and returns the commands to give now. | | | | see its row; from r1-other-software.md |
+| H6 | (joins K1, K2: their abstraction part: targets made of lower targets) The front end is a tree of virtual targets, each a materialised view over lower ones, and clients and behaviour see only that tree. | | | | see its row; from r1-other-software.md |
+| H7 | (joins K1, K2: their delivery part) Each client has its own mailbox that keeps outcomes and changes in order up to a bound, merges periodic values to the latest, and tells the client what was drop | | | | see its row; from r1-other-software.md |
+| H8 | (joins K1, K2: a way to write one behaviour, the plotter's feeder, in either; no design of its own) Streaming work such as the plotter is fed like audio: the behaviour keeps the command queue filled to a chosen lookahead and computes more when a low-water mark | | | | see its row; from r1-other-software.md |
+| G1 | (joins K10, K2, K1: layers composed by an interface and run by calls are one way to make the machine's targets there; with a queue and a thread per layer it is K3) A stack of layers, each offering upward the same port-shaped interface it consumes downward (from subsumption and layered motor control). | | | | see its row; from r1-far-fields.md |
+| G2 | (joins K1: as H5, with one loop for requests and states) A common-control exchange: one run-to-completion loop that owns the port and steps a small state record for every live client command and every behaviour (the r | | | | see its row; from r1-far-fields.md |
+| G3 | (joins K2: as H2) The expediter: a machine behaviour is an ordinary client that happens to live in the server process, using the same client API over an in-memory connection. | | | | see its row; from r1-far-fields.md |
+| G4 | (joins K5: as H3) Conditional clearances: a behaviour is data, a list of steps "when condition, command, expect within time, else", which the port owner executes. | | | | see its row; from r1-far-fields.md |
+| G5 | (joins K1, K2: as H8) A pattern generator per behaviour: a free-running producer with its own rhythm that clients only modulate, fed back by events. | | | | see its row; from r1-far-fields.md |
+| G6 | (joins K1, K2: their delivery part) Reporting contracts with a loss flag: a client's connection is a set of contracts (periodic "how often", event "what changed", demand "what now"), and each has  | | | | see its row; from r1-far-fields.md |
+| G7 | (joins K1, K2: an addition to either: who may command a target that a behaviour uses; open question 3) Route setting: before acting, a behaviour or client sets a route, a named claim on the outputs and axes it will use, granted whole and released step by step, wi | | | | see its row; from r1-far-fields.md |
+| G8 | (joins K1, K2: as H6, declared as mappings both ways) Motor synergies: the machine is described to clients as a table of virtual targets, each a declared mapping onto real ones, applied in both directions. | | | | see its row; from r1-far-fields.md |
+| J1 | (joins K4: a second cycle with the realtime crate's model) A second, soft cycle: the front end's machine layer is the realtime crate's programming model run again above the port, with the port in the place of the bus. | | | | see its row; from r1-project.md |
+| J2 | (joins K2: as H2; its composite targets are the trait of U2) Machine behaviour is an in-process client: an async task holding the same Rust client interface that the transports translate to. | | | | see its row; from r1-project.md |
+| J3 | (joins K10, K2, K1: layers composed by an interface and run by calls are one way to make the machine's targets there; with a queue and a thread per layer it is K3) A stack of machines: the port is one implementation of a `Machine` interface (description, submit, updates), and each abstraction or behaviour is a layer that t | | | | see its row; from r1-project.md |
+| J4 | (joins K1, K2: how a behaviour shows itself to clients, in either: open question 2) Procedures as targets: each piece of machine behaviour is a named server-side program that a client starts, watches and cancels, with its own states and result. | | | | see its row; from r1-project.md |
+| J5 | (joins K1: as H5; its table per client is the delivery part) A live table with rules: the port thread keeps one table of targets, clients hold queries on it, and machine behaviour is short non-waiting reducers that fire w | | | | see its row; from r1-project.md |
+| J6 | (joins K7: no hub: every reader filters for itself) No hub: the port thread only copies states and events into a broadcast ring, and every consumer (transport session, behaviour, local program) reads it with a cu | | | | see its row; from r1-project.md |
+| J7 | (joins K6: as H4) Behaviour as sandboxed modules: the machine crate ships scripts or WebAssembly components that the generic server loads against a small host interface (read, se | | | | see its row; from r1-project.md |
+| J8 | (joins K5: as H3, given by a client) Send what comes next ahead of time: a client submits a chain of commands, each with the condition under which the next one goes, and the generic front end runs  | | | | see its row; from r1-project.md |
+| F1 | (joins K5: as H3) An armed-reaction table: whoever commands registers, ahead of time, "when event E is seen, send commands C and arm the next entry", and the bridge fires it on t | | | | see its row; from r1-own-field.md |
+| F2 | (joins K1: as H1, with a consistent state per poll) Sequences written as ordinary `async fn` in the machine crate, all polled by one executor on the bridge thread once per published state, so that each sees a con | | | | see its row; from r1-own-field.md |
+| F3 | (joins K4: as J1, on a thread and period of its own) A second, slower, non-critical cyclic task ("soft PLC") that runs the machine crate's code every period on its own thread, against its own process image, as a s | | | | see its row; from r1-own-field.md |
+| F4 | (joins K2: as H2) Machine behaviour as an in-process client: it uses exactly the session interface that network clients use (subscribe, command, outcome), only linked into the se | | | | see its row; from r1-own-field.md |
+| F5 | (joins K1, K2, K10: as J4; its exclusive ownership of signals is one answer to open question 3) The machine is cut into equipment modules, each an actor that alone owns its raw signals and offers named commands and states, and that can be claimed into a ma | | | | see its row; from r1-own-field.md |
+| F6 | (joins K10, K2, K1: layers composed by an interface and run by calls are one way to make the machine's targets there; with a queue and a thread per layer it is K3) A stack of layers that each present the same port-shaped interface (commands in, state and events out): raw port, then calibration and offsets, then combined ax | | | | see its row; from r1-own-field.md |
+| F7 | (joins K1, K2: their delivery part) A subscription hub in which every client has its own monitored items: each with a sampling interval or on-change mode, a bounded queue, a discard rule and an ov | | | | see its row; from r1-own-field.md |
+| F8 | (joins K6: as H4) Behaviour as separately loadable procedures run by a sandboxed engine in the server (WebAssembly components built from the machine's crate), replaceable and sto | | | | see its row; from r1-own-field.md |
+
+## Matrix
+
+| Option | R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8 | R9 | R10 | R11 | R12 | R13 | R14 | R15 | R17 | R18 | ✗ or ~ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| *priority, verified* | must, yes | must, yes | must, yes | must, yes | should, yes | must, no | must, no | should, no | could, yes | must, yes | must, yes | should, yes | should, no | should, no | could, no | should, no | should, yes | |
+| K10 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ~ | ~ R18 |
+| K2 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ~ | ~ R18 |
+| K1 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ~ | ~ R18 |
+| K3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ R14, R18; ~ R11 |
+| K4 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✓ | ✗ | ✗ R14, R18 |
+| K5 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ✓ | ~ | ✓ | ✓ | ~ | ~ R10, R14, R18 |
+| K6 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ? | ✓ | ✓ | ~ | ✓ | ✓ | ✗ | ✗ R18; ~ R14; ? R11 |
+| K7 | ✗ | ✓ | ✓ | ✓ | ✓ | ~ | ~ | ✓ | ✓ | ? | ? | ? | ~ | ✓ | ✓ | ✓ | ✓ | ✗ R1; ~ R6, R7, R13 |
+| K8 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ~ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ R10, R12; ~ R11 |
+| K9 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ R10; ~ R12 |
+| K11 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ R10; ~ R12 |
+| K12 | ✓ | ✓ | ? | ✓ | ? | ? | ✓ | ✓ | ✓ | ? | ? | ? | ✓ | ? | ✓ | ? | ? | not judged |
+
+K3 to K6, K8, K9 and K11 are scored with K10's delivery and the machine's targets by a trait, which none of them
+brings itself. R18 is ~ for the three leaders because nothing above the port exists; ✗ where more than that has
+to be built first (K3: additions to the port and a layer's translation; K4: a rework of the realtime crate;
+K6: an engine, a host interface and a build of modules).
+
+## Evaluation
+
+Measured, 2026-12-23:
+
+- **Where the code runs** (`frontend.spike/tests/reaction_threads.rs`: the real cycle thread on a simulated ring,
+  periods of 10 ms and 1 ms, 100 to 500 reactions per case). Periods from the state that first shows an input's
+  change to the outcome of the command reacting to it: 2 from the thread that reads the port; 2 from a thread of
+  its own that is woken through a channel and submits behind a lock (with every core busy at 1 ms: 2 in 498 of
+  500, then 3 and 4); 3 through a thread that is woken only by the next published state, which is what a layer
+  with the port's shape is with the port as it is. A function block in the cycle is one period faster than all
+  of them (`frontend.spike/tests/reaction_periods.rs`, stepped). So a hop to another thread costs no period; a
+  thread that nothing wakes costs one.
+- **gRPC between two containers** (`grpc-latency.spike/RESULTS.md`; run by a subagent, three runs, PC not idle): a
+  round trip has a median of about 0.1 ms from Rust and 0.12 to 0.14 ms from Python, a 99th percentile below
+  0.3 ms and single calls of several milliseconds; a stream's message arrives after about 0.1 ms. A Unix socket
+  is about a quarter faster than TCP.
+
+The three leaders differ in no cell. What orders them are costs no requirement covers, which may only break a
+tie: K10 has the fixed order and the stepping of K1 and the isolation of K2. Open questions 4 and 5 ask whether
+either is a requirement.
+
+Rejection records:
+
+- **K2, runner-up on a tie-break.** No requirement fails. Against K10: the order between two behaviours is not
+  fixed and a test cannot step them. Best variant: its handle can be polled by hand, which is K10.
+- **K1, trailing on a tie-break.** No requirement fails. Against K10: a behaviour that computes long, hangs or
+  panics stops the thread that delivers to every client; with the port's events unread the cycle stops taking
+  commands (`ethercat-port/src/channels.rs`, `take_commands`). R7 names slow clients, not slow behaviours, so
+  this is a cost, not a failed cell. Best variant: move the behaviours to a thread of their own, which is K10.
+- **K3, trailing (R14, R18; R11 with the port as it is).** R11 "the fewer periods the better": measured 3
+  periods against 2, because nothing wakes a layer's thread when a command is given to it; the hand-over's five
+  reactions lose 5 periods per layer. An addition to the port removes that, at the cost of R14 "the generic parts
+  stay small enough to review": that addition, one to pass on losses and one for commands given together, in the
+  crate that was to stay fixed, and a translation of ids and outcomes per layer. R18. Best variant: layers
+  composed by an interface and run by calls on one thread (G1, F6, J3), which is one way to make the machine's
+  targets in K10, with K10's cells. Compared with the leader: K10 has none of these cells.
+- **K4, trailing (R14, R18).** R14: the realtime crate's `Io` and `Config`, about 900 lines, would be made generic
+  over what backs them, in the crate that is to stay small, or copied. R18: that rework comes first. Its best
+  variant, J1, runs on every published state and so loses no period; it keeps both cells. A behaviour in K10
+  can be given the same words (`set`, `until`) without sharing the code. Compared with the leader: K10 has only
+  ~ R18.
+- **K5, trailing (R10).** R10: the plotter makes linear moves of Bézier nodes, which a list of commands and waits
+  cannot compute, and the plotter is the user's own example. Best variant: with expressions and loops it is a
+  language to design and review. Compared with the leader: K10 has no such cell. A step list stays possible
+  later as one behaviour written in K10.
+- **K6, trailing (R18; R14 partly; R11 not known).** R18: an engine, a host interface and a build of modules
+  before the first behaviour runs. R14 partly: the engine is a library, the host interface is new generic code.
+  R11: what a call into a module costs was not measured. Best variant: a small embedded script engine, which
+  adds a second language to review. Compared with the leader: K10 has only ~ R18.
+- **K7, not applicable (R1, must, verified).** R1 "a client gets what it asked for and nothing else", for the
+  reason the user gave: wasted work and latency. Scenario: a client follows one input; the machine has 150
+  targets; every change of every target wakes that client's reader, which drops it. Checked against the others:
+  no requirement asks for what K7 gains. Best variant: filter in the ring's writer, which is K10's delivery.
+- **K8 and K11, not applicable (R10, must, verified).** R10: the behaviour "has a place in the server". As
+  worded both fail. Its reason is weaker than it was: R10 says a step in a client costs tens of milliseconds,
+  and the measurement shows that the connection costs about 0.1 ms of that; the rest is how today's client
+  waits (polling, Python's scheduling, measured as 12 to 20 ms between replies in 0.0.5, `decisions.md`
+  2026-11-03). A client that is told of a change and commands at once would mostly react within the same 2
+  periods. What is left of R10's reason: a stalled client stalls the hand-over, R12's abstractions would
+  live in a client, and a client on another computer depends on the network between them: through a switch
+  the delay may be much the same, but congestion can add to it in the extreme (user, 2026-12-23; not measured,
+  both containers were on one PC). Open question 7 puts this to the user.
+- **K9, not applicable (R10, must, verified).** R10's reason in the user's words: the realtime part "needs to stay
+  small ... all code in the realtime system is heavily scrutinized". It is one period faster than any other,
+  which no requirement asks for.
+- **K12, not judged.** Not researched this round. It replaces the delivering thread, not the behaviours or the
+  machine's targets. Open question 8.
+
+Harms of the leading K10, a few steps ahead:
+
+- **The client handle becomes the interface everything is written against**: transports, behaviours, tests. A
+  change to it touches them all. It has to be settled before the second transport and the first machine use it.
+- **A behaviour that stops reading** is a slow client of the machine's own; its queue fills and it misses changes
+  (R8 tells it). A behaviour that misses a change waits forever unless it also reads the present value. A pulse
+  shorter than a period that the port dropped as a change is in no state either.
+- **The machine's targets are a second description** above the port's. A client that knows both the light lift
+  and its two axes can command both (open question 3).
+- **A target of the machine's own kind**: the port's kinds are closed. A plotter's path nodes are none of them
+  (open question 1). If machines add kinds, every transport has to carry them.
+- **Two forms for the machine's targets**, one per target (G8, H6) or layers that each wrap the whole machine
+  (G1, F6, J3): the draft has to choose, and the second is close to what the user doubted in C2.
 
 ## Open questions
 
-1. What R1 protects: wasted work, or a client seeing what is not meant for it. Decides whether filtering may
-   happen at the edge.
-2. Whether R3 covers a command that still waits for room when its client is gone, and what then becomes of R5's
-   time limit.
-3. R9: which program uses the near connection and what it needs. Decides its priority, and what the generic part
-   may assume of a transport.
-4. R11: the delay fast behaviour can bear, in periods. Decides whether queues between it and the cycle are
-   acceptable.
-5. R10: which behaviours of PolyMX go there, and whether such behaviour may keep state.
-6. R12: whether clients must see composed things as targets.
-7. When it has to work.
+1. Whether a client can give a behaviour something the port's kinds do not cover, such as a batch of path nodes.
+   Decides whether the client handle carries only targets, and what every transport has to carry.
+2. How a client reaches a behaviour and an abstraction: as targets in the one description (J4), or as calls of
+   the machine's own, as 0.0.5's services are.
+3. What happens when a client drives a signal that a behaviour or a machine's target uses at that moment (G7,
+   F5, R17): both go through in arrival order, or one is refused.
+4. Whether behaviours must be testable by stepping, with a fixed order between them. Makes K10's and K1's gain a
+   requirement.
+5. Whether a behaviour may delay or stop the delivery to clients. Makes K10's and K2's gain a requirement.
+6. R6, R7, R8, R13, R14, R15, R17: not verified.
+7. Whether R10 stands as worded now that a connection is measured at about 0.1 ms: must the behaviour be in the
+   server, or is a fast local client enough (K8, K11)?
+8. Whether gRPC is fixed as the way clients connect, and why. Decides whether K12 is researched.
+
+## Sources
+
+| Claim | Source (URL or `file:line`) | Date | Reliability |
+|---|---|---|---|
+| A reaction above the port takes 2 periods to its outcome, from the reading thread or from a woken thread of its own; 3 through a thread only the next state wakes; a function block is one period faster | `frontend.spike/tests/reaction_threads.rs` and `reaction_periods.rs` (run); the cycle's order in `server-architecture.md` §4 | 2026-12-23 | measured on real threads with a simulated ring, on a PC without realtime settings; second source agrees |
+| A layer with the port's shape needs three additions to the port | message of the chat "Ethercat server higher-level abstractions", from reading `ethercat-port/src/channels.rs`; recorded in `server-architecture.unsettled.md` §6 | 2026-12-23 | one reader, not cross-checked |
+| Channels of `tokio::sync` work without a runtime | `function-blocks.draft/crates/ethercat-frontend/src/shared_port.rs` (a std thread sends on them; its tests pass) | 2026-12-22 | verified by run |
+| A wake-up of a thread in the process costs no period | `frontend.spike/tests/reaction_threads.rs` (run) | 2026-12-23 | measured; under full load at 1 ms 2 of 500 took longer |
+| gRPC between two containers: about 0.1 ms per round trip (median), below 0.3 ms at the 99th percentile | `grpc-latency.spike/RESULTS.md`, `runs.txt` | 2026-12-23 | measured by a subagent, three runs, one PC, not idle; not re-run by Claude |
+| What a switch and a congested network add to a connection | user, 2026-12-23: "I'm not sure the delays would be any different, but network congestion could play a role in the extreme" | 2026-12-23 | not measured: needs two computers |
+| A client's replies in 0.0.5 come 12 to 20 ms apart, worst gap 560 ms | `decisions.md`, 2026-11-03 | 2026-11-03 | recorded measurement, not repeated |
+
+## Round checklist
+
+Round 1:
+
+- [x] Log (first round): its path in the report; new or resumed, and what was outdated — new
+- [x] Problem (first round): confirmed by the user (the line in *Problem*)
+- [x] Scope: split, widened or unchanged — unchanged; three questions inside one decision (delivery, behaviour, abstraction)
+- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — R17 new; R3, R10, R16 reworded after the bias check, meaning unchanged
+- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — n/a: none replaced
+- [x] Written requirements: evidence found for each (commit, decision log) — R2 from the settled design; the others from the user in this run
+- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — R6, R7, R8, R13, R14, R15, R17 asked
+- [x] Options: added, by the categories of Phase 3 — 32 from four generators; K8 do nothing, K9 what the project has, K12 existing servers
+- [x] Searches: recorded in the round's entry; or "no web search", said in the report — the generators' searches; none by Claude
+- [x] Deciding claims: cross-checked against a second source, or marked unverified
+- [x] Matrix: updated
+- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared)
+- [x] Harms: scenarios for the leading option
+- [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report
+- [x] Draft and stress test: of the leading option; the draft's path in the report — two measurements in `frontend.spike/`; a draft of K10 itself is proposed and waits for the user's go-ahead
+- [x] Bias check: findings in the log and the report; or "not independent"
+- [x] Rejection check: findings in the log and the report; verdicts corrected
+- [x] Ranking change: recorded
+- [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings
+- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — in plain text, as this session's hook asks
+- [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked
+
+## Rounds
+
+- Round 0 (2026-12-23): the problem confirmed; R1, R3, R9 to R12 and R18 answered; R17 added.
+- Round 1 (2026-12-23): 32 options from four generators, sorted into whole designs. First ranking K2, K1; after the two checks and a measurement on real threads: K10 leads, K2 and K1 behind it on tie-breaks only.
