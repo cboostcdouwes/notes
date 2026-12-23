@@ -4,6 +4,7 @@
 | # | Requirement | Reason | Source | Replaced by (round) |
 |---|---|---|---|---|
 | R10 | A machine's behaviour that gains from a fast reaction, but is not critical, has a place in the server outside the realtime part; adding it changes no generic code and needs no review as realtime code | In a client each step costs tens of milliseconds; the realtime part has to stay small | user, 2026-12-23 | R10b (1): the server offers the place, a client stays allowed |
+| R10b | A machine can put behaviour that gains from a fast reaction, and is not critical, in the server outside the realtime part, where it hides a sequence of steps from clients; adding it changes no generic code and needs no review as realtime code. Running such behaviour in a client instead stays possible (replaces R10) | In a client each step costs tens of milliseconds (the flipper hand-over: about ten steps per plate). In the realtime part it does not belong: that part "needs to stay small so that it can handle the guards and cycle functions effectively, and because all code in the realtime system is heavily scrutinized" | user, 2026-12-23; round 1: "One reason for keeping server behavior is that it abstracts away complex sequences or for example the combined axes for clients. I'd say offer both, but a client-only solution could also be evaluated and is not excluded." | R10c (after round 1): step sequences are function blocks |
 
 ## Dropped requirements
 | # | Requirement | Why it isn't one (user's reason) | Source | Round |
@@ -107,3 +108,54 @@ After the spike of K1 (`frontend.spike/src/lib.rs`), three more answers through 
 - A command to a front-end target waiting for the pump's next wake: "I don't think there would be a port between
   the frontend and the pump thread, wouldn't the command go into the queue directly? Could the sending part of
   the behaviors run through the commanding clients directly, and the receiving part through the pump thread?"
+
+The user, after those answers: "I think behaviors should definitely be an optional feature, so that any machine
+that does not use it does not suffer the costs, and so the the code without it stays simple. Make sure behaviors
+are in their own module. Maybe it would actually be better to put behaviors in function blocks, make an overview
+of the pros and cons. The fallback will have to be designed later, but that is an implementation detail in the
+realtime system, assume the realtime system will handle a full event queue on its own." R20 added. The overview
+is in the log's *Evaluation*; the hand-over was measured as a function block too (7 periods against 10).
+
+The user on the overview of function blocks against the front end, and on Claude's recommendation (step
+sequences as function blocks; the first front end without behaviours; front-end behaviours later as an optional
+module): "That sounds good, on to the next round then?"
+
+## Round 2 (2026-12-23)
+
+With R10c the behaviours question is settled for now, so the round is about delivery and abstractions.
+
+Spike: `frontend.spike/src/delivery.rs` (191 lines) with the user's split: a command is turned into the
+machine's commands on the caller's thread; values and outcomes come through the pump thread. A client that does
+not read is disconnected by a bounded queue (not tested). Result in the log's *Evaluation*.
+
+Searches (a subagent with web search, one pass; Claude searched nothing itself). Its report in short:
+
+- Common to all: one thread of ours still reads the port, feeds the library and owns the command ids.
+- OPC UA, `async-opcua` server 0.20.1, pre-1.0, MPL-2.0; Python `asyncua`, LGPL-3.0. Monitored items with
+  sampling intervals, method calls answered to the caller. Still ours: node tree, feeding changes, holding a call
+  until its outcome, the wait on a full queue. https://github.com/FreeOpcUa/async-opcua ,
+  https://docs.rs/crate/async-opcua-server/latest , https://reference.opcfoundation.org/Core/Part4/v105/docs/5.13.1 ,
+  https://github.com/FreeOpcUa/opcua-asyncio
+- Zenoh 1.10.2, EPL-2.0 or Apache-2.0, 44 direct dependencies. Subscribe per key, queries answered to the asker;
+  congestion control drops or blocks, it does not disconnect. https://docs.rs/crate/zenoh/latest ,
+  https://docs.rs/zenoh/latest/zenoh/qos/enum.CongestionControl.html , https://github.com/eclipse-zenoh/zenoh-python
+- ROS 2: `r2r` 0.9.7 (MIT, services and actions, built in a sourced ROS install), `rclrs` 0.8 (Apache-2.0, "no
+  stability guarantees"). Clients need ROS 2 (the subagent's assumption). QoS mismatch gives no data silently.
+  https://github.com/sequenceplanner/r2r , https://github.com/ros2-rust/ros2_rust
+- Plain DDS: RustDDS (Apache-2.0, incomplete), Cyclone (EPL-2.0 or BSD-3, needs the C library); no
+  request and reply seen. https://github.com/Atostek/RustDDS , https://docs.rs/crate/eclipse-cyclonedds/latest
+- NATS: a broker of its own; disconnects slow consumers. https://docs.nats.io/learn/resilient-clients/slow-consumers
+- Not verified by it: binary sizes, latency, slow-reader behaviour of the OPC UA server, whether a Python ROS
+  client runs without a ROS install.
+
+Round 1's matrix in short: K1, K2 and K10 had ✓ in every cell but ~ R18; K3 ✗ R14, R18 and ~ R11; K4 ✗ R14,
+R18; K5 ~ R10, R14, R18; K6 ✗ R18, ~ R14, ? R11; K7 ✗ R1; K8 and K11 ✗ R10; K9 ✗ R10; K12 not judged.
+
+Round 2's checks. Both: A1's command function gets no readings, so it cannot do the light lift; commands given
+together can be rejected one by one; D1 had ✓ on cells its spike does not build (R5, R6, R13); D2 to D4 are
+transports for D1's handle rather than rivals; A4's ✗ rested on a value, not a requirement, and on no estimate.
+The bias check also: a function block cannot use a front target; missing options (A1 with readings and memory as
+virtual numbers; an all-or-nothing group in the cycle; the offset in a conversion; a latest-value channel per
+target); R12 and R10c name mechanisms; R13 unverified. The rejection check also: D3's "cannot disconnect" cited
+an answer that was no requirement (now R21); A2's ~ R18 had no reason. Changed: the cells and verdicts above;
+open questions 5 to 8.

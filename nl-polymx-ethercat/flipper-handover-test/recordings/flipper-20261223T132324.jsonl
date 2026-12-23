@@ -1,0 +1,7 @@
+{"at": 251442.097596714, "wall": "2026-12-23T13:23:25.054", "signal": "FlipperUp", "value": false, "first": true}
+{"at": 251442.099975953, "wall": "2026-12-23T13:23:25.055", "signal": "FlipperVacuumPresent", "value": false, "first": true}
+{"at": 251442.099991629, "wall": "2026-12-23T13:23:25.055", "signal": "FlipperAtUp", "value": true, "first": true}
+{"at": 251442.100012591, "wall": "2026-12-23T13:23:25.055", "signal": "FlipperAtDown", "value": false, "first": true}
+{"at": 251442.101634267, "wall": "2026-12-23T13:23:25.058", "signal": "FlipperDown", "value": false, "first": true}
+{"at": 251442.104526148, "wall": "2026-12-23T13:23:25.060", "signal": "FlipperVacuum", "value": false, "first": true}
+{"at": 251442.10707383748, "wall": "2026-12-23T13:23:25.063", "signal": "SledRelease", "value": false, "first": true}

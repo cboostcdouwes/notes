@@ -77,7 +77,25 @@ fn take_plate_from_a_client(client: &Client) -> u64 {
     ended - began.unwrap()
 }
 
-fn run(period: Duration, hand_overs: usize) -> (Vec<u64>, Vec<u64>) {
+/// Starts a hand-over through its target and waits for its end; the periods it reports.
+fn started_through(client: &Client, name: &str) -> u64 {
+    let reported = format!("{name}.periods");
+    client.command(name, ON);
+    value_period(client, name, ON);
+    let (mut took, mut ended) = (0, false);
+    while took == 0 || !ended {
+        match client.messages.recv().unwrap() {
+            Message::Value { target, value: Value::Number(periods), .. } if target == reported => {
+                took = periods as u64
+            }
+            Message::Value { target, value, .. } if target == name && value == OFF => ended = true,
+            _ => {}
+        }
+    }
+    took
+}
+
+fn run(period: Duration, hand_overs: usize) -> [Vec<u64>; 3] {
     let mut config = Config::new("spike", period);
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
     let signals = |pick: fn(&(&'static str, &'static str)) -> &'static str| -> Vec<Signal<Channel>> {
@@ -86,6 +104,31 @@ fn run(period: Duration, hand_overs: usize) -> (Vec<u64>, Vec<u64>) {
     };
     config.device(1, "EL1008", Terminals, NoConfig {}, signals(|step| step.1));
     config.device(2, "EL2008", Terminals, NoConfig {}, signals(|step| step.0));
+    // The same hand-over as a function block: a sequence in the cycle, started by a client
+    // through a virtual signal. Counted from the period whose exchange carries its first output.
+    let pairs = STEPS.map(|(output, input)| (config.output(output), config.input(input)));
+    let begin = config.virtual_signal("TakePlateInCycle", false).client_writable();
+    let periods = config.virtual_signal("TakePlateInCycle.periods", 0i32).read_only();
+    config.sequence("TakePlateInCycle", async move |io| {
+        loop {
+            io.until(|io| io.read(begin)).await;
+            // So that the count at the end is a change, also when it is the same as last time.
+            io.set(periods, 0);
+            let mut began = None;
+            for (output, input) in pairs {
+                io.set(output, true);
+                began.get_or_insert(io.period() + 1);
+                io.until(|io| io.read(input) == Some(true)).await;
+            }
+            let took = io.period() - began.unwrap();
+            for (output, input) in pairs {
+                io.set(output, false);
+                io.until(|io| io.read(input) == Some(false)).await;
+            }
+            io.set(periods, took as i32);
+            io.set(begin, false);
+        }
+    });
     let ring = ring![
         SimTerminal::new("EK1100"),
         SimTerminal::new("EL1008"),
@@ -119,41 +162,30 @@ fn run(period: Duration, hand_overs: usize) -> (Vec<u64>, Vec<u64>) {
     client.follow("TakePlate");
     client.follow("TakePlate.periods");
 
-    let mut as_a_behaviour = Vec::new();
-    let mut from_a_client = Vec::new();
+    client.follow("TakePlateInCycle");
+    client.follow("TakePlateInCycle.periods");
+    let mut took: [Vec<u64>; 3] = Default::default();
     for _ in 0..hand_overs {
-        client.command("TakePlate", ON);
-        value_period(&client, "TakePlate", ON);
-        let mut took = 0;
-        loop {
-            match client.messages.recv().unwrap() {
-                Message::Value { target, value: Value::Number(periods), .. }
-                    if target == "TakePlate.periods" =>
-                {
-                    took = periods as u64
-                }
-                Message::Value { target, value, .. } if target == "TakePlate" && value == OFF => break,
-                _ => {}
-            }
-        }
-        as_a_behaviour.push(took);
-        from_a_client.push(take_plate_from_a_client(&client));
+        took[0].push(started_through(&client, "TakePlateInCycle"));
+        took[1].push(started_through(&client, "TakePlate"));
+        took[2].push(take_plate_from_a_client(&client));
     }
     stop.store(true, Ordering::Relaxed);
     machine.join().unwrap();
     cycle.stop();
     cycle.join();
-    (as_a_behaviour, from_a_client)
+    took
 }
 
 #[test]
 fn a_hand_over_as_a_behaviour_and_from_a_client() {
     for (period, hand_overs) in [(Duration::from_millis(10), 10), (Duration::from_millis(1), 200)] {
-        let (behaviour, client) = run(period, hand_overs);
+        let [in_cycle, behaviour, client] = run(period, hand_overs);
         let spread = |took: &[u64]| (*took.iter().min().unwrap(), *took.iter().max().unwrap());
         println!(
-            "period {period:?}, {hand_overs} hand-overs of 4 steps: on the pump thread {:?} periods \
-             (least, most), from a client in the process {:?}",
+            "period {period:?}, {hand_overs} hand-overs of 4 steps, periods (least, most): as a function \
+             block {:?}, on the pump thread {:?}, from a client in the process {:?}",
+            spread(&in_cycle),
             spread(&behaviour),
             spread(&client)
         );

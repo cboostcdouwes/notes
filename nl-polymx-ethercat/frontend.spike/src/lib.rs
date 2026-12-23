@@ -2,6 +2,8 @@
 //! gives each client only what it asked for, keeps the front end's own targets, and runs the
 //! machine's behaviours on that same thread, polled after every published state.
 
+pub mod delivery;
+
 use ethercat_port::{Command, Commands, Description, Event, Outcome, Port, TargetId, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
