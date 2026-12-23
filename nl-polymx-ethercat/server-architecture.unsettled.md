@@ -29,7 +29,11 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know
   about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
   is such a fact.
-- **Idea, not taken up** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
+- **Open** (you, 2026-12-23): "Could there be a generic system for grouping targets? I quite like the idea of
+  having a smaller set of target types." With groups stated in the description, the members of an axis would
+  belong together by declaration, not by name. It changes the port's kinds and values, both axis drivers and
+  the cycle's axis code, and has to be settled before the gRPC crate, whose messages carry those kinds.
+- **Idea that led to it** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
   together, and an axis-command target could keep the move with speed changes; what stays is that the targets
   of one axis belong together by their names only. You: "Alright, maybe it is not a good idea."
 
@@ -61,8 +65,7 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
   The PolyMX machine states 0.0.5's value for it. When the value in the drive differs, the driver saves the new
   one, tells the drive to restart itself (Software Reset, manual 9.9) and stops the start; the next start finds
   the value in place (built 2026-12-23). **Not verified** on a drive: that the software reset makes the saved
-  value active, and what the drive's side of the ring does meanwhile. A changed modulo setting still only stops
-  the start, without the restart.
+  value active, and what the drive's side of the ring does meanwhile. A changed modulo setting does the same (you, 2026-12-23).
 
 ### Where the two drivers differ through the interface
 
@@ -159,7 +162,7 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Built in the trial** (2026-12-23, to be reviewed with the whole): the pump thread, the client handle and the
   abstractions' trait, in `ethercat-frontend`.
 - **Drafted, revised once on your review** (2026-12-23): the new gRPC interface,
-  `grpc-interface.draft/machine.proto`: plain calls (give, read, follow, every), targets by name, the client's
+  `grpc-interface.draft/machine.proto`: plain calls (command, read, follow with a least time between readings), targets by name, the client's
   version in the protocol with 0.0.5's compatibility rule, SDO read and write behind the debug flag. Its open
   points are in the README beside it.
 - **Decided, not built**: the gRPC crate that serves it; the two steps of the switch.

@@ -1185,8 +1185,8 @@ impl Ix7nh {
     }
 
     /// Switches the drive's Modulo function on for a rotary axis, with one
-    /// turn as its factor, and off for every other axis. A change stops the start: until the
-    /// drive's next power-on its position runs as before.
+    /// turn as its factor, and off for every other axis. A change restarts the drive and stops
+    /// the start: until the drive has restarted its position runs as before.
     fn modulo(&self, bus: &mut dyn Startup) -> Result<(), String> {
         let turn = self.inner.turn;
         let mode = if turn.is_some() { MODULO_ABSOLUTE } else { 0 };
@@ -1196,11 +1196,7 @@ impl Ix7nh {
             changed |= keep(bus, &factor)?;
         }
         if changed {
-            return Err(
-                "the drive's Modulo function was changed and saved; it is active after the \
-                 drive's next power-on. Switch the drive off and on, then start again"
-                    .into(),
-            );
+            return Err(restarted(bus, "the drive's Modulo function"));
         }
         Ok(())
     }

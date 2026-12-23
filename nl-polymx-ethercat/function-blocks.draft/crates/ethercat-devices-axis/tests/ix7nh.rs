@@ -374,7 +374,13 @@ fn start_attempt(
     machine: &str,
     prepare: impl FnOnce(&mut SimIx7nh),
 ) -> (Result<(), StartError>, ethercat_realtime::SimHandle) {
-    let config = config(machine);
+    start_attempt_on(config(machine), prepare)
+}
+
+fn start_attempt_on(
+    config: Config,
+    prepare: impl FnOnce(&mut SimIx7nh),
+) -> (Result<(), StartError>, ethercat_realtime::SimHandle) {
     let mut drive = SimIx7nh::new();
     prepare(&mut drive);
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL1008"), drive];
@@ -1527,15 +1533,17 @@ fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyo
 }
 
 #[test]
-fn a_rotary_axis_on_a_drive_without_its_modulo_stored_stops_the_start() {
-    let error = start_on(table(), |_| ()).err().expect("the start fails");
-    assert!(matches!(error, StartError::Bus(_)), "{error:?}");
+fn a_rotary_axis_on_a_drive_without_its_modulo_stored_restarts_the_drive_and_stops_the_start() {
+    let (started, sim) = start_attempt_on(table(), |_| ());
+    assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
+    assert_eq!(sim.with_device::<SimIx7nh, _>(DRIVE, |drive| drive.restarts()), 1);
 }
 
 #[test]
-fn a_linear_axis_on_a_drive_with_a_modulo_stored_stops_the_start() {
-    let error = start(SLIDE, store_modulo).err().expect("the start fails");
-    assert!(matches!(error, StartError::Bus(_)), "{error:?}");
+fn a_linear_axis_on_a_drive_with_a_modulo_stored_restarts_the_drive_and_stops_the_start() {
+    let (started, sim) = start_attempt(SLIDE, store_modulo);
+    assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
+    assert_eq!(sim.with_device::<SimIx7nh, _>(DRIVE, |drive| drive.restarts()), 1);
 }
 
 #[test]

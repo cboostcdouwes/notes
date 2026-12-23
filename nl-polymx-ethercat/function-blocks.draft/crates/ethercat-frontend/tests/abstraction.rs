@@ -13,6 +13,7 @@ use ethercat_realtime::{
 };
 use ethercat_testkit::ring;
 use std::collections::VecDeque;
+use std::time::Duration;
 
 const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
 const TRAVEL: Limits = Limits { min: Some(0), max: Some(600_000) };
@@ -175,7 +176,7 @@ fn started() -> (Clients, Operator, CycleThread, SimHandle) {
     let clients = start(port, vec![Box::new(lift)], ClientLimits::default()).unwrap();
     let lift = clients.description().target("Lift").unwrap();
     let client = clients.client();
-    client.follow(lift);
+    client.follow(lift, Duration::ZERO);
     (clients, Operator { client, lift, light, told: VecDeque::new() }, cycle, sim)
 }
 
@@ -254,4 +255,32 @@ async fn an_abstraction_judges_a_command_by_the_latest_readings() {
     assert_eq!(operator.lifts(AxisCommand::ResetFault).await, Outcome::Applied);
     operator.shows(&[AxisState::Disabled]).await;
     stop(cycle);
+}
+
+#[tokio::test]
+async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands() {
+    let (clients, mut operator, cycle, _sim) = started();
+    assert_eq!(operator.lifts(AxisCommand::Enable).await, Outcome::Applied);
+    operator.shows(&[AxisState::NotHomed]).await;
+    assert_eq!(operator.lifts(AxisCommand::Home).await, Outcome::Applied);
+    operator.shows(&[AxisState::Homing, AxisState::Idle]).await;
+
+    let mut watches = clients.client();
+    let (first_light, apart) = (operator.light[0], 5);
+    watches.follow(first_light, apart * clients.description().period);
+    assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
+    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
+    std::thread::sleep(20 * clients.description().period);
+    stop(cycle);
+    let mut told = Vec::new();
+    while let Some(Message::Reading { reading: Reading { value: Value::Axis(axis), .. }, period, .. }) =
+        watches.next().await
+    {
+        told.push((axis.position, period));
+    }
+    // The present reading, then the light on its way, then where it stands; nothing after.
+    assert!(told.len() >= 4, "{told:?}");
+    assert!(told.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart as u64), "{told:?}");
+    assert!(told.windows(2).all(|pair| pair[1].0 >= pair[0].0), "{told:?}");
+    assert_eq!(told.last().unwrap().0, 20_000);
 }

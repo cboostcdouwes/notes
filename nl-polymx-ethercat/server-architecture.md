@@ -399,18 +399,19 @@ its threads. The communication diagram in *The port* still draws the front end a
 settled.
 
 ```rust
-// Provisional names; from the spike.
+// Provisional names.
 let client = clients.client();                        // one client's connection to the pump
-client.follow("FlipperAtDown");                       // its value now, and every change
-client.every("Sled", 5);                              // its reading every 5 cycles
-let id = client.command("FlipperDown", Value::Digital(true))?;
-for message in &client.messages { /* the outcome of `id`, and the values asked for */ }
+client.follow(flipper_at_down, Duration::ZERO);       // its reading now, and every change
+client.follow(sled, Duration::from_millis(50));       // its reading, no more often than that
+let id = client.command(flipper_down, Value::Digital(true)).await?;
+while let Some(message) = client.next().await { /* the outcome of `id`, and the readings */ }
 ```
 
 - **One pump thread** is the port's one reader. It keeps what each client asked for and gives each only that:
-  the outcomes of its own commands, the changes of the targets it follows, and the readings it asked for every
-  so many cycles. Following starts with the present value. A value that moves all the time, an analog input or
-  a position, reports no changes and is read at an interval. A client that stops reading is disconnected.
+  the outcomes of its own commands and the readings of the targets it follows. Following starts with the
+  present reading; after that a reading comes whenever it differs from the last one sent, but no more often
+  than the client asked. With no time between readings every change comes, a position in every cycle it moves;
+  with a time, the latest value comes when the time is over. A client that stops reading is disconnected.
 - **A client handle** is one client's connection to the pump: it gives commands and receives what it asked for.
   A transport holds one per connection, a machine's own services hold one, a test holds one.
 - **A command is submitted by its caller**, behind a lock that only threads above the port take, held for the

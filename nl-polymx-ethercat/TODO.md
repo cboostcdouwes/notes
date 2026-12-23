@@ -34,12 +34,12 @@
 - [x] Front end: design run ([log](frontend.md)); decided 2026-12-23, to be reviewed
 - [ ] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
 - [x] Front end, generic crate in its final form in the trial: pump, client handle, abstractions ([crate](function-blocks.draft/crates/ethercat-frontend/); 2026-12-23); `SharedPort` is in `old/shared-port.rejected/`
+- [ ] Decide: a generic grouping of targets with fewer kinds (asked 2026-12-23); before the gRPC crate
 - [ ] Review the gRPC interface draft ([machine.proto](grpc-interface.draft/machine.proto), [open points](grpc-interface.draft/README.md))
 - [ ] Front end, gRPC crate in its final form in the trial, after that review
 - [ ] Idea: a generated description file of the machine for client authors (git hook), with the hardware setup; not worked out
 - [x] iX7NH: a changed encoder output setting restarts the drive and stops the start; the laser scanner is wired to that output (2026-12-23)
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile
-- [ ] iX7NH: the modulo setting could use the same restart (it only stops the start today)
 - [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
 - [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
 - [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)

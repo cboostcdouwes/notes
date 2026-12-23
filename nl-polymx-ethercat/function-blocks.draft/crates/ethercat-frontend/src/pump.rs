@@ -19,9 +19,9 @@ type Mail = tokio::sync::mpsc::Sender<Message>;
 pub(crate) enum Request {
     Connect(ClientId, Mail, Arc<AtomicBool>),
     Disconnect(ClientId),
-    Follow(ClientId, TargetId),
+    /// With the fewest periods between two readings of the target.
+    Follow(ClientId, TargetId, u64),
     Unfollow(ClientId, TargetId),
-    Every(ClientId, TargetId, u64),
     /// A command that became no commands is applied.
     Applied(ClientId, CommandId),
 }
@@ -173,25 +173,29 @@ pub fn start(
     let (requests, requested) = std::sync::mpsc::channel();
     let clients = Clients { shared: shared.clone(), requests };
     let pump = Pump {
-        followers: vec![Vec::new(); shared.description.targets.len()],
-        told: vec![None; shared.targets.len()],
+        follows: shared.description.targets.iter().map(|_| Vec::new()).collect(),
         shared,
         clients: HashMap::new(),
-        every: Vec::new(),
         to_send: Vec::new(),
     };
     std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates, requested))?;
     Ok(clients)
 }
 
+/// One client following one target.
+struct Follow {
+    client: ClientId,
+    /// The fewest periods between two readings it is told; 0 and 1 are every change.
+    apart: u64,
+    /// The value it was told last, and in which period.
+    told: (Value, u64),
+}
+
 struct Pump {
     shared: Arc<Shared>,
     clients: HashMap<ClientId, (Mail, Arc<AtomicBool>)>,
     /// Per target of the description, who follows it.
-    followers: Vec<Vec<ClientId>>,
-    /// Per abstraction, the reading its followers were told last.
-    told: Vec<Option<Reading>>,
-    every: Vec<(ClientId, TargetId, u64)>,
+    follows: Vec<Vec<Follow>>,
     /// Commands of the pump's own that found no room yet; sent first at its next wake.
     to_send: Vec<(TargetId, Value)>,
 }
@@ -208,37 +212,25 @@ impl Pump {
             for event in update.events {
                 match event {
                     Event::Outcome { id, outcome, period } => self.outcome(id, outcome, period),
+                    // Every change the port reports reaches those who asked for every change,
+                    // also one that a later change in the same state has undone.
                     Event::Changed { target, value, period } => {
                         let reading = Reading { value, fresh_at: readings[usize::from(target)].fresh_at };
-                        self.tell(target, reading, period);
+                        self.tell(target, reading, period, true);
                     }
                     _ => {}
                 }
             }
-            if update.events_lost > 0 {
-                // Changes were lost below the port: every follower gets the present reading.
-                for target in 0..self.shared.machine_targets {
-                    self.tell(target as TargetId, readings[target], now);
-                }
-            }
-            for front in 0..self.told.len() {
-                let target = (self.shared.machine_targets + front) as TargetId;
-                if self.followers[usize::from(target)].is_empty() {
-                    self.told[front] = None;
+            // What differs from what a follower was told last, and is due: a value the port
+            // reports no changes of, such as a position; a follower with a rate; an
+            // abstraction's reading; and what was lost below the port.
+            for target in 0..self.follows.len() {
+                if self.follows[target].is_empty() {
                     continue;
                 }
-                let reading = self.shared.targets[front].reading(readings);
-                // A change as the port defines one: a position that moves is none.
-                if self.told[front].is_none_or(|told| reading.value.changed(&told.value)) {
-                    self.tell(target, reading, now);
-                }
-                self.told[front] = Some(reading);
-            }
-            for (client, target, periods) in self.every.clone() {
-                if now % periods == 0
-                    && let Some(reading) = self.shared.reading(target, readings)
-                {
-                    self.send(client, Message::Reading { target, reading, period: now });
+                let target = target as TargetId;
+                if let Some(reading) = self.shared.reading(target, readings) {
+                    self.tell(target, reading, now, false);
                 }
             }
             self.send_own();
@@ -263,13 +255,25 @@ impl Pump {
         if let Some((_, disconnected)) = self.clients.remove(&client) {
             disconnected.store(true, Ordering::Relaxed);
         }
-        self.followers.iter_mut().for_each(|of| of.retain(|follower| *follower != client));
-        self.every.retain(|(of, ..)| *of != client);
+        self.follows.iter_mut().for_each(|of| of.retain(|follow| follow.client != client));
     }
 
-    fn tell(&mut self, target: TargetId, reading: Reading, period: u64) {
-        for follower in self.followers[usize::from(target)].clone() {
-            self.send(follower, Message::Reading { target, reading, period });
+    /// Tells the target's followers a reading that differs from what they were told last.
+    /// `reported` is a change the port reported: it goes to those who follow every change.
+    /// Any other goes to a follower once its periods apart have passed.
+    fn tell(&mut self, target: TargetId, reading: Reading, period: u64, reported: bool) {
+        let mut due = Vec::new();
+        for follow in &mut self.follows[usize::from(target)] {
+            let (told, at) = follow.told;
+            let every_change = follow.apart <= 1;
+            let now = if reported { every_change } else { period >= at + follow.apart.max(1) };
+            if now && reading.value != told {
+                follow.told = (reading.value, period);
+                due.push(follow.client);
+            }
+        }
+        for client in due {
+            self.send(client, Message::Reading { target, reading, period });
         }
     }
 
@@ -279,24 +283,17 @@ impl Pump {
                 self.clients.insert(client, (mail, disconnected));
             }
             Request::Disconnect(client) => self.disconnect(client),
-            Request::Follow(client, target) => {
+            Request::Follow(client, target, apart) => {
                 // A target nobody has is followed by nobody.
                 let Some(reading) = self.shared.reading(target, readings) else { return };
                 self.send(client, Message::Reading { target, reading, period: now });
-                let followers = &mut self.followers[usize::from(target)];
-                if !followers.contains(&client) {
-                    followers.push(client);
-                }
+                let follows = &mut self.follows[usize::from(target)];
+                follows.retain(|follow| follow.client != client);
+                follows.push(Follow { client, apart, told: (reading.value, now) });
             }
             Request::Unfollow(client, target) => {
-                if let Some(of) = self.followers.get_mut(usize::from(target)) {
-                    of.retain(|follower| *follower != client);
-                }
-            }
-            Request::Every(client, target, periods) => {
-                self.every.retain(|(of, what, _)| (*of, *what) != (client, target));
-                if periods > 0 {
-                    self.every.push((client, target, periods));
+                if let Some(of) = self.follows.get_mut(usize::from(target)) {
+                    of.retain(|follow| follow.client != client);
                 }
             }
             Request::Applied(client, id) => {

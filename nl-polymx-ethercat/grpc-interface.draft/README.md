@@ -12,9 +12,10 @@ Plain calls, no long call that wraps them (you, 2026-12-23: "if a client is conn
 the machine"):
 
 - **`Describe`**: what the machine has. Targets are named by their names.
-- **`Give`**: one command, or several together; returns at the outcome.
-- **`Read`**: readings now. **`Follow`**: readings at once and on every change, as a stream. **`Every`**:
-  readings every so many cycles, as a stream. A stream ends when its caller ends the call.
+- **`Command`**: one command, or several together; returns at the outcome.
+- **`Read`**: readings now. **`Follow`**: readings at once and whenever one differs from the last sent, with a
+  least time between two readings of a target, as a stream that ends when its caller ends the call. One request
+  where the first drafts had `Follow` and `Every` (you, 2026-12-23).
 - **`Hello`**: whether a client of a given version may command.
 - **`ReadObject`, `WriteObject`**: an SDO read or write, only on a server started for debugging.
 
@@ -31,13 +32,13 @@ A script uses the same calls as any client.
 
 ## What follows from plain calls
 
-- **Each call stands alone.** Two `Give` calls a client sends at the same moment have no order between them. A
+- **Each call stands alone.** Two `Command` calls a client sends at the same moment have no order between them. A
   client that needs an order waits for each outcome, or gives the commands together in one call.
 - **Each stream is its own client of the pump**: one that is not read is ended; the caller's other calls go on.
 
 ## Open points
 
-1. **Where the client's version travels.** The draft has it as a field of `Give` and `WriteObject`. 0.0.5 sends
+1. **Where the client's version travels.** The draft has it as a field of `Command` and `WriteObject`, and asks with `Hello`. 0.0.5 sends
    it as call metadata (`x-api-semver`) on every control call; that would keep today's clients' habit and keep
    the messages smaller.
 2. **Data of a kind the port does not have** (R19) would need a new field in `Value`.

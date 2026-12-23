@@ -29,7 +29,7 @@ impl Default for ClientLimits {
     }
 }
 
-/// What a client is sent: the outcome of its own command, and the readings it asked for.
+/// What a client is sent: the outcome of its own command, and the readings of what it follows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Message {
@@ -171,20 +171,19 @@ impl Client {
         }
     }
 
-    /// From now on the target's reading comes as a message: at once, and on every change. What
-    /// a change is, the port says: a position or an analog input reports none, and is asked
-    /// for with [`every`](Self::every).
-    pub fn follow(&self, target: TargetId) {
-        let _ = self.requests.send(Request::Follow(self.id, target));
+    /// From now on the target's reading comes as a message: at once, and then whenever it
+    /// differs from the last one sent, but no more often than `at_most_every`. With no time
+    /// between them every change comes, a position in every period it moves. With a time, the
+    /// latest value comes when the time is over, and what happened in between does not.
+    /// Following again changes the time.
+    pub fn follow(&self, target: TargetId, at_most_every: Duration) {
+        let period = self.shared.description.period.as_nanos().max(1);
+        let apart = at_most_every.as_nanos().div_ceil(period) as u64;
+        let _ = self.requests.send(Request::Follow(self.id, target, apart));
     }
 
     pub fn unfollow(&self, target: TargetId) {
         let _ = self.requests.send(Request::Unfollow(self.id, target));
-    }
-
-    /// From now on the target's reading comes as a message every `periods` periods; 0 ends it.
-    pub fn every(&self, target: TargetId, periods: u64) {
-        let _ = self.requests.send(Request::Every(self.id, target, periods));
     }
 
     /// The target's reading in the latest published state.

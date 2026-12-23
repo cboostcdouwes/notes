@@ -1915,3 +1915,15 @@ Done: the draft is plain calls now. The iX7NH's manual has a Software Reset (9.9
 start, a failing test first. 0.0.5 has the same problem: it logs "DRIVE POWER CYCLE REQUIRED" and runs on.
 PolyMX's simulated drive now holds the machine's value, as a machine that ran before does. The whole workspace
 passes; the real-bus check is clean.
+
+**One follow with a rate; the version; the modulo restart; groups of targets (2026-12-23).** You: "Could `Follow`
+and `Every` be unified into one request with a rate limit throughout the entire design? Why is the interface
+version in the Hello and Give commands? (Give is a bad name by the way) Give the modulo setting the same
+restart." And while that was being built: "Could there be a generic system for grouping targets? I quite like
+the idea of having a smaller set of target types."
+
+Done: following takes a least time between readings, in the pump, the client handle, the gRPC draft and the
+settled document; readings at an interval are gone as a request of their own. `Give` is `Command` in the draft
+(Claude's choice, alternatives offered). A changed modulo setting restarts the drive and stops the start, two
+failing tests first. A new test hung once in 60 runs, by a race in the test itself (it commanded before it had
+its present reading); fixed, 300 runs clean. The whole workspace passes; the real-bus check is clean.

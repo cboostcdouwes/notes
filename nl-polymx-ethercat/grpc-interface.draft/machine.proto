@@ -16,18 +16,15 @@ service Machine {
 
   // One command, or several to targets of the machine that one cycle takes together. Returns
   // when the outcome is known. A caller that leaves earlier cancels nothing.
-  rpc Give(Commands) returns (Given);
+  rpc Command(Commands) returns (Outcomes);
 
   // The readings of targets in the latest cycle.
   rpc Read(TargetNames) returns (Readings);
 
-  // The readings of targets: at once, and on every change, until the caller ends the call. A
-  // position or an analog input reports no changes: ask for it with `Every`. A caller that
-  // does not read what it is sent has the call ended.
-  rpc Follow(TargetNames) returns (stream Told);
-
-  // The readings of targets every so many cycles, until the caller ends the call.
-  rpc Every(EveryRequest) returns (stream Told);
+  // The readings of targets: at once, and then whenever one differs from what was last sent,
+  // but no more often than the caller asks, until the caller ends the call. A caller that does
+  // not read what it is sent has the call ended.
+  rpc Follow(FollowRequest) returns (stream Told);
 
   // An object of a device's dictionary, read or written outside the cycle. Only on a server
   // started for debugging (`Description.object_access`); refused on any other.
@@ -335,8 +332,8 @@ message Commands {
   repeated TargetValue commands = 2;
 }
 
-// What came of a `Give`.
-message Given {
+// What came of a `Command`.
+message Outcomes {
   oneof is {
     // Applied when every command was, else the first rejection. For an axis, applied says that
     // the drive received the command, not that a move is done.
@@ -347,9 +344,12 @@ message Given {
   uint64 period = 3;
 }
 
-message EveryRequest {
+message FollowRequest {
   repeated string targets = 1;
-  uint64 periods = 2;
+  // The least time between two readings of one target, in milliseconds. 0: every change, and a
+  // position in every cycle it moves. With a time, the latest value comes when the time is
+  // over, and what happened in between does not.
+  uint32 at_most_every_ms = 2;
 }
 
 message Told {

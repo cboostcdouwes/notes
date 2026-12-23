@@ -496,6 +496,14 @@ quiet client is added there; and the design is built in its final form in the tr
 generic crate and a gRPC crate, for one review of the whole code: "Only after the whole final design is settled
 the two separate PRs will be made."
 
+Changes after the review (2026-12-23), each on the user's word and cheap to reverse:
+
+- Following and readings at an interval are one request: a target's reading comes when it differs from the last
+  one sent, no more often than the client asks ("Could `Follow` and `Every` be unified into one request with a
+  rate limit throughout the entire design?"). It meets R13 with one rule.
+- The gRPC interface is plain calls, without a long call around them, and names targets by name
+  (`grpc-interface.draft/`).
+
 **The choice.**
 
 1. **Step sequences are function blocks.** A machine's behaviour of the kind "command, wait for a signal" is a

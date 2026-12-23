@@ -11,6 +11,7 @@ const PERIOD: Duration = Duration::from_millis(5);
 const ON: Value = Value::Digital(true);
 const OFF: Value = Value::Digital(false);
 const OUTPUTS: u16 = 1;
+const EVERY_CHANGE: Duration = Duration::ZERO;
 
 /// A machine of four lamps, with a command queue of `per_period`.
 fn started(limits: ClientLimits, per_period: usize) -> (Clients, CycleThread, SimHandle) {
@@ -68,7 +69,7 @@ async fn following_starts_with_the_present_reading_and_tells_each_change_once() 
     let (clients, cycle, _sim) = machine();
     let mut client = clients.client();
     let followed = lamp(&clients, 0);
-    client.follow(followed);
+    client.follow(followed, EVERY_CHANGE);
     let present = client.next().await.unwrap();
     assert!(matches!(present, Message::Reading { target, reading, .. }
         if target == followed && reading.value == OFF));
@@ -85,7 +86,7 @@ async fn following_starts_with_the_present_reading_and_tells_each_change_once() 
 async fn a_client_is_told_nothing_it_did_not_ask_for() {
     let (clients, cycle, _sim) = machine();
     let (mut watches, mut acts) = (clients.client(), clients.client());
-    watches.follow(lamp(&clients, 0));
+    watches.follow(lamp(&clients, 0), EVERY_CHANGE);
     for number in [1, 2, 0] {
         let id = acts.command(lamp(&clients, number), ON).await.unwrap();
         outcome(&mut acts, id).await;
@@ -103,7 +104,7 @@ async fn after_the_end_of_a_follow_the_outcome_still_comes_and_the_change_does_n
     let (clients, cycle, _sim) = machine();
     let mut client = clients.client();
     let followed = lamp(&clients, 3);
-    client.follow(followed);
+    client.follow(followed, EVERY_CHANGE);
     client.next().await.unwrap();
     client.unfollow(followed);
     let id = client.command(followed, ON).await.unwrap();
@@ -113,26 +114,35 @@ async fn after_the_end_of_a_follow_the_outcome_still_comes_and_the_change_does_n
 }
 
 #[tokio::test]
-async fn readings_at_an_interval_come_every_so_many_periods_until_that_is_ended() {
+async fn with_a_time_between_readings_a_follower_gets_the_latest_value_when_the_time_is_over() {
     let (clients, cycle, _sim) = machine();
-    let mut client = clients.client();
-    client.every(lamp(&clients, 2), 4);
-    let mut periods = Vec::new();
-    while periods.len() < 4 {
-        if let Some(Message::Reading { period, .. }) = client.next().await {
-            periods.push(period);
+    let (mut watches, mut acts) = (clients.client(), clients.client());
+    let followed = lamp(&clients, 2);
+    let apart = 40;
+    watches.follow(followed, apart * PERIOD);
+    // The present reading first, so that the commands below come after it.
+    let mut told = Vec::new();
+    while told.len() < 1 {
+        if let Some(Message::Reading { reading, period, .. }) = watches.next().await {
+            told.push((reading.value, period));
         }
     }
-    assert!(periods.windows(2).all(|pair| pair[1] - pair[0] == 4), "{periods:?}");
-    client.every(lamp(&clients, 2), 0);
-    tokio::task::yield_now().await;
-    std::thread::sleep(12 * PERIOD);
-    stop(cycle);
-    let mut after = 0;
-    while client.next().await.is_some() {
-        after += 1;
+    // On, off, on, well within the time: only the last level is told, when the time is over.
+    for level in [ON, OFF, ON] {
+        let id = acts.command(followed, level).await.unwrap();
+        outcome(&mut acts, id).await;
     }
-    assert!(after <= 1, "{after} readings came after the end");
+    while told.len() < 2 {
+        if let Some(Message::Reading { reading, period, .. }) = watches.next().await {
+            told.push((reading.value, period));
+        }
+    }
+    assert_eq!((told[0].0, told[1].0), (OFF, ON));
+    assert!(told[1].1 - told[0].1 >= apart as u64, "{told:?}");
+    // A value that stands is not told again.
+    std::thread::sleep(2 * apart * PERIOD);
+    stop(cycle);
+    assert_eq!(watches.next().await, None);
 }
 
 #[tokio::test]
@@ -202,8 +212,8 @@ async fn a_client_that_stops_reading_is_disconnected_and_no_other_is_touched() {
     let (clients, cycle, _sim) = started(ClientLimits::default().unread(unread), 64);
     let (mut reads, mut stops_reading) = (clients.client(), clients.client());
     let followed = lamp(&clients, 1);
-    reads.follow(followed);
-    stops_reading.follow(followed);
+    reads.follow(followed, EVERY_CHANGE);
+    stops_reading.follow(followed, EVERY_CHANGE);
     let mut told = 0;
     for round in 0..20 {
         let id = reads.command(followed, Value::Digital(round % 2 == 0)).await.unwrap();
@@ -239,7 +249,7 @@ async fn a_client_that_leaves_cancels_no_command_it_gave() {
 async fn the_end_of_the_realtime_part_ends_every_clients_messages_and_commands() {
     let (clients, cycle, _sim) = machine();
     let mut client = clients.client();
-    client.follow(lamp(&clients, 0));
+    client.follow(lamp(&clients, 0), EVERY_CHANGE);
     client.next().await.unwrap();
     stop(cycle);
     assert_eq!(client.next().await, None);
