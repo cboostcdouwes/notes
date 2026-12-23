@@ -46,6 +46,9 @@ The user's estimate to test: about 50 ms saved per step, about 0.5 s per plate, 
 1 000 plates. Run B against A shows what the split server alone costs or saves; run C against B what the place of
 the steps saves.
 
+By calculation this hand-over saves less, about 0.2 to 0.3 s with both, and a whole plate about 0.8 s:
+see the [second appendix](#appendix-expected-savings-in-the-whole-cycle).
+
 ## Before it can run
 
 - The front end's design (`frontend.md`) and its fast behaviour, built.
@@ -124,3 +127,70 @@ per node, and delays drawn from the samples above. Its docstring says how to run
 
 Its time from the grip to the end of step 7 agrees within 30 ms with the application's own nodes
 ([test](flipper-handover-test/test_handover.py)).
+
+## Appendix: expected savings in the whole cycle
+
+Calculated on 2026-12-23, not measured: [estimate_savings.py](flipper-handover-test/estimate_savings.py) combines the
+measured ROS delays with the poll periods in the deployed code. It assumes 1 ms per gRPC call and a 10 ms server
+cycle. Every fixed wait and every debounce is kept.
+
+- **Events**: the client is told of a change instead of polling for it.
+- **In the server**: the reaction itself also runs there. The figure comes on top of events.
+
+### This hand-over
+
+| Saved, from sled arrival to robot start | Events | In the server | Total | Per 1,000 plates |
+|---|---|---|---|---|
+| 0.3 s stroke | 0.13 s | 0.05 s | 0.18 s | 3 min |
+| 1.2 s stroke | 0.24 s | 0.08 s | 0.32 s | 5 min |
+
+With a short stroke the sled's blow-off minimum hides what is saved after it opens. The real stroke time is not known.
+About half of the events' saving is also there for 0.0.5, if the flipper node publishes its end switches as soon as
+a stroke ends.
+
+### Every place in the cycle that waits on EtherCAT IO
+
+Per plate, in the order of the cycle:
+
+| Place | What it does today | Events | In the server |
+|---|---|---|---|
+| Robot takes from the input stack | Reads its vacuum switch every 20 ms, needs two reads; the robot driver polls the result every 20 ms and stops the arm | 0.01 s | 0 |
+| Robot lets go, 3 times: sled, sled after the flip, output | Reads the vacuum switch every 50 ms until two reads are off; the next stage repeats that before it moves | 0.29 s | 0 |
+| Input stack height after a pick | Three new readings, one per 0.1 s, before the robot leaves the sled | 0.05 s | 0 |
+| Sled at the scan start, twice | Reads the sled's state every 0.1 s; the photo waits for it | 0.10 s | 0 |
+| Flipper takes from the sled | See above, short stroke | 0.13 s | 0.05 s |
+| Robot takes from the flipper | Vacuum opens on the way in; two switch reads 20 ms apart, a 20 ms poll, settle time, then the flipper's release as a ROS command | 0.02 s | 0.01 s |
+| Sled back at load after scan B | Reads the sled's state every 20 ms | 0.01 s | 0 |
+| Robot takes from the sled | As from the input stack; then the sled's release and its end as two ROS commands | 0.01 s | 0.02 s |
+| Stack heights before 7 robot stages | Three sensor reads each | 0.02 s | 0 |
+| Flipper reserved for the robot, twice | Three reads, then a 20 ms poll | 0.03 s | 0 |
+| **Sum** | | **0.67 s** | **0.09 s** |
+
+The sum is an upper limit: the scans run beside the robot's moves, so a saving there counts only where the robot
+waits for the sled.
+
+Not in the sum: every robot stage starts only after a sled and a flipper status measured since the stage began. Both
+are read every 0.2 s, so this can add up to 0.2 s to each of the 8 stages. How much of that hides behind the
+stage's own planning is not known.
+
+The robot letting go is the largest one: with the switch followed continuously, the second check is already answered.
+
+These react to EtherCAT IO too, but save no time: the sled position that starts the laser, and the watch that stops
+the arm when a carried plate comes loose. The watch needs two reads 0.2 s apart, so events would stop the arm sooner.
+
+### Fixed waits on the same places
+
+Neither events nor the server shortens these. They need trials with plates.
+
+| Place | Wait | Most it could save |
+|---|---|---|
+| Robot takes from the sled | Stands still until the sled's blow-off minimum has run. At the flipper that minimum runs while the robot moves away | 1.0 s |
+| Flipper takes from the sled | The robot waits for the sled's blow-off minimum | 0.5 s with a 0.3 s stroke, none from about 0.9 s |
+| Flipper takes from the sled | Vacuum reads ignored at first, then the settle time; the vacuum is there after about 0.04 s | 0.5 s |
+| Robot takes from the flipper and from the sled | Settle time after the vacuum is confirmed, partly beside the check that the arm stands still | 0.3 s each |
+
+### What EtherCAT does not touch
+
+A 52 s plate on 2026-10-08 lost about 8 s between robot motions (application knowledge base, RCM-71): starting
+motion streams, step changes and grips. That run used an older recipe. Part of it is the robot driver's status, which
+comes 5 times per second and which each check that the arm stands still waits for.

@@ -8,8 +8,10 @@ publish = false
 
 [workspace]
 
-[dev-dependencies]
+[dependencies]
 ethercat-port = { path = "../function-blocks.draft/crates/ethercat-port" }
+
+[dev-dependencies]
 ethercat-realtime = { path = "../function-blocks.draft/crates/ethercat-realtime", default-features = false }
 ethercat-devices-beckhoff = { path = "../function-blocks.draft/crates/ethercat-devices-beckhoff" }
 ethercat-testkit = { path = "../function-blocks.draft/crates/ethercat-testkit" }

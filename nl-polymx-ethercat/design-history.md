@@ -93,4 +93,5 @@ Records: `decisions.md`; `device-support-growth.rounds.md` (below: *rounds*, wit
 | What belongs where: clients, front end, realtime part | The user's split, with a plotter as the example | `server-architecture.md` §2; *rounds*, 2026-12-23 |
 | The front end: the pump with its transports; a place for fast behaviour | In a design run, not decided | `frontend.md` |
 | Where a behaviour runs, measured: 2 periods from any thread above the port that is woken, 3 where nothing wakes it; gRPC on one PC about 0.1 ms | Two throwaway measurements in the design run | `frontend.spike/`; `grpc-latency.spike/RESULTS.md` |
+| Behaviours on the pump thread: a spike of the leading front-end design | The user's lean after round 1 of the design run; 240 lines, a four-step hand-over in 10 periods | `frontend.spike/src/lib.rs`; `frontend.md` |
 | A performance test for the final design: the flipper hand-over under 0.0.5 and the split server | The user's example of fast behaviour, written down to run later | `flipper-handover-performance-test.md` |

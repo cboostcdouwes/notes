@@ -102,18 +102,17 @@ Answered by the user on 2026-12-23:
 | R3 | A client's leaving cancels no command it gave: the command meets the guards and the queue as any other | A client can be a script that gives one command and disconnects at once | user, 2026-12-23 | must | yes; for a command that still waits for room when its client is gone "either is fine" |
 | R4 | No command goes ahead of another | The server is not a safety system; a privileged kind of message would make it look like one | user, 2026-12-23 | must | yes |
 | R5 | While the command queue is full a client's command waits, up to a time the machine configures, before it fails | A client should get more latency, not a rejection | user, 2026-12-17 and 2026-12-22 | should | yes |
-| R6 | The outcome of every command that was taken reaches the client that gave it, while that client is there | A client that does not learn the outcome cannot know whether the machine acted | `server-architecture.md` §4 | must | no |
-| R7 | A client that reads slowly, or stops reading, costs no other client anything | | inferred | must | no |
-| R8 | What a client did not get, though it asked for it, is visible to that client | "Loss is always visible" holds below the port (`server-architecture.md` §5) | inferred from §5 | should | no |
-| R9 | Programs on the machine's own computer are served with little delay, at the same time as programs over a network | "It is only an example, if the single transport is fast enough that would be fine too" | user, 2026-12-23 | could | yes. Measured: gRPC between two containers costs about 0.1 ms per round trip, so one way of connecting is fast enough for a period of 1 ms or more (`grpc-latency.spike/RESULTS.md`) |
-| R10 | A machine's behaviour that gains from a fast reaction, but is not critical, has a place in the server outside the realtime part; adding it changes no generic code and needs no review as realtime code | In a client each step costs tens of milliseconds (the flipper hand-over: about ten steps per plate). In the realtime part it does not belong: that part "needs to stay small so that it can handle the guards and cycle functions effectively, and because all code in the realtime system is heavily scrutinized" | user, 2026-12-23 | must | yes |
+| R6 | The outcome of every command that was taken reaches the client that gave it, while that client is there | A client that does not learn the outcome cannot know whether the machine acted | `server-architecture.md` §4; user, round 1 | must | yes |
+| R9 | Programs on the machine's own computer are served with little delay, at the same time as programs over a network | "It is only an example, if the single transport is fast enough that would be fine too" | user, 2026-12-23 | won't | yes: "It's good that the socket alone seems to be sufficient, that would mean only one transport is needed and the design can simplify" (user, 2026-12-23, on the measured 0.1 ms per round trip, `grpc-latency.spike/RESULTS.md`). Comes back when a program needs less delay than a socket gives, or when a network proves too slow for a remote client |
+| R10b | A machine can put behaviour that gains from a fast reaction, and is not critical, in the server outside the realtime part, where it hides a sequence of steps from clients; adding it changes no generic code and needs no review as realtime code. Running such behaviour in a client instead stays possible (replaces R10) | In a client each step costs tens of milliseconds (the flipper hand-over: about ten steps per plate). In the realtime part it does not belong: that part "needs to stay small so that it can handle the guards and cycle functions effectively, and because all code in the realtime system is heavily scrutinized" | user, 2026-12-23; round 1: "One reason for keeping server behavior is that it abstracts away complex sequences or for example the combined axes for clients. I'd say offer both, but a client-only solution could also be evaluated and is not excluded." | must | yes |
 | R11 | Such behaviour reacts to a change, and has its next command taken, clearly faster than a client can: the fewer periods the better; no fixed number | Its gain is the time saved per step: "If each of these could be handled in the server instead and save 50ms ... The cycle would become 0.5s faster" | user, 2026-12-23 | must | yes; measured later by `flipper-handover-performance-test.md`. Fixed waits in a step (debounce, settle time) are not reaction time and are not saved |
-| R12 | What the front end makes of the machine is what clients use: a client does not deal with the calibration of lights or the limits of axes | "clients do not have to worry about things like the exact calibration of lights or limits of axes after that's done" | user, 2026-12-23 | should | yes. Conversions and limits below the port already do part of it; what remains is what spans targets: two axes as one, an offset, a curve |
+| R12 | What the front end makes of the machine is what clients use, as targets in the one description: a client does not deal with the calibration of lights or the limits of axes, and one debug panel serves every machine | "clients do not have to worry about things like the exact calibration of lights or limits of axes after that's done" | user, 2026-12-23 | should | yes. Conversions and limits below the port already do part of it; what remains is what spans targets: two axes as one, an offset, a curve |
 | R13 | A client can get values at an interval, and changes when they happen; a value that moves all the time (an analog input, a position) reports no changes and is read at an interval | Periodic values and edges are two needs (user, 2026-12-15) | user, 2026-12-15, relayed in `composition-layer.md` | should | no |
-| R14 | The generic parts stay small enough to review | The user reviews all code | user, 2026-12-21 | should | no |
-| R15 | Another way of connecting is added without changing what exists | | inferred from R9 | could | no |
+| R14 | The generic parts stay small enough to review | The user reviews all code | user, 2026-12-21; round 1 | should | yes |
+| R15 | Another way of connecting, such as ROS nodes, can be added later without changing what exists | "Other frontends could also work, like ROS nodes, so those are not excluded" | user, round 1 | should | yes |
 | R16 | Clients get no way to state a condition for the server to check: a client that waits for a signal follows that target; a fast reaction is the machine's own code | | user, 2026-12-23 | won't (a condition checked above the port) | yes |
-| R17 | A single signal of the machine can still be driven and read with the front end's abstractions in place | Debugging and calibration | user, 2026-12-23: "One other requirement might be" | should | no |
+| R17 | A single signal of the machine can still be driven and read with the front end's abstractions in place; a command to it and a behaviour's commands both go through, in arrival order | Debugging and calibration | user, 2026-12-23; round 1: "Both go through" | should | yes |
+| R19 | A client gives a behaviour data of a kind the port does not have, such as path nodes; a machine adds calls of its own as an extra layer | The plotter; "in the future there could theoretically be a machine that wants to add its own calls" | user, round 1 | won't (keep room) | yes |
 | R18 | It works soon | "Ideally ASAP" | user, 2026-12-23 | should | yes |
 
 ## Options
@@ -137,8 +136,8 @@ The bias check named three options the map lacked: K10, K11 and K12.
 
 | # | Summary | Fits | Costs | Reversibility | Verdict |
 |---|---|---|---|---|---|
-| K1 | One thread above the port. It reads the port, keeps what each client asked for and gives each only that, calls the machine's own targets (a trait the machine's crate implements), and runs the machine's behaviours on that same thread, polled after every published state | R1, R6 to R8, R10 to R13, R17; a fixed order between behaviours, one whole state per poll, tested by stepping | A behaviour that computes long, hangs or panics stops delivery to every client, and with the events unread the cycle stops taking commands | costly: the client handle and the target trait are what machines and transports are written against | trailing on a tie-break, see *Evaluation* |
-| K2 | As K1 for delivery and for the machine's targets. Behaviours are resident clients: code of the machine's crate that holds the same client handle a transport holds, each on a thread or task of its own | As K1 without its cost; the same behaviour can run outside the server for comparison | Behaviours run beside each other: the order between two is not fixed, and a test waits for a resident instead of stepping it. The machine's targets still run on the delivering thread, so a slow one delays clients | costly, as K1 | runner-up on a tie-break |
+| K1 | (after round 1's answers: leading) One thread above the port. It reads the port, keeps what each client asked for and gives each only that, calls the machine's own targets (a trait the machine's crate implements), and runs the machine's behaviours on that same thread, polled after every published state | R1, R6 to R8, R10 to R13, R17; a fixed order between behaviours, one whole state per poll, tested by stepping | A behaviour that computes long, hangs or panics stops delivery to every client, and with the events unread the cycle stops taking commands | costly: the client handle and the target trait are what machines and transports are written against | leading on a tie-break: the user's lean, the fewest parts; its spike runs |
+| K2 | As K1 for delivery and for the machine's targets. Behaviours are resident clients: code of the machine's crate that holds the same client handle a transport holds, each on a thread or task of its own | As K1 without its cost; the same behaviour can run outside the server for comparison | Behaviours run beside each other: the order between two is not fixed, and a test waits for a resident instead of stepping it. The machine's targets still run on the delivering thread, so a slow one delays clients | costly, as K1 | no design of its own any more: the spike shows that K1's client handle already allows it |
 | K3 | A stack of layers, each with the port's shape on both sides and queues and a thread of its own, under the delivering thread | R12; each layer is a part of its own | With the port as it is, one more period per layer (measured: 3 against 2); additions to the port to remove that and to pass on losses; ids and outcomes translated per layer | costly | trailing (R14, R18; R11 with the port as it is) |
 | K4 | The realtime crate's model run again above the port: sequences, guards, conversions, virtual signals, on the thread that reads the port (J1) or on a cycle of its own (F3) | One way of writing machine code in both places | `Io` (509 lines) and `Config` (383 lines) of the realtime crate made generic over what backs them, or copied; a `set` that can fail, and late | costly | trailing (R14, R18) |
 | K5 | Behaviour as data: a list of steps "command, wait for this change, else", run by the delivering thread; given by the machine's crate (G4, F1). Given by a client (H3, J8) it is what R16 leaves out | The hand-over fits; no executor for code | The plotter's computing does not fit; the step format grows into a language | costly: a format | trailing (R10) |
@@ -146,7 +145,7 @@ The bias check named three options the map lacked: K10, K11 and K12.
 | K7 | Everything to every reader: a broadcast ring or `SharedPort`, each reader filters for itself | Least code | Work per reader for every change, asked for or not | cheap | not applicable (R1, must) |
 | K8 | Nothing in the server: behaviour stays in clients, which are made faster (a local client in Rust) | No design | Every step still crosses a connection and a client's scheduling | cheap | not applicable (R10, must) |
 | K9 | Behaviour as sequences in the realtime part, which has them today | Fastest: one period less | The realtime part grows with every machine's behaviour | cheap | not applicable (R10, must) |
-| K10 | As K2, with one difference: the machine's behaviours are polled by one executor on a behaviours thread, in the order added, once for every published state. A behaviour that computes long gets a thread of its own, as in K2. Proposed by the bias check | As K2; a fixed order and stepping as in K1; a behaviour cannot stop delivery | An executor in the generic crate (the realtime crate's, for sequences, is 85 lines) | costly, as K1 | leading on a tie-break |
+| K10 | As K2, with one difference: the machine's behaviours are polled by one executor on a behaviours thread, in the order added, once for every published state. A behaviour that computes long gets a thread of its own, as in K2. Proposed by the bias check | As K2; a fixed order and stepping as in K1; a behaviour cannot stop delivery | An executor in the generic crate (the realtime crate's, for sequences, is 85 lines) | costly, as K1 | runner-up on a tie-break: its thread and fixed order answer no requirement since round 1's answers |
 | K11 | Behaviour in a process of its own on the same PC, as a fast client. From the bias check (a title of generator F) | A crash of a behaviour is contained; measured: about 0.1 ms per round trip | The machine's abstractions are then in a client too, or in every client | cheap | not applicable (R10, must); its reason is questioned by the measurement, open question 7 |
 | K12 | Delivery by an existing bus or server (OPC UA, Zenoh, DDS) in place of a thread of our own. From the bias check | Interest per client, several ways of connecting and loss reporting exist there | Not researched this round: how R3, R5 and R6 map onto it; whether gRPC is fixed (open question 8) | costly | not judged: open question 8 |
 | U1 | (joins K1, K2: the pump is the one thread that reads the port in both) The user's: a pump thread as in the split proposal's concept, with a possible abstraction layer | | | | see its row |
@@ -228,6 +227,17 @@ Measured, 2026-12-23:
   0.3 ms and single calls of several milliseconds; a stream's message arrives after about 0.1 ms. A Unix socket
   is about a quarter faster than TCP.
 
+- **A spike of K1** (`frontend.spike/src/lib.rs`, 240 lines, made on the user's suggestion after round 1; run by
+  `tests/handover.rs`): one pump thread that reads the port, gives each client only the outcomes of its own
+  commands and the values it follows, keeps targets of the front end's own, and polls the machine's behaviours.
+  A hand-over of four steps, written as straight-line code in 20 lines and started by a client through one
+  target, took 10 periods from its first command's outcome to its last input, in each of 10 runs at 10 ms and
+  200 runs at 1 ms. The same steps given one by one by a client in the process, through the handle a transport
+  would hold, took the same 10 periods in every run. Not in the spike: a target made of two axes, a transport,
+  a bound on a client's queue. Found while writing it: a command to a target of the front end's own waits for
+  the next published state, up to one period, because the port's reader can be woken by nothing else; and the
+  handle for clients is all a resident client needs, so K2 costs no code beyond K1.
+
 The three leaders differ in no cell. What orders them are costs no requirement covers, which may only break a
 tie: K10 has the fixed order and the stepping of K1 and the isolation of K2. Open questions 4 and 5 ask whether
 either is a requirement.
@@ -295,19 +305,19 @@ Harms of the leading K10, a few steps ahead:
 
 ## Open questions
 
-1. Whether a client can give a behaviour something the port's kinds do not cover, such as a batch of path nodes.
-   Decides whether the client handle carries only targets, and what every transport has to carry.
-2. How a client reaches a behaviour and an abstraction: as targets in the one description (J4), or as calls of
-   the machine's own, as 0.0.5's services are.
-3. What happens when a client drives a signal that a behaviour or a machine's target uses at that moment (G7,
-   F5, R17): both go through in arrival order, or one is refused.
-4. Whether behaviours must be testable by stepping, with a fixed order between them. Makes K10's and K1's gain a
-   requirement.
-5. Whether a behaviour may delay or stop the delivery to clients. Makes K10's and K2's gain a requirement.
-6. R6, R7, R8, R13, R14, R15, R17: not verified.
-7. Whether R10 stands as worded now that a connection is measured at about 0.1 ms: must the behaviour be in the
-   server, or is a fast local client enough (K8, K11)?
-8. Whether gRPC is fixed as the way clients connect, and why. Decides whether K12 is researched.
+1. R13: not verified.
+2. A full events queue: the user takes it that it "is marked as a fault, so it would trigger the machine
+   protection fallback". Today it only counts dropped changes and stops the taking of commands; what it triggers
+   is open (`server-architecture.unsettled.md`, section 5). K1 rests on the answer: a hanging behaviour ends
+   there.
+3. Where a command to a target of the front end's own is handled. The user (after the spike): "wouldn't the
+   command go into the queue directly? Could the sending part of the behaviors run through the commanding clients
+   directly, and the receiving part through the pump thread?" To work out in round 2: (a) the target's own
+   code turns the command into the machine's commands on the caller's thread, behind the lock that guards the
+   queue; (b) the whole front end as one locked object that the pump and a commanding thread both step; (c) the
+   port wakes its reader for a request too.
+4. K8 and K11 (behaviour in a client) are to be evaluated, not excluded (R10b).
+5. K12 and ROS nodes: may be searched; "it shouldn't fundamentally change the outcome of the design".
 
 ## Sources
 
@@ -344,10 +354,12 @@ Round 1:
 - [x] Rejection check: findings in the log and the report; verdicts corrected
 - [x] Ranking change: recorded
 - [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings
-- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — in plain text, as this session's hook asks
+- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — first sent as plain text by mistake; asked again through the question tool
 - [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked
 
 ## Rounds
 
 - Round 0 (2026-12-23): the problem confirmed; R1, R3, R9 to R12 and R18 answered; R17 added.
 - Round 1 (2026-12-23): 32 options from four generators, sorted into whole designs. First ranking K2, K1; after the two checks and a measurement on real threads: K10 leads, K2 and K1 behind it on tie-breaks only.
+- After round 1's answers (2026-12-23): stepping is not needed, brief delays are fine, R7 and R8 dropped, R9 a won't, R10 replaced by R10b. K1 leads on the user's lean and its spike; K10 is runner-up; K2 is K1 used another way. K8 and K11 are to be evaluated in round 2.
+- Answers after the spike (2026-12-23): a hanging behaviour on the pump thread is acceptable; a client that stops reading is disconnected; the user asks whether commands to front-end targets can be handled on the caller's thread.

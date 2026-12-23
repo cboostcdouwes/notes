@@ -3,10 +3,13 @@
 ## Replaced requirements
 | # | Requirement | Reason | Source | Replaced by (round) |
 |---|---|---|---|---|
+| R10 | A machine's behaviour that gains from a fast reaction, but is not critical, has a place in the server outside the realtime part; adding it changes no generic code and needs no review as realtime code | In a client each step costs tens of milliseconds; the realtime part has to stay small | user, 2026-12-23 | R10b (1): the server offers the place, a client stays allowed |
 
 ## Dropped requirements
 | # | Requirement | Why it isn't one (user's reason) | Source | Round |
 |---|---|---|---|---|
+| R7 | A client that reads slowly, or stops reading, costs no other client anything | Not chosen when asked which inferred requirements hold; no reason given | inferred | 1 |
+| R8 | What a client did not get, though it asked for it, is visible to that client | As R7 | inferred | 1 |
 
 ## Round 0 (problem formulation, 2026-12-23)
 
@@ -70,3 +73,37 @@ Searches: by the generators only (their sources are in their reports); Claude se
 The user, while round 1 was being written up: "Maybe also consider a machine that runs a client over ethernet
 through a switch? I'm not sure the delays would be any different, but network congestion could play a role in the
 extreme." Recorded as not measured, and as part of what is left of R10's reason.
+
+The user on the round's report: "I'm not sure the skill has run correctly, normally the question tool should be
+used. It's good that the socket alone seems to be sufficient, that would mean only one transport is needed and
+the design can simplify." R9 is a won't from here; U3 (several transports at once) is no longer asked for. The
+questions were asked again through the question tool.
+
+Answers to round 1's questions, through the question tool:
+
+- Behaviour in the server or a fast local client: "One reason for keeping server behavior is that it abstracts
+  away complex sequences or for example the combined axes for clients. I'd say offer both, but a client-only
+  solution could also be evaluated and is not excluded."
+- gRPC fixed: "Other frontends could also work, like ROS nodes, so those are not excluded. You can search for
+  them but it shouldn't fundamentally change the outcome of the design."
+- Data of a machine's own kind: "Later, keep room".
+- How a client reaches what the front end adds: "I would say as targets as would allow for a shared debug panel
+  across all machines, but in the future there could theoretically be a machine that wants to add its own calls
+  as an extra layer."
+- A client driving a signal a behaviour uses: "Both go through".
+- Behaviours testable by stepping: "Not needed".
+- May a behaviour delay delivery: "Brief delays are fine".
+- Inferred requirements that hold: "Outcome reaches its client, Small generic parts, Other front ends later".
+  Not chosen: a slow client harms no one and is told what it missed.
+- The draft of K10: "Not yet". Remark: "I'm leaning towards the behaviors in the pump thread or its equivalent as
+  it seems the simplest design that covers all requirements, maybe try a spike of that?"
+
+After the spike of K1 (`frontend.spike/src/lib.rs`), three more answers through the question tool:
+
+- A behaviour that hangs stops the pump: "It's acceptable, the realtime part is designed so that a full event
+  queue is marked as a fault, so it would trigger the machine protection fallback." Claude's check: that trigger
+  is not built and not decided; it is the open point of the unsettled document's section 5. Told to the user.
+- A client that stops reading: "Disconnect it".
+- A command to a front-end target waiting for the pump's next wake: "I don't think there would be a port between
+  the frontend and the pump thread, wouldn't the command go into the queue directly? Could the sending part of
+  the behaviors run through the commanding clients directly, and the receiving part through the pump thread?"

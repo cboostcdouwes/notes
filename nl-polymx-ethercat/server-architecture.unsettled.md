@@ -127,7 +127,9 @@ Listed for you on 2026-12-17, none asked for:
 
 - **Postponed** (2026-12-22): limits on a virtual signal, and a virtual signal that holds a measurement. A
   measurement that clients write also needs a new kind of target.
-- **Open**: what a full events queue triggers beyond a dropped change being counted.
+- **Open**: what a full events queue triggers beyond a dropped change being counted. The front end's
+  design leans on it (`frontend.md`, open question 2): you expect it to be a fault that triggers the machine
+  protection fallback (2026-12-23); nothing does that today.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.
 
