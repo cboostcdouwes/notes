@@ -19,6 +19,20 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ## 1. The machine file
 
+- **To work out next** (you, 2026-12-23, after the gRPC draft): an axis's limits and conversions "should come
+  from the file", as its setup can; "The function blocks could also come from configuration if the predefined
+  ones have a way to create them." The start parameters (realtime settings, the bus's interface, the front
+  end's limits) have no file either. PolyMX's file as the trial translates it from 0.0.5's three:
+  `polymx-machine.translated.toml`.
+- **Idea, not worked out** (you, 2026-12-23): a description of the machine generated into a file, by a git hook,
+  so that a client's author knows the whole machine without connecting to it; behaviour that the interface does
+  not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know
+  about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
+  is such a fact.
+- **Idea, not taken up** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
+  together, and an axis-command target could keep the move with speed changes; what stays is that the targets
+  of one axis belong together by their names only. You: "Alright, maybe it is not a good idea."
+
 - **Open**: the machine file has no key for an axis's limits and conversion, so a machine states them in code. The
   rest of what it states about an axis can be in the file. Where it reads the numbers from follows from how the front end
   gets its part of the file (section 6).
@@ -43,8 +57,12 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 - No torque limit is declared by the iX7NH driver, and none reaches the drive as a backstop.
 - An axis whose travel is not stated gets no software limit written. Whether the drive's stored one has to
   be switched off is not looked up.
-- Whether anything is wired to the sled drive's encoder output. The PolyMX machine states 0.0.5's value for
-  it.
+- The sled drive's encoder output: the laser scanner is wired to it, "it is very important" (you, 2026-12-23).
+  The PolyMX machine states 0.0.5's value for it. When the value in the drive differs, the driver saves the new
+  one, tells the drive to restart itself (Software Reset, manual 9.9) and stops the start; the next start finds
+  the value in place (built 2026-12-23). **Not verified** on a drive: that the software reset makes the saved
+  value active, and what the drive's side of the ring does meanwhile. A changed modulo setting still only stops
+  the start, without the restart.
 
 ### Where the two drivers differ through the interface
 
@@ -140,7 +158,11 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 
 - **Built in the trial** (2026-12-23, to be reviewed with the whole): the pump thread, the client handle and the
   abstractions' trait, in `ethercat-frontend`.
-- **Decided, not built**: the gRPC crate with the new interface; the two steps of the switch.
+- **Drafted, revised once on your review** (2026-12-23): the new gRPC interface,
+  `grpc-interface.draft/machine.proto`: plain calls (give, read, follow, every), targets by name, the client's
+  version in the protocol with 0.0.5's compatibility rule, SDO read and write behind the debug flag. Its open
+  points are in the README beside it.
+- **Decided, not built**: the gRPC crate that serves it; the two steps of the switch.
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the new gRPC interface and the Python client; with it, how the front end's own targets are
@@ -148,6 +170,8 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Open**: whether gRPC's own buffering hides a client that stopped reading from the pump.
 - **Decided** (you, 2026-12-23): the first step stays minimal, as it is replaced later; no function block for a
   client that goes quiet is added there, though 0.0.5's sessions gave that fallback.
+- **Open**: how clients are supervised in the end (heartbeats). The settled document's section 6 is an example
+  that works with what exists (you, 2026-12-23).
 - **Open**: how a front end is stopped, and what `main` does when it ends.
 - **Open**: an SDO read for a client that does not block a thread.
 - **Open**: how the front end gets what it needs of the machine file (you, 2026-12-17: `main` reads the file

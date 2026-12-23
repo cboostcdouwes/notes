@@ -1,7 +1,6 @@
 ' The overview diagrams of server-architecture.md.
 ' Read from: for 0.0.5, old/ethercat-server-split-architecture-proposal.overview-0.0.5.md (In short);
-' for the crates, function-blocks.draft/crates/*/Cargo.toml and, for the front end, the prototype's
-' ~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc/Cargo.toml;
+' for the crates, function-blocks.draft/crates/*/Cargo.toml; the gRPC crate is decided and not built;
 ' for the start, function-blocks.draft/crates/ethercat-machine-file/examples/clamp.rs.
 ' Only what server-architecture.md states as settled is drawn.
 ' Render: plantuml -tsvg server-overview.puml
@@ -57,7 +56,7 @@ EC <-down-> RING
 @enduml
 
 @startuml server-crates
-title The crates, and what a machine's server crate uses\nAn arrow reads "depends on". Dashed: in tests only. The crate names are provisional
+title The crates, and what a machine's server crate uses\nAn arrow reads "depends on". Dashed arrow: in tests only. Dashed box: not built. The crate names are provisional
 
 skinparam componentStyle rectangle
 skinparam shadowing false
@@ -81,12 +80,13 @@ skinparam database {
 }
 
 package "Machine repo: one per machine" as MR {
-  component "**The machine's server crate**\n\nmain, the list of its device families,\nits function blocks, its machine file" as M #FFF7EB
+  component "**The machine's server crate**\n\nmain, the list of its device families,\nits function blocks, its abstractions,\nits machine file" as M #FFF7EB
 }
 
 package "Generic server: the same for every machine" as GEN {
   component "**ethercat-machine-file**\nmachine file -> configuration" as MF
-  component "**Front end**\nserves clients from the port" as FE
+  component "**ethercat-grpc**\nthe gRPC interface, served\non client handles" as GRPC #FFFFFF;line.dashed
+  component "**ethercat-frontend**\npump thread, client handle,\nthe trait for abstractions" as FE
   component "**Device family crates**\none per vendor or device class\n\nper model: the driver\nand its simulated device" as DEV
   component "**ethercat-testkit**\na test's rig: a configuration on\na simulated ring, stepped by the test" as TK
   component "**ethercat-realtime**\nconfiguration, function blocks, start,\ncycle thread, the bus as an interface\nwith a real and a simulated ring" as RT
@@ -96,7 +96,9 @@ package "Generic server: the same for every machine" as GEN {
 rectangle "EtherCrab" as EC #FFFFFF
 
 M --> MF
+M --> GRPC
 M --> FE
+GRPC --> FE
 M --> DEV
 M --> RT
 M ..> TK
@@ -142,7 +144,7 @@ package "Server process" {
   component "Machine-file utility" as MF
   database "**Configuration**\ndevices, signals,\nfunction blocks, virtual signals" as CFG
 
-  component "**Front end**\nthe protocol and the clients" as FE
+  component "**Front end**\ngRPC, a client handle per client,\nthe pump thread, the machine's abstractions" as FE
   database "**Port**\ncommands down;\nstate and events up;\nSDO reads" as PORT
   package "Realtime part" as RP {
     component "**Cycle thread**\nevery cycle: exchange, decode, commands,\nfunction blocks, encode, publish\n\nowns the drivers and the function blocks;\ntakes no lock" as CY

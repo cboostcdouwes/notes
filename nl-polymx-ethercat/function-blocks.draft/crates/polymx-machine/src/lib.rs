@@ -41,7 +41,15 @@ pub fn simulated_ring(machine: &Machine) -> Result<Vec<Box<dyn SimDevice>>, Stri
         .iter()
         .map(|device| -> Result<Box<dyn SimDevice>, String> {
             Ok(match device.model.as_str() {
-                "iX7NH" => Box::new(SimIx7nh::new()),
+                // As on the machine: the drive already holds the encoder output the file states.
+                "iX7NH" => {
+                    let mut drive = SimIx7nh::new();
+                    if let Some(pulses) = device.config.get("encoder_output_pulses") {
+                        let pulses = pulses.as_integer().ok_or("encoder_output_pulses is no number")?;
+                        drive.store_encoder_output(pulses as u32);
+                    }
+                    Box::new(drive)
+                }
                 "ECOMODUL" => Box::new(SimEcomodul::new()),
                 "EK1960-0000" => Box::new(SimEk1960::new()),
                 "EL6224" => {

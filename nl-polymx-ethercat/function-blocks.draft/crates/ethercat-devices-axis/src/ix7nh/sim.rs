@@ -60,6 +60,8 @@ pub struct SimIx7nh {
     pub max_tx_entries: u8,
     /// Objects written while individual saving (0x240E) was on.
     saved: Vec<(u16, u8)>,
+    /// How often the drive was told to restart itself (Software Reset, manual 9.9).
+    restarts: u32,
     sm2_active: bool,
     sm3_active: bool,
     /// The process data layout `(outputs, inputs)`, fixed when the drive enters SAFE-OP.
@@ -153,6 +155,9 @@ impl SimIx7nh {
         object(0x240C, 0, &3600i32.to_le_bytes());
         object(0x240E, 0, &0u16.to_le_bytes());
         object(0x2422, 0, &10_000u32.to_le_bytes());
+        // Procedure Command Code and Argument.
+        object(0x2700, 0, &0u16.to_le_bytes());
+        object(0x2701, 0, &0u16.to_le_bytes());
         object(0x1C32, 1, &1u16.to_le_bytes());
         object(0x1C33, 1, &1u16.to_le_bytes());
         // The default assignment is the second mapping pair, which this model leaves empty.
@@ -171,6 +176,7 @@ impl SimIx7nh {
             refused: BTreeMap::new(),
             max_tx_entries: MAPPING_ENTRIES,
             saved: Vec::new(),
+            restarts: 0,
             sm2_active: false,
             sm3_active: false,
             layout: (Vec::new(), Vec::new()),
@@ -260,6 +266,16 @@ impl SimIx7nh {
     pub fn power_cycle(&mut self) {
         let factor = f64::from(self.u32_object(0x240C, 0));
         self.modulo = (self.u32_object(0x240B, 0) == 4).then_some(factor);
+    }
+
+    /// Stores an encoder output pulse count in the drive, as a machine that ran before has it.
+    pub fn store_encoder_output(&mut self, pulses: u32) {
+        self.store(0x2422, 0, &pulses.to_le_bytes());
+    }
+
+    /// How often the drive was told to restart itself.
+    pub fn restarts(&self) -> u32 {
+        self.restarts
     }
 
     /// Sets an object as the drive's own tool would, outside the ring.
@@ -521,6 +537,10 @@ impl SimDevice for SimIx7nh {
             self.saved.push(key);
         }
         self.objects.insert(key, data.to_vec());
+        if index == 0x2700 && (self.u32_object(0x2700, 0), self.u32_object(0x2701, 0)) == (9, 1) {
+            self.restarts += 1;
+            self.power_cycle();
+        }
         Ok(())
     }
 

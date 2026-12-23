@@ -368,21 +368,48 @@ fn two_limit_switches_on_one_input_are_refused_before_the_bus_is_touched() {
 
 const ENCODER_OUTPUT: (u16, u8) = (0x2422, 0);
 
+/// The slide's ring with a drive prepared by `prepare`, started without a rig, so that the
+/// drive can be looked at after a start that failed.
+fn start_attempt(
+    machine: &str,
+    prepare: impl FnOnce(&mut SimIx7nh),
+) -> (Result<(), StartError>, ethercat_realtime::SimHandle) {
+    let config = config(machine);
+    let mut drive = SimIx7nh::new();
+    prepare(&mut drive);
+    let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL1008"), drive];
+    let (bus, sim) = ethercat_realtime::SimBus::with_ring(ring, config.period());
+    let realtime = ethercat_realtime::RealtimeConfig::default();
+    (ethercat_realtime::build(config, bus, &realtime).map(drop), sim)
+}
+
 #[test]
-fn stated_encoder_output_pulses_are_saved_individually_and_saving_is_switched_off_again() {
+fn a_changed_encoder_output_is_saved_the_drive_restarted_and_the_start_stopped() {
     let pulses = 2048;
-    let rig = started_on(&slide_with(&format!("encoder_output_pulses = {pulses}")), |_| ());
+    let machine = slide_with(&format!("encoder_output_pulses = {pulses}"));
+    let (started, sim) = start_attempt(&machine, |_| ());
+    // The drive's output runs on the old value until it has restarted: no start with that.
+    assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
     let (index, sub) = ENCODER_OUTPUT;
-    assert_eq!(drive(&rig, |drive| drive.u32_object(index, sub)), pulses);
-    assert_eq!(drive(&rig, |drive| drive.saved().to_vec()), [ENCODER_OUTPUT]);
-    let saving = rig
-        .sim
+    let drive = |f: fn(&mut SimIx7nh) -> u32| sim.with_device::<SimIx7nh, _>(DRIVE, f);
+    assert_eq!(drive(|drive| drive.u32_object(0x2422, 0)), pulses);
+    assert_eq!(sim.with_device::<SimIx7nh, _>(DRIVE, |drive| drive.saved().to_vec()), [(index, sub)]);
+    assert_eq!(drive(|drive| drive.restarts()), 1);
+    let saving = sim
         .sdo_writes()
         .into_iter()
         .rev()
         .find(|(_, index, ..)| *index == 0x240E)
         .expect("individual saving was switched");
     assert_eq!(saving.3, 0u16.to_le_bytes());
+}
+
+#[test]
+fn an_encoder_output_the_drive_already_has_starts_without_a_restart() {
+    let pulses = 2048u32;
+    let machine = slide_with(&format!("encoder_output_pulses = {pulses}"));
+    let rig = started_on(&machine, |drive| drive.store_encoder_output(pulses));
+    assert_eq!(drive(&rig, |drive| (drive.restarts(), drive.saved().len())), (0, 0));
 }
 
 #[test]

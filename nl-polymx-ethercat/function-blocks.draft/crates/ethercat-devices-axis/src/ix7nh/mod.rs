@@ -995,6 +995,30 @@ fn keep(bus: &mut dyn Startup, write: &SdoWrite) -> Result<bool, String> {
     Ok(applied == ApplyResult::Changed)
 }
 
+/// Procedure Command Code and Argument (0x2700, 0x2701), and the code of Software Reset: a
+/// restart of the drive's program, "similar to re-applying the power" (manual 9.9).
+const PROCEDURE: (u16, u16) = (0x2700, 0x2701);
+const SOFTWARE_RESET: u16 = 9;
+
+/// Tells the drive to restart itself, so that a saved setting becomes active. The start that
+/// did this is over: what state the drive's side of the ring is in afterwards is not known.
+/// What the start's error says.
+fn restarted(bus: &mut dyn Startup, what: &str) -> String {
+    let (code, argument) = PROCEDURE;
+    let asked = sdo(bus, argument, 0, 1u16.to_le_bytes())
+        .and_then(|()| sdo(bus, code, 0, SOFTWARE_RESET.to_le_bytes()));
+    match asked {
+        Ok(()) => format!(
+            "{what} was changed and saved, and the drive was told to restart itself to take it; \
+             start again"
+        ),
+        Err(error) => format!(
+            "{what} was changed and saved, and the drive did not take the restart ({error}); \
+             switch the drive off and on, then start again"
+        ),
+    }
+}
+
 /// A write the start goes on without. A refusal is logged with its object, so that a start-up
 /// log names every write the drive did not take.
 fn tolerated(bus: &mut dyn Startup, index: u16, sub: u8, bytes: &[u8], what: &str) {
@@ -1143,7 +1167,10 @@ impl Ix7nh {
         self.assign_inputs(bus)?;
         if let Some(pulses) = self.config.encoder_output_pulses {
             let note = "encoder output pulses per motor revolution";
-            keep(bus, &kept(0x2422, SdoKind::U32, pulses.into(), note))?;
+            // Something is wired to that output, so the old pulse count must not go on.
+            if keep(bus, &kept(0x2422, SdoKind::U32, pulses.into(), note))? {
+                return Err(restarted(bus, "the encoder output's pulse count"));
+            }
         }
 
         tolerated(bus, 0x6067, 0, &self.position_window.to_le_bytes(), "position window");

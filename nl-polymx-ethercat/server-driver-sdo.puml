@@ -1,0 +1,39 @@
+' A driver's SDO transfer while the cycle runs, step by step.
+' Read from function-blocks.draft/crates/ethercat-realtime/src: cycle/mod.rs, device.rs,
+' runtime/{mailbox,device_mail}.rs, bus/mod.rs.
+' Render: plantuml -tsvg server-driver-sdo.puml
+
+@startuml server-driver-sdo
+title A driver's SDO while the cycle runs\nThe cycle thread never waits: it asks in one cycle and gets the answer in a later one
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 200
+skinparam nodesep 60
+skinparam ranksep 70
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #FFE9D6
+  BorderColor #A7793F
+}
+left to right direction
+
+component "**Cycle thread**\na driver asks in decode or apply:\nio.sdo_read, io.sdo_write" as CY
+database "**Transfers**\nbounded queue,\none slot per device" as TR
+component "**Mailbox thread**\nmay block; one SDO at a time,\nthe drivers' before the clients'" as MB
+component "**Bus mailbox**\nthe SDO on the ring" as BM #FFFFFF
+database "**Answers**\nbounded queue,\none slot per device" as AN
+
+CY -[#D9730D,bold]-> TR : **1** queued;\nwakes the mailbox thread
+TR -[#D9730D,bold]-> MB : **2**
+MB -[#D9730D,bold]-> BM : **3** blocks until answered\nor timed out
+MB -[#D9730D,bold]-> AN : **4**
+AN -[#D9730D,bold]-> CY : **5** a later cycle, after decode\nand before the commands:\nDevice::sdo_done
+
+@enduml

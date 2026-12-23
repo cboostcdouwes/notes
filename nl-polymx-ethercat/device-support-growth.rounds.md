@@ -1871,3 +1871,47 @@ work out how the machine writes and receives the configuration, what exists curr
 configuration for the PolyMX machine look like?" Built: `ethercat-frontend` in the trial (pump, client handle,
 abstractions), with a test per rule; `SharedPort` moved to `old/shared-port.rejected/`. Not built yet: the gRPC
 crate. The whole workspace passes; the real-bus check is clean.
+
+**gRPC draft, diagrams, section 6, configuration from the file (2026-12-23).** You: "Draft the gRPC interface.
+Update the diagrams in the architecture document. I would name section 6 "a client that goes quiet: an example"
+as we have not fully settled how heartbeats or client supervision will work in the end, the current system works
+but could potentially also be changed later. One idea I was thinking of is automatic generation of machine
+documentation: in the redesign a client would have to connect to the machine to find out about its capabilities,
+so writing a description file through a git hook would mean clients can be sure they know the whole system
+before implementing anything. Behavior of the system that is not apparent from the interface would also live in
+the same place." On `increments_per_revolution = 8000` and `encoder_output_pulses = 1024`: "These seem
+suspiciously similar." On limits, conversions and the axis setup living in code: "These should come from the file,
+and will be handled after the gRPC draft. The function blocks could also come from configuration if the
+predefined ones have a way to create them."
+
+Done: `grpc-interface.draft/machine.proto` with its open points; the communication, crates and runtime diagrams
+redrawn with the pump thread, the client handle and the two front-end crates; section 6 renamed and marked as an
+example; clients reach the SDO read path through `Clients::mailbox`.
+
+**The gRPC draft reviewed once; the SDO diagram; two ideas (2026-12-23).** You, on `Connect`: "If a client sends
+this command, isn't it already connected? Remove the separate `Command` and `Read` calls, a bash script would
+just use the normal calls and should not get special functions in the protocol." On the draft's points: "1. This
+will have to be added to the gRPC protocol 2. I think the speed would barely matter, it's probably better to
+stick to names only. 3. good 4. Add the SDO write too". "The communication of the driver SDO transfer is quite
+messy in the diagram in section 5." On the sled drive's encoder output: "The laser scanner is wired to it; it is
+very important." "For the documentation idea, the general hardware setup would be described too, not just what
+is in the function blocks; sometimes clients need to know about the hardware to know how to implement a
+function. Another idea: could axes be a collection of targets? Would that simplify the unit conversion and gRPC
+interface?"
+
+Done: the draft revised (the long call is `Operate` for now, name open); the driver's SDO has a diagram of its
+own, `server-driver-sdo.puml`, and the communication diagram shows only that the path exists.
+
+**No long call; the drive restarted; axes stay as they are (2026-12-23).** You: "I don't think `Operate` needs to
+exist at all, if a client is connected it is already operating the machine. "compatible" is defined
+semantically, 0.0.5 has a function for it, use that." On the encoder output: "Can it automatically restart the
+drive? Otherwise stop the start. Does the same problem exist in 0.0.5?" On axes as a collection of targets: a
+move "could possibly be a grouped set of commands"; a move with speed changes: "could a target still support
+that, if it is an `AxisCommand` target, for example?"; and on the targets of one axis belonging together by name
+only: "Alright, maybe it is not a good idea."
+
+Done: the draft is plain calls now. The iX7NH's manual has a Software Reset (9.9; 0x2700 = 9 with 0x2701 = 1),
+"similar to re-applying the power"; the driver uses it after saving a changed encoder output and stops that
+start, a failing test first. 0.0.5 has the same problem: it logs "DRIVE POWER CYCLE REQUIRED" and runs on.
+PolyMX's simulated drive now holds the machine's value, as a machine that ran before does. The whole workspace
+passes; the real-bus check is clean.

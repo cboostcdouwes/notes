@@ -3,8 +3,8 @@
 use crate::client::{ClientLimits, Clients, Message};
 use crate::targets::FrontTarget;
 use ethercat_port::{
-    Command, CommandId, Commands, Description, Event, Outcome, Port, Reading, Reason, State,
-    TargetId, Updates, Value,
+    Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason,
+    State, TargetId, Updates, Value,
 };
 use std::collections::HashMap;
 use std::io;
@@ -56,6 +56,7 @@ pub(crate) struct Shared {
     /// The latest published state.
     state: Mutex<Arc<State>>,
     targets: Vec<Box<dyn FrontTarget>>,
+    pub(crate) mailbox: Mailbox,
     pub(crate) limits: ClientLimits,
     pub(crate) next_client: AtomicU64,
     /// Told at every published state, when the cycle has emptied the command queue.
@@ -149,7 +150,7 @@ pub fn start(
     targets: Vec<Box<dyn FrontTarget>>,
     limits: ClientLimits,
 ) -> io::Result<Clients> {
-    let Port { description, commands, updates, .. } = port;
+    let Port { description, commands, updates, mailbox } = port;
     let machine_targets = description.targets.len();
     let mut with_front = (*description).clone();
     with_front.targets.extend(targets.iter().map(|target| target.info()));
@@ -163,6 +164,7 @@ pub fn start(
         // Before the first published state: the one the cycle started with.
         state: Mutex::new(Arc::new(updates.last().clone())),
         targets,
+        mailbox,
         limits,
         next_client: AtomicU64::new(0),
         room: Notify::new(),

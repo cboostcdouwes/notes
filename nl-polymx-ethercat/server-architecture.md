@@ -140,11 +140,16 @@ The port is the one interface between the realtime part and a front end. It has 
 cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
 outcome to the client that sent the command, are that front end's work.
 
-How the threads communicate. The front end is drawn dashed, as it was before it was decided (*The front end*). The orange path is a driver's
-SDO while the cycle runs: the driver asks without waiting, the mailbox thread carries the transfer out, and
-the driver gets the answer in a later cycle. Nothing on that path blocks or allocates on the cycle thread.
+How the threads communicate. The front end's parts are in *The front end*; its gRPC transport is not built and
+is drawn dashed.
 
 ![](server-communication.svg)
+
+A driver's SDO while the cycle runs: the driver asks without waiting, the mailbox thread carries the transfer
+out, and the driver gets the answer in a later cycle. Nothing on that path blocks or allocates on the cycle
+thread.
+
+![](server-driver-sdo.svg)
 
 What crosses:
 
@@ -389,7 +394,8 @@ For the port as a whole:
 ## The front end
 
 Decided on 2026-12-23 (`frontend.md` has the options, the measurements and the reasons). The generic part is
-built in the trial (`ethercat-frontend`); the gRPC part is not. The communication diagram in *The port* still draws the front end as not
+built in the trial (`ethercat-frontend`); the gRPC part is not. The communication diagram in *The port* shows
+its threads. The communication diagram in *The port* still draws the front end as not
 settled.
 
 ```rust
@@ -440,7 +446,10 @@ per layer with a port on both sides: with the port as it is, each such layer cos
 
 ## TODO: section about the new gRPC interface and the Python client
 
-## 6. A client that goes quiet
+## 6. A client that goes quiet: an example
+
+An example of what function blocks can do, not a settled design: how clients are supervised in the end is open.
+What follows works with what exists and may be replaced.
 
 The generic server does nothing when a client goes quiet: outputs and virtual signals keep their values.
 Whether anything is supervised, and what its fallback is, is the machine's choice, and a machine that wants it

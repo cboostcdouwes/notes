@@ -2,7 +2,7 @@
 
 use crate::pump::{Request, Shared};
 use derive_setters::Setters;
-use ethercat_port::{CommandId, Description, Outcome, Reading, Reason, TargetId, Value};
+use ethercat_port::{CommandId, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -77,6 +77,11 @@ impl Clients {
     /// place in this list.
     pub fn description(&self) -> &Arc<Description> {
         &self.shared.description
+    }
+
+    /// Reads of the devices' objects, outside the cycle.
+    pub fn mailbox(&self) -> &Mailbox {
+        &self.shared.mailbox
     }
 
     pub fn client(&self) -> Client {
