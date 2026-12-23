@@ -17,8 +17,12 @@ const UNREAD: usize = 1024;
 /// A target the machine's crate makes of the machine's targets.
 pub trait FrontTarget: Send + Sync {
     /// The commands that carry out a command to this target, taken by one cycle together. Runs
-    /// on the caller's thread.
-    fn commands(&self, value: Value) -> Result<Vec<(TargetId, Value)>, Reason>;
+    /// on the caller's thread, with the readings of the latest published state.
+    fn commands(&self, value: Value, readings: &[Value]) -> Result<Vec<(TargetId, Value)>, Reason>;
+    /// What is sent when one of those commands was rejected and another was applied.
+    fn after_a_rejection(&self) -> Vec<(TargetId, Value)> {
+        Vec::new()
+    }
     /// Its value, made of the latest readings. Runs on the pump thread, only while a client
     /// follows the target.
     fn value(&self, readings: &[Value]) -> Value;
@@ -35,8 +39,11 @@ enum Waiter {
 /// A front target's command whose parts are under way: applied when every part is.
 struct Joined {
     left: usize,
+    applied: usize,
     outcome: Outcome,
     client: Mail,
+    /// The front target the command was for, if it was for one.
+    front: Option<String>,
 }
 
 struct Shared {
@@ -45,6 +52,8 @@ struct Shared {
     commands: Mutex<(Commands, u64)>,
     waiters: Mutex<HashMap<u64, Waiter>>,
     joined: Mutex<HashMap<u64, Joined>>,
+    /// The readings of the latest published state, for a front target's commands.
+    readings: Mutex<Vec<Value>>,
     targets: HashMap<String, Box<dyn FrontTarget>>,
 }
 
@@ -77,6 +86,7 @@ impl Client {
     /// Gives a command; its outcome comes as a message with the id returned.
     pub fn command(&self, name: &str, value: Value) -> u64 {
         let shared = &self.shared;
+        let readings = shared.readings.lock().unwrap().clone();
         let mut commands = shared.commands.lock().unwrap();
         let mut next_id = || {
             commands.1 += 1;
@@ -85,7 +95,7 @@ impl Client {
         let id = next_id();
         let parts = match (shared.description.target(name), shared.targets.get(name)) {
             (Some(target), _) => Ok(vec![(target, value)]),
-            (None, Some(front)) => front.commands(value),
+            (None, Some(front)) => front.commands(value, &readings),
             (None, None) => Err(Reason::UnknownTarget),
         };
         let parts = match parts {
@@ -102,7 +112,13 @@ impl Client {
             .collect();
         let mut waiters = shared.waiters.lock().unwrap();
         waiters.extend(parts.iter().map(|part| (part.id, Waiter::Part(id))));
-        let joined = Joined { left: parts.len(), outcome: Outcome::Applied, client: self.mail.clone() };
+        let joined = Joined {
+            left: parts.len(),
+            applied: 0,
+            outcome: Outcome::Applied,
+            client: self.mail.clone(),
+            front: shared.targets.contains_key(name).then(|| name.to_owned()),
+        };
         shared.joined.lock().unwrap().insert(id, joined);
         commands.0.submit_all(&parts).expect("room in the command queue");
         id
@@ -122,6 +138,8 @@ pub fn pump(port: Port, targets: Vec<(&'static str, Box<dyn FrontTarget>)>) -> C
         commands: Mutex::new((commands, 0)),
         waiters: Mutex::default(),
         joined: Mutex::default(),
+        // Before the first published state: the readings the cycle started with.
+        readings: Mutex::new(updates.last().readings.iter().map(|r| r.value).collect()),
         targets: targets.into_iter().map(|(name, target)| (name.to_owned(), target)).collect(),
     });
     let (requests, requested) = mpsc::channel();
@@ -139,6 +157,8 @@ pub fn pump(port: Port, targets: Vec<(&'static str, Box<dyn FrontTarget>)>) -> C
         while let Some(update) = updates.wait() {
             let now = update.state.period;
             let readings: Vec<Value> = update.state.readings.iter().map(|r| r.value).collect();
+            shared.readings.lock().unwrap().clone_from(&readings);
+            let mut to_stop = Vec::new();
             for event in update.events {
                 match event {
                     Event::Outcome { id, outcome, period } => {
@@ -149,12 +169,19 @@ pub fn pump(port: Port, targets: Vec<(&'static str, Box<dyn FrontTarget>)>) -> C
                         let mut joined = shared.joined.lock().unwrap();
                         let whole = joined.get_mut(&of).expect("a part has its whole");
                         whole.left -= 1;
-                        if whole.outcome == Outcome::Applied {
-                            whole.outcome = outcome;
+                        match outcome {
+                            Outcome::Applied => whole.applied += 1,
+                            _ if whole.outcome == Outcome::Applied => whole.outcome = outcome,
+                            _ => {}
                         }
                         if whole.left == 0 {
                             let whole = joined.remove(&of).expect("just seen");
                             let outcome = whole.outcome;
+                            if let (Some(front), true) = (&whole.front, outcome != Outcome::Applied)
+                                && whole.applied > 0
+                            {
+                                to_stop.extend(shared.targets[front].after_a_rejection());
+                            }
                             let _ = whole.client.try_send(Message::Outcome { id: of, outcome, period });
                         }
                     }
@@ -164,6 +191,17 @@ pub fn pump(port: Port, targets: Vec<(&'static str, Box<dyn FrontTarget>)>) -> C
                     }
                     _ => {}
                 }
+            }
+            if !to_stop.is_empty() {
+                let mut commands = shared.commands.lock().unwrap();
+                let parts: Vec<Command> = to_stop
+                    .into_iter()
+                    .map(|(target, value)| {
+                        commands.1 += 1;
+                        Command { id: commands.1, target, value }
+                    })
+                    .collect();
+                commands.0.submit_all(&parts).expect("room in the command queue");
             }
             for Request::Follow(name, mail) in requested.try_iter() {
                 let present = match shared.description.target(&name) {
@@ -179,10 +217,11 @@ pub fn pump(port: Port, targets: Vec<(&'static str, Box<dyn FrontTarget>)>) -> C
             }
             for (name, last) in &mut told {
                 let value = shared.targets[name].value(&readings);
-                if value != *last {
-                    *last = value;
+                // A change as the port defines one: a position that moves is none.
+                if value.changed(last) {
                     tell(&mut followers, name, value, now);
                 }
+                *last = value;
             }
         }
     })

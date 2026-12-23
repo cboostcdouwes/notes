@@ -131,9 +131,10 @@ Its time from the grip to the end of step 7 agrees within 30 ms with the applica
 
 ### The recorder
 
-[record_flipper.py](flipper-handover-test/record_flipper.py) only reads: it records the flipper's strokes, vacuum and
-the sled's blow-off whenever the machine makes them, and prints their times. Its docstring says how to run it and how
-exact it is. It has run against a simulated server only. Its stroke times replace the assumed ones in the estimates.
+[record_cycle.py](flipper-handover-test/record_cycle.py) only reads: it records the inputs, the valves of the flipper,
+the robot gripper and the sled, the sled's starts and stops and the stack distances whenever the machine changes them,
+and prints the times between them. Its docstring says how to run it and how exact it is. Its times replace the assumed
+ones in the estimates. The robot's own motion and the photo are not in it: the EtherCAT server does not see them.
 
 ## Appendix: expected savings in the whole cycle
 

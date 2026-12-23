@@ -106,14 +106,15 @@ Answered by the user on 2026-12-23:
 | R9 | Programs on the machine's own computer are served with little delay, at the same time as programs over a network | "It is only an example, if the single transport is fast enough that would be fine too" | user, 2026-12-23 | won't | yes: "It's good that the socket alone seems to be sufficient, that would mean only one transport is needed and the design can simplify" (user, 2026-12-23, on the measured 0.1 ms per round trip, `grpc-latency.spike/RESULTS.md`). Comes back when a program needs less delay than a socket gives, or when a network proves too slow for a remote client |
 | R10c | A machine's behaviour of the kind "command, wait for a signal" is written as a function block. Behaviour that computes or allocates, which a function block may not, gets a place in the front end later, as an optional module (replaces R10b) | Measured: 7 periods as a function block against 10 in the front end, and nothing has to be built; the plotter's making of moves does not fit a function block | user, 2026-12-23: "That sounds good" to Claude's recommendation | must for function blocks; won't for now for the front-end module (keep room, R20) | yes |
 | R11 | Such behaviour reacts to a change, and has its next command taken, clearly faster than a client can: the fewer periods the better; no fixed number | Its gain is the time saved per step: "If each of these could be handled in the server instead and save 50ms ... The cycle would become 0.5s faster" | user, 2026-12-23 | must | yes; measured later by `flipper-handover-performance-test.md`. Fixed waits in a step (debounce, settle time) are not reaction time and are not saved |
-| R12 | What the front end makes of the machine is what clients use, as targets in the one description: a client does not deal with the calibration of lights or the limits of axes, and one debug panel serves every machine | "clients do not have to worry about things like the exact calibration of lights or limits of axes after that's done" | user, 2026-12-23 | should | yes. Conversions and limits below the port already do part of it; what remains is what spans targets: two axes as one, an offset, a curve |
-| R13 | A client can get values at an interval, and changes when they happen; a value that moves all the time (an analog input, a position) reports no changes and is read at an interval | Periodic values and edges are two needs (user, 2026-12-15) | user, 2026-12-15, relayed in `composition-layer.md` | should | no |
+| R12 | What the front end makes of the machine is what clients use: a client does not deal with the calibration of lights or the limits of axes. One debug panel serves every machine by showing the machine's own signals; showing abstracted parts is not in scope for now | "clients do not have to worry about things like the exact calibration of lights or limits of axes after that's done" | user, 2026-12-23 | should | yes. Conversions and limits below the port already do part of it; what remains is what spans targets: two axes as one, an offset, a curve |
+| R13 | A client can get values at an interval, and changes when they happen; a value that moves all the time (an analog input, a position) reports no changes and is read at an interval | Periodic values and edges are two needs (user, 2026-12-15) | user, 2026-12-15, relayed in `composition-layer.md`; round 2: "Yes, at an interval" | should | yes |
 | R14 | The generic parts stay small enough to review | The user reviews all code | user, 2026-12-21; round 1 | should | yes |
 | R15 | Another way of connecting, such as ROS nodes, can be added later without changing what exists | "Other frontends could also work, like ROS nodes, so those are not excluded" | user, round 1 | should | yes |
 | R16 | Clients get no way to state a condition for the server to check: a client that waits for a signal follows that target; a fast reaction is the machine's own code | | user, 2026-12-23 | won't (a condition checked above the port) | yes |
 | R17 | A single signal of the machine can still be driven and read with the front end's abstractions in place; a command to it and a behaviour's commands both go through, in arrival order | Debugging and calibration | user, 2026-12-23; round 1: "Both go through" | should | yes |
 | R20 | Behaviours are optional: a machine that uses none pays nothing for them, and the code without them stays simple; they are a module of their own | "so that any machine that does not use it does not suffer the costs, and so the the code without it stays simple. Make sure behaviors are in their own module" | user, 2026-12-23 | must | yes |
 | R21 | A client that stops reading its messages is disconnected; that ends what it was owed (R6) | The user's choice over an unbounded queue and over keeping only the latest value | user, 2026-12-23 | should | yes |
+| R22 | Abstractions are not realtime code: they live above the port. A command to one that becomes several is not "all or none": when a part is rejected the others are stopped afterwards, as 0.0.5 does. A function block does not use them | "I don't think the realtime system is a good place for such abstractions as they can quickly become quite complex" | user, round 2 | must | yes |
 | R19 | A client gives a behaviour data of a kind the port does not have, such as path nodes; a machine adds calls of its own as an extra layer | The plotter; "in the future there could theoretically be a machine that wants to add its own calls" | user, round 1 | won't (keep room) | yes |
 | R18 | It works soon | "Ideally ASAP" | user, 2026-12-23 | should | yes |
 
@@ -151,13 +152,13 @@ The bias check named three options the map lacked: K10, K11 and K12.
 | K11 | Behaviour in a process of its own on the same PC, as a fast client. From the bias check (a title of generator F) | A crash of a behaviour is contained; measured: about 0.1 ms per round trip | The machine's abstractions are then in a client too, or in every client | cheap | not applicable (R10, must); its reason is questioned by the measurement, open question 7 |
 | K12 | Delivery by an existing bus or server (OPC UA, Zenoh, DDS) in place of a thread of our own. From the bias check | Interest per client, several ways of connecting and loss reporting exist there | Not researched this round: how R3, R5 and R6 map onto it; whether gRPC is fixed (open question 8) | costly | not judged: open question 8 |
 | D1 | Delivery by a pump thread of our own, a client handle, and one transport crate that carries the handle's requests and messages over gRPC (round 2; the delivery part of K1) | R1, R3 to R6, R13, R15; spiked in 191 lines with A1 | The transport and its protocol are still to write | costly: the handle; one-way: the protocol clients speak | leading for the handle; as the first transport, gRPC against D2 to D4 is the fair comparison, see *Evaluation* |
-| D2 | Delivery by an OPC UA server in the process (`async-opcua`), fed by a reader thread of our own | Description, subscriptions with intervals and method calls exist in the standard; Python client exists | Node tree, feeding of changes, holding a call until its outcome, the wait on a full queue; server pre-1.0, MPL-2.0, Python client LGPL-3.0; drops gRPC | one-way: the protocol clients speak | trailing (R14, R18) |
-| D3 | Delivery by Zenoh, fed by a reader thread of our own | Publish and subscribe per target, queries for commands, shared memory and TCP; EPL-2.0 or Apache-2.0 | Key scheme, encoding, command handling, readings at an interval, the wait on a full queue; it cannot disconnect a client that stops reading; 44 direct dependencies; drops gRPC | one-way: the protocol clients speak | trailing (R14, R18) |
-| D4 | The front end as a ROS 2 node (`r2r`), fed by a reader thread of our own | Services or actions for commands, a topic per target; the QC application is built of ROS 2 nodes | Every client has to be a ROS 2 participant; a message package; QoS mismatches give no data without an error; drops gRPC | one-way: the protocol clients speak | trailing (R14, R18); stays possible later as a second front end on D1's handle (R15) |
-| A1 | Abstractions as targets of the front end's own: a trait the machine's crate implements per target. A command is turned into the machine's commands on the caller's thread and goes into the queue as one; its value is made of readings on the pump thread while a client follows it (the user's split; round 2; U2, G8, H6) | R12, R17; spiked: one command to a target of two outputs has its outcome as fast as one to a single output | The description clients get has to include these targets; a target that needs memory of its own does not fit | costly: the trait is what machines are written against | leading, not yet shown on the light lift; A4 is close and waits on open questions 5 to 7 |
+| D2 | Delivery by an OPC UA server in the process (`async-opcua`), fed by a reader thread of our own | Description, subscriptions with intervals and method calls exist in the standard; Python client exists | Node tree, feeding of changes, holding a call until its outcome, the wait on a full queue; server pre-1.0, MPL-2.0, Python client LGPL-3.0; drops gRPC | one-way: the protocol clients speak | level with D1 in the cells; behind it on tie-breaks, see *Evaluation* |
+| D3 | Delivery by Zenoh, fed by a reader thread of our own | Publish and subscribe per target, queries for commands, shared memory and TCP; EPL-2.0 or Apache-2.0 | Key scheme, encoding, command handling, readings at an interval, the wait on a full queue; it cannot disconnect a client that stops reading; 44 direct dependencies; drops gRPC | one-way: the protocol clients speak | trailing (R21) |
+| D4 | The front end as a ROS 2 node (`r2r`), fed by a reader thread of our own | Services or actions for commands, a topic per target; the QC application is built of ROS 2 nodes | Every client has to be a ROS 2 participant; a message package; QoS mismatches give no data without an error; drops gRPC | one-way: the protocol clients speak | level with D1 in the cells; behind it on tie-breaks, see *Evaluation* |
+| A1 | Abstractions as targets of the front end's own: a trait the machine's crate implements per target. A command is turned into the machine's commands on the caller's thread and goes into the queue as one; its value is made of readings on the pump thread while a client follows it (the user's split; round 2; U2, G8, H6) | R12, R17; spiked: one command to a target of two outputs has its outcome as fast as one to a single output | The description clients get has to include these targets; a target that needs memory of its own does not fit | costly: the trait is what machines are written against | leading; its command and value functions are shown on the light lift, its place in the description is not |
 | A2 | Abstractions as layers that each wrap the whole machine behind one interface, run by calls (G1, F6, J3) | R12, R17; a layer can hide or rename targets | Every layer passes on everything it does not change; ids and outcomes translated per layer | costly | trailing (R14) |
-| A3 | Abstractions as function blocks with virtual signals of the kinds there are, a boolean and a number (what the project has) | Nothing to build; fastest | A combined lift is then two numbers and a boolean, not an axis; limits on a virtual signal are postponed; every abstraction is realtime code | cheap | runner-up: fits small cases today, and is a machine's own choice per case |
-| A4 | A virtual target of any kind in the realtime part, backed by a function block: a virtual axis | R12 in full, in the cycle | A change to the realtime crate, which is to stay fixed; every abstraction is realtime code | costly | runner-up with A3: the only one that meets R12 in full in the cycle; its size is not estimated |
+| A3 | Abstractions as function blocks with virtual signals of the kinds there are, a boolean and a number (what the project has) | Nothing to build; fastest | A combined lift is then two numbers and a boolean, not an axis; limits on a virtual signal are postponed; every abstraction is realtime code | cheap | not applicable (R22, must) as the place for abstractions; a machine can still write a function block for a small case |
+| A4 | A virtual target of any kind in the realtime part, backed by a function block: a virtual axis | R12 in full, in the cycle | A change to the realtime crate, which is to stay fixed; every abstraction is realtime code | costly | not applicable (R22, must) |
 | A5 | Abstractions in the client library | No server code | Per client language; a debug panel shows none of them | cheap | trailing (R12) |
 | U1 | (joins K1, K2: the pump is the one thread that reads the port in both) The user's: a pump thread as in the split proposal's concept, with a possible abstraction layer | | | | see its row |
 | U2 | (joins K1, K2: the trait is how the machine adds its targets there, called on the thread that reads the port) The user's: the layer for machine behaviour as "something like a trait" in place of a port on both sides | | | | see its row |
@@ -204,18 +205,18 @@ Round 2. With R10c the question of where behaviours run is settled for now (func
 module later and optional), so the rows are what is left above the port: delivery (D) and abstractions (A). Round
 1's matrix of K1 to K12 is summarised in the rounds file.
 
-| Option | R1 | R2 | R3 | R4 | R5 | R6 | R12 | R13 | R14 | R15 | R17 | R18 | R20 | ✗ or ~ |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| *priority, verified* | must, yes | must, yes | must, yes | must, yes | should, yes | must, yes | should, yes | should, no | should, yes | should, yes | should, yes | should, yes | must, yes | |
-| D1 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ✓ | ✓ | ✓ | ~ | ✓ | ~ R5, R6, R13, R18: to build |
-| D2 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ✓ | ~ | ✓ | ✓ | ~ | ✓ | ~ R5, R6, R14, R18 |
-| D3 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ~ R5, R13, R14, R18 |
-| D4 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ~ R5, R13, R14, R18 |
-| A1 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ~ R12: shown for two outputs, not for the light lift |
-| A2 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ~ | ✓ | ✓ | ~ | ✓ | ~ R14, R18 |
-| A3 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ~ R12 |
-| A4 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ~ | ✓ | ✓ | ~ | ✓ | ~ R14, R18: no size estimate yet |
-| A5 | – | ✓ | – | ✓ | – | ✓ | ✗ | – | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ R12 |
+| Option | R1 | R2 | R3 | R4 | R5 | R6 | R12 | R13 | R14 | R15 | R17 | R18 | R20 | R21 | R22 | ✗ or ~ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| *priority, verified* | must, yes | must, yes | must, yes | must, yes | should, yes | must, yes | should, yes | should, yes | should, yes | should, yes | should, yes | should, yes | must, yes | should, yes | must, yes | |
+| D1 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ~ | – | ~ R5, R6, R13, R14, R18, R21: to build |
+| D2 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ✓ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ R5, R6, R14, R18; ? R21 |
+| D3 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ✗ | – | ✗ R21; ~ R5, R6, R13, R14, R18 |
+| D4 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ R5, R6, R13, R14, R18; ? R21 |
+| A1 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ~ R12: its targets are not in the description yet |
+| A2 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ~ | ✓ | ✓ | ~ | ✓ | – | ✓ | ~ R12, R14, R18 |
+| A3 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✗ | ✗ R22; ~ R12 |
+| A4 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ? | ✓ | ✓ | ? | ✓ | – | ✗ | ✗ R22; ? R14, R18 |
+| A5 | – | ✓ | – | ✓ | – | ✓ | ✗ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✗ R12 |
 
 "–": the requirement is about the other part. R9, R16 and R19 are won'ts; R11 is met by function blocks (R10c).
 
@@ -308,35 +309,65 @@ Corrected after round 2's checks. Both found:
   requirement, and there is no estimate of its size. It is the only option that meets R12 in full within the
   cycle and that a function block could use.
 
-Rejection records:
+After those findings the trait got the latest readings for its command function and a third function, what to
+send when one part was rejected and another applied. With that the light lift was written as one target
+(`frontend.spike/tests/light_lift.rs`, the target itself 65 lines; `src/delivery.rs` is 230 lines with these two
+additions) on the simulated two-axis drive, and passes in each of five runs: enable and home as one; a move with an offset kept as a virtual number below the port ends
+at 20 000 and 25 000; a disable while moving is refused from the readings; with the second light's position
+beyond its travel the command is rejected as out of range, the second light does not move and the first is
+stopped after 40 increments; a fault reset goes to the faulted light only, and is refused when none is faulted.
+Found while writing it: before the first published state the caller's thread needs the readings the cycle
+started with, which the port gives (`Updates::last`). Not shown: readings at an interval, the lift in the
+description clients get, two commands to the lift racing each other on readings a period old.
 
-- **D2, trailing (R14, R18).** R14 "the generic parts stay small enough to review": the node tree, the feeding
-  of changes, the holding of a call until its outcome and the wait on a full queue are still ours to write,
-  beside a server that is pre-1.0. R18: more to learn and build before a first client connects than with gRPC,
-  which the user planned for and whose cost is measured. R5 and R6 partly: both need code against the library's
-  call model, not verified. Licences: MPL-2.0 and LGPL-3.0, to be checked against the project's before use. Best
-  variant: an OPC UA front end added later on D1's handle. Compared with the leader: D1 has none of these cells.
-- **D3, trailing (R14, R18).** R14: 44 direct dependencies and a key scheme, encoding and command handling of our
-  own. It cannot disconnect a client that stops reading, which the user chose. R13 partly: readings at an
-  interval are ours to build. Best variant: a Zenoh front end later on D1's handle. Compared with the leader: as
-  D2.
-- **D4, trailing (R14, R18).** Every client becomes a ROS 2 participant, the debug panel and a script included;
-  a message package and QoS choices are ours. Best variant, and a likely one because the QC application is ROS 2:
-  a ROS node later as a second front end on D1's handle (R15). Compared with the leader: as D2.
-- **A2, trailing (R14).** R14: each layer passes on the whole machine and translates ids and outcomes, where A1
-  touches only the targets it adds. Scenario: the light lift, the curve and the offset as three layers: a
-  command to any other target crosses all three. Best variant: one layer that holds a table of targets, which is
-  A1. Compared with the leader: A1 has no such cell.
-- **A3, runner-up.** R12 partly: "a client does not deal with ... the limits of axes", and one panel for every
-  machine: a lift made of two numbers and a boolean is not an axis to a client or the panel, and has no limits
-  (postponed below the port). It needs nothing built and is a machine's own choice for a small case. Compared
-  with the leader: A1 has ✓ R12.
-- **A4, trailing (R14, R18).** R14 and R18: a new kind of virtual target in the realtime crate, which is to stay
-  fixed, before the first abstraction. Best variant: only an axis, which is still that change. Compared with the
-  leader: A1 changes nothing below the port.
+- **A4, not applicable (R22, must, verified)**, after the user's answer: abstractions "can quickly become quite
+  complex" and do not belong in the realtime part. Its gains, both or neither within a cycle and use by a
+  function block, were put to the user, who needs neither.
+
+Rejection records, after round 3's checks:
+
+- **D2 and D4, level with D1 in the cells.** Each still needs a reader thread, the command ids, the wait on a
+  full queue and the routing of outcomes from us, as D1 does, and each one's protocol is as unwritten as D1's
+  gRPC one. D2 has readings at an interval built in (✓ R13), which D1 has to build. What puts them behind D1 are
+  costs no requirement covers, so tie-breaks: gRPC's cost is measured here, 0.0.5's clients and the prototype
+  speak it, and the user plans a crate for it; an OPC UA server that is pre-1.0 with MPL-2.0 and LGPL-3.0
+  licences to check; with ROS 2 every client, a script included, has to be a ROS participant. Best variant of
+  both: a second front end later on D1's handle (R15), likely for ROS 2 because the QC application is built on
+  it.
+- **D3, trailing (R21).** R21 "a client that stops reading its messages is disconnected": Zenoh's congestion
+  control drops or blocks, it does not disconnect (the subagent's reading of its documentation, not verified by
+  a run). Otherwise as D2. Best variant: as D2.
+- **A2, trailing (R14, R18).** R14: each layer passes on the whole machine and translates ids and outcomes,
+  where A1 touches only the targets it adds; R18 follows from that. Scenario: the light lift, the curve and the
+  offset as three layers: a command to any other target crosses all three. Best variant: one layer that holds a
+  table of targets, which is A1.
+- **A3, not applicable (R22, must, verified).** R22: abstractions are not realtime code. A function block with
+  virtual signals is realtime code. A machine can still write one for a small case; it is not where the design
+  puts abstractions. Its missing limits on virtual signals are A1's cost too, for the lift's offset.
+- **A4, not applicable (R22, must, verified).** As A3; its gains, both or neither within a cycle and use by a
+  function block, were put to the user, who needs neither. Its size was never estimated.
 - **A5, trailing (R12).** R12: "as targets in the one description ... one debug panel serves every machine".
   Scenario: the panel shows two axes where the Python client shows a lift. Best variant: none that keeps one
   description.
+
+What the spike does not show, found by round 3's checks; the decision would rest on each:
+
+- **The reaction to a rejected part does not know which part was applied.** The lift stops both lights; 0.0.5
+  stops only those that accepted. If the second light refuses because it is busy with an earlier move, that move
+  is stopped too, and the stop, sent after the outcomes, can cancel another client's newer command. The function
+  needs the parts with their outcomes.
+- **A full command queue** (R5): both places that submit panic on it. The caller can wait; the pump, which sends
+  the stop, cannot wait without stopping delivery.
+- **The front end's targets in the description** (R12): the trait has no function for a target's kind, limits and
+  unit, and clients get no one list.
+- **Disconnecting** (R21, R6): a client with a full mailbox is taken off one target and loses outcomes silently.
+- **Readings at an interval and ending a follow** (R13): not built.
+- **Differences from 0.0.5's lift**: a move only one light can reach is refused there before anything moves
+  (the lift's code can do the same from the limits in the description; the spike does not); an offset that is
+  too large is refused there, here a client writes the virtual number directly; the pair's state ranks
+  differently; a fault on the second light shows the first's code.
+- **Readings a period old**: the disable-while-busy check misses a move queued just before it.
+- **No transport**: the 230 lines are without one.
 
 Harms of the leading D1 with A1, a few steps ahead:
 
@@ -349,84 +380,17 @@ Harms of the leading D1 with A1, a few steps ahead:
   written against it; a change to it touches all of them.
 - **A full command queue.** The spike panics on it; R5's wait has to be built where the caller's thread submits.
 
-The three leaders differ in no cell. What orders them are costs no requirement covers, which may only break a
-tie: K10 has the fixed order and the stepping of K1 and the isolation of K2. Open questions 4 and 5 ask whether
-either is a requirement.
-
-Rejection records:
-
-- **K2, runner-up on a tie-break.** No requirement fails. Against K10: the order between two behaviours is not
-  fixed and a test cannot step them. Best variant: its handle can be polled by hand, which is K10.
-- **K1, trailing on a tie-break.** No requirement fails. Against K10: a behaviour that computes long, hangs or
-  panics stops the thread that delivers to every client; with the port's events unread the cycle stops taking
-  commands (`ethercat-port/src/channels.rs`, `take_commands`). R7 names slow clients, not slow behaviours, so
-  this is a cost, not a failed cell. Best variant: move the behaviours to a thread of their own, which is K10.
-- **K3, trailing (R14, R18; R11 with the port as it is).** R11 "the fewer periods the better": measured 3
-  periods against 2, because nothing wakes a layer's thread when a command is given to it; the hand-over's five
-  reactions lose 5 periods per layer. An addition to the port removes that, at the cost of R14 "the generic parts
-  stay small enough to review": that addition, one to pass on losses and one for commands given together, in the
-  crate that was to stay fixed, and a translation of ids and outcomes per layer. R18. Best variant: layers
-  composed by an interface and run by calls on one thread (G1, F6, J3), which is one way to make the machine's
-  targets in K10, with K10's cells. Compared with the leader: K10 has none of these cells.
-- **K4, trailing (R14, R18).** R14: the realtime crate's `Io` and `Config`, about 900 lines, would be made generic
-  over what backs them, in the crate that is to stay small, or copied. R18: that rework comes first. Its best
-  variant, J1, runs on every published state and so loses no period; it keeps both cells. A behaviour in K10
-  can be given the same words (`set`, `until`) without sharing the code. Compared with the leader: K10 has only
-  ~ R18.
-- **K5, trailing (R10).** R10: the plotter makes linear moves of Bézier nodes, which a list of commands and waits
-  cannot compute, and the plotter is the user's own example. Best variant: with expressions and loops it is a
-  language to design and review. Compared with the leader: K10 has no such cell. A step list stays possible
-  later as one behaviour written in K10.
-- **K6, trailing (R18; R14 partly; R11 not known).** R18: an engine, a host interface and a build of modules
-  before the first behaviour runs. R14 partly: the engine is a library, the host interface is new generic code.
-  R11: what a call into a module costs was not measured. Best variant: a small embedded script engine, which
-  adds a second language to review. Compared with the leader: K10 has only ~ R18.
-- **K7, not applicable (R1, must, verified).** R1 "a client gets what it asked for and nothing else", for the
-  reason the user gave: wasted work and latency. Scenario: a client follows one input; the machine has 150
-  targets; every change of every target wakes that client's reader, which drops it. Checked against the others:
-  no requirement asks for what K7 gains. Best variant: filter in the ring's writer, which is K10's delivery.
-- **K8 and K11, not applicable (R10, must, verified).** R10: the behaviour "has a place in the server". As
-  worded both fail. Its reason is weaker than it was: R10 says a step in a client costs tens of milliseconds,
-  and the measurement shows that the connection costs about 0.1 ms of that; the rest is how today's client
-  waits (polling, Python's scheduling, measured as 12 to 20 ms between replies in 0.0.5, `decisions.md`
-  2026-11-03). A client that is told of a change and commands at once would mostly react within the same 2
-  periods. What is left of R10's reason: a stalled client stalls the hand-over, R12's abstractions would
-  live in a client, and a client on another computer depends on the network between them: through a switch
-  the delay may be much the same, but congestion can add to it in the extreme (user, 2026-12-23; not measured,
-  both containers were on one PC). Open question 7 puts this to the user.
-- **K9, not applicable (R10, must, verified).** R10's reason in the user's words: the realtime part "needs to stay
-  small ... all code in the realtime system is heavily scrutinized". It is one period faster than any other,
-  which no requirement asks for.
-- **K12, not judged.** Not researched this round. It replaces the delivering thread, not the behaviours or the
-  machine's targets. Open question 8.
-
-Harms of the leading K10, a few steps ahead:
-
-- **The client handle becomes the interface everything is written against**: transports, behaviours, tests. A
-  change to it touches them all. It has to be settled before the second transport and the first machine use it.
-- **A behaviour that stops reading** is a slow client of the machine's own; its queue fills and it misses changes
-  (R8 tells it). A behaviour that misses a change waits forever unless it also reads the present value. A pulse
-  shorter than a period that the port dropped as a change is in no state either.
-- **The machine's targets are a second description** above the port's. A client that knows both the light lift
-  and its two axes can command both (open question 3).
-- **A target of the machine's own kind**: the port's kinds are closed. A plotter's path nodes are none of them
-  (open question 1). If machines add kinds, every transport has to carry them.
-- **Two forms for the machine's targets**, one per target (G8, H6) or layers that each wrap the whole machine
-  (G1, F6, J3): the draft has to choose, and the second is close to what the user doubted in C2.
-
 ## Open questions
 
-1. R13: not verified.
-2. Assumed on the user's word (2026-12-23): "assume the realtime system will handle a full event queue on its
+1. Assumed on the user's word (2026-12-23): "assume the realtime system will handle a full event queue on its
    own."
-3. The project's licence, for any library beyond those in use: not looked up.
-4. Whether a front target hides the targets it is made of from clients, or both stay visible (R17 says both can
-   be driven).
-5. Whether a command to a combined target must be carried out by all its parts or by none. Decides A1 against A4.
-6. Whether a function block must be able to use an abstraction. Decides A1 against A3 and A4.
-7. Whether "the realtime crate stays as it is" is a requirement for this design. Decides whether A4 is open.
-8. Not done: the light lift written against A1 with readings (move, offset, disable, fault reset, one axis
-   refusing), and an estimate of A4 in lines.
+2. The project's licence, for any library beyond those in use: not looked up.
+3. Asked by the user after round 3: "If the current 0.0.5 code were to be moved to the new backend, could the
+   gRPC interface be replicated as an intermediary?" If today's clients have to keep working unchanged, that is
+   a requirement, and a new option: abstractions as the machine's own services on the client handle, as
+   0.0.5's handlers are, in place of front targets (A1).
+4. The spike round the user asked for: the reaction to a rejected part with the parts' outcomes, a check before
+   sending, the wait on a full queue, disconnecting, readings at an interval.
 
 ## Sources
 
@@ -439,26 +403,27 @@ Harms of the leading K10, a few steps ahead:
 | gRPC between two containers: about 0.1 ms per round trip (median), below 0.3 ms at the 99th percentile | `grpc-latency.spike/RESULTS.md`, `runs.txt` | 2026-12-23 | measured by a subagent, three runs, one PC, not idle; not re-run by Claude |
 | With OPC UA, Zenoh, ROS 2 or DDS a reader thread of our own stays; licences, maturity and what remains to write per library | subagent report of 2026-12-23, with URLs, in `frontend.rounds.md` | 2026-12-23 | one search pass, not cross-checked; latency, binary size and slow-reader behaviour not verified |
 | A command to a target made of two outputs is as fast as one to a single output | `frontend.spike/tests/combined_target.rs` (three runs) | 2026-12-23 | measured on real threads with a simulated ring |
+| The light lift fits a front target of three functions | `frontend.spike/tests/light_lift.rs` (five runs); what the lift does today: `server/src/light_lift_impl.rs` of 0.0.5, read by the two checks | 2026-12-23 | run on the simulated drive; the real lift has more (a curve, homing details) that was not ported |
 | What a switch and a congested network add to a connection | user, 2026-12-23: "I'm not sure the delays would be any different, but network congestion could play a role in the extreme" | 2026-12-23 | not measured: needs two computers |
 | A client's replies in 0.0.5 come 12 to 20 ms apart, worst gap 560 ms | `decisions.md`, 2026-11-03 | 2026-11-03 | recorded measurement, not repeated |
 
 ## Round checklist
 
-Round 2:
+Round 3:
 
-- [x] Scope: split, widened or unchanged — narrowed by R10c to delivery and abstractions
-- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — R10c, R20, R21 new; R12 and R10c name mechanisms the user chose, noted by the bias check
-- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — R10 to R10b to R10c; K rows re-read: K9 chosen for step sequences, K1 kept as the later module
+- [x] Scope: split, widened or unchanged — unchanged
+- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — R21, R22 from round 2's answers; R13 verified; none new since
+- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — n/a
 - [x] Written requirements: evidence found for each (commit, decision log)
-- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — R13 asked; open questions 5 to 7 asked
-- [x] Options: added, by the categories of Phase 3 — D1 to D4 (existing libraries), A1 to A5 (the user's split, what the project has, do nothing in the server)
-- [x] Searches: recorded in the round's entry; or "no web search", said in the report — one subagent pass
+- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — none left unverified
+- [x] Options: added, by the categories of Phase 3 — none new
+- [x] Searches: recorded in the round's entry; or "no web search", said in the report — no web search this round
 - [x] Deciding claims: cross-checked against a second source, or marked unverified
-- [x] Matrix: updated
-- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared)
+- [x] Matrix: updated — A1's R12 after the light lift
+- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared) — A4 added
 - [x] Harms: scenarios for the leading option
 - [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report
-- [x] Draft and stress test: of the leading option; the draft's path in the report — `frontend.spike/src/delivery.rs`; shown on two outputs only, the light lift is proposed
+- [x] Draft and stress test: of the leading option; the draft's path in the report — `frontend.spike/src/delivery.rs` with `tests/light_lift.rs` and `tests/combined_target.rs`
 - [x] Bias check: findings in the log and the report; or "not independent"
 - [x] Rejection check: findings in the log and the report; verdicts corrected
 - [x] Ranking change: recorded
@@ -475,3 +440,7 @@ Round 2:
 - 2026-12-23: R20 added (behaviours optional, a module of their own). K9 reopened by the user; measured 7 periods as a function block against 10 in the front end. The choice is the user's.
 - 2026-12-23: the user agreed: step sequences as function blocks, front-end behaviours postponed as an optional module (R10c). Round 2 is about what is left above the port: delivery, one transport, and the machine's abstractions.
 - Round 2 (2026-12-23): D1's handle leads for delivery, with gRPC as the first transport still to compare fairly; A1 leads for abstractions but is not shown on the light lift, and A4 is close. Three questions decide between A1 and A4.
+- After round 2's answers (2026-12-23): A4 is out (R22); A1 leads alone; R13 verified. The light lift is being spiked against A1.
+- 2026-12-23: the light lift runs as one front target on the simulated drive. No option changed place.
+- Round 3 (2026-12-23): no option changed place. A3 and A4 are out on R22; D2 and D4 are level with D1 in the cells and behind on tie-breaks; D3 trails on R21. The checks listed what the spike does not show; the trait is not ready to be fixed.
+- After round 3 (2026-12-23): the user wants one more spike round; the lift needs no offset and accepts a disable while moving; the panel shows raw signals only for now (R12 reworded); the user asks whether 0.0.5's gRPC interface can be replicated on the new back end.

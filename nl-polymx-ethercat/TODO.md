@@ -41,7 +41,7 @@
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] gRPC latency from another computer through a switch, also with the network congested ([spike](grpc-latency.spike/RESULTS.md)); needs two computers
 - [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
-- [ ] Rig: record the real flipper times while the machine is in use ([recorder](flipper-handover-test/record_flipper.py), reads only), then put them in `estimate_savings.py`
+- [ ] Rig: record the real times of the cycle while the machine is in use ([recorder](flipper-handover-test/record_cycle.py), reads only), then put them in `estimate_savings.py`
 - [ ] QC application: may the sled's blow-off minimum run while the robot moves away from the sled pickup, as it does at the flipper? ([estimate](flipper-handover-performance-test.md#appendix-expected-savings-in-the-whole-cycle): up to 1 s per plate)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure

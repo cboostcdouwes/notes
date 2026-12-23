@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 struct Lamps([TargetId; 2]);
 
 impl FrontTarget for Lamps {
-    fn commands(&self, value: Value) -> Result<Vec<(TargetId, Value)>, Reason> {
+    fn commands(&self, value: Value, _: &[Value]) -> Result<Vec<(TargetId, Value)>, Reason> {
         match value {
             Value::Digital(_) => Ok(self.0.iter().map(|lamp| (*lamp, value)).collect()),
             _ => Err(Reason::WrongValueKind),

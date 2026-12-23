@@ -15,3 +15,5 @@ ethercat-port = { path = "../function-blocks.draft/crates/ethercat-port" }
 ethercat-realtime = { path = "../function-blocks.draft/crates/ethercat-realtime", default-features = false }
 ethercat-devices-beckhoff = { path = "../function-blocks.draft/crates/ethercat-devices-beckhoff" }
 ethercat-testkit = { path = "../function-blocks.draft/crates/ethercat-testkit" }
+ethercat-machine-file = { path = "../function-blocks.draft/crates/ethercat-machine-file" }
+ethercat-devices-axis = { path = "../function-blocks.draft/crates/ethercat-devices-axis", features = ["machine-file"] }

@@ -159,3 +159,102 @@ virtual numbers; an all-or-nothing group in the cycle; the offset in a conversio
 target); R12 and R10c name mechanisms; R13 unverified. The rejection check also: D3's "cannot disconnect" cited
 an answer that was no requirement (now R21); A2's ~ R18 had no reason. Changed: the cells and verdicts above;
 open questions 5 to 8.
+
+Answers to round 2's questions, through the question tool:
+
+- One part of a combined command rejected: "Stop the other after".
+- Must a function block be able to use an abstraction: "No".
+- May this design add to the realtime crate: "I don't think the realtime system is a good place for such
+  abstractions as they can quickly become quite complex."
+- Readings at an interval: "Yes, at an interval".
+- The light lift spiked against front-end targets: "Build the spike".
+
+## Round 3 (2026-12-23)
+
+The light lift written against A1 (`frontend.spike/tests/light_lift.rs`), then both checks. No web search.
+
+The rejection check: A3's verdict contradicted R22; A4's record was stale; "D1 has none of these cells" was
+false for D2 to D4; R14 stretched to dependencies and maturity; no R21 and R22 columns; A1's ✓ R12 unearned
+without a description; 0.0.5 refuses up front what the spike moves and stops; round 1's text read as current.
+The bias check: do not fix the trait yet; the reaction to a rejection does not know what was applied; the full
+queue is undesigned; R12 unproven; requirements R10c, R12, R21, R22 name means the user chose; two A1 variants
+(the command function on the pump thread; ready-made combinations as data); a short spike round on those points
+before deciding.
+
+Round 1's evaluation of K1 to K12, moved here from the log:
+
+The three leaders differ in no cell. What orders them are costs no requirement covers, which may only break a
+tie: K10 has the fixed order and the stepping of K1 and the isolation of K2. Open questions 4 and 5 ask whether
+either is a requirement.
+
+Rejection records:
+
+- **K2, runner-up on a tie-break.** No requirement fails. Against K10: the order between two behaviours is not
+  fixed and a test cannot step them. Best variant: its handle can be polled by hand, which is K10.
+- **K1, trailing on a tie-break.** No requirement fails. Against K10: a behaviour that computes long, hangs or
+  panics stops the thread that delivers to every client; with the port's events unread the cycle stops taking
+  commands (`ethercat-port/src/channels.rs`, `take_commands`). R7 names slow clients, not slow behaviours, so
+  this is a cost, not a failed cell. Best variant: move the behaviours to a thread of their own, which is K10.
+- **K3, trailing (R14, R18; R11 with the port as it is).** R11 "the fewer periods the better": measured 3
+  periods against 2, because nothing wakes a layer's thread when a command is given to it; the hand-over's five
+  reactions lose 5 periods per layer. An addition to the port removes that, at the cost of R14 "the generic parts
+  stay small enough to review": that addition, one to pass on losses and one for commands given together, in the
+  crate that was to stay fixed, and a translation of ids and outcomes per layer. R18. Best variant: layers
+  composed by an interface and run by calls on one thread (G1, F6, J3), which is one way to make the machine's
+  targets in K10, with K10's cells. Compared with the leader: K10 has none of these cells.
+- **K4, trailing (R14, R18).** R14: the realtime crate's `Io` and `Config`, about 900 lines, would be made generic
+  over what backs them, in the crate that is to stay small, or copied. R18: that rework comes first. Its best
+  variant, J1, runs on every published state and so loses no period; it keeps both cells. A behaviour in K10
+  can be given the same words (`set`, `until`) without sharing the code. Compared with the leader: K10 has only
+  ~ R18.
+- **K5, trailing (R10).** R10: the plotter makes linear moves of Bézier nodes, which a list of commands and waits
+  cannot compute, and the plotter is the user's own example. Best variant: with expressions and loops it is a
+  language to design and review. Compared with the leader: K10 has no such cell. A step list stays possible
+  later as one behaviour written in K10.
+- **K6, trailing (R18; R14 partly; R11 not known).** R18: an engine, a host interface and a build of modules
+  before the first behaviour runs. R14 partly: the engine is a library, the host interface is new generic code.
+  R11: what a call into a module costs was not measured. Best variant: a small embedded script engine, which
+  adds a second language to review. Compared with the leader: K10 has only ~ R18.
+- **K7, not applicable (R1, must, verified).** R1 "a client gets what it asked for and nothing else", for the
+  reason the user gave: wasted work and latency. Scenario: a client follows one input; the machine has 150
+  targets; every change of every target wakes that client's reader, which drops it. Checked against the others:
+  no requirement asks for what K7 gains. Best variant: filter in the ring's writer, which is K10's delivery.
+- **K8 and K11, not applicable (R10, must, verified).** R10: the behaviour "has a place in the server". As
+  worded both fail. Its reason is weaker than it was: R10 says a step in a client costs tens of milliseconds,
+  and the measurement shows that the connection costs about 0.1 ms of that; the rest is how today's client
+  waits (polling, Python's scheduling, measured as 12 to 20 ms between replies in 0.0.5, `decisions.md`
+  2026-11-03). A client that is told of a change and commands at once would mostly react within the same 2
+  periods. What is left of R10's reason: a stalled client stalls the hand-over, R12's abstractions would
+  live in a client, and a client on another computer depends on the network between them: through a switch
+  the delay may be much the same, but congestion can add to it in the extreme (user, 2026-12-23; not measured,
+  both containers were on one PC). Open question 7 puts this to the user.
+- **K9, not applicable (R10, must, verified).** R10's reason in the user's words: the realtime part "needs to stay
+  small ... all code in the realtime system is heavily scrutinized". It is one period faster than any other,
+  which no requirement asks for.
+- **K12, not judged.** Not researched this round. It replaces the delivering thread, not the behaviours or the
+  machine's targets. Open question 8.
+
+Harms of the leading K10, a few steps ahead:
+
+- **The client handle becomes the interface everything is written against**: transports, behaviours, tests. A
+  change to it touches them all. It has to be settled before the second transport and the first machine use it.
+- **A behaviour that stops reading** is a slow client of the machine's own; its queue fills and it misses changes
+  (R8 tells it). A behaviour that misses a change waits forever unless it also reads the present value. A pulse
+  shorter than a period that the port dropped as a change is in no state either.
+- **The machine's targets are a second description** above the port's. A client that knows both the light lift
+  and its two axes can command both (open question 3).
+- **A target of the machine's own kind**: the port's kinds are closed. A plotter's path nodes are none of them
+  (open question 1). If machines add kinds, every transport has to carry them.
+- **Two forms for the machine's targets**, one per target (G8, H6) or layers that each wrap the whole machine
+  (G1, F6, J3): the draft has to choose, and the second is close to what the user doubted in C2.
+
+Answers to round 3's questions, through the question tool:
+
+- Next step: "One more spike round".
+- A move only one light can reach: "Yes, check first".
+- Remarks: "The client commanded offset does not have to be copied; it is a design that was needed for
+  calibration, but if the two axes can be moved independently it is no longer needed. The refusal while moving
+  could be changed to be accepted, it's not a hard requirement and it would probably be preferrable to have at
+  accepted. The debug panel could have extensions to show abstracted parts of the machine or something like that,
+  only showing the raw signals is in scope for now. If the current 0.0.5 code were to be moved to the new backend,
+  could the gRPC interface be replicated as an intermediary?"
