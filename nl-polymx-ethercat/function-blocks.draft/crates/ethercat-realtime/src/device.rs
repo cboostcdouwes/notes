@@ -4,6 +4,7 @@
 //! moments and at decode, apply and encode of every period. It names no model and reads no
 //! value.
 
+use derive_setters::Setters;
 use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
 use crate::cycle::io::Target;
@@ -172,17 +173,33 @@ pub enum HomingMethod {
 /// How an axis finds its reference, as its machine states it: the same for every drive. The
 /// speeds and the acceleration are in the axis's unit, per second and per second squared.
 // Provisional name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Setters)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
+#[setters(strip_option)]
+#[non_exhaustive]
 pub struct Homing {
+    #[setters(skip)]
     pub method: HomingMethod,
     /// The speed while the axis searches the switch or the stop.
+    #[setters(skip)]
     pub switch_speed: u32,
     /// The speed while it searches the reference point after that, for a method that does.
     pub zero_speed: Option<u32>,
     /// The acceleration of the homing run, for a drive that takes one.
     pub acceleration: Option<u32>,
+}
+
+impl Homing {
+    /// A homing with what every one needs. The rest is stated with the setter of its field.
+    pub fn new(method: HomingMethod, switch_speed: u32) -> Homing {
+        Homing {
+            method,
+            switch_speed,
+            zero_speed: None,
+            acceleration: None,
+        }
+    }
 }
 
 /// What the machine states about one of a device's targets, in the device's values.

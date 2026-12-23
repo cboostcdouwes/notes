@@ -69,12 +69,7 @@ const INTO_THE_NEGATIVE_STOP: HomingMethod = HomingMethod::Stop {
 };
 
 fn homing(method: HomingMethod, per_mm: u32) -> Homing {
-    Homing {
-        method,
-        switch_speed: 50 * per_mm,
-        zero_speed: Some(10 * per_mm),
-        acceleration: None,
-    }
+    Homing::new(method, 50 * per_mm).zero_speed(10 * per_mm)
 }
 
 /// The configuration a machine file gives with the test's device models: every signal in its
@@ -461,14 +456,13 @@ fn an_axis_without_a_stated_homing_or_position_window_is_refused_before_the_bus_
     refused_before_the_bus(config_set_up(SLIDE, no_window));
 }
 
-/// The slide's machine file with the setup of `slide_setup(1)` in it.
+/// The slide's machine file with the setup of `slide_setup(1)` in the slide's table, which is
+/// the file's last.
 fn with_setup() -> String {
     format!(
-        r#"{SLIDE}
-[signal.Slide.setup]
-position_window = 1
+        r#"{SLIDE}position_window = 1
 
-[signal.Slide.setup.homing]
+[signal.Slide.homing]
 method = {{ stop = {{ at = "negative", at_index_pulse = false }} }}
 switch_speed = 50
 zero_speed = 10
@@ -482,6 +476,7 @@ fn a_setup_in_the_machine_file_is_the_one_stated_in_code_and_code_can_add_to_it(
     let slide = machine.signals.iter_mut().find(|signal| signal.name == "Slide").unwrap();
     assert_eq!(slide.setup, Some(slide_setup(1)));
     slide.setup = slide.setup.take().map(|setup| setup.keeps_reference(true));
+    assert!(slide.config.is_empty(), "what is left is the device's: {:?}", slide.config);
 
     let mut config = machine.config(&families());
     let axis = config.axis("Slide");
@@ -500,15 +495,25 @@ fn a_setup_in_the_machine_file_is_the_one_stated_in_code_and_code_can_add_to_it(
 }
 
 #[test]
-fn a_setup_with_a_field_no_axis_has_is_refused_with_the_signals_name() {
+fn a_homing_with_a_field_no_homing_has_is_refused_with_the_signals_name() {
     let LoadError(problems) =
-        Machine::parse(&with_setup().replace("position_window", "window")).unwrap_err();
+        Machine::parse(&with_setup().replace("zero_speed", "zero")).unwrap_err();
     assert!(problems.iter().any(|problem| problem.contains("Slide")), "{problems:?}");
 }
 
 #[test]
+fn a_key_of_a_signal_that_no_axis_setup_has_is_its_devices_which_refuses_one_it_lacks() {
+    let unknown = file(&with_setup().replace("position_window", "window"));
+    let Err(StartError::Config(problems)) = start_on(unknown, |_| ()) else {
+        panic!("the start does not fail on its configuration")
+    };
+    assert!(problems.iter().any(|problem| problem.contains("window")), "{problems:?}");
+}
+
+#[test]
 fn a_setup_for_a_signal_that_is_no_axis_stops_the_start() {
-    refused_before_the_bus(file(&format!("{SLIDE}\n[signal.DoorClosed.setup]\n")));
+    let door = "[signal.DoorClosed]";
+    refused_before_the_bus(file(&SLIDE.replace(door, &format!("{door}\nkeeps_reference = true"))));
 }
 
 #[test]

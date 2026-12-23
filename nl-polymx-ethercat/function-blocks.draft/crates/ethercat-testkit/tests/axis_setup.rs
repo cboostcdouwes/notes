@@ -200,13 +200,15 @@ fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
 }
 
 #[test]
-fn every_axis_can_be_switched_on_and_off_homed_stopped_and_reset_whatever_it_is_used_for() {
+fn every_axis_can_be_switched_on_and_off_homed_stopped_held_and_reset_whatever_it_is_used_for() {
     let mut rig = start(&[Speed], &[used_for(&[Speed])]).unwrap();
     let always = [
         AxisCommand::Enable,
         AxisCommand::Disable,
         AxisCommand::Home,
         AxisCommand::Stop,
+        AxisCommand::Hold,
+        AxisCommand::Resume,
         AxisCommand::ResetFault,
     ];
     for command in always {

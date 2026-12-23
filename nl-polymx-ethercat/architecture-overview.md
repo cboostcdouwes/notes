@@ -99,9 +99,9 @@ The example: a client closes a clamp (a digital output) and moves the sled (an a
 
 **In the front end.** The client names the target. The front end resolved that name to a target number once,
 from the port's description. It builds a `Command { id, target, value }` and calls `submit`, which never
-blocks. A full queue returns `Full`: the front end has more commands than one cycle takes. The shared
-front-end crate then keeps the command and submits it again, in the order given, for a time the server sets.
-After that the command is dropped and its client is told (section 5).
+blocks. A full queue returns `Full`: the front end has more commands than one cycle takes. It still has the
+command and submits it again. No command goes ahead of another, a stop included. **Open**: how long a client's
+command waits before it is dropped and the client told (section 5).
 
 **Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them
 all, in order. Each still has its own outcome: one can be rejected while the others are applied.
@@ -186,13 +186,13 @@ top of `Value`. What holds for every drive stays in the realtime crate on purpos
 implements those rules for itself: conversions, limits, an axis's features, a move by a distance. Adding a drive
 changes no code in the core.
 
-**Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, so a new value does not stop a front
+**Growing the port.** Most enums a front end reads, `Event` included, are `#[non_exhaustive]`, so a new value does not stop a front
 end from compiling. `AxisCommand` is not, so the compiler names every driver that lacks a new command.
 
 ## 5. The front end
 
-The front end is the generic abstraction for serving clients. Its boundary and the part
-that every protocol shares are settled; the protocols themselves are not.
+The front end is the generic abstraction for serving clients. Its boundary is
+settled; what is inside it is proposed.
 
 **What is settled:**
 
@@ -203,27 +203,21 @@ that every protocol shares are settled; the protocols themselves are not.
   needs no change for a new machine: a client asks for `Sled` and gets an axis.
 - It never touches a driver. All it knows of the machine is the description, the state and the events.
 
-**What every front end does** is the same for every protocol, and the crate `ethercat-frontend` does most of it.
-Its `SharedPort` takes the one port and is cloned for every client (*Many clients on one port*):
+**What it is made of** (**Proposed** by Claude, 2026-12-23; unsettled, *Front end and clients*). A client gets only
+the messages it asked for, which is the user's requirement:
 
-1. **Fan out**: one thread reads the port and hands each period's state, and every change, to all clients. A
-   client that reads too slowly is told how many changes it missed, and delays nobody else.
-2. **Route outcomes**: `command(target, value).await` gives the client the outcome of its own command.
-3. **Hold back-pressure**: commands wait for room in the queue, in the order given, as section 3 describes. A
-   client that stops waiting withdraws a command that is not in the queue yet; one in the queue is carried out.
-4. **Tell the clients** when the realtime part ends.
+- **The pump** is one thread, the port's only reader. It keeps what each client asked for and passes on nothing
+  else.
+- **A client** stands for one connection. It can give a command, read targets once, follow the changes of named
+  targets, or get the readings of named targets at an interval. Its messages wait in a bounded queue of its own.
+- **A transport** carries requests and messages over its medium, such as gRPC over a socket or shared memory. Each
+  is a crate of its own, and several can run at once on the one pump.
+- **Open**: which requests a client has, and what happens to a client that does not empty its queue. Proposed:
+  its changes and readings are dropped and counted, for that client alone; an outcome always has its place.
 
-What is left to the protocol's own part: resolving names from the description, and answering reads from the
-latest state. A reading carries the period it was last fresh in, so a client can see its age.
-
-The crate also holds the guards every machine can use, `mutually_exclusive` and `held_guard`. Those run in the
-cycle like any guard; the machine's `main` adds them.
-
-A second generic crate, with utilities for a gRPC server, comes later (decided 2026-12-22, not designed).
-The prototype's gRPC part (`crates/ethercat-grpc` in `nl-cboost-ethercat-lib`) does these with one pump
-thread that waits on the port and a ledger of outcomes. Its service definition, `proto/ethercat.proto`, has
-calls for each port channel and a handshake. The design carries that part over without having looked at it
-again, but drops its tracking of who holds a guard. The draft has no front end that serves clients.
+The split proposal and its prototype (`crates/ethercat-grpc` in `nl-cboost-ethercat-lib`) already have a pump as
+the one reader, but it hands the whole state to every handler. Requests per client are new. A second generic crate, with utilities for a gRPC server, comes later. The draft has no
+front end that serves clients.
 
 **Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
 disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
@@ -248,6 +242,7 @@ frontend abstraction layer". The PolyMX-specific behaviour is expected there, fo
 - Its interface beyond "takes the port": how it is stopped, and what `main` does when it ends (unsettled, *Front end and clients*).
 - How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
   typed configuration of its own (unsettled, *Front end and clients*).
+- Whether the layer above the port is designed before the pump.
 - Whether 0.0.5's gRPC interface can stay as a front end, so clients change little (unsettled, *Front end and clients*).
 - The client protocol and the Python client (*TODO* in the settled document).
 - The debug flag that gives clients SDO writes (decided, not built; unsettled, *The port*).
@@ -306,13 +301,13 @@ which suits a rotary table.
 **An axis is the same on every drive** (*Axes*). Clients and function blocks do not know which drive is fitted,
 so a drive is exchanged for another by editing the machine file.
 
-- **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault. The other
-  commands belong to a feature (`AxisFeature`), such as positioning or following a speed. An axis has its
+- **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold
+  and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a speed. An axis has its
   driver's features, or of those the ones its machine states. A command of a feature it lacks is rejected with
   the same reason on every drive, and the start refuses a drive that lacks a feature the machine states.
 - **The machine states what depends on its mechanics**, once and in the axis's unit: travel, highest speed and
-  acceleration, homing, position window. All but the limits can also be in the machine file, as the `setup` table
-  of the axis's signal. They reach the driver in the drive's units. Values are whole
+  acceleration, homing, position window. All but the limits can also be in the machine file, in the table of the
+  axis's signal. They reach the driver in the drive's units. Values are whole
   numbers, so the unit is also the resolution.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
@@ -433,10 +428,10 @@ them above:
 |---|---|
 | What a full event queue triggers | unsettled, *The port* |
 | SDO writes for clients behind a debug flag | unsettled, *The port* |
-| The front end's interface; whether 0.0.5's gRPC interface stays | unsettled, *Front end and clients* |
+| The pump, its clients and transports; how long a command waits for room; how a front end stops; whether 0.0.5's gRPC interface stays | unsettled, *Front end and clients* |
 | The client protocol and the Python client | *TODO* in the settled document |
 | The layer above the port for machine logic | unsettled, *Larger questions*; `composition-layer.md` |
-| What the front end gets from the machine file; a key for an axis's limits | unsettled, *Front end and clients*, *The machine file* |
+| What the front end gets from the machine file; a key for an axis's limits and conversion | unsettled, *Front end and clients*, *The machine file* |
 | A stop path from machine protection to the hardware | unsettled, *Failures* |
 | Failures and who notices them | unsettled, *Failures* |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
@@ -451,4 +446,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-22, after the call-in about the shared port and the axis features.
+on 2026-12-23, after the call-in about the pump and its clients.

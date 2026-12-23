@@ -1849,15 +1849,14 @@ mod tests {
     fn stated() -> Stated {
         Stated {
             table: config(),
-            homing: Homing {
-                method: HomingMethod::Stop {
+            homing: Homing::new(
+                HomingMethod::Stop {
                     at: Side::Negative,
                     at_index_pulse: false,
                 },
-                switch_speed: 4000,
-                zero_speed: None,
-                acceleration: Some(80_000),
-            },
+                4000,
+            )
+            .acceleration(80_000),
         }
     }
 
@@ -1897,14 +1896,15 @@ mod tests {
                     end_stop: None,
                     ..config()
                 },
-                homing: Homing {
-                    method: HomingMethod::LimitSwitch {
+                homing: Homing::new(
+                    HomingMethod::LimitSwitch {
                         at: Side::Positive,
                         at_index_pulse: false,
                     },
-                    zero_speed: Some(800),
-                    ..stated().homing
-                },
+                    stated().homing.switch_speed,
+                )
+                .zero_speed(800)
+                .acceleration(stated().homing.acceleration.unwrap()),
             },
             InputSwitches {
                 positive_limit: switch(input, false),

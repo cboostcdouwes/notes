@@ -491,7 +491,6 @@ name = "ethercat-machine-file"
 version = "0.1.0"
 dependencies = [
  "ethercat-devices-beckhoff",
- "ethercat-frontend",
  "ethercat-port",
  "ethercat-realtime",
  "indexmap",
@@ -986,7 +985,6 @@ dependencies = [
  "ethercat-devices-axis",
  "ethercat-devices-beckhoff",
  "ethercat-devices-iolink",
- "ethercat-frontend",
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",

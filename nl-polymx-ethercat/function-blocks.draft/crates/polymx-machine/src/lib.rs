@@ -13,11 +13,10 @@ use ethercat_devices_beckhoff::{
 use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory, SimEcomodul};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory, SimIx7nh};
-use ethercat_frontend::guards;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
-    AxisSetup, Config, Homing, Linear, SimDevice,
+    AxisSetup, Config, Homing, Linear, SimDevice, functions,
 };
 use std::num::NonZeroU32;
 use toml::{Table, Value};
@@ -203,12 +202,8 @@ fn sled_homing(axis: &Table, uu_per_mm: i64) -> Result<Homing, String> {
     let um = |key: &str| -> Result<u32, String> {
         stated(integer(homing, key)? * i64::from(UM_PER_MM) / uu_per_mm, key)
     };
-    Ok(Homing {
-        method: ix7nh::homing_method(homing_number(homing)?),
-        switch_speed: um("switch_speed_uu")?,
-        zero_speed: Some(um("zero_speed_uu")?),
-        acceleration: None,
-    })
+    let method = ix7nh::homing_method(homing_number(homing)?);
+    Ok(Homing::new(method, um("switch_speed_uu")?).zero_speed(um("zero_speed_uu")?))
 }
 
 /// The lights' homing in the drive's increments, from 0.0.5's in micrometres.
@@ -221,12 +216,11 @@ fn light_homing(lift: &Table) -> Result<Homing, String> {
         }
     };
     let switch_speed = increments("switch_speed_um_s")?;
-    Ok(Homing {
-        method: ecomodul::homing_method(homing_number(homing)?),
-        switch_speed: switch_speed.ok_or("homing.switch_speed_um_s is missing")?,
-        zero_speed: increments("zero_speed_um_s")?,
-        acceleration: increments("acceleration_um_s2")?,
-    })
+    let switch_speed = switch_speed.ok_or("homing.switch_speed_um_s is missing")?;
+    let mut homing_run = Homing::new(ecomodul::homing_method(homing_number(homing)?), switch_speed);
+    homing_run.zero_speed = increments("zero_speed_um_s")?;
+    homing_run.acceleration = increments("acceleration_um_s2")?;
+    Ok(homing_run)
 }
 
 /// The sled's travel in millimetres, from 0.0.5's `axis.toml`. As in 0.0.5 it has to fit on the
@@ -257,7 +251,7 @@ fn up_to(max: i64) -> Limits {
 pub fn function_blocks(config: &mut Config, interlocks: &[Interlock]) {
     for interlock in interlocks {
         let members: Vec<&str> = interlock.members.iter().map(String::as_str).collect();
-        guards::mutually_exclusive(config, &interlock.name, &members);
+        functions::mutually_exclusive(config, &interlock.name, &members);
     }
 }
 

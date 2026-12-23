@@ -41,15 +41,12 @@ const ACCELERATION: u32 = 400_000;
 /// How each light of the test machine finds its reference: on its positive limit switch, in
 /// increments per second and per second squared.
 fn light_setup() -> AxisSetup {
-    AxisSetup::default().homing(Homing {
-        method: HomingMethod::LimitSwitch {
-            at: Side::Positive,
-            at_index_pulse: false,
-        },
-        switch_speed: 40_000,
-        zero_speed: Some(800),
-        acceleration: Some(400_000),
-    })
+    let at_the_limit_switch = HomingMethod::LimitSwitch {
+        at: Side::Positive,
+        at_index_pulse: false,
+    };
+    let homing = Homing::new(at_the_limit_switch, 40_000).zero_speed(800).acceleration(400_000);
+    AxisSetup::default().homing(homing)
 }
 
 /// The configuration a machine file gives with the test's device models: every signal in its
@@ -382,10 +379,8 @@ fn an_unknown_key_in_an_axis_table_is_refused() {
 
 #[test]
 fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the_bus_is_touched() {
-    let too_slow = Homing {
-        switch_speed: 0,
-        ..light_setup().homing.unwrap()
-    };
+    let mut too_slow = light_setup().homing.unwrap();
+    too_slow.switch_speed = 0;
     for homing in [Some(too_slow), None] {
         let mut setup = light_setup();
         setup.homing = homing;
@@ -1019,6 +1014,26 @@ fn an_enable_the_drive_does_not_take_in_time_is_given_up_until_the_next_one() {
     enable(&mut rig, 1);
     rig.step();
     assert_eq!(rig.edges(&raised), (1, 1));
+}
+
+#[test]
+fn an_axis_used_for_moves_with_speed_changes_only_holds_and_resumes_such_a_move() {
+    let only_profiles = light_setup().features([AxisFeature::MoveProfile]);
+    let config = config_set_up(LIGHTS, [only_profiles, light_setup()]);
+    let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
+    rig.steps(2);
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    assert_eq!(command(&mut rig, 1, one_speed_change()), Some(Outcome::Applied));
+    rig.step_until("the move is under way", 500, |rig| axis(rig, 1).position >= CHANGE_AT / 4);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Hold), Some(Outcome::Applied));
+    rig.step_until("axis 1 stands", 500, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Resume), Some(Outcome::Applied));
+    rig.step_until("the move ends", 3000, |rig| {
+        let reading = axis(rig, 1);
+        reading.state == AxisState::Idle && !reading.held
+    });
+    assert_eq!(module(&rig, |m| m.position(1)), 60_000);
 }
 
 #[test]

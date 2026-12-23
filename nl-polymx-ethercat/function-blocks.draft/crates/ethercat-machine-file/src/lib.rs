@@ -64,9 +64,9 @@ pub struct Signal {
     pub group: Option<String>,
     /// The signal is true when its wire is low. For a digital signal, read or driven.
     pub active_low: bool,
-    /// The `setup` table, for an axis: what holds for it because of how the machine is built. A
-    /// field the table leaves out has its default, and the machine's code can state it on what
-    /// was read here before it calls [`Machine::config`].
+    /// What the table states of an [`AxisSetup`], by its fields' names: what holds for an axis
+    /// because of how the machine is built. `None` where it states none of them. The machine's
+    /// code can add to it before it calls [`Machine::config`].
     pub setup: Option<AxisSetup>,
     /// The rest of the `[signal.<name>]` table: what wires the signal to its device.
     pub config: toml::Table,
@@ -186,6 +186,16 @@ struct File {
     signal: IndexMap<String, toml::Table>,
 }
 
+/// A signal's table without the keys every signal has: the fields of an axis's setup, and
+/// what is left for the signal's device.
+#[derive(Deserialize)]
+struct SetupAndWiring {
+    #[serde(flatten)]
+    setup: AxisSetup,
+    #[serde(flatten)]
+    wiring: toml::Table,
+}
+
 impl Machine {
     pub fn load(path: &Path) -> Result<Machine, LoadError> {
         let text = std::fs::read_to_string(path)
@@ -253,12 +263,13 @@ impl Machine {
                     false
                 }
             };
-            let setup = match take(&mut config, "setup").map(|setup| setup.try_into()) {
-                None => None,
-                Some(Ok(setup)) => Some(setup),
-                Some(Err(error)) => {
-                    let error: toml::de::Error = error;
-                    errors.push(format!("{name}: `setup`: {error}"));
+            let setup = match toml::Value::Table(config.clone()).try_into() {
+                Ok(SetupAndWiring { setup, wiring }) => {
+                    config = wiring;
+                    Some(setup).filter(|setup| *setup != AxisSetup::default())
+                }
+                Err(error) => {
+                    errors.push(format!("{name}: {error}"));
                     None
                 }
             };

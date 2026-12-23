@@ -7,7 +7,7 @@
 //!
 //! The enums that are `#[non_exhaustive]` can get new values: a `match` on
 //! one says what a value it does not know means. What a driver has to handle, such as
-//! [`AxisCommand`], is not.
+//! [`AxisCommand`], is not marked.
 
 #![forbid(unsafe_code)]
 

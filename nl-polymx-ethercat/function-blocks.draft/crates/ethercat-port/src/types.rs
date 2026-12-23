@@ -463,20 +463,23 @@ pub enum AxisCommand {
         changes_len: u8,
     },
     Stop,
+    /// Brake to a standstill and keep the `MoveTo`, `MoveBy` or `MoveProfile` under way for a
+    /// `Resume`. A `Stop` drops it.
     Hold,
+    /// Go on with the held move, to the target it had.
     Resume,
     ResetFault,
 }
 
 /// What an axis can be used for beyond what every axis takes: an enable, a disable, a home, a
-/// stop and a fault reset.
+/// stop, a fault reset, and the hold and resume of a move.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum AxisFeature {
-    /// A move to a position or by a distance, with hold and resume.
+    /// A move to a position or by a distance.
     Positioning,
     /// A move that changes its speed at positions on its way.
     MoveProfile,
@@ -494,11 +497,12 @@ impl AxisCommand {
             | AxisCommand::Disable
             | AxisCommand::Home
             | AxisCommand::Stop
-            | AxisCommand::ResetFault => None,
-            AxisCommand::MoveTo { .. }
-            | AxisCommand::MoveBy { .. }
             | AxisCommand::Hold
-            | AxisCommand::Resume => Some(AxisFeature::Positioning),
+            | AxisCommand::Resume
+            | AxisCommand::ResetFault => None,
+            AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. } => {
+                Some(AxisFeature::Positioning)
+            }
             AxisCommand::MoveProfile { .. } => Some(AxisFeature::MoveProfile),
             AxisCommand::Speed { .. } => Some(AxisFeature::Speed),
             AxisCommand::Torque { .. } => Some(AxisFeature::Torque),
@@ -548,6 +552,7 @@ pub struct Reading {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Event {
     Outcome {
         id: CommandId,

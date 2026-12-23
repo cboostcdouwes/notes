@@ -245,7 +245,7 @@ pub fn run(
                     println!("cycle {period}{since}: {} = {}", name(target), shown(value));
                     last_change = Some(period);
                 }
-                Event::Changed { .. } => {}
+                _ => {}
             }
         }
         if update.events_lost > 0 {

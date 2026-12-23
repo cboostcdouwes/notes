@@ -99,6 +99,7 @@ impl Rig {
                     "two outcomes for command {id}"
                 ),
                 Event::Changed { target, value, .. } => self.changes.push((target, value)),
+                _ => {}
             }
         }
     }

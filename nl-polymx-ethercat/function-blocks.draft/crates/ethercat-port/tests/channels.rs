@@ -173,7 +173,7 @@ fn the_outcome_of_a_taken_command_is_never_dropped() {
         .events
         .filter_map(|event| match event {
             Event::Outcome { id, .. } => Some(id),
-            Event::Changed { .. } => None,
+            _ => None,
         })
         .collect();
     assert_eq!(outcomes, [0, 1]);

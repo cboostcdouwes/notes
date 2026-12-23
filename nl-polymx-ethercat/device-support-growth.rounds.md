@@ -1779,3 +1779,43 @@ Built, a failing test first for the deadline:
   `Commands::capacity`, `Updates::last`.
 - `ethercat-frontend` (names Claude's): `SharedPort`, `ClientLimits` (`queue_wait`, 1 s), and the two guard functions
   as `guards`, moved from the realtime crate.
+
+**`SharedPort` questioned (2026-12-22).** You: "I'm not sure SharedPort is the right solution, what are the
+alternatives? I'll get to the other questions later." Claude laid out: two handles (sending, reading) on one
+reading thread, which it recommends; loose parts with the loop in each front end; one thread that owns the port;
+many clients in the port itself; the code in the gRPC crate only. Nothing changed; your choice is open.
+
+**Answers to six questions; `SharedPort` not accepted (2026-12-23).** You:
+
+- On marking `Event`: "I'd say mark it, the demos are a draft, and I don't want new events to break previous
+  machines."
+- On `Homing` built from required values: "Seems good, I'm not sure a frontend will ever list homing exhaustively
+  but it's good for future proofing."
+- On names: "I'm not sure where `ClientLimits` is used. `command_not_taken` is fine."
+- "I don't really like the `signal.Sled.setup` as it leaks implementation details, why can't it be in
+  `signal.Sled`?"
+- On a `Stop` going ahead in the queue: "This smells like a safety system, which is explicitly not something that
+  this library is designed to do. Either the entire system would have one privileged message type or none at all."
+- On `Hold`: "I'm not sure what Hold here means exactly, but it seems to me that `Hold` shouldn't require
+  positioning? I may misunderstand the purpose of the command."
+- On the guards' place: "What crate does the main use to define the function blocks? I would put them there, so
+  they would probably go in the original `functions.rs`. Maybe collect all the function block files into one
+  module?"
+- "I don't really like the `SharedPort` because it exposes all information to all clients, while the system is
+  designed to only provide messages to those clients that need it, for instance to clients waiting for a signal.
+  Have a look at the original concept for the frontend, it had a pump thread and a possible abstraction layer,
+  which also still needs to be designed. As an aside, it would be nice to be able to support multiple transport
+  layers, possibly simultaneously. For instance, communication within the machine could use a shared memory
+  transport, while the debug panel uses a network socket."
+
+Built: `Event` is `#[non_exhaustive]`, with one line changed in the demos' `console.rs`, which is not Claude's.
+`Homing::new(method, switch_speed)` with setters. The setup's keys are in the signal's own table; what is left
+goes to the device, which refuses a key it lacks. `Hold` and `Resume` need no feature (Claude's reading of your
+answer: every axis takes them, and one without a move under way refuses with `NoMove`). The two guard functions
+are back in `ethercat-realtime/src/functions.rs`. No command goes ahead of another: nothing to build.
+
+Not built: a module for all function block files (asked back), and a replacement for `SharedPort`, proposed in
+the unsettled document, section 6.
+
+The explanation session checked the proposal on 2026-12-23 (13 points); the proposal in the unsettled document
+now answers them, and what it could not answer is open there: the terms "front end" and "transport".

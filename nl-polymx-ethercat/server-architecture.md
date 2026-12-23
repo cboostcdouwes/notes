@@ -235,11 +235,10 @@ A command an axis does not have is rejected before it reaches the driver, with `
 every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
 workaround of its own where its drive has no function for it.
 
-The enums a front end reads, such as `Reason`, `TargetKind` and `Value`, are `#[non_exhaustive]`: a new value
+The enums a front end reads, such as `Event`, `Reason`, `TargetKind` and `Value`, are `#[non_exhaustive]`: a new value
 does not stop a front end from compiling, and each front end says what it does with a value it does not know.
 What a driver has to handle, `AxisCommand`, is not marked, so the compiler names every driver that lacks a new
-command. `Event` is not marked either: a front end that skips an event leaves its clients without it. Nor are
-`Outcome`, `Origin` and `MailboxError`.
+command. Nor are `Outcome`, `Origin` and `MailboxError`.
 
 The channels:
 
@@ -361,39 +360,13 @@ For the port as a whole:
 - Loss is always visible: a full queue, a skipped cycle and a dropped change each have a signal.
 - Only owned, plain data crosses. The two sides share no lock, reference or callback.
 - Targets are numbers. The front end resolves a name once against the description.
+- No command goes ahead of another, a stop included. The server is not a safety system: what must stop a
+  machine does not depend on a command arriving.
 - A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
   moves every cycle is not reported as changes; a client reads it from the state. An analog input's counts are
   such a value.
 
-### Many clients on one port
-
-The port has one owner, and a front end has many clients. `SharedPort` in the crate `ethercat-frontend`
-(provisional names) does what every front end needs for that, whatever its protocol:
-
-```rust
-// Provisional names.
-let port = SharedPort::new(port, ClientLimits::default())?;   // cloned for every client
-
-let outcome = port.command(target, value).await?;             // the outcome of this command
-let state = port.state();                                     // the latest cycle
-let mut changes = port.changes();                             // every change from now on
-```
-
-- **A full command queue makes a client wait, not fail.** Commands wait in the order they were given, up to
-  `ClientLimits::queue_wait`. One that found no room by then is dropped, and its client is told: a command must
-  not take effect long after it was given. This bounds the wait for room only: a queued command has its outcome
-  when the cycle gives it, which can take as long as exchanges fail.
-- **A `Stop` has no precedence.** It waits in the same order as every other command, and can be dropped likewise.
-- **A client that stops waiting** withdraws a command that is not in the queue yet. One that is in the queue is
-  carried out.
-- **A client that reads too slowly** is told how many changes it missed, and delays nobody else.
-- **Instead of an outcome** a client can get: `QueueFull`, the command was dropped; `TooManyTogether`, the queue
-  never holds that many at once; or `Ended`, the realtime part ended, and whether the command took effect is not
-  known.
-
-The guards every machine can use, `mutually_exclusive` and `held_guard`, are in the same crate.
-
-## TODO: section about the client protocol and the Python client
+## TODO: section about the front end, the client protocol and the Python client
 
 ## 6. A client that goes quiet
 
@@ -471,9 +444,6 @@ The crate names are provisional.
 | Port | The one interface between the realtime part and a front end | Targets, values, commands | Clients |
 | Front end | One per server; serves clients over a protocol | Clients and the protocol | The bus, the drivers, the cycle's internals |
 
-`ethercat-frontend` is a library for front ends and for `main`, not a front end itself. It depends on the realtime
-part only for the guards, which `main` adds to the configuration.
-
 What a machine's server crate takes from the generic server:
 
 | Crate | Used for |
@@ -481,8 +451,7 @@ What a machine's server crate takes from the generic server:
 | `ethercat-machine-file` (provisional name) | Turning its machine file into a configuration |
 | Device family crates | The families its machine file may name; in tests, their simulated devices |
 | `ethercat-realtime` (provisional name) | Adding function blocks to the configuration, opening the bus, starting the cycle |
-| `ethercat-frontend` (provisional name) | Guards every machine can use; sharing the port among clients |
-| A crate for a protocol, such as gRPC | Serving clients over it |
+| A front end crate | Serving clients from the port |
 | `ethercat-testkit` (provisional name; tests only) | Running its configuration and function blocks on a simulated ring |
 
 What it writes itself: `main`, the list of its device families, its function blocks, its machine file, and the
@@ -687,7 +656,7 @@ fn ejector(config: &mut Config) {
 
 ```rust
 // Provisional name.
-ethercat_frontend::guards::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+ethercat_realtime::functions::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
 ```
 
 The rules:
@@ -1011,7 +980,7 @@ pub enum AxisCommand {
     Speed { speed: i32 },                  // followed until the next one, or a stop
     Torque { torque: i32 },                // in 0.1 % of rated torque, likewise
     Stop,
-    Hold,                                  // brake, and keep the move
+    Hold,                                  // brake, and keep the move for a resume
     Resume,
     ResetFault,
 }
@@ -1028,7 +997,8 @@ pub struct AxisReading {
 }
 ```
 
-What holds for an axis because of how the machine is built, its machine states once, in code or in its machine file:
+What holds for an axis because of how the machine is built, its machine states once. The conversion and the
+limits are stated in code; the setup in code or in the machine file:
 
 ```rust
 // Provisional names.
@@ -1040,19 +1010,20 @@ config.configure(sled, AxisSetup::default()
     .mode(AxisMode::Linear)                // or Rotary { turn }
     .keeps_reference(false)                // its reference holds while its power stage is off
     .features([Positioning])               // what it is used for; empty: all its driver has
-    .homing(Homing { method, switch_speed, zero_speed, acceleration })
+    .homing(Homing::new(method, switch_speed).zero_speed(zero_speed))
     .position_window(250));                // how close to its target counts as there
 ```
 
 A machine calls only the setters it needs. Another crate cannot build an `AxisSetup` in any other way than from
-its defaults, so a setting added later breaks no machine. The same setup can be in the machine file, as the
-`setup` table of the axis's signal, and code can change what was read before it makes the configuration:
+its defaults, so a setting added later breaks no machine. A `Homing` is built the same way, from the two values every homing has. The same setup can be in the machine
+file, in the table of the axis's signal, and code can change what was read before it makes the configuration:
 
 ```toml
-[signal.Sled.setup]
+[signal.Sled]
+device = 3
 position_window = 250
 
-[signal.Sled.setup.homing]
+[signal.Sled.homing]
 method = { stop = { at = "negative", at_index_pulse = true } }
 switch_speed = 50000
 zero_speed = 10000
@@ -1061,7 +1032,7 @@ zero_speed = 10000
 ```rust
 let mut machine = Machine::load(path)?;
 if let Some(sled) = machine.signals.iter_mut().find(|signal| signal.name == "Sled") {
-    sled.setup = sled.setup.take().map(|setup| setup.keeps_reference(true));
+    sled.setup = Some(sled.setup.take().unwrap_or_default().keeps_reference(true));
 }
 let mut config = machine.config(&families);   // configures every axis that has a setup
 ```
@@ -1092,10 +1063,11 @@ An axis that has a setup in the file is not configured in code as well: the star
   `HomeSwitchInTravel`. Their fields are explained in `ethercat-realtime/src/device.rs`. The start refuses a method the drive lacks. A method only one
   drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's
   table.
-- **Every axis can be enabled, disabled, homed, stopped, and reset after a fault.** The other commands belong
-  to a feature, which a drive may lack: `Positioning` (`MoveTo`, `MoveBy`, `Hold`, `Resume`), `MoveProfile`
-  (which has no hold without `Positioning`),
-  `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
+- **Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold and resume a
+  move.** A hold brakes the axis and keeps its `MoveTo`, `MoveBy` or `MoveProfile`; a resume goes on to the same
+  target. A homing and a followed speed or torque cannot be held: a hold is refused there, as where nothing
+  is under way. The other commands belong to a feature, which a drive may lack:
+  `Positioning` (`MoveTo`, `MoveBy`), `MoveProfile`, `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
   start refuses a machine that uses an axis for a feature its driver lacks, and a command of a feature an axis
   lacks is rejected the same way on every drive.
 - **A `MoveProfile` whose speed changes come too fast is given up**: the axis brakes, reads `Error` and raises the

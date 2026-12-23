@@ -15,5 +15,4 @@ thiserror.workspace = true
 
 
 [dev-dependencies]
-ethercat-frontend.workspace = true
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }

@@ -31,7 +31,9 @@
 - [x] 0.0.5 does not report a failed sled homing: stays as it is, the split server is the basis for the next version (2026-12-22)
 - [x] Axis features in place of a list of commands; both drives alike on failed homing, fault code 0, hold, failed exchange, fault and reference (2026-12-22)
 - [x] One deadline for every axis command; the port made ready for a front end; `ethercat-frontend` with the shared port and the guards (2026-12-22)
-- [ ] gRPC utilities crate, after `ethercat-frontend` is reviewed
+- [ ] Front end: decide the pump with requests per client ([proposal](server-architecture.unsettled.md#6-front-end-and-clients)); `SharedPort` is not accepted
+- [ ] Front end: design the layer above the port ([composition-layer.md](composition-layer.md))
+- [ ] gRPC utilities crate, after the generic front-end crate
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
 - [x] The device interface's section in the settled document (2026-12-22)

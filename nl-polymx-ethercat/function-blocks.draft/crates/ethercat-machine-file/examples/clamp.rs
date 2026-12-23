@@ -9,11 +9,10 @@
 //! `cargo run --offline -p ethercat-machine-file --example clamp [machine file]`
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_frontend::guards;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Command, Value};
 use ethercat_realtime::{
-    RealtimeConfig, Refusal, SimBus, SimDevice, start,
+    RealtimeConfig, Refusal, SimBus, SimDevice, functions, start,
 };
 use std::error::Error;
 use std::path::PathBuf;
@@ -35,7 +34,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     config.on_cycle("LampShowsClosed", move |io| {
         io.set(lamp, io.read(closed) == Some(true));
     });
-    guards::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+    functions::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
     let service = config.virtual_signal("Service", false).client_writable();
     let open = config.target("Open");
     config.on_command("NoOpeningInService", move |io, command| {

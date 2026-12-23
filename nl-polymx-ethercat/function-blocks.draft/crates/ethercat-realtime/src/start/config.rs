@@ -21,12 +21,12 @@ use ethercat_port::{
 use std::time::Duration;
 
 /// What holds for an axis because of how the machine is built, as its machine states it with
-/// [`Config::configure`]. A machine starts from `AxisSetup::default()`, or from the axis's
-/// `setup` table in its machine file, and calls the setter of each field it states itself.
+/// [`Config::configure`]. A machine starts from `AxisSetup::default()`, or from what its
+/// machine file states in the axis's table, and calls the setter of each field it states itself.
 // Provisional name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Setters)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
-#[cfg_attr(feature = "machine-file", serde(default, deny_unknown_fields))]
+#[cfg_attr(feature = "machine-file", serde(default))]
 #[setters(strip_option)]
 #[non_exhaustive]
 pub struct AxisSetup {

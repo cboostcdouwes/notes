@@ -314,6 +314,7 @@ fn read(
                         period,
                     });
                 }
+                _ => {}
             }
         }
         sending.queue_waiting();
