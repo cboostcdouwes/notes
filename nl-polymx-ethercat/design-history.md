@@ -1,0 +1,94 @@
+# The split server's design, in the order it was made
+
+Kept on the user's request of 2026-12-23. One row per solution in the design, under the day it was designed or
+changed. A row says in a few words how it came to be; the reasons and the user's words are in the record it names.
+An index, made from the records' own entries: where a row and its record differ, the record is right.
+
+Records: `decisions.md`; `device-support-growth.rounds.md` (below: *rounds*, with the entry's date);
+`frontend.md`. Add a row when a solution is designed, changed or dropped.
+
+## 2026-11-03 to 2026-12-03: the split is decided
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| A generic part and a PolyMX part | Decided by the user | `decisions.md`, 2026-11-03 |
+| Machine guards run in the server and react within one cycle; the mechanism is generic | Decided; a client was measured as too slow | `decisions.md`, 2026-11-03 |
+| The server is a process of its own; the QC application imports the client | Decided: that is how the QC application is built | `decisions.md`, 2026-11-03 |
+| Versions: client and server in step per part, the protocol on its own; its version decides who may write | Decided | `decisions.md`, 2026-11-03 |
+| One cycle thread owns the bus; the rest reaches it through a queue and a published state | Six independent designs agreed on it | `old/generic-api-proposals.md`, 2026-11-11 |
+| A closed set of kinds of target in the port | Chosen from the options written out | `old/capability-set-options.md`, decision of 2026-11-11 |
+
+## 2026-12-14 and 2026-12-15: the driver extension point and the split proposal
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| Device support is added without editing the code every machine's cycle runs through | A design run: problem confirmed, options, a spike | `device-support-growth.md`; *rounds*, rounds 0 to 2 and the spike |
+| Realtime part, port and gRPC part as crates; a pump thread and a ledger in the gRPC part | The split proposal and its prototype | `old/ethercat-server-split-architecture-proposal.md`; `~/Cboost/nl-cboost-ethercat-lib` |
+| A full events queue is an error, with a queue sized so that it means something went wrong | The user's proposal | *rounds*, 2026-12-15 |
+| A layer above the port for machine behaviour, with a port on both sides | Proposed, never decided | `composition-layer.md`, 2026-12-15 |
+| SDO access for clients behind a debug switch | Asked by the user; decided on 2026-12-21, not built | *rounds*, 2026-12-15; `server-architecture.unsettled.md` §5 |
+
+## 2026-12-16: function blocks
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| Function blocks: guards widened to any code of the machine that runs in the cycle | The user's direction; the name adopted the same day | *rounds*, 2026-12-16 |
+| A machine's `main` constructs everything; the realtime part knows no machine file | The user rejected a `main_with` pattern | *rounds*, 2026-12-16 |
+| No function block trait: the configuration has `on_cycle` and `on_command` | The user's choice | *rounds*, 2026-12-16 |
+| Virtual signals, one kind, `client_writable` or not; they replace tracking who holds a guard | Settled over several questions | *rounds*, 2026-12-16 |
+| Sequences: a cycle function written as an `async` function, with `wait_cycles` | From the user's question on a state machine example | *rounds*, 2026-12-16 |
+| A device family's configuration read from the machine file by a derive behind a feature | Tried in the trial on the user's word | *rounds*, 2026-12-16 |
+| Tests on real hardware; a recording of the bus to compare the simulated ring with | A loopback spike on the rig's PC; the bus recorder | *rounds*, 2026-12-16 |
+
+## 2026-12-17 and 2026-12-18: the machine's facts, limits, conversions, devices
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| Who owns what of the machine file | The user's questions on `kind` and `group` | *rounds*, 2026-12-17 |
+| A client that goes quiet is a function block's concern | Settled | *rounds*, 2026-12-17 |
+| One limits type for every value; limits in the description; a value outside is rejected, not lowered | From travel limits to a generic type; "overridden" dropped | *rounds*, 2026-12-17 |
+| Conversions: attached by the machine to a device's signal | From comparing `active_low` with units and ranges | *rounds*, 2026-12-17 |
+| A full command queue gives a client latency, not a rejection | The user's direction | *rounds*, 2026-12-17 |
+| Any kind of axis: without a travel, without an end; a command a driver lacks; following a speed or a torque | Checked against other drives too | *rounds*, 2026-12-17 |
+| No profile files; named startup options; machine-specific code out of the drivers | The user's direction | *rounds*, 2026-12-17 |
+| IO-Link devices in one crate, with the Smart Sensor Profile | The user's direction | *rounds*, 2026-12-17 |
+| SDO access for a driver, through a queue to the mailbox thread; no ADS over EtherCAT | Asked and decided | *rounds*, 2026-12-18 |
+| An axis's kept reference is the machine's to state | Asked and decided | *rounds*, 2026-12-18 |
+
+## 2026-12-21: the axis interface and the size of the core
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| The axis interface is opaque: no CiA 402 in it | From the user's question on full CiA 402 | *rounds*, 2026-12-21 |
+| The power stage waits for `Enable`; one configuration per axis; shared reasons and conditions | Asked and decided | *rounds*, 2026-12-21 |
+| Commands stay a closed enum; a machine adds no new kind of target | A trait was approved in principle, then weighed against type erasure and dropped | *rounds*, 2026-12-21 |
+| The axis's logic stays in the realtime crate | Moving it out was proposed and objected to | *rounds*, 2026-12-21 |
+| The realtime crate made smaller; the endless axis as a drive's capability | The user on the draft's size | *rounds*, 2026-12-21 |
+
+## 2026-12-22: the realtime crate's shape, drives made alike, the port
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| Modules in place of more crates, in folder style; `functions` as the one public module | The user's choices | *rounds*, 2026-12-22 |
+| A direction per move on a rotary axis | The user's request | *rounds*, 2026-12-22 |
+| Undeclared devices allowed by the machine; a ring that does not match is `main`'s choice | Asked and decided | *rounds*, 2026-12-22 |
+| Commands submitted together are taken together; a cycle takes the whole queue | From an earlier concept the user recalled | *rounds*, 2026-12-22 |
+| One crate for the drives with shared code; libraries where they fit | The user's direction | *rounds*, 2026-12-22 |
+| The device count and the process data length are the machine's and the bus's | The user: a fixed 256 is not safe | *rounds*, 2026-12-22 |
+| Homing methods with names that are the same on every drive | Drafted over several rounds of wording | *rounds*, 2026-12-22 |
+| Both drives behave alike; axis features; "applied" means the device received it | The differences listed and decided one by one | *rounds*, 2026-12-22 |
+| A move whose speed changes come too fast is given up | Stop now, catching up postponed | *rounds*, 2026-12-22 |
+| A deadline for every axis command | The user asked to generalize the speed changes' deadline | *rounds*, 2026-12-22 |
+| The port made ready for a front end: an axis's features, the ring's devices, enums that can grow | Compared with what 0.0.5's services give clients | *rounds*, 2026-12-22 |
+| `SharedPort`: one port for many clients | Built by Claude; not accepted on 2026-12-23 | *rounds*, 2026-12-22 and 2026-12-23 |
+
+## 2026-12-23: above the port
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| An axis setup is built by setters, or stated in the signal's own table of the machine file | The user: defaults enforced in code; no separate `setup` table | *rounds*, 2026-12-22 and 2026-12-23 |
+| `Hold` and `Resume` need no feature | The user's view of what a hold is | *rounds*, 2026-12-23 |
+| No command goes ahead of another | The user: the server is not a safety system | *rounds*, 2026-12-23 |
+| The module `functions` with `sequence` and `utility` | The user's layout | *rounds*, 2026-12-23 |
+| What belongs where: clients, front end, realtime part | The user's split, with a plotter as the example | `server-architecture.md` §2; *rounds*, 2026-12-23 |
+| The front end: the pump with its transports; a place for fast behaviour | In a design run, not decided | `frontend.md` |

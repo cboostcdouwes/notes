@@ -28,8 +28,8 @@ pub const KEEP_CLOSED: &str = "KeepClosed";
 /// The clamp with its function blocks.
 pub fn clamp() -> Config {
     let mut config = devices(CLAMP);
-    functions::mutually_exclusive(&mut config, CLAMP_VALVES, &["Close", "Open"]);
-    functions::held_guard(
+    functions::utility::mutually_exclusive(&mut config, CLAMP_VALVES, &["Close", "Open"]);
+    functions::utility::held_guard(
         &mut config,
         KEEP_CLOSED,
         &[("Close", true), ("Closed", true)],

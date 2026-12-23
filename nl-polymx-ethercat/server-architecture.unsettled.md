@@ -25,8 +25,6 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
 
 ## 2. The device interface
 
-- **Open**: whether the files a machine writes function blocks with get one module of their own: the ready-made
-  ones (`ethercat-realtime/src/functions.rs`) and sequences (`cycle/sequence.rs`). Your question of 2026-12-23.
 - **Open**: whether a target's description should carry its driver's table of what a fault code means
   (`Binder::fault_codes`). It does today; 0.0.5's severity per row is not taken over.
 
@@ -178,8 +176,8 @@ let vision = shared_memory_transport::serve(pump.clients(), region);
   more is refused at once.
 - **A full command queue**: commands wait in the order given, for at most a time the machine configures; one that
   found no room by then is dropped and its client told. No command goes ahead of another (you, 2026-12-23).
-- **A client whose connection ends**: its commands that are not in the queue yet are withdrawn, those in it are
-  carried out. At the end of the realtime part a waiting client is told that whether its command took effect is
+- **A client whose connection ends**: every command it gave is still carried out (you, 2026-12-23: a client
+  can be a script that gives one command and disconnects at once). At the end of the realtime part a waiting client is told that whether its command took effect is
   not known.
 - **A transport** carries those requests and messages over its medium: gRPC over a socket, shared memory. It is
   a crate of its own, and several run at once on the one pump.
@@ -188,11 +186,14 @@ let vision = shared_memory_transport::serve(pump.clients(), region);
 - **The layer above the port** is the realtime port's one reader and gives a port of the same shape, which the
   pump reads (`composition-layer.md`). The pump is the same with or without it. The layer is not designed.
 
-- **Open**: the terms. Proposed: the front end is the pump with its transports, one per server; another protocol
-  is another transport. The settled document says "another protocol is another front end".
-- **Open**: whether a client can also ask the pump to wait for a condition, in place of following the target and
-  comparing itself.
-- **Open**: whether the layer above the port is designed before the pump. The pump does not depend on it.
+- **Decided** (you, 2026-12-23): following a target is enough for a client that waits for a signal; one that
+  needs a fast reaction to a condition gets it as a virtual signal. The front end is the pump with its
+  transports, and another protocol is another transport (in the settled document's terms).
+- **Open**, in a design run you asked for on 2026-12-23: the front end as a whole, and with it the layer for a
+  machine's fast behaviour that is not realtime (*What belongs where* in the settled document). Your view of
+  the layer as a port on both sides: "sounds like it would be too restrictive, but that is my gut feeling. It
+  would probably also cause delays because of the extra queues, I'm thinking of maybe something like a trait
+  instead." The pump is not built before that run.
 - **Open**: three things the port lacks for a layer that gives a port of the same shape (found by the chat
   "Ethercat server higher-level abstractions", 2026-12-23, from reading `ethercat-port/src/channels.rs`; not
   judged by you). Each would add to the port; none changes what a front end uses today.

@@ -5,7 +5,6 @@
 
 pub(crate) mod convert;
 pub(crate) mod io;
-pub(crate) mod sequence;
 pub(crate) mod virtual_signal;
 
 use crate::bus::Bus;

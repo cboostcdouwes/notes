@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     config.on_cycle("LampShowsClosed", move |io| {
         io.set(lamp, io.read(closed) == Some(true));
     });
-    functions::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+    functions::utility::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
     let service = config.virtual_signal("Service", false).client_writable();
     let open = config.target("Open");
     config.on_command("NoOpeningInService", move |io, command| {

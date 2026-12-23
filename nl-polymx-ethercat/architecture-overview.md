@@ -34,7 +34,8 @@ makes one more party to the locks.
 
 - **The realtime part** is one thread, the cycle thread. It owns the bus, every driver and the machine's
   realtime logic, so nothing in it takes a lock.
-- **The front end** serves clients over a protocol, gRPC or another. It never touches a driver.
+- **The front end** serves the clients, over one or more transports such as gRPC, and holds the machine's
+  behaviour that is fast but not realtime. It never touches a driver.
 - **The port** sits between them. Commands go down, and state and events come up. Nothing the cycle does
   on the port waits for the front end.
 
@@ -42,18 +43,26 @@ makes one more party to the locks.
 own. That crate holds its `main`, its function blocks (Rust closures that run in the cycle) and its machine
 file. `main` builds the server from the generic crates and starts it.
 
+**How fast a behaviour has to be decides where it goes** (*What belongs where*). The example is a plotter on a
+linkage:
+
+| Place | What belongs there | The plotter |
+|---|---|---|
+| Clients | General behaviour, described in broad movements. Latency can be large | Send batches of nodes of a Bézier path |
+| Front end | Fast, but not realtime: a late step costs time, not correctness | Makes linear moves of the nodes and submits them quickly enough |
+| Realtime part | Without it the machine fails to function or takes a wrong action | Carries out the moves every cycle: interpolates, and works out the linkage's joint positions |
+
 **Six statements that carry the rest:**
 
 1. Everything that touches hardware happens on the cycle thread, in a fixed order, once per period.
 2. A client's command is a message. The cycle takes it at the start of a period, decides it, and answers
    with an outcome that names the period.
-3. Machine logic that must react within a cycle is a function block, not a client and not a machine-file
-   rule.
+3. Machine logic that must react within a cycle is a function block: plain code that runs in the cycle.
 4. A driver speaks its device's values only. What a value means (inverted, in mm, behind a linkage) is a
    conversion the machine attaches, applied by the cycle.
 5. Tests run the real drivers against simulated devices, through the same bus interface as the real ring.
-6. The machine's own abstractions (the light lift as one axis, the lights' curve) sit above the port, in
-   the front end or a layer next to it, never inside the cycle. **Open**: how that layer looks.
+6. The machine's own abstractions that need no realtime (the light lift as one axis, the lights' curve) sit in
+   the front end. **Open**: how a machine's code sits there.
 
 What it costs: the answer to a write to a device comes up to about two periods later than in 0.0.5, a handler can no
 longer ask a driver anything directly, and the boundary between the generic server and a machine's crate must
@@ -191,59 +200,61 @@ end from compiling. `AxisCommand` is not, so the compiler names every driver tha
 
 ## 5. The front end
 
-The front end is the generic abstraction for serving clients. Its boundary is
-settled; what is inside it is proposed.
+The front end is the generic abstraction for serving clients: a pump and one or more transports, one front end
+per server. Another protocol is another transport, not another front end (decided 2026-12-23). How the pump and
+the transports work is proposed.
 
 **What is settled:**
 
 - A front end is given the port by `main` and serves until shutdown. A server has exactly one, because the
   port has one owner per side (decided 2026-12-16).
-- It is exchangeable: gRPC, ROS 2 and a plain socket were named, and the split exists partly for this.
+- Its transports are exchangeable: gRPC, ROS 2 and a plain socket were named, and the split exists partly for this.
 - The protocol has the kinds of target; the names come from the machine (decided 2026-11-11). The front end
   needs no change for a new machine: a client asks for `Sled` and gets an axis.
 - It never touches a driver. All it knows of the machine is the description, the state and the events.
 
-**What it is made of** (**Proposed** by Claude, 2026-12-23; unsettled, *Front end and clients*). A client gets only
-the messages it asked for, which is the user's requirement:
+**What it is made of** (**Proposed**; unsettled, *Front end and clients*, which has the rules for each request). The
+whole front end is in a design run, and nothing of this is built before it (user, 2026-12-23). The pump gives each
+client the answers and values that client asked for and nothing else; a transport only carries them.
 
-- **The pump** is one thread, the port's only reader. It keeps what each client asked for and passes on nothing
-  else.
+- **The pump** is one thread, the port's only reader.
 - **A client** stands for one connection. It can give a command, read targets once, follow the changes of named
-  targets, or get the readings of named targets at an interval. Its messages wait in a bounded queue of its own.
+  targets, or get their readings every so many cycles. Its messages wait in a bounded queue of its own, so a
+  client that does not empty it loses changes and delays nobody else.
+- **A command is submitted by the client's own thread**, not by the pump, which would add up to a period.
 - **A transport** carries requests and messages over its medium, such as gRPC over a socket or shared memory. Each
   is a crate of its own, and several can run at once on the one pump.
-- **Open**: which requests a client has, and what happens to a client that does not empty its queue. Proposed:
-  its changes and readings are dropped and counted, for that client alone; an outcome always has its place.
 
-The split proposal and its prototype (`crates/ethercat-grpc` in `nl-cboost-ethercat-lib`) already have a pump as
-the one reader, but it hands the whole state to every handler. Requests per client are new. A second generic crate, with utilities for a gRPC server, comes later. The draft has no
-front end that serves clients.
+Decided about it (user, 2026-12-23):
+
+- Every command a client gives is carried out, also when the client disconnects at once, as a script does.
+- A client waits for a signal by following it. One that needs a fast reaction to a condition gets the condition as
+  a virtual signal.
+
+A second generic crate, with utilities for a gRPC server, comes later. The draft has no front end that serves
+clients.
 
 **Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
 disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
 heartbeat virtual signal, a guard and a cycle function (*A client that goes quiet* shows the whole block). A
 stalled front end is covered by the same block, since the heartbeat stops then too.
 
-**The layer above the port.** 0.0.5's gRPC handlers do machine logic: the light lift's two axes as one, the
-lift offset, the lights' curve. In the split design these cannot go into the cycle as conversions or function
-blocks unless they must react within a period. They belong above the port. The user called this "the
-frontend abstraction layer". The PolyMX-specific behaviour is expected there, for instance sending the
-`Enable` that the drivers now wait for (*Axes*).
+**The machine's own code in the front end.** 0.0.5's gRPC handlers do machine logic: the light lift's two axes as
+one, the lift offset, the lights' curve. That is fast but not realtime, so it belongs in the front end, as does
+sending the `Enable` that the drivers now wait for (*Axes*).
 
-- **Proposed** (`composition-layer.md`, 2026-12-15, not decided): a layer takes the realtime part's port and
-  offers a port of the same shape to the front end. It has its own targets, and splits their commands into
-  commands on real targets and merges the outcomes. A generic server skips it.
-- Its limits are settled by the cycle's design. The layer reacts a period or more late, and not at all while
-  it stalls. **Nothing in it may protect the machine**: that is a guard's or a cycle function's job.
-- It is listed separately from function blocks (unsettled, *Larger questions*; set apart by the user 2026-12-16).
+- **Open**: how it plugs in. One proposal is a layer that takes the port and offers a port of the same shape
+  (`composition-layer.md`). **Leaning**: something like a trait instead, because the user expects two ports to be
+  too restrictive and their queues to add delay.
+- It reacts a period or more late, and not at all while it stalls. **Nothing in it may protect the machine**: that
+  is a guard's or a cycle function's job.
 
 **Open** for the front end as a whole:
 
 - Its interface beyond "takes the port": how it is stopped, and what `main` does when it ends (unsettled, *Front end and clients*).
 - How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
   typed configuration of its own (unsettled, *Front end and clients*).
-- Whether the layer above the port is designed before the pump.
-- Whether 0.0.5's gRPC interface can stay as a front end, so clients change little (unsettled, *Front end and clients*).
+- Whether 0.0.5's gRPC interface can stay as a transport, so clients change little (unsettled, *Front end and clients*).
 - The client protocol and the Python client (*TODO* in the settled document).
 - The debug flag that gives clients SDO writes (decided, not built; unsettled, *The port*).
 
@@ -430,7 +441,7 @@ them above:
 | SDO writes for clients behind a debug flag | unsettled, *The port* |
 | The pump, its clients and transports; how long a command waits for room; how a front end stops; whether 0.0.5's gRPC interface stays | unsettled, *Front end and clients* |
 | The client protocol and the Python client | *TODO* in the settled document |
-| The layer above the port for machine logic | unsettled, *Larger questions*; `composition-layer.md` |
+| How a machine's own code sits in the front end | unsettled, *Front end and clients*; `composition-layer.md` |
 | What the front end gets from the machine file; a key for an axis's limits and conversion | unsettled, *Front end and clients*, *The machine file* |
 | A stop path from machine protection to the hardware | unsettled, *Failures* |
 | Failures and who notices them | unsettled, *Failures* |
@@ -446,4 +457,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-23, after the call-in about the pump and its clients.
+on 2026-12-23, after the message about what belongs where.

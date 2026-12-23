@@ -251,7 +251,7 @@ fn up_to(max: i64) -> Limits {
 pub fn function_blocks(config: &mut Config, interlocks: &[Interlock]) {
     for interlock in interlocks {
         let members: Vec<&str> = interlock.members.iter().map(String::as_str).collect();
-        functions::mutually_exclusive(config, &interlock.name, &members);
+        functions::utility::mutually_exclusive(config, &interlock.name, &members);
     }
 }
 

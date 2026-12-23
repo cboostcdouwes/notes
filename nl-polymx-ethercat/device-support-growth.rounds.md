@@ -1819,3 +1819,41 @@ the unsettled document, section 6.
 
 The explanation session checked the proposal on 2026-12-23 (13 points); the proposal in the unsettled document
 now answers them, and what it could not answer is open there: the terms "front end" and "transport".
+
+Relayed by the explanation session, 2026-12-23, as your words in its chat: "agreed on #1, the abstraction layer
+will get some investigation before settling" (#1: the front end is the pump with its transports; another protocol
+is another transport). Claude changes the settled document once you confirm it here.
+
+**The functions module, what belongs where, and a design run for the front end (2026-12-23).** You:
+
+- "Put the two functions files in the module `functions`, then the current `functions.rs` goes in
+  `functions/utility.rs`."
+- "The port-to-port layer sounds like it would be too restrictive, but that is my gut feeling. It would probably
+  also cause delays because of the extra queues, I'm thinking of maybe something like a trait instead."
+- "I would let all commands that are submitted by a client execute, as a client could for instance also be a bash
+  script that runs one command and disconnects immediately."
+- "Here is how I see the responsibilities of the different parts of the machine, with the example of a plotter on
+  a linkage: The clients are for general system behavior, their latency can be large, so their commands should
+  describe broad movements or behaviors. In the example this would be (batches of) nodes on a bezier path. The
+  front end is for fast, but not realtime, behavior. In the example it would take the nodes, convert it into
+  linear moves, then submit that to the port with enough speed. The realtime system is for hard realtime
+  behavior; without that behavior the system fails to function or takes a wrong action. In the example it would
+  execute the linear moves by interpolating and doing IK on the linkage. Write this general split down in the
+  architecture, and tell the explanation chat."
+- On a condition checked by the pump: "That's fine, if a client really needs a fast reaction on a condition it
+  can become a virtual signal."
+- "Run `research:design`, I want to get to the bottom of this." The `functions` module: "Make it." The term
+  front end: "Accepted". Whether the pump waits for the layer: "Wait until after (or during?) the design run."
+
+Built: `ethercat-realtime/src/functions/` with `sequence.rs` (from `cycle/`) and `utility.rs`; callers name
+`functions::utility`. Written: *What belongs where* in section 2 of the settled document, the terms front end
+and transport. The design run's log: `frontend.md`.
+
+**A log of what the redesign fixes (2026-12-23).** You: "By the way, I'd like to keep a log of the bugs or problems
+fixed in the new design grouped by if they were known beforehand, as it would give a nice overview of the utility
+of this redesign." Started as `redesign-fixes.md`, from the notes; three of its rows were looked up in 0.0.5's code.
+
+**A history of the design (2026-12-23).** You: "Besides that a chronological list of the design of each solution in
+the program would also be nice." Started as `design-history.md`: one row per solution under the day it was
+designed, made from the titles of this log's entries and `decisions.md`. Claude's reading of "each solution": each
+part of the design, such as function blocks or the limits type.

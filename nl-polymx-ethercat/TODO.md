@@ -31,8 +31,7 @@
 - [x] 0.0.5 does not report a failed sled homing: stays as it is, the split server is the basis for the next version (2026-12-22)
 - [x] Axis features in place of a list of commands; both drives alike on failed homing, fault code 0, hold, failed exchange, fault and reference (2026-12-22)
 - [x] One deadline for every axis command; the port made ready for a front end; `ethercat-frontend` with the shared port and the guards (2026-12-22)
-- [ ] Front end: decide the pump with requests per client ([proposal](server-architecture.unsettled.md#6-front-end-and-clients)); `SharedPort` is not accepted
-- [ ] Front end: design the layer above the port ([composition-layer.md](composition-layer.md))
+- [ ] Front end: design run ([log](frontend.md)) for the pump, the transports and the layer for fast behaviour; `SharedPort` is not accepted
 - [ ] gRPC utilities crate, after the generic front-end crate
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
@@ -49,6 +48,8 @@
 - [ ] Rig `igb`: keep `rx-usecs 0` across reboots
 - [x] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
 - [x] The built decisions are in the settled document: sections 13 and 14 (2026-12-22)
+- [ ] Keep [design-history.md](design-history.md) current: a row for every solution designed, changed or dropped
+- [ ] Keep [redesign-fixes.md](redesign-fixes.md) current: a row for every problem of 0.0.5 the split design fixes
 - [ ] Keep [architecture-overview.md](architecture-overview.md) current after each design change; its last check date is at its end
 
 ## JAT ECOMODUL axis ([HANDOFF.md](ecomodul/HANDOFF.md))

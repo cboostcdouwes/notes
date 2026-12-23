@@ -24,8 +24,9 @@ task coordinates sessions, faults and health between them.
 
 - **The realtime part** runs one cycle thread. That thread owns the bus, every driver and the machine's
   realtime logic, and takes no lock.
-- **The front end** serves the clients and never touches a driver. gRPC is one front end; another protocol is
-  another front end.
+- **The front end** serves the clients and never touches a driver. There is one per server, with a transport
+  for every protocol or medium: gRPC over a socket is one transport, shared memory another, and several can
+  run at once.
 - **The port** is the only thing between the two: commands go down, the machine's state and events come up.
 - **A generic server and a machine's server crate.** The generic server knows no machine. A machine adds one
   small crate with its `main`, its realtime logic and its machine file.
@@ -36,7 +37,7 @@ task coordinates sessions, faults and health between them.
 | Machine logic that must react within a cycle | `[[interlock]]` in the machine file | Function blocks: plain code that runs in the cycle |
 | A test without hardware | Runs the `Simulated` driver in place of the real drivers | Runs the real drivers against simulated devices |
 | Another machine | Changes the server | Writes its own server crate on the generic server |
-| Another protocol than gRPC | A second set of handlers on the drivers' locks | Another front end on the same port |
+| Another protocol than gRPC | A second set of handlers on the drivers' locks | Another transport in the same front end |
 
 What it costs:
 
@@ -56,7 +57,19 @@ What it costs:
 - **PolyMX knowledge is spread through the server**, so another machine cannot reuse it.
 
 The reasons for cutting the server in a realtime and a non-realtime part: timing isolation, testing, other
-front ends, and separation of concerns.
+protocols, and separation of concerns.
+
+### What belongs where
+
+Three places hold a machine's behaviour. What decides the place is how fast the behaviour has to be:
+
+| Place | What belongs there | Timing | A plotter on a linkage |
+|---|---|---|---|
+| Clients | The system's general behaviour. Their commands describe broad movements or behaviours | Latency can be large | Send nodes of a Bézier path, in batches |
+| Front end | Behaviour that is fast, but not realtime | Fast enough to keep the realtime part supplied; a late step costs time, not correctness | Takes the nodes, makes linear moves of them, and submits those to the port quickly enough |
+| Realtime part | Hard realtime behaviour: without it the machine fails to function or takes a wrong action | Every cycle | Carries out the linear moves: interpolates, and works out the linkage's joint positions |
+
+Where a machine's own code sits in the front end is not designed yet: see the TODO sections below.
 
 ## 3. Terms
 
@@ -70,7 +83,8 @@ front ends, and separation of concerns.
 | Virtual signal | A signal that no terminal backs. It exists only in the server, and holds a value like any sensor or output does. |
 | Conversion | A pure function the machine attaches to a device's signal. Function blocks and clients see the converted value; the driver keeps the device's own. |
 | Port | The interface between the realtime part and the front end. |
-| Front end | The part that serves clients over a protocol. |
+| Front end | The part above the port: it serves the clients, and holds the machine's behaviour that is fast but not realtime. One per server. |
+| Transport | The part of the front end that carries clients' requests and answers over one protocol or medium, such as gRPC over a socket or shared memory. |
 | Machine protection | What the server does to protect the machine and the process. Personnel safety is the wiring and the EK1960's program; no part of this design claims it. |
 
 ## 4. One cycle
@@ -442,7 +456,7 @@ The crate names are provisional.
 | Device family | A crate per vendor or device class: the drivers and their simulated devices | Its hardware | Signal names, the machine, the file |
 | Bus | The ring behind one interface, with a real and a simulated implementation | Frames and device states | What a device means |
 | Port | The one interface between the realtime part and a front end | Targets, values, commands | Clients |
-| Front end | One per server; serves clients over a protocol | Clients and the protocol | The bus, the drivers, the cycle's internals |
+| Front end | One per server; serves clients over one or more transports | Clients and the protocols | The bus, the drivers, the cycle's internals |
 
 What a machine's server crate takes from the generic server:
 
@@ -678,7 +692,8 @@ The rules:
 - **Realtime rules.** A function runs on the cycle thread: it must not block, must not allocate, and does a
   bounded amount of work per cycle. Nothing enforces this but review and tests.
 
-Function blocks are written with great care and kept few. Most work belongs in clients.
+Function blocks are written with great care and kept few. Most work belongs above the port: in the front end
+or in clients (*What belongs where*).
 
 **An axis's travel limit is not a guard.** The machine states the travel on the axis, and the drive's own limit
 is the backstop: the driver gets the stated travel before the start and writes it to the drive. A guard is

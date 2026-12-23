@@ -29,7 +29,7 @@ A machine's `main`, on the simulated ring:
   virtual signals, `on_cycle`, `on_command`, `sequence`.
 - `crates/ethercat-realtime/src/cycle/io.rs`: the handles and what a function is called with.
 - `crates/ethercat-frontend/src/shared_port.rs`: one port for many clients; not accepted, to be replaced.
-- `crates/ethercat-realtime/src/functions.rs`: `mutually_exclusive` and `held_guard` as plain
+- `crates/ethercat-realtime/src/functions/utility.rs`: `mutually_exclusive` and `held_guard` as plain
   functions over the configuration.
 - `crates/ethercat-realtime/src/cycle/mod.rs`: one period: where commands, `on_command` functions and
   cycle functions run, and how a command's outcome is decided.

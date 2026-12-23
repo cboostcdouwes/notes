@@ -2,7 +2,7 @@
 //! where a plain cycle function would count periods itself. To the cycle a sequence is a cycle
 //! function like any other.
 
-use super::io::Io;
+use crate::cycle::io::Io;
 use crate::start::config::Config;
 use std::future::Future;
 use std::pin::Pin;
