@@ -258,3 +258,26 @@ Answers to round 3's questions, through the question tool:
   accepted. The debug panel could have extensions to show abstracted parts of the machine or something like that,
   only showing the raw signals is in scope for now. If the current 0.0.5 code were to be moved to the new backend,
   could the gRPC interface be replicated as an intermediary?"
+
+After Claude's answer on replicating 0.0.5's interface, through the question tool:
+
+- Must today's clients keep working unchanged: "As a migration step".
+- The form the spike round tries on the light lift: "Front-end target trait".
+- Remark: "The new server would be implemented as two stacked PRs: one for the backend with the old interface,
+  one with the new gRPC interface."
+
+## Round 4 (2026-12-23)
+
+The spike round the user asked for, then both checks. No web search. Findings and what changed are in the log's
+*Evaluation*. The decision is drafted in the log.
+
+On the decision's draft, through the question tool:
+
+- 0.0.5's session calls in the first step: "Answer without effect".
+- The draft: "Change something". Remark: "I'm not sure the one sender is required, what purpose does it serve?"
+
+- Order between clients while the queue is full: "The clients don't know about each other either way, so it
+  shouldn't matter. So: not needed. Can the writer be atomic, possibly with a wakeup on free slots?" The draft:
+  "Change something", remark "See the first question". Claude's answer: an atomic writer means a multi-writer
+  queue in the port, whose reader can spin on a paused writer (checked in `crossbeam-queue` 0.3.14); the wake-up
+  is possible without a port change, by the pump at each published state.

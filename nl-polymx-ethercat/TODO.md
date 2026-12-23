@@ -31,8 +31,12 @@
 - [x] 0.0.5 does not report a failed sled homing: stays as it is, the split server is the basis for the next version (2026-12-22)
 - [x] Axis features in place of a list of commands; both drives alike on failed homing, fault code 0, hold, failed exchange, fault and reference (2026-12-22)
 - [x] One deadline for every axis command; the port made ready for a front end; `ethercat-frontend` with the shared port and the guards (2026-12-22)
-- [ ] Front end: design run ([log](frontend.md)) for the pump, the transports and the layer for fast behaviour; `SharedPort` is not accepted
-- [ ] gRPC utilities crate, after the generic front-end crate
+- [x] Front end: design run ([log](frontend.md)); decided 2026-12-23, to be reviewed
+- [ ] Redraw [server-communication.puml](server-communication.puml) with the pump thread and the client handle
+- [ ] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
+- [ ] Front end, step 1: the pump and the client handle in the trial, replacing `SharedPort`; the wait for room woken by the pump
+- [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
+- [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
 - [x] The device interface's section in the settled document (2026-12-22)

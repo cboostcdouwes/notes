@@ -6,7 +6,7 @@ use ethercat_port::{Outcome, Reason, TargetId, Value};
 use ethercat_realtime::{Config, RealtimeConfig, Signal, SimBus, start};
 use ethercat_testkit::ring;
 use frontend_spike::Message;
-use frontend_spike::delivery::{Client, FrontTarget, pump};
+use frontend_spike::delivery::{Client, ClientLimits, FrontTarget, NotGiven, pump};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,7 +36,7 @@ fn commanded(
     followed: &mut Vec<(String, Value)>,
 ) -> (Outcome, Duration) {
     let given = Instant::now();
-    let of = client.command(name, value);
+    let of = client.command(name, value).unwrap();
     loop {
         match client.messages.recv().unwrap() {
             Message::Outcome { id, outcome, .. } if id == of => return (outcome, given.elapsed()),
@@ -62,7 +62,8 @@ fn one_command_to_a_combined_target_is_as_fast_as_one_to_a_single_output() {
     let (port, cycle) = start(config, bus, RealtimeConfig::default()).unwrap();
     let lamp = |name| port.description.target(name).unwrap();
     let both = Lamps([lamp("Lamp1"), lamp("Lamp2")]);
-    let clients = pump(port, vec![("Lamps", Box::new(both))]);
+    let limits = ClientLimits { unread: 1024, queue_wait: Duration::from_secs(1) };
+    let clients = pump(port, vec![("Lamps", Box::new(both))], limits);
     let client = clients.client();
     client.follow("Lamps");
     // Following starts with the present value.
@@ -84,8 +85,9 @@ fn one_command_to_a_combined_target_is_as_fast_as_one_to_a_single_output() {
         thread::sleep(Duration::from_micros(2_300 + 517 * round));
         single.push(commanded(&client, "Other", level, &mut followed).1);
     }
-    let refused = commanded(&client, "Lamps", Value::Number(3), &mut followed).0;
-    assert_eq!(refused, Outcome::Rejected(Reason::WrongValueKind));
+    // The target's own check refuses at once, before anything is sent.
+    let refused = client.command("Lamps", Value::Number(3));
+    assert_eq!(refused, Err(NotGiven::Rejected(Reason::WrongValueKind)));
 
     // What the client followed: the combined target's value and nothing else, each change once.
     thread::sleep(3 * period);

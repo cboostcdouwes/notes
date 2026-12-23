@@ -115,6 +115,7 @@ Answered by the user on 2026-12-23:
 | R20 | Behaviours are optional: a machine that uses none pays nothing for them, and the code without them stays simple; they are a module of their own | "so that any machine that does not use it does not suffer the costs, and so the the code without it stays simple. Make sure behaviors are in their own module" | user, 2026-12-23 | must | yes |
 | R21 | A client that stops reading its messages is disconnected; that ends what it was owed (R6) | The user's choice over an unbounded queue and over keeping only the latest value | user, 2026-12-23 | should | yes |
 | R22 | Abstractions are not realtime code: they live above the port. A command to one that becomes several is not "all or none": when a part is rejected the others are stopped afterwards, as 0.0.5 does. A function block does not use them | "I don't think the realtime system is a good place for such abstractions as they can quickly become quite complex" | user, round 2 | must | yes |
+| R23 | Today's clients keep working through the switch to the new back end: first the back end with 0.0.5's gRPC interface, then the new gRPC interface, to which clients move | "As a migration step"; "The new server would be implemented as two stacked PRs: one for the backend with the old interface, one with the new gRPC interface." | user, after round 3 | must | yes |
 | R19 | A client gives a behaviour data of a kind the port does not have, such as path nodes; a machine adds calls of its own as an extra layer | The plotter; "in the future there could theoretically be a machine that wants to add its own calls" | user, round 1 | won't (keep room) | yes |
 | R18 | It works soon | "Ideally ASAP" | user, 2026-12-23 | should | yes |
 
@@ -152,14 +153,15 @@ The bias check named three options the map lacked: K10, K11 and K12.
 | K11 | Behaviour in a process of its own on the same PC, as a fast client. From the bias check (a title of generator F) | A crash of a behaviour is contained; measured: about 0.1 ms per round trip | The machine's abstractions are then in a client too, or in every client | cheap | not applicable (R10, must); its reason is questioned by the measurement, open question 7 |
 | K12 | Delivery by an existing bus or server (OPC UA, Zenoh, DDS) in place of a thread of our own. From the bias check | Interest per client, several ways of connecting and loss reporting exist there | Not researched this round: how R3, R5 and R6 map onto it; whether gRPC is fixed (open question 8) | costly | not judged: open question 8 |
 | D1 | Delivery by a pump thread of our own, a client handle, and one transport crate that carries the handle's requests and messages over gRPC (round 2; the delivery part of K1) | R1, R3 to R6, R13, R15; spiked in 191 lines with A1 | The transport and its protocol are still to write | costly: the handle; one-way: the protocol clients speak | leading for the handle; as the first transport, gRPC against D2 to D4 is the fair comparison, see *Evaluation* |
-| D2 | Delivery by an OPC UA server in the process (`async-opcua`), fed by a reader thread of our own | Description, subscriptions with intervals and method calls exist in the standard; Python client exists | Node tree, feeding of changes, holding a call until its outcome, the wait on a full queue; server pre-1.0, MPL-2.0, Python client LGPL-3.0; drops gRPC | one-way: the protocol clients speak | level with D1 in the cells; behind it on tie-breaks, see *Evaluation* |
-| D3 | Delivery by Zenoh, fed by a reader thread of our own | Publish and subscribe per target, queries for commands, shared memory and TCP; EPL-2.0 or Apache-2.0 | Key scheme, encoding, command handling, readings at an interval, the wait on a full queue; it cannot disconnect a client that stops reading; 44 direct dependencies; drops gRPC | one-way: the protocol clients speak | trailing (R21) |
-| D4 | The front end as a ROS 2 node (`r2r`), fed by a reader thread of our own | Services or actions for commands, a topic per target; the QC application is built of ROS 2 nodes | Every client has to be a ROS 2 participant; a message package; QoS mismatches give no data without an error; drops gRPC | one-way: the protocol clients speak | level with D1 in the cells; behind it on tie-breaks, see *Evaluation* |
-| A1 | Abstractions as targets of the front end's own: a trait the machine's crate implements per target. A command is turned into the machine's commands on the caller's thread and goes into the queue as one; its value is made of readings on the pump thread while a client follows it (the user's split; round 2; U2, G8, H6) | R12, R17; spiked: one command to a target of two outputs has its outcome as fast as one to a single output | The description clients get has to include these targets; a target that needs memory of its own does not fit | costly: the trait is what machines are written against | leading; its command and value functions are shown on the light lift, its place in the description is not |
+| D2 | Delivery by an OPC UA server in the process (`async-opcua`), fed by a reader thread of our own | Description, subscriptions with intervals and method calls exist in the standard; Python client exists | Node tree, feeding of changes, holding a call until its outcome, the wait on a full queue; server pre-1.0, MPL-2.0, Python client LGPL-3.0; drops gRPC | one-way: the protocol clients speak | trailing (R23): the user names gRPC for the new interface; possible later as a second front end on the handle (R15) |
+| D3 | Delivery by Zenoh, fed by a reader thread of our own | Publish and subscribe per target, queries for commands, shared memory and TCP; EPL-2.0 or Apache-2.0 | Key scheme, encoding, command handling, readings at an interval, the wait on a full queue; it cannot disconnect a client that stops reading; 44 direct dependencies; drops gRPC | one-way: the protocol clients speak | trailing (R23), as D2; whether it disconnects a client that stops reading is not known |
+| D4 | The front end as a ROS 2 node (`r2r`), fed by a reader thread of our own | Services or actions for commands, a topic per target; the QC application is built of ROS 2 nodes | Every client has to be a ROS 2 participant; a message package; QoS mismatches give no data without an error; drops gRPC | one-way: the protocol clients speak | trailing (R23): the user names gRPC for the new interface; possible later as a second front end on the handle (R15) |
+| A1 | Abstractions as targets of the front end's own: a trait the machine's crate implements per target. A command is turned into the machine's commands on the caller's thread and goes into the queue as one; its value is made of readings on the pump thread while a client follows it (the user's split; round 2; U2, G8, H6) | R12, R17; spiked: one command to a target of two outputs has its outcome as fast as one to a single output | The description clients get has to include these targets; a target that needs memory of its own does not fit | costly: the trait is what machines are written against | leading as the direction for the new interface; its three functions are shown on the light lift, its exact signature stays open until that step |
 | A2 | Abstractions as layers that each wrap the whole machine behind one interface, run by calls (G1, F6, J3) | R12, R17; a layer can hide or rename targets | Every layer passes on everything it does not change; ids and outcomes translated per layer | costly | trailing (R14) |
 | A3 | Abstractions as function blocks with virtual signals of the kinds there are, a boolean and a number (what the project has) | Nothing to build; fastest | A combined lift is then two numbers and a boolean, not an axis; limits on a virtual signal are postponed; every abstraction is realtime code | cheap | not applicable (R22, must) as the place for abstractions; a machine can still write a function block for a small case |
 | A4 | A virtual target of any kind in the realtime part, backed by a function block: a virtual axis | R12 in full, in the cycle | A change to the realtime crate, which is to stay fixed; every abstraction is realtime code | costly | not applicable (R22, must) |
-| A5 | Abstractions in the client library | No server code | Per client language; a debug panel shows none of them | cheap | trailing (R12) |
+| A5 | Abstractions in the client library | No server code | Per client language; a debug panel shows none of them | cheap | not applicable (R22, must): with the pairing in a client, nobody stops the other light when that client is gone |
+| A6 | Abstractions as a machine's own services on the client handle, the way 0.0.5's handlers sit on the drivers (from the user's question after round 3) | R23's first step needs exactly this for 0.0.5's `LightLift` service; no generic trait | The abstraction is then reachable only through that machine's calls, not as a target; each service repeats the joining of outcomes that the trait does once | cheap | the form for R23's first step, where 0.0.5's services are the interface; A1 follows with the new interface. A sequence, not rivals |
 | U1 | (joins K1, K2: the pump is the one thread that reads the port in both) The user's: a pump thread as in the split proposal's concept, with a possible abstraction layer | | | | see its row |
 | U2 | (joins K1, K2: the trait is how the machine adds its targets there, called on the thread that reads the port) The user's: the layer for machine behaviour as "something like a trait" in place of a port on both sides | | | | see its row |
 | U3 | (joins K1, K2: a transport is a crate that carries a client's requests and messages; every design with one delivering thread has room for several) The user's: several transports at once, such as shared memory and a network socket | | | | see its row |
@@ -205,18 +207,22 @@ Round 2. With R10c the question of where behaviours run is settled for now (func
 module later and optional), so the rows are what is left above the port: delivery (D) and abstractions (A). Round
 1's matrix of K1 to K12 is summarised in the rounds file.
 
-| Option | R1 | R2 | R3 | R4 | R5 | R6 | R12 | R13 | R14 | R15 | R17 | R18 | R20 | R21 | R22 | ✗ or ~ |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| *priority, verified* | must, yes | must, yes | must, yes | must, yes | should, yes | must, yes | should, yes | should, yes | should, yes | should, yes | should, yes | should, yes | must, yes | should, yes | must, yes | |
-| D1 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ~ | – | ~ R5, R6, R13, R14, R18, R21: to build |
-| D2 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ✓ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ R5, R6, R14, R18; ? R21 |
-| D3 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ✗ | – | ✗ R21; ~ R5, R6, R13, R14, R18 |
-| D4 | ✓ | ✓ | ✓ | ✓ | ~ | ~ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ R5, R6, R13, R14, R18; ? R21 |
-| A1 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ~ R12: its targets are not in the description yet |
-| A2 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ~ | ✓ | ✓ | ~ | ✓ | – | ✓ | ~ R12, R14, R18 |
-| A3 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✗ | ✗ R22; ~ R12 |
-| A4 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ? | ✓ | ✓ | ? | ✓ | – | ✗ | ✗ R22; ? R14, R18 |
-| A5 | – | ✓ | – | ✓ | – | ✓ | ✗ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✗ R12 |
+| Option | R1 | R2 | R3 | R4 | R5 | R6 | R12 | R13 | R14 | R15 | R17 | R18 | R20 | R21 | R22 | R23 | ✗ or ~ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| *priority, verified* | must, yes | must, yes | must, yes | must, yes | should, yes | must, yes | should, yes | should, yes | should, yes | should, yes | should, yes | should, yes | must, yes | should, yes | must, yes | must, yes | |
+| D1 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | – | ✓ | ~ | ✓ | ✓ | ~ | ✓ | ~ | – | ✓ | ~ R5, R21: spiked with defects; ~ R14, R18: no transport yet |
+| D2 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | – | ✓ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ | ~ R5, R14, R18, R23; ? R21 |
+| D3 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ | ~ R5, R13, R14, R18, R23; ? R21 |
+| D4 | ✓ | ✓ | ✓ | ✓ | ~ | ✓ | – | ~ | ~ | ✓ | ✓ | ~ | ✓ | ? | – | ~ | ~ R5, R13, R14, R18, R23; ? R21 |
+| A1 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | – | |
+| A2 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ~ | ✓ | ✓ | ~ | ✓ | – | ✓ | – | ~ R14, R18 |
+| A3 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✗ | – | ✗ R22; ~ R12 |
+| A4 | – | ✓ | – | ✓ | – | ✓ | ✓ | – | ? | ✓ | ✓ | ? | ✓ | – | ✗ | – | ✗ R22; ? R14, R18 |
+| A5 | – | ✓ | – | ✓ | – | ✓ | ✗ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✗ | – | ✗ R12, R22 |
+| A6 | – | ✓ | – | ✓ | – | ✓ | ~ | – | ✓ | ✓ | ✓ | ✓ | ✓ | – | ✓ | ✓ | ~ R12: per machine, not through the new interface |
+
+D2 to D4 would sit on the same handle as D1, so R5 and R6 are scored alike; R23 is ~ for them because the user
+names gRPC for the new interface too.
 
 "–": the requirement is about the other part. R9, R16 and R19 are won'ts; R11 is met by function blocks (R10c).
 
@@ -350,47 +356,81 @@ Rejection records, after round 3's checks:
   Scenario: the panel shows two axes where the Python client shows a lift. Best variant: none that keeps one
   description.
 
-What the spike does not show, found by round 3's checks; the decision would rest on each:
+The spike round after round 3 (`frontend.spike/src/delivery.rs`, now 360 lines; `tests/delivery_rules.rs`,
+`tests/light_lift.rs`, `tests/combined_target.rs`; every test passed in each of ten runs). What round 3's checks
+found missing, and what the spike does about it now:
 
-- **The reaction to a rejected part does not know which part was applied.** The lift stops both lights; 0.0.5
-  stops only those that accepted. If the second light refuses because it is busy with an earlier move, that move
-  is stopped too, and the stop, sent after the outcomes, can cancel another client's newer command. The function
-  needs the parts with their outcomes.
-- **A full command queue** (R5): both places that submit panic on it. The caller can wait; the pump, which sends
-  the stop, cannot wait without stopping delivery.
-- **The front end's targets in the description** (R12): the trait has no function for a target's kind, limits and
-  unit, and clients get no one list.
-- **Disconnecting** (R21, R6): a client with a full mailbox is taken off one target and loses outcomes silently.
-- **Readings at an interval and ending a follow** (R13): not built.
-- **Differences from 0.0.5's lift**: a move only one light can reach is refused there before anything moves
-  (the lift's code can do the same from the limits in the description; the spike does not); an offset that is
-  too large is refused there, here a client writes the virtual number directly; the pair's state ranks
-  differently; a fault on the second light shows the first's code.
-- **Readings a period old**: the disable-while-busy check misses a move queued just before it.
-- **No transport**: the 230 lines are without one.
+- **The reaction to a rejected part** gets the parts with the outcome of each. The lift stops only the light
+  that took its move: with the second light on a move of its own, given to it directly, a move of the lift is
+  rejected as busy, the first light is stopped after 40 increments, and the second finishes its own move at
+  60 000.
+- **A check before sending**: the lift refuses a position beyond its travel itself; nothing is sent.
+- **A full command queue** (R5): the caller waits, holding its place, so commands keep their order: ten commands
+  into a queue of two were all carried out in the order given, and giving them took 40 ms at a period of 10 ms.
+  With no waiting time the ones without room are refused at once as "queue full". The pump's own commands, the
+  stops, never wait: what finds no room is sent first at its next wake.
+- **Disconnecting** (R21): a client's mail belongs to the pump alone. A client that did not read was
+  disconnected after its four unread messages; its messages end, and the client beside it got every value.
+- **Readings at an interval and ending a follow** (R13): a reading every five periods; after the end of a follow
+  the outcome still comes and the change does not.
+- **Changes lost below the port**: every follower is sent the present value. Not tested.
+- **The lift as the user wants it** (after round 3): no offset, a disable while moving is taken, the pair's
+  state ranks moving above disabled, a fault shows the faulted light's code.
 
-Harms of the leading D1 with A1, a few steps ahead:
+Still not shown:
 
-- **A target that needs memory.** The trait as spiked is two functions without state. The light lift's offset
-  can be a virtual number below the port; "one axis refused, stop the other" needs a third function, what to
-  send when a part was rejected. A target that needs more than that is behaviour, and waits for that module.
-- **Two descriptions.** Clients must get the machine's targets and the front end's as one list, with kinds,
-  limits and units for both. The spike has no such list yet.
-- **The handle as the fixed point.** A second front end later (R15) and the behaviours module (R20) are both
-  written against it; a change to it touches all of them.
-- **A full command queue.** The spike panics on it; R5's wait has to be built where the caller's thread submits.
+- **The front end's targets in a description.** Out of scope for now for the panel (R12 as reworded); clients of
+  the new interface will need at least their names and kinds, with the second step (R23).
+- **Readings a period old**: a check on them can miss a command queued just before.
+- **The stop after a rejection can meet a newer command** of another client for the same light: both go through
+  in arrival order (R17), so the stop can end that newer move.
+- **Fairness of the wait**: callers that wait for room take the lock in the order the system gives it, which is
+  not strictly the order they came.
+- **No transport**, and 0.0.5's services on the handle (R23's first step) were not tried.
+
+Round 4's checks (both read the spike, neither ran it). No verdict changes the leading choice. Found:
+
+- **The send path of the spike has defects.** A caller that waits for room holds the lock on the queue, so the
+  pump's stop after a rejection can be late by up to the waiting time; the order between callers that wait is
+  the lock's, which is not fair, and the waiting time is counted from the lock, so the whole wait is not
+  bounded; `command` blocks its thread, which an async gRPC handler cannot do; a disconnected client can still
+  give commands; a command of more parts than the queue holds is only refused after the wait. The option both
+  named: **one sender in front of the port**, a thread of its own that takes callers' commands from a queue in
+  the order they came, submits them, keeps what finds no room and drops what waited too long, and through which
+  the pump's stops go like any command. A hop to a thread costs no period (measured in round 1). Not spiked.
+- **A6 needs more of the handle than one command at a time**: several commands taken together, the latest
+  readings, and the outcome of each. A1's trait is then a small layer over the same calls.
+- **R23's first step is not verified**: 0.0.5 was read by its service and handler names. Its sessions that own
+  outputs, leases and the health latch, and its fault and stop histories, have no counterpart below the port.
+  Each of its 47 calls has to be placed: on the handle, in the PolyMX layer, or dropped.
+- **D3's rejection was wrong**: Zenoh closes a session whose reader blocks too long (its default configuration),
+  so R21 is not known, not failed.
+- **A fault of one light during a move of both** stops nothing else: R22 covers a rejection only.
+- **A front target's value function runs on the pump thread**: a hang there stops delivery for all, as the user
+  accepted for behaviours.
+
+Harms of the leading choice, a few steps ahead:
+
+- **The handle is what everything is written against**: 0.0.5's services in the first step, the new gRPC
+  interface and front targets in the second, a ROS front end and the behaviours module later. It has to carry
+  grouped commands and readings from the start, or the first step works around it.
+- **Two interfaces at once** during the switch: 0.0.5's and the new one, on one handle. What one allows and the
+  other does not (0.0.5 refuses a client that does not own an output) differs per client until the old one goes.
+- **Checks on readings a period old**, in a front target or a service: a command queued just before is missed.
+- **A stop after a rejection can end a newer move** of another client for the same axis: both go through in
+  arrival order.
 
 ## Open questions
 
 1. Assumed on the user's word (2026-12-23): "assume the realtime system will handle a full event queue on its
    own."
 2. The project's licence, for any library beyond those in use: not looked up.
-3. Asked by the user after round 3: "If the current 0.0.5 code were to be moved to the new backend, could the
-   gRPC interface be replicated as an intermediary?" If today's clients have to keep working unchanged, that is
-   a requirement, and a new option: abstractions as the machine's own services on the client handle, as
-   0.0.5's handlers are, in place of front targets (A1).
-4. The spike round the user asked for: the reaction to a rejected part with the parts' outcomes, a check before
-   sending, the wait on a full queue, disconnecting, readings at an interval.
+3. Answered (user, 2026-12-23): in the first step 0.0.5's session calls are answered without effect; every
+   client may command.
+5. Answered (user, 2026-12-23): strict order between clients while the queue is full is "not needed"; no sender
+   thread. The user's question whether the writer can be atomic, with a wake-up on free slots: answered in the
+   decision's *Rejected* and item 3.
+4. Whether one light's fault during a move of both has to stop the other, and where (a function block can).
 
 ## Sources
 
@@ -409,21 +449,21 @@ Harms of the leading D1 with A1, a few steps ahead:
 
 ## Round checklist
 
-Round 3:
+Round 4:
 
 - [x] Scope: split, widened or unchanged — unchanged
-- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — R21, R22 from round 2's answers; R13 verified; none new since
+- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — R23 new; R12 reworded by the user's remark
 - [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — n/a
 - [x] Written requirements: evidence found for each (commit, decision log)
-- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — none left unverified
-- [x] Options: added, by the categories of Phase 3 — none new
-- [x] Searches: recorded in the round's entry; or "no web search", said in the report — no web search this round
+- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — none unverified
+- [x] Options: added, by the categories of Phase 3 — one from the user's question: abstractions as a machine's own services on the handle (R23's first step); none other
+- [x] Searches: recorded in the round's entry; or "no web search", said in the report — no web search
 - [x] Deciding claims: cross-checked against a second source, or marked unverified
-- [x] Matrix: updated — A1's R12 after the light lift
-- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared) — A4 added
+- [x] Matrix: updated
+- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared)
 - [x] Harms: scenarios for the leading option
 - [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report
-- [x] Draft and stress test: of the leading option; the draft's path in the report — `frontend.spike/src/delivery.rs` with `tests/light_lift.rs` and `tests/combined_target.rs`
+- [x] Draft and stress test: of the leading option; the draft's path in the report — `frontend.spike/src/delivery.rs` and its three test files
 - [x] Bias check: findings in the log and the report; or "not independent"
 - [x] Rejection check: findings in the log and the report; verdicts corrected
 - [x] Ranking change: recorded
@@ -444,3 +484,87 @@ Round 3:
 - 2026-12-23: the light lift runs as one front target on the simulated drive. No option changed place.
 - Round 3 (2026-12-23): no option changed place. A3 and A4 are out on R22; D2 and D4 are level with D1 in the cells and behind on tie-breaks; D3 trails on R21. The checks listed what the spike does not show; the trait is not ready to be fixed.
 - After round 3 (2026-12-23): the user wants one more spike round; the lift needs no offset and accepts a disable while moving; the panel shows raw signals only for now (R12 reworded); the user asks whether 0.0.5's gRPC interface can be replicated on the new back end.
+- 2026-12-23: R23 added: two steps, the back end with 0.0.5's interface, then the new one. The spike round continues with the front-target trait, as the user chose.
+- Spike round after round 3 (2026-12-23): the points round 3's checks found are built and tested in the spike; no option changed place.
+- Round 4 (2026-12-23): no ranking change. D2 to D4 trail on R23 (the user names gRPC); A5 is out on R22; A6 and A1 are a sequence. The checks found defects in the spike's send path and named one sender in front of the port.
+
+## Decision
+
+Draft (2026-12-23). The choice, *Why* and *Rejected* are confirmed by the user; the whole is not reviewed yet.
+
+**The choice.**
+
+1. **Step sequences are function blocks.** A machine's behaviour of the kind "command, wait for a signal" is a
+   sequence in the cycle, started by a client through a virtual signal. Nothing is built for it.
+2. **The front end is one pump thread and a client handle.** The pump is the port's one reader. It gives each
+   client the outcomes of its own commands, the changes of the targets it follows and the readings it asked for
+   at an interval, and nothing else. A client that stops reading is disconnected. The handle is what a
+   transport, a machine's own services and a test hold.
+3. **A command is submitted by its caller**, behind a lock that only threads above the port take and that is
+   held for the submit alone; several commands given together are taken by one cycle together. When the port's
+   queue is full the caller waits outside the lock, woken by the pump at each published state (the cycle empties
+   the queue once per period), up to a time the machine configures. Each client's own commands keep their order;
+   between different clients that wait at the same moment the order is not kept. No kind of command goes ahead
+   of another.
+4. **Abstractions live above the port**, in code of the machine's crate that turns one command into the
+   machine's commands, checks what it can from limits and readings before sending, and stops what started when
+   a part was rejected.
+5. **Two steps** (R23). First the new back end with 0.0.5's gRPC interface: PolyMX's services on the handle,
+   the light lift among them. Then the new gRPC interface, with abstractions as targets of the front end's own.
+6. **Behaviours in the front end** are an optional module of their own, for behaviour that computes; not built
+   now.
+
+**Why.**
+
+- R1 (must): a client gets what it asked for and nothing else. The pump keeps who asked for what.
+- R2 (must): nothing above the port can delay the cycle. Everything here is above it.
+- R10c (must) with R11: the hand-over took 7 periods as a function block and 10 above the port, and a function
+  block needs nothing built.
+- R22 (must): abstractions "can quickly become quite complex" and are not realtime code.
+- R23 (must): today's clients keep working; the handle carries both interfaces.
+- R20 (must): a machine that uses no behaviours pays nothing; they are a module of their own.
+- R14, R18 (should): the least generic code that meets the musts, and the soonest.
+- R15 (should): another front end later is another user of the handle.
+
+**Rejected.**
+
+- Everything to every client (`SharedPort`, a broadcast): fails R1.
+- Abstractions in the realtime part, as function blocks or a virtual axis: fail R22.
+- Abstractions in a client library: fail R22, as nobody stops the other light when that client is gone.
+- Layers with the port's shape, or layers that wrap the whole machine: more generic code (R14) and, with the
+  port as it is, a period more per layer.
+- The realtime crate's model run again above the port: a rework of that crate (R14, R18).
+- Steps as data, sandboxed modules: cannot compute, or too much to build first (R10c, R18).
+- OPC UA, Zenoh, ROS 2 in place of gRPC: the user names gRPC for the new interface (R23); each stays possible
+  later on the handle (R15).
+- The spike's send path, where the caller waits for room while holding the lock: late stops from the pump, an
+  unbounded wait, and a blocked thread.
+- A sender thread in front of the port: its gain is strict order between clients while the queue is full, which
+  is not needed ("The clients don't know about each other either way, so it shouldn't matter", user).
+- A command queue in the port that several threads write without a lock (the user's question): its reader, the
+  cycle thread, would spin while a writing thread is paused in the middle of a write (`crossbeam-queue` 0.3.14,
+  `ArrayQueue::pop` loops with a back-off), which breaks R2; commands given together could no longer be taken
+  together; and the port would change. The lock it would replace is never taken by the cycle thread.
+
+**Known gaps.**
+
+- The wait for room woken by the pump is not spiked; the spike polls while holding the lock.
+- 0.0.5's 47 calls are not placed one by one; its sessions and histories have no counterpart below the port.
+- No transport is written; whether gRPC's own buffering hides a client that stopped reading is not known.
+- Front targets are in no description yet; their trait's signature is open until the second step.
+- Checks on readings are a period old; a stop after a rejection can end another client's newer move.
+- What the realtime part does on a full events queue is assumed, not designed.
+- A client over a network through a switch was not measured.
+
+**Open child decisions.** The new gRPC interface and the Python client. The behaviours module, when a machine
+needs it. A second front end (ROS 2).
+
+Decision checklist:
+
+- [x] Stop condition: no new requirements, no ranking change, nothing deciding left unverified — round 4 brought no ranking change; R23 came before it; nothing deciding is unverified
+- [x] Why and Rejected: each on a requirement the user confirmed; confirmed by the user — "Confirmed", through the question tool, 2026-12-23, after item 3 was changed on the user's question
+- [x] Known gaps and open child decisions: listed in *Decision*
+- [x] Documentation: updated where the rule takes effect; overstated requirements corrected; commit message proposed — `server-architecture.md` (*What belongs where*, *The front end*), `server-architecture.unsettled.md` section 6, `TODO.md`, `design-history.md`; the notes vault commits by itself
+- [x] Out of scope: noted where open work is kept — `server-architecture.unsettled.md` section 6, `TODO.md`
+- [ ] Overview: choice, pros and cons, rejected, gaps, plan, files
+- [ ] Review: in open chat; nothing implemented before it

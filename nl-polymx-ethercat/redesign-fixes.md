@@ -17,7 +17,7 @@ These are the reasons the redesign was started.
 | Machine logic that must react within a cycle has no place: a client is too slow, and a rule in the server would be one more party to the drivers' locks | Function blocks run in the cycle | `server-architecture.md` §2, §9; `decisions.md` 2026-11-03 |
 | A test without hardware runs the `Simulated` driver, not the real drivers | The real drivers run against simulated devices | `server-architecture.md` §2, §17 |
 | PolyMX knowledge is spread through the server, so another machine cannot reuse it | A generic server, and one crate per machine | `server-architecture.md` §1, §8 |
-| The server listens on a TCP address only; a test needs a real port | Not fixed yet: part of the front end's design | `old/ethercat-server-split-architecture-proposal.md`, *Context*; `frontend.md` |
+| The server listens on a TCP address only; a test needs a real port | Not fixed yet: a test of the front end holds a client handle and needs no port; what the gRPC transport listens on is decided with it | `old/ethercat-server-split-architecture-proposal.md`, *Context*; `frontend.md` |
 | Adding a device model means editing code every machine's cycle runs through | A device family is a crate behind the device interface | `device-support-growth.md`; `server-architecture.md` §13 |
 
 ## Found during the redesign

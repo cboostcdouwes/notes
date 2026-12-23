@@ -91,8 +91,9 @@ Records: `decisions.md`; `device-support-growth.rounds.md` (below: *rounds*, wit
 | No command goes ahead of another | The user: the server is not a safety system | *rounds*, 2026-12-23 |
 | The module `functions` with `sequence` and `utility` | The user's layout | *rounds*, 2026-12-23 |
 | What belongs where: clients, front end, realtime part | The user's split, with a plotter as the example | `server-architecture.md` §2; *rounds*, 2026-12-23 |
-| The front end: the pump with its transports; a place for fast behaviour | In a design run, not decided | `frontend.md` |
 | Where a behaviour runs, measured: 2 periods from any thread above the port that is woken, 3 where nothing wakes it; gRPC on one PC about 0.1 ms | Two throwaway measurements in the design run | `frontend.spike/`; `grpc-latency.spike/RESULTS.md` |
 | Behaviours on the pump thread: a spike of the leading front-end design | The user's lean after round 1 of the design run; 240 lines, a four-step hand-over in 10 periods | `frontend.spike/src/lib.rs`; `frontend.md` |
 | Step sequences such as the flipper hand-over are function blocks; front-end behaviours are an optional module for later | Measured both ways (7 against 10 periods) and compared; the user agreed | `frontend.md`, *Behaviours as function blocks or in the front end* |
+| The switch in two steps: the new back end with 0.0.5's gRPC interface first, the new generic interface second | The user's plan, after asking whether the old interface can be replicated on the new back end | `frontend.md`, R23 |
+| The front end: one pump thread and a client handle; the caller submits; abstractions above the port in the machine's code | A design run of four rounds with spikes and independent checks; confirmed by the user | `frontend.md`, *Decision*; `server-architecture.md`, *The front end* |
 | A performance test for the final design: the flipper hand-over under 0.0.5 and the split server | The user's example of fast behaviour, written down to run later | `flipper-handover-performance-test.md` |

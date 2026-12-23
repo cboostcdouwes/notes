@@ -135,84 +135,29 @@ Listed for you on 2026-12-17, none asked for:
 
 ## 6. Front end and clients
 
-Two generic crates (you, 2026-12-22): one with what every front end needs, and later one with utilities for
-making a gRPC server. Neither knows a machine.
+Decided on 2026-12-23 and in the settled document (*The front end*); the design run's log is `frontend.md`.
+`SharedPort` in the trial's `ethercat-frontend` is not what was decided and is to be replaced.
 
-**Not accepted** (you, 2026-12-23): `SharedPort` in the trial's `ethercat-frontend`. It gives every client the
-whole state and every change, and a client is to get only the messages it needs. It stays in the trial until its
-replacement is decided.
-
-**Proposed** (Claude, 2026-12-23; not decided). The pump gives each client the answers and values that client
-asked for and nothing else; a transport only carries them.
-
-```rust
-// Provisional names; the two transports stand for crates that do not exist.
-let (port, cycle) = ethercat_realtime::start(config, bus, realtime)?;
-let pump = Pump::start(port, limits)?;                    // the port's one reader, a thread
-let panel = grpc_transport::serve(pump.clients(), tcp_listener);
-let vision = shared_memory_transport::serve(pump.clients(), region);
-```
-
-- **The pump thread** is the port's one reader. That much is the split proposal's pump; that one gave the whole
-  state to every handler, and requests per client are new.
-- **A client** stands for one connection. Its requests:
-  - the description, which is fixed, and so given without the pump;
-  - a command, or several together;
-  - one reading of named targets or of the bus's state;
-  - the changes of named targets from now on;
-  - the readings of named targets, or the bus's state, every so many cycles;
-  - the end of either.
-- **Its messages** wait in a bounded queue of its own: the outcome of its own command, a change or a reading it
-  asked for, that changes may be missing, and the end of the realtime part.
-- **A command is submitted by the client's own thread**, behind a lock the clients share, so it waits for no
-  pump. The cycle thread never takes that lock. Through the pump a command would wait up to one period longer.
-- **Following a target starts with its present reading.** A client that waits for a level already there gets it
-  at once, and no change can fall between a read and the start.
-- **A change** is what the port reports as one (`Value::changed`). A target that reports none, such as an analog
-  input, is refused for following; its readings are asked for at an interval.
-- **Readings at an interval:** a newer reading replaces an unread one of the same target, so a slow client gets
-  the latest and nothing is counted.
-- **A client that does not empty its queue** loses changes, and is told that some are missing; no other client
-  is affected. Changes the port itself dropped have no target, so every client that follows changes is told.
-- **An outcome always has its place**: a client has a highest number of commands without an outcome, and one
-  more is refused at once.
-- **A full command queue**: commands wait in the order given, for at most a time the machine configures; one that
-  found no room by then is dropped and its client told. No command goes ahead of another (you, 2026-12-23).
-- **A client whose connection ends**: every command it gave is still carried out (you, 2026-12-23: a client
-  can be a script that gives one command and disconnects at once). At the end of the realtime part a waiting client is told that whether its command took effect is
-  not known.
-- **A transport** carries those requests and messages over its medium: gRPC over a socket, shared memory. It is
-  a crate of its own, and several run at once on the one pump.
-- **No async runtime in the generic crate.** A transport brings its own way of being woken when a message is
-  queued for one of its clients. A gRPC transport uses its runtime for that, a shared memory transport a thread.
-- **The layer above the port** is the realtime port's one reader and gives a port of the same shape, which the
-  pump reads (`composition-layer.md`). The pump is the same with or without it. The layer is not designed.
-
-- **Decided** (you, 2026-12-23): following a target is enough for a client that waits for a signal; one that
-  needs a fast reaction to a condition gets it as a virtual signal. The front end is the pump with its
-  transports, and another protocol is another transport (in the settled document's terms).
-- **Open**, in a design run you asked for on 2026-12-23: the front end as a whole, and with it the layer for a
-  machine's fast behaviour that is not realtime (*What belongs where* in the settled document). Your view of
-  the layer as a port on both sides: "sounds like it would be too restrictive, but that is my gut feeling. It
-  would probably also cause delays because of the extra queues, I'm thinking of maybe something like a trait
-  instead." The pump is not built before that run.
-- **Open**: three things the port lacks for a layer that gives a port of the same shape (found by the chat
-  "Ethercat server higher-level abstractions", 2026-12-23, from reading `ethercat-port/src/channels.rs`; not
-  judged by you). Each would add to the port; none changes what a front end uses today.
-  - The layer cannot pass on how many changes were lost below it: `CycleEnd` counts only its own.
-  - A command given to the layer waits up to one period longer: nothing wakes the layer's thread when a command
-    is submitted, only when the realtime part publishes.
-  - Which commands were submitted together is not visible to the layer: `take_commands` gives a count of all
-    that is queued. The layer can only pass on all it took as one, which can be more than the lower queue holds.
+- **Decided, not built**: the pump thread and the client handle; the two steps of the switch.
+- **Not verified**: the wait for room in the command queue woken by the pump (the spike polls).
+- **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
+  dropped. Its fault and stop histories have no counterpart below the port.
+- **Open**: the new gRPC interface and the Python client; with it, how the front end's own targets are
+  described to clients, and the exact shape of the trait a machine writes them with.
+- **Open**: whether gRPC's own buffering hides a client that stopped reading from the pump.
+- **Open**: whether PolyMX's crate adds the function block for a client that goes quiet in the first step.
+  0.0.5's sessions gave that fallback, and their calls are answered without effect then.
 - **Open**: how a front end is stopped, and what `main` does when it ends.
-- **Open**: an SDO read for a client that does not block a thread. The port's reply is waited for on a thread.
-- **Open**: whether 0.0.5's gRPC interface can stay as a front end.
-- **Open**, with the front end's decisions (you, 2026-12-22): how the front end gets what it needs of the machine file. Your leaning of 2026-12-17: `main` reads
-  the file and hands each part a typed configuration of its own. The signals' groups have left the port and the
-  realtime part (2026-12-22): `ethercat_machine_file::Machine` has them for `main`. `Signal::kind` would leave
-  as well (`ethercat-realtime/src/start/bind.rs`).
-- **Carried over**: the prototype's gRPC part (`~/Cboost/nl-cboost-ethercat-lib/crates/ethercat-grpc`), without
-  its holder tracking.
+- **Open**: an SDO read for a client that does not block a thread.
+- **Open**: how the front end gets what it needs of the machine file (you, 2026-12-17: `main` reads the file
+  and hands each part a typed configuration of its own). The signals' groups are no longer in the port;
+  `ethercat_machine_file::Machine` has them for `main`.
+- **Open**: three things the port lacks for a layer with a port on both sides (the chat "Ethercat server
+  higher-level abstractions", 2026-12-23). Not needed by what was decided; kept in case such a layer returns.
+- **Not measured**: a client over a network through a switch, also with the network congested.
+- **Postponed** (you, 2026-12-23): behaviours in the front end, as an optional module, until a machine has
+  behaviour that computes; a client giving data of a kind the port does not have; a machine's own calls beside
+  the generic interface; showing abstracted parts in the debug panel; a second front end such as ROS 2.
 
 ## 7. Failures
 
@@ -222,7 +167,7 @@ let vision = shared_memory_transport::serve(pump.clients(), region);
 |---|---|---|
 | The front end stalls | Keeps cycling; function blocks keep running; state is overwritten, changes are dropped and counted; while the events queue has no room for every outcome no command is taken | Catches up on the outcomes, none of which was lost |
 | The front end ends | Keeps cycling until `main` stops it | `main` decides whether the process exits |
-| More commands than the queue holds | Unaffected | A client waits, then is told that its command was dropped |
+| More commands than the queue holds | Unaffected | The caller waits for room up to a configured time; then the command is not given and the client is told |
 | An exchange fails | Function blocks still run; the affected readings are not known | Reads show the age; commands to those devices are rejected |
 | A cycle overruns its period | Counted in the bus's state | Visible to clients |
 | A panic on the cycle thread | The process exits; the devices' own watchdogs take their outputs to their fallback | The connection drops; a new boot id after the restart |

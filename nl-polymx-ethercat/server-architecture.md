@@ -24,9 +24,9 @@ task coordinates sessions, faults and health between them.
 
 - **The realtime part** runs one cycle thread. That thread owns the bus, every driver and the machine's
   realtime logic, and takes no lock.
-- **The front end** serves the clients and never touches a driver. There is one per server, with a transport
-  for every protocol or medium: gRPC over a socket is one transport, shared memory another, and several can
-  run at once.
+- **The front end** serves the clients and never touches a driver. There is one per server. Clients reach it
+  through a transport; gRPC over a socket is the one transport for now, and another, such as ROS 2 nodes, can be
+  added beside it.
 - **The port** is the only thing between the two: commands go down, the machine's state and events come up.
 - **A generic server and a machine's server crate.** The generic server knows no machine. A machine adds one
   small crate with its `main`, its realtime logic and its machine file.
@@ -61,15 +61,20 @@ protocols, and separation of concerns.
 
 ### What belongs where
 
-Three places hold a machine's behaviour. What decides the place is how fast the behaviour has to be:
+Three places hold a machine's behaviour. Two questions decide the place: how fast the behaviour has to be, and
+whether it only commands and waits or also computes for long.
 
 | Place | What belongs there | Timing | A plotter on a linkage |
 |---|---|---|---|
 | Clients | The system's general behaviour. Their commands describe broad movements or behaviours | Latency can be large | Send nodes of a Bézier path, in batches |
-| Front end | Behaviour that is fast, but not realtime | Fast enough to keep the realtime part supplied; a late step costs time, not correctness | Takes the nodes, makes linear moves of them, and submits those to the port quickly enough |
+| Front end | Abstractions of the machine, such as two axes as one; and, as a module that is not built yet, behaviour that is fast but not realtime and computes | Fast enough to keep the realtime part supplied; a late step costs time, not correctness | Takes the nodes, makes linear moves of them, and submits those to the port quickly enough (with the module that is not built yet) |
 | Realtime part | Hard realtime behaviour: without it the machine fails to function or takes a wrong action | Every cycle | Carries out the linear moves: interpolates, and works out the linkage's joint positions |
 
-Where a machine's own code sits in the front end is not designed yet: see the TODO sections below.
+A step that only commands an output and waits for a signal gains from every period saved, and is written as a
+function block although it is not hard realtime: measured on a simulated machine, a hand-over of four such
+steps took 7 periods as a function block and 10 from above the port. Behaviour that computes for long or allocates, as
+the plotter's making of moves does, cannot be a function block; it gets a place in the front end later, as an
+optional module (*The front end*).
 
 ## 3. Terms
 
@@ -83,8 +88,9 @@ Where a machine's own code sits in the front end is not designed yet: see the TO
 | Virtual signal | A signal that no terminal backs. It exists only in the server, and holds a value like any sensor or output does. |
 | Conversion | A pure function the machine attaches to a device's signal. Function blocks and clients see the converted value; the driver keeps the device's own. |
 | Port | The interface between the realtime part and the front end. |
-| Front end | The part above the port: it serves the clients, and holds the machine's behaviour that is fast but not realtime. One per server. |
-| Transport | The part of the front end that carries clients' requests and answers over one protocol or medium, such as gRPC over a socket or shared memory. |
+| Front end | The part above the port: it serves the clients, and holds the machine's abstractions and, later, its behaviour that is fast but not realtime. One per server. |
+| Abstraction | Code of the machine above the port that turns one command into several: two axes as one. It does nothing by itself, where a behaviour does. |
+| Transport | The part of the front end that carries clients' requests and answers over one protocol or medium: gRPC over a socket; later perhaps ROS 2 nodes. |
 | Machine protection | What the server does to protect the machine and the process. Personnel safety is the wiring and the EK1960's program; no part of this design claims it. |
 
 ## 4. One cycle
@@ -134,7 +140,7 @@ The port is the one interface between the realtime part and a front end. It has 
 cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
 outcome to the client that sent the command, are that front end's work.
 
-How the threads communicate. The front end is not settled and is drawn dashed. The orange path is a driver's
+How the threads communicate. The front end is drawn dashed, as it was before it was decided (*The front end*). The orange path is a driver's
 SDO while the cycle runs: the driver asks without waiting, the mailbox thread carries the transfer out, and
 the driver gets the answer in a later cycle. Nothing on that path blocks or allocates on the cycle thread.
 
@@ -380,7 +386,59 @@ For the port as a whole:
   moves every cycle is not reported as changes; a client reads it from the state. An analog input's counts are
   such a value.
 
-## TODO: section about the front end, the client protocol and the Python client
+## The front end
+
+Decided on 2026-12-23 (`frontend.md` has the options, the measurements and the reasons); not built. A throwaway
+spike of it is `frontend.spike/`. The communication diagram in *The port* still draws the front end as not
+settled.
+
+```rust
+// Provisional names; from the spike.
+let client = clients.client();                        // one client's connection to the pump
+client.follow("FlipperAtDown");                       // its value now, and every change
+client.every("Sled", 5);                              // its reading every 5 cycles
+let id = client.command("FlipperDown", Value::Digital(true))?;
+for message in &client.messages { /* the outcome of `id`, and the values asked for */ }
+```
+
+- **One pump thread** is the port's one reader. It keeps what each client asked for and gives each only that:
+  the outcomes of its own commands, the changes of the targets it follows, and the readings it asked for every
+  so many cycles. Following starts with the present value. A value that moves all the time, an analog input or
+  a position, reports no changes and is read at an interval. A client that stops reading is disconnected.
+- **A client handle** is one client's connection to the pump: it gives commands and receives what it asked for.
+  A transport holds one per connection, a machine's own services hold one, a test holds one.
+- **A command is submitted by its caller**, behind a lock that only threads above the port take, held for the
+  submit alone. Several commands given together are taken by one cycle together. When the port's queue is full
+  the caller waits, woken by the pump at each published state, up to a time the machine configures; then the
+  command is not given and the client is told. Each client's own commands keep their order; between clients
+  that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
+  leaves cancels no command it gave.
+- **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
+  instance. That code turns one command into the machine's commands, checks what it can from limits and
+  readings before anything is sent, and stops what started when one part was rejected and another applied.
+  Abstractions are not realtime code: they can become complex, and nothing in them needs the cycle. A function
+  block cannot use one.
+- **Nothing above the port may protect the machine.** The stop after a rejection comes a moment later and is a
+  command like any other: it can end a newer move another client gave the same axis. A fault of one light
+  during a move of both, unlike a rejection, stops nothing. What has to hold is a function block's to keep.
+- **Behaviours in the front end** are an optional module of their own, for behaviour that computes for long. A
+  machine that uses none pays nothing. Not built now. An abstraction turns one command into several; a
+  behaviour acts by itself. Both are above the port.
+- **One transport: gRPC.** A round trip between two containers on one PC was measured at about 0.1 ms, so a
+  second, faster transport is not needed. Another transport, such as ROS 2 nodes, stays possible later as
+  another user of the handle.
+
+**The switch from 0.0.5 in two steps.** First the new back end with 0.0.5's gRPC interface: PolyMX's services,
+the light lift among them, as code on the handle, so that today's clients keep working. Its session calls are
+answered without effect: the split design has no ownership of outputs. With the sessions goes what 0.0.5 does
+when a client goes quiet: a client that relies on it gets a normal answer and no fallback, unless the machine
+adds the function block of *A client that goes quiet*. Then the new gRPC interface, to which
+clients move.
+
+Why a client gets only what it asked for: anything else is wasted work and can add latency. Why not one thread
+per layer with a port on both sides: with the port as it is, each such layer costs a period.
+
+## TODO: section about the new gRPC interface and the Python client
 
 ## 6. A client that goes quiet
 
@@ -438,7 +496,7 @@ supervision(&mut config, &[("FlipperVacuum", false)]);
 
 ## TODO: section about failures and who notices them
 
-## TODO: section about machine logic above the port: the light lift as one axis, the stop record
+## TODO: section about the stop record
 
 ## TODO: section about diagnostics and SDO access beyond a read
 
@@ -693,7 +751,8 @@ The rules:
   bounded amount of work per cycle. Nothing enforces this but review and tests.
 
 Function blocks are written with great care and kept few. Most work belongs above the port: in the front end
-or in clients (*What belongs where*).
+or in clients (*What belongs where*). The named exception is a sequence of steps that only command and wait,
+such as a hand-over: it is a function block for the periods it saves.
 
 **An axis's travel limit is not a guard.** The machine states the travel on the axis, and the drive's own limit
 is the backstop: the driver gets the stated travel before the start and writes it to the drive. A guard is
@@ -1211,8 +1270,8 @@ has only its two implementations and no code depends on the cycle thread keeping
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
 | The `Diagnostics` handlers that hold the EtherCrab main device | Client SDO reads and writes only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle. The rest: TODO, diagnostics and SDO access |
-| Machine logic in the handlers: the light lift as one axis, its offset, the lights' curve | TODO: machine logic above the port |
-| The gRPC services and the Python client | TODO: the front end and the client protocol |
+| Machine logic in the handlers: the light lift as one axis, the lights' curve | Abstractions above the port, in PolyMX's crate (*The front end*); the lift's offset is no longer needed |
+| The gRPC services and the Python client | First kept as they are, on the new back end; then the new gRPC interface (*The front end*; TODO) |
 
 ## 17. Testing without hardware
 
