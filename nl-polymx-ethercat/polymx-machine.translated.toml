@@ -1,0 +1,553 @@
+machine = "polymx"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL1008"
+
+[[device]]
+position = 2
+model = "EL1008"
+
+[[device]]
+position = 3
+model = "EL2008"
+
+[[device]]
+position = 4
+model = "EL2008"
+
+[[device]]
+position = 5
+model = "EL2008"
+
+[[device]]
+position = 6
+model = "EL4002"
+
+[[device]]
+position = 7
+model = "EL6224"
+
+[[device.sensors]]
+port = 0
+sensor = "ILR1040"
+
+[[device.sensors]]
+port = 1
+sensor = "ILR1040"
+
+[[device.sensors]]
+port = 2
+sensor = "ILR1040"
+
+[[device]]
+position = 8
+model = "EL1084"
+
+[[device]]
+position = 9
+inputs = 40
+outputs = 8
+model = "EK1960-0000"
+
+[[device]]
+position = 10
+model = "ECOMODUL"
+
+[device.axis.1]
+increments_per_revolution = 8000
+
+[device.axis.1.inputs.positive_limit]
+input = 1
+normally_closed = false
+
+[device.axis.2]
+increments_per_revolution = 8000
+
+[device.axis.2.inputs.positive_limit]
+input = 2
+normally_closed = false
+
+[[device]]
+position = 11
+model = "iX7NH"
+encoder_output_pulses = 1024
+
+[device.stopper]
+torque = 1000
+hold_ms = 1000
+
+[signal.Distance0]
+device = 7
+port = 0
+signal = "distance"
+
+[signal.Distance0Quality]
+device = 7
+port = 0
+signal = "quality"
+
+[signal.Distance1]
+device = 7
+port = 1
+signal = "distance"
+
+[signal.Distance1Quality]
+device = 7
+port = 1
+signal = "quality"
+
+[signal.Distance2]
+device = 7
+port = 2
+signal = "distance"
+
+[signal.Distance2Quality]
+device = 7
+port = 2
+signal = "quality"
+
+[signal.FB_EStop_S11]
+device = 9
+state = "0xF188:0F"
+diag = "0xF18C:0F"
+
+[signal.FB_EStop_S11_AtStop]
+device = 9
+state = "0xF188:0F"
+diag = "0xF18C:0F"
+at_stop = true
+
+[signal.FB_EStop_S12]
+device = 9
+state = "0xF188:10"
+diag = "0xF18C:10"
+
+[signal.FB_EStop_S12_AtStop]
+device = 9
+state = "0xF188:10"
+diag = "0xF18C:10"
+at_stop = true
+
+[signal.FB_EStop_S15]
+device = 9
+state = "0xF188:11"
+diag = "0xF18C:11"
+
+[signal.FB_EStop_S15_AtStop]
+device = 9
+state = "0xF188:11"
+diag = "0xF18C:11"
+at_stop = true
+
+[signal.FB_EStop_S16]
+device = 9
+state = "0xF188:12"
+diag = "0xF18C:12"
+
+[signal.FB_EStop_S16_AtStop]
+device = 9
+state = "0xF188:12"
+diag = "0xF18C:12"
+at_stop = true
+
+[signal.FB_EStop_Robot]
+device = 9
+state = "0xF188:13"
+diag = "0xF18C:13"
+
+[signal.FB_EStop_Robot_AtStop]
+device = 9
+state = "0xF188:13"
+diag = "0xF18C:13"
+at_stop = true
+
+[signal.FB_LightCurtain]
+device = 9
+state = "0xF188:14"
+diag = "0xF18C:14"
+
+[signal.FB_LightCurtain_AtStop]
+device = 9
+state = "0xF188:14"
+diag = "0xF18C:14"
+at_stop = true
+
+[signal.FB_Door]
+device = 9
+state = "0xF188:15"
+diag = "0xF18C:15"
+
+[signal.FB_Door_AtStop]
+device = 9
+state = "0xF188:15"
+diag = "0xF18C:15"
+at_stop = true
+
+[signal.Light1]
+device = 10
+axis = 1
+
+[signal.Light2]
+device = 10
+axis = 2
+
+[signal.Sled]
+device = 11
+
+[signal.Start]
+device = 1
+channel = 0
+group = "Operator panel"
+
+[signal.Stop]
+device = 1
+channel = 1
+group = "Operator panel"
+
+[signal.Reset]
+device = 1
+channel = 2
+group = "Operator panel"
+
+[signal.RobotVacuumPresent]
+device = 1
+channel = 3
+group = "Robot gripper"
+
+[signal.FlipperVacuumPresent]
+device = 1
+channel = 4
+group = "Flipper"
+
+[signal.SledVacuumPresent]
+device = 1
+channel = 5
+group = "Sled vacuum"
+
+[signal.FlipperAtUp]
+device = 1
+channel = 6
+group = "Flipper"
+
+[signal.FlipperAtDown]
+device = 1
+channel = 7
+group = "Flipper"
+
+[signal.RobotGripperPressed]
+device = 2
+channel = 0
+active_low = true
+group = "Robot gripper"
+
+[signal.UPSBatteryFail]
+device = 2
+channel = 7
+group = "UPS"
+
+[signal.PalletAtA]
+device = 8
+channel = 0
+group = "Pallet"
+
+[signal.PalletAtC]
+device = 8
+channel = 1
+group = "Pallet"
+
+[signal.PalletAtD]
+device = 8
+channel = 2
+group = "Pallet"
+
+[signal.PalletAtB]
+device = 8
+channel = 3
+group = "Pallet"
+
+[signal.SafetyActive]
+device = 9
+channel = 0
+group = "Safety"
+stop_trigger = true
+
+[signal.SafetyRestartPossible]
+device = 9
+channel = 1
+group = "Safety"
+
+[signal.SafetyEthercatSafeEcho]
+device = 9
+channel = 2
+group = "Safety"
+
+[signal.SafetyEstop1Ok]
+device = 9
+channel = 3
+group = "Safety"
+
+[signal.SafetyEstop2Ok]
+device = 9
+channel = 4
+group = "Safety"
+
+[signal.SafetyEstop3Ok]
+device = 9
+channel = 5
+group = "Safety"
+
+[signal.SafetyEstop4Ok]
+device = 9
+channel = 6
+group = "Safety"
+
+[signal.SafetyRobotEstopOk]
+device = 9
+channel = 7
+group = "Safety"
+
+[signal.SafetyLightCurtainClear]
+device = 9
+channel = 8
+group = "Safety"
+
+[signal.SafetyDoorClosed]
+device = 9
+channel = 9
+group = "Safety"
+
+[signal.SafetyEdmClosed]
+device = 9
+channel = 10
+group = "Safety"
+
+[signal.SafetyDumpValveSensorE]
+device = 9
+channel = 11
+group = "Safety"
+
+[signal.SafetyDumpValveSensor2]
+device = 9
+channel = 12
+group = "Safety"
+
+[signal.SafetyReset1Pressed]
+device = 9
+channel = 13
+group = "Safety"
+
+[signal.SafetyReset2Pressed]
+device = 9
+channel = 14
+group = "Safety"
+
+[signal.SafetyEstop1Fault]
+device = 9
+channel = 15
+group = "Safety"
+
+[signal.SafetyEstop2Fault]
+device = 9
+channel = 16
+group = "Safety"
+
+[signal.SafetyEstop3Fault]
+device = 9
+channel = 17
+group = "Safety"
+
+[signal.SafetyEstop4Fault]
+device = 9
+channel = 18
+group = "Safety"
+
+[signal.SafetyRobotEstopFault]
+device = 9
+channel = 19
+group = "Safety"
+
+[signal.SafetyLightCurtainFault]
+device = 9
+channel = 20
+group = "Safety"
+
+[signal.SafetyDoorFault]
+device = 9
+channel = 21
+group = "Safety"
+
+[signal.SafetyDumpValveFault]
+device = 9
+channel = 22
+group = "Safety"
+
+[signal.SafetyResetStep1Done]
+device = 9
+channel = 23
+group = "Safety"
+
+[signal.SafetyResetLightCurtainPassed]
+device = 9
+channel = 24
+group = "Safety"
+
+[signal.SafetyResetWindowExpired]
+device = 9
+channel = 25
+group = "Safety"
+
+[signal.SafetyDumpValveTestRunning]
+device = 9
+channel = 26
+group = "Safety"
+
+[signal.SafetyDumpValveTestPassed]
+device = 9
+channel = 27
+group = "Safety"
+
+[signal.SafetyDumpValveTestFailed]
+device = 9
+channel = 28
+group = "Safety"
+
+[signal.SafetyDoorLocked]
+device = 9
+channel = 29
+group = "Safety"
+
+[signal.SafetyDoorLockCommanded]
+device = 9
+channel = 30
+group = "Safety"
+
+[signal.SafetyDoorUnlockDelayRunning]
+device = 9
+channel = 31
+group = "Safety"
+
+[signal.SafetyDoorLockFault]
+device = 9
+channel = 32
+group = "Safety"
+
+[signal.Green]
+device = 3
+channel = 2
+group = "Operator panel"
+
+[signal.Yellow]
+device = 3
+channel = 1
+group = "Operator panel"
+
+[signal.Red]
+device = 3
+channel = 0
+group = "Operator panel"
+
+[signal.FlipperUp]
+device = 3
+channel = 3
+group = "Flipper"
+
+[signal.FlipperDown]
+device = 3
+channel = 4
+group = "Flipper"
+
+[signal.FlipperVacuum]
+device = 3
+channel = 5
+group = "Flipper"
+
+[signal.FlipperRelease]
+device = 3
+channel = 6
+group = "Flipper"
+
+[signal.SledVacuum]
+device = 3
+channel = 7
+group = "Sled vacuum"
+
+[signal.RobotVacuum]
+device = 4
+channel = 0
+group = "Robot gripper"
+
+[signal.RobotRelease]
+device = 4
+channel = 1
+group = "Robot gripper"
+
+[signal.SledRelease]
+device = 4
+channel = 2
+group = "Sled vacuum"
+
+[signal.VisionLightTopEnable]
+device = 4
+channel = 4
+group = "Vision"
+
+[signal.VisionLightSideEnable]
+device = 4
+channel = 5
+group = "Vision"
+
+[signal.StartButtonLight]
+device = 4
+channel = 3
+group = "Operator panel"
+
+[signal.ResetButtonLight]
+device = 4
+channel = 6
+group = "Operator panel"
+
+[signal.BarcodeLaser]
+device = 4
+channel = 7
+group = "Barcode"
+
+[signal.SafetyErrorAcknowledge]
+device = 9
+channel = 0
+group = "Safety"
+output = true
+
+[signal.SafetyDumpValveTest]
+device = 9
+channel = 2
+group = "Safety"
+output = true
+
+[signal.SafetyEthercatSafe]
+device = 9
+channel = 1
+group = "Safety"
+output = true
+
+[signal.VisionLightTop]
+device = 6
+channel = 0
+group = "Vision"
+
+[signal.VisionLightSide]
+device = 6
+channel = 1
+group = "Vision"
+
+# --- stated in code, from the same files ---
+# sled: 40330 UU per mm; travel Limits { min: Some(0), max: Some(1207000) } um; speed Limits { min: None, max: Some(1000000) }; acceleration Limits { min: None, max: Some(6000000) }
+# sled homing Homing { method: Stop { at: Negative, at_index_pulse: false }, switch_speed: 12397, zero_speed: Some(123), acceleration: None }; position window 247 um
+# lights: travel Limits { min: Some(-624000), max: Some(0) }; speed Limits { min: None, max: Some(40000) }; acceleration Limits { min: None, max: Some(400000) }; homing Homing { method: LimitSwitch { at: Positive, at_index_pulse: false }, switch_speed: 40000, zero_speed: Some(800), acceleration: Some(400000) }
+# interlocks: [Interlock { name: "Interlock1", members: ["FlipperUp", "FlipperDown"] }, Interlock { name: "Interlock2", members: ["FlipperVacuum", "FlipperRelease"] }, Interlock { name: "Interlock3", members: ["RobotVacuum", "RobotRelease"] }]
+# dropped keys: ["light-lift.offset_um", "light-lift.um_per_revolution", "Green.supervised", "Yellow.supervised", "Red.supervised", "FlipperUp.supervised", "FlipperDown.supervised", "FlipperVacuum.supervised", "FlipperVacuum.fallback", "FlipperRelease.fallback", "FlipperRelease.supervised", "SledVacuum.fallback", "SledVacuum.supervised", "RobotVacuum.supervised", "RobotVacuum.fallback", "RobotRelease.supervised", "SledRelease.supervised", "SledRelease.fallback", "VisionLightTopEnable.supervised", "VisionLightTopEnable.fallback", "VisionLightSideEnable.supervised", "VisionLightSideEnable.fallback", "StartButtonLight.supervised", "ResetButtonLight.supervised", "BarcodeLaser.supervised", "BarcodeLaser.fallback", "SafetyErrorAcknowledge.supervised", "SafetyErrorAcknowledge.fallback", "SafetyDumpValveTest.supervised", "SafetyDumpValveTest.fallback", "SafetyEthercatSafe.supervised", "SafetyEthercatSafe.fallback", "VisionLightTop.fallback", "VisionLightTop.supervised", "VisionLightSide.fallback", "VisionLightSide.supervised", "axis.on_supervision_loss"]

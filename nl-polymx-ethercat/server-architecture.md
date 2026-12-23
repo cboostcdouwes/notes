@@ -388,8 +388,8 @@ For the port as a whole:
 
 ## The front end
 
-Decided on 2026-12-23 (`frontend.md` has the options, the measurements and the reasons); not built. A throwaway
-spike of it is `frontend.spike/`. The communication diagram in *The port* still draws the front end as not
+Decided on 2026-12-23 (`frontend.md` has the options, the measurements and the reasons). The generic part is
+built in the trial (`ethercat-frontend`); the gRPC part is not. The communication diagram in *The port* still draws the front end as not
 settled.
 
 ```rust

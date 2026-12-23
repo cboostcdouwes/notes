@@ -135,6 +135,10 @@ Its time from the grip to the end of step 7 agrees within 30 ms with the applica
 the robot gripper and the sled, the sled's starts and stops and the stack distances whenever the machine changes them,
 and prints the times between them. Its docstring says how to run it and how exact it is. Its times replace the assumed
 ones in the estimates. The robot's own motion and the photo are not in it: the EtherCAT server does not see them.
+The times so far are in the [last appendix](#appendix-measured-times).
+
+Ask before connecting it again: on 2026-12-23 it was stopped because extra clients might be causing a problem on the
+machine. The cause is not known. Its load on the machine's PC was not measured.
 
 ## Appendix: expected savings in the whole cycle
 
@@ -269,3 +273,64 @@ Only a lower speed at the moment of the seal, or a shorter hold, reduces it much
 | Laser started by the server at the sled's position, with a shorter slow stretch | 0.08 s per scan | Rough arithmetic; the scans run beside the robot |
 | Sled returns as soon as the photo is exposed | Not known | The time after the exposure is not measured |
 | Server learns normal stroke and vacuum times, sends the next command early and reports slow cylinders and leaks | Not known | Needs records from the machine |
+
+## Appendix: measured times
+
+Recorded on 2026-12-23 with the [recorder](#the-recorder) while the machine was being tested, under the server that ran
+then. Two flips and one plate cycle, so these are first values, not a basis for the estimates yet. Recordings:
+[first flip](flipper-handover-test/recordings/flipper-20261223T132324.jsonl),
+[cycle with the second flip](flipper-handover-test/recordings/cycle-20261223T144441.jsonl).
+
+### The flipper takes the plate
+
+| | Flip 1, 14:21:57 | Flip 2, 14:49:38 |
+|---|---|---|
+| Down, command to switch | 1.21 s | 1.21 s |
+| Down, switch to switch | 0.95 s | 0.98 s |
+| Flipper vacuum, valve to switch | 0.22 s | 0.22 s |
+| Down switch until up is commanded | 0.76 s | 0.74 s |
+| Up, command to first switch signal | 0.99 s | 0.98 s |
+| Up, switch to first switch signal | 0.76 s | 0.73 s |
+| Up switch drops out after its first signal | for 0.12 s | for 0.12 s |
+| Sled blow-off opens → first flipper-up signal | 1.03 s | 1.02 s |
+| Sled blow-off open in total | 1.17 s | 1.26 s |
+
+After flip 1 the flipper's vacuum signal went off 1.7 s after the up switch was steady, with its valve still on for
+another 65 s. Why is not known.
+
+### One plate cycle
+
+From 14:49:12.2 until the robot takes the plate from the flipper, 40.2 s. The recorder was stopped there: scan B and the
+output are missing.
+
+| Step | Took | Running total |
+|---|---|---|
+| Robot vacuum valve opens → vacuum at the input stack | 1.59 s | 1.6 s |
+| Robot carries the plate → sled vacuum on | 8.88 s | 10.5 s |
+| Sled vacuum on → robot blow-off opens | 0.26 s | 10.7 s |
+| Robot blow-off opens → sled starts; the robot's vacuum is gone after 0.04 s | 6.78 s | 17.5 s |
+| Sled to the scan start, 1205 → 5 mm | 1.44 s | 19.0 s |
+| Sled stands still | 3.28 s | 22.2 s |
+| Sled back, 5 → 1205 mm | 2.34 s | 24.6 s |
+| Sled stopped → flipper commanded down | 1.22 s | 25.8 s |
+| Flipper down, grip and up, until the up switch is steady | 3.07 s | 28.9 s |
+| Flipper up, until the robot's vacuum valve opens | 9.98 s | 38.8 s |
+| Robot vacuum valve opens → vacuum at the flipper | 0.87 s | 39.7 s |
+| Robot vacuum → flipper blow-off opens | 0.48 s | 40.2 s |
+
+The sled's vacuum switch came on 0.64 s after its valve opened.
+
+### What this says about the estimates
+
+The estimates above are not changed yet.
+
+- **Largest wait:** the flipper stands up for 10 s before the robot's vacuum opens, more than all estimated savings
+  together. Whether that is robot motion, planning or a step by hand is not in the recording.
+- **Strokes:** 1.21 s down and 0.98 s up, against the 0.9 s assumed for both.
+- **Blow-off ending at flipper up:** the flipper is up just after the 1.0 s minimum, so the estimated 0.1 s is not there.
+  The valve closed 0.15 s and 0.24 s after the first up signal; that delay is what remains to be saved.
+- **Up switch:** it drops out for 0.12 s right after its first signal, so a reaction to "flipper up" must allow for that.
+- **Flipper vacuum:** 0.22 s from valve to switch, against the 0.04 s assumed. Lifting on steady vacuum then saves less
+  than the estimated 0.26 s.
+- **`RobotGripperPressed`** never came on in two robot grips. Press depth, sensor, wiring or signal setting: to be
+  checked before anything uses it.

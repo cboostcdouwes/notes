@@ -34,7 +34,9 @@
 - [x] Front end: design run ([log](frontend.md)); decided 2026-12-23, to be reviewed
 - [ ] Redraw [server-communication.puml](server-communication.puml) with the pump thread and the client handle
 - [ ] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
-- [ ] Front end, step 1: the pump and the client handle in the trial, replacing `SharedPort`; the wait for room woken by the pump
+- [x] Front end, generic crate in its final form in the trial: pump, client handle, abstractions ([crate](function-blocks.draft/crates/ethercat-frontend/); 2026-12-23); `SharedPort` is in `old/shared-port.rejected/`
+- [ ] Front end, gRPC crate in its final form in the trial: the new interface's definition, served on the client handle
+- [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
 - [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
 - [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)
@@ -45,7 +47,8 @@
 - [ ] End-to-end client latency test (needs a gRPC front end)
 - [ ] gRPC latency from another computer through a switch, also with the network congested ([spike](grpc-latency.spike/RESULTS.md)); needs two computers
 - [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
-- [ ] Rig: record the real times of the cycle while the machine is in use ([recorder](flipper-handover-test/record_cycle.py), reads only), then put them in `estimate_savings.py`
+- [ ] Rig: record more full cycles ([recorder](flipper-handover-test/record_cycle.py), reads only; ask before connecting, it was stopped on 2026-12-23 because extra clients might cause a problem), then put the [measured times](flipper-handover-performance-test.md#appendix-measured-times) in `estimate_savings.py`
+- [ ] Rig: `RobotGripperPressed` never came on in two recorded robot grips (2026-12-23): check press depth, sensor, wiring and `active_low`
 - [ ] QC application: may the sled's blow-off minimum run while the robot moves away from the sled pickup, as it does at the flipper? ([estimate](flipper-handover-performance-test.md#appendix-expected-savings-in-the-whole-cycle): up to 1 s per plate)
 - [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure

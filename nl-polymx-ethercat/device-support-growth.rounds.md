@@ -1861,3 +1861,13 @@ part of the design, such as function blocks or the limits type.
 **The front end's problem confirmed (2026-12-23).** Your seven answers, in your words, are in `frontend.md`
 (*Situation*, *Requirements*) and its rounds file. Also on your request: the flipper hand-over as a performance
 test to run later, `flipper-handover-performance-test.md`, and a test of gRPC between two containers.
+
+**The front end decided and its generic crate built (2026-12-23).** The design run is `frontend.md`, with your
+words in `frontend.rounds.md`. After the review you: "Step 1 will stay minimal, as its plan is to be replaced
+later either way. Make sure the worked out design is properly split into generic and gRPC, then add the design as
+it would be in its final form to the function blocks draft, I need it to be complete so I can do a review on the
+code as a whole. Only after the whole final design is settled the two separate PRs will be made. Next I'd like to
+work out how the machine writes and receives the configuration, what exists currently and what would the
+configuration for the PolyMX machine look like?" Built: `ethercat-frontend` in the trial (pump, client handle,
+abstractions), with a test per rule; `SharedPort` moved to `old/shared-port.rejected/`. Not built yet: the gRPC
+crate. The whole workspace passes; the real-bus check is clean.

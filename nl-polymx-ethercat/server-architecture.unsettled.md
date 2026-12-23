@@ -138,15 +138,16 @@ Listed for you on 2026-12-17, none asked for:
 Decided on 2026-12-23 and in the settled document (*The front end*); the design run's log is `frontend.md`.
 `SharedPort` in the trial's `ethercat-frontend` is not what was decided and is to be replaced.
 
-- **Decided, not built**: the pump thread and the client handle; the two steps of the switch.
-- **Not verified**: the wait for room in the command queue woken by the pump (the spike polls).
+- **Built in the trial** (2026-12-23, to be reviewed with the whole): the pump thread, the client handle and the
+  abstractions' trait, in `ethercat-frontend`.
+- **Decided, not built**: the gRPC crate with the new interface; the two steps of the switch.
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the new gRPC interface and the Python client; with it, how the front end's own targets are
   described to clients, and the exact shape of the trait a machine writes them with.
 - **Open**: whether gRPC's own buffering hides a client that stopped reading from the pump.
-- **Open**: whether PolyMX's crate adds the function block for a client that goes quiet in the first step.
-  0.0.5's sessions gave that fallback, and their calls are answered without effect then.
+- **Decided** (you, 2026-12-23): the first step stays minimal, as it is replaced later; no function block for a
+  client that goes quiet is added there, though 0.0.5's sessions gave that fallback.
 - **Open**: how a front end is stopped, and what `main` does when it ends.
 - **Open**: an SDO read for a client that does not block a thread.
 - **Open**: how the front end gets what it needs of the machine file (you, 2026-12-17: `main` reads the file

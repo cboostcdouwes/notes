@@ -1,0 +1,27 @@
+//! Abstractions: targets the machine's crate makes of the machine's own targets, such as two
+//! axes as one. To a client such a target is described, commanded and followed like any other.
+
+use ethercat_port::{Outcome, Reading, Reason, TargetId, TargetInfo, Value};
+
+/// A target of the front end's own. It holds no state: what it needs to remember is a virtual
+/// signal below the port.
+pub trait FrontTarget: Send + Sync {
+    /// How clients see it: its name, kind, limits and unit.
+    fn info(&self) -> TargetInfo;
+
+    /// The machine's commands that carry out a command to this target, taken by one cycle
+    /// together, or why it is refused before anything is sent. Runs on the caller's thread,
+    /// with the readings of the latest published state, which can be one period old.
+    fn commands(&self, value: Value, readings: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason>;
+
+    /// What is sent when one of those commands was rejected and another was applied; `parts`
+    /// are their targets with the outcome of each. It is sent a moment later, as commands like
+    /// any other.
+    fn after_a_rejection(&self, _parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
+        Vec::new()
+    }
+
+    /// Its reading, made of the latest readings. Runs on the pump thread, only while a client
+    /// follows the target or asked for it at an interval.
+    fn reading(&self, readings: &[Reading]) -> Reading;
+}

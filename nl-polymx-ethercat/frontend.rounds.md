@@ -281,3 +281,11 @@ On the decision's draft, through the question tool:
   "Change something", remark "See the first question". Claude's answer: an atomic writer means a multi-writer
   queue in the port, whose reader can spin on a paused writer (checked in `crossbeam-queue` 0.3.14); the wake-up
   is possible without a port change, by the pump at each published state.
+
+The review (2026-12-23). The decision: "Confirmed", through the question tool. On the overview in open chat the
+user: "Step 1 will stay minimal, as its plan is to be replaced later either way. Make sure the worked out design
+is properly split into generic and gRPC, then add the design as it would be in its final form to the function
+blocks draft, I need it to be complete so I can do a review on the code as a whole. Only after the whole final
+design is settled the two separate PRs will be made. Next I'd like to work out how the machine writes and
+receives the configuration, what exists currently and what would the configuration for the PolyMX machine look
+like?"

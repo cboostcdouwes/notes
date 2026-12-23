@@ -490,7 +490,11 @@ Round 4:
 
 ## Decision
 
-Draft (2026-12-23). The choice, *Why* and *Rejected* are confirmed by the user; the whole is not reviewed yet.
+Reviewed (2026-12-23): the user went over the overview in open chat and went on from it. Changes from the
+review: step 1 "will stay minimal, as its plan is to be replaced later either way", so no function block for a
+quiet client is added there; and the design is built in its final form in the trial first, split into a
+generic crate and a gRPC crate, for one review of the whole code: "Only after the whole final design is settled
+the two separate PRs will be made."
 
 **The choice.**
 
@@ -566,5 +570,5 @@ Decision checklist:
 - [x] Known gaps and open child decisions: listed in *Decision*
 - [x] Documentation: updated where the rule takes effect; overstated requirements corrected; commit message proposed — `server-architecture.md` (*What belongs where*, *The front end*), `server-architecture.unsettled.md` section 6, `TODO.md`, `design-history.md`; the notes vault commits by itself
 - [x] Out of scope: noted where open work is kept — `server-architecture.unsettled.md` section 6, `TODO.md`
-- [ ] Overview: choice, pros and cons, rejected, gaps, plan, files
-- [ ] Review: in open chat; nothing implemented before it
+- [x] Overview: choice, pros and cons, rejected, gaps, plan, files
+- [x] Review: in open chat; nothing implemented before it — 2026-12-23

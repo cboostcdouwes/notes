@@ -480,8 +480,12 @@ name = "ethercat-frontend"
 version = "0.1.0"
 dependencies = [
  "derive_setters",
+ "ethercat-devices-axis",
+ "ethercat-devices-beckhoff",
+ "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
+ "ethercat-testkit",
  "thiserror",
  "tokio",
 ]
