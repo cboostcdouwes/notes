@@ -2,13 +2,15 @@
 //! moving, stops, faults, machine file errors and a bus failure.
 
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
-use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
+use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Outcome, Quantity,
-    Reason, Value, axis_condition,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value,
+    axis_condition,
 };
 use ethercat_machine_file::Families;
-use ethercat_realtime::{AxisSetup, Config, Homing, HomingMethod, Side, SimDevice, StartError};
+use ethercat_realtime::{
+    AxisReading, AxisSetup, Config, Homing, HomingMethod, Side, SimDevice, StartError,
+};
 use ethercat_realtime::functions::utility::move_profile;
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 
@@ -145,10 +147,7 @@ fn start_error(machine: &str, prepare: impl FnOnce(&mut SimEcomodul)) -> StartEr
 
 /// Axis `axis` (1 or 2).
 fn axis(rig: &Rig, axis: usize) -> AxisReading {
-    match rig.reading(LIGHT[axis - 1]).value {
-        Value::Axis(reading) => reading,
-        other => panic!("the axis reads {other:?}"),
-    }
+    rig.axis(LIGHT[axis - 1])
 }
 
 fn command(rig: &mut Rig, axis: usize, command: AxisCommand) -> Option<Outcome> {
@@ -1046,6 +1045,17 @@ fn a_torque_accelerates_an_axis_whose_rated_current_is_stated_until_a_stop_brake
     assert!(module(&rig, |m| m.powered(1)));
 }
 
+// -- what this drive does not tell --
+
+#[test]
+fn whether_the_torque_is_kept_off_is_no_reading_on_a_drive_that_does_not_tell() {
+    let rig = homed();
+    for light in LIGHT {
+        let part = rig.reading(&format!("{light}.{SAFE_TORQUE_OFF}"));
+        assert_eq!(part.fresh_at, None, "{light}");
+    }
+}
+
 // -- what a fault code means --
 
 #[test]
@@ -1056,8 +1066,8 @@ fn a_fault_code_either_axis_reports_is_explained_in_that_axis_description() {
         rig.steps(2);
         let code = axis(&rig, number).fault_code.expect("the fault has a code");
         let description = &rig.port.description;
-        let target = description.target(LIGHT[number - 1]).unwrap();
-        let explained = description.targets[usize::from(target)].fault(code);
+        let reports = description.target(&format!("{}.{FAULT_CODE}", LIGHT[number - 1])).unwrap();
+        let explained = description.targets[usize::from(reports)].fault(code);
         assert!(explained.is_some_and(|text| !text.is_empty()), "axis {number}");
     }
 }

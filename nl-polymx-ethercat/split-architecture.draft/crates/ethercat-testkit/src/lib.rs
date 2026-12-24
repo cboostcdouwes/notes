@@ -5,11 +5,12 @@
 
 use ethercat_port::{
     Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
+    axis_part,
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
-    Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, SimMailbox, StartError,
-    Started, build,
+    AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, SimMailbox,
+    StartError, Started, build,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -145,6 +146,38 @@ impl Rig {
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
     }
 
+    /// Everything an axis reports, put together from its state and its parts as a client reads
+    /// them: for a test that looks at several of them at once. A measured part that holds none reads as 0 here, the torque and the end of
+    /// the last move as `None`.
+    pub fn axis(&self, name: &str) -> AxisReading {
+        let Value::Axis(state) = self.reading(name).value else {
+            panic!("{name} is no axis");
+        };
+        let part = |part: &str| self.reading(&format!("{name}.{part}")).value;
+        let measured = |part_name: &str| match part(part_name) {
+            Value::Measurement(amount) => amount.map(|amount| amount as i32),
+            other => panic!("{name}.{part_name} reads {other:?}"),
+        };
+        let code = match part(axis_part::FAULT_CODE) {
+            Value::Number(code) => code as u32,
+            other => panic!("{name}'s fault code reads {other:?}"),
+        };
+        let safe_torque_off = self.reading(&format!("{name}.{}", axis_part::SAFE_TORQUE_OFF));
+        let safe_torque_off = safe_torque_off
+            .fresh_at
+            .map(|_| safe_torque_off.value == Value::Digital(true));
+        AxisReading {
+            state,
+            position: measured(axis_part::POSITION).unwrap_or(0),
+            speed: measured(axis_part::SPEED).unwrap_or(0),
+            target: measured(axis_part::MOVE_END),
+            torque: measured(axis_part::TORQUE),
+            held: part(axis_part::HELD) == Value::Digital(true),
+            fault_code: Some(code).filter(|code| *code != 0),
+            safe_torque_off,
+        }
+    }
+
     /// The function block of this name, as an outcome names it.
     pub fn function(&self, name: &str) -> FunctionId {
         let functions = &self.port.description.functions;
@@ -188,9 +221,9 @@ impl Rig {
 pub mod axis_rules {
     use super::Rig;
     use ethercat_port::{
-        AxisCommand, AxisReading, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value,
-        axis_part,
+        AxisCommand, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value, axis_part,
     };
+    use ethercat_realtime::AxisReading;
     use proptest::prelude::*;
     use proptest::test_runner::{Config, TestCaseError, TestRunner};
     use std::ops::RangeInclusive;
@@ -216,10 +249,7 @@ pub mod axis_rules {
     const LATCHED_WITHIN: usize = 50;
 
     fn reading(rig: &Rig, axis: &str) -> AxisReading {
-        match rig.reading(axis).value {
-            Value::Axis(reading) => reading,
-            other => panic!("{axis} reads {other:?}"),
-        }
+        rig.axis(axis)
     }
 
     /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.

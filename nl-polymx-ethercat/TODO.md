@@ -41,9 +41,9 @@
       the trial renamed to `split-architecture.draft` (2026-12-24)
 - [x] A target as a part of another (`part_of`), with the naming rule; `moves_every_period` removed (2026-12-24)
 - [x] Built in the trial (2026-12-24, [spike](speed-settings.spike/RESULTS.md)): speed and acceleration as parts, moves without a speed of their own, `move_profile`, limits on virtual numbers, the replacement rule as a property test
-- [ ] Decide: a group of commands all-or-nothing? Today a rejected setting does not stop the move given with it ([what is not settled](server-architecture.unsettled.md), section 1)
-- [ ] Then: spike the complete split of an axis; build it if it works, with an axis's conversion as a scale only (the linkage case is given up)
-- [ ] Decide: every set a function block makes passes the guards, or none does (you, 2026-12-24: all or none, no rule for axes alone); the build reports what "all" takes
+- [x] A group of commands stops at its first rejection, in one cycle; documented in the protocol (2026-12-24)
+- [x] An axis as a target with parts, its conversion a scale only: spiked ([results](axis-split.spike/RESULTS.md)) and built in the trial (2026-12-24)
+- [x] Decided 2026-12-24: a function block's sets pass no guard; no checked second call
 - [ ] Decide: whether a move keeps its own speed and acceleration
       ([what is not settled](server-architecture.unsettled.md), section 1); before the gRPC crate
 - [x] gRPC interface accepted and built in the trial as `ethercat-grpc` (2026-12-24; [what building settled](grpc-interface.draft/README.md)); thorough review with the final design
@@ -52,7 +52,7 @@
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile
 - [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
 - [ ] Decide the seven questions of the [configuration proposal](machine-configuration.proposal.md)
-- [ ] Bus state for clients (failed exchanges, overruns): not in the front end or the gRPC interface ([what is not settled](server-architecture.unsettled.md), section 6)
+- [x] Bus state for clients as number targets: `bus.failed_exchanges`, `bus.overruns`, `bus.functions_max` (2026-12-24)
 - [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
 - [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)

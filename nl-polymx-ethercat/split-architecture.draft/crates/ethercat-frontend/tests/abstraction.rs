@@ -1,12 +1,13 @@
-//! An abstraction of the machine's crate: the light lift, two axes of a simulated drive as one.
+//! An abstraction of the machine's crate: the light lift, two axes of a simulated drive as one,
+//! with the lift's height as a part of it.
 
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, start};
 use ethercat_machine_file::Families;
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Origin, Outcome, Quantity, Reading,
-    Reason, TargetId, TargetInfo, TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, Limits, Origin, Outcome, Quantity, Reading, Reason,
+    TargetId, TargetInfo, TargetKind, Value, axis_part,
 };
 use ethercat_realtime::{
     AxisSetup, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, SimBus, SimHandle,
@@ -26,9 +27,9 @@ struct Lift {
 }
 
 impl Lift {
-    fn light(&self, readings: &[Reading], light: usize) -> AxisReading {
+    fn light(&self, readings: &[Reading], light: usize) -> AxisState {
         match readings[usize::from(self.lights[light])].value {
-            Value::Axis(reading) => reading,
+            Value::Axis(state) => state,
             other => panic!("a light reads {other:?}"),
         }
     }
@@ -54,7 +55,7 @@ impl FrontTarget for Lift {
         let to = |lights: &[usize]| lights.iter().map(|light| (self.lights[*light], value)).collect();
         match command {
             AxisCommand::ResetFault => {
-                let faulted = |light: &usize| self.light(readings, *light).state == AxisState::Error;
+                let faulted = |light: &usize| self.light(readings, *light) == AxisState::Error;
                 let faulted: Vec<usize> = (0..2).filter(faulted).collect();
                 match faulted.is_empty() {
                     true => Err(Reason::Axis(AxisRefusal::NotFaulted)),
@@ -80,7 +81,7 @@ impl FrontTarget for Lift {
         applied.map(|(light, _)| (*light, Value::AxisCommand(AxisCommand::Stop))).collect()
     }
 
-    /// The first light's reading, with the pair's state and the fault code of a faulted light.
+    /// The state of the pair: what the light that is furthest from standing ready shows.
     fn reading(&self, readings: &[Reading]) -> Reading {
         let lights = [self.light(readings, 0), self.light(readings, 1)];
         let order = [
@@ -91,14 +92,42 @@ impl FrontTarget for Lift {
             AxisState::NotHomed,
             AxisState::Idle,
         ];
-        let of_the_pair = order.into_iter().find(|state| lights.iter().any(|l| l.state == *state));
-        let pair = AxisReading {
-            state: of_the_pair.unwrap_or(AxisState::Error),
-            fault_code: lights.iter().find_map(|light| light.fault_code),
-            ..lights[0]
-        };
+        let of_the_pair = order.into_iter().find(|state| lights.contains(state));
         let fresh = self.lights.map(|light| readings[usize::from(light)].fresh_at);
-        Reading { value: Value::Axis(pair), fresh_at: fresh[0].min(fresh[1]) }
+        Reading {
+            value: Value::Axis(of_the_pair.unwrap_or(AxisState::Error)),
+            fresh_at: fresh[0].min(fresh[1]),
+        }
+    }
+}
+
+/// The lift's height: a part of the lift, which reads what the first light's position reads.
+struct LiftHeight {
+    lift: TargetId,
+    first_light_position: TargetId,
+}
+
+impl FrontTarget for LiftHeight {
+    fn info(&self) -> TargetInfo {
+        TargetInfo {
+            name: format!("Lift.{}", axis_part::POSITION),
+            kind: TargetKind::Measurement,
+            origin: Origin::Virtual,
+            device: None,
+            features: Vec::new(),
+            limits: Vec::new(),
+            unit: None,
+            fault_codes: &[],
+            part_of: Some(self.lift),
+        }
+    }
+
+    fn commands(&self, _: Value, _: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason> {
+        Err(Reason::ReadOnly)
+    }
+
+    fn reading(&self, readings: &[Reading]) -> Reading {
+        readings[usize::from(self.first_light_position)]
     }
 }
 
@@ -113,10 +142,10 @@ struct Operator {
 impl Operator {
     async fn next(&mut self) -> Message {
         let message = self.client.next().await.expect("the client is connected");
-        if let Message::Reading { target, reading: Reading { value: Value::Axis(axis), .. }, .. } = message
+        if let Message::Reading { target, reading: Reading { value: Value::Axis(state), .. }, .. } = message
             && target == self.lift
         {
-            self.told.push_back(axis.state);
+            self.told.push_back(state);
         }
         message
     }
@@ -153,6 +182,10 @@ impl Operator {
     }
 }
 
+fn first_light_position() -> String {
+    format!("Light1.{}", axis_part::POSITION)
+}
+
 fn move_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo { position, direction: None }
 }
@@ -174,7 +207,12 @@ fn started() -> (Clients, Operator, CycleThread, SimHandle) {
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
     let light = ["Light1", "Light2"].map(|name| port.description.target(name).unwrap());
     let lift = Lift { lights: light, travel: TRAVEL };
-    let clients = start(port, vec![Box::new(lift)], ClientLimits::default()).unwrap();
+    let height = LiftHeight {
+        // The front end's targets follow the machine's, in the order given.
+        lift: port.description.targets.len() as TargetId,
+        first_light_position: port.description.target(&first_light_position()).unwrap(),
+    };
+    let clients = start(port, vec![Box::new(lift), Box::new(height)], ClientLimits::default()).unwrap();
     let lift = clients.description().target("Lift").unwrap();
     let client = clients.client();
     client.follow(lift, Duration::ZERO);
@@ -183,12 +221,17 @@ fn started() -> (Clients, Operator, CycleThread, SimHandle) {
 
 /// Started, with both lights enabled and homed through the lift.
 async fn homed() -> (Operator, CycleThread, SimHandle) {
-    let (_, mut operator, cycle, sim) = started();
+    let (_, operator, cycle, sim) = homed_with_clients().await;
+    (operator, cycle, sim)
+}
+
+async fn homed_with_clients() -> (Clients, Operator, CycleThread, SimHandle) {
+    let (clients, mut operator, cycle, sim) = started();
     assert_eq!(operator.lifts(AxisCommand::Enable).await, Outcome::Applied);
     operator.shows(&[AxisState::NotHomed]).await;
     assert_eq!(operator.lifts(AxisCommand::Home).await, Outcome::Applied);
     operator.shows(&[AxisState::Homing, AxisState::Idle]).await;
-    (operator, cycle, sim)
+    (clients, operator, cycle, sim)
 }
 
 fn position(sim: &SimHandle, light: usize) -> i32 {
@@ -217,6 +260,19 @@ async fn a_command_to_an_abstraction_becomes_the_machines_commands_and_one_outco
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     assert_eq!((position(&sim, 1), position(&sim, 2)), (20_000, 20_000));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn an_abstractions_part_is_described_as_its_part_and_reads_from_the_machines_parts() {
+    let (clients, mut operator, cycle, _sim) = homed_with_clients().await;
+    let description = clients.description();
+    let height = description.target(&format!("Lift.{}", axis_part::POSITION)).unwrap();
+    assert_eq!(description.targets[usize::from(height)].part_of, Some(operator.lift));
+    assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
+    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
+    let read = operator.client.read(height).expect("the lift's height is a target");
+    assert_eq!(read.value, Value::Measurement(Some(20_000.0)));
     stop(cycle);
 }
 
@@ -267,21 +323,22 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     operator.shows(&[AxisState::Homing, AxisState::Idle]).await;
 
     let mut watches = clients.client();
-    let (first_light, apart) = (operator.light[0], 5);
+    let first_light = clients.description().target(&first_light_position()).unwrap();
+    let apart = 5;
     watches.follow(first_light, apart * clients.description().period);
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     std::thread::sleep(20 * clients.description().period);
     stop(cycle);
     let mut told = Vec::new();
-    while let Some(Message::Reading { reading: Reading { value: Value::Axis(axis), .. }, period, .. }) =
+    while let Some(Message::Reading { reading: Reading { value: Value::Measurement(at), .. }, period, .. }) =
         watches.next().await
     {
-        told.push((axis.position, period));
+        told.push((at.expect("the light's position is known"), period));
     }
     // The present reading, then the light on its way, then where it stands; nothing after.
     assert!(told.len() >= 4, "{told:?}");
     assert!(told.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart as u64), "{told:?}");
     assert!(told.windows(2).all(|pair| pair[1].0 >= pair[0].0), "{told:?}");
-    assert_eq!(told.last().unwrap().0, 20_000);
+    assert_eq!(told.last().unwrap().0, 20_000.0);
 }

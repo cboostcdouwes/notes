@@ -1015,6 +1015,74 @@ Checklist:
 - [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — 7, 8, 9 and the spike's go-ahead
 - [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked
 
+## Decision
+
+Draft (2026-12-24). Written afterwards by Claude, on the user's request, from this log and from
+`device-support-growth.rounds.md`: the run ended by building, and no decision was written then. Not reviewed;
+*Why* and *Rejected* are not confirmed by the user in this form.
+
+**Choice.** O1's device interface, which O3 shares: support for a device model is code behind one interface of
+the realtime crate. A device family is a crate of its own; it gives a factory per model, a device with its
+moments in the cycle, and declares its targets through a binder; a simulated device per model sits beside the
+driver. A machine's `main` names the families its machine file may use. The interface is public in the trial,
+and the device crates live in the generic repository (D16 is a won't for now). The kinds of target stay a closed
+set in the port (D7; D19 is a won't). Protection rules are function blocks, code of the machine that runs in
+the cycle (A6, the user's proposal of 2026-12-16).
+
+How it was decided: the user asked this research for the frontier of options, "instead of a single decision".
+The choice came from building. The spike, its redraft and the trial (`split-architecture.draft/`) all use
+O1's interface, and on 2026-12-22 the user said of it: "The system that is built seems good for now (it will
+count as settled unless I mark it in the final review)".
+
+**Why.**
+- D1, D13: the loop holds no device knowledge; the contract between the loop and a device is the one shared
+  piece, and it is small.
+- D8b, D5: it is the one design whose form ran with every device of the current machine, on a simulated ring
+  with the real driver code.
+- D2, D3, D12: a family is a crate, so the generic part holds no machine's knowledge, the parts can move to
+  repositories of their own, and work on two devices meets in one line of a machine's list at most.
+- D9: a model's facts are in its driver; its simulated device is the deliberate second statement.
+- D14b, D17: wiring and names come from the machine file through the binder; a driver sees neither.
+
+**Rejected.**
+- O2, drivers as variants of one enum in the realtime crate: dominated by O1 on D1, D12 and D13 since the
+  spike. Every new device edits the shared crate.
+- F3, a device-blind core: dominated by O1. D13 counts all shared period code, and what F3 takes out of the
+  core comes back as shared modules.
+- F1 and H3, devices as data or as descriptors for an engine per kind: the interpreter or engine is edited for
+  each device class that is not a mapping, which are the devices whose branches met (D1 ~, D13 ✗); whether one
+  axis engine covers both drives is not known (D8b ?).
+- H2, device support as a verified program: a language, a verifier and an interpreter become the core (D13 ✗),
+  for D6, which is a could.
+- K5, a sequencer per device beside the cycle thread: a second thread and a hand-over in the core (D13 ✗), for
+  part of D6.
+- K6, the machine as a Rust type: level with O1 on every known cell and never drafted, so D5 stays ~ where
+  O1 has ✓. Not pursued once O1 had run.
+- K3, K4, F8: dominated by O1 in round 2.
+
+**Known gaps.**
+- D6 is not met: a mistake in one device's code can delay or stop the period for the whole machine. The user
+  took tests and reviews for it ("tests and reviews are absolutely fine").
+- Nothing ran on hardware; the simulated devices are partly assumed.
+- The frontier was scored up to the redraft (2026-12-14). What changed in the design after it was decided in
+  chat and is in `device-support-growth.rounds.md` and `design-history.md`, not in this log's matrix.
+
+**Open child decisions.** What the log parks as other decisions: a capability no kind covers (F5); a model of
+the machine between the simulated devices (D15, D18); and the side of D12 outside the server (gRPC handlers,
+protos, client, panel), which `frontend.md` took up.
+
+**Where it is written down.** `server-architecture.md`, section 13 (*The device interface*);
+`server-architecture.unsettled.md` for what is not final.
+
+Decision checklist:
+- [x] Stop condition: n/a as the skill words it: the run ended by building, after the redraft; later changes are in the rounds file
+- [ ] Why and Rejected: each on a requirement the user confirmed; confirmed by the user
+- [x] Known gaps and open child decisions: listed in *Decision*
+- [x] Documentation: `server-architecture.md` section 13 describes the interface; no commit message proposed (the notes commit themselves)
+- [x] Out of scope: the side outside the server is in `frontend.md`; the rest in `TODO.md`
+- [ ] Overview: choice, pros and cons, rejected, gaps, plan, files
+- [ ] Review: in open chat; nothing implemented before it
+
 ## Rounds
 
 - After the redraft (2026-12-14): the spike rebuilt with A4 and U1 (one binder), S1, S2 and U2 on the user's

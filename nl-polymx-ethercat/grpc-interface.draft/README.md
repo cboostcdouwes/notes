@@ -63,3 +63,13 @@ The proto's comments did not say these; each is tested in the crate's `tests/cal
 - **`Outcomes.period`** is 0 where the commands were not given.
 - **`Description.interface_version`** is the whole version, "major.minor.patch", as `Welcome` has it.
 - **The version's value**, 0.1.0, is provisional.
+
+## Changed after it was built (2026-12-24)
+
+- A move carries no speed or acceleration; `MoveProfile` is gone. Both are settings and a function block now
+  (`../server-architecture.md`, section 14).
+- An axis's reading is its state. Position, speed, torque and the rest are targets of their own, parts of the
+  axis, read and followed by name like any target.
+- A group of commands in one `Command` call is taken by one cycle and stops at its first rejection; a client
+  that wants neither sends the commands in calls of their own.
+

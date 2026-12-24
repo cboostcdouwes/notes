@@ -96,12 +96,7 @@ Two timing facts follow from the order:
 - What a cycle function sets in step 4 overrides what a command set in step 3 in the same period. The last
   set wins.
 
-**Draft**: the realtime crate's modules are laid out by when their code runs. `cycle` runs every period,
-`start` runs once before the first period, and `runtime` holds the threads. The bus and the driver interface
-each have a module of their own.
-
-The cycle runs whether or not any client is connected. Function blocks, sequences and supervision keep
-running when no command arrives and when the front end stalls.
+The cycle runs whether or not any client is connected, and function blocks with it.
 
 ## 3. A command, end to end
 
@@ -150,13 +145,13 @@ events: while there is no room for an outcome of every queued command, the cycle
 
 **Back out.** Step 5 encodes the driver's stored values into the device's output bytes, and the next
 exchange carries them. For the sled, the driver's state machine produces control word and setpoints over
-the following cycles until the move is done. The axis reading shows progress every period.
+the following cycles until the move is done. The axis's state and position show the progress.
 
 **The outcome.** Every command the cycle takes gets exactly one outcome: `Applied`, or `Rejected` with a
 reason. It arrives as an event, and the front end routes it to the client that sent the command.
 
 - **`Applied`** means that the device on the ring received the value, or that the virtual signal holds it. It
-  does not mean that a move is done: that shows in the axis's reading.
+  does not mean that a move is done: that shows in the axis's state.
 - A rejection, and a write to a virtual signal, is answered in the cycle that took the command. A device's
   target is answered one period later, in the cycle whose exchange carried the value. While exchanges fail,
   that outcome waits.
@@ -189,28 +184,22 @@ The rules that make it safe:
 - Loss is always visible. A full queue returns `Full`, a skipped period shows in the period number, and a
   dropped change is counted in `events_lost`. Outcomes are never dropped.
 - Targets are numbers. Names are resolved once against the description.
-- Values are a closed set (`Value`). A target's kind fixes which values it takes and which it reports.
-- Each queue has its own size. The command queue holds the most commands one cycle handles. The event queue
-  holds what a period can bring, times the periods the machine allows the front end to leave unprocessed.
+- Values are a closed set (`Value`), and a target's kind fixes which it takes and reports.
 - The two full queues mean different things. A full command queue makes the front end wait a cycle. A full
   event queue is an error: the front end fell further behind than the machine allows. **Open**: what that
   error triggers beyond a dropped change being counted (unsettled, *The port*).
 
-**What a command is** (decided 2026-12-21; the user's words are in `device-support-growth.rounds.md`). A command is one write of one value to one target,
-with one outcome. For an axis, that value is one of the axis's commands. `Value` stays a closed set, so a
-machine cannot add a new kind of target without changing the port. No typed interface per kind is added on
-top of `Value`. What holds for every drive stays in the realtime crate on purpose, so that no driver
-implements those rules for itself: conversions, limits, an axis's features, a move by a distance. Adding a drive
-changes no code in the core.
+**What a command is.** One write of one value to one target, with one outcome. For an axis, that value is one of
+the axis's commands. What holds for every drive is done in the realtime crate, so that no driver implements it
+again: conversions, limits, an axis's features, a move by a distance. A machine cannot add a kind of target
+without changing the port.
 
-**Changes.** A changed value is an event, except for positions and measurements, which are read from the state.
-An analog signal is a plain number, so every change of an analog input's counts is an event. One target can have
-several changes in one period, in order.
+**Changes.** A changed value is an event, except for a measurement, such as an axis's position, which is read
+from the state. One target can have several changes in one period, in order.
 
 **Parts.** A target can be a part of another: the description states it (`part_of`), and its name is
-`<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the sensor's further
-signals and its condition are its parts, such as `Distance0.quality`. A safety block's copy latched at the last
-stop is `<block>.at_stop`.
+`<whole>.<part>`. An axis is the main case (section 7). Others are a sensor's further signals, such as
+`Distance0.quality`, and a safety block's copy latched at the last stop, `<block>.at_stop`.
 
 **Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
 new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
@@ -219,8 +208,7 @@ driver that lacks a new command.
 ## 5. The front end
 
 The front end serves clients through one pump thread and a client handle. Each client gets the answers and values
-it asked for and nothing else. Decided on 2026-12-23 (*The front end*; the reasons and measurements are in
-`frontend.md`). The draft has the generic part in `ethercat-frontend` and the new gRPC interface in
+it asked for and nothing else (*The front end*; the reasons and measurements are in `frontend.md`). The draft has the generic part in `ethercat-frontend` and the new gRPC interface in
 `ethercat-grpc`. The switch from 0.0.5 is not built.
 
 - **A server has one front end**, because the port has one owner per side. `main` gives it the port, and it serves
@@ -238,23 +226,20 @@ it asked for and nothing else. Decided on 2026-12-23 (*The front end*; the reaso
   give one command and exit.
 - **gRPC is the one transport.** A round trip on one PC measured about 0.1 ms, so a faster one is not needed.
   Something else later, such as ROS 2 nodes, is another user of the handle.
-- **The front end needs no change for a new machine**: the protocol has the kinds of target, and the names come
-  from the machine. A client asks for `Sled` and gets an axis.
 
 **The switch from 0.0.5 takes two steps.** First the new back end behind 0.0.5's gRPC interface, so that today's
 clients keep working: PolyMX's services are then code on the handle. Then the new gRPC interface, to which clients
 move. In the first step 0.0.5's session calls are answered without effect: nobody owns an output, and every client
-may command. The fallback that 0.0.5's sessions gave is gone in this step: no function block is added for it.
+may command. The fallback that 0.0.5's sessions gave is gone in this step.
 
 **Draft**: the new gRPC interface (`grpc-interface.draft/`; accepted by the user, with a thorough review to
 come) is one service of plain calls for every machine: describe, command, read, follow. Targets go by name. A
 command's call returns at its outcome. The client's version travels as call metadata, and commanding needs a
 compatible one. A machine's `main` binds an address and calls `ethercat_grpc::serve`.
 
-**Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
-disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
-heartbeat virtual signal, a guard and a cycle function (*A client that goes quiet* shows the whole block). A
-stalled front end is covered by the same block, since the heartbeat stops then too.
+**Clients that go quiet.** The generic server does nothing when a client disconnects or stalls: outputs keep
+their values. A machine that wants supervision adds it as a function block with a heartbeat signal (*A client that
+goes quiet* shows the whole block), which covers a stalled front end too.
 
 **Abstractions.** 0.0.5's gRPC handlers do machine logic: the light lift's two axes as one, the lift offset, the
 lights' curve. In the split design that is code of the machine's crate above the port, as is sending the `Enable`
@@ -295,7 +280,7 @@ The rules (*Function blocks*, the rules):
 - **Order.** Commands first, each through the guards in the order added; then cycle functions and sequences
   in the order added. The last `set` in a period wins, so a function that must have the last word is added
   last. The configuration code reads in the order it runs.
-- **A function's own `set` is not a command.** It passes no guard: code in the cycle is trusted.
+- **A function's own `set` is not a command.** It passes no guard: the writer has to know the machine's rules.
 - **An input that is not known reads as nothing**, after a failed exchange for instance. Each function
   decides what that means. Outputs and virtual signals are always known.
 - **Realtime rules.** No blocking, no allocating, bounded work per period. Only review and tests enforce
@@ -321,18 +306,17 @@ track who wrote one.
 
 **Conditions**, such as a device's fault, are read like a digital input that is true while the condition lasts.
 
-**What a function block is not for:** an axis's travel. The machine states travel as a limit on the axis, the
-cycle rejects a move beyond it, and the drive's own limit is the backstop. A guard is for a limit that depends
+**An axis's travel is not a guard.** It is a limit the machine states on the axis, with the drive's own limit as
+the backstop. A guard is for a limit that depends
 on something else, such as no travel past a position while the flipper is up.
 
 ## 7. Values and their meaning
 
 **Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
-function to a signal, such as `Inverted` or `Linear`. An axis's conversion becomes a scale only (decided
-2026-12-24, not built; *Conversions* still shows a linkage). Function blocks and clients see the
-converted value under the signal's one name, so a guard and a client never disagree. The cycle applies the
-conversion at every read and write. For an axis it converts moves and followed speeds; a stop or a home reaches the drive as
-given.
+function to a signal: `Inverted` or one of its own for a level, a scale for an axis. Function blocks and clients
+see the converted value under the signal's one name, so a guard and a client never disagree. A stop or a home
+reaches the drive as given. An axis behind a linkage is not a conversion but function blocks with virtual
+signals.
 
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
 the machine states what its mechanics fix, in the signal's unit. The cycle checks both in one place. A value
@@ -342,12 +326,17 @@ which suits a rotary table. A virtual signal that holds a number can have limits
 **An axis is the same on every drive** (*Axes*). Clients and function blocks do not know which drive is fitted,
 so a drive is exchanged for another by editing the machine file.
 
+- **An axis is a target with parts.** The target takes the commands and reads as the state, such as
+  `Idle`, `Moving` or `Error`. The rest are parts that the cycle makes for every drive, such as
+  `Sled.position` and `Sled.fault_code` (*Axes* has the table). A client follows the state at every change and the
+  position at a rate of its own. A driver still reports one whole reading, and a function block still reads the
+  whole axis in one call.
 - **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold
   and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a speed. An axis has its
   driver's features, or of those the ones its machine states. A command of a feature it lacks is rejected with
   the same reason on every drive, and the start refuses a drive that lacks a feature the machine states.
-- **A move carries no speed of its own.** Speed and acceleration are two settings, parts of the axis
-  (`Sled.move_speed`, `Sled.move_acceleration`) that the cycle keeps. They start at the machine's highest. A client
+- **A move carries no speed of its own.** Speed and acceleration are two parts a client writes
+  (`Sled.move_speed`, `Sled.move_acceleration`). They start at the machine's highest. A client
   that wants another speed writes the setting and gives the move in one group. A setting written during a move
   is for the next one.
 - **A move given during a move replaces it**, at the settings of that moment. One given before the drive took the
@@ -394,8 +383,6 @@ device model: what a device's bytes mean is known only to its driver.
 - **SDO while the cycle runs.** A driver asks without waiting, the mailbox thread carries the transfer out,
   and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.
 - **Adding a driver changes no code of the generic server.**
-- **Draft**: the cycle holds one **slot** per device: the driver, its ring position, its input and output byte buffers,
-  and the targets it owns. Decode, apply and encode all go through the slot, all on the cycle thread.
 
 **The bus** (*The bus*) is one interface with two implementations: the real ring through EtherCrab, and a
 simulated ring. Nothing outside the real implementation names an EtherCrab type.
@@ -403,7 +390,7 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 - The start is a fixed order: discover the ring (PRE-OP), let the devices configure themselves over SDO, lay
   out the process image from what they declare, then SAFE-OP and OP. During the start, SDO access may block.
 - The bus states how many devices and how many bytes of process data it carries, and the start refuses a
-  ring that needs more. **Draft**: the number of devices is the machine's to choose when it opens the bus.
+  ring that needs more.
 - Each period has one exchange for the whole ring. An exchange that not every device acknowledged is an
   error, and it must not allocate.
 - While the cycle runs, SDO goes through a separate mailbox handle, used by the mailbox thread and never by
@@ -460,8 +447,7 @@ likely to surprise someone who knows 0.0.5:
 - A handler no longer gets a driver's answer at once. It gets an outcome event up to about two
   periods later.
 - `[[interlock]]` becomes a guard in code. Sessions, leases, heartbeats and fallbacks leave the generic
-  server and become a function block a machine may add. Until a machine adds it, no output falls back when a
-  client goes quiet.
+  server: no output falls back when a client goes quiet, unless the machine adds a function block for it.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
 - A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
 - `Sled.MoveProfile` leaves the driver and becomes a function block.
@@ -480,11 +466,9 @@ them above:
 | Where 0.0.5's gRPC calls go; how a front end stops; what it gets from the machine file | unsettled, *Front end and clients* |
 | The Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
 | What else the machine file holds: limits, conversions, predefined function blocks | unsettled, *The machine file*; `machine-configuration.proposal.md` |
-| A stop path from machine protection to the hardware | unsettled, *Failures* |
-| Failures and who notices them | unsettled, *Failures* |
+| Failures and who notices them; a stop path from machine protection to the hardware | unsettled, *Failures* |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
 | The machine file's format | *TODO* in the settled document |
-| An axis's reading split into targets of their own, being tried in a copy | unsettled, *The machine file* |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
 
@@ -495,4 +479,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-24, after the call-in that the move profile is in the draft.
+on 2026-12-24, after the call-in about an axis as a target with parts.

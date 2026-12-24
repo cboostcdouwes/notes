@@ -4,6 +4,7 @@ use ethercat_bus_recorder::{
     Call, Difference, Kind, Recording, Step, Trace, TraceHandle, Until, compare, polymx,
 };
 use ethercat_devices_beckhoff::SimEk1960;
+use ethercat_port::bus_target::FUNCTIONS_MAX;
 use ethercat_port::{AxisCommand, Command, Event, Port, Reading, Value};
 use ethercat_realtime::{
     Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, build,
@@ -253,6 +254,8 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         .description
         .target(SLED)
         .expect("the machine has the sled");
+    // How long the functions took depends on the clock.
+    let timed = port.description.target(FUNCTIONS_MAX).expect("every machine has it");
     let mut published = Vec::new();
     for period in 0..400 {
         match period {
@@ -271,11 +274,14 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         }
         cycle.step(0);
         let update = port.updates.wait().expect("the cycle is running");
+        let mut readings = update.state.readings.to_vec();
+        readings.remove(usize::from(timed));
+        let of_the_clock = |event: &Event| matches!(event, Event::Changed { target, .. } if *target == timed);
         published.push(Published {
-            readings: update.state.readings.to_vec(),
+            readings,
             exchanging: update.state.bus.exchanging,
             failed_exchanges: update.state.bus.failed_exchanges,
-            events: update.events.collect(),
+            events: update.events.filter(|event| !of_the_clock(event)).collect(),
         });
     }
     published

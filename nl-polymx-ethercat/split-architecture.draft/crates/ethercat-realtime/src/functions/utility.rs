@@ -1,8 +1,10 @@
 //! Function blocks every machine can use, as plain functions that add to a configuration.
 
-use crate::{Axis, Config, Input, Io, NumberOutput, Output, Refusal, Virtual, VirtualNumber};
+use crate::{
+    Axis, AxisReading, Config, Input, Io, NumberOutput, Output, Refusal, Virtual, VirtualNumber,
+};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
+    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
     TargetKind, Value, axis_part,
 };
 

@@ -151,6 +151,24 @@ impl Rig {
         self.next_id
     }
 
+    /// Submits the commands as one group; their ids in the order given.
+    pub fn send_group(&mut self, commands: &[(&str, Value)]) -> Vec<CommandId> {
+        let group: Vec<Command> = commands
+            .iter()
+            .map(|(name, value)| {
+                let target = self.port.description.target(name);
+                self.next_id += 1;
+                Command {
+                    id: self.next_id,
+                    target: target.unwrap_or_else(|| panic!("no target {name}")),
+                    value: *value,
+                }
+            })
+            .collect();
+        self.port.commands.submit_all(&group).expect("queue has room");
+        group.iter().map(|command| command.id).collect()
+    }
+
     pub fn outcome(&self, id: CommandId) -> Option<Outcome> {
         self.outcomes.get(&id).map(|(outcome, _)| *outcome)
     }

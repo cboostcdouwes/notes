@@ -15,7 +15,7 @@ mod channels;
 mod mailbox;
 mod types;
 
-pub use channels::{Capacities, Commands, CycleEnd, Events, Full, Update, Updates, port};
+pub use channels::{Capacities, Commands, CycleEnd, Events, Full, Taken, Update, Updates, port};
 pub use mailbox::{
     Mailbox, MailboxEnd, MailboxError, MailboxRequest, MailboxWake, SdoReply, mailbox,
 };

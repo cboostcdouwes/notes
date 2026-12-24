@@ -146,7 +146,8 @@ impl Client {
         self.give(parts, front).await
     }
 
-    /// Gives commands to targets of the machine that one cycle takes together, in this order.
+    /// Gives commands to targets of the machine as one group: one cycle takes them together, in
+    /// this order, and stops at the first it rejects, so that no later one reaches its target.
     /// One outcome comes for all: applied when every one was, else the first rejection.
     pub async fn command_all(&self, commands: &[(TargetId, Value)]) -> Result<CommandId, NotGiven> {
         let of_the_machine = |(target, _): &(TargetId, Value)| self.shared.of_the_machine(*target);

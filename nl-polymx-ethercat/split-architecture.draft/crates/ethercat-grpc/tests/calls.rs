@@ -8,7 +8,8 @@ use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{self, axis_command, outcome, outcomes, rejection, value};
 use ethercat_grpc::{ServiceOptions, VERSION_KEY, service, version};
 use ethercat_machine_file::Families;
-use ethercat_port::axis_part::MOVE_SPEED;
+use ethercat_port::axis_part::{MOVE_END, MOVE_SPEED, POSITION};
+use ethercat_port::bus_target::FAILED_EXCHANGES;
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
@@ -234,6 +235,39 @@ async fn commands_of_one_call_are_given_together_and_answered_once() {
 }
 
 #[tokio::test]
+async fn a_call_stops_at_its_first_rejected_command_and_is_answered_with_that_rejection() {
+    let (mut client, cycle, sim) = lamps().await;
+    let number = proto::Value { is: Some(value::Is::Number(1)) };
+    let group = proto::Commands { commands: vec![to("Lamp0", number), to("Lamp3", digital(true))] };
+    let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
+    let rejected = outcome::Is::Rejected(proto::Rejection { why: Some(wrong_kind) });
+    assert_eq!(
+        commanded(&mut client, group).await,
+        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(rejected) }))
+    );
+    assert_eq!(lit(&sim), 0, "the lamp after the rejected command was not switched on");
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn the_count_of_failed_exchanges_reaches_a_client_as_a_reading() {
+    let (mut client, cycle, sim) = lamps().await;
+    sim.set_failing(true);
+    let asked = proto::TargetNames { targets: vec![FAILED_EXCHANGES.to_owned()] };
+    let until = Instant::now() + Duration::from_secs(2);
+    loop {
+        let readings = client.read(asked.clone()).await.unwrap().into_inner().readings;
+        let value = readings[0].reading.clone().and_then(|reading| reading.value).and_then(|value| value.is);
+        match value {
+            Some(value::Is::Number(failed)) if failed > 0 => break,
+            Some(value::Is::Number(_)) if Instant::now() < until => tokio::time::sleep(PERIOD).await,
+            other => panic!("{FAILED_EXCHANGES} reads {other:?}"),
+        }
+    }
+    stop(cycle);
+}
+
+#[tokio::test]
 async fn a_value_that_is_a_reading_is_not_given_and_answered_as_the_wrong_kind() {
     let (mut client, cycle, _sim) = lamps().await;
     let measured = proto::Value { is: Some(value::Is::Measurement(proto::Measurement { value: Some(1.0) })) };
@@ -406,14 +440,25 @@ fn axis(command: axis_command::Is) -> proto::Value {
     proto::Value { is: Some(value::Is::AxisCommand(proto::AxisCommand { is: Some(command) })) }
 }
 
-/// Reads the follow until the axis shows this state, and gives that reading.
-async fn shows(follow: &mut Streaming<proto::Told>, state: proto::AxisState) -> proto::AxisReading {
+/// Reads the follow until the axis shows this state.
+async fn shows(follow: &mut Streaming<proto::Told>, state: proto::AxisState) {
     loop {
-        if let (_, Some(value::Is::Axis(reading)), _) = told(follow).await
-            && reading.state() == state
+        if let (_, Some(value::Is::Axis(shown)), _) = told(follow).await
+            && shown == i32::from(state)
         {
-            return reading;
+            return;
         }
+    }
+}
+
+/// What one measured part of an axis reads now.
+async fn measured(client: &mut Client, axis: &str, part: &str) -> Option<f64> {
+    let asked = proto::TargetNames { targets: vec![format!("{axis}.{part}")] };
+    let readings = client.read(asked).await.unwrap().into_inner().readings;
+    let value = readings[0].reading.clone().and_then(|reading| reading.value).and_then(|value| value.is);
+    match value {
+        Some(value::Is::Measurement(measurement)) => measurement.value,
+        other => panic!("{axis}.{part} reads {other:?}"),
     }
 }
 
@@ -436,9 +481,10 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
         commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],
     };
     assert_eq!(commanded(&mut client, at_its_speed).await, applied());
-    let moving = shows(&mut follow, proto::AxisState::Moving).await;
-    assert_eq!(moving.target, Some(there));
-    assert_eq!(shows(&mut follow, proto::AxisState::Idle).await.position, there);
+    shows(&mut follow, proto::AxisState::Moving).await;
+    assert_eq!(measured(&mut client, "Light1", MOVE_END).await, Some(there.into()));
+    shows(&mut follow, proto::AxisState::Idle).await;
+    assert_eq!(measured(&mut client, "Light1", POSITION).await, Some(there.into()));
     stop(cycle);
 }
 

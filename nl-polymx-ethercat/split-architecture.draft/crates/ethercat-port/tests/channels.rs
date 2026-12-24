@@ -52,7 +52,7 @@ fn small(commands: usize, events: usize) -> (Port, CycleEnd, MailboxEnd) {
 /// Every command the cycle takes now, by id.
 fn taken(cycle: &mut CycleEnd) -> Vec<CommandId> {
     cycle.take_commands();
-    std::iter::from_fn(|| cycle.pop_command()).map(|c| c.id).collect()
+    std::iter::from_fn(|| cycle.pop_command()).map(|taken| taken.command.id).collect()
 }
 
 #[test]
@@ -76,12 +76,25 @@ fn commands_submitted_together_are_queued_all_or_none() {
 }
 
 #[test]
+fn a_command_follows_in_its_group_unless_it_is_the_groups_first_or_was_submitted_alone() {
+    let (mut port, mut cycle, _mailbox) = small(4, 8);
+    port.commands.submit(command(1)).unwrap();
+    port.commands.submit_all(&[command(2), command(3)]).unwrap();
+    port.commands.submit(command(4)).unwrap();
+    cycle.take_commands();
+    let follows: Vec<_> = std::iter::from_fn(|| cycle.pop_command())
+        .map(|taken| (taken.command.id, taken.follows_in_group))
+        .collect();
+    assert_eq!(follows, [(1, false), (2, false), (3, true), (4, false)]);
+}
+
+#[test]
 fn a_command_submitted_after_a_cycle_took_its_commands_waits_for_the_next() {
     let (mut port, mut cycle, _mailbox) = small(4, 8);
     port.commands.submit(command(1)).unwrap();
     assert_eq!(cycle.take_commands(), 1);
     port.commands.submit(command(2)).unwrap();
-    assert_eq!(cycle.pop_command().map(|c| c.id), Some(1));
+    assert_eq!(cycle.pop_command().map(|taken| taken.command.id), Some(1));
     assert!(cycle.pop_command().is_none());
     assert_eq!(taken(&mut cycle), [2]);
 }
@@ -155,8 +168,8 @@ fn the_outcome_of_a_taken_command_is_never_dropped() {
         port.commands.submit(command(id)).unwrap();
     }
     assert_eq!(cycle.take_commands(), 2);
-    let first = cycle.pop_command().unwrap();
-    let second = cycle.pop_command().unwrap();
+    let first = cycle.pop_command().unwrap().command;
+    let second = cycle.pop_command().unwrap().command;
 
     // The reader stalls: changes find only reserved slots and are dropped.
     for period in 0..10 {

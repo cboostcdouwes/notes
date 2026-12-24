@@ -9,9 +9,12 @@ pub(crate) mod virtual_signal;
 
 use crate::bus::Bus;
 use crate::device::{DeviceIo, SdoAccess};
-use crate::start::config::{CommandFunction, CycleFunction, EXCHANGE_FAILED, Refusal};
+use crate::start::config::{
+    CommandFunction, CycleFunction, EXCHANGE_FAILED, FAILED_EXCHANGES, FUNCTIONS_MAX, OVERRUNS, Refusal,
+};
 use ethercat_port::{
-    BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, TargetId, Value,
+    BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, Taken, TargetId,
+    Value,
 };
 use io::{Binding, Core, Io, Owner};
 use std::cell::RefCell;
@@ -122,6 +125,7 @@ impl<B: Bus> Cycle<B> {
             slot.device.decode(&slot.inputs, &mut io);
         }
         core.drop_abandoned_ends();
+        core.split_axes();
         // Commands applied in an earlier period went out in this exchange.
         let port = &mut self.port;
         self.pending.retain(|pending| {
@@ -159,19 +163,27 @@ impl<B: Bus> Cycle<B> {
 
     /// Step 3: every command that is queued when the step starts, each put to the `on_command`
     /// functions before it reaches its target. One that is submitted later waits for the next
-    /// cycle.
+    /// cycle. A group stops at its first rejection: the commands after it are rejected without
+    /// reaching their targets, and the ones before it stay applied.
     fn apply_commands(&mut self, period: u64) {
         self.port.take_commands();
-        while let Some(command) = self.port.pop_command() {
-            match self.apply(&command) {
+        let mut group_stopped = false;
+        while let Some(Taken { command, follows_in_group }) = self.port.pop_command() {
+            group_stopped &= follows_in_group;
+            let applied = match group_stopped {
+                true => Err(Reason::EarlierOfGroupRejected),
+                false => self.apply(&command),
+            };
+            match applied {
                 Ok(Carried::Now) => self.port.outcome(command.id, Outcome::Applied, period),
                 Ok(Carried::NextExchange) => self.pending.push(Pending {
                     id: command.id,
                     period,
                 }),
-                Err(reason) => self
-                    .port
-                    .outcome(command.id, Outcome::Rejected(reason), period),
+                Err(reason) => {
+                    group_stopped = true;
+                    self.port.outcome(command.id, Outcome::Rejected(reason), period);
+                }
             }
         }
     }
@@ -245,6 +257,17 @@ impl<B: Bus> Cycle<B> {
     /// value converted.
     fn publish(&mut self, period: u64, at: Instant) {
         let core = &mut *self.core.borrow_mut();
+        // What this period's commands and functions did to an axis, such as a new move's end.
+        core.split_axes();
+        let bus = self.bus_state;
+        for (target, count) in [
+            (FAILED_EXCHANGES, u128::from(bus.failed_exchanges)),
+            (OVERRUNS, u128::from(bus.overruns)),
+            (FUNCTIONS_MAX, bus.functions_max.as_micros()),
+        ] {
+            let shown = i32::try_from(count).unwrap_or(i32::MAX);
+            core.targets[target].reading.value = Value::Number(shown);
+        }
         for target in 0..core.targets.len() {
             let shown = core.shown(target as TargetId);
             let of = &mut core.targets[target];

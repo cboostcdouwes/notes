@@ -332,16 +332,16 @@ impl Pump {
             return;
         }
         let mut sending = self.shared.sending.lock().expect("no holder panics");
-        let own: Vec<Command> = self
-            .to_send
-            .iter()
-            .map(|&(target, value)| {
-                sending.last_id += 1;
-                Command { id: sending.last_id, target, value }
-            })
-            .collect();
-        if sending.commands.submit_all(&own).is_ok() {
-            self.to_send.clear();
+        // One by one, not as a group: each is to be taken whatever becomes of the others.
+        let mut sent = 0;
+        for &(target, value) in &self.to_send {
+            let id = sending.last_id + 1;
+            if sending.commands.submit(Command { id, target, value }).is_err() {
+                break;
+            }
+            sending.last_id = id;
+            sent += 1;
         }
+        self.to_send.drain(..sent);
     }
 }

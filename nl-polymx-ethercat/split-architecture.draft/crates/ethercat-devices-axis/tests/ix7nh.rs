@@ -3,16 +3,19 @@
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
-use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
+use ethercat_port::axis_part::{
+    FAULT_CODE, HELD, MOVE_ACCELERATION, MOVE_END, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF, SPEED,
+    TORQUE,
+};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisRefusal, AxisState, CommandId, Direction, Limits, Outcome,
-    Quantity, Reason, Value, axis_condition,
+    AxisCommand, AxisRefusal, AxisState, CommandId, Direction, Limits, Outcome, Quantity, Reading,
+    Reason, TargetInfo, TargetKind, Value, axis_condition,
 };
 use ethercat_machine_file::{Families, LoadError, Machine};
 use ethercat_realtime::functions::utility::move_profile;
 use ethercat_realtime::{
-    AxisSetup, AxisConversion, AxisMode, Config, Homing, HomingMethod, Identity, Linear,
-    Side, SimDevice, StartError, SwitchReference,
+    AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Linear, Side,
+    SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::num::NonZeroU32;
@@ -191,10 +194,7 @@ fn switched_off(config: Config, prepare: impl FnOnce(&mut SimIx7nh)) -> Rig {
 }
 
 fn axis(rig: &Rig) -> AxisReading {
-    match rig.reading("Slide").value {
-        Value::Axis(reading) => reading,
-        other => panic!("the axis reads {other:?}"),
-    }
+    rig.axis("Slide")
 }
 
 /// A command as a client gives it. A move comes with the speed and the acceleration its group
@@ -725,11 +725,127 @@ fn a_moving_axis_reports_its_state_changes_and_not_its_positions() {
     let states: Vec<AxisState> = rig.changes("Slide")[before..]
         .iter()
         .map(|value| match value {
-            Value::Axis(reading) => reading.state,
+            Value::Axis(state) => *state,
             other => panic!("the axis reported {other:?}"),
         })
         .collect();
     assert_eq!(states, [AxisState::Moving, AxisState::Idle]);
+}
+
+// -- what an axis reports: its state, and its parts --
+
+fn part(rig: &Rig, part: &str) -> Reading {
+    rig.reading(&format!("Slide.{part}"))
+}
+
+fn part_described<'a>(rig: &'a Rig, part: &str) -> &'a TargetInfo {
+    let description = &rig.port.description;
+    let target = description.target(&format!("Slide.{part}")).expect("the slide has the part");
+    &description.targets[usize::from(target)]
+}
+
+#[test]
+fn an_axis_reads_as_its_state_and_what_else_it_reports_is_a_part_of_it() {
+    let rig = homed();
+    assert_eq!(rig.reading("Slide").value, Value::Axis(AxisState::Idle));
+    let slide = rig.port.description.target("Slide");
+    let parts = [
+        (POSITION, TargetKind::Measurement),
+        (SPEED, TargetKind::Measurement),
+        (TORQUE, TargetKind::Measurement),
+        (MOVE_END, TargetKind::Measurement),
+        (HELD, TargetKind::DigitalIn),
+        (FAULT_CODE, TargetKind::NumberIn),
+        (SAFE_TORQUE_OFF, TargetKind::DigitalIn),
+    ];
+    for (part, kind) in parts {
+        let described = part_described(&rig, part);
+        assert_eq!((described.kind, described.part_of), (kind, slide), "{part}");
+    }
+}
+
+#[test]
+fn an_axis_parts_are_described_in_the_axis_unit_and_its_position_with_the_travel() {
+    let rig = started(|_| ());
+    let unit = |part: &str| part_described(&rig, part).unit.clone();
+    let slide = rig.port.description.target("Slide").unwrap();
+    let length = rig.port.description.targets[usize::from(slide)].unit.clone().expect("a unit");
+    assert_eq!(unit(POSITION), Some(length.clone()));
+    assert_eq!(unit(MOVE_END), Some(length.clone()));
+    for per_time in [SPEED, MOVE_SPEED, MOVE_ACCELERATION] {
+        let unit = unit(per_time).expect("a unit");
+        assert!(unit.starts_with(&length) && unit != length, "{per_time} is in {unit}");
+    }
+    assert_ne!(unit(SPEED), unit(MOVE_ACCELERATION));
+    assert_eq!(part_described(&rig, POSITION).limits_of(Quantity::Value), Some(TRAVEL_MM));
+}
+
+#[test]
+fn a_move_reports_its_state_and_its_end_as_events_and_its_position_in_the_state_only() {
+    let mut rig = homed();
+    let (events, positions) = (rig.changes.len(), rig.changes(&format!("Slide.{POSITION}")).len());
+    assert_eq!(command(&mut rig, move_to(120, 100)), Some(Outcome::Applied));
+    rig.step_until("the slide is on its way", 50, |rig| part(rig, POSITION).value != Value::Measurement(Some(0.0)));
+    let started: Vec<_> = rig.changes[events..].to_vec();
+    rig.step_until("the move ends", 500, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(rig.changes(&format!("Slide.{POSITION}")).len(), positions);
+    assert_eq!(part(&rig, POSITION).value, Value::Measurement(Some(120.0)));
+    let description = &rig.port.description;
+    let of = |name: &str| description.target(name).unwrap();
+    assert!(started.contains(&(of("Slide"), Value::Axis(AxisState::Moving))), "{started:?}");
+    let end = (of(&format!("Slide.{MOVE_END}")), Value::Measurement(Some(120.0)));
+    assert!(started.contains(&end), "{started:?}");
+}
+
+#[test]
+fn a_fault_reports_the_state_the_code_and_the_condition_each_as_one_event() {
+    let mut rig = started(|_| ());
+    let events = rig.changes.len();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.step();
+    let description = &rig.port.description;
+    let of = |name: &str| description.target(name).unwrap();
+    let mut reported: Vec<_> = rig.changes[events..].to_vec();
+    reported.sort_by_key(|(target, _)| *target);
+    let mut expected = vec![
+        (of("Slide"), Value::Axis(AxisState::Error)),
+        (of(&format!("Slide.{FAULT_CODE}")), Value::Number(0x51)),
+        (of(&format!("Slide.{}", axis_condition::DRIVE_FAULT)), Value::Digital(true)),
+    ];
+    expected.sort_by_key(|(target, _)| *target);
+    assert_eq!(reported, expected);
+}
+
+#[test]
+fn after_a_failed_exchange_an_axis_parts_keep_their_values_and_are_as_stale_as_the_axis() {
+    let mut rig = homed();
+    let (whole, position) = (rig.reading("Slide"), part(&rig, POSITION));
+    assert_eq!(position.fresh_at, whole.fresh_at);
+    rig.sim.set_failing(true);
+    rig.steps(2);
+    assert_eq!(rig.reading("Slide").fresh_at, whole.fresh_at);
+    assert_eq!(part(&rig, POSITION), position);
+}
+
+#[test]
+fn a_function_reads_a_part_of_an_axis_as_the_whole_axis_reads_in_the_same_period() {
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    let position = config.measurement(&format!("Slide.{POSITION}"));
+    let differed = config.virtual_signal("PartDiffered", false).read_only();
+    config.on_cycle("Compare", move |io| {
+        let whole = io.read(slide).map(|axis| f64::from(axis.position));
+        if io.read(position) != whole {
+            io.set(differed, true);
+        }
+    });
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(120, 100)), Some(Outcome::Applied));
+    rig.step_until("the move ends", 500, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(axis(&rig).position, 120);
+    assert_eq!(rig.reading("PartDiffered").value, Value::Digital(false));
 }
 
 // -- a move during a move --
@@ -1492,7 +1608,7 @@ fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_limits_as_the_m
     let rig = started(|_| {});
     let description = &rig.port.description;
     let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
-    assert_eq!(slide.unit, Some("mm"));
+    assert_eq!(slide.unit.as_deref(), Some("mm"));
     assert_eq!(limits(&rig, Quantity::Position), TRAVEL_MM);
     assert_eq!(limits(&rig, Quantity::Speed).max, Some(SPEED_MAX_MM));
     assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(ACCELERATION_MAX_MM));
@@ -1518,83 +1634,6 @@ fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_s
     let image = rig.sim.outputs(DRIVE);
     let deceleration = u32::from_le_bytes(image[14..18].try_into().unwrap());
     assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
-}
-
-/// A conversion that hands the drive what `to_drive` makes of a move, shows the drive's own
-/// values, and takes the travel in millimetres.
-struct Moves(fn(AxisCommand) -> Result<AxisCommand, Reason>);
-
-impl AxisConversion for Moves {
-    fn unit(&self) -> &'static str {
-        "uu"
-    }
-
-    fn reading(&self, device: AxisReading) -> AxisReading {
-        device
-    }
-
-    fn command(&self, command: AxisCommand, _now: &AxisReading) -> Result<AxisCommand, Reason> {
-        (self.0)(command)
-    }
-
-    fn rate(&self, rate: u32, _now: &AxisReading) -> Result<u32, Reason> {
-        Ok(rate)
-    }
-
-    fn speed(&self, speed: i32, _now: &AxisReading) -> Result<i32, Reason> {
-        Ok(speed)
-    }
-
-    fn limits(&self, _device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
-        Vec::new()
-    }
-
-    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
-        mm().device_limits(stated)
-    }
-}
-
-/// The slide homed, under a conversion that makes `to_drive` of every move.
-fn homed_converting(to_drive: fn(AxisCommand) -> Result<AxisCommand, Reason>) -> Rig {
-    let mut config = file(SLIDE);
-    let slide = config.axis("Slide");
-    config.convert(slide, Moves(to_drive));
-    config.configure(slide, slide_setup(1));
-    config.limit(slide, Quantity::Position, TRAVEL_MM);
-    state_speeds(&mut config, 1);
-    let mut rig = started_with(config, |_| ());
-    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    rig
-}
-
-#[test]
-fn a_move_its_conversion_refuses_is_rejected_with_the_conversions_reason() {
-    let mut rig = homed_converting(|_| Err(Reason::Device("no_such_height")));
-    assert_eq!(
-        command(&mut rig, move_to(20, 100)),
-        Some(Outcome::Rejected(Reason::Device("no_such_height")))
-    );
-}
-
-#[test]
-fn a_move_its_conversion_puts_outside_the_drivers_limits_is_rejected_as_out_of_range() {
-    let mut rig = homed_converting(|_| {
-        Ok(AxisCommand::MoveTo {
-            position: i32::MAX,
-            direction: None,
-        })
-    });
-    assert_eq!(
-        command(&mut rig, move_to(20, 100)),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
-}
-
-#[test]
-fn a_command_that_is_not_a_move_reaches_the_drive_without_its_conversion() {
-    let mut rig = homed_converting(|_| Err(Reason::Device("no_such_height")));
-    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
 }
 
 // -- moves by a distance --
@@ -2074,9 +2113,10 @@ fn a_fault_code_the_axis_reports_is_explained_in_its_description_and_an_unknown_
     rig.step();
     let code = axis(&rig).fault_code.expect("the fault has a code");
     let description = &rig.port.description;
-    let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
-    assert!(slide.fault(code).is_some_and(|text| !text.is_empty()));
-    assert_eq!(slide.fault(u32::MAX), None);
+    let reports = description.target(&format!("Slide.{FAULT_CODE}")).unwrap();
+    let reports = &description.targets[usize::from(reports)];
+    assert!(reports.fault(code).is_some_and(|text| !text.is_empty()));
+    assert_eq!(reports.fault(u32::MAX), None);
 }
 
 // -- the power stage on request --

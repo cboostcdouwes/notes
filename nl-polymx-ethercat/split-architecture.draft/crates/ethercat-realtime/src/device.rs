@@ -9,7 +9,9 @@ use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
 use crate::cycle::io::Target;
 use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
-use ethercat_port::{AxisFeature, Limits, Quantity, Reading, Reason, TargetId, Value};
+use ethercat_port::{
+    AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value,
+};
 use std::num::NonZeroU32;
 
 /// A device's own number for one of its targets: the order it declared them in.
@@ -245,6 +247,43 @@ pub struct Capabilities {
     pub features: &'static [AxisFeature],
 }
 
+/// What an axis's driver reports of its axis in one exchange, in the drive's values. The cycle
+/// keeps it whole for the function blocks, which read it in the axis's unit, and publishes it
+/// as the axis's state and its parts ([`ethercat_port::axis_part`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AxisReading {
+    pub state: AxisState,
+    pub position: i32,
+    /// Per second.
+    pub speed: i32,
+    /// Where the last move the axis took ends, while the axis moves there or stands there.
+    /// `None` once the axis was stopped, homed, switched off or in a fault, and before its
+    /// first move. The cycle keeps it, not the drive's driver.
+    pub target: Option<i32>,
+    /// In 0.1% of rated torque; `None` when the drive doesn't report it.
+    pub torque: Option<i32>,
+    /// A hold was asked for; true while decelerating and while standing held.
+    pub held: bool,
+    /// The drive's alarm code while it reports a fault; `None` without a fault, or when the
+    /// drive doesn't put the code on the wire.
+    pub fault_code: Option<u32>,
+    /// Whether the safe-torque-off input is open; `None` means unknown, never closed.
+    pub safe_torque_off: Option<bool>,
+}
+
+impl AxisReading {
+    pub const INITIAL: AxisReading = AxisReading {
+        state: AxisState::NotHomed,
+        position: 0,
+        speed: 0,
+        target: None,
+        torque: None,
+        held: false,
+        fault_code: None,
+        safe_torque_off: None,
+    };
+}
+
 /// The speed and the acceleration an axis's driver makes a move with, in the drive's values:
 /// what the axis's two settings ([`ethercat_port::axis_part`]) hold when the move is given.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -296,6 +335,13 @@ impl DeviceIo<'_> {
         if decoding {
             reading.fresh_at = Some(period);
         }
+    }
+
+    /// Sets what an axis reports: its state as the axis's own reading, and the whole for the
+    /// cycle to keep. Marks it as arrived as [`set`](Self::set) does.
+    pub fn set_axis(&mut self, axis: Local, reading: AxisReading) {
+        self.set(axis, Value::Axis(reading.state));
+        self.targets[usize::from(self.own[usize::from(axis)])].axis = Some(reading);
     }
 
     /// Marks a reading as arrived in this period without changing it. Decode and an SDO's

@@ -4,11 +4,13 @@ use common::{
     CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring, devices,
 };
 use ethercat_devices_beckhoff::SimTerminal;
+use ethercat_port::bus_target::{FAILED_EXCHANGES, FUNCTIONS_MAX, OVERRUNS};
 use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_realtime::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 const ON: Value = Value::Digital(true);
 const OFF: Value = Value::Digital(false);
@@ -134,6 +136,57 @@ fn a_command_is_applied_once_the_exchange_carrying_it_is_acknowledged() {
         "the period whose exchange carried it"
     );
     assert_eq!(rig.sim.outputs(EL2008), [0b1000_0000]);
+}
+
+// -- a group of commands --
+
+/// Counts no analog output takes.
+const BEYOND_THE_RANGE: Value = Value::Number(-1);
+
+#[test]
+fn a_command_after_a_rejected_one_of_its_group_is_rejected_and_does_not_reach_its_target() {
+    let mut rig = Rig::new(clamp());
+    rig.step();
+    let group = rig.send_group(&[("Light", BEYOND_THE_RANGE), ("Lamp", ON), ("Open", ON)]);
+    rig.steps(2);
+    assert_eq!(rig.outcome(group[0]), Some(Outcome::Rejected(Reason::OutOfRange)));
+    for later in [1, 2] {
+        let stopped = Outcome::Rejected(Reason::EarlierOfGroupRejected);
+        assert_eq!(rig.outcome(group[later]), Some(stopped));
+    }
+    assert_eq!(rig.reading("Lamp").value, OFF);
+    assert_eq!(rig.reading("Open").value, OFF);
+}
+
+#[test]
+fn the_commands_of_a_group_before_its_first_rejection_stay_applied() {
+    let mut rig = Rig::new(clamp());
+    rig.step();
+    let group = rig.send_group(&[("Lamp", ON), ("Light", BEYOND_THE_RANGE)]);
+    rig.steps(2);
+    assert_eq!(rig.outcome(group[0]), Some(Outcome::Applied));
+    assert_eq!(rig.reading("Lamp").value, ON);
+}
+
+#[test]
+fn a_command_submitted_alone_is_taken_whatever_became_of_the_one_before_it() {
+    let mut rig = Rig::new(clamp());
+    rig.step();
+    let rejected = rig.send("Light", BEYOND_THE_RANGE);
+    let alone = rig.send("Lamp", ON);
+    rig.steps(2);
+    assert_eq!(rig.outcome(rejected), Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(rig.outcome(alone), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_group_after_a_stopped_group_starts_anew() {
+    let mut rig = Rig::new(clamp());
+    rig.step();
+    rig.send_group(&[("Light", BEYOND_THE_RANGE), ("Lamp", ON)]);
+    let next = rig.send_group(&[("Lamp", ON), ("Open", ON)]);
+    rig.steps(2);
+    assert_eq!(rig.outcome(next[1]), Some(Outcome::Applied));
 }
 
 #[test]
@@ -365,6 +418,57 @@ fn a_bus_finds_no_device_at_a_position_that_was_not_declared_at_its_discovery() 
     let mut mailbox = bus.mailbox();
     assert_eq!(mailbox.sdo_read(0, 0x1018, 1), Err(MailboxError::NoSuchDevice));
     assert_ne!(mailbox.sdo_read(EL2008, 0x1018, 1), Err(MailboxError::NoSuchDevice));
+}
+
+#[test]
+fn failed_exchanges_are_counted_in_a_number_a_client_and_a_function_read() {
+    let mut rig = Rig::new(clamp());
+    rig.steps(2);
+    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::Number(0));
+    rig.sim.set_failing(true);
+    rig.steps(3);
+    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::Number(3));
+    assert_eq!(rig.changes(FAILED_EXCHANGES), [1, 2, 3].map(Value::Number));
+}
+
+#[test]
+fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
+    let mut rig = Rig::new(clamp());
+    rig.cycle.step(3);
+    rig.read();
+    assert_eq!(rig.reading(OVERRUNS).value, Value::Number(3));
+}
+
+#[test]
+fn the_longest_the_functions_took_in_a_period_is_a_number_in_microseconds() {
+    const TAKES: Duration = Duration::from_millis(2);
+    let mut config = clamp();
+    let mut first = true;
+    config.on_cycle("Slow", move |_| {
+        if std::mem::take(&mut first) {
+            std::thread::sleep(TAKES);
+        }
+    });
+    let mut rig = Rig::new(config);
+    rig.steps(3);
+    let Value::Number(longest) = rig.reading(FUNCTIONS_MAX).value else {
+        panic!("not a number");
+    };
+    assert!(u128::try_from(longest).unwrap() >= TAKES.as_micros(), "{longest}");
+    let described = &rig.port.description;
+    let target = described.target(FUNCTIONS_MAX).unwrap();
+    assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
+}
+
+#[test]
+fn a_command_to_one_of_the_cycles_own_numbers_is_rejected_as_read_only() {
+    let mut rig = Rig::new(clamp());
+    rig.step();
+    for name in [FAILED_EXCHANGES, OVERRUNS, FUNCTIONS_MAX] {
+        let id = rig.send(name, Value::Number(0));
+        rig.step();
+        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
+    }
 }
 
 #[test]

@@ -4,12 +4,12 @@
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
-use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
+use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
+    AxisCommand, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
 };
 use ethercat_machine_file::Machine;
-use ethercat_realtime::{Config, Refusal, SequenceIo, SimDevice, StartError};
+use ethercat_realtime::{AxisReading, Config, Refusal, SequenceIo, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig};
 use polymx_machine::{
     LIGHTS, PERIOD_US, SLED, SLED_PROFILE, Translated, at_stop, conversions, distance,
@@ -176,10 +176,7 @@ fn started(config: Config) -> Rig {
 }
 
 fn axis(rig: &Rig, name: &str) -> AxisReading {
-    match rig.reading(name).value {
-        Value::Axis(reading) => reading,
-        other => panic!("{name} reads {other:?}"),
-    }
+    rig.axis(name)
 }
 
 fn command(rig: &mut Rig, name: &str, command: AxisCommand) -> Option<Outcome> {
@@ -273,8 +270,12 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
     let description = &rig.port.description;
     assert!(description.ring_mismatches.is_empty());
     let period = rig.state.as_ref().unwrap().period;
+    // No reading: a block's copy from the last stop before any stop, and whether the torque is
+    // kept off on the lights' drive, which does not tell.
+    let not_told = LIGHTS.map(|light| format!("{light}.{SAFE_TORQUE_OFF}"));
     for target in &description.targets {
-        if target.device.is_none() || target.name.ends_with(&at_stop("")) {
+        let no_reading = target.name.ends_with(&at_stop("")) || not_told.contains(&target.name);
+        if target.device.is_none() || no_reading {
             continue;
         }
         assert_eq!(

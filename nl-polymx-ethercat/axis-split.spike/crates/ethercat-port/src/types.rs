@@ -86,7 +86,8 @@ impl TargetInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Quantity {
-    /// The value itself, where a target has one number: an analog output's counts.
+    /// The value itself, where a target has one number: an analog output's counts, the range
+    /// an axis's position part reads within.
     Value,
     /// An axis's position, in the target's unit.
     Position,

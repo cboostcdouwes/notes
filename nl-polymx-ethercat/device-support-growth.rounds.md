@@ -2131,3 +2131,45 @@ checking every set would take: the guards' list shared with the functions' acces
 functions that could then fail (most set a level), an exemption for a block refused by its own guard, and a
 last-word function such as supervision that a guard could overrule. Found and open: a group of commands is
 not all-or-nothing.
+
+**Guards decided; a group that fails as a whole; back to the configuration (2026-12-24).** You: "In the
+meanwhile let's work on the other items before this sidetrack, remind me on those, I believe it was the
+configuration. Making a group fail as a whole would complicate the process by quite a lot, as the drivers then
+have to have a rollback mechanism. Is that feasible without making a large amount of driver-specific code?
+Keep function blocks as not guarded, the writer will have to know their own rules. I don't think the explicit
+second call would add much value for the code size increase." Decided: function blocks are not guarded.
+Answered: a rollback is not feasible without driver code; a group that stops at its first rejection needs
+none, and closes the case of a rejected setting followed by its move. Not decided. The configuration
+proposal is brought up to today's decisions.
+
+**A list of what in 0.0.5 is not generic (2026-12-24).** You: "In the fixes document, also keep a list of things
+in 0.0.5 that were not generic". Added as a section of `redesign-fixes.md`, fifteen rows, from
+`generic-polymx-split.md` and from what the redesign found.
+
+**The complete split built (2026-12-24).** Spiked by a fork in `axis-split.spike/`, a copy of the whole trial;
+it worked in every crate, so Claude carried its 24 changed files into the trial, after checking that none of
+them had changed in the trial since the copy, and ran the trial again: 675 passed, 0 failed, 1 ignored;
+real-bus check clean; `protoc` accepts the proto.
+
+**A group stops at its first rejection (2026-12-24).** You: "Build the group that stops at its first rejection,
+document in the protocol that groups are always executed in one cycle, and that later commands are refused by
+a failed one. A client that does not care about the one cycle or that does not want later commands refused
+will have to send multiple commands." Built: the queue marks a command that follows in its group
+(`Taken::follows_in_group`), the cycle rejects the rest of a group after a rejection with the new reason
+`EarlierOfGroupRejected`, the pump gives its own stop commands one by one so that they are no group, and the
+proto's `Command` call says all three points. Six tests added; the workspace has 681 passed, 0 failed,
+1 ignored; real-bus check clean.
+
+**Bus state as number targets (2026-12-24).** You: "Add bus state for clients as number targets". Built: the
+cycle's own targets `bus.failed_exchanges`, `bus.overruns` and `bus.functions_max` beside
+`bus.exchange_failed`, their names in `ethercat_port::bus_target`. Five tests added. One existing test compared
+everything two runs publish and failed on the new clock-dependent number; that number is now left out of its
+comparison, as the clock-dependent fields of the state were before. The workspace has 686 passed, 0 failed,
+1 ignored; real-bus check clean.
+
+**The old log's decision; the configuration questions (2026-12-24).** A question dialog was blocked because this
+research log has no *Decision*. You: "Is device-support-growth an older document? If it is settled, it may be a
+bug in the design skill." Then: "Write the old log's Decision, ask the seven questions through the dialog. I'll
+read the proposal document first." Written as a draft in `device-support-growth.md`, from the log and this
+file; its *Why* and *Rejected* wait for your confirmation. Seen in the skill, not changed: its gate counts any
+change of a log's file in the session as writing the log, also a mechanical replacement of a path.

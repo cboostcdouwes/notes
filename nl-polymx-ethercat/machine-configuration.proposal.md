@@ -38,8 +38,8 @@ Terms used here that `server-architecture.md` does not define:
 | A signal's `group` | Read by the loader, used by nothing | Open, question 5 |
 
 After this, a machine's code holds: its device families, the function blocks and sequences it writes itself,
-conversions a scale cannot express (the linkage example of `server-architecture.md`, section 11), its
-abstractions, and its `main`. `polymx-machine`'s `conversions` and the `Translated` struct go away. The
+its abstractions, and its `main`. A conversion of an axis that a scale cannot express is no longer among
+them: you gave the linkage case up on 2026-12-24, so an axis's conversion is a scale only. `polymx-machine`'s `conversions` and the `Translated` struct go away. The
 translation stays as a one-time tool that writes PolyMX's first file.
 
 ## 2. What it changes in the settled document
@@ -106,12 +106,17 @@ of 2026-12-23).
 
 ### Blocks of a function block type
 
-PolyMX's first interlock, and a made-up guard to show a second type:
+PolyMX's first interlock and its sled's move with speed changes (built as a function block on 2026-12-24),
+and a made-up guard to show a third type:
 
 ```toml
 [function.Interlock1]
 type = "mutually_exclusive"
 members = ["FlipperUp", "FlipperDown"]
+
+[function.SledProfile]
+type = "move_profile"
+axis = "Sled"
 
 [function.MaintenanceHold]
 type = "held_guard"
@@ -198,7 +203,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // The arguments and the file: devices, signals, limits, scales, blocks of the types given.
     let mut machine = ethercat_server::load(&families(), &function_block_types())?;
 
-    // What only code can state: the machine's own function blocks and conversions.
+    // What only code can state: the machine's own function blocks.
     own_function_blocks(&mut machine.config, &machine.own);
 
     // The bus, the realtime part, the front end, the gRPC interface; until a signal stops it.
@@ -242,4 +247,5 @@ Each is one step with its tests.
    enough for that, or should some facts be keys of their own?
 7. The lights' direction. Give `scale` a direction, so that the lights read in micrometres upwards in the
    realtime part and the lift's abstraction converts nothing? Or leave them in increments and let the
-   abstraction convert, with its number in the machine's own table?
+   abstraction convert, with its number in the machine's own table? Since an axis's conversion is a scale
+   only now, a direction in the scale is the one way left to turn an axis round below the port.

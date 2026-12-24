@@ -17,7 +17,7 @@ use crate::cycle::virtual_signal::VirtualNumber;
 use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
-    TargetInfo, TargetKind, Value, axis_part,
+    TargetInfo, TargetKind, Value, axis_part, bus_target,
 };
 use std::time::Duration;
 
@@ -71,8 +71,32 @@ pub(crate) struct MoveSettings {
     pub acceleration: TargetId,
 }
 
-/// The cycle's own target: the last exchange failed.
+/// The parts an axis's reading is published as beside the axis's own state
+/// ([`ethercat_port::axis_part`]). The cycle makes them, so an axis has them whatever its
+/// driver.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AxisParts {
+    pub position: TargetId,
+    pub speed: TargetId,
+    pub torque: TargetId,
+    pub move_end: TargetId,
+    pub held: TargetId,
+    pub fault_code: TargetId,
+    pub safe_torque_off: TargetId,
+}
+
+/// The cycle's own targets, the first of every machine: [`ethercat_port::bus_target`].
 pub(crate) const EXCHANGE_FAILED: usize = 0;
+pub(crate) const FAILED_EXCHANGES: usize = 1;
+pub(crate) const OVERRUNS: usize = 2;
+pub(crate) const FUNCTIONS_MAX: usize = 3;
+/// In the order of the indexes above: name, kind, first value, unit.
+const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); 4] = [
+    (bus_target::EXCHANGE_FAILED, TargetKind::DigitalIn, Value::Digital(false), None),
+    (bus_target::FAILED_EXCHANGES, TargetKind::NumberIn, Value::Number(0), None),
+    (bus_target::OVERRUNS, TargetKind::NumberIn, Value::Number(0), None),
+    (bus_target::FUNCTIONS_MAX, TargetKind::NumberIn, Value::Number(0), Some("us")),
+];
 
 pub struct Config {
     pub(crate) name: String,
@@ -93,6 +117,8 @@ pub struct Config {
     pub(crate) axes: Vec<(TargetId, AxisSetup)>,
     /// Per axis of a device, its two settings.
     pub(crate) move_settings: Vec<MoveSettings>,
+    /// Per axis of a device, the parts its reading is published as.
+    pub(crate) axis_parts: Vec<(TargetId, AxisParts)>,
     /// Virtual numbers held to the limits of an axis's quantity: the signal, the axis, the
     /// quantity.
     pub(crate) limited_as: Vec<(TargetId, TargetId, Quantity)>,
@@ -116,25 +142,26 @@ impl Config {
             period,
             devices: Vec::new(),
             next_position: 0,
-            targets: vec![TargetInfo {
-                name: "bus.exchange_failed".to_owned(),
-                kind: TargetKind::DigitalIn,
-                origin: Origin::Virtual,
-                device: None,
-                features: Vec::new(),
-                limits: Vec::new(),
-                unit: None,
-                fault_codes: &[],
-                part_of: None,
-            }],
-            initial: vec![Value::Digital(false)],
-            bindings: vec![Binding {
-                owner: Owner::Reading,
-                local: 0,
-            }],
+            targets: CYCLES_OWN
+                .iter()
+                .map(|(name, kind, _, unit)| TargetInfo {
+                    name: (*name).to_owned(),
+                    kind: *kind,
+                    origin: Origin::Virtual,
+                    device: None,
+                    features: Vec::new(),
+                    limits: Vec::new(),
+                    unit: unit.map(str::to_owned),
+                    fault_codes: &[],
+                    part_of: None,
+                })
+                .collect(),
+            initial: CYCLES_OWN.iter().map(|(_, _, first, _)| *first).collect(),
+            bindings: vec![Binding { owner: Owner::Reading, local: 0 }; CYCLES_OWN.len()],
             conversions: Vec::new(),
             axes: Vec::new(),
             move_settings: Vec::new(),
+            axis_parts: Vec::new(),
             limited_as: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
@@ -203,6 +230,8 @@ impl Config {
                 }));
                 for axis in own.iter().copied() {
                     if self.targets[usize::from(axis)].kind == TargetKind::Axis {
+                        let parts = self.axis_parts(axis, position);
+                        self.axis_parts.push((axis, parts));
                         let [speed, acceleration] = [axis_part::MOVE_SPEED, axis_part::MOVE_ACCELERATION]
                             .map(|part| self.move_setting(axis, position, part));
                         self.move_settings.push(MoveSettings { axis, speed, acceleration });
@@ -226,6 +255,43 @@ impl Config {
                 self.initial.truncate(declared);
                 self.errors.push(format!("{at}: {error}"));
             }
+        }
+    }
+
+    /// Declares the parts an axis's reading is published as. The start gives each its unit, once
+    /// it knows the axis's. The table of the drive's fault codes goes to the part that reports
+    /// the code.
+    fn axis_parts(&mut self, axis: TargetId, position: u16) -> AxisParts {
+        let fault_codes = std::mem::take(&mut self.targets[usize::from(axis)].fault_codes);
+        let none = Value::Measurement(None);
+        let mut part = |part: &str, kind: TargetKind, first: Value, codes| {
+            let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
+            self.targets.push(TargetInfo {
+                name,
+                kind,
+                origin: Origin::Wired,
+                device: Some(position),
+                features: Vec::new(),
+                limits: Vec::new(),
+                unit: None,
+                fault_codes: codes,
+                part_of: Some(axis),
+            });
+            self.initial.push(first);
+            self.bindings.push(Binding {
+                owner: Owner::Reading,
+                local: 0,
+            });
+            (self.targets.len() - 1) as TargetId
+        };
+        AxisParts {
+            position: part(axis_part::POSITION, TargetKind::Measurement, none, &[]),
+            speed: part(axis_part::SPEED, TargetKind::Measurement, none, &[]),
+            torque: part(axis_part::TORQUE, TargetKind::Measurement, none, &[]),
+            move_end: part(axis_part::MOVE_END, TargetKind::Measurement, none, &[]),
+            held: part(axis_part::HELD, TargetKind::DigitalIn, Value::Digital(false), &[]),
+            fault_code: part(axis_part::FAULT_CODE, TargetKind::NumberIn, Value::Number(0), fault_codes),
+            safe_torque_off: part(axis_part::SAFE_TORQUE_OFF, TargetKind::DigitalIn, Value::Digital(false), &[]),
         }
     }
 
@@ -325,9 +391,11 @@ impl Config {
 
     // -- conversions --
 
-    /// Attaches a conversion to a device's signal. From then on every function block and every
-    /// client reads and sets the signal converted, and its description shows the conversion's
-    /// unit and limits; the signal's driver keeps the device's values.
+    /// Attaches a conversion to a device's signal: to a level one of the machine's own or
+    /// [`Inverted`](crate::Inverted), to an axis its scale ([`Linear`](crate::Linear)). From
+    /// then on every function block and every client reads and sets the signal converted, and
+    /// its description shows the conversion's unit and limits; the signal's driver keeps the
+    /// device's values.
     pub fn convert<C, H: Convertible<C>>(&mut self, handle: H, conversion: C) {
         let Attached { converted, unit } = handle.attach(conversion);
         let target = usize::from(converted.target);
@@ -342,7 +410,7 @@ impl Config {
             return;
         }
         let info = &mut self.targets[target];
-        info.unit = unit.or(info.unit);
+        info.unit = unit.map(str::to_owned).or(info.unit.take());
         self.conversions.push(converted);
     }
 

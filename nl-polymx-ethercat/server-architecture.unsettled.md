@@ -31,6 +31,17 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know
   about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
   is such a fact.
+- **Built in the trial** (2026-12-24, on "Spike it, if it seems to work then build it"; spiked in a copy by a
+  fork, `axis-split.spike/RESULTS.md`, then carried over by Claude, who ran the trial again: 675 passed, 0
+  failed, 1 ignored; real-bus check clean): an axis is a target with parts. The target reads as its state;
+  `position`, `speed`, `torque`, `move_end`, `held`, `fault_code` and `safe_torque_off` are read-only parts the
+  cycle makes. An axis's conversion is a scale only; the conversion a machine wrote itself is gone, and three
+  tests of it. `AxisReading` belongs to the realtime crate. A published reading is 32 bytes where it was 56;
+  PolyMX's whole state is 142 targets in 4544 bytes where it was 122 in 6832. **Changed against the first
+  idea**: `safe_torque_off` is a part on every axis and not a condition, so that "unknown" is not lost.
+  **Provisional**: the parts' names, 0 for no fault code, the torque's unit text. **To know**: a function
+  block that reads a part right after another gave a move still sees the old value; reading the axis itself
+  shows the new one. **Not verified on a drive.**
 - **Reopened** (you, 2026-12-24, the same evening): the complete split of an axis into targets, with one
   target that takes the commands. What changed since it was dropped: a target can be a part of another
   (`part_of`), so no grouping concept is needed; the axis's own target can read as its state, so the command
@@ -46,10 +57,11 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   and `<axis>.move_acceleration`, kept by the cycle; moves without a speed of their own; a move during a move
   replacing it in both drivers, held by a property test both run; `MoveProfile` gone from the port, both
   drivers and the gRPC interface; the function block `move_profile`, added for PolyMX's sled; limits on a
-  virtual signal that holds a number. **Found, open** (high): a group of commands is not all-or-nothing. When
-  the write of a setting in a "settings and move" group is rejected, the move still runs at the old setting.
-  **Not built**: a guard check of a function block's own sets (you: all commands or none; what "all" takes is
-  in the rounds log). **Provisional**: the new names (`MoveRates`, `Config::limit_as`, the block's signal
+  virtual signal that holds a number. **Found and closed** (2026-12-24): when the write of a setting in a "settings and move" group was rejected,
+  the move still ran at the old setting. A group now stops at its first rejection (you: "Build the group that
+  stops at its first rejection"); nothing is rolled back.
+  **Decided** (you, 2026-12-24): a function block's sets are not checked by the guards, "the writer will have to
+  know their own rules"; no second, checked call either. **Provisional**: the new names (`MoveRates`, `Config::limit_as`, the block's signal
   names). **Not verified on a drive**: all of it, including the replacement on the lights' drive, which
   0.0.5 never used there.
 - **Spiked first** (2026-12-24, `speed-settings.spike/RESULTS.md`, by a fork; its tests run again by
@@ -241,13 +253,12 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the Python client for the new gRPC interface.
-- **Gap, not designed** (2026-12-24, reported by the session "Ethercat server higher-level abstractions";
-  checked in the trial): clients get no bus state. The port publishes it in every state (`BusState`: whether
-  the ring exchanges, failed exchanges, overruns, the longest time the functions took), but the client handle
-  gives only periods and readings, and the gRPC interface has no message for it. Section 7's table says an
-  overrun is "visible to clients"; in the trial it is not. Only "the last exchange failed" reaches a client,
-  as the target `bus.exchange_failed`. One way that needs no new kind of message: the counts as number targets
-  of the cycle's own, beside that one.
+- **Built in the trial** (2026-12-24; the gap was reported by the session "Ethercat server higher-level
+  abstractions", and you: "Add bus state for clients as number targets"): the cycle's own targets, which every
+  machine has, are `bus.exchange_failed` (as before), `bus.failed_exchanges`, `bus.overruns` and
+  `bus.functions_max` (in microseconds). They are numbers a client reads and follows like any target, and a
+  function block too. A count stops at the largest a number holds. Whether the ring exchanges at all while it
+  mismatches the configuration is in the description's `ring_mismatches`, not in a target.
 - **Measured by that session** (2026-12-24, bench, 1 ms cycle, virtual signals only): from a gRPC client's
   command to the effect the client sees, about 0.7 ms on average and 1.6 ms at most
   (`split-architecture.draft/crates/polymx-demos/RESULTS.md`, last section). Its binary `client_latency`
@@ -281,7 +292,7 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 | The front end ends | Keeps cycling until `main` stops it | `main` decides whether the process exits |
 | More commands than the queue holds | Unaffected | The caller waits for room up to a configured time; then the command is not given and the client is told |
 | An exchange fails | Function blocks still run; the affected readings are not known | Reads show the age; commands to those devices are rejected |
-| A cycle overruns its period | Counted in the bus's state | Visible to clients |
+| A cycle overruns its period | Counted in the target `bus.overruns` | A client reads or follows it |
 | A panic on the cycle thread | The process exits; the devices' own watchdogs take their outputs to their fallback | The connection drops; a new boot id after the restart |
 | The server restarts | Every virtual signal is back at its initial value | A new boot id tells clients so |
 

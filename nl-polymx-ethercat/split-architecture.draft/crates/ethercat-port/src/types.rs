@@ -56,16 +56,16 @@ pub struct TargetInfo {
     /// is rejected. Empty for a target of another kind.
     pub features: Vec<AxisFeature>,
     /// The limits of the target's quantities. A quantity that is not listed has none, as the
-    /// position of a rotary axis.
+    /// position of a rotary axis. An axis's are those of what it is commanded.
     pub limits: Vec<(Quantity, Limits)>,
-    /// The unit of the target's values where its kind doesn't fix one: an axis's length unit
-    /// (speeds are that per second), a measurement's unit.
-    pub unit: Option<&'static str>,
-    /// What the fault codes of the target's device mean, by code: of an axis, those its
-    /// reading carries as `fault_code`. Empty where the device's driver has none.
+    /// The unit of the target's values where its kind doesn't fix one: of an axis the unit of
+    /// the positions it is commanded, of a measurement or a number its own.
+    pub unit: Option<String>,
+    /// What the codes the target reports mean, by code: of an axis's
+    /// [`axis_part::FAULT_CODE`], its drive's fault codes. Empty where there is no such table.
     pub fault_codes: &'static [(u32, &'static str)],
-    /// The target this one belongs to, which its name starts with: an axis for its condition,
-    /// a sensor's first signal for the sensor's other signals.
+    /// The target this one belongs to, which its name starts with: an axis for its parts and
+    /// its conditions, a sensor's first signal for the sensor's other signals.
     pub part_of: Option<TargetId>,
 }
 
@@ -86,7 +86,8 @@ impl TargetInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Quantity {
-    /// The value itself, where a target has one number: an analog output's counts.
+    /// The value itself, where a target has one number: an analog output's counts, the range
+    /// an axis's position part reads within.
     Value,
     /// An axis's position, in the target's unit.
     Position,
@@ -161,7 +162,9 @@ pub enum Origin {
 pub enum TargetKind {
     DigitalIn,
     DigitalOut,
-    /// A positioning axis: reads as [`Value::Axis`], takes [`Value::AxisCommand`].
+    /// A positioning axis: takes [`Value::AxisCommand`] and reads as its state
+    /// ([`Value::Axis`]). What else it reports are its parts ([`axis_part`]) and its conditions
+    /// ([`axis_condition`]), each a target of its own.
     Axis,
     /// A measured quantity. Read-only.
     Measurement,
@@ -217,8 +220,8 @@ pub struct FunctionInfo {
 #[non_exhaustive]
 pub enum Value {
     Digital(bool),
-    /// What an axis reports.
-    Axis(AxisReading),
+    /// The state of an axis.
+    Axis(AxisState),
     /// What an axis is told to do. Never a reading.
     AxisCommand(AxisCommand),
     /// In the target's unit, always a finite number. `None` while the sensor exchanges but
@@ -241,19 +244,10 @@ pub struct BlockStatus {
 impl Value {
     /// Whether going from `before` to this value is reported as an [`Event::Changed`]. Levels,
     /// states, codes and numbers are, and a measurement that starts or stops being there; a
-    /// quantity that moves every period (a position, a speed, a measured value) is not, and is
-    /// read from the state.
+    /// measured quantity that moves every period (a position, a speed, a distance) is not, and
+    /// is read from the state.
     pub fn changed(&self, before: &Value) -> bool {
         match (self, before) {
-            (Value::Axis(now), Value::Axis(before)) => {
-                (now.state, now.held, now.fault_code, now.safe_torque_off)
-                    != (
-                        before.state,
-                        before.held,
-                        before.fault_code,
-                        before.safe_torque_off,
-                    )
-            }
             (Value::Measurement(now), Value::Measurement(before)) => {
                 now.is_some() != before.is_some()
             }
@@ -316,41 +310,6 @@ pub enum AxisState {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AxisReading {
-    pub state: AxisState,
-    /// In the target's unit.
-    pub position: i32,
-    /// In the target's unit per second.
-    pub speed: i32,
-    /// Where the last move the axis took ends, in the target's unit, while the axis moves there
-    /// or stands there. `None` once the axis was stopped, homed, switched off or in a fault,
-    /// and before its first move. The cycle keeps it, not the drive's driver.
-    pub target: Option<i32>,
-    /// In 0.1% of rated torque; `None` when the drive doesn't report it.
-    pub torque: Option<i32>,
-    /// A hold was asked for; true while decelerating and while standing held.
-    pub held: bool,
-    /// The drive's alarm code while it reports a fault; `None` without a fault, or when the
-    /// drive doesn't put the code on the wire.
-    pub fault_code: Option<u32>,
-    /// Whether the safe-torque-off input is open; `None` means unknown, never closed.
-    pub safe_torque_off: Option<bool>,
-}
-
-impl AxisReading {
-    pub const INITIAL: AxisReading = AxisReading {
-        state: AxisState::NotHomed,
-        position: 0,
-        speed: 0,
-        target: None,
-        torque: None,
-        held: false,
-        fault_code: None,
-        safe_torque_off: None,
-    };
-}
-
 /// Which way round a rotary axis goes to a position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -381,7 +340,7 @@ pub enum AxisCommand {
         direction: Option<Direction>,
     },
     /// A move by a distance in the target's unit, from where the axis's last move ends
-    /// ([`AxisReading::target`]), or from its position where it has no such end. Made as
+    /// ([`axis_part::MOVE_END`]), or from its position where it has no such end. Made as
     /// `MoveTo` is. The cycle works out the position; a drive's driver gets a `MoveTo`.
     MoveBy { distance: i32 },
     /// Go at a speed, in the target's unit per second, its sign the direction, until another
@@ -507,6 +466,9 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Reason {
+    /// A command of the same group, given before this one, was rejected: this one did not reach
+    /// its target.
+    EarlierOfGroupRejected,
     /// A function called for every command refused it, with the function's own reason.
     Refused {
         function: FunctionId,
@@ -561,17 +523,57 @@ pub enum AxisRefusal {
     SetupUnverified,
 }
 
-/// The parts every axis that takes moves has beside its conditions, the same on every drive:
-/// the signal named `<axis>.<part>`, a number a client or a function block writes. The cycle
-/// keeps them, not the axis's driver.
+/// The parts every axis has beside its conditions, the same on every drive: each the signal
+/// named `<axis>.<part>`. The cycle makes them of what the axis's driver reports and keeps the
+/// two settings itself, so no driver declares one. A measured part holds none until an
+/// exchange has carried the axis's reading.
 pub mod axis_part {
-    /// The speed the axis's moves are made at, in the axis's unit per second. It starts at the
+    /// Where the axis is, in the axis's unit. A measurement.
+    pub const POSITION: &str = "position";
+    /// How fast the axis goes, in the axis's unit per second, its sign the direction. A
+    /// measurement.
+    pub const SPEED: &str = "speed";
+    /// The torque the drive reports, in 0.1% of rated torque. A measurement, which holds none
+    /// where the drive does not report it.
+    pub const TORQUE: &str = "torque";
+    /// Where the last move the axis took ends, in the axis's unit, while the axis moves there
+    /// or stands there. A measurement, which holds none once the axis was stopped, homed,
+    /// switched off or in a fault, and before its first move.
+    pub const MOVE_END: &str = "move_end";
+    /// A hold was asked for: true while the axis brakes for it and while it stands held. A
+    /// level.
+    pub const HELD: &str = "held";
+    /// The drive's fault code while it reports a fault and puts the code on the wire, else 0.
+    /// A number; the description of this part says what the codes mean.
+    pub const FAULT_CODE: &str = "fault_code";
+    /// The safety circuit keeps the torque off: a level, true while the drive's safe-torque-off
+    /// input is open. It is never fresh where the drive does not tell, which means unknown,
+    /// never closed.
+    pub const SAFE_TORQUE_OFF: &str = "safe_torque_off";
+    /// The speed the axis's moves are made at, in the axis's unit per second: a number a
+    /// client or a function block writes, on an axis that takes moves. It starts at the
     /// highest speed the machine states for the axis, or at 0, which is none, where it states
     /// no highest. A write is for the moves given after it; a move under way keeps its speed.
     pub const MOVE_SPEED: &str = "move_speed";
     /// The acceleration and the deceleration the axis's moves are made with, in the axis's
     /// unit per second squared. As [`MOVE_SPEED`] otherwise.
     pub const MOVE_ACCELERATION: &str = "move_acceleration";
+}
+
+/// The names of the cycle's own targets, which every machine has: what the ring and the cycle
+/// are doing, for a client and for a function block alike.
+pub mod bus_target {
+    /// The last exchange with the ring failed. A level.
+    pub const EXCHANGE_FAILED: &str = "bus.exchange_failed";
+    /// How many exchanges failed since the start. A number, which stops counting at the largest
+    /// it can hold.
+    pub const FAILED_EXCHANGES: &str = "bus.failed_exchanges";
+    /// How many periods' deadlines passed before the cycle got to them, since the start. A
+    /// number, as `FAILED_EXCHANGES`.
+    pub const OVERRUNS: &str = "bus.overruns";
+    /// The longest the cycle's functions took in one period since the start, in microseconds.
+    /// A number.
+    pub const FUNCTIONS_MAX: &str = "bus.functions_max";
 }
 
 /// The codes of the conditions an axis can have, the same on every drive: an axis's condition
@@ -588,8 +590,6 @@ pub mod axis_condition {
     /// The drive did not take a command in time, so the axis gave it up: a home, a move or a
     /// followed setpoint until the axis is homed, an `Enable` until the next one.
     pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
-    /// The safety circuit keeps the torque off.
-    pub const SAFE_TORQUE_OFF: &str = "safe_torque_off";
 }
 
 #[cfg(test)]

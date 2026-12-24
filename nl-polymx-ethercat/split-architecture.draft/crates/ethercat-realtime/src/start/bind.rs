@@ -160,9 +160,9 @@ impl<'a, W> Binder<'a, W> {
     }
 
     /// States the unit of a declared target's values.
-    pub fn unit(&mut self, target: Local, unit: &'static str) {
+    pub fn unit(&mut self, target: Local, unit: &str) {
         let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].unit = Some(unit);
+        self.targets[usize::from(id)].unit = Some(unit.to_owned());
     }
 
     /// Declares a condition of the device as a whole: something it reports as going on, such as

@@ -2,11 +2,12 @@
 //! through the typed handles the configuration gave out.
 
 use super::convert::Conversion;
-use crate::device::{DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess};
+use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
+use crate::start::config::AxisParts;
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reading,
-    Reason, TargetId, TargetKind, Value,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reading, Reason, TargetId,
+    TargetKind, Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -95,6 +96,11 @@ pub(crate) struct Target {
     pub limits: Box<[(Quantity, Limits)]>,
     /// Its conversion, with the limits its driver gets.
     pub conversion: Option<(Conversion, Box<[(Quantity, Limits)]>)>,
+    /// What its axis's driver reported last, whole and in the device's values. `None` for a
+    /// target that is no axis.
+    pub axis: Option<AxisReading>,
+    /// The targets its axis's reading is published as, beside the axis's own state.
+    pub parts: Option<AxisParts>,
     /// Where the last move its axis took ends, in the device's values: what
     /// [`AxisReading::target`] shows.
     pub end: Option<i32>,
@@ -120,9 +126,8 @@ pub(crate) struct Core {
 
 /// A move by a distance as the move to the position it ends at: from where the axis's last move
 /// ends, or from its position. Every other value as it is.
-fn absolute(value: Value, now: Value) -> Result<Value, Reason> {
-    let (Value::AxisCommand(AxisCommand::MoveBy { distance }), Value::Axis(now)) = (value, now)
-    else {
+fn absolute(value: Value, now: Option<AxisReading>) -> Result<Value, Reason> {
+    let (Value::AxisCommand(AxisCommand::MoveBy { distance }), Some(now)) = (value, now) else {
         return Ok(value);
     };
     let from = now.target.unwrap_or(now.position);
@@ -148,23 +153,64 @@ fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
 impl Core {
     /// A target's value as function blocks and clients see it.
     pub fn shown(&self, target: TargetId) -> Value {
-        let value = self.device(target);
+        let value = self.targets[usize::from(target)].reading.value;
         match &self.targets[usize::from(target)].conversion {
             Some((conversion, _)) => conversion.from_device(value),
             None => value,
         }
     }
 
-    /// A target's value in its device's values: its driver's reading, and for an axis where
-    /// its last move ends.
-    fn device(&self, target: TargetId) -> Value {
-        let of = &self.targets[usize::from(target)];
-        match of.reading.value {
-            Value::Axis(reading) => Value::Axis(AxisReading {
-                target: of.end,
-                ..reading
-            }),
-            other => other,
+    /// What an axis's driver reported last, with where the axis's last move ends, in the
+    /// device's values. `None` for a target that is no axis.
+    fn axis_of_device(&self, axis: TargetId) -> Option<AxisReading> {
+        let of = &self.targets[usize::from(axis)];
+        of.axis.map(|reading| AxisReading {
+            target: of.end,
+            ..reading
+        })
+    }
+
+    /// An axis's whole reading as function blocks see it: in the axis's unit.
+    pub fn axis(&self, axis: TargetId) -> Option<AxisReading> {
+        let reading = self.axis_of_device(axis)?;
+        Some(match &self.targets[usize::from(axis)].conversion {
+            Some((Conversion::Axis(scale), _)) => scale.reading(reading),
+            _ => reading,
+        })
+    }
+
+    /// Makes every axis's parts of what the axis reads now: its measured amounts, whether it
+    /// is held, its fault code, and whether its torque is kept off. Each part is as fresh as
+    /// the axis's reading, and a measured part holds none until an exchange carried one. The
+    /// safe-torque-off part is never fresh while the drive does not tell: unknown, not closed.
+    pub fn split_axes(&mut self) {
+        for axis in 0..self.targets.len() {
+            let Some(parts) = self.targets[axis].parts else {
+                continue;
+            };
+            let Some(shown) = self.axis(axis as TargetId) else {
+                continue;
+            };
+            let fresh_at = self.targets[axis].reading.fresh_at;
+            let measured = |amount: Option<i32>| {
+                Value::Measurement(amount.filter(|_| fresh_at.is_some()).map(f64::from))
+            };
+            let code = shown.fault_code.map_or(0, |code| code as i32);
+            let values = [
+                (parts.position, measured(Some(shown.position))),
+                (parts.speed, measured(Some(shown.speed))),
+                (parts.torque, measured(shown.torque)),
+                (parts.move_end, measured(shown.target)),
+                (parts.held, Value::Digital(shown.held)),
+                (parts.fault_code, Value::Number(code)),
+            ];
+            for (part, value) in values {
+                self.targets[usize::from(part)].reading = Reading { value, fresh_at };
+            }
+            self.targets[usize::from(parts.safe_torque_off)].reading = Reading {
+                value: Value::Digital(shown.safe_torque_off == Some(true)),
+                fresh_at: shown.safe_torque_off.and(fresh_at),
+            };
         }
     }
 
@@ -187,7 +233,7 @@ impl Core {
         }
         let limits = &of.limits;
         within(limits, &value)?;
-        let now = self.device(target);
+        let now = self.axis_of_device(target);
         let Some((conversion, device_limits)) = &of.conversion else {
             let value = absolute(value, now)?;
             within(limits, &value)?;
@@ -213,10 +259,9 @@ impl Core {
         let speed = set(speed).ok_or(Reason::Axis(AxisRefusal::SpeedNotStated))?;
         let acceleration =
             set(acceleration).ok_or(Reason::Axis(AxisRefusal::AccelerationNotStated))?;
-        let (rates, limits) = match (&of.conversion, self.device(axis)) {
-            (Some((Conversion::Axis(conversion), limits)), Value::Axis(now)) => {
-                let rate = |rate: u32| conversion.rate(rate, &now);
-                ((rate(speed)?, rate(acceleration)?), limits)
+        let (rates, limits) = match &of.conversion {
+            Some((Conversion::Axis(scale), limits)) => {
+                ((scale.rate(speed)?, scale.rate(acceleration)?), limits)
             }
             _ => ((speed, acceleration), &of.limits),
         };
@@ -237,7 +282,7 @@ impl Core {
     /// ready: homing, switched off or in a fault, it is no longer on its way there.
     pub fn drop_abandoned_ends(&mut self) {
         for target in &mut self.targets {
-            if let Value::Axis(axis) = target.reading.value
+            if let Some(axis) = target.axis
                 && !matches!(axis.state, AxisState::Idle | AxisState::Moving)
             {
                 target.end = None;
@@ -398,13 +443,13 @@ impl Set for Output {
 }
 
 impl Read for Axis {
-    /// `None` while what the axis reports is not known.
+    /// The whole of what the axis reports, in the axis's unit. `None` while it is not known:
+    /// no exchange carried it in this period.
     type Reading = Option<AxisReading>;
     fn read(self, io: &Io) -> Option<AxisReading> {
-        match io.value(self.0) {
-            (Value::Axis(reading), known) => known.then_some(reading),
-            _ => unreachable!("an axis handle on another kind of target"),
-        }
+        let (_, known) = io.value(self.0);
+        let reading = io.core.borrow().axis(self.0);
+        reading.filter(|_| known)
     }
 }
 
@@ -479,8 +524,8 @@ mod tests {
     }
 
     /// Standing a little off where its last move ended, as an axis within its position window.
-    fn standing(target: Option<i32>) -> Value {
-        Value::Axis(AxisReading {
+    fn standing(target: Option<i32>) -> Option<AxisReading> {
+        Some(AxisReading {
             position: 1040,
             target,
             ..AxisReading::INITIAL
@@ -500,7 +545,7 @@ mod tests {
 
     #[test]
     fn a_move_by_a_distance_that_ends_beyond_what_a_position_holds_is_out_of_range() {
-        let far = Value::Axis(AxisReading {
+        let far = Some(AxisReading {
             position: i32::MAX - 1,
             ..AxisReading::INITIAL
         });

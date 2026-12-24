@@ -40,3 +40,29 @@ Not known when it started; found while the drivers were carried over and compare
 Checked in 0.0.5's code on 2026-12-23 (`server/lib/src/drivers/ix7nh.rs`): the hold that needs a reference, the
 missing read of the homing error, the deadline for speed changes only, the encoder output's warning. The other rows of this table rest on the
 records named, and were not looked up again in 0.0.5.
+
+## What in 0.0.5 is not generic
+
+Kept on your request of 2026-12-24. One row per thing in 0.0.5 that holds for PolyMX or for one of its devices
+only, so that another machine could not use it as it is. Started from `generic-polymx-split.md` (*Current
+state*, 2026-11-03) and from what the redesign found; earlier findings may be missing. Add a row when one more
+is found. "Open" means the split design has no answer yet.
+
+| In 0.0.5 | Why another machine cannot use it | In the split design | Recorded in |
+|---|---|---|---|
+| The protocol lists PolyMX's signals as enum values (`io.proto`: `Green`, `FlipperUp`, ...) | A change of wiring or a second machine needs a new protocol | Targets are named by the machine's description; the protocol holds kinds only | `generic-polymx-split.md`; `server-architecture.md` §16 |
+| One gRPC service per device of this machine: `Sled`, `LightLift`, `DistanceSensor`, `Safety` | A machine with other devices needs other services | One service, `Machine`, the same for every machine | `grpc-interface.draft/README.md` |
+| The typed services assume one axis and one IO-Link master (`Devices::axis()`, `distance_sensor_master()`) | A second axis of that kind or a second master has no place | Any number of each; each is a named target | `generic-polymx-split.md` |
+| The same sensor model is fitted to every port of the IO-Link master, in code | Another sensor, or two models on one master, needs a code change | The file says which model is on which port; `main` gives the models the file may name | `server-architecture.md` §13; `polymx-machine/src/lib.rs`, `translate` |
+| A configuration file per axis of this machine: `axis.toml` for the sled, `light-lift.toml` for the lights | A machine with other axes needs other files and the code that reads them | One machine file; an axis's setup on its signal. Limits and scale in the file: proposed, not built | `machine-configuration.proposal.md` |
+| The sled's driver works in millimetres with `uu_per_mm` | The driver holds a fact of this machine's mechanics | A driver works in its drive's values; the machine attaches a scale to the signal | `server-architecture.md` §11, §16 |
+| The sled drive's encoder output pulse count sits in the drive model's profile | It is a fact of this machine (the laser scanner is wired to that output), stored as a fact of the model | A key of the drive's table in the machine file | `server-architecture.unsettled.md` §3 |
+| The light lift as one axis, with its offset, is logic in the gRPC handlers | Two drives moving as one is this machine's | An abstraction above the port, in PolyMX's crate | `frontend.md`, *Decision* |
+| A move with speed changes is a command inside the sled's driver, for one caller | Only that drive model has it | The function block `move_profile` on settings every axis has | `server-architecture.md` §14; `speed-settings.spike/RESULTS.md` |
+| The bus period is fixed in code at 10 ms | Another machine cannot choose its period | `period_us` in the machine file | `server-architecture.md` §12 |
+| Machine logic in the server is one fixed sort: `[[interlock]]` with `mutually_exclusive` | Any other rule needs a change to the server | Function blocks: code of the machine that runs in the cycle | `server-architecture.md` §9 |
+| Sessions, leases, fallback levels and the health output are built into the server | One policy for a client that goes quiet, for every machine | Not in the generic server; a machine that wants it adds a function block. How clients are supervised in the end: open | `server-architecture.md` §6, §16 |
+| Fault namespaces named after the machine: `polymx.cycle`, `polymx.drive`, `polymx.supervision` | The names are this machine's | Conditions are targets named after their device or signal | `generic-polymx-split.md`; `server-architecture.md` §13 |
+| Tests of generic rules run through PolyMX's machine file | Generic code cannot be tested without this machine | Tests on small test machines beside each crate | `server-architecture.md` §17 |
+| The Python client holds PolyMX's names and helpers (`LightColor`, `set_light`, the slide cycle with the axis limits copied from the server) | Another machine's client would carry them | Open: the Python client for the new interface is not designed | `generic-polymx-split.md`; `server-architecture.unsettled.md` §6 |
+

@@ -188,7 +188,7 @@ pub struct TargetInfo {
     pub device: Option<u16>,            // ring position; None for a virtual signal
     pub features: Vec<AxisFeature>,     // of an axis: what it can be used for
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
-    pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
+    pub unit: Option<String>,           // of the target's values, where its kind does not fix one
     pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
     pub part_of: Option<TargetId>,      // the target it belongs to: an axis for its condition, a sensor for its further signals
 }
@@ -199,7 +199,7 @@ pub enum TargetKind {
 
 pub enum Value {
     Digital(bool),
-    Axis(AxisReading),                  // what an axis reports
+    Axis(AxisState),                    // an axis's state; its other readings are parts of the axis
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
     Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
     SafetyBlock(BlockStatus),
@@ -254,6 +254,10 @@ pub enum Reason {
     Device(&'static str),                                  // a reason of this device alone
 }
 ```
+
+The bus's counts are also targets of the cycle's own, which every machine has: `bus.exchange_failed`,
+`bus.failed_exchanges`, `bus.overruns` and `bus.functions_max` (in microseconds). A client and a function
+block read and follow them like any target.
 
 A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on
 every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
@@ -422,7 +426,7 @@ while let Some(message) = client.next().await { /* the outcome of `id`, and the 
 - **A client handle** is one client's connection to the pump: it gives commands and receives what it asked for.
   A transport holds one per connection, a machine's own services hold one, a test holds one.
 - **A command is submitted by its caller**, behind a lock that only threads above the port take, held for the
-  submit alone. Several commands given together are taken by one cycle together. When the port's queue is full
+  submit alone. Several commands given together are a group: one cycle takes them together, in the order given, and stops at the first it rejects, so that no later one of the group reaches its target; the ones before it stay applied. Commands that are to be taken whatever becomes of the others are given one by one. When the port's queue is full
   the caller waits, woken by the pump at each published state, up to a time the machine configures; then the
   command is not given and the client is told. Each client's own commands keep their order; between clients
   that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
@@ -680,7 +684,7 @@ impl SequenceIo {
 | Digital output | `bool` | `bool` |
 | Number of a device, read | `Option<i32>` | |
 | Number of a device, written | `i32` | `i32` |
-| Axis | `Option<AxisReading>` | `AxisCommand` |
+| Axis | `Option<AxisReading>`: the whole axis in one read | `AxisCommand` |
 | Measurement | `Option<f64>` | |
 | Virtual signal | its value | a value of its kind |
 
@@ -847,14 +851,11 @@ fn conversions(config: &mut Config, geometry: &LiftGeometry) {
     config.convert(sled, Linear::ratio(uu_per_mm, um_per_mm, "um"));
     // Its travel, in the conversion's unit.
     config.limit(sled, Quantity::Position, Limits::between(0, 1_200_000));
-
-    // An axis behind a linkage: the machine's own conversion.
-    let lift = config.axis("LightLift");
-    config.convert(lift, Linkage::new(geometry));
 }
 ```
 
-`Inverted` and `Linear` come with the generic server. A machine writes its own where neither fits:
+`Inverted` and `Linear` come with the generic server. An axis's conversion is a scale and nothing else: a
+machine does not write one of its own. A level's conversion it may write:
 
 ```rust
 // Provisional names.
@@ -864,29 +865,6 @@ pub trait DigitalConversion: Send + 'static {
     /// What a function block or a client sets, to the level on the wire.
     fn to_device(&self, level: bool) -> bool;
 }
-
-pub trait AxisConversion: Send + 'static {
-    /// The unit of the converted positions; speeds are that per second.
-    fn unit(&self) -> &'static str;
-    /// The drive's reading, to what function blocks and clients see.
-    fn reading(&self, device: AxisReading) -> AxisReading;
-    /// A move as a function block or a client gives it, to the move the drive gets.
-    /// `now` is the drive's last reading, in the drive's values.
-    fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
-    /// The speed or the acceleration a move is made with, to the drive's.
-    fn rate(&self, rate: u32, now: &AxisReading) -> Result<u32, Reason>;
-    /// A speed to follow, to the drive's.
-    fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason>;
-    /// A move by a distance, to the move to a position the drive gets. Has a default, which is right
-    /// for every axis but a rotary one.
-    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason>;
-    /// This conversion as a proportion, where it is one. A rotary axis needs it. Default: none.
-    fn proportional(&self) -> Option<Linear>;
-    /// The limits the description shows, from the limits the drive's driver declared.
-    fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
-    /// The limits the drive gets, from the limits the machine stated in the conversion's unit.
-    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
-}
 ```
 
 - **One value above the driver.** Function blocks and clients read and set a converted signal converted, under
@@ -894,16 +872,19 @@ pub trait AxisConversion: Send + 'static {
   a signal.
 - **A conversion is a pure function.** It runs on the cycle thread, at every read of the signal and every write
   to it, and keeps no state. The realtime rules of a function block hold for it.
-- **An axis's conversion is asked for a move and for a speed to follow only.** Every other command, a stop or a home for instance,
-  reaches the drive as given. A conversion cannot keep a stop from the drive.
+- **An axis's scale applies to each quantity on its own:** to the position, the speed and the end of the last
+  move that are read, to a move's position or distance, to a speed to follow and to the two settings of a
+  move. Every other command, a stop or a home for instance, reaches the drive as given. A rotary axis has its
+  mode beside the scale.
 - **Limits go both ways.** What the machine states for the axis is in the conversion's unit and reaches the
   driver in the drive's values. What the driver declares is in the drive's values and reaches the description
   in the conversion's unit. A move is checked against the described limits before it is converted and against
   the drive's after. See the limits in *The port*.
 - **A converted output starts at what its wire's start level means.** An output that is true when its wire is
   low reads true at the start.
-- **Not a conversion:** anything that needs more than one command or more than one signal, such as a move at
-  constant speed behind a linkage. That is a virtual signal with function blocks.
+- **Not a conversion:** an axis whose position is not proportional to its drive's, such as one behind a
+  linkage, and anything that needs more than one command or more than one signal. That is function blocks,
+  with virtual signals for what clients read and write.
 
 ## 12. The machine file
 
@@ -1080,17 +1061,27 @@ pub enum AxisCommand {
     ResetFault,
 }
 
-pub struct AxisReading {
-    pub state: AxisState,                  // Disabled, NotHomed, Idle, Homing, Moving, Error
-    pub position: i32,
-    pub speed: i32,
-    pub target: Option<i32>,               // where its last move ends
-    pub torque: Option<i32>,
-    pub held: bool,
-    pub fault_code: Option<u32>,
-    pub safe_torque_off: Option<bool>,
-}
+pub enum AxisState { Disabled, NotHomed, Idle, Homing, Moving, Error }
 ```
+
+**An axis is a target with parts.** The target itself takes the commands and reads as the state. Everything
+else it reports is a read-only part, named `<axis>.<part>` and tied to it in the description:
+
+| Part | Kind | Holds |
+|---|---|---|
+| `position` | Measurement | Where the axis is, in its unit |
+| `speed` | Measurement | How fast it goes, in its unit per second |
+| `torque` | Measurement | In 0.1 % of rated torque; none where the drive does not report it |
+| `move_end` | Measurement | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
+| `held` | Level | A hold was asked for |
+| `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
+| `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
+| `move_speed`, `move_acceleration` | Number, written | The two settings of its moves |
+
+- A client reads or follows what it needs: the state at every change, the position at a rate of its own.
+- A moving axis sends no event per cycle: a measurement's value is read from the state.
+- The cycle makes the parts, so every drive has them. A driver still reports one whole reading, and a
+  function block still reads the whole axis in one call (`io.read(axis)`).
 
 What holds for an axis because of how the machine is built, its machine states once. The conversion and the
 limits are stated in code; the setup in code or in the machine file:

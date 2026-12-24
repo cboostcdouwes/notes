@@ -3,8 +3,8 @@
 
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, Direction, Limits, Outcome, Quantity,
-    Reason, TargetKind, Value,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity, Reason,
+    TargetKind, Value,
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
@@ -34,7 +34,7 @@ impl Factory for Having {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
-            binder.target(entry, TargetKind::Axis, Value::Axis(AxisReading::INITIAL))?;
+            binder.target(entry, TargetKind::Axis, Value::Axis(AxisState::NotHomed))?;
         }
         Ok(Box::new(Having(self.0)))
     }

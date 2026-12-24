@@ -3,13 +3,15 @@
 //! cycle applies a conversion wherever a value crosses between the two: on every read of the
 //! signal, and on every write before it reaches the driver.
 //!
+//! A level takes a conversion the machine may write itself. An axis takes a scale, [`Linear`],
+//! and nothing else: every amount of the axis is the drive's times one factor.
+//!
 //! A conversion is a pure function: it runs on the cycle thread, any number of times per period,
 //! and must not allocate or block.
 
 use super::io::{Axis, Input, Output};
-use ethercat_port::{
-    AxisCommand, AxisReading, Direction, Limits, Quantity, Reason, TargetId, Value,
-};
+use crate::device::AxisReading;
+use ethercat_port::{AxisCommand, Direction, Limits, Quantity, Reason, TargetId, Value};
 use std::num::NonZeroU32;
 
 // Provisional names: everything in this file.
@@ -20,60 +22,6 @@ pub trait DigitalConversion: Send + 'static {
     fn from_device(&self, level: bool) -> bool;
     /// What a function block or a client sets, to the level on the wire.
     fn to_device(&self, level: bool) -> bool;
-}
-
-/// The conversion of an axis.
-pub trait AxisConversion: Send + 'static {
-    /// The unit of the converted positions; speeds are that per second.
-    fn unit(&self) -> &'static str;
-
-    /// The drive's reading, to what function blocks and clients see.
-    fn reading(&self, device: AxisReading) -> AxisReading;
-
-    /// A move as a function block or a client gives it, to the move the drive gets. `now` is
-    /// the drive's last reading, in the drive's values. Called for `MoveTo` only: a move by a
-    /// distance goes to `command_by`, every other command reaches the drive as given.
-    fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
-
-    /// The speed or the acceleration a move is made with, in the conversion's unit per second
-    /// or per second squared, to the drive's. `now` as for `command`. Called with the axis's
-    /// two settings for every move.
-    fn rate(&self, rate: u32, now: &AxisReading) -> Result<u32, Reason>;
-
-    /// A speed the axis is to follow, in the conversion's unit per second, to the drive's.
-    /// `now` as for `command`: where the speed depends on the position, as behind a linkage,
-    /// this is called again with every speed given.
-    fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason>;
-
-    /// A move by a distance in the conversion's unit, to the `MoveTo` the drive gets. As given
-    /// here it ends the distance from where `reading` shows the axis's last move to end, or
-    /// from its position: right for every conversion whose position doesn't wrap.
-    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason> {
-        let shown = self.reading(*now);
-        let from = shown.target.unwrap_or(shown.position);
-        let to = AxisCommand::MoveTo {
-            position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
-            direction: None,
-        };
-        self.command(to, now)
-    }
-
-    /// This conversion as a proportion, where it is one. A rotary axis
-    /// ([`AxisMode::Rotary`]) needs it: one turn is then the same distance everywhere.
-    fn proportional(&self) -> Option<Linear> {
-        None
-    }
-
-    /// The limits the description shows, from the limits the drive's driver declared. A move
-    /// outside them is rejected before `command` sees it.
-    fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
-
-    /// The limits the drive gets, from the limits the machine stated for the axis in the
-    /// conversion's unit. A move `command` returns is checked against them and against the
-    /// driver's own, and the driver takes its backstop from them. A homing's speeds and
-    /// acceleration and the position window reach the driver the same way: each as the upper
-    /// limit of its quantity.
-    fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)>;
 }
 
 /// A digital signal that is true when the wire is low.
@@ -90,8 +38,7 @@ impl DigitalConversion for Inverted {
     }
 }
 
-/// An axis whose position is proportional to the drive's: so many of the drive's units per so
-/// many units, a gear ratio included. A position and a speed are rounded to the nearest, both
+/// An axis's scale: so many of the drive's units per so many units, a gear ratio included. A position and a speed are rounded to the nearest, both
 /// ways, so that with at least one drive unit per unit a position reads back as it was set. A
 /// limit is rounded to the inside, so that every value within the converted limits is within
 /// the drive's.
@@ -138,11 +85,8 @@ impl Linear {
     }
 }
 
-impl AxisConversion for Linear {
-    fn unit(&self) -> &'static str {
-        self.unit
-    }
-
+impl Linear {
+    /// The drive's reading, to what function blocks and clients see.
     fn reading(&self, device: AxisReading) -> AxisReading {
         AxisReading {
             position: self.shown(device.position),
@@ -152,11 +96,14 @@ impl AxisConversion for Linear {
         }
     }
 
-    fn speed(&self, speed: i32, _now: &AxisReading) -> Result<i32, Reason> {
+    /// A speed the axis is to follow, in units per second, to the drive's.
+    fn speed(&self, speed: i32) -> Result<i32, Reason> {
         self.position(speed.into())
     }
 
-    fn command(&self, command: AxisCommand, _now: &AxisReading) -> Result<AxisCommand, Reason> {
+    /// A move to a position as a function block or a client gives it, to the move the drive
+    /// gets.
+    fn command(&self, command: AxisCommand) -> Result<AxisCommand, Reason> {
         Ok(match command {
             AxisCommand::MoveTo { position, direction } => AxisCommand::MoveTo {
                 position: self.position(position.into())?,
@@ -166,15 +113,25 @@ impl AxisConversion for Linear {
         })
     }
 
-    fn rate(&self, rate: u32, _now: &AxisReading) -> Result<u32, Reason> {
+    /// The speed or the acceleration a move is made with, in units per second or per second
+    /// squared, to the drive's.
+    fn rate(&self, rate: u32) -> Result<u32, Reason> {
         let device = scaled(rate.into(), self.device, self.units);
         u32::try_from(device).map_err(|_| Reason::OutOfRange)
     }
 
-    fn proportional(&self) -> Option<Linear> {
-        Some(*self)
+    /// A move by a distance in units, to the `MoveTo` the drive gets: it ends the distance from
+    /// where `now` shows the axis's last move to end, or from its position.
+    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason> {
+        let shown = self.reading(*now);
+        let from = shown.target.unwrap_or(shown.position);
+        self.command(AxisCommand::MoveTo {
+            position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
+            direction: None,
+        })
     }
 
+    /// The limits the description shows, from the limits the drive's driver declared.
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let inside = |bound: i64, up: bool| {
             let product = i128::from(bound) * i128::from(self.units);
@@ -199,6 +156,9 @@ impl AxisConversion for Linear {
         converted.collect()
     }
 
+    /// The limits the drive gets, from the limits the machine stated for the axis in units. A
+    /// homing's speeds and acceleration and the position window reach the driver the same way:
+    /// each as the upper limit of its quantity.
     fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         // Rounded as a move's own values are, so that a move at a stated limit is within it.
         let converted = stated.iter().map(|(quantity, limits)| {
@@ -237,7 +197,7 @@ pub enum AxisMode {
     Rotary { turn: NonZeroU32 },
 }
 
-/// What a rotary axis's conversion is: its scale, and the position within one turn.
+/// A rotary axis's scale: its factor, and the position within one turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Rotary {
     scale: Linear,
@@ -265,11 +225,7 @@ impl Rotary {
     }
 }
 
-impl AxisConversion for Rotary {
-    fn unit(&self) -> &'static str {
-        self.scale.unit
-    }
-
+impl Rotary {
     fn reading(&self, device: AxisReading) -> AxisReading {
         let counted = self.scale.reading(device);
         AxisReading {
@@ -302,18 +258,6 @@ impl AxisConversion for Rotary {
         }
     }
 
-    fn rate(&self, rate: u32, now: &AxisReading) -> Result<u32, Reason> {
-        self.scale.rate(rate, now)
-    }
-
-    fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason> {
-        self.scale.speed(speed, now)
-    }
-
-    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason> {
-        self.scale.command_by(distance, now)
-    }
-
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let mut shown = self.scale.limits(device);
         shown.retain(|(quantity, _)| *quantity != Quantity::Position);
@@ -333,49 +277,105 @@ impl AxisConversion for Rotary {
     }
 }
 
+/// The scale of an axis as the cycle holds it: of an axis whose positions keep counting, or of
+/// a rotary one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AxisScale {
+    Linear(Linear),
+    Rotary(Rotary),
+}
+
+impl AxisScale {
+    /// The drive's reading, to what function blocks and clients see.
+    pub fn reading(&self, device: AxisReading) -> AxisReading {
+        match self {
+            AxisScale::Linear(scale) => scale.reading(device),
+            AxisScale::Rotary(scale) => scale.reading(device),
+        }
+    }
+
+    /// The factor alone.
+    pub fn linear(&self) -> Linear {
+        match self {
+            AxisScale::Linear(scale) => *scale,
+            AxisScale::Rotary(rotary) => rotary.scale,
+        }
+    }
+
+    /// A move to a position, to the move the drive gets. `now` is the drive's last reading, in
+    /// the drive's values: a rotary axis goes round from there.
+    fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason> {
+        match self {
+            AxisScale::Linear(scale) => scale.command(command),
+            AxisScale::Rotary(scale) => scale.command(command, now),
+        }
+    }
+
+    /// The speed or the acceleration a move is made with, to the drive's.
+    pub fn rate(&self, rate: u32) -> Result<u32, Reason> {
+        self.linear().rate(rate)
+    }
+
+    /// The limits the description shows, from the limits the drive's driver declared. A move
+    /// outside them is rejected before it is converted.
+    pub fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+        match self {
+            AxisScale::Linear(scale) => scale.limits(device),
+            AxisScale::Rotary(scale) => scale.limits(device),
+        }
+    }
+
+    /// The limits the drive gets, from the limits the machine stated for the axis. A converted
+    /// move is checked against them and against the driver's own, and the driver takes its
+    /// backstop from them.
+    pub fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+        match self {
+            AxisScale::Linear(scale) => scale.device_limits(stated),
+            AxisScale::Rotary(scale) => scale.device_limits(stated),
+        }
+    }
+}
+
 /// A conversion as the cycle holds it, whatever the kind of its signal.
 pub(crate) enum Conversion {
     Digital(Box<dyn DigitalConversion>),
-    Axis(Box<dyn AxisConversion>),
+    Axis(AxisScale),
 }
 
 impl Conversion {
-    /// A reading of the device, as function blocks and clients see it.
+    /// A reading of the device, as function blocks and clients see it. An axis's own reading is
+    /// its state, which no scale changes; its amounts are scaled where the cycle splits them.
     pub fn from_device(&self, value: Value) -> Value {
         match (self, value) {
             (Conversion::Digital(conversion), Value::Digital(level)) => {
                 Value::Digital(conversion.from_device(level))
             }
-            (Conversion::Axis(conversion), Value::Axis(reading)) => {
-                Value::Axis(conversion.reading(reading))
-            }
             (_, other) => other,
         }
     }
 
-    /// What is written to the signal, as its device takes it. `now` is the device's reading.
-    pub fn to_device(&self, value: Value, now: Value) -> Result<Value, Reason> {
+    /// What is written to the signal, as its device takes it. `now` is what the signal's axis
+    /// reports, in the device's values.
+    pub fn to_device(&self, value: Value, now: Option<AxisReading>) -> Result<Value, Reason> {
         Ok(match (self, value, now) {
             (Conversion::Digital(conversion), Value::Digital(level), _) => {
                 Value::Digital(conversion.to_device(level))
             }
             (
-                Conversion::Axis(conversion),
+                Conversion::Axis(scale),
                 Value::AxisCommand(command @ AxisCommand::MoveTo { .. }),
-                Value::Axis(now),
-            ) => Value::AxisCommand(conversion.command(command, &now)?),
+                Some(now),
+            ) => Value::AxisCommand(scale.command(command, &now)?),
             (
-                Conversion::Axis(conversion),
+                Conversion::Axis(scale),
                 Value::AxisCommand(AxisCommand::MoveBy { distance }),
-                Value::Axis(now),
-            ) => Value::AxisCommand(conversion.command_by(distance, &now)?),
-            (
-                Conversion::Axis(conversion),
-                Value::AxisCommand(AxisCommand::Speed { speed }),
-                Value::Axis(now),
-            ) => Value::AxisCommand(AxisCommand::Speed {
-                speed: conversion.speed(speed, &now)?,
-            }),
+                Some(now),
+            ) => Value::AxisCommand(scale.linear().command_by(distance, &now)?),
+            (Conversion::Axis(scale), Value::AxisCommand(AxisCommand::Speed { speed }), _) => {
+                Value::AxisCommand(AxisCommand::Speed {
+                    speed: scale.linear().speed(speed)?,
+                })
+            }
             (_, other, _) => other,
         })
     }
@@ -430,13 +430,13 @@ fn digital(target: TargetId, conversion: impl DigitalConversion) -> Attached {
     }
 }
 
-impl<C: AxisConversion> Convertible<C> for Axis {
-    fn attach(self, conversion: C) -> Attached {
+impl Convertible<Linear> for Axis {
+    fn attach(self, scale: Linear) -> Attached {
         Attached {
-            unit: Some(conversion.unit()),
+            unit: Some(scale.unit),
             converted: Converted {
                 target: self.0,
-                conversion: Conversion::Axis(Box::new(conversion)),
+                conversion: Conversion::Axis(AxisScale::Linear(scale)),
             },
         }
     }
@@ -460,22 +460,22 @@ mod tests {
 
     #[test]
     fn a_linear_move_reaches_the_drive_multiplied() {
-        let converted = linear(1000).command(move_to(-3), &AxisReading::INITIAL);
+        let converted = linear(1000).command(move_to(-3));
         assert_eq!(converted, Ok(move_to(-3000)));
     }
 
     #[test]
     fn a_linear_move_the_drives_numbers_cannot_hold_is_out_of_range() {
         let beyond = move_to(i32::MAX / 1000 + 1);
-        let converted = linear(1000).command(beyond, &AxisReading::INITIAL);
+        let converted = linear(1000).command(beyond);
         assert_eq!(converted, Err(Reason::OutOfRange));
     }
 
     #[test]
     fn the_speed_or_acceleration_of_a_move_reaches_the_drive_multiplied() {
         let conversion = linear(1000);
-        assert_eq!(conversion.rate(20, &AxisReading::INITIAL), Ok(20_000));
-        let beyond = conversion.rate(u32::MAX / 1000 + 1, &AxisReading::INITIAL);
+        assert_eq!(conversion.rate(20), Ok(20_000));
+        let beyond = conversion.rate(u32::MAX / 1000 + 1);
         assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
@@ -489,8 +489,8 @@ mod tests {
     #[test]
     fn a_speed_to_follow_reaches_the_drive_scaled_with_its_sign() {
         let conversion = geared();
-        assert_eq!(conversion.speed(-30, &AxisReading::INITIAL), Ok(-70));
-        let beyond = linear(1000).speed(i32::MIN / 1000 - 1, &AxisReading::INITIAL);
+        assert_eq!(conversion.speed(-30), Ok(-70));
+        let beyond = linear(1000).speed(i32::MIN / 1000 - 1);
         assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
@@ -562,7 +562,7 @@ mod tests {
             conversion in ratios(),
             set in -100_000i32..=100_000,
         ) {
-            let device = conversion.command(move_to(set), &AxisReading::INITIAL);
+            let device = conversion.command(move_to(set));
             prop_assert_eq!(conversion.reading(standing_at(position_of(device), None)).position, set);
         }
 
@@ -577,7 +577,7 @@ mod tests {
                 end = Some(position_of(conversion.command_by(*distance, &now)));
             }
             let sum = distances.iter().sum();
-            let at_once = conversion.command(move_to(sum), &AxisReading::INITIAL);
+            let at_once = conversion.command(move_to(sum));
             prop_assert_eq!(end, Some(position_of(at_once)));
         }
 
@@ -670,8 +670,9 @@ mod tests {
     fn a_rotary_move_by_a_distance_turns_that_far() {
         let now = standing_at(390_000, Some(390_000));
         let conversion = rotary();
-        assert_eq!(position_of(conversion.command_by(-400, &now)), -10_000);
-        assert_eq!(position_of(conversion.command_by(725, &now)), 1_115_000);
+        let by = |distance| position_of(conversion.scale.command_by(distance, &now));
+        assert_eq!(by(-400), -10_000);
+        assert_eq!(by(725), 1_115_000);
     }
 
     #[test]
@@ -681,7 +682,7 @@ mod tests {
         let conversion = rotary();
         let on = round(Some(Direction::Positive), 359);
         assert_eq!(conversion.command(on, &now), Err(Reason::OutOfRange));
-        assert_eq!(conversion.command_by(360, &now), Err(Reason::OutOfRange));
+        assert_eq!(conversion.scale.command_by(360, &now), Err(Reason::OutOfRange));
     }
 
     #[test]

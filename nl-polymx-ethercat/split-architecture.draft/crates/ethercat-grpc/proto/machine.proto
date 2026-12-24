@@ -20,8 +20,12 @@ service Machine {
   // needs it first.
   rpc Hello(HelloRequest) returns (Welcome);
 
-  // One command, or several to targets of the machine that one cycle takes together. Returns
-  // when the outcome is known. A caller that leaves earlier cancels nothing.
+  // One command, or a group of several. A group is always taken by one cycle, in the order
+  // given, and stops at its first rejection: every command after a rejected one is rejected
+  // too and does not reach its target, while the ones before it stay applied. A client that
+  // does not need the one cycle, or that wants its later commands given whatever becomes of
+  // the earlier ones, sends them in calls of their own. Returns when the outcome is known. A
+  // caller that leaves earlier cancels nothing.
   rpc Command(Commands) returns (Outcomes);
 
   // The readings of targets in the latest cycle.
@@ -74,10 +78,10 @@ message Target {
   repeated AxisFeature features = 5;
   repeated Limit limits = 6;
   optional string unit = 7;
-  // What the fault codes of the target's device mean.
+  // What the codes the target reports mean: of an axis's part `fault_code`, its drive's.
   repeated FaultCode fault_codes = 8;
   // The name of the target this one belongs to, which its own name starts with: an axis for
-  // its condition, a sensor for its further signals.
+  // its parts and its conditions, a sensor for its further signals.
   optional string part_of = 9;
 }
 
@@ -133,7 +137,10 @@ message Device {
 message Value {
   oneof is {
     bool digital = 1;
-    AxisReading axis = 2;
+    // The state of an axis. What else an axis reports are targets of their own, its parts:
+    // `<axis>.position`, `.speed`, `.torque` and `.move_end` as measurements, `.held` and
+    // `.safe_torque_off` as levels, `.fault_code` as a number.
+    AxisState axis = 2;
     AxisCommand axis_command = 3;
     Measurement measurement = 4;
     SafetyBlock safety_block = 5;
@@ -150,21 +157,6 @@ message SafetyBlock {
   // 0 undefined, 1 run, 2 stop, 3 safe, 4 error, 5 reset, 6 start.
   uint32 state = 1;
   uint32 diag = 2;
-}
-
-message AxisReading {
-  AxisState state = 1;
-  // In the target's unit, and that unit per second.
-  sint32 position = 2;
-  sint32 speed = 3;
-  // Where the last move ends, while the axis moves or stands there.
-  optional sint32 target = 4;
-  // In 0.1 % of rated torque.
-  optional sint32 torque = 5;
-  bool held = 6;
-  optional uint32 fault_code = 7;
-  // Absent means unknown, never closed.
-  optional bool safe_torque_off = 8;
 }
 
 enum AxisState {
@@ -266,6 +258,8 @@ enum Reason {
   REASON_WRONG_VALUE_KIND = 5;
   REASON_OUT_OF_RANGE = 6;
   REASON_NO_SUCH_COMMAND = 7;
+  // A command given before this one in the same call was rejected.
+  REASON_EARLIER_OF_GROUP_REJECTED = 8;
 }
 
 enum AxisRefusal {
@@ -311,6 +305,8 @@ message TargetNames {
   repeated string targets = 1;
 }
 
+// In the order they are to be taken. What must hold before an action comes first: a move's
+// settings before the move.
 message Commands {
   repeated TargetValue commands = 1;
 }

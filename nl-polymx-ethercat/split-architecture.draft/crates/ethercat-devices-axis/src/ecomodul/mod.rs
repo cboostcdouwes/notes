@@ -22,12 +22,12 @@ use crate::cia402::{
     HOMING, HOMING_ERROR, PROFILE_POSITION, QUICK_STOP, START, TARGET_REACHED, towards_operation,
 };
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason,
-    Value, axis_condition,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value,
+    axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment,
-    MoveRates, Side, Startup, TargetSetup,
+    AxisReading, Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity,
+    Local, Moment, MoveRates, Side, Startup, TargetSetup,
 };
 use log::{error, info};
 use std::collections::BTreeMap;
@@ -1366,7 +1366,7 @@ impl Ecomodul {
         let axis = &self.axes[number];
         if let (Some(target), Some(status), Some(control)) = (axis.target, axis.status, axis.control)
         {
-            io.set(target, Value::Axis(reading(status, control.motion())));
+            io.set_axis(target, reading(status, control.motion()));
         }
     }
 }

@@ -7,9 +7,9 @@ pub(crate) mod config;
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
-use crate::cycle::convert::{AxisConversion, AxisMode, Conversion, Linear, Rotary};
+use crate::cycle::convert::{AxisMode, AxisScale, Conversion, Linear, Rotary};
 use crate::cycle::io::{Core, Owner, Target};
-use crate::device::{DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
+use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use config::Config;
@@ -76,6 +76,7 @@ pub fn build<B: Bus>(
         stated,
         axes,
         move_settings,
+        axis_parts,
         limited_as,
         allow_undeclared,
         mut errors,
@@ -110,6 +111,8 @@ pub fn build<B: Bus>(
                 always_known,
                 limits: Box::default(),
                 conversion: None,
+                axis: (info.kind == TargetKind::Axis).then_some(AxisReading::INITIAL),
+                parts: None,
                 end: None,
                 turn: None,
                 features: Box::default(),
@@ -127,7 +130,7 @@ pub fn build<B: Bus>(
     for (target, setup) in &axes {
         let index = usize::from(*target);
         let conversion = match &kept[index].conversion {
-            Some((Conversion::Axis(conversion), _)) => Some(conversion.as_ref()),
+            Some((Conversion::Axis(scale), _)) => Some(scale),
             _ => None,
         };
         let homing = setup.homing.map(|homing| in_device_units(conversion, homing));
@@ -142,7 +145,7 @@ pub fn build<B: Bus>(
         homings[index] = homing.flatten();
         windows[index] = window.flatten();
     }
-    // A rotary axis's conversion is its scale and the position within one turn.
+    // A rotary axis's scale is its factor and the position within one turn.
     let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let target = *target;
@@ -151,21 +154,22 @@ pub fn build<B: Bus>(
         };
         let info = &targets[usize::from(target)];
         let scale = match &kept[usize::from(target)].conversion {
-            None => Some(Linear::new(NonZeroU32::MIN, info.unit.unwrap_or_default())),
-            Some((Conversion::Axis(conversion), _)) => conversion.proportional(),
+            // The drive's own values: one of them per unit.
+            None => Some(Linear::new(NonZeroU32::MIN, "")),
+            Some((Conversion::Axis(scale), _)) => Some(scale.linear()),
             Some((Conversion::Digital(_), _)) => None,
         };
         let rotary = scale.map(|scale| Rotary::new(scale, turn));
         let Some((rotary, device_turn)) = rotary.and_then(|rotary| Some((rotary, rotary.device_turn()?)))
         else {
             errors.push(format!(
-                "{}: a rotary axis needs a proportional conversion under which one turn is a \
-                 whole number of the drive's units",
+                "{}: a rotary axis needs a scale under which one turn is a whole number of the \
+                 drive's units",
                 info.name
             ));
             continue;
         };
-        let rotary = Conversion::Axis(Box::new(rotary));
+        let rotary = Conversion::Axis(AxisScale::Rotary(rotary));
         kept[usize::from(target)].conversion = Some((rotary, Box::default()));
         device_turns[usize::from(target)] = Some(device_turn);
     }
@@ -328,6 +332,25 @@ pub fn build<B: Bus>(
             kept[axis].move_settings = Some((settings.speed, settings.acceleration));
         }
     }
+    // An axis's parts and settings are in the axis's unit: its speed per second, its
+    // acceleration per second squared. The position holds the travel as what it can read.
+    for (axis, parts) in &axis_parts {
+        let axis = usize::from(*axis);
+        kept[axis].parts = Some(*parts);
+        let unit = targets[axis].unit.clone();
+        let per = |per: &str| unit.as_ref().map(|unit| format!("{unit}/{per}"));
+        targets[usize::from(parts.position)].unit = unit.clone();
+        targets[usize::from(parts.move_end)].unit = unit.clone();
+        targets[usize::from(parts.speed)].unit = per("s");
+        targets[usize::from(parts.torque)].unit = Some(TORQUE_UNIT.to_owned());
+        let travel = kept[axis].limits.iter().filter(|(of, _)| *of == Quantity::Position);
+        let travel: Vec<_> = travel.map(|(_, limits)| (Quantity::Value, *limits)).collect();
+        targets[usize::from(parts.position)].limits = travel;
+        for settings in move_settings.iter().filter(|of| usize::from(of.axis) == axis) {
+            targets[usize::from(settings.speed)].unit = per("s");
+            targets[usize::from(settings.acceleration)].unit = per("s²");
+        }
+    }
     if !errors.is_empty() {
         return Err(StartError::Config(errors));
     }
@@ -377,6 +400,7 @@ pub fn build<B: Bus>(
         devices,
         mail,
     };
+    core.split_axes();
     for target in 0..core.targets.len() {
         core.targets[target].reported = core.shown(target as TargetId);
     }
@@ -409,10 +433,13 @@ pub fn build<B: Bus>(
     })
 }
 
+/// The unit of the torque an axis reports ([`axis_part::TORQUE`](ethercat_port::axis_part)).
+const TORQUE_UNIT: &str = "0.1 % of rated torque";
+
 /// An amount of one of an axis's quantities in the drive's units: converted as the upper limit of
 /// that quantity is. `None` where the drive's number cannot hold it.
 fn converted(
-    conversion: Option<&dyn AxisConversion>,
+    conversion: Option<&AxisScale>,
     quantity: Quantity,
     amount: u32,
 ) -> Option<u32> {
@@ -429,7 +456,7 @@ fn converted(
 }
 
 /// A homing as its machine states it, in the drive's units.
-fn in_device_units(conversion: Option<&dyn AxisConversion>, homing: Homing) -> Option<Homing> {
+fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Homing> {
     let rate = |quantity, rate: Option<u32>| match rate {
         Some(rate) => converted(conversion, quantity, rate).map(Some),
         None => Some(None),
@@ -579,7 +606,7 @@ fn fingerprint(targets: &[TargetInfo]) -> u64 {
             .chain([0])
             .chain(target.kind.name().bytes())
             .chain([0])
-            .chain(target.unit.unwrap_or("").bytes())
+            .chain(target.unit.as_deref().unwrap_or("").bytes())
             .chain([0])
         {
             hash ^= u64::from(byte);

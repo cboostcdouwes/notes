@@ -39,7 +39,7 @@ fn target(info: &port::TargetInfo, of: &port::Description) -> proto::Target {
         device: info.device.map(u32::from),
         features: info.features.iter().map(|feature| axis_feature(*feature).into()).collect(),
         limits: info.limits.iter().map(limit).collect(),
-        unit: info.unit.map(str::to_owned),
+        unit: info.unit.clone(),
         fault_codes: info.fault_codes.iter().map(fault_code).collect(),
         part_of: info.part_of.map(|whole| of.targets[usize::from(whole)].name.clone()),
     }
@@ -98,7 +98,7 @@ fn value(of: port::Value) -> proto::Value {
     use proto::value::Is;
     let is = match of {
         port::Value::Digital(level) => Some(Is::Digital(level)),
-        port::Value::Axis(reading) => Some(Is::Axis(axis_reading(reading))),
+        port::Value::Axis(state) => Some(Is::Axis(axis_state(state).into())),
         port::Value::AxisCommand(command) => Some(Is::AxisCommand(axis_command(command))),
         port::Value::Measurement(value) => Some(Is::Measurement(proto::Measurement { value })),
         port::Value::SafetyBlock(block) => Some(Is::SafetyBlock(proto::SafetyBlock {
@@ -109,19 +109,6 @@ fn value(of: port::Value) -> proto::Value {
         _ => None,
     };
     proto::Value { is }
-}
-
-fn axis_reading(of: port::AxisReading) -> proto::AxisReading {
-    proto::AxisReading {
-        state: axis_state(of.state).into(),
-        position: of.position,
-        speed: of.speed,
-        target: of.target,
-        torque: of.torque,
-        held: of.held,
-        fault_code: of.fault_code,
-        safe_torque_off: of.safe_torque_off,
-    }
 }
 
 fn axis_state(of: port::AxisState) -> proto::AxisState {
@@ -179,6 +166,7 @@ pub(crate) fn rejection(reason: port::Reason) -> proto::Rejection {
             function_block: function.into(),
             why: why.to_owned(),
         }),
+        port::Reason::EarlierOfGroupRejected => plain(proto::Reason::EarlierOfGroupRejected),
         port::Reason::RingMismatch => plain(proto::Reason::RingMismatch),
         port::Reason::NotExchanging => plain(proto::Reason::NotExchanging),
         port::Reason::UnknownTarget => plain(proto::Reason::UnknownTarget),

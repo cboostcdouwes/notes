@@ -19,12 +19,11 @@ use crate::power::PowerStage;
 use crate::given_up::{Deadline, GIVEN_UP, periods, state_given_up};
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Quantity, Reason,
-    Value, axis_condition,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Quantity, Reason, Value, axis_condition,
 };
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment,
-    MoveRates, Side, Startup, TargetSetup,
+    AxisReading, Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity,
+    Local, Moment, MoveRates, Side, Startup, TargetSetup,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
@@ -337,17 +336,13 @@ const AXIS: Local = 0;
 const DRIVE_FAULT: Local = 1;
 /// The power stage went off without a `Disable` and without a fault, until the next `Enable`.
 const POWER_LOST: Local = 2;
-/// The safety circuit has removed the drive's torque. Its own condition because this drive
-/// leaves the statusword's fault bit clear under STO.
-const SAFE_TORQUE_OFF: Local = 3;
-const HOMING_FAILED: Local = 4;
-const HALT_UNCONFIRMED: Local = 5;
+const HOMING_FAILED: Local = 3;
+const HALT_UNCONFIRMED: Local = 4;
 /// The first of [`GIVEN_UP`].
-const FIRST_GIVEN_UP: Local = 6;
-const CONDITIONS: [&str; 5] = [
+const FIRST_GIVEN_UP: Local = 5;
+const CONDITIONS: [&str; 4] = [
     axis_condition::DRIVE_FAULT,
     axis_condition::POWER_LOST,
-    axis_condition::SAFE_TORQUE_OFF,
     axis_condition::HOMING_FAILED,
     "halt_unconfirmed",
 ];
@@ -1287,7 +1282,6 @@ impl Device for Ix7nh {
 
         self.drive_fault = fault;
         state(io, DRIVE_FAULT, fault);
-        state(io, SAFE_TORQUE_OFF, sto_open == Some(true));
         let inner = &mut self.inner;
         inner.position_actual = position_actual;
         state(io, POWER_LOST, inner.power.power_lost);
@@ -1438,7 +1432,7 @@ impl Device for Ix7nh {
             fault_code: alarm.filter(|code| fault && *code != 0).map(u32::from),
             safe_torque_off: sto_open,
         };
-        io.set(AXIS, Value::Axis(self.status));
+        io.set_axis(AXIS, self.status);
 
         self.state = drive_state;
         self.mode_display = mode_display;
@@ -1448,7 +1442,7 @@ impl Device for Ix7nh {
 
     fn apply(&mut self, _target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
         self.command(value.axis_command()?, io.move_rates())?;
-        io.set(AXIS, Value::Axis(self.status));
+        io.set_axis(AXIS, self.status);
         Ok(())
     }
 
