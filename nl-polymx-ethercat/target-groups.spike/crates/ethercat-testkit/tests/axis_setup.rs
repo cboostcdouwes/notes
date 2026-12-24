@@ -2,8 +2,7 @@
 //! here that keeps no reference and has the features a test gives it.
 
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, Direction, Outcome, Reason, TargetKind,
-    Value,
+    AxisCommand, AxisFeature, AxisRefusal, Direction, Outcome, Reason, Value,
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
@@ -33,7 +32,7 @@ impl Factory for Having {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
-            binder.target(entry, TargetKind::Axis, Value::Axis(AxisReading::INITIAL))?;
+            binder.axis(entry, &[], &[])?;
         }
         Ok(Box::new(Having(self.0)))
     }

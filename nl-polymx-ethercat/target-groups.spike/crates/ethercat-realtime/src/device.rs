@@ -9,7 +9,7 @@ use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
 use crate::cycle::io::Target;
 use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
-use ethercat_port::{AxisFeature, Limits, Quantity, Reading, Reason, TargetId, Value};
+use ethercat_port::{AxisFeature, AxisReading, Limits, Quantity, Reading, Reason, Role, TargetId, Value};
 use std::num::NonZeroU32;
 
 /// A device's own number for one of its targets: the order it declared them in.
@@ -285,6 +285,28 @@ impl DeviceIo<'_> {
         reading.value = value;
         if decoding {
             reading.fresh_at = Some(period);
+        }
+    }
+
+    /// Sets what an axis reports, each member of its group from its field. `target` is not the
+    /// driver's to say: the cycle keeps it.
+    pub fn report_axis(&mut self, axis: Local, reading: AxisReading) {
+        let (decoding, period) = (self.decoding, self.period);
+        let command = usize::from(self.own[usize::from(axis)]);
+        for member in 0..self.targets[command].members.len() {
+            let (role, target) = self.targets[command].members[member];
+            let of = &mut self.targets[usize::from(target)].reading;
+            match (role, reading.member(role)) {
+                (Role::LastMoveEnd, _) => continue,
+                // The last command stays, and is carried by every exchange.
+                (Role::Command, _) => {}
+                (_, Some(value)) => of.value = value,
+                // Not known: the old level is not of this period.
+                (_, None) => continue,
+            }
+            if decoding {
+                of.fresh_at = Some(period);
+            }
         }
     }
 

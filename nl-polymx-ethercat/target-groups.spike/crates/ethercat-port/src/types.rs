@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::time::{Duration, Instant};
 
 /// Index into [`Description::targets`].
@@ -18,6 +19,8 @@ pub struct Description {
     pub fingerprint: u64,
     pub period: Duration,
     pub targets: Vec<TargetInfo>,
+    /// The targets that belong together.
+    pub groups: Vec<Group>,
     /// Every device found on the ring, by ring position, whether the configuration declares it
     /// or not.
     pub devices: Vec<Identity>,
@@ -32,6 +35,84 @@ impl Description {
     pub fn target(&self, name: &str) -> Option<TargetId> {
         let index = self.targets.iter().position(|target| target.name == name)?;
         Some(index as TargetId)
+    }
+
+    pub fn group(&self, name: &str) -> Option<&Group> {
+        self.groups.iter().find(|group| group.name == name)
+    }
+}
+
+/// Targets that make up one thing. Which they are and what each is in it is stated here; their
+/// names say nothing a client has to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    /// The name of the signal the group was declared for.
+    pub name: String,
+    pub kind: GroupKind,
+    /// Each role at most once. What a device does not report has no member.
+    pub members: Vec<(Role, TargetId)>,
+}
+
+impl Group {
+    pub fn member(&self, role: Role) -> Option<TargetId> {
+        let found = self.members.iter().find(|(of, _)| *of == role);
+        found.map(|(_, target)| *target)
+    }
+}
+
+/// What a [`Group`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum GroupKind {
+    /// A positioning axis. It has every role but [`Role::Torque`] and [`Role::SafeTorqueOff`],
+    /// which not every drive reports.
+    Axis,
+}
+
+impl GroupKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            GroupKind::Axis => "axis",
+        }
+    }
+}
+
+/// What a target is in its [`Group`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Role {
+    /// Takes the axis's [`AxisCommand`]s, and reads as the last one it took.
+    Command,
+    /// A number: the [`AxisState`].
+    State,
+    Position,
+    Speed,
+    /// Where the last move the axis took ends ([`AxisReading::target`]); without a value where
+    /// there is no such end.
+    LastMoveEnd,
+    /// Without a value while the drive does not report it.
+    Torque,
+    /// A level ([`AxisReading::held`]).
+    Held,
+    /// A number: the drive's alarm code, zero where there is none.
+    FaultCode,
+    /// A level. Not fresh while it is unknown.
+    SafeTorqueOff,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Command => "command",
+            Role::State => "state",
+            Role::Position => "position",
+            Role::Speed => "speed",
+            Role::LastMoveEnd => "last_move_end",
+            Role::Torque => "torque",
+            Role::Held => "held",
+            Role::FaultCode => "fault_code",
+            Role::SafeTorqueOff => "safe_torque_off",
+        }
     }
 }
 
@@ -60,16 +141,16 @@ pub struct TargetInfo {
     pub limits: Vec<(Quantity, Limits)>,
     /// The unit of the target's values where its kind doesn't fix one: an axis's length unit
     /// (speeds are that per second), a measurement's unit.
-    pub unit: Option<&'static str>,
-    /// What the fault codes of the target's device mean, by code: of an axis, those its
-    /// reading carries as `fault_code`. Empty where the device's driver has none.
-    pub fault_codes: &'static [(u32, &'static str)],
+    pub unit: Option<Cow<'static, str>>,
+    /// What the target's numbers mean, where each stands for something: an axis's state, a
+    /// drive's fault codes. Empty for a target whose number is an amount.
+    pub meanings: &'static [(i32, &'static str)],
 }
 
 impl TargetInfo {
-    /// What a fault code of the target means; `None` for a code its driver doesn't know.
-    pub fn fault(&self, code: u32) -> Option<&'static str> {
-        let found = self.fault_codes.iter().find(|(of, _)| *of == code);
+    /// What a number of the target means; `None` for one its driver doesn't know.
+    pub fn meaning(&self, number: i32) -> Option<&'static str> {
+        let found = self.meanings.iter().find(|(of, _)| *of == number);
         found.map(|(_, text)| *text)
     }
 
@@ -161,7 +242,8 @@ pub enum TargetKind {
     /// Terminal counts, read. Read-only.
     AnalogIn,
     AnalogOut,
-    /// A positioning axis: reads as [`Value::Axis`], takes [`Value::AxisCommand`].
+    /// Takes a positioning axis's commands ([`Value::AxisCommand`]), and reads as the last one
+    /// taken. What the axis reports are the other members of its [`Group`].
     Axis,
     /// A measured quantity. Read-only.
     Measurement,
@@ -185,9 +267,10 @@ impl TargetKind {
     }
 
     /// Whether a change of the target's value is an event. An analog input's is not: its
-    /// counts move with noise in every period, and a client reads them from the state.
+    /// counts move with noise in every period, and a client reads them from the state. Neither is
+    /// an axis's command: its outcome is its event.
     pub fn reports_changes(self) -> bool {
-        self != TargetKind::AnalogIn
+        !matches!(self, TargetKind::AnalogIn | TargetKind::Axis)
     }
 
     /// Whether a command with this value can be meant for a target of this kind.
@@ -228,9 +311,7 @@ pub enum Value {
     Digital(bool),
     /// Terminal counts.
     Analog(i16),
-    /// What an axis reports.
-    Axis(AxisReading),
-    /// What an axis is told to do. Never a reading.
+    /// What an axis is told to do. As a reading the last command it took, as it was given.
     AxisCommand(AxisCommand),
     /// In the target's unit, always a finite number. `None` while the sensor exchanges but
     /// has no measurement.
@@ -256,15 +337,6 @@ impl Value {
     /// read from the state.
     pub fn changed(&self, before: &Value) -> bool {
         match (self, before) {
-            (Value::Axis(now), Value::Axis(before)) => {
-                (now.state, now.held, now.fault_code, now.safe_torque_off)
-                    != (
-                        before.state,
-                        before.held,
-                        before.fault_code,
-                        before.safe_torque_off,
-                    )
-            }
             (Value::Measurement(now), Value::Measurement(before)) => {
                 now.is_some() != before.is_some()
             }
@@ -358,14 +430,45 @@ impl Value {
 #[non_exhaustive]
 pub enum AxisState {
     /// The power stage is off and stays off until it is enabled.
-    Disabled,
-    NotHomed,
-    Idle,
-    Homing,
-    Moving,
-    Error,
+    Disabled = 0,
+    NotHomed = 1,
+    Idle = 2,
+    Homing = 3,
+    Moving = 4,
+    Error = 5,
 }
 
+impl AxisState {
+    /// What the number of each state means, for the description.
+    pub const MEANINGS: [(i32, &'static str); 6] = [
+        (AxisState::Disabled.number(), "disabled"),
+        (AxisState::NotHomed.number(), "not homed"),
+        (AxisState::Idle.number(), "idle"),
+        (AxisState::Homing.number(), "homing"),
+        (AxisState::Moving.number(), "moving"),
+        (AxisState::Error.number(), "error"),
+    ];
+
+    /// The state as the axis's [`Role::State`] reads.
+    pub const fn number(self) -> i32 {
+        self as i32
+    }
+
+    pub fn of_number(number: i32) -> Option<AxisState> {
+        Some(match number {
+            0 => AxisState::Disabled,
+            1 => AxisState::NotHomed,
+            2 => AxisState::Idle,
+            3 => AxisState::Homing,
+            4 => AxisState::Moving,
+            5 => AxisState::Error,
+            _ => return None,
+        })
+    }
+}
+
+/// What an axis reports, put together. It does not cross the port: there each field is the
+/// target of its [`Role`], and [`member`](Self::member) and [`gathered`](Self::gathered) say how.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AxisReading {
     pub state: AxisState,
@@ -399,6 +502,53 @@ impl AxisReading {
         fault_code: None,
         safe_torque_off: None,
     };
+
+    /// What the member of this role reads. `None` for one that takes commands, and for a level
+    /// that is not known.
+    pub fn member(&self, role: Role) -> Option<Value> {
+        let amount = |amount: Option<i32>| Some(Value::Measurement(amount.map(f64::from)));
+        match role {
+            Role::Command => None,
+            Role::State => Some(Value::Number(self.state.number())),
+            Role::Position => amount(Some(self.position)),
+            Role::Speed => amount(Some(self.speed)),
+            Role::LastMoveEnd => amount(self.target),
+            Role::Torque => amount(self.torque),
+            Role::Held => Some(Value::Digital(self.held)),
+            Role::FaultCode => Some(Value::Number(self.fault_code.unwrap_or(0) as i32)),
+            Role::SafeTorqueOff => self.safe_torque_off.map(Value::Digital),
+        }
+    }
+
+    /// The reading whose members read this in `period`: the reverse of [`member`](Self::member).
+    pub fn gathered(members: impl Iterator<Item = (Role, Reading)>, period: u64) -> AxisReading {
+        let mut axis = AxisReading::INITIAL;
+        for (role, Reading { value, fresh_at }) in members {
+            match (role, value) {
+                (Role::State, Value::Number(number)) => {
+                    axis.state = AxisState::of_number(number).unwrap_or(axis.state);
+                }
+                // Each amount was an `i32`, which an `f64` holds exactly.
+                (Role::Position, Value::Measurement(Some(amount))) => axis.position = amount as i32,
+                (Role::Speed, Value::Measurement(Some(amount))) => axis.speed = amount as i32,
+                (Role::LastMoveEnd, Value::Measurement(amount)) => {
+                    axis.target = amount.map(|amount| amount as i32);
+                }
+                (Role::Torque, Value::Measurement(amount)) => {
+                    axis.torque = amount.map(|amount| amount as i32);
+                }
+                (Role::Held, Value::Digital(level)) => axis.held = level,
+                (Role::FaultCode, Value::Number(code)) => {
+                    axis.fault_code = (code != 0).then_some(code as u32);
+                }
+                (Role::SafeTorqueOff, Value::Digital(level)) => {
+                    axis.safe_torque_off = (fresh_at == Some(period)).then_some(level);
+                }
+                _ => {}
+            }
+        }
+        axis
+    }
 }
 
 /// A speed change at an absolute position on the way to the target.
@@ -711,5 +861,46 @@ mod tests {
             [(Quantity::Position, 20), (Quantity::Speed, 100)]
         );
         assert_eq!(quantities(Value::AxisCommand(AxisCommand::Stop)), []);
+    }
+
+    #[test]
+    fn an_axis_reading_gathered_from_what_its_members_read_is_that_reading() {
+        let states = AxisState::MEANINGS.map(|(number, _)| AxisState::of_number(number).unwrap());
+        for state in states {
+            let known = AxisReading {
+                state,
+                position: i32::MIN,
+                speed: i32::MAX,
+                target: Some(0),
+                torque: Some(-1),
+                held: true,
+                fault_code: Some(u32::MAX),
+                safe_torque_off: Some(false),
+            };
+            for axis in [known, AxisReading { state, ..AxisReading::INITIAL }] {
+                assert_eq!(gathered_from(axis), axis);
+            }
+        }
+    }
+
+    /// What the members of `axis` read, put together again.
+    fn gathered_from(axis: AxisReading) -> AxisReading {
+        let roles = [
+            Role::Command,
+            Role::State,
+            Role::Position,
+            Role::Speed,
+            Role::LastMoveEnd,
+            Role::Torque,
+            Role::Held,
+            Role::FaultCode,
+            Role::SafeTorqueOff,
+        ];
+        let read = roles.into_iter().map(|role| {
+            let value = axis.member(role);
+            let fresh_at = value.map(|_| 1);
+            (role, Reading { value: value.unwrap_or(Value::Digital(false)), fresh_at })
+        });
+        AxisReading::gathered(read, 1)
     }
 }

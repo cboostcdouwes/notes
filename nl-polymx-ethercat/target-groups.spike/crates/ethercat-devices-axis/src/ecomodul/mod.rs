@@ -1417,7 +1417,7 @@ impl Ecomodul {
         let axis = &self.axes[number];
         if let (Some(target), Some(status), Some(control)) = (axis.target, axis.status, axis.control)
         {
-            io.set(target, Value::Axis(reading(status, control.motion())));
+            io.report_axis(target, reading(status, control.motion()));
         }
     }
 }
@@ -1783,7 +1783,7 @@ impl Factory for EcomodulFactory {
                 )));
             }
             // Below an acceleration of 16 the drive's value would be 0, which it does not take.
-            let target = declare_axis(binder, entry, 16, &faults::ERRORS)?;
+            let target = declare_axis(binder, entry, 16, &[], &faults::ERRORS)?;
             binder.unit(target, "inc");
             let conditions = Conditions {
                 drive_fault: binder.condition_of(target, axis_condition::DRIVE_FAULT),

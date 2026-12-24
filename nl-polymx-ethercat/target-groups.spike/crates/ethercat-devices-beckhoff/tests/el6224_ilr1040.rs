@@ -481,7 +481,7 @@ fn a_sensors_unit_is_declared_on_the_targets_of_its_ports() {
     for name in SIGNALS {
         let target = description.target(name).unwrap();
         assert_eq!(
-            description.targets[usize::from(target)].unit,
+            description.targets[usize::from(target)].unit.as_deref(),
             Some(PROBE_UNIT),
             "{name}"
         );

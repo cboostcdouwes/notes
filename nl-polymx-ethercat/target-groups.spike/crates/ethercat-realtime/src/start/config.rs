@@ -15,8 +15,8 @@ use crate::cycle::io::{
 };
 use derive_setters::Setters;
 use ethercat_port::{
-    AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
-    TargetInfo, TargetKind, Value,
+    AxisFeature, Command, FunctionId, FunctionInfo, Group, Limits, Origin, Quantity, Role,
+    TargetId, TargetInfo, TargetKind, Value,
 };
 use std::time::Duration;
 
@@ -73,6 +73,8 @@ pub struct Config {
     /// Per target, in description order.
     pub(crate) targets: Vec<TargetInfo>,
     pub(crate) initial: Vec<Value>,
+    /// The targets that belong together.
+    pub(crate) groups: Vec<Group>,
     pub(crate) bindings: Vec<Binding>,
     /// The conversions attached to targets.
     pub(crate) conversions: Vec<Converted>,
@@ -108,9 +110,10 @@ impl Config {
                 features: Vec::new(),
                 limits: Vec::new(),
                 unit: None,
-                fault_codes: &[],
+                meanings: &[],
             }],
             initial: vec![Value::Digital(false)],
+            groups: Vec::new(),
             bindings: vec![Binding {
                 owner: Owner::Reading,
                 local: 0,
@@ -157,6 +160,7 @@ impl Config {
         }
         let label = format!("{model}@{position}");
         let declared = self.targets.len();
+        let grouped = self.groups.len();
         let mut binder = Binder {
             label: &label,
             position,
@@ -165,6 +169,7 @@ impl Config {
             signals: &signals,
             targets: &mut self.targets,
             initial: &mut self.initial,
+            groups: &mut self.groups,
             own: Vec::new(),
         };
         match factory.bind(model, config, &mut binder) {
@@ -198,6 +203,7 @@ impl Config {
                 // What a failed bind declared is dropped, so later errors name real targets.
                 self.targets.truncate(declared);
                 self.initial.truncate(declared);
+                self.groups.truncate(grouped);
                 self.errors.push(format!("{at}: {error}"));
             }
         }
@@ -292,12 +298,18 @@ impl Config {
                 .push(format!("{name}: only a device's signal takes a conversion"));
             return;
         }
+        let mut members = self.groups.iter().flat_map(|group| &group.members);
+        if members.any(|(role, of)| *of == converted.target && *role != Role::Command) {
+            self.errors
+                .push(format!("{name}: the conversion of its axis converts it"));
+            return;
+        }
         if self.conversions.iter().any(|other| other.target == converted.target) {
             self.errors.push(format!("{name} already has a conversion"));
             return;
         }
         let info = &mut self.targets[target];
-        info.unit = unit.or(info.unit);
+        info.unit = unit.map(Into::into).or(info.unit.take());
         self.conversions.push(converted);
     }
 

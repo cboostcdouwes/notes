@@ -33,6 +33,11 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
   having a smaller set of target types." With groups stated in the description, the members of an axis would
   belong together by declaration, not by name. It changes the port's kinds and values, both axis drivers and
   the cycle's axis code, and has to be settled before the gRPC crate, whose messages carry those kinds.
+  Spiked on the ECOMODUL driver on 2026-12-24 (`target-groups.spike/RESULTS.md`, by a subagent; its tests run
+  again by Claude: 440 passed): it works, at about 430 lines added and 130 removed in the server's code, and
+  it does not make the kinds fewer: the command target stays a kind of its own, one axis becomes seven
+  targets, and the whole reading survives inside the cycle, with one function to split it and one to gather
+  it. Your decision is open.
 - **Idea that led to it** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
   together, and an axis-command target could keep the move with speed changes; what stays is that the targets
   of one axis belong together by their names only. You: "Alright, maybe it is not a good idea."

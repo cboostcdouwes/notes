@@ -2,29 +2,30 @@
 //! stating a condition's level, deriving the state the axis shows, and refusing a command.
 
 use ethercat_port::{
-    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, Role, Value,
 };
 use ethercat_realtime::{Binder, DeviceIo, Entry, Local};
 
 /// Declares the axis of one entry with what it has on every drive: speeds from 1 up, because
 /// zero would latch a setpoint the drive can never reach, accelerations from the lowest the
 /// drive's objects take, and what its fault codes mean. The highest of each is the machine's to
-/// state: a highest declared here would stand in for one the machine left out.
+/// state: a highest declared here would stand in for one the machine left out. `reports` is what
+/// the driver reports beyond what every axis does.
 // Provisional name.
 pub(crate) fn declare_axis<W>(
     binder: &mut Binder<W>,
     entry: Entry<W>,
     lowest_acceleration: i64,
-    fault_codes: &'static [(u32, &'static str)],
+    reports: &[Role],
+    fault_codes: &'static [(i32, &'static str)],
 ) -> Result<Local, String> {
-    let axis = binder.target(entry, TargetKind::Axis, Value::Axis(AxisReading::INITIAL))?;
+    let axis = binder.axis(entry, reports, fault_codes)?;
     let at_least = |min: i64| Limits {
         min: Some(min),
         max: None,
     };
     binder.limit(axis, Quantity::Speed, at_least(1));
     binder.limit(axis, Quantity::Acceleration, at_least(lowest_acceleration));
-    binder.fault_codes(axis, fault_codes);
     Ok(axis)
 }
 

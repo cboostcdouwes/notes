@@ -4,7 +4,7 @@
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, MAX_SPEED_CHANGES,
-    Outcome, Quantity, Reason, SpeedChange, Value, axis_condition,
+    Outcome, Quantity, Reason, Role, SpeedChange, Value, axis_condition,
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{AxisSetup, Config, Homing, HomingMethod, Side, SimDevice, StartError};
@@ -143,10 +143,7 @@ fn start_error(machine: &str, prepare: impl FnOnce(&mut SimEcomodul)) -> StartEr
 
 /// Axis `axis` (1 or 2).
 fn axis(rig: &Rig, axis: usize) -> AxisReading {
-    match rig.reading(LIGHT[axis - 1]).value {
-        Value::Axis(reading) => reading,
-        other => panic!("the axis reads {other:?}"),
-    }
+    rig.axis(LIGHT[axis - 1])
 }
 
 fn command(rig: &mut Rig, axis: usize, command: AxisCommand) -> Option<Outcome> {
@@ -1120,8 +1117,8 @@ fn a_fault_code_either_axis_reports_is_explained_in_that_axis_description() {
         rig.steps(2);
         let code = axis(&rig, number).fault_code.expect("the fault has a code");
         let description = &rig.port.description;
-        let target = description.target(LIGHT[number - 1]).unwrap();
-        let explained = description.targets[usize::from(target)].fault(code);
+        let target = description.group(LIGHT[number - 1]).unwrap().member(Role::FaultCode).unwrap();
+        let explained = description.targets[usize::from(target)].meaning(code as i32);
         assert!(explained.is_some_and(|text| !text.is_empty()), "axis {number}");
     }
 }

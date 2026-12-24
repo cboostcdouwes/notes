@@ -383,23 +383,22 @@ pub(crate) enum Conversion {
 }
 
 impl Conversion {
-    /// A reading of the device, as function blocks and clients see it.
+    /// A reading of the device, as function blocks and clients see it. What an axis reports is
+    /// converted as a whole, with [`AxisConversion::reading`].
     pub fn from_device(&self, value: Value) -> Value {
         match (self, value) {
             (Conversion::Digital(conversion), Value::Digital(level)) => {
                 Value::Digital(conversion.from_device(level))
             }
-            (Conversion::Axis(conversion), Value::Axis(reading)) => {
-                Value::Axis(conversion.reading(reading))
-            }
             (_, other) => other,
         }
     }
 
-    /// What is written to the signal, as its device takes it. `now` is the device's reading.
-    pub fn to_device(&self, value: Value, now: Value) -> Result<Value, Reason> {
-        Ok(match (self, value, now) {
-            (Conversion::Digital(conversion), Value::Digital(level), _) => {
+    /// What is written to the signal, as its device takes it. `now` is an axis's
+    /// reading in the device's values.
+    pub fn to_device(&self, value: Value, now: &AxisReading) -> Result<Value, Reason> {
+        Ok(match (self, value) {
+            (Conversion::Digital(conversion), Value::Digital(level)) => {
                 Value::Digital(conversion.to_device(level))
             }
             (
@@ -407,8 +406,7 @@ impl Conversion {
                 Value::AxisCommand(
                     command @ (AxisCommand::MoveTo { .. } | AxisCommand::MoveProfile { .. }),
                 ),
-                Value::Axis(now),
-            ) => Value::AxisCommand(conversion.command(command, &now)?),
+            ) => Value::AxisCommand(conversion.command(command, now)?),
             (
                 Conversion::Axis(conversion),
                 Value::AxisCommand(AxisCommand::MoveBy {
@@ -416,16 +414,14 @@ impl Conversion {
                     speed,
                     acceleration,
                 }),
-                Value::Axis(now),
-            ) => Value::AxisCommand(conversion.command_by(distance, speed, acceleration, &now)?),
+            ) => Value::AxisCommand(conversion.command_by(distance, speed, acceleration, now)?),
             (
                 Conversion::Axis(conversion),
                 Value::AxisCommand(AxisCommand::Speed { speed }),
-                Value::Axis(now),
             ) => Value::AxisCommand(AxisCommand::Speed {
-                speed: conversion.speed(speed, &now)?,
+                speed: conversion.speed(speed, now)?,
             }),
-            (_, other, _) => other,
+            (_, other) => other,
         })
     }
 }

@@ -23,7 +23,7 @@ impl Config {
             features: Vec::new(),
             limits: Vec::new(),
             unit: None,
-            fault_codes: &[],
+            meanings: &[],
         });
         self.initial.push(initial.value());
         self.bindings.push(Binding {

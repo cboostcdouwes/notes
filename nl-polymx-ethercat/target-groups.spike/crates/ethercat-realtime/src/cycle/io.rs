@@ -6,7 +6,7 @@ use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reading,
-    Reason, TargetId, TargetKind, Value,
+    Reason, Role, TargetId, TargetKind, Value,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -98,9 +98,12 @@ pub(crate) struct Target {
     pub limits: Box<[(Quantity, Limits)]>,
     /// Its conversion, with the limits its driver gets.
     pub conversion: Option<(Conversion, Box<[(Quantity, Limits)]>)>,
-    /// Where the last move its axis took ends, in the device's values: what
-    /// [`AxisReading::target`] shows.
-    pub end: Option<i32>,
+    /// The members of its axis's group, for the target that takes the axis's commands. Empty for
+    /// any other.
+    pub members: Box<[(Role, TargetId)]>,
+    /// For what an axis reports: the target that takes that axis's commands, and what this one
+    /// is of the axis.
+    pub member_of: Option<(TargetId, Role)>,
     /// One turn in the device's values, for a rotary axis.
     pub turn: Option<i32>,
     /// What its axis can be used for.
@@ -120,15 +123,12 @@ pub(crate) struct Core {
 
 /// A move by a distance as the move to the position it ends at: from where the axis's last move
 /// ends, or from its position. Every other value as it is.
-fn absolute(value: Value, now: Value) -> Result<Value, Reason> {
-    let (
-        Value::AxisCommand(AxisCommand::MoveBy {
-            distance,
-            speed,
-            acceleration,
-        }),
-        Value::Axis(now),
-    ) = (value, now)
+fn absolute(value: Value, now: AxisReading) -> Result<Value, Reason> {
+    let Value::AxisCommand(AxisCommand::MoveBy {
+        distance,
+        speed,
+        acceleration,
+    }) = value
     else {
         return Ok(value);
     };
@@ -157,23 +157,39 @@ fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
 impl Core {
     /// A target's value as function blocks and clients see it.
     pub fn shown(&self, target: TargetId) -> Value {
-        let value = self.device(target);
-        match &self.targets[usize::from(target)].conversion {
-            Some((conversion, _)) => conversion.from_device(value),
-            None => value,
+        let of = &self.targets[usize::from(target)];
+        let value = of.reading.value;
+        match (&of.conversion, of.member_of) {
+            // Converted as a whole: one member can depend on another, as a speed behind a
+            // linkage on the position.
+            (_, Some((axis, role))) => self.shown_axis(axis).member(role).unwrap_or(value),
+            (Some((conversion, _)), _) => conversion.from_device(value),
+            (None, _) => value,
         }
     }
 
-    /// A target's value in its device's values: its driver's reading, and for an axis where
-    /// its last move ends.
-    fn device(&self, target: TargetId) -> Value {
-        let of = &self.targets[usize::from(target)];
-        match of.reading.value {
-            Value::Axis(reading) => Value::Axis(AxisReading {
-                target: of.end,
-                ..reading
-            }),
-            other => other,
+    /// What an axis reports, as function blocks and clients see it.
+    pub fn shown_axis(&self, axis: TargetId) -> AxisReading {
+        let device = self.device_axis(axis);
+        match &self.targets[usize::from(axis)].conversion {
+            Some((Conversion::Axis(conversion), _)) => conversion.reading(device),
+            _ => device,
+        }
+    }
+
+    /// What an axis reports, in its drive's values. `axis` takes its commands.
+    fn device_axis(&self, axis: TargetId) -> AxisReading {
+        let members = self.targets[usize::from(axis)].members.iter();
+        let readings = members.map(|(role, of)| (*role, self.targets[usize::from(*of)].reading));
+        AxisReading::gathered(readings, self.period)
+    }
+
+    /// Keeps where an axis's last move ends, in its drive's values.
+    fn set_last_move_end(&mut self, axis: TargetId, end: Option<i32>) {
+        let members = self.targets[usize::from(axis)].members.iter();
+        if let Some((_, of)) = members.into_iter().find(|(role, _)| *role == Role::LastMoveEnd) {
+            let of = usize::from(*of);
+            self.targets[of].reading.value = Value::Measurement(end.map(f64::from));
         }
     }
 
@@ -196,13 +212,13 @@ impl Core {
         }
         let limits = &of.limits;
         within(limits, &value)?;
-        let now = self.device(target);
+        let now = self.device_axis(target);
         let Some((conversion, device_limits)) = &of.conversion else {
             let value = absolute(value, now)?;
             within(limits, &value)?;
             return Ok(value);
         };
-        let value = conversion.to_device(value, now)?;
+        let value = conversion.to_device(value, &now)?;
         within(device_limits, &value)?;
         Ok(value)
     }
@@ -210,11 +226,14 @@ impl Core {
     /// Forgets where an axis's last move ends once the axis is neither moving nor standing
     /// ready: homing, switched off or in a fault, it is no longer on its way there.
     pub fn drop_abandoned_ends(&mut self) {
-        for target in &mut self.targets {
-            if let Value::Axis(axis) = target.reading.value
-                && !matches!(axis.state, AxisState::Idle | AxisState::Moving)
-            {
-                target.end = None;
+        for target in 0..self.targets.len() {
+            if self.targets[target].members.is_empty() {
+                continue;
+            }
+            let axis = target as TargetId;
+            let state = self.device_axis(axis).state;
+            if !matches!(state, AxisState::Idle | AxisState::Moving) {
+                self.set_last_move_end(axis, None);
             }
         }
     }
@@ -222,6 +241,7 @@ impl Core {
     /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
     /// [`to_device`](Self::to_device) rejects doesn't reach the owner.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
+        let given = value;
         let value = self.to_device(target, value)?;
         let Binding { owner, local } = self.targets[usize::from(target)].binding;
         match owner {
@@ -241,18 +261,19 @@ impl Core {
                 };
                 slot.device.apply(local, value, &mut io)?;
                 if let Value::AxisCommand(command) = value {
-                    let of = &mut self.targets[usize::from(target)];
                     // A drive that starts over after every turn ends within the turn.
-                    let turn = of.turn;
-                    of.end = match command {
+                    let turn = self.targets[usize::from(target)].turn;
+                    let end = match command {
                         AxisCommand::MoveTo { position, .. }
                         | AxisCommand::MoveProfile { position, .. } => {
                             Some(turn.map_or(position, |turn| position.rem_euclid(turn)))
                         }
                         // A held move still ends where it was going.
-                        AxisCommand::Hold | AxisCommand::Resume => of.end,
+                        AxisCommand::Hold | AxisCommand::Resume => self.device_axis(target).target,
                         _ => None,
                     };
+                    self.set_last_move_end(target, end);
+                    self.targets[usize::from(target)].reading.value = given;
                 }
                 Ok(())
             }
@@ -405,10 +426,8 @@ impl Read for Axis {
     /// `None` while what the axis reports is not known.
     type Reading = Option<AxisReading>;
     fn read(self, io: &Io) -> Option<AxisReading> {
-        match io.value(self.0) {
-            (Value::Axis(reading), known) => known.then_some(reading),
-            _ => unreachable!("an axis handle on another kind of target"),
-        }
+        let (_, known) = io.value(self.0);
+        known.then(|| io.core.borrow().shown_axis(self.0))
     }
 }
 
@@ -472,12 +491,12 @@ mod tests {
     }
 
     /// Standing a little off where its last move ended, as an axis within its position window.
-    fn standing(target: Option<i32>) -> Value {
-        Value::Axis(AxisReading {
+    fn standing(target: Option<i32>) -> AxisReading {
+        AxisReading {
             position: 1040,
             target,
             ..AxisReading::INITIAL
-        })
+        }
     }
 
     #[test]
@@ -493,10 +512,10 @@ mod tests {
 
     #[test]
     fn a_move_by_a_distance_that_ends_beyond_what_a_position_holds_is_out_of_range() {
-        let far = Value::Axis(AxisReading {
+        let far = AxisReading {
             position: i32::MAX - 1,
             ..AxisReading::INITIAL
-        });
+        };
         assert_eq!(absolute(by(2), far), Err(Reason::OutOfRange));
     }
 

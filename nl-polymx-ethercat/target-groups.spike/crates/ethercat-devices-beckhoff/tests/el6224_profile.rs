@@ -121,7 +121,7 @@ fn a_measurements_unit_is_the_one_stated_for_the_sensor() {
     let rig = started();
     let description = &rig.port.description;
     let target = description.target("LevelA").unwrap();
-    assert_eq!(description.targets[usize::from(target)].unit, Some(SENSOR.units[0]));
+    assert_eq!(description.targets[usize::from(target)].unit.as_deref(), Some(SENSOR.units[0]));
 }
 
 #[test]

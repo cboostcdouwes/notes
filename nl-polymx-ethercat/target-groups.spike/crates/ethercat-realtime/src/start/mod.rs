@@ -14,8 +14,8 @@ use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use config::Config;
 use ethercat_port::{
-    AxisFeature, BusState, Description, Limits, Origin, Port, Quantity, Reading, State,
-    TargetId, TargetInfo, port,
+    AxisFeature, BusState, Description, Group, Limits, Origin, Port, Quantity, Reading, Role,
+    State, TargetId, TargetInfo, TargetKind, port,
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -68,6 +68,7 @@ pub fn build<B: Bus>(
         mut devices,
         mut targets,
         initial,
+        groups,
         bindings,
         functions,
         every_cycle,
@@ -108,12 +109,32 @@ pub fn build<B: Bus>(
                 always_known,
                 limits: Box::default(),
                 conversion: None,
-                end: None,
+                members: Box::default(),
+                member_of: None,
                 turn: None,
                 features: Box::default(),
             }
         })
         .collect();
+    for group in &groups {
+        let Some(axis) = group.member(Role::Command) else {
+            continue;
+        };
+        kept[usize::from(axis)].members = group.members.clone().into();
+        let unit = targets[usize::from(axis)].unit.clone();
+        for (role, target) in &group.members {
+            let index = usize::from(*target);
+            if *role != Role::Command {
+                kept[index].member_of = Some((axis, *role));
+            }
+            targets[index].unit = match role {
+                Role::Command | Role::Position | Role::LastMoveEnd => unit.clone(),
+                Role::Speed => unit.as_ref().map(|unit| format!("{unit}/s").into()),
+                Role::Torque => Some("0.1% of rated torque".into()),
+                _ => None,
+            };
+        }
+    }
     for converted in attached {
         let record = &mut kept[usize::from(converted.target)];
         record.conversion = Some((converted.conversion, Box::default()));
@@ -148,7 +169,7 @@ pub fn build<B: Bus>(
         };
         let info = &targets[usize::from(target)];
         let scale = match &kept[usize::from(target)].conversion {
-            None => Some(Linear::new(NonZeroU32::MIN, info.unit.unwrap_or_default())),
+            None => Some(Linear::new(NonZeroU32::MIN, "")),
             Some((Conversion::Axis(conversion), _)) => conversion.proportional(),
             Some((Conversion::Digital(_), _)) => None,
         };
@@ -230,8 +251,10 @@ pub fn build<B: Bus>(
                     errors.extend(missing.iter().map(|feature| {
                         format!("{}: its driver has no {feature:?}", info.name)
                     }));
-                    info.features = has.to_vec();
-                    kept[usize::from(*target)].features = has;
+                    if info.kind == TargetKind::Axis {
+                        info.features = has.to_vec();
+                        kept[usize::from(*target)].features = has;
+                    }
                 }
                 Err(problem) => errors.push(format!("{}: {problem}", info.name)),
             }
@@ -278,9 +301,10 @@ pub fn build<B: Bus>(
         boot_id: std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish(),
-        fingerprint: fingerprint(&targets),
+        fingerprint: fingerprint(&targets, &groups),
         period,
         targets,
+        groups,
         devices: discovered,
         functions,
         ring_mismatches,
@@ -484,21 +508,27 @@ fn undeclared(declared: &[DeviceSlot], discovered: &[Identity]) -> Vec<String> {
         .collect()
 }
 
-/// FNV-1a over the interface: names and kinds. Calibration changes don't lock clients out.
-fn fingerprint(targets: &[TargetInfo]) -> u64 {
+/// FNV-1a over the interface: names, kinds and units, and which targets belong together as what.
+/// Calibration changes don't lock clients out.
+fn fingerprint(targets: &[TargetInfo], groups: &[Group]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for target in targets {
-        for byte in target
-            .name
-            .bytes()
-            .chain([0])
-            .chain(target.kind.name().bytes())
-            .chain([0])
-            .chain(target.unit.unwrap_or("").bytes())
-            .chain([0])
-        {
+    let mut add = |text: &str| {
+        for byte in text.bytes().chain([0]) {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for target in targets {
+        add(&target.name);
+        add(target.kind.name());
+        add(target.unit.as_deref().unwrap_or(""));
+    }
+    for group in groups {
+        add(&group.name);
+        add(group.kind.name());
+        for (role, target) in &group.members {
+            add(role.name());
+            add(&targets[usize::from(*target)].name);
         }
     }
     hash

@@ -1933,3 +1933,7 @@ an authenticate call work, with it returning a write command handle, or would th
 purpose of `Measurement` as opposed to `AnalogOut`? How is the difference between commanded and current position,
 speed and torque apparent in the current design? Spike the grouping on one driver." The spike is a throwaway
 copy, `target-groups.spike/`, on the ECOMODUL driver, built by a subagent.
+
+**The grouping spike's result (2026-12-24).** A subagent converted the ECOMODUL driver and what it needs in
+`target-groups.spike/`; Claude ran its tests again (440 passed, 0 failed, 1 ignored) and counted its changes
+against the trial. Numbers and findings are in its `RESULTS.md`. Not decided.

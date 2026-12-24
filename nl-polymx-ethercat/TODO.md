@@ -34,7 +34,7 @@
 - [x] Front end: design run ([log](frontend.md)); decided 2026-12-23, to be reviewed
 - [ ] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
 - [x] Front end, generic crate in its final form in the trial: pump, client handle, abstractions ([crate](function-blocks.draft/crates/ethercat-frontend/); 2026-12-23); `SharedPort` is in `old/shared-port.rejected/`
-- [ ] Decide: a generic grouping of targets with fewer kinds (asked 2026-12-23); before the gRPC crate
+- [ ] Decide: a generic grouping of targets with fewer kinds (asked 2026-12-23; [spiked](target-groups.spike/RESULTS.md) 2026-12-24); before the gRPC crate
 - [ ] Review the gRPC interface draft ([machine.proto](grpc-interface.draft/machine.proto), [open points](grpc-interface.draft/README.md))
 - [ ] Front end, gRPC crate in its final form in the trial, after that review
 - [ ] Idea: a generated description file of the machine for client authors (git hook), with the hardware setup; not worked out

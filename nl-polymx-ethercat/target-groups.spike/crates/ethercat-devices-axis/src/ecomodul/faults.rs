@@ -8,7 +8,7 @@
 /// the manual gives only as 0x618X.
 ///
 /// Every one of them faults the axis, which drops its power stage.
-pub const ERRORS: [(u32, &str); 29] = [
+pub const ERRORS: [(i32, &str); 29] = [
     (0x5530, "flash, EEPROM or loadware error (A00-A05, A10, A11, A22, A23)"),
     (0x5520, "RAM test error (A12)"),
     (0x6310, "incorrect calibration data (A20)"),

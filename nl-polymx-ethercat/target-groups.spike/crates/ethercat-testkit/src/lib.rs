@@ -4,7 +4,7 @@
 #![deny(unsafe_code)]
 
 use ethercat_port::{
-    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
+    AxisReading, Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
@@ -142,6 +142,15 @@ impl Rig {
     pub fn reading(&self, name: &str) -> Reading {
         let target = self.port.description.target(name).unwrap();
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
+    }
+
+    /// What the axis of this name reports, put together from its group's members.
+    pub fn axis(&self, name: &str) -> AxisReading {
+        let group = self.port.description.group(name);
+        let members = &group.unwrap_or_else(|| panic!("no group {name}")).members;
+        let state = self.state.as_ref().expect("stepped at least once");
+        let readings = members.iter().map(|(role, of)| (*role, state.readings[usize::from(*of)]));
+        AxisReading::gathered(readings, state.period)
     }
 
     /// The function block of this name, as an outcome names it.

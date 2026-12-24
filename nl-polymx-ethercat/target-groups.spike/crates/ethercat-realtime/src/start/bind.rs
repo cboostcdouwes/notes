@@ -3,7 +3,10 @@
 
 use std::time::Duration;
 use crate::device::Local;
-use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value};
+use ethercat_port::{
+    AxisCommand, AxisReading, AxisState, Group, GroupKind, Limits, Origin, Quantity, Role,
+    TargetId, TargetInfo, TargetKind, Value,
+};
 
 /// A named signal of a device: its name and what wires it to the device, in the device's own
 /// terms (a channel, a port, an axis).
@@ -44,6 +47,8 @@ pub struct Binder<'a, W> {
     /// Every target declared so far, by any device.
     pub(crate) targets: &'a mut Vec<TargetInfo>,
     pub(crate) initial: &'a mut Vec<Value>,
+    /// Every group declared so far, by any device.
+    pub(crate) groups: &'a mut Vec<Group>,
     /// This device's targets, by its own numbering.
     pub(crate) own: Vec<TargetId>,
 }
@@ -88,8 +93,80 @@ impl<'a, W> Binder<'a, W> {
             .collect()
     }
 
-    /// Declares the target of one entry. Every entry needs exactly one.
+    /// Declares the axis of one entry: the target that takes its commands, which the answer
+    /// names, and a target for each thing the axis reports, all in one group. `reports` is what
+    /// the driver reports beyond what every axis does: its torque, its safe-torque-off input.
+    /// The driver sets them all at once with [`DeviceIo::report_axis`](crate::DeviceIo).
+    pub fn axis(
+        &mut self,
+        entry: Entry<W>,
+        reports: &[Role],
+        fault_codes: &'static [(i32, &'static str)],
+    ) -> Result<Local, String> {
+        let off = Value::AxisCommand(AxisCommand::Disable);
+        let axis = self.wired(entry, TargetKind::Axis, off)?;
+        let name = &self.signals[entry.index].name;
+        let mut members = vec![(Role::Command, self.own[usize::from(axis)])];
+        let always = [
+            Role::State,
+            Role::Position,
+            Role::Speed,
+            Role::LastMoveEnd,
+            Role::Held,
+            Role::FaultCode,
+        ];
+        for role in always.iter().chain(reports) {
+            let initial = AxisReading::INITIAL.member(*role).unwrap_or(Value::Digital(false));
+            let local = self.declare(
+                TargetInfo {
+                    name: format!("{name}.{}", role.name()),
+                    kind: match initial {
+                        Value::Digital(_) => TargetKind::DigitalIn,
+                        Value::Number(_) => TargetKind::NumberIn,
+                        _ => TargetKind::Measurement,
+                    },
+                    // The cycle keeps where the last move ends.
+                    origin: match role {
+                        Role::LastMoveEnd => Origin::Virtual,
+                        _ => Origin::Wired,
+                    },
+                    device: Some(self.position),
+                    features: Vec::new(),
+                    limits: Vec::new(),
+                    unit: None,
+                    meanings: match role {
+                        Role::State => &AxisState::MEANINGS,
+                        Role::FaultCode => fault_codes,
+                        _ => &[],
+                    },
+                },
+                initial,
+            );
+            members.push((*role, self.own[usize::from(local)]));
+        }
+        self.groups.push(Group {
+            name: name.clone(),
+            kind: GroupKind::Axis,
+            members,
+        });
+        Ok(axis)
+    }
+
+    /// Declares the target of one entry. Every entry needs exactly one. An axis is declared with
+    /// [`axis`](Self::axis).
     pub fn target(
+        &mut self,
+        entry: Entry<W>,
+        kind: TargetKind,
+        initial: Value,
+    ) -> Result<Local, String> {
+        if kind == TargetKind::Axis {
+            return Err(entry.error("an axis is more than one target"));
+        }
+        self.wired(entry, kind, initial)
+    }
+
+    fn wired(
         &mut self,
         entry: Entry<W>,
         kind: TargetKind,
@@ -117,7 +194,7 @@ impl<'a, W> Binder<'a, W> {
                 features: Vec::new(),
                 limits: Vec::new(),
                 unit: None,
-                fault_codes: &[],
+                meanings: &[],
             },
             initial,
         ))
@@ -130,16 +207,10 @@ impl<'a, W> Binder<'a, W> {
         self.targets[usize::from(id)].limits.push((quantity, limits));
     }
 
-    /// States what the fault codes a declared target reports mean, by code.
-    pub fn fault_codes(&mut self, target: Local, codes: &'static [(u32, &'static str)]) {
-        let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].fault_codes = codes;
-    }
-
     /// States the unit of a declared target's values.
     pub fn unit(&mut self, target: Local, unit: &'static str) {
         let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].unit = Some(unit);
+        self.targets[usize::from(id)].unit = Some(unit.into());
     }
 
     /// Declares a condition of the device as a whole: something it reports as going on, such as
@@ -168,7 +239,7 @@ impl<'a, W> Binder<'a, W> {
                 features: Vec::new(),
                 limits: Vec::new(),
                 unit: None,
-                fault_codes: &[],
+                meanings: &[],
             },
             Value::Digital(false),
         )
