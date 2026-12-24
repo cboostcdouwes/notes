@@ -2,7 +2,7 @@
 //! through the typed handles the configuration gave out.
 
 use super::convert::Conversion;
-use crate::device::{DeviceIo, DeviceSlot, Local, SdoAccess};
+use crate::device::{DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reading,
@@ -102,6 +102,9 @@ pub(crate) struct Target {
     pub turn: Option<i32>,
     /// What its axis can be used for.
     pub features: Box<[AxisFeature]>,
+    /// The targets that hold the speed and the acceleration of its axis's moves
+    /// ([`ethercat_port::axis_part`]), where the axis takes moves.
+    pub move_settings: Option<(TargetId, TargetId)>,
 }
 
 /// Everything a function's [`Io`] reaches. The cycle borrows it for its own steps and lets go
@@ -118,22 +121,13 @@ pub(crate) struct Core {
 /// A move by a distance as the move to the position it ends at: from where the axis's last move
 /// ends, or from its position. Every other value as it is.
 fn absolute(value: Value, now: Value) -> Result<Value, Reason> {
-    let (
-        Value::AxisCommand(AxisCommand::MoveBy {
-            distance,
-            speed,
-            acceleration,
-        }),
-        Value::Axis(now),
-    ) = (value, now)
+    let (Value::AxisCommand(AxisCommand::MoveBy { distance }), Value::Axis(now)) = (value, now)
     else {
         return Ok(value);
     };
     let from = now.target.unwrap_or(now.position);
     Ok(Value::AxisCommand(AxisCommand::MoveTo {
         position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
-        speed,
-        acceleration,
         direction: None,
     }))
 }
@@ -204,6 +198,41 @@ impl Core {
         Ok(value)
     }
 
+    /// What a move of this axis is made with now: its two settings, as its driver takes them.
+    /// A setting that holds none refuses the move. So does one that is outside what the driver
+    /// takes once converted.
+    fn move_rates(&self, axis: TargetId) -> Result<MoveRates, Reason> {
+        let of = &self.targets[usize::from(axis)];
+        let (speed, acceleration) = of.move_settings.ok_or(Reason::NoSuchCommand)?;
+        // A setting of 0 is none: the machine stated no highest value to start it from, and
+        // nothing was written to it.
+        let set = |setting: TargetId| match self.targets[usize::from(setting)].reading.value {
+            Value::Number(number) => u32::try_from(number).ok().filter(|set| *set > 0),
+            _ => None,
+        };
+        let speed = set(speed).ok_or(Reason::Axis(AxisRefusal::SpeedNotStated))?;
+        let acceleration =
+            set(acceleration).ok_or(Reason::Axis(AxisRefusal::AccelerationNotStated))?;
+        let (rates, limits) = match (&of.conversion, self.device(axis)) {
+            (Some((Conversion::Axis(conversion), limits)), Value::Axis(now)) => {
+                let rate = |rate: u32| conversion.rate(rate, &now);
+                ((rate(speed)?, rate(acceleration)?), limits)
+            }
+            _ => ((speed, acceleration), &of.limits),
+        };
+        let within = |quantity: Quantity, rate: u32| {
+            let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
+            of_quantity.into_iter().all(|(_, limits)| limits.contains(rate.into()))
+        };
+        if !within(Quantity::Speed, rates.0) || !within(Quantity::Acceleration, rates.1) {
+            return Err(Reason::OutOfRange);
+        }
+        Ok(MoveRates {
+            speed: rates.0,
+            acceleration: rates.1,
+        })
+    }
+
     /// Forgets where an axis's last move ends once the axis is neither moving nor standing
     /// ready: homing, switched off or in a fault, it is no longer on its way there.
     pub fn drop_abandoned_ends(&mut self) {
@@ -220,6 +249,10 @@ impl Core {
     /// [`to_device`](Self::to_device) rejects doesn't reach the owner.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
         let value = self.to_device(target, value)?;
+        let move_rates = match value {
+            Value::AxisCommand(AxisCommand::MoveTo { .. }) => Some(self.move_rates(target)?),
+            _ => None,
+        };
         let Binding { owner, local } = self.targets[usize::from(target)].binding;
         match owner {
             Owner::Device(device) => {
@@ -235,6 +268,7 @@ impl Core {
                         slot: device as u16,
                         position: slot.position,
                     },
+                    move_rates,
                 };
                 slot.device.apply(local, value, &mut io)?;
                 if let Value::AxisCommand(command) = value {
@@ -242,8 +276,7 @@ impl Core {
                     // A drive that starts over after every turn ends within the turn.
                     let turn = of.turn;
                     of.end = match command {
-                        AxisCommand::MoveTo { position, .. }
-                        | AxisCommand::MoveProfile { position, .. } => {
+                        AxisCommand::MoveTo { position, .. } => {
                             Some(turn.map_or(position, |turn| position.rem_euclid(turn)))
                         }
                         // A held move still ends where it was going.
@@ -435,18 +468,12 @@ mod tests {
     use super::*;
 
     fn by(distance: i32) -> Value {
-        Value::AxisCommand(AxisCommand::MoveBy {
-            distance,
-            speed: Some(7),
-            acceleration: None,
-        })
+        Value::AxisCommand(AxisCommand::MoveBy { distance })
     }
 
     fn to(position: i32) -> Value {
         Value::AxisCommand(AxisCommand::MoveTo {
             position,
-            speed: Some(7),
-            acceleration: None,
             direction: None,
         })
     }

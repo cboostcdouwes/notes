@@ -1,0 +1,230 @@
+# polymx-demos: runs on hardware
+
+## 2026-12-17, bench (a coupler only), `blinker`, shorter periods
+
+This PC, `enp66s0` (`r8169`, 100 Mbit/s), through `ethercat-launch` with `--priority 80`, no core
+isolated. `config/bench.toml` with only `period_us` changed, `--half` set to half a second of
+cycles, about 3.6 s per run, one run per period. The ring has no process data: each cycle's frame
+carries only EtherCrab's read of the coupler's state.
+
+**The card's software interrupt coalescing was on during all of these** (`napi_defer_hard_irqs` 1,
+`gro_flush_timeout` 20000, read from `/sys/class/net/enp66s0/` after the runs), so they are not the
+minimum this PC can do. They are kept for comparison with a run with both at 0.
+
+| Period (µs) | Cycles | Failed exchanges | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|---|
+| 1000 | 3162 | 0 | 0 | 1.000004 ms | 1.27 ms |
+| 250 | 12588 | 0 | 0 | 249.999 µs | 475 µs |
+| 200 | 15643 | 0 | 0 | 199.999 µs | 322 µs |
+| 125 | 25149 | 0 | 3 | 125.014 µs | 463 µs |
+| 100 | 31495 | 0 | 12 | 100.038 µs | 377 µs |
+| 90 | 34903 | 0 | 45 | 90.116 µs | 959 µs |
+| 80 | 39204 | 0 | 101 | 80.206 µs | 1.11 ms |
+| 60 | 18881 | 88 | 43725 | 199.0 µs | 30.3 ms |
+| 40 | 11094 | 111 | 83002 | 339.8 µs | 30.4 ms |
+
+The last two columns come from the states the console saw; it does not see every cycle. A cycle is
+counted as overrun only when a whole period passed before it started, so a cycle up to one period
+late does not show in that column, only in the last one.
+
+- 200 µs is the shortest period that ran without an overrun. 150 µs never started.
+- Even at the periods without overruns single cycles started 0.1 to 0.3 ms late.
+- Below 80 µs the cycle no longer holds its period and exchanges time out (30 ms each).
+
+**Bus starts.** Of 49 starts in these sweeps 9 reached OP, the ones in the table. The others ended in the discovery:
+`timeout: PDU`, `timeout: EEPROM`, or the TX/RX thread ending with `failed to decode raw PDU data
+into type`. Independent of the period, which only takes effect after the start. The notes' `TODO.md`
+has this card's coalescing breaking bus starts on this PC as a known item, with a udev rule that
+does not hold.
+
+## 2026-12-17, the same with the card's coalescing off
+
+`napi_defer_hard_irqs` 0 and `gro_flush_timeout` 0, set by the user and read back before and after.
+Everything else as above. The PC: 12 cores, none isolated, governor `powersave`, `intel_idle`.
+
+**Bus starts.** 30 of 30 reached OP at the first try (9 of 49 with coalescing on).
+
+One run of about 3.6 s per period:
+
+| Period (µs) | Cycles | Failed exchanges | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|---|
+| 1000 | 3173 | 0 | 0 | 1.000002 ms | 1.09 ms |
+| 500 | 6342 | 0 | 0 | 499.999 µs | 633 µs |
+| 250 | 12617 | 0 | 0 | 249.999 µs | 610 µs |
+| 200 | 15796 | 0 | 0 | 200.000 µs | 272 µs |
+| 150 | 21003 | 0 | 1 | 150.007 µs | 475 µs |
+| 125 | 25163 | 0 | 0 | 124.999 µs | 317 µs |
+| 100 | 31588 | 0 | 13 | 100.041 µs | 355 µs |
+| 90 | 34914 | 0 | 45 | 90.116 µs | 305 µs |
+| 80 | 39025 | 0 | 172 | 80.352 µs | 325 µs |
+| 70 | 44839 | 0 | 198 | 70.309 µs | 421 µs |
+| 60 | 52397 | 0 | 176 | 60.201 µs | 331 µs |
+| 50 | 62546 | 0 | 356 | 50.284 µs | 387 µs |
+| 40 | 78659 | 0 | 624 | 40.313 µs | 338 µs |
+| 30 | 98590 | 0 | 6925 | 32.106 µs | 644 µs |
+| 20 | 98614 | 0 | 59187 | 32.000 µs | 836 µs |
+| 10 | 100416 | 0 | 216854 | 31.593 µs | 670 µs |
+
+Runs of 20 s, in the order they were made:
+
+| Period (µs) | Cycles | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|
+| 250 | 82206 | 0 | 249.999 µs | 403 µs |
+| 125 | 164380 | 20 | 125.015 µs | 462 µs |
+| 100 | 205376 | 149 | 100.072 µs | 1.15 ms |
+| 50 | 408438 | 2723 | 50.333 µs | 2.62 ms |
+| 100 | 205187 | 289 | 100.140 µs | 1.32 ms |
+| 50 | 408982 | 2216 | 50.270 µs | 654 µs |
+| 125 | 164376 | 86 | 125.065 µs | 2.20 ms |
+| 200 | 102753 | 6 | 200.011 µs | 700 µs |
+| 150 | 136956 | 81 | 150.088 µs | 3.04 ms |
+| 200 | 102795 | 2 | 200.003 µs | 619 µs |
+| 250 | 82122 | 65 | 250.197 µs | 2.87 ms |
+
+No exchange failed in any of them.
+
+- One cycle on this ring takes about 32 µs: at 20 and 10 µs the cycle runs back to back at that
+  rate. The mean holds the period down to 40 µs.
+- What skips periods is not the period but single cycles that start late, by up to 3 ms, at every
+  period (150, 250 and 50 µs all had one above 2.5 ms in 20 s). The same period gave 0 and 65
+  overruns in two runs. So no period below a few milliseconds is free of skipped periods on this
+  PC as it is. Where the late starts come from is not known.
+
+**The TX/RX thread's priority.** The draft's `ethercat-txrx` thread runs under `SCHED_OTHER`
+(listed with `chrt -p` during a run); only `ethercat-cycle` gets the priority. Three 20 s runs with
+that thread set to `SCHED_FIFO` 79 from outside (`ethercat-launch chrt -f -p 79 <thread>`):
+
+| Period (µs) | Cycles overrun | Longest between two cycles in a row | Without, from the table above |
+|---|---|---|---|
+| 125 | 15 | 464 µs | 20 and 86 |
+| 100 | 58 | 395 µs | 149 and 289 |
+| 50 | 1772 | 468 µs | 2723 and 2216 |
+
+Fewer each time, but one run each against a spread that large does not settle it.
+
+## 2026-12-17, bench (a coupler only), SDO reads through the port's mailbox
+
+`blinker` on `config/bench.toml`, 1 ms period, `--priority 80`, coalescing off; the reads typed as
+`sdo` lines into the console.
+
+| Read | Reply |
+|---|---|
+| Position 0 (the coupler), objects `0x1018:1` and `0x1000:0` | `bus: mailbox: device has no read (subdevice in) mailbox`, in the cycle after the request |
+| Position 1 (nothing there) | `no device at that ring position` |
+| 40 reads of the coupler typed in one cycle | 18 answered as above, 22 refused at once with `the mailbox queue is full` |
+
+Every accepted read got exactly one reply. The cycle ran on: no failed exchange and no overrun in
+either run, longest 1.16 ms between two cycles in a row.
+
+The coupler has no mailbox, and EtherCrab refuses such a read before it sends a frame. So this
+covers the port's queue, the mailbox thread and the reply's way back, and no CoE traffic. On the
+simulated ring the same lines give an object's bytes (`sdo 3 0x1018 2` on `config/machine.toml`:
+the product code) and an abort code for an object the device does not have.
+
+## 2026-12-21, where the late cycle starts come from
+
+Coalescing off, `--priority 80`, 125 µs, 20 s per run. "Busy" is one `SCHED_OTHER` busy-loop
+pinned to each of the 12 cores, started after the thread priorities were set; the TX/RX thread
+set with `chrt -f -p 79` 1.5 s after the start.
+
+| TX/RX thread | Load | Cycles overrun | Longest between two cycles in a row |
+|---|---|---|---|
+| `SCHED_OTHER` | busy | 13140 | 5.18 ms |
+| `SCHED_FIFO` 79 | busy | 4 and 2 | 422 and 315 µs |
+| `SCHED_OTHER` | idle | 34 | 885 µs |
+| `SCHED_FIFO` 79 | idle | 23 | 536 µs |
+
+The same without EtherCAT, a scratch C program: a `SCHED_FIFO` 80 thread wakes every 125 µs at
+an absolute deadline, wakes a second thread through an eventfd and waits for its answer, as the
+cycle thread waits for the TX/RX thread.
+
+| Second thread | Load | Longest round trip | Round trips over 1 ms |
+|---|---|---|---|
+| none (wake-up only) | idle / busy | 156 µs / 38 µs late | 0 / 0 |
+| `SCHED_OTHER` | idle, four runs | 2.8 ms, then 0.30, 0.27, 0.41 ms | 2, then 0 |
+| `SCHED_OTHER` | busy | 5.4 ms | 124 |
+| `SCHED_FIFO` 79 | idle, four runs | 0.29 to 0.39 ms | 0 |
+| `SCHED_FIFO` 79 | busy | 14 µs | 0 |
+
+- **The milliseconds:** every exchange waits for the TX/RX thread, and the draft leaves it under
+  `SCHED_OTHER`. When another runnable task shares its core, it waits for that task's time slice;
+  how often depends on what else the PC runs, hence the spread between runs.
+- **The rest, up to about 0.5 ms, only when the PC is idle:** the busy-loops remove it. That fits the
+  wake-up of idle cores: C2 and C3 on this CPU list 151 and 1034 µs exit latency, governor
+  `powersave`. Not confirmed: holding `/dev/cpu_dma_latency` at 0 needs root.
+- Not shown to matter: `ksoftirqd/4` (the card's interrupt is on CPU 4; busy-loops everywhere but CPU 4
+  still gave milliseconds while the TX/RX thread was `SCHED_OTHER`) and the `async-io` thread
+  (realtime as well, no change). Both checks predate the fix to the measurement and were not
+  repeated with it.
+- The earlier TX/RX-thread check above ran without load, so it saw mostly the idle part.
+
+**Idle-state wake-ups confirmed** (the user, 2026-12-21, as root): the scratch program with a
+`SCHED_FIFO` second thread and `/dev/cpu_dma_latency` held at 0, PC idle: longest round trip
+88.8 µs, none over 0.1 ms (0.27 to 0.41 ms without). Wake-ups: 3 over 0.1 ms, longest 255 µs.
+
+**With the TX/RX thread under `SCHED_FIFO`** (`EthercrabBus::open` takes the cycle thread's
+priority, 80 here; nothing set from outside), same runs:
+
+| Load | Cycles overrun | Longest between two cycles in a row |
+|---|---|---|
+| busy | 27 | 533 µs |
+| idle | 13 | 348 µs |
+
+**What is left, split per part of the cycle** (2026-12-21): a copy of the draft in the scratchpad,
+not in the notes, measured per cycle how late the cycle thread woke, how long the exchange took
+(`Bus::exchange`, normally about 30 µs) and the rest of the cycle. 125 µs, 20 s per run, TX/RX
+thread realtime as above; "CPU 4" is both threads pinned to the core the card's interrupt is on.
+
+| Load | Threads | Cycles overrun | Exchanges over 0.1 ms | Longest exchange | Wake-ups over 0.1 ms | Longest gap |
+|---|---|---|---|---|---|---|
+| busy | anywhere | 62, 7 | 560, 491 | 406, 359 µs | 12, 0 | 493, 360 µs |
+| busy | CPU 4 | 1, 0 | 131, 236 | 275, 219 µs | 0, 28 | 276, 327 µs |
+| idle | anywhere | 12, 55 | 312, 981 | 561, 442 µs | 470, 36 | 562, 444 µs |
+| idle | CPU 4 | 10, 41 | 728, 695 | 324, 326 µs | 42, 62 | 417, 431 µs |
+
+The rest of the cycle stayed under 0.2 ms in every run. The card's own interrupt moderation is
+off (`ethtool -c`: `rx-usecs 0`, `rx-frames 1`).
+
+- Most of what is left is the exchange: the frame's way back through the card's interrupt, the
+  kernel's receive work on CPU 4, the TX/RX thread and the wake-up of the cycle thread.
+- With busy cores, keeping it all on one core cut the overruns to 0 and 1: wake-ups across cores
+  cost part of it.
+- With idle cores, pinning does not help: the core itself has to wake up, which fits the
+  idle-state result above.
+- Left over pinned and busy: exchanges and wake-ups up to about 0.3 ms, a few hundred per 20 s.
+  The probe without a card shows the same order. Where in the kernel needs tracing as root.
+
+**The same, idle, with `/dev/cpu_dma_latency` held at 0** (by the user, as root, during the runs):
+
+| Threads | Cycles overrun | Exchanges over 0.1 ms | Over 0.2 ms | Longest exchange | Wake-ups over 0.1 ms | Longest gap |
+|---|---|---|---|---|---|---|
+| CPU 4 | 0, 3, 0 | 743, 774, 749 | 2, 23, 13 | 231, 348, 220 µs | 8, 6, 3 | 280, 350, 244 µs |
+| anywhere | 2 | 784 | 7 | 372 µs | 2 | 373 µs |
+
+- Blocking the deep idle states takes the PC idle to what busy cores gave: overruns 0 to 3 at
+  125 µs. Pinning adds little once the cores don't sleep.
+- About 750 exchanges per 20 s (about 37 a second) take just over 0.1 ms in every run, with or
+  without pinning: a steady share, mostly under 0.2 ms. Not looked into.
+
+## 2026-12-24, bench (a coupler only), `client_latency`
+
+From a gRPC client on this PC giving a command to it seeing the change the command caused. The
+coalescing off, the build optimized, `config/bench.toml`; for the last row a copy with a 10 ms
+period. Times in ms.
+
+| Run | Rounds | Least | Median | Mean | 99% | Most |
+|---|---|---|---|---|---|---|
+| 1 ms, simulated ring | 2000 | 0.116 | 0.795 | 0.803 | 1.729 | 2.090 |
+| 1 ms, bench | 2000 | 0.110 | 0.706 | 0.723 | 1.455 | 1.643 |
+| 1 ms, bench, `--priority 80` | 2000 | 0.102 | 0.679 | 0.684 | 1.331 | 1.633 |
+| the same again | 2000 | 0.110 | 0.766 | 0.773 | 1.508 | 1.621 |
+| 10 ms, bench, `--priority 80` | 1000 | 0.272 | 5.955 | 5.884 | 10.989 | 11.361 |
+
+- The change was always of the cycle that applied the command, and the client saw it 0.01 ms after
+  the outcome or less, on average.
+- The commands are spread evenly over the cycle, so half a period of the mean is waiting for the
+  next cycle. The rest is 0.2 to 0.3 ms at 1 ms and 0.9 ms at 10 ms. A read, which waits for no
+  cycle, took 0.14 to 0.17 ms on average on the bench at 1 ms and 0.62 ms at 10 ms.
+- The two runs with `--priority 80` differ as much from each other as from the one without it.
+- Not in the times: an output, a wire and an input. Client and server are in one process, and the
+  client is written in Rust, so these are not the times of the Python client.

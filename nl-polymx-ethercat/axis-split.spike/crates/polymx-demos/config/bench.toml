@@ -1,0 +1,9 @@
+# The bench on a development PC: a coupler and nothing behind it. For the demonstrations that use
+# virtual signals only. A ring that holds anything else is refused.
+
+machine = "polymx-demos-bench"
+period_us = 1000
+
+[[device]]
+position = 0
+model = "EK1100"

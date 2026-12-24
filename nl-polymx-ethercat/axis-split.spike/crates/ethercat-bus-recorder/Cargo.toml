@@ -1,0 +1,21 @@
+[package]
+name = "ethercat-bus-recorder"
+description = "One-off tool, not part of the server: records what the realtime part asks of a ring and what the ring answers, and compares two such recordings"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["ethercrab"]
+# The real ring, for `record --interface`. Off, the tool records the simulated ring only.
+ethercrab = ["ethercat-realtime/ethercrab"]
+
+[dependencies]
+ethercat-realtime.workspace = true
+ethercat-machine-file.workspace = true
+polymx-machine = { path = "../polymx-machine" }
+
+[dev-dependencies]
+ethercat-port.workspace = true
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
+ethercat-testkit = { path = "../ethercat-testkit" }

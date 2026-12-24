@@ -1,9 +1,9 @@
 //! Virtual signals: signals no terminal backs, which function blocks and clients talk to each
 //! other through. To the cycle one is a target whose reading is the whole of it.
 
-use super::io::{Binding, Io, Owner, Read, Set, digital, handle_id, number, sealed};
+use super::io::{Binding, Io, Limited, Owner, Read, Set, digital, handle_id, number, sealed};
 use crate::start::config::Config;
-use ethercat_port::{Origin, TargetId, TargetInfo, TargetKind, Value};
+use ethercat_port::{Origin, Reason, TargetId, TargetInfo, TargetKind, Value};
 
 impl Config {
     /// Makes a signal no terminal backs, starting at `initial`: a level (`bool`) or a number
@@ -144,9 +144,16 @@ impl Read for VirtualNumber {
 
 impl Set for VirtualNumber {
     type Value = i32;
-    type Done = ();
-    fn set(self, io: &Io, number: i32) {
+    /// The cycle refuses a number outside the limits the machine states for the signal. One
+    /// without limits takes every number.
+    type Done = Result<(), Reason>;
+    fn set(self, io: &Io, number: i32) -> Result<(), Reason> {
         io.write(self.0, Value::Number(number))
-            .expect("a virtual signal takes every number");
+    }
+}
+
+impl Limited for VirtualNumber {
+    fn target(self) -> TargetId {
+        self.0
     }
 }

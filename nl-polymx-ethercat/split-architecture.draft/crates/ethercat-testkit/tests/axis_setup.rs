@@ -1,9 +1,10 @@
 //! What the machine states about an axis with `Config::configure`, against a driver defined
 //! here that keeps no reference and has the features a test gives it.
 
+use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisReading, AxisRefusal, Direction, Outcome, Reason, TargetKind,
-    Value,
+    AxisCommand, AxisFeature, AxisReading, AxisRefusal, Direction, Limits, Outcome, Quantity,
+    Reason, TargetKind, Value,
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
@@ -82,10 +83,15 @@ impl SimDevice for SimPlain {
     fn exchange(&mut self, _outputs: &[u8], _inputs: &mut [u8], _period: Duration) {}
 }
 
-/// The axis on a driver that has `had`, with each of `stated` stated for it, in that order.
-fn start(
+/// The highest speed and acceleration the test's machine states for the axis.
+const HIGHEST: [(Quantity, i64); 2] = [(Quantity::Speed, 100), (Quantity::Acceleration, 1000)];
+
+/// The axis on a driver that has `had`, with each of `stated` stated for it, in that order,
+/// and the highest of each of `highest`.
+fn start_stating(
     had: &'static [AxisFeature],
     stated: &[AxisSetup],
+    highest: &[(Quantity, i64)],
 ) -> Result<Rig, StartError> {
     let mut config = Config::new("plain", Duration::from_millis(1));
     config.device(0, MODEL, Having(had), (), vec![Signal::new(AXIS, ())]);
@@ -93,7 +99,15 @@ fn start(
     for setup in stated {
         config.configure(axis, setup.clone());
     }
+    for (quantity, highest) in highest {
+        config.limit(axis, *quantity, Limits::between(1, *highest));
+    }
     Rig::start(config, ring![SimPlain])
+}
+
+/// The same, with the highest speed and acceleration of [`HIGHEST`].
+fn start(had: &'static [AxisFeature], stated: &[AxisSetup]) -> Result<Rig, StartError> {
+    start_stating(had, stated, &HIGHEST)
 }
 
 /// The configuration's problems that name the axis.
@@ -117,15 +131,9 @@ fn outcome(rig: &mut Rig, command: AxisCommand) -> Option<Outcome> {
 
 const MOVE_TO: AxisCommand = AxisCommand::MoveTo {
     position: 10,
-    speed: None,
-    acceleration: None,
     direction: None,
 };
-const MOVE_BY: AxisCommand = AxisCommand::MoveBy {
-    distance: 10,
-    speed: None,
-    acceleration: None,
-};
+const MOVE_BY: AxisCommand = AxisCommand::MoveBy { distance: 10 };
 const LACKED: Option<Outcome> = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
 use AxisFeature::{Positioning, Speed, Torque};
@@ -163,8 +171,6 @@ fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
     let mut rig = start(&[Positioning], &[]).unwrap();
     let round = AxisCommand::MoveTo {
         position: 10,
-        speed: None,
-        acceleration: None,
         direction: Some(Direction::Positive),
     };
     let not_rotary = Reason::Axis(AxisRefusal::NotRotary);
@@ -232,4 +238,55 @@ fn the_description_shows_the_features_an_axis_is_used_for() {
     };
     assert_eq!(shown(&[]), [Positioning, Speed]);
     assert_eq!(shown(&[used_for(&[Speed])]), [Speed]);
+}
+
+// -- the speed and the acceleration of an axis's moves --
+
+fn setting(part: &str) -> String {
+    format!("{AXIS}.{part}")
+}
+
+#[test]
+fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written() {
+    let refusals = [
+        (MOVE_SPEED, Quantity::Acceleration, AxisRefusal::SpeedNotStated),
+        (MOVE_ACCELERATION, Quantity::Speed, AxisRefusal::AccelerationNotStated),
+    ];
+    for (unset, stated, refusal) in refusals {
+        let mut rig = start_stating(&[Positioning], &[], &[(stated, 100)]).unwrap();
+        let refused = Some(Outcome::Rejected(Reason::Axis(refusal)));
+        assert_eq!(outcome(&mut rig, MOVE_TO), refused, "{unset}");
+        assert_eq!(outcome(&mut rig, MOVE_BY), refused, "{unset}");
+        assert_eq!(rig.command(&setting(unset), Value::Number(5)), Some(Outcome::Applied));
+        assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied), "{unset}");
+    }
+}
+
+#[test]
+fn an_axis_that_takes_no_moves_has_its_two_settings_read_only() {
+    let mut rig = start(&[Speed], &[]).unwrap();
+    for part in [MOVE_SPEED, MOVE_ACCELERATION] {
+        let description = &rig.port.description;
+        let target = description.target(&setting(part)).expect("named after the axis");
+        assert_eq!(description.targets[usize::from(target)].kind, TargetKind::NumberIn, "{part}");
+        let written = rig.command(&setting(part), Value::Number(5));
+        assert_eq!(written, Some(Outcome::Rejected(Reason::ReadOnly)), "{part}");
+    }
+}
+
+#[test]
+fn a_number_held_to_a_quantity_of_an_axis_has_the_limits_the_axis_has_for_it() {
+    let mut config = Config::new("plain", Duration::from_millis(1));
+    config.device(0, MODEL, Having(&[Positioning]), (), vec![Signal::new(AXIS, ())]);
+    let axis = config.axis(AXIS);
+    let wanted = config.virtual_signal("WantedSpeed", 5).client_writable();
+    config.limit_as(wanted, axis, Quantity::Speed);
+    config.limit(axis, Quantity::Speed, Limits::between(1, 100));
+    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    let description = &rig.port.description;
+    let held = &description.targets[usize::from(description.target("WantedSpeed").unwrap())];
+    assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(1, 100)));
+    let beyond = rig.command("WantedSpeed", Value::Number(101));
+    assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(rig.command("WantedSpeed", Value::Number(100)), Some(Outcome::Applied));
 }

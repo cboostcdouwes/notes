@@ -13,10 +13,11 @@ use crate::cycle::io::{
     Axis, Binding, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output,
     Owner,
 };
+use crate::cycle::virtual_signal::VirtualNumber;
 use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
-    TargetInfo, TargetKind, Value,
+    TargetInfo, TargetKind, Value, axis_part,
 };
 use std::time::Duration;
 
@@ -60,6 +61,16 @@ pub struct Refusal(pub &'static str);
 pub(crate) type CycleFunction = Box<dyn FnOnce(Io) -> Box<dyn FnMut(&Io)> + Send>;
 pub(crate) type CommandFunction = Box<dyn FnMut(&Io, &Command) -> Result<(), Refusal> + Send>;
 
+/// The two parts of an axis that hold the speed and the acceleration of its moves
+/// ([`ethercat_port::axis_part`]). The cycle keeps them, so an axis has them whatever its
+/// driver.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MoveSettings {
+    pub axis: TargetId,
+    pub speed: TargetId,
+    pub acceleration: TargetId,
+}
+
 /// The cycle's own target: the last exchange failed.
 pub(crate) const EXCHANGE_FAILED: usize = 0;
 
@@ -80,6 +91,11 @@ pub struct Config {
     pub(crate) stated: Vec<(TargetId, Quantity, Limits)>,
     /// What the machine stated for axes beyond conversion and limits.
     pub(crate) axes: Vec<(TargetId, AxisSetup)>,
+    /// Per axis of a device, its two settings.
+    pub(crate) move_settings: Vec<MoveSettings>,
+    /// Virtual numbers held to the limits of an axis's quantity: the signal, the axis, the
+    /// quantity.
+    pub(crate) limited_as: Vec<(TargetId, TargetId, Quantity)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -118,6 +134,8 @@ impl Config {
             }],
             conversions: Vec::new(),
             axes: Vec::new(),
+            move_settings: Vec::new(),
+            limited_as: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -183,6 +201,13 @@ impl Config {
                     owner: Owner::Device(self.devices.len()),
                     local: local as Local,
                 }));
+                for axis in own.iter().copied() {
+                    if self.targets[usize::from(axis)].kind == TargetKind::Axis {
+                        let [speed, acceleration] = [axis_part::MOVE_SPEED, axis_part::MOVE_ACCELERATION]
+                            .map(|part| self.move_setting(axis, position, part));
+                        self.move_settings.push(MoveSettings { axis, speed, acceleration });
+                    }
+                }
                 let model = model.to_owned();
                 self.devices.push(DeviceSlot {
                     position,
@@ -202,6 +227,29 @@ impl Config {
                 self.errors.push(format!("{at}: {error}"));
             }
         }
+    }
+
+    /// Declares one of an axis's [`MoveSettings`]. The start gives it its limits and its first
+    /// value, once it knows the axis's.
+    fn move_setting(&mut self, axis: TargetId, position: u16, part: &str) -> TargetId {
+        let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
+        self.targets.push(TargetInfo {
+            name,
+            kind: TargetKind::NumberOut,
+            origin: Origin::Virtual,
+            device: Some(position),
+            features: Vec::new(),
+            limits: Vec::new(),
+            unit: None,
+            fault_codes: &[],
+            part_of: Some(axis),
+        });
+        self.initial.push(Value::Number(0));
+        self.bindings.push(Binding {
+            owner: Owner::Reading,
+            local: 0,
+        });
+        (self.targets.len() - 1) as TargetId
     }
 
     /// Lets the machine start on a ring that holds devices nothing declares, for a test bench or
@@ -320,17 +368,19 @@ impl Config {
 
     // -- limits --
 
-    /// States the limits of one quantity of a device's signal, in the unit function blocks and
-    /// clients see it in: the unit of its conversion where it has one. They narrow what the
-    /// signal's driver declared. The description shows them, the cycle rejects a command or a
-    /// function's set outside them, and the driver gets them in the device's values, for a
-    /// backstop of its own.
+    /// States the limits of one quantity of a signal, in the unit function blocks and clients
+    /// see it in: the unit of its conversion where it has one. The description shows them, and
+    /// the cycle rejects a command or a function's set outside them. For a device's signal
+    /// they narrow what its driver declared, and the driver gets them in the device's values,
+    /// for a backstop of its own. A virtual signal that holds a number takes limits of its
+    /// value ([`Quantity::Value`]); its first value has to be within them.
     pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: Limits) {
         let target = handle.target();
         let name = &self.targets[usize::from(target)].name;
-        if !matches!(self.bindings[usize::from(target)].owner, Owner::Device(_)) {
+        let of_a_device = matches!(self.bindings[usize::from(target)].owner, Owner::Device(_));
+        if !of_a_device && quantity != Quantity::Value {
             self.errors
-                .push(format!("{name}: only a device's signal takes limits"));
+                .push(format!("{name}: a virtual signal has limits of its value only"));
             return;
         }
         if self.stated.iter().any(|(of, what, _)| (*of, *what) == (target, quantity)) {
@@ -339,6 +389,12 @@ impl Config {
             return;
         }
         self.stated.push((target, quantity, limits));
+    }
+
+    /// Holds a virtual number to the limits of one quantity of an axis, as they are when the
+    /// machine starts: for a signal through which a position or a speed of that axis is given.
+    pub fn limit_as(&mut self, signal: VirtualNumber, axis: Axis, quantity: Quantity) {
+        self.limited_as.push((signal.id(), axis.id(), quantity));
     }
 
     // -- function blocks --

@@ -261,24 +261,14 @@ impl Value {
         }
     }
 
-    /// Calls `each` for every quantity this value commands: a number, and of an axis's move its position, speed and acceleration, with those of its
-    /// speed changes. A move by a distance commands no position until the cycle has worked it
-    /// out. A speed the axis is to follow counts by its size, either way round.
+    /// Calls `each` for every quantity this value commands: a number, the position of an
+    /// axis's move, and the speed or torque an axis is to follow. A move by a distance commands
+    /// no position until the cycle has worked it out. A speed the axis is to follow counts by
+    /// its size, either way round.
     pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
         match *self {
-            Value::AxisCommand(AxisCommand::MoveTo {
-                position,
-                speed,
-                acceleration,
-                ..
-            }) => {
+            Value::AxisCommand(AxisCommand::MoveTo { position, .. }) => {
                 each(Quantity::Position, position.into());
-                if let Some(speed) = speed {
-                    each(Quantity::Speed, speed.into());
-                }
-                if let Some(acceleration) = acceleration {
-                    each(Quantity::Acceleration, acceleration.into());
-                }
             }
             // Standing still is within any limits of a speed.
             Value::AxisCommand(AxisCommand::Speed { speed }) if speed != 0 => {
@@ -288,33 +278,6 @@ impl Value {
                 each(Quantity::Torque, torque.into());
             }
             Value::Number(number) => each(Quantity::Value, number.into()),
-            Value::AxisCommand(AxisCommand::MoveBy {
-                speed,
-                acceleration,
-                ..
-            }) => {
-                if let Some(speed) = speed {
-                    each(Quantity::Speed, speed.into());
-                }
-                if let Some(acceleration) = acceleration {
-                    each(Quantity::Acceleration, acceleration.into());
-                }
-            }
-            Value::AxisCommand(AxisCommand::MoveProfile {
-                position,
-                speed,
-                acceleration,
-                changes,
-                changes_len,
-            }) => {
-                each(Quantity::Position, position.into());
-                each(Quantity::Speed, speed.into());
-                each(Quantity::Acceleration, acceleration.into());
-                for change in changes.iter().take(changes_len.into()) {
-                    each(Quantity::Position, change.position.into());
-                    each(Quantity::Speed, change.speed.into());
-                }
-            }
             _ => {}
         }
     }
@@ -388,15 +351,6 @@ impl AxisReading {
     };
 }
 
-/// A speed change at an absolute position on the way to the target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct SpeedChange {
-    pub position: i32,
-    pub speed: u32,
-}
-
-pub const MAX_SPEED_CHANGES: usize = 2;
-
 /// Which way round a rotary axis goes to a position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -415,25 +369,21 @@ pub enum AxisCommand {
     /// Switch the power stage off.
     Disable,
     Home,
-    /// Position in the target's unit, speed and acceleration in that unit per second and per
-    /// second squared. `None` asks for the highest speed or acceleration the machine states for
-    /// the axis. `direction` is for a rotary axis: which way round it goes
-    /// there, the shorter way where none is given. On any other axis a direction is refused.
+    /// A move to a position in the target's unit, at the speed and the acceleration the axis's
+    /// two settings hold ([`axis_part`]). Given while a move is under way it replaces that
+    /// move: the axis goes on to this position, at the settings as they are now, without
+    /// stopping. A replacement given before the drive has taken the move before it is refused
+    /// as busy.
+    /// `direction` is for a rotary axis: which way round it goes there, the shorter way where
+    /// none is given. On any other axis a direction is refused.
     MoveTo {
         position: i32,
-        speed: Option<u32>,
-        acceleration: Option<u32>,
         direction: Option<Direction>,
     },
     /// A move by a distance in the target's unit, from where the axis's last move ends
-    /// ([`AxisReading::target`]), or from its position where it has no such end. Speed and
-    /// acceleration as in `MoveTo`. The cycle works out the position; a drive's driver gets a
-    /// `MoveTo`.
-    MoveBy {
-        distance: i32,
-        speed: Option<u32>,
-        acceleration: Option<u32>,
-    },
+    /// ([`AxisReading::target`]), or from its position where it has no such end. Made as
+    /// `MoveTo` is. The cycle works out the position; a drive's driver gets a `MoveTo`.
+    MoveBy { distance: i32 },
     /// Go at a speed, in the target's unit per second, its sign the direction, until another
     /// command. Made to be given anew in any period: the axis follows the last one given, and
     /// only a `Stop` ends it. Zero stands still without ending it.
@@ -441,19 +391,11 @@ pub enum AxisCommand {
     /// Push with a torque, in 0.1% of rated torque, its sign the direction, until another
     /// command. Given and ended as `Speed`.
     Torque { torque: i32 },
-    /// One final target with speed changes on the way; the first `changes_len` entries count.
-    MoveProfile {
-        position: i32,
-        speed: u32,
-        acceleration: u32,
-        changes: [SpeedChange; MAX_SPEED_CHANGES],
-        changes_len: u8,
-    },
     Stop,
-    /// Brake to a standstill and keep the `MoveTo`, `MoveBy` or `MoveProfile` under way for a
-    /// `Resume`. A `Stop` drops it.
+    /// Brake to a standstill and keep the `MoveTo` or `MoveBy` under way for a `Resume`. A
+    /// `Stop` drops it.
     Hold,
-    /// Go on with the held move, to the target it had.
+    /// Go on with the held move, to the target it had, at the speed and the acceleration it had.
     Resume,
     ResetFault,
 }
@@ -468,8 +410,6 @@ pub enum AxisCommand {
 pub enum AxisFeature {
     /// A move to a position or by a distance.
     Positioning,
-    /// A move that changes its speed at positions on its way.
-    MoveProfile,
     /// Following a speed.
     Speed,
     /// Following a torque.
@@ -490,7 +430,6 @@ impl AxisCommand {
             AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. } => {
                 Some(AxisFeature::Positioning)
             }
-            AxisCommand::MoveProfile { .. } => Some(AxisFeature::MoveProfile),
             AxisCommand::Speed { .. } => Some(AxisFeature::Speed),
             AxisCommand::Torque { .. } => Some(AxisFeature::Torque),
         }
@@ -609,16 +548,30 @@ pub enum AxisRefusal {
     NotHeld,
     /// The safety circuit keeps the torque off.
     SafeTorqueOff,
-    /// A move names no speed and the machine states no highest speed for the axis.
+    /// The axis's [`axis_part::MOVE_SPEED`] holds no speed: the machine states no highest
+    /// speed for the axis, and nothing was written to the setting.
     SpeedNotStated,
-    /// A move with speed changes that do not lie in order between its start and its target.
-    InvalidProfile,
+    /// The axis's [`axis_part::MOVE_ACCELERATION`] holds none, likewise.
+    AccelerationNotStated,
     /// A move names a direction and the axis is not rotary.
     // Provisional name.
     NotRotary,
     /// The driver could not verify at the start how the drive is set up, so nothing that
     /// moves the axis is taken.
     SetupUnverified,
+}
+
+/// The parts every axis that takes moves has beside its conditions, the same on every drive:
+/// the signal named `<axis>.<part>`, a number a client or a function block writes. The cycle
+/// keeps them, not the axis's driver.
+pub mod axis_part {
+    /// The speed the axis's moves are made at, in the axis's unit per second. It starts at the
+    /// highest speed the machine states for the axis, or at 0, which is none, where it states
+    /// no highest. A write is for the moves given after it; a move under way keeps its speed.
+    pub const MOVE_SPEED: &str = "move_speed";
+    /// The acceleration and the deceleration the axis's moves are made with, in the axis's
+    /// unit per second squared. As [`MOVE_SPEED`] otherwise.
+    pub const MOVE_ACCELERATION: &str = "move_acceleration";
 }
 
 /// The codes of the conditions an axis can have, the same on every drive: an axis's condition
@@ -632,13 +585,6 @@ pub mod axis_condition {
     pub const POWER_LOST: &str = "power_lost";
     /// The last homing run failed; lasts until the next one starts.
     pub const HOMING_FAILED: &str = "homing_failed";
-    /// A move with speed changes was given up because the axis passed several of them in one
-    /// period. Like the next two it lasts until the axis is homed.
-    pub const SPEED_CHANGES_SKIPPED: &str = "speed_changes_skipped";
-    /// Given up because the axis passed a change before the drive had taken the one before it.
-    pub const SPEED_CHANGE_TOO_EARLY: &str = "speed_change_too_early";
-    /// Given up because the axis reached its target with changes still to make.
-    pub const TARGET_BEFORE_SPEED_CHANGES: &str = "target_before_speed_changes";
     /// The drive did not take a command in time, so the axis gave it up: a home, a move or a
     /// followed setpoint until the axis is homed, an `Enable` until the next one.
     pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
@@ -684,22 +630,18 @@ mod tests {
     }
 
     #[test]
-    fn a_move_commands_its_position_and_the_speed_and_acceleration_it_gives() {
-        let quantities = |value: Value| {
+    fn a_move_to_a_position_commands_that_position_and_a_move_by_a_distance_none() {
+        let quantities = |command: AxisCommand| {
             let mut found = Vec::new();
-            value.quantities(|quantity, amount| found.push((quantity, amount)));
+            Value::AxisCommand(command).quantities(|quantity, amount| found.push((quantity, amount)));
             found
         };
-        let given = Value::AxisCommand(AxisCommand::MoveTo {
+        let to = AxisCommand::MoveTo {
             position: 20,
-            speed: Some(100),
-            acceleration: None,
             direction: None,
-        });
-        assert_eq!(
-            quantities(given),
-            [(Quantity::Position, 20), (Quantity::Speed, 100)]
-        );
-        assert_eq!(quantities(Value::AxisCommand(AxisCommand::Stop)), []);
+        };
+        assert_eq!(quantities(to), [(Quantity::Position, 20)]);
+        assert_eq!(quantities(AxisCommand::MoveBy { distance: 20 }), []);
+        assert_eq!(quantities(AxisCommand::Stop), []);
     }
 }

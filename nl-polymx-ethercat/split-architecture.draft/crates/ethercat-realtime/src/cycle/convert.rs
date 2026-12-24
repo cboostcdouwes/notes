@@ -8,7 +8,7 @@
 
 use super::io::{Axis, Input, Output};
 use ethercat_port::{
-    AxisCommand, AxisReading, Direction, Limits, Quantity, Reason, SpeedChange, TargetId, Value,
+    AxisCommand, AxisReading, Direction, Limits, Quantity, Reason, TargetId, Value,
 };
 use std::num::NonZeroU32;
 
@@ -31,10 +31,14 @@ pub trait AxisConversion: Send + 'static {
     fn reading(&self, device: AxisReading) -> AxisReading;
 
     /// A move as a function block or a client gives it, to the move the drive gets. `now` is
-    /// the drive's last reading, in the drive's values. Called for `MoveTo` and `MoveProfile`
-    /// only: a move by a distance goes to `command_by`, every other command reaches the drive
-    /// as given.
+    /// the drive's last reading, in the drive's values. Called for `MoveTo` only: a move by a
+    /// distance goes to `command_by`, every other command reaches the drive as given.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
+
+    /// The speed or the acceleration a move is made with, in the conversion's unit per second
+    /// or per second squared, to the drive's. `now` as for `command`. Called with the axis's
+    /// two settings for every move.
+    fn rate(&self, rate: u32, now: &AxisReading) -> Result<u32, Reason>;
 
     /// A speed the axis is to follow, in the conversion's unit per second, to the drive's.
     /// `now` as for `command`: where the speed depends on the position, as behind a linkage,
@@ -44,19 +48,11 @@ pub trait AxisConversion: Send + 'static {
     /// A move by a distance in the conversion's unit, to the `MoveTo` the drive gets. As given
     /// here it ends the distance from where `reading` shows the axis's last move to end, or
     /// from its position: right for every conversion whose position doesn't wrap.
-    fn command_by(
-        &self,
-        distance: i32,
-        speed: Option<u32>,
-        acceleration: Option<u32>,
-        now: &AxisReading,
-    ) -> Result<AxisCommand, Reason> {
+    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason> {
         let shown = self.reading(*now);
         let from = shown.target.unwrap_or(shown.position);
         let to = AxisCommand::MoveTo {
             position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
-            speed,
-            acceleration,
             direction: None,
         };
         self.command(to, now)
@@ -134,11 +130,6 @@ impl Linear {
         i32::try_from(scaled(position, self.device, self.units)).map_err(|_| Reason::OutOfRange)
     }
 
-    fn rate(&self, rate: u32) -> Result<u32, Reason> {
-        let device = scaled(rate.into(), self.device, self.units);
-        u32::try_from(device).map_err(|_| Reason::OutOfRange)
-    }
-
     /// A position or a speed of the drive, in units. Its size is at most the drive's value's
     /// wherever there is at least one drive unit per unit; beyond an `i32` it stops at the end.
     fn shown(&self, device: i32) -> i32 {
@@ -167,40 +158,17 @@ impl AxisConversion for Linear {
 
     fn command(&self, command: AxisCommand, _now: &AxisReading) -> Result<AxisCommand, Reason> {
         Ok(match command {
-            AxisCommand::MoveTo {
-                position,
-                speed,
-                acceleration,
-                direction,
-            } => AxisCommand::MoveTo {
+            AxisCommand::MoveTo { position, direction } => AxisCommand::MoveTo {
                 position: self.position(position.into())?,
-                speed: speed.map(|speed| self.rate(speed)).transpose()?,
-                acceleration: acceleration.map(|rate| self.rate(rate)).transpose()?,
                 direction,
             },
-            AxisCommand::MoveProfile {
-                position,
-                speed,
-                acceleration,
-                mut changes,
-                changes_len,
-            } => {
-                for change in changes.iter_mut().take(usize::from(changes_len)) {
-                    *change = SpeedChange {
-                        position: self.position(change.position.into())?,
-                        speed: self.rate(change.speed)?,
-                    };
-                }
-                AxisCommand::MoveProfile {
-                    position: self.position(position.into())?,
-                    speed: self.rate(speed)?,
-                    acceleration: self.rate(acceleration)?,
-                    changes,
-                    changes_len,
-                }
-            }
             other => other,
         })
+    }
+
+    fn rate(&self, rate: u32, _now: &AxisReading) -> Result<u32, Reason> {
+        let device = scaled(rate.into(), self.device, self.units);
+        u32::try_from(device).map_err(|_| Reason::OutOfRange)
     }
 
     fn proportional(&self) -> Option<Linear> {
@@ -313,12 +281,7 @@ impl AxisConversion for Rotary {
 
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason> {
         match command {
-            AxisCommand::MoveTo {
-                position,
-                speed,
-                acceleration,
-                direction,
-            } => {
+            AxisCommand::MoveTo { position, direction } => {
                 let counted = i64::from(self.scale.reading(*now).position);
                 let ahead = (i64::from(position) - counted).rem_euclid(self.turn);
                 let back = ahead - self.turn;
@@ -331,30 +294,24 @@ impl AxisConversion for Rotary {
                 };
                 Ok(AxisCommand::MoveTo {
                     position: self.scale.position(counted + distance)?,
-                    speed: speed.map(|speed| self.scale.rate(speed)).transpose()?,
-                    acceleration: acceleration.map(|rate| self.scale.rate(rate)).transpose()?,
                     // The drive gets the way round as the position it is to count to.
                     direction: None,
                 })
             }
-            // A speed change at a position has no one meaning on a position that starts over.
-            AxisCommand::MoveProfile { .. } => Err(Reason::Device("unsupported")),
             other => Ok(other),
         }
+    }
+
+    fn rate(&self, rate: u32, now: &AxisReading) -> Result<u32, Reason> {
+        self.scale.rate(rate, now)
     }
 
     fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason> {
         self.scale.speed(speed, now)
     }
 
-    fn command_by(
-        &self,
-        distance: i32,
-        speed: Option<u32>,
-        acceleration: Option<u32>,
-        now: &AxisReading,
-    ) -> Result<AxisCommand, Reason> {
-        self.scale.command_by(distance, speed, acceleration, now)
+    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason> {
+        self.scale.command_by(distance, now)
     }
 
     fn limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
@@ -404,20 +361,14 @@ impl Conversion {
             }
             (
                 Conversion::Axis(conversion),
-                Value::AxisCommand(
-                    command @ (AxisCommand::MoveTo { .. } | AxisCommand::MoveProfile { .. }),
-                ),
+                Value::AxisCommand(command @ AxisCommand::MoveTo { .. }),
                 Value::Axis(now),
             ) => Value::AxisCommand(conversion.command(command, &now)?),
             (
                 Conversion::Axis(conversion),
-                Value::AxisCommand(AxisCommand::MoveBy {
-                    distance,
-                    speed,
-                    acceleration,
-                }),
+                Value::AxisCommand(AxisCommand::MoveBy { distance }),
                 Value::Axis(now),
-            ) => Value::AxisCommand(conversion.command_by(distance, speed, acceleration, &now)?),
+            ) => Value::AxisCommand(conversion.command_by(distance, &now)?),
             (
                 Conversion::Axis(conversion),
                 Value::AxisCommand(AxisCommand::Speed { speed }),
@@ -500,28 +451,32 @@ mod tests {
         Linear::new(NonZeroU32::new(device_per_unit).unwrap(), "mm")
     }
 
-    fn move_to(position: i32, speed: u32) -> AxisCommand {
+    fn move_to(position: i32) -> AxisCommand {
         AxisCommand::MoveTo {
             position,
-            speed: Some(speed),
-            acceleration: None,
             direction: None,
         }
     }
 
     #[test]
-    fn a_linear_move_reaches_the_drive_multiplied_and_keeps_what_it_leaves_open() {
-        let converted = linear(1000).command(move_to(-3, 20), &AxisReading::INITIAL);
-        assert_eq!(converted, Ok(move_to(-3000, 20_000)));
+    fn a_linear_move_reaches_the_drive_multiplied() {
+        let converted = linear(1000).command(move_to(-3), &AxisReading::INITIAL);
+        assert_eq!(converted, Ok(move_to(-3000)));
     }
 
     #[test]
     fn a_linear_move_the_drives_numbers_cannot_hold_is_out_of_range() {
+        let beyond = move_to(i32::MAX / 1000 + 1);
+        let converted = linear(1000).command(beyond, &AxisReading::INITIAL);
+        assert_eq!(converted, Err(Reason::OutOfRange));
+    }
+
+    #[test]
+    fn the_speed_or_acceleration_of_a_move_reaches_the_drive_multiplied() {
         let conversion = linear(1000);
-        for beyond in [move_to(i32::MAX / 1000 + 1, 1), move_to(1, u32::MAX / 1000 + 1)] {
-            let converted = conversion.command(beyond, &AxisReading::INITIAL);
-            assert_eq!(converted, Err(Reason::OutOfRange));
-        }
+        assert_eq!(conversion.rate(20, &AxisReading::INITIAL), Ok(20_000));
+        let beyond = conversion.rate(u32::MAX / 1000 + 1, &AxisReading::INITIAL);
+        assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
     #[test]
@@ -607,7 +562,7 @@ mod tests {
             conversion in ratios(),
             set in -100_000i32..=100_000,
         ) {
-            let device = conversion.command(move_to(set, 1), &AxisReading::INITIAL);
+            let device = conversion.command(move_to(set), &AxisReading::INITIAL);
             prop_assert_eq!(conversion.reading(standing_at(position_of(device), None)).position, set);
         }
 
@@ -619,10 +574,10 @@ mod tests {
             let mut end = None;
             for distance in &distances {
                 let now = standing_at(end.unwrap_or(0), end);
-                end = Some(position_of(conversion.command_by(*distance, None, None, &now)));
+                end = Some(position_of(conversion.command_by(*distance, &now)));
             }
             let sum = distances.iter().sum();
-            let at_once = conversion.command(move_to(sum, 1), &AxisReading::INITIAL);
+            let at_once = conversion.command(move_to(sum), &AxisReading::INITIAL);
             prop_assert_eq!(end, Some(position_of(at_once)));
         }
 
@@ -645,7 +600,7 @@ mod tests {
     #[test]
     fn a_move_by_a_distance_starts_from_the_position_where_no_move_ended() {
         let now = standing_at(2500, None);
-        let converted = linear(1000).command_by(4, None, None, &now);
+        let converted = linear(1000).command_by(4, &now);
         // 2500 of the drive's units read as 3.
         assert_eq!(position_of(converted), 7000);
     }
@@ -655,12 +610,7 @@ mod tests {
     }
 
     fn round(direction: Option<Direction>, position: i32) -> AxisCommand {
-        AxisCommand::MoveTo {
-            position,
-            speed: Some(1),
-            acceleration: None,
-            direction,
-        }
+        AxisCommand::MoveTo { position, direction }
     }
 
     fn directions() -> impl Strategy<Value = Direction> {
@@ -720,8 +670,8 @@ mod tests {
     fn a_rotary_move_by_a_distance_turns_that_far() {
         let now = standing_at(390_000, Some(390_000));
         let conversion = rotary();
-        assert_eq!(position_of(conversion.command_by(-400, None, None, &now)), -10_000);
-        assert_eq!(position_of(conversion.command_by(725, None, None, &now)), 1_115_000);
+        assert_eq!(position_of(conversion.command_by(-400, &now)), -10_000);
+        assert_eq!(position_of(conversion.command_by(725, &now)), 1_115_000);
     }
 
     #[test]
@@ -731,7 +681,7 @@ mod tests {
         let conversion = rotary();
         let on = round(Some(Direction::Positive), 359);
         assert_eq!(conversion.command(on, &now), Err(Reason::OutOfRange));
-        assert_eq!(conversion.command_by(360, None, None, &now), Err(Reason::OutOfRange));
+        assert_eq!(conversion.command_by(360, &now), Err(Reason::OutOfRange));
     }
 
     #[test]

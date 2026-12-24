@@ -4,6 +4,7 @@
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
+use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{
     AxisCommand, AxisReading, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
 };
@@ -11,9 +12,8 @@ use ethercat_machine_file::Machine;
 use ethercat_realtime::{Config, Refusal, SequenceIo, SimDevice, StartError};
 use ethercat_testkit::{CountingAllocator, Rig};
 use polymx_machine::{
-    LIGHTS, PERIOD_US, SLED, Translated, at_stop, conversions, distance, distance_quality,
-    function_blocks,
-    simulated_ring, translate,
+    LIGHTS, PERIOD_US, SLED, SLED_PROFILE, Translated, at_stop, conversions, distance,
+    distance_quality, function_blocks, simulated_ring, translate,
 };
 
 #[global_allocator]
@@ -63,7 +63,7 @@ fn config(machine: &str) -> Config {
         .expect("the machine file loads");
     let translated = translated();
     conversions(&mut config, &translated);
-    function_blocks(&mut config, &translated.interlocks);
+    function_blocks(&mut config, &translated);
     config
 }
 
@@ -195,23 +195,21 @@ fn home_sled(rig: &mut Rig) {
     rig.step_until("the sled is homed", 300, |rig| {
         axis(rig, SLED).state == AxisState::Idle
     });
+    // The sled's moves in these tests: 200 mm/s, 1000 mm/s².
+    for (part, rate) in [(MOVE_SPEED, 200_000), (MOVE_ACCELERATION, 1_000_000)] {
+        let written = rig.command(&format!("{SLED}.{part}"), Value::Number(rate));
+        assert_eq!(written, Some(Outcome::Applied), "{part}");
+    }
 }
 
 /// A move of the sled to a position in millimetres; the sled itself is in micrometres.
 fn sled_to(position_mm: i32) -> AxisCommand {
-    AxisCommand::MoveTo {
-        position: position_mm * 1000,
-        speed: Some(200_000),
-        acceleration: Some(1_000_000),
-        direction: None,
-    }
+    light_to(position_mm * 1000)
 }
 
 fn light_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo {
         position,
-        speed: None,
-        acceleration: None,
         direction: None,
     }
 }
@@ -299,6 +297,45 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
             "{kind:?}"
         );
     }
+}
+
+#[test]
+fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowly_without_a_stop() {
+    let mut rig = started(machine());
+    home_sled(&mut rig);
+    // In millimetres and millimetres per second; the sled itself is in micrometres.
+    let (fast, slow, slow_from, fast_from, end) = (1000, 480, 120, 950, 1206);
+    let um = |mm: i32| Value::Number(mm * 1000);
+    let changes = [("at_1", slow_from), ("speed_1", slow), ("at_2", fast_from), ("speed_2", fast)];
+    for (signal, mm) in changes {
+        rig.send(&format!("{SLED_PROFILE}.{signal}"), um(mm));
+    }
+    rig.send(&format!("{SLED_PROFILE}.count"), Value::Number(2));
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), um(fast));
+    rig.send(&format!("{SLED}.{MOVE_ACCELERATION}"), um(6000));
+    assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
+
+    // By 240 mm the sled has braked to the slow speed, at 6000 mm/s².
+    let slowly = 240_000..fast_from * 1000;
+    let (mut fastest_between, mut fastest_after, mut slowest) = (0, 0, i32::MAX);
+    rig.step_until("the stroke ends", 1000, |rig| {
+        let sled = axis(rig, SLED);
+        if slowly.contains(&sled.position) {
+            fastest_between = fastest_between.max(sled.speed);
+        } else if sled.position >= slowly.end {
+            fastest_after = fastest_after.max(sled.speed);
+        }
+        if (100_000..1_100_000).contains(&sled.position) {
+            slowest = slowest.min(sled.speed);
+        }
+        sled.state != AxisState::Moving
+    });
+    assert_eq!(axis(&rig, SLED).state, AxisState::Idle);
+    assert_eq!(axis(&rig, SLED).position, end * 1000);
+    assert!(fastest_between <= slow * 1000, "{fastest_between}");
+    assert!(fastest_after > slow * 1000, "{fastest_after}");
+    assert!(slowest >= slow * 1000 - 1000, "{slowest}");
+    assert_eq!(rig.reading(&format!("{SLED_PROFILE}.failed")).value, Value::Digital(false));
 }
 
 #[test]

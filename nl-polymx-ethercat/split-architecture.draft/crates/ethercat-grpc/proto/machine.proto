@@ -96,9 +96,8 @@ enum Kind {
 enum AxisFeature {
   AXIS_FEATURE_UNSPECIFIED = 0;
   AXIS_FEATURE_POSITIONING = 1;
-  AXIS_FEATURE_MOVE_PROFILE = 2;
-  AXIS_FEATURE_SPEED = 3;
-  AXIS_FEATURE_TORQUE = 4;
+  AXIS_FEATURE_SPEED = 2;
+  AXIS_FEATURE_TORQUE = 3;
 }
 
 // The bounds of one quantity, both included. A side that is absent is not bounded.
@@ -185,25 +184,25 @@ message AxisCommand {
     Nothing home = 3;
     MoveTo move_to = 4;
     MoveBy move_by = 5;
-    MoveProfile move_profile = 6;
-    sint32 speed = 7;
-    sint32 torque = 8;
-    Nothing stop = 9;
-    Nothing hold = 10;
-    Nothing resume = 11;
-    Nothing reset_fault = 12;
+    sint32 speed = 6;
+    sint32 torque = 7;
+    Nothing stop = 8;
+    Nothing hold = 9;
+    Nothing resume = 10;
+    Nothing reset_fault = 11;
   }
 }
 
 message Nothing {}
 
-// A speed or an acceleration that is absent is the highest the machine states for the axis.
+// A move is made at the speed and the acceleration the axis's two settings hold: its parts
+// `<axis>.move_speed` and `<axis>.move_acceleration`, numbers a client writes. A client that
+// wants a move at its own gives the writes and the move in one `Command`. Given while a move
+// is under way, a move replaces it: the axis goes on to the new position without stopping.
 message MoveTo {
   sint32 position = 1;
-  optional uint32 speed = 2;
-  optional uint32 acceleration = 3;
   // For a rotary axis; absent is the shorter way round.
-  optional Direction direction = 4;
+  optional Direction direction = 2;
 }
 
 enum Direction {
@@ -215,21 +214,6 @@ enum Direction {
 
 message MoveBy {
   sint32 distance = 1;
-  optional uint32 speed = 2;
-  optional uint32 acceleration = 3;
-}
-
-message MoveProfile {
-  sint32 position = 1;
-  uint32 speed = 2;
-  uint32 acceleration = 3;
-  // In the order the axis passes them.
-  repeated SpeedChange changes = 4;
-}
-
-message SpeedChange {
-  sint32 position = 1;
-  uint32 speed = 2;
 }
 
 message Reading {
@@ -294,8 +278,10 @@ enum AxisRefusal {
   AXIS_REFUSAL_NO_MOVE = 6;
   AXIS_REFUSAL_NOT_HELD = 7;
   AXIS_REFUSAL_SAFE_TORQUE_OFF = 8;
+  // The axis's `move_speed`, or its `move_acceleration`, holds none: the machine states no
+  // highest for it and nothing was written to it.
   AXIS_REFUSAL_SPEED_NOT_STATED = 9;
-  AXIS_REFUSAL_INVALID_PROFILE = 10;
+  AXIS_REFUSAL_ACCELERATION_NOT_STATED = 10;
   AXIS_REFUSAL_NOT_ROTARY = 11;
   AXIS_REFUSAL_SETUP_UNVERIFIED = 12;
 }

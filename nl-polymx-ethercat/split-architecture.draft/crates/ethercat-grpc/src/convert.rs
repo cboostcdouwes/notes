@@ -70,7 +70,6 @@ fn kind(of: port::TargetKind) -> proto::Kind {
 fn axis_feature(of: port::AxisFeature) -> proto::AxisFeature {
     match of {
         port::AxisFeature::Positioning => proto::AxisFeature::Positioning,
-        port::AxisFeature::MoveProfile => proto::AxisFeature::MoveProfile,
         port::AxisFeature::Speed => proto::AxisFeature::Speed,
         port::AxisFeature::Torque => proto::AxisFeature::Torque,
         _ => proto::AxisFeature::Unspecified,
@@ -148,30 +147,13 @@ fn axis_command(of: port::AxisCommand) -> proto::AxisCommand {
         port::AxisCommand::Enable => Is::Enable(proto::Nothing {}),
         port::AxisCommand::Disable => Is::Disable(proto::Nothing {}),
         port::AxisCommand::Home => Is::Home(proto::Nothing {}),
-        port::AxisCommand::MoveTo { position, speed, acceleration, direction: way } => Is::MoveTo(proto::MoveTo {
+        port::AxisCommand::MoveTo { position, direction: way } => Is::MoveTo(proto::MoveTo {
             position,
-            speed,
-            acceleration,
             direction: way.map(|way| direction(way).into()),
         }),
-        port::AxisCommand::MoveBy { distance, speed, acceleration } => {
-            Is::MoveBy(proto::MoveBy { distance, speed, acceleration })
-        }
+        port::AxisCommand::MoveBy { distance } => Is::MoveBy(proto::MoveBy { distance }),
         port::AxisCommand::Speed { speed } => Is::Speed(speed),
         port::AxisCommand::Torque { torque } => Is::Torque(torque),
-        port::AxisCommand::MoveProfile { position, speed, acceleration, changes, changes_len } => {
-            let counted = changes.iter().take(changes_len.into());
-            let change = |change: &port::SpeedChange| proto::SpeedChange {
-                position: change.position,
-                speed: change.speed,
-            };
-            Is::MoveProfile(proto::MoveProfile {
-                position,
-                speed,
-                acceleration,
-                changes: counted.map(change).collect(),
-            })
-        }
         port::AxisCommand::Stop => Is::Stop(proto::Nothing {}),
         port::AxisCommand::Hold => Is::Hold(proto::Nothing {}),
         port::AxisCommand::Resume => Is::Resume(proto::Nothing {}),
@@ -222,7 +204,7 @@ fn axis_refusal(of: port::AxisRefusal) -> proto::AxisRefusal {
         port::AxisRefusal::NotHeld => proto::AxisRefusal::NotHeld,
         port::AxisRefusal::SafeTorqueOff => proto::AxisRefusal::SafeTorqueOff,
         port::AxisRefusal::SpeedNotStated => proto::AxisRefusal::SpeedNotStated,
-        port::AxisRefusal::InvalidProfile => proto::AxisRefusal::InvalidProfile,
+        port::AxisRefusal::AccelerationNotStated => proto::AxisRefusal::AccelerationNotStated,
         port::AxisRefusal::NotRotary => proto::AxisRefusal::NotRotary,
         port::AxisRefusal::SetupUnverified => proto::AxisRefusal::SetupUnverified,
         _ => proto::AxisRefusal::Unspecified,
@@ -262,31 +244,9 @@ fn port_axis_command(of: proto::AxisCommand) -> Result<port::AxisCommand, NotACo
         Is::Home(_) => port::AxisCommand::Home,
         Is::MoveTo(to) => port::AxisCommand::MoveTo {
             position: to.position,
-            speed: to.speed,
-            acceleration: to.acceleration,
             direction: to.direction.map(port_direction).transpose()?,
         },
-        Is::MoveBy(by) => port::AxisCommand::MoveBy {
-            distance: by.distance,
-            speed: by.speed,
-            acceleration: by.acceleration,
-        },
-        Is::MoveProfile(profile) => {
-            let mut changes = [port::SpeedChange::default(); port::MAX_SPEED_CHANGES];
-            if profile.changes.len() > changes.len() {
-                return Err(NotACommand::Rejected(port::Reason::Axis(port::AxisRefusal::InvalidProfile)));
-            }
-            for (kept, change) in changes.iter_mut().zip(&profile.changes) {
-                *kept = port::SpeedChange { position: change.position, speed: change.speed };
-            }
-            port::AxisCommand::MoveProfile {
-                position: profile.position,
-                speed: profile.speed,
-                acceleration: profile.acceleration,
-                changes,
-                changes_len: profile.changes.len() as u8,
-            }
-        }
+        Is::MoveBy(by) => port::AxisCommand::MoveBy { distance: by.distance },
         Is::Speed(speed) => port::AxisCommand::Speed { speed },
         Is::Torque(torque) => port::AxisCommand::Torque { torque },
         Is::Stop(_) => port::AxisCommand::Stop,
@@ -315,27 +275,17 @@ mod tests {
 
     #[test]
     fn every_axis_command_comes_back_from_its_message_as_it_was() {
-        let change = port::SpeedChange { position: 40, speed: 7 };
         let commands = [
             port::AxisCommand::Enable,
             port::AxisCommand::Disable,
             port::AxisCommand::Home,
             port::AxisCommand::MoveTo {
                 position: -5,
-                speed: Some(3),
-                acceleration: None,
                 direction: Some(port::Direction::Negative),
             },
-            port::AxisCommand::MoveBy { distance: 9, speed: None, acceleration: Some(2) },
+            port::AxisCommand::MoveBy { distance: 9 },
             port::AxisCommand::Speed { speed: -8 },
             port::AxisCommand::Torque { torque: 120 },
-            port::AxisCommand::MoveProfile {
-                position: 100,
-                speed: 10,
-                acceleration: 20,
-                changes: [change, port::SpeedChange::default()],
-                changes_len: 1,
-            },
             port::AxisCommand::Stop,
             port::AxisCommand::Hold,
             port::AxisCommand::Resume,
@@ -356,26 +306,9 @@ mod tests {
     }
 
     #[test]
-    fn a_move_with_more_speed_changes_than_the_port_carries_is_rejected_as_an_invalid_profile() {
-        let change = proto::SpeedChange { position: 1, speed: 1 };
-        let profile = proto::MoveProfile {
-            position: 10,
-            speed: 1,
-            acceleration: 1,
-            changes: vec![change; port::MAX_SPEED_CHANGES + 1],
-        };
-        let command = proto::AxisCommand { is: Some(proto::axis_command::Is::MoveProfile(profile)) };
-        let value = proto::Value { is: Some(proto::value::Is::AxisCommand(command)) };
-        assert_eq!(
-            command_value(Some(value)),
-            Err(NotACommand::Rejected(port::Reason::Axis(port::AxisRefusal::InvalidProfile)))
-        );
-    }
-
-    #[test]
     fn a_command_without_a_value_or_with_a_direction_the_interface_lacks_is_malformed() {
         assert!(matches!(command_value(None), Err(NotACommand::Malformed(_))));
-        let to = proto::MoveTo { position: 0, speed: None, acceleration: None, direction: Some(99) };
+        let to = proto::MoveTo { position: 0, direction: Some(99) };
         let command = proto::AxisCommand { is: Some(proto::axis_command::Is::MoveTo(to)) };
         let value = proto::Value { is: Some(proto::value::Is::AxisCommand(command)) };
         assert!(matches!(command_value(Some(value)), Err(NotACommand::Malformed(_))));

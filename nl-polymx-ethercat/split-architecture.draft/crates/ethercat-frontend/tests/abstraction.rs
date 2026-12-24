@@ -154,7 +154,7 @@ impl Operator {
 }
 
 fn move_to(position: i32) -> AxisCommand {
-    AxisCommand::MoveTo { position, speed: None, acceleration: None, direction: None }
+    AxisCommand::MoveTo { position, direction: None }
 }
 
 /// The two lights on their simulated drive, with the lift above the port, followed by a client.

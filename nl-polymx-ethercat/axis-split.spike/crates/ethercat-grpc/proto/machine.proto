@@ -1,0 +1,363 @@
+// The split server's generic gRPC interface. Its version is in INTERFACE_VERSION, beside this
+// file. The same for every machine: what a machine has is in its description, not in this file.
+// It carries what the generic front end's client handle offers (ethercat-frontend) and the
+// port's types (ethercat-port/src/types.rs), which are the source for every meaning below.
+
+syntax = "proto3";
+
+package ethercat.v1;
+
+// The client's version of this interface travels as call metadata, `x-api-semver`, as
+// "major.minor.patch": the key 0.0.5's clients send already. `Command` and `WriteObject` need
+// it, and a version compatible with the server's as semantic versioning defines it; without
+// either the call fails with FAILED_PRECONDITION and nothing is given to the machine. Every
+// other call is open to every client, with or without it.
+service Machine {
+  // What the machine is. Fixed for the life of the server process. Open to every client.
+  rpc Describe(DescribeRequest) returns (Description);
+
+  // Whether the version in this call's metadata may command. Changes nothing, and no call
+  // needs it first.
+  rpc Hello(HelloRequest) returns (Welcome);
+
+  // One command, or several to targets of the machine that one cycle takes together. Returns
+  // when the outcome is known. A caller that leaves earlier cancels nothing.
+  rpc Command(Commands) returns (Outcomes);
+
+  // The readings of targets in the latest cycle.
+  rpc Read(TargetNames) returns (Readings);
+
+  // The readings of targets: at once, and then whenever one differs from what was last sent,
+  // but no more often than the caller asks, until the caller ends the call. A caller that does
+  // not read what it is sent has the call ended.
+  rpc Follow(FollowRequest) returns (stream Told);
+
+  // An object of a device's dictionary, read or written outside the cycle. Only on a server
+  // started for debugging (`Description.object_access`); refused on any other.
+  rpc ReadObject(ObjectRequest) returns (ObjectReply);
+  rpc WriteObject(ObjectWrite) returns (ObjectReply);
+}
+
+// ---- description ----
+
+message DescribeRequest {}
+
+message Description {
+  string machine = 1;
+  // New on every start of the server: every virtual signal is back at its initial value.
+  uint64 boot_id = 2;
+  // Changes when the targets' names, kinds or units change.
+  uint64 fingerprint = 3;
+  uint64 period_us = 4;
+  // The version of this interface the server speaks, as "major.minor.patch".
+  string interface_version = 5;
+  // Clients name a target by its name.
+  repeated Target targets = 6;
+  // Every device found on the ring, by ring position.
+  repeated Device devices = 7;
+  // The function blocks running in the cycle, by the id a refusal names.
+  repeated string function_blocks = 8;
+  // Not empty: the ring differs from the configuration and every command is rejected.
+  repeated string ring_mismatches = 9;
+  // Whether this server was started for debugging and takes `ReadObject` and `WriteObject`.
+  bool object_access = 10;
+}
+
+message Target {
+  string name = 1;
+  Kind kind = 2;
+  // True where no terminal backs the value: always known, never stale.
+  bool virtual = 3;
+  // Ring position of the device it belongs to, where it has one.
+  optional uint32 device = 4;
+  // Of an axis: what it can be used for beyond what every axis takes.
+  repeated AxisFeature features = 5;
+  repeated Limit limits = 6;
+  optional string unit = 7;
+  // What the codes the target reports mean: of an axis's part `fault_code`, its drive's.
+  repeated FaultCode fault_codes = 8;
+  // The name of the target this one belongs to, which its own name starts with: an axis for
+  // its parts and its conditions, a sensor for its further signals.
+  optional string part_of = 9;
+}
+
+enum Kind {
+  KIND_UNSPECIFIED = 0;
+  KIND_DIGITAL_IN = 1;
+  KIND_DIGITAL_OUT = 2;
+  KIND_AXIS = 3;
+  KIND_MEASUREMENT = 4;
+  KIND_SAFETY_BLOCK = 5;
+  // A number, such as an analog terminal's counts.
+  KIND_NUMBER_IN = 6;
+  KIND_NUMBER_OUT = 7;
+}
+
+enum AxisFeature {
+  AXIS_FEATURE_UNSPECIFIED = 0;
+  AXIS_FEATURE_POSITIONING = 1;
+  AXIS_FEATURE_SPEED = 2;
+  AXIS_FEATURE_TORQUE = 3;
+}
+
+// The bounds of one quantity, both included. A side that is absent is not bounded.
+message Limit {
+  Quantity quantity = 1;
+  optional sint64 min = 2;
+  optional sint64 max = 3;
+}
+
+enum Quantity {
+  QUANTITY_UNSPECIFIED = 0;
+  QUANTITY_VALUE = 1;
+  QUANTITY_POSITION = 2;
+  QUANTITY_SPEED = 3;
+  QUANTITY_ACCELERATION = 4;
+  QUANTITY_TORQUE = 5;
+}
+
+message FaultCode {
+  uint32 code = 1;
+  string text = 2;
+}
+
+message Device {
+  string name = 1;
+  uint32 vendor = 2;
+  uint32 product = 3;
+  uint32 revision = 4;
+}
+
+// ---- values ----
+
+message Value {
+  oneof is {
+    bool digital = 1;
+    // The state of an axis. What else an axis reports are targets of their own, its parts:
+    // `<axis>.position`, `.speed`, `.torque` and `.move_end` as measurements, `.held` and
+    // `.safe_torque_off` as levels, `.fault_code` as a number.
+    AxisState axis = 2;
+    AxisCommand axis_command = 3;
+    Measurement measurement = 4;
+    SafetyBlock safety_block = 5;
+    sint32 number = 6;
+  }
+}
+
+// Absent while the sensor exchanges but has no measurement.
+message Measurement {
+  optional double value = 1;
+}
+
+message SafetyBlock {
+  // 0 undefined, 1 run, 2 stop, 3 safe, 4 error, 5 reset, 6 start.
+  uint32 state = 1;
+  uint32 diag = 2;
+}
+
+enum AxisState {
+  AXIS_STATE_UNSPECIFIED = 0;
+  AXIS_STATE_DISABLED = 1;
+  AXIS_STATE_NOT_HOMED = 2;
+  AXIS_STATE_IDLE = 3;
+  AXIS_STATE_HOMING = 4;
+  AXIS_STATE_MOVING = 5;
+  AXIS_STATE_ERROR = 6;
+}
+
+message AxisCommand {
+  oneof is {
+    Nothing enable = 1;
+    Nothing disable = 2;
+    Nothing home = 3;
+    MoveTo move_to = 4;
+    MoveBy move_by = 5;
+    sint32 speed = 6;
+    sint32 torque = 7;
+    Nothing stop = 8;
+    Nothing hold = 9;
+    Nothing resume = 10;
+    Nothing reset_fault = 11;
+  }
+}
+
+message Nothing {}
+
+// A move is made at the speed and the acceleration the axis's two settings hold: its parts
+// `<axis>.move_speed` and `<axis>.move_acceleration`, numbers a client writes. A client that
+// wants a move at its own gives the writes and the move in one `Command`. Given while a move
+// is under way, a move replaces it: the axis goes on to the new position without stopping.
+message MoveTo {
+  sint32 position = 1;
+  // For a rotary axis; absent is the shorter way round.
+  optional Direction direction = 2;
+}
+
+enum Direction {
+  DIRECTION_UNSPECIFIED = 0;
+  DIRECTION_SHORTEST = 1;
+  DIRECTION_POSITIVE = 2;
+  DIRECTION_NEGATIVE = 3;
+}
+
+message MoveBy {
+  sint32 distance = 1;
+}
+
+message Reading {
+  Value value = 1;
+  // The cycle of the last valid exchange that carried it. Absent means never: the value is
+  // not a reading and must not be shown as one.
+  optional uint64 fresh_at = 2;
+}
+
+// ---- commands and their outcomes ----
+
+message TargetValue {
+  // The target's name.
+  string target = 1;
+  Value value = 2;
+}
+
+message Outcome {
+  oneof is {
+    // The device on the ring received it; for a virtual signal, it holds the value.
+    Nothing applied = 1;
+    Rejection rejected = 2;
+  }
+}
+
+message Rejection {
+  oneof why {
+    // A function block refused it.
+    Refusal refused = 1;
+    Reason reason = 2;
+    // The axis has the command and does not take it now.
+    AxisRefusal axis = 3;
+    // A reason of this device alone.
+    string device = 4;
+  }
+}
+
+message Refusal {
+  // The function block's place in the description.
+  uint32 function_block = 1;
+  string why = 2;
+}
+
+enum Reason {
+  REASON_UNSPECIFIED = 0;
+  REASON_RING_MISMATCH = 1;
+  REASON_NOT_EXCHANGING = 2;
+  REASON_UNKNOWN_TARGET = 3;
+  REASON_READ_ONLY = 4;
+  REASON_WRONG_VALUE_KIND = 5;
+  REASON_OUT_OF_RANGE = 6;
+  REASON_NO_SUCH_COMMAND = 7;
+}
+
+enum AxisRefusal {
+  AXIS_REFUSAL_UNSPECIFIED = 0;
+  AXIS_REFUSAL_NOT_ENABLED = 1;
+  AXIS_REFUSAL_NOT_HOMED = 2;
+  AXIS_REFUSAL_FAULTED = 3;
+  AXIS_REFUSAL_NOT_FAULTED = 4;
+  AXIS_REFUSAL_BUSY = 5;
+  AXIS_REFUSAL_NO_MOVE = 6;
+  AXIS_REFUSAL_NOT_HELD = 7;
+  AXIS_REFUSAL_SAFE_TORQUE_OFF = 8;
+  // The axis's `move_speed`, or its `move_acceleration`, holds none: the machine states no
+  // highest for it and nothing was written to it.
+  AXIS_REFUSAL_SPEED_NOT_STATED = 9;
+  AXIS_REFUSAL_ACCELERATION_NOT_STATED = 10;
+  AXIS_REFUSAL_NOT_ROTARY = 11;
+  AXIS_REFUSAL_SETUP_UNVERIFIED = 12;
+}
+
+// The command was not given to the machine and did not take effect.
+message NotGiven {
+  oneof why {
+    // Refused by an abstraction's own check, before anything was sent.
+    Rejection rejected = 1;
+    // The command queue had no room within the time the machine allows.
+    Nothing queue_full = 2;
+  }
+}
+
+// ---- what a client does ----
+
+message HelloRequest {}
+
+message Welcome {
+  // The server's version of this interface.
+  string interface_version = 1;
+  // Whether a client of the version in the call's metadata may command. False without one.
+  bool may_command = 2;
+}
+
+message TargetNames {
+  repeated string targets = 1;
+}
+
+message Commands {
+  repeated TargetValue commands = 1;
+}
+
+// What came of a `Command`.
+message Outcomes {
+  oneof is {
+    // Applied when every command was, else the first rejection. For an axis, applied says that
+    // the drive received the command, not that a move is done.
+    Outcome outcome = 1;
+    NotGiven not_given = 2;
+  }
+  // The cycle that gave the outcome; 0 where the commands were not given.
+  uint64 period = 3;
+}
+
+message FollowRequest {
+  repeated string targets = 1;
+  // The least time between two readings of one target, in milliseconds. 0: every change, and a
+  // position in every cycle it moves. With a time, the latest value comes when the time is
+  // over, and what happened in between does not.
+  uint32 at_most_every_ms = 2;
+}
+
+message Told {
+  // The target's name.
+  string target = 1;
+  Reading reading = 2;
+  // The cycle the reading is of.
+  uint64 period = 3;
+}
+
+message Readings {
+  // In the order asked.
+  repeated Told readings = 1;
+}
+
+// ---- diagnosis ----
+
+message ObjectRequest {
+  // Ring position.
+  uint32 device = 1;
+  uint32 index = 2;
+  uint32 subindex = 3;
+}
+
+message ObjectWrite {
+  uint32 device = 1;
+  uint32 index = 2;
+  uint32 subindex = 3;
+  bytes data = 4;
+}
+
+message ObjectReply {
+  oneof is {
+    // What was read; empty after a write.
+    bytes data = 1;
+    // The device's SDO abort code.
+    uint32 abort = 2;
+    string failure = 3;
+  }
+}

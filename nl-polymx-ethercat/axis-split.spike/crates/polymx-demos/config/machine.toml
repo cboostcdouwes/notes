@@ -1,0 +1,75 @@
+# The demonstrations' machine: the plain terminals of the PolyMX-QC ring that the demonstrations
+# use, at their positions on that ring. The ring itself is described by the production server's
+# `config/machine.toml`; a change there is repeated here by hand.
+
+machine = "polymx-demos"
+period_us = 1000
+
+# Every ring device this file leaves out stays in PRE-OP: the coupler, the analog and IO-Link
+# terminals, the safety controller and the drives.
+allow_undeclared_devices = true
+
+[[device]]
+position = 2
+model = "EL1008"
+
+[[device]]
+position = 3
+model = "EL2008"
+
+[[device]]
+position = 4
+model = "EL2008"
+
+[[device]]
+position = 5
+model = "EL2008"
+
+[[device]]
+position = 8
+model = "EL1084"
+
+# The stack lamps and the two button lights.
+
+[signal.Red]
+device = 3
+channel = 0
+group = "Lamps"
+
+[signal.Yellow]
+device = 3
+channel = 1
+group = "Lamps"
+
+[signal.Green]
+device = 3
+channel = 2
+group = "Lamps"
+
+[signal.StartButtonLight]
+device = 4
+channel = 3
+group = "Lamps"
+
+[signal.ResetButtonLight]
+device = 4
+channel = 6
+group = "Lamps"
+
+# The pallet sensor at station A.
+
+[signal.PalletAtA]
+device = 8
+channel = 0
+
+# The loopback wire of `ring-loopback.spike`: an output with nothing else on it, wired to an input.
+
+[signal.LoopOut]
+device = 5
+channel = 3
+group = "Loop"
+
+[signal.LoopIn]
+device = 2
+channel = 3
+group = "Loop"

@@ -16,7 +16,6 @@ use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_s
 use crate::limits;
 use crate::power::PowerStage;
 use crate::given_up::{Deadline, GIVEN_UP, state_given_up};
-use crate::speed_changes::SpeedChanges;
 use crate::cia402::{
     self,
     ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, ENABLE_OPERATION, FAULT_RESET,
@@ -24,11 +23,11 @@ use crate::cia402::{
 };
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason,
-    SpeedChange, Value, axis_condition,
+    Value, axis_condition,
 };
 use ethercat_realtime::{
     Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment,
-    Side, Startup, TargetSetup,
+    MoveRates, Side, Startup, TargetSetup,
 };
 use log::{error, info};
 use std::collections::BTreeMap;
@@ -568,7 +567,6 @@ struct Move {
     velocity: u32,
     /// Profile Acceleration and Profile Deceleration (0x6083, 0x6084), in 16 inc/s².
     ramp: u32,
-    changes: SpeedChanges,
 }
 
 /// The drive's Profile Velocity for a speed in increments per second. A speed of zero would
@@ -597,6 +595,20 @@ impl Setpoint {
             Setpoint::Current(_) => CURRENT,
         }
     }
+}
+
+/// A move to `position` (increments) at `rates` (increments/s, increments/s²), as the drive
+/// takes it.
+fn a_move(position: i32, rates: MoveRates) -> Result<Move, Reason> {
+    let ramp = acceleration_value(rates.acceleration);
+    if ramp < MIN_ACCELERATION_VALUE {
+        return Err(Reason::OutOfRange);
+    }
+    Ok(Move {
+        position,
+        velocity: profile_velocity(rates.speed)?,
+        ramp,
+    })
 }
 
 /// The drive's value for a speed to follow, in increments per second with its sign.
@@ -701,20 +713,14 @@ struct Control {
     /// The machine states that the reference holds while the power stage is off.
     keeps_reference: bool,
     homing_failed: bool,
-    /// The highest speed the machine states for the axis, in increments/s: the speed of a move
-    /// that names none. `None` where the machine states none.
-    highest_speed: Option<u32>,
     /// The highest acceleration the machine states for the axis, as the drive's value: the
-    /// ramps of a move that names no acceleration and of a followed speed, and of a Quick Stop
-    /// before either.
+    /// ramps of a followed speed, and of a Quick Stop before any motion.
     highest_ramp: u32,
     pending: Option<Request>,
     phase: Phase,
     /// The target and the speed of the move under way or last made.
     target: i32,
     velocity: u32,
-    /// The speed changes the move under way has still to make.
-    changes: SpeedChanges,
     command_deadline: Deadline,
     enable_deadline: Deadline,
     /// Why the last motion was given up, one of [`GIVEN_UP`]. Only a home recovers.
@@ -740,13 +746,11 @@ impl Control {
             homed: false,
             keeps_reference: false,
             homing_failed: false,
-            highest_speed: None,
             highest_ramp: MIN_ACCELERATION_VALUE,
             pending: None,
             phase: Phase::Idle,
             target: 0,
             velocity: 0,
-            changes: SpeedChanges::default(),
             command_deadline: Deadline::of_a_command(period),
             enable_deadline: Deadline::of_an_enable(period),
             given_up: None,
@@ -757,10 +761,9 @@ impl Control {
         }
     }
 
-    /// Takes the highest speed (increments/s) and acceleration (increments/s²) the machine
-    /// states for the axis, before the start.
-    fn state_highest(&mut self, speed: Option<u32>, acceleration: u32) {
-        self.highest_speed = speed;
+    /// Takes the highest acceleration (increments/s²) the machine states for the axis, before
+    /// the start.
+    fn state_highest_acceleration(&mut self, acceleration: u32) {
         self.highest_ramp = acceleration_value(acceleration);
         self.ramp = self.highest_ramp;
     }
@@ -812,18 +815,18 @@ impl Control {
     }
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
-    fn apply(&mut self, status: Option<AxisStatus>, command: AxisCommand) -> Result<(), Refused> {
+    fn apply(
+        &mut self,
+        status: Option<AxisStatus>,
+        command: AxisCommand,
+        rates: Option<MoveRates>,
+    ) -> Result<(), Refused> {
         match command {
             AxisCommand::Enable => self.enable(status)?,
             AxisCommand::Disable => self.disable(),
             AxisCommand::Home => self.home(status)?,
-            AxisCommand::MoveTo {
-                position,
-                speed,
-                acceleration,
-                ..
-            } => {
-                let moved = self.a_move(position, speed, acceleration)?;
+            AxisCommand::MoveTo { position, .. } => {
+                let moved = a_move(position, rates.ok_or(Reason::NoSuchCommand)?)?;
                 self.move_to(status, moved)?
             }
             AxisCommand::Speed { speed } => {
@@ -837,43 +840,9 @@ impl Control {
             AxisCommand::Hold => self.hold(status)?,
             AxisCommand::Resume => self.resume(status)?,
             AxisCommand::ResetFault => self.reset_fault(status)?,
-            AxisCommand::MoveProfile {
-                position,
-                speed,
-                acceleration,
-                changes,
-                changes_len,
-            } => {
-                let moved = self.a_move(position, Some(speed), Some(acceleration))?;
-                let changes = changes
-                    .get(..usize::from(changes_len))
-                    .ok_or(AxisRefusal::InvalidProfile)?;
-                self.move_through(status, moved, changes)?
-            }
             AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
         }
         Ok(())
-    }
-
-    /// A move to `position` (increments) as the drive takes it. A speed (increments/s) or an
-    /// acceleration (increments/s²) the move leaves out is the highest the machine states.
-    fn a_move(
-        &self,
-        position: i32,
-        speed: Option<u32>,
-        acceleration: Option<u32>,
-    ) -> Result<Move, Refused> {
-        let speed = speed.or(self.highest_speed).ok_or(AxisRefusal::SpeedNotStated)?;
-        let ramp = acceleration.map_or(self.highest_ramp, acceleration_value);
-        if ramp < MIN_ACCELERATION_VALUE {
-            return Err(Reason::OutOfRange.into());
-        }
-        Ok(Move {
-            position,
-            velocity: profile_velocity(speed)?,
-            ramp,
-            changes: SpeedChanges::default(),
-        })
     }
 
     /// The current that makes `torque`, in 0.1% of the motor's rated torque: that share of its
@@ -936,30 +905,27 @@ impl Control {
         Ok(())
     }
 
+    /// A move from standstill, or one that replaces the move under way: to the same target at
+    /// another speed, or to another target. The drive takes the replacement while it moves
+    /// (Change Set Immediately). One given before the drive has taken the move before it is
+    /// refused as busy; its giver can give it again in a later period.
     fn move_to(&mut self, status: Option<AxisStatus>, moved: Move) -> Result<(), AxisRefusal> {
         self.ready(status)?;
-        if self.is_running() || self.held.is_some() {
+        if self.held.is_some() || self.pending.is_some() {
             return Err(AxisRefusal::Busy);
         }
-        self.pending = Some(Request::Move(moved));
-        Ok(())
-    }
-
-    /// A move whose speed changes as the axis passes positions on the way. The changes are
-    /// judged from where the axis stands, so only once it is free to move.
-    fn move_through(
-        &mut self,
-        status: Option<AxisStatus>,
-        mut moved: Move,
-        changes: &[SpeedChange],
-    ) -> Result<(), Refused> {
-        self.ready(status)?;
-        if self.is_running() || self.held.is_some() {
-            return Err(AxisRefusal::Busy.into());
+        match self.phase {
+            Phase::Idle => self.pending = Some(Request::Move(moved)),
+            // The same steps as a move from standstill: the new target and speed a cycle
+            // before the setpoint that acts on them.
+            Phase::MoveRunning => {
+                self.target = moved.position;
+                self.velocity = moved.velocity;
+                self.ramp = moved.ramp;
+                self.phase = Phase::MoveArm;
+            }
+            _ => return Err(AxisRefusal::Busy),
         }
-        let start = status.ok_or(AxisRefusal::NotEnabled)?.position;
-        moved.changes = SpeedChanges::between(start, moved.position, changes, profile_velocity)?;
-        self.pending = Some(Request::Move(moved));
         Ok(())
     }
 
@@ -1030,7 +996,6 @@ impl Control {
                 position: self.target,
                 velocity: self.velocity,
                 ramp: self.ramp,
-                changes: self.changes,
             },
             _ => return Err(AxisRefusal::NoMove),
         };
@@ -1141,10 +1106,7 @@ impl Control {
                 }
                 Some(Request::Move(moved)) => {
                     self.target = moved.position;
-                    self.changes = moved.changes;
-                    // A held move may have braked past changes it had still to make.
-                    self.velocity =
-                        self.changes.passed(status.position).unwrap_or(moved.velocity);
+                    self.velocity = moved.velocity;
                     self.ramp = moved.ramp;
                     self.phase = Phase::MoveArm;
                     return ENABLE_OPERATION;
@@ -1156,19 +1118,6 @@ impl Control {
                     return ENABLE_OPERATION;
                 }
                 None => {}
-            }
-        }
-        if self.phase.activity() == Activity::Moving && !self.phase.is_following() {
-            let running = self.phase == Phase::MoveRunning;
-            match self.changes.step(status.position, self.target, running) {
-                Ok(None) => {}
-                // The same target again at the change's speed, armed as a move is.
-                Ok(Some(velocity)) => {
-                    self.velocity = velocity;
-                    self.phase = Phase::MoveArm;
-                    return ENABLE_OPERATION;
-                }
-                Err(why) => return self.give_up(why),
             }
         }
         let statusword = status.statusword;
@@ -1579,24 +1528,23 @@ fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -
     verified
 }
 
-/// The highest speed the machine states for an axis, in increments/s, where the drive's objects
-/// take it. A speed that is not stated is not limited: a move then names its own.
-fn highest_speed(limits: &[(Quantity, Limits)]) -> Result<Option<u32>, String> {
+/// Refuses a highest speed of the machine for an axis, in increments/s, that the drive's
+/// objects do not take.
+fn speed_the_drive_takes(limits: &[(Quantity, Limits)]) -> Result<(), String> {
     let speed = limits::highest(limits, Quantity::Speed, "speed")?;
     match speed.filter(|speed| *speed > MAX_VELOCITY_VALUE / 64) {
         Some(speed) => Err(format!(
             "the highest speed {speed} inc/s is above the drive's {}",
             MAX_VELOCITY_VALUE / 64
         )),
-        None => Ok(speed),
+        None => Ok(()),
     }
 }
 
 /// What an axis can be used for, a torque last: it is made as a share of the motor's rated
 /// current, so only an axis with that stated has it.
-static FEATURES: [AxisFeature; 4] = [
+static FEATURES: [AxisFeature; 3] = [
     AxisFeature::Positioning,
-    AxisFeature::MoveProfile,
     AxisFeature::Speed,
     AxisFeature::Torque,
 ];
@@ -1606,11 +1554,11 @@ impl Device for Ecomodul {
         let mut capabilities = Capabilities::default();
         if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
             axis.travel = limits::travel(setup.limits, "inc")?;
-            let speed = highest_speed(setup.limits)?;
+            speed_the_drive_takes(setup.limits)?;
             let acceleration = limits::highest_acceleration(setup.limits)?;
             if let Some(control) = axis.control.as_mut() {
                 axis.reference = Some(Reference::of(setup.homing, &control.config)?);
-                control.state_highest(speed, acceleration);
+                control.state_highest_acceleration(acceleration);
                 control.keeps_reference = setup.keeps_reference;
                 capabilities.features = match control.config.rated_current {
                     Some(_) => &FEATURES,
@@ -1685,7 +1633,7 @@ impl Device for Ecomodul {
             .control
             .as_mut()
             .expect("an axis with a target has motion control");
-        control.apply(status, value.axis_command()?)?;
+        control.apply(status, value.axis_command()?, io.move_rates())?;
         // A queued request shows before the cycle takes it.
         self.publish(number, io);
         Ok(())
@@ -1816,7 +1764,6 @@ mod tests {
     use super::*;
     use crate::cia402::{SHUTDOWN, SWITCH_ON};
     use ethercat_realtime::SwitchReference;
-    use ethercat_port::MAX_SPEED_CHANGES;
 
     const PERIOD: Duration = Duration::from_millis(10);
 
@@ -2172,18 +2119,23 @@ mod tests {
             self.control.home(self.status)
         }
 
+        /// A command that is no move to a position.
         fn command(&mut self, command: AxisCommand) -> Result<(), Reason> {
-            Ok(self.control.apply(self.status, command)?)
+            Ok(self.control.apply(self.status, command, None)?)
         }
 
-        /// A move that names no speed and no acceleration.
-        fn move_to(&mut self, position: i32) -> Result<(), Reason> {
-            self.command(AxisCommand::MoveTo {
+        /// A move at a speed (increments/s) and an acceleration (increments/s²).
+        fn move_at(&mut self, position: i32, speed: u32, acceleration: u32) -> Result<(), Reason> {
+            let to = AxisCommand::MoveTo {
                 position,
-                speed: None,
-                acceleration: None,
                 direction: None,
-            })
+            };
+            let rates = MoveRates { speed, acceleration };
+            Ok(self.control.apply(self.status, to, Some(rates))?)
+        }
+
+        fn move_to(&mut self, position: i32) -> Result<(), Reason> {
+            self.move_at(position, MOVE_SPEED, MOVE_ACCELERATION)
         }
 
         fn reset_fault(&mut self) -> Result<(), AxisRefusal> {
@@ -2195,15 +2147,16 @@ mod tests {
         }
     }
 
-    /// The highest speed and acceleration the test's machine states, in increments/s and
-    /// increments/s².
-    const HIGHEST_SPEED: u32 = 40_000;
+    /// The speed and the acceleration `move_to` moves at, in increments/s and increments/s².
+    const MOVE_SPEED: u32 = 40_000;
+    const MOVE_ACCELERATION: u32 = 3200;
+    /// The highest acceleration the test's machine states, in increments/s².
     const HIGHEST_ACCELERATION: u32 = 400_000;
 
     /// An axis whose setup startup has verified.
     fn movable() -> TestAxis {
         let mut control = Control::new(config(), PERIOD);
-        control.state_highest(Some(HIGHEST_SPEED), HIGHEST_ACCELERATION);
+        control.state_highest_acceleration(HIGHEST_ACCELERATION);
         control.setup_verified = true;
         TestAxis {
             control,
@@ -2541,15 +2494,9 @@ mod tests {
     }
 
     #[test]
-    fn a_move_carries_its_own_speed_and_acceleration_in_the_drives_units() {
+    fn a_move_carries_the_speed_and_acceleration_it_is_given_with_in_the_drives_units() {
         let mut axis = homed();
-        let named = AxisCommand::MoveTo {
-            position: 5000,
-            speed: Some(1000),
-            acceleration: Some(3200),
-            direction: None,
-        };
-        axis.command(named).unwrap();
+        axis.move_at(5000, 1000, 3200).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         assert_eq!(
             (arm.target, arm.velocity, arm.ramp),
@@ -2558,29 +2505,22 @@ mod tests {
     }
 
     #[test]
-    fn a_move_that_names_no_speed_or_acceleration_carries_the_highest_the_machine_states() {
-        let mut axis = homed();
-        axis.move_to(5000).unwrap();
-        let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
-        assert_eq!(
-            (arm.velocity, arm.ramp),
-            (velocity_value(HIGHEST_SPEED), acceleration_value(HIGHEST_ACCELERATION))
-        );
+    fn a_move_the_cycle_gave_no_speed_and_acceleration_for_is_refused() {
+        let to = AxisCommand::MoveTo {
+            position: 5000,
+            direction: None,
+        };
+        assert_eq!(homed().command(to), Err(Reason::NoSuchCommand));
     }
 
     #[test]
     fn a_speed_or_an_acceleration_the_drives_objects_do_not_take_is_out_of_range() {
-        let move_at = |speed, acceleration| AxisCommand::MoveTo {
-            position: 10,
-            speed: Some(speed),
-            acceleration: Some(acceleration),
-            direction: None,
-        };
         let highest = MAX_VELOCITY_VALUE / 64;
-        for refused in [move_at(0, 3200), move_at(highest + 1, 3200), move_at(1000, 15)] {
-            assert_eq!(homed().command(refused), Err(Reason::OutOfRange), "{refused:?}");
+        for (speed, acceleration) in [(0, 3200), (highest + 1, 3200), (1000, 15)] {
+            let refused = homed().move_at(10, speed, acceleration);
+            assert_eq!(refused, Err(Reason::OutOfRange), "{speed} {acceleration}");
         }
-        assert_eq!(homed().command(move_at(highest, 16)), Ok(()));
+        assert_eq!(homed().move_at(10, highest, 16), Ok(()));
         let beyond = i32::try_from(highest).unwrap() + 1;
         for speed in [beyond, -beyond] {
             let refused = homed().command(AxisCommand::Speed { speed });
@@ -2709,13 +2649,7 @@ mod tests {
     /// Homed, with a move to 5000 acknowledged and under way.
     fn moving() -> TestAxis {
         let mut axis = homed();
-        let named = AxisCommand::MoveTo {
-            position: 5000,
-            speed: Some(1000),
-            acceleration: Some(3200),
-            direction: None,
-        };
-        axis.command(named).unwrap();
+        axis.move_at(5000, 1000, 3200).unwrap();
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         axis.cycle(OPERATION_ENABLED | ACKNOWLEDGE, PROFILE_POSITION, 100);
@@ -2766,30 +2700,8 @@ mod tests {
     }
 
     #[test]
-    fn a_move_with_speed_changes_that_counts_none_or_more_than_it_carries_is_refused() {
-        for changes_len in [0, MAX_SPEED_CHANGES as u8 + 1] {
-            let profile = AxisCommand::MoveProfile {
-                position: 5000,
-                speed: 1000,
-                acceleration: 3200,
-                changes: Default::default(),
-                changes_len,
-            };
-            assert_eq!(
-                homed().command(profile),
-                Err(Reason::Axis(AxisRefusal::InvalidProfile)),
-                "{changes_len} changes"
-            );
-        }
-    }
-
-    #[test]
     fn a_move_by_a_distance_the_cycle_did_not_work_out_is_refused() {
-        let by = AxisCommand::MoveBy {
-            distance: 10,
-            speed: None,
-            acceleration: None,
-        };
+        let by = AxisCommand::MoveBy { distance: 10 };
         assert_eq!(homed().command(by), Err(Reason::NoSuchCommand));
     }
 }

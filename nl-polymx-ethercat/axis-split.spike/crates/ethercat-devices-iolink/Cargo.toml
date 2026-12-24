@@ -1,0 +1,9 @@
+[package]
+name = "ethercat-devices-iolink"
+description = "IO-Link devices as the driver of an IO-Link master needs them, and the process data layouts of the IO-Link Smart Sensor Profile"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true

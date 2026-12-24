@@ -8,14 +8,14 @@ use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
 use crate::cycle::convert::{AxisConversion, AxisMode, Conversion, Linear, Rotary};
-use crate::cycle::io::{Core, Target};
+use crate::cycle::io::{Core, Owner, Target};
 use crate::device::{DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use config::Config;
 use ethercat_port::{
     AxisFeature, BusState, Description, Limits, Origin, Port, Quantity, Reading, State,
-    TargetId, TargetInfo, port,
+    TargetId, TargetInfo, TargetKind, Value, port,
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -75,6 +75,8 @@ pub fn build<B: Bus>(
         conversions: attached,
         stated,
         axes,
+        move_settings,
+        limited_as,
         allow_undeclared,
         mut errors,
         ..
@@ -111,6 +113,7 @@ pub fn build<B: Bus>(
                 end: None,
                 turn: None,
                 features: Box::default(),
+                move_settings: None,
             }
         })
         .collect();
@@ -241,6 +244,88 @@ pub fn build<B: Bus>(
                 *limits = device.into();
             }
             info.limits = shown;
+        }
+    }
+    // A signal no device has: the limits the machine states for its value. An axis's setting
+    // gets its first value below, with the axis's limits.
+    let is_setting = |target: usize| {
+        let target = target as TargetId;
+        move_settings.iter().any(|of| of.speed == target || of.acceleration == target)
+    };
+    // What a signal is held to by an axis's limits ([`Config::limit_as`]).
+    let of_an_axis: Vec<(TargetId, Limits)> = limited_as
+        .iter()
+        .map(|(signal, axis, quantity)| {
+            let of_axis = kept[usize::from(*axis)].limits.iter().filter(|(of, _)| of == quantity);
+            let limits = of_axis.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits));
+            (*signal, limits)
+        })
+        .collect();
+    for (index, info) in targets.iter_mut().enumerate() {
+        let record = &mut kept[index];
+        if matches!(record.binding.owner, Owner::Device(_)) {
+            continue;
+        }
+        let stated = stated.iter().filter(|(of, ..)| usize::from(*of) == index);
+        let of_an_axis = of_an_axis.iter().filter(|(of, _)| usize::from(*of) == index);
+        let limits: Vec<Limits> = stated
+            .map(|(_, _, limits)| *limits)
+            .chain(of_an_axis.map(|(_, limits)| *limits))
+            .collect();
+        if limits.is_empty() {
+            continue;
+        }
+        let limits = limits.into_iter().fold(Limits::UNBOUNDED, Limits::within);
+        let first_is_within = match record.reading.value {
+            Value::Number(first) => limits.contains(first.into()),
+            _ => true,
+        };
+        if limits.is_empty() {
+            errors.push(format!("{}: its limits leave no value", info.name));
+        } else if !first_is_within && !is_setting(index) {
+            errors.push(format!("{}: its first value is outside its limits", info.name));
+        }
+        let limits = vec![(Quantity::Value, limits)];
+        record.limits = limits.clone().into();
+        info.limits = limits;
+    }
+    // An axis that takes moves: its two settings start at the highest the machine states for
+    // the axis and are held to the axis's limits, in the unit the axis is shown in. On any
+    // other axis they are read-only and hold none.
+    for settings in &move_settings {
+        let axis = usize::from(settings.axis);
+        let takes_moves = kept[axis].features.contains(&AxisFeature::Positioning);
+        let parts = [
+            (settings.speed, Quantity::Speed),
+            (settings.acceleration, Quantity::Acceleration),
+        ];
+        for (part, quantity) in parts {
+            let part = usize::from(part);
+            if !takes_moves {
+                kept[part].kind = TargetKind::NumberIn;
+                targets[part].kind = TargetKind::NumberIn;
+                continue;
+            }
+            let of_axis = kept[axis].limits.iter().filter(|(of, _)| *of == quantity);
+            let of_axis = of_axis.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits));
+            // A setting is a number of 32 bits with a sign, and 0 is none.
+            let held = of_axis.within(Limits::between(1, i32::MAX.into()));
+            let limits = kept[part].limits.iter().fold(held, |held, (_, own)| held.within(*own));
+            if limits.is_empty() {
+                errors.push(format!("{}: its limits leave no value", targets[part].name));
+            }
+            let first = match (of_axis.max, limits.max) {
+                (Some(_), Some(highest)) => highest as i32,
+                _ => 0,
+            };
+            let limits = vec![(Quantity::Value, limits)];
+            kept[part].limits = limits.clone().into();
+            targets[part].limits = limits;
+            kept[part].reading.value = Value::Number(first);
+            kept[part].reported = Value::Number(first);
+        }
+        if takes_moves {
+            kept[axis].move_settings = Some((settings.speed, settings.acceleration));
         }
     }
     if !errors.is_empty() {

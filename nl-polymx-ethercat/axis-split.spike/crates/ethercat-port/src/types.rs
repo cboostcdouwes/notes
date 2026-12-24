@@ -1,0 +1,627 @@
+use std::time::{Duration, Instant};
+
+/// Index into [`Description::targets`].
+pub type TargetId = u16;
+/// Index into [`Description::functions`].
+pub type FunctionId = u16;
+/// Chosen by the sender, echoed in the command's outcome.
+pub type CommandId = u64;
+
+/// Fixed for the life of the process.
+#[derive(Debug, Clone)]
+pub struct Description {
+    pub machine: String,
+    /// New on every start, so a client can tell that every virtual signal is back at its initial
+    /// value and every pending outcome is gone.
+    pub boot_id: u64,
+    /// Hash of the interface (target names, kinds and units), not of calibration values.
+    pub fingerprint: u64,
+    pub period: Duration,
+    pub targets: Vec<TargetInfo>,
+    /// Every device found on the ring, by ring position, whether the configuration declares it
+    /// or not.
+    pub devices: Vec<Identity>,
+    /// The function blocks running in the realtime part, in the order they were added.
+    pub functions: Vec<FunctionInfo>,
+    /// Every difference between the ring and the configuration. Not empty means the bus stays in
+    /// PRE-OP and every command is rejected.
+    pub ring_mismatches: Vec<String>,
+}
+
+impl Description {
+    pub fn target(&self, name: &str) -> Option<TargetId> {
+        let index = self.targets.iter().position(|target| target.name == name)?;
+        Some(index as TargetId)
+    }
+}
+
+/// What a device on the ring says it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Identity {
+    pub name: String,
+    pub vendor: u32,
+    pub product: u32,
+    pub revision: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetInfo {
+    pub name: String,
+    pub kind: TargetKind,
+    pub origin: Origin,
+    /// Ring position of the device that declared it; `None` for a virtual signal of the
+    /// configuration and for the cycle's own.
+    pub device: Option<u16>,
+    /// What an axis can be used for beyond what every axis takes; a command of another feature
+    /// is rejected. Empty for a target of another kind.
+    pub features: Vec<AxisFeature>,
+    /// The limits of the target's quantities. A quantity that is not listed has none, as the
+    /// position of a rotary axis. An axis's are those of what it is commanded.
+    pub limits: Vec<(Quantity, Limits)>,
+    /// The unit of the target's values where its kind doesn't fix one: of an axis the unit of
+    /// the positions it is commanded, of a measurement or a number its own.
+    pub unit: Option<String>,
+    /// What the codes the target reports mean, by code: of an axis's
+    /// [`axis_part::FAULT_CODE`], its drive's fault codes. Empty where there is no such table.
+    pub fault_codes: &'static [(u32, &'static str)],
+    /// The target this one belongs to, which its name starts with: an axis for its parts and
+    /// its conditions, a sensor's first signal for the sensor's other signals.
+    pub part_of: Option<TargetId>,
+}
+
+impl TargetInfo {
+    /// What a fault code of the target means; `None` for a code its driver doesn't know.
+    pub fn fault(&self, code: u32) -> Option<&'static str> {
+        let found = self.fault_codes.iter().find(|(of, _)| *of == code);
+        found.map(|(_, text)| *text)
+    }
+
+    pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {
+        let found = self.limits.iter().find(|(of, _)| *of == quantity);
+        found.map(|(_, limits)| *limits)
+    }
+}
+
+/// What of a target's value a limit bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Quantity {
+    /// The value itself, where a target has one number: an analog output's counts.
+    Value,
+    /// An axis's position, in the target's unit.
+    Position,
+    /// An axis's speed, in the target's unit per second.
+    Speed,
+    /// An axis's acceleration, in the target's unit per second squared.
+    Acceleration,
+    /// An axis's torque, in 0.1% of rated torque.
+    Torque,
+}
+
+/// The bounds of one quantity, both included. A side that is `None` is not bounded.
+///
+/// On a target that takes commands they bound what is commanded: the cycle rejects a value
+/// outside them as [`Reason::OutOfRange`] before it reaches the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+
+impl Limits {
+    /// No bound on either side. Stating it says that a quantity has no limits, as the position
+    /// of a rotary axis.
+    pub const UNBOUNDED: Limits = Limits {
+        min: None,
+        max: None,
+    };
+
+    pub fn between(min: i64, max: i64) -> Limits {
+        Limits {
+            min: Some(min),
+            max: Some(max),
+        }
+    }
+
+    pub fn contains(&self, amount: i64) -> bool {
+        self.min.is_none_or(|min| amount >= min) && self.max.is_none_or(|max| amount <= max)
+    }
+
+    /// The limits that hold what both hold.
+    pub fn within(self, other: Limits) -> Limits {
+        let narrower = |a: Option<i64>, b: Option<i64>, pick: fn(i64, i64) -> i64| match (a, b) {
+            (Some(a), Some(b)) => Some(pick(a, b)),
+            (one, other) => one.or(other),
+        };
+        Limits {
+            min: narrower(self.min, other.min, i64::max),
+            max: narrower(self.max, other.max, i64::min),
+        }
+    }
+
+    /// Whether no value is within them.
+    pub fn is_empty(&self) -> bool {
+        matches!((self.min, self.max), (Some(min), Some(max)) if min > max)
+    }
+}
+
+/// Where a target's value comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Origin {
+    /// An exchange with a device carries it: an input is not known until one did, and stale
+    /// after one failed.
+    Wired,
+    /// The server's own state, which no terminal backs: always known, never stale.
+    Virtual,
+}
+
+/// The closed set of capabilities a target can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TargetKind {
+    DigitalIn,
+    DigitalOut,
+    /// A positioning axis: takes [`Value::AxisCommand`] and reads as its state
+    /// ([`Value::Axis`]). What else it reports are its parts ([`axis_part`]) and its conditions
+    /// ([`axis_condition`]), each a target of its own.
+    Axis,
+    /// A measured quantity. Read-only.
+    Measurement,
+    /// One function block of a safety controller's logic. Read-only.
+    SafetyBlock,
+    /// A number a function block keeps or a device reports, such as an analog input's counts.
+    /// Read-only.
+    NumberIn,
+    /// A number a client gives the function blocks or a device, such as an analog output's
+    /// counts.
+    NumberOut,
+}
+
+impl TargetKind {
+    pub fn writable(self) -> bool {
+        matches!(
+            self,
+            TargetKind::DigitalOut | TargetKind::Axis
+                | TargetKind::NumberOut
+        )
+    }
+
+    /// Whether a command with this value can be meant for a target of this kind.
+    pub fn takes(self, value: &Value) -> bool {
+        matches!(
+            (self, value),
+            (TargetKind::DigitalOut, Value::Digital(_))
+                | (TargetKind::Axis, Value::AxisCommand(_))
+                | (TargetKind::NumberOut, Value::Number(_))
+        )
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TargetKind::DigitalIn => "digital_in",
+            TargetKind::DigitalOut => "digital_out",
+            TargetKind::Axis => "axis",
+            TargetKind::Measurement => "measurement",
+            TargetKind::SafetyBlock => "safety_block",
+            TargetKind::NumberIn => "number_in",
+            TargetKind::NumberOut => "number_out",
+        }
+    }
+}
+
+/// A function block: the functions the configuration added under one name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionInfo {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum Value {
+    Digital(bool),
+    /// The state of an axis.
+    Axis(AxisState),
+    /// What an axis is told to do. Never a reading.
+    AxisCommand(AxisCommand),
+    /// In the target's unit, always a finite number. `None` while the sensor exchanges but
+    /// has no measurement.
+    Measurement(Option<f64>),
+    SafetyBlock(BlockStatus),
+    /// A number of a function block's or a device's own meaning, such as a terminal's counts.
+    Number(i32),
+}
+
+/// A safety function block as the safety logic reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlockStatus {
+    /// 0 undefined (no data), 1 RUN, 2 STOP, 3 SAFE, 4 ERROR, 5 RESET, 6 START.
+    pub state: u8,
+    /// The block's diagnosis word.
+    pub diag: u16,
+}
+
+impl Value {
+    /// Whether going from `before` to this value is reported as an [`Event::Changed`]. Levels,
+    /// states, codes and numbers are, and a measurement that starts or stops being there; a
+    /// measured quantity that moves every period (a position, a speed, a distance) is not, and
+    /// is read from the state.
+    pub fn changed(&self, before: &Value) -> bool {
+        match (self, before) {
+            (Value::Measurement(now), Value::Measurement(before)) => {
+                now.is_some() != before.is_some()
+            }
+            _ => self != before,
+        }
+    }
+
+    /// Calls `each` for every quantity this value commands: a number, the position of an
+    /// axis's move, and the speed or torque an axis is to follow. A move by a distance commands
+    /// no position until the cycle has worked it out. A speed the axis is to follow counts by
+    /// its size, either way round.
+    pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
+        match *self {
+            Value::AxisCommand(AxisCommand::MoveTo { position, .. }) => {
+                each(Quantity::Position, position.into());
+            }
+            // Standing still is within any limits of a speed.
+            Value::AxisCommand(AxisCommand::Speed { speed }) if speed != 0 => {
+                each(Quantity::Speed, i64::from(speed).abs());
+            }
+            Value::AxisCommand(AxisCommand::Torque { torque }) => {
+                each(Quantity::Torque, torque.into());
+            }
+            Value::Number(number) => each(Quantity::Value, number.into()),
+            _ => {}
+        }
+    }
+
+    pub fn digital(self) -> Result<bool, Reason> {
+        match self {
+            Value::Digital(level) => Ok(level),
+            _ => Err(Reason::WrongValueKind),
+        }
+    }
+
+    pub fn number(self) -> Result<i32, Reason> {
+        match self {
+            Value::Number(number) => Ok(number),
+            _ => Err(Reason::WrongValueKind),
+        }
+    }
+
+    pub fn axis_command(self) -> Result<AxisCommand, Reason> {
+        match self {
+            Value::AxisCommand(command) => Ok(command),
+            _ => Err(Reason::WrongValueKind),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AxisState {
+    /// The power stage is off and stays off until it is enabled.
+    Disabled,
+    NotHomed,
+    Idle,
+    Homing,
+    Moving,
+    Error,
+}
+
+/// Which way round a rotary axis goes to a position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// The shorter way; the positive one where both are as long.
+    Shortest,
+    Positive,
+    Negative,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AxisCommand {
+    /// Switch the power stage on. It is off from the start, and after a `Disable`, a fault or a
+    /// loss of power, until this. While it is off the axis reads as disabled and takes nothing
+    /// that would move it.
+    Enable,
+    /// Switch the power stage off.
+    Disable,
+    Home,
+    /// A move to a position in the target's unit, at the speed and the acceleration the axis's
+    /// two settings hold ([`axis_part`]). Given while a move is under way it replaces that
+    /// move: the axis goes on to this position, at the settings as they are now, without
+    /// stopping. A replacement given before the drive has taken the move before it is refused
+    /// as busy.
+    /// `direction` is for a rotary axis: which way round it goes there, the shorter way where
+    /// none is given. On any other axis a direction is refused.
+    MoveTo {
+        position: i32,
+        direction: Option<Direction>,
+    },
+    /// A move by a distance in the target's unit, from where the axis's last move ends
+    /// ([`axis_part::MOVE_END`]), or from its position where it has no such end. Made as
+    /// `MoveTo` is. The cycle works out the position; a drive's driver gets a `MoveTo`.
+    MoveBy { distance: i32 },
+    /// Go at a speed, in the target's unit per second, its sign the direction, until another
+    /// command. Made to be given anew in any period: the axis follows the last one given, and
+    /// only a `Stop` ends it. Zero stands still without ending it.
+    Speed { speed: i32 },
+    /// Push with a torque, in 0.1% of rated torque, its sign the direction, until another
+    /// command. Given and ended as `Speed`.
+    Torque { torque: i32 },
+    Stop,
+    /// Brake to a standstill and keep the `MoveTo` or `MoveBy` under way for a `Resume`. A
+    /// `Stop` drops it.
+    Hold,
+    /// Go on with the held move, to the target it had, at the speed and the acceleration it had.
+    Resume,
+    ResetFault,
+}
+
+/// What an axis can be used for beyond what every axis takes: an enable, a disable, a home, a
+/// stop, a fault reset, and the hold and resume of a move.
+// Provisional name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
+#[non_exhaustive]
+pub enum AxisFeature {
+    /// A move to a position or by a distance.
+    Positioning,
+    /// Following a speed.
+    Speed,
+    /// Following a torque.
+    Torque,
+}
+
+impl AxisCommand {
+    /// The feature an axis needs for this command, or `None` where every axis takes it.
+    pub fn feature(&self) -> Option<AxisFeature> {
+        match self {
+            AxisCommand::Enable
+            | AxisCommand::Disable
+            | AxisCommand::Home
+            | AxisCommand::Stop
+            | AxisCommand::Hold
+            | AxisCommand::Resume
+            | AxisCommand::ResetFault => None,
+            AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. } => {
+                Some(AxisFeature::Positioning)
+            }
+            AxisCommand::Speed { .. } => Some(AxisFeature::Speed),
+            AxisCommand::Torque { .. } => Some(AxisFeature::Torque),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Command {
+    pub id: CommandId,
+    pub target: TargetId,
+    pub value: Value,
+}
+
+/// The latest period, as the cycle thread published it.
+#[derive(Debug, Clone)]
+pub struct State {
+    /// Counts periods since start.
+    pub period: u64,
+    /// Monotonic time at the start of this period.
+    pub at: Instant,
+    pub bus: BusState,
+    /// One per target, in [`Description::targets`] order.
+    pub readings: Box<[Reading]>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BusState {
+    /// False while the ring mismatches the description or the last exchange failed.
+    pub exchanging: bool,
+    pub failed_exchanges: u64,
+    /// Periods whose deadline passed before the cycle got to them.
+    pub overruns: u64,
+    /// Longest time the cycle functions took in one period, since start.
+    pub functions_max: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading {
+    /// For an input the last decoded level, for an output what the next exchange carries, for a
+    /// virtual signal its value.
+    pub value: Value,
+    /// Period of the last valid exchange that carried it; for a target of [`Origin::Virtual`]
+    /// the period of the state. `None` means never: the value is not a reading and must not be
+    /// shown as one.
+    pub fresh_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum Event {
+    #[non_exhaustive]
+    Outcome {
+        id: CommandId,
+        outcome: Outcome,
+        period: u64,
+    },
+    /// A target's value changed in this period, as [`Value::changed`] defines a change. One
+    /// target can have several in one period; they come in the order they happened.
+    #[non_exhaustive]
+    Changed {
+        target: TargetId,
+        value: Value,
+        period: u64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Carried by an exchange the devices acknowledged; for a virtual signal, written.
+    Applied,
+    /// Never reached the outputs.
+    Rejected(Reason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Reason {
+    /// A function called for every command refused it, with the function's own reason.
+    Refused {
+        function: FunctionId,
+        why: &'static str,
+    },
+    RingMismatch,
+    NotExchanging,
+    UnknownTarget,
+    ReadOnly,
+    WrongValueKind,
+    OutOfRange,
+    /// The axis does not have this command: its driver does not take it, or the machine states
+    /// the commands the axis is used with and this is not one of them.
+    NoSuchCommand,
+    /// The axis has the command and does not take it now.
+    Axis(AxisRefusal),
+    /// The device refused it, with the device's own reason.
+    Device(&'static str),
+}
+
+/// Why an axis does not take a command now. The same on every drive: a driver gives a reason
+/// of its own ([`Reason::Device`]) only for what no other drive has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AxisRefusal {
+    /// The power stage is off or still coming on.
+    NotEnabled,
+    /// The axis has no reference.
+    NotHomed,
+    /// The drive is in a fault, or a move that failed left the axis in error.
+    Faulted,
+    /// A fault reset where the drive reports no fault.
+    NotFaulted,
+    /// Something is queued, running or held.
+    Busy,
+    /// A hold where no move is queued or under way.
+    NoMove,
+    /// A resume where no move is held.
+    NotHeld,
+    /// The safety circuit keeps the torque off.
+    SafeTorqueOff,
+    /// The axis's [`axis_part::MOVE_SPEED`] holds no speed: the machine states no highest
+    /// speed for the axis, and nothing was written to the setting.
+    SpeedNotStated,
+    /// The axis's [`axis_part::MOVE_ACCELERATION`] holds none, likewise.
+    AccelerationNotStated,
+    /// A move names a direction and the axis is not rotary.
+    // Provisional name.
+    NotRotary,
+    /// The driver could not verify at the start how the drive is set up, so nothing that
+    /// moves the axis is taken.
+    SetupUnverified,
+}
+
+/// The parts every axis has beside its conditions, the same on every drive: each the signal
+/// named `<axis>.<part>`. The cycle makes them of what the axis's driver reports and keeps the
+/// two settings itself, so no driver declares one. A measured part holds none until an
+/// exchange has carried the axis's reading.
+pub mod axis_part {
+    /// Where the axis is, in the axis's unit. A measurement.
+    pub const POSITION: &str = "position";
+    /// How fast the axis goes, in the axis's unit per second, its sign the direction. A
+    /// measurement.
+    pub const SPEED: &str = "speed";
+    /// The torque the drive reports, in 0.1% of rated torque. A measurement, which holds none
+    /// where the drive does not report it.
+    pub const TORQUE: &str = "torque";
+    /// Where the last move the axis took ends, in the axis's unit, while the axis moves there
+    /// or stands there. A measurement, which holds none once the axis was stopped, homed,
+    /// switched off or in a fault, and before its first move.
+    pub const MOVE_END: &str = "move_end";
+    /// A hold was asked for: true while the axis brakes for it and while it stands held. A
+    /// level.
+    pub const HELD: &str = "held";
+    /// The drive's fault code while it reports a fault and puts the code on the wire, else 0.
+    /// A number; the description of this part says what the codes mean.
+    pub const FAULT_CODE: &str = "fault_code";
+    /// The safety circuit keeps the torque off: a level, true while the drive's safe-torque-off
+    /// input is open. It is never fresh where the drive does not tell, which means unknown,
+    /// never closed.
+    pub const SAFE_TORQUE_OFF: &str = "safe_torque_off";
+    /// The speed the axis's moves are made at, in the axis's unit per second: a number a
+    /// client or a function block writes, on an axis that takes moves. It starts at the
+    /// highest speed the machine states for the axis, or at 0, which is none, where it states
+    /// no highest. A write is for the moves given after it; a move under way keeps its speed.
+    pub const MOVE_SPEED: &str = "move_speed";
+    /// The acceleration and the deceleration the axis's moves are made with, in the axis's
+    /// unit per second squared. As [`MOVE_SPEED`] otherwise.
+    pub const MOVE_ACCELERATION: &str = "move_acceleration";
+}
+
+/// The codes of the conditions an axis can have, the same on every drive: an axis's condition
+/// is the signal named `<axis>.<code>`, described as a part of the axis. A driver declares those it can tell, and codes of its
+/// own only for what no other drive has.
+pub mod axis_condition {
+    /// The drive is in a fault.
+    pub const DRIVE_FAULT: &str = "drive_fault";
+    /// The power stage went off without a `Disable` and without a fault; lasts until the next
+    /// `Enable`.
+    pub const POWER_LOST: &str = "power_lost";
+    /// The last homing run failed; lasts until the next one starts.
+    pub const HOMING_FAILED: &str = "homing_failed";
+    /// The drive did not take a command in time, so the axis gave it up: a home, a move or a
+    /// followed setpoint until the axis is homed, an `Enable` until the next one.
+    pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limits_within_others_hold_what_both_hold_and_an_open_side_takes_the_others_bound() {
+        let stated = Limits { min: Some(0), max: None };
+        let declared = Limits::between(-10, 10);
+        assert_eq!(stated.within(declared), Limits::between(0, 10));
+        assert_eq!(declared.within(stated), Limits::between(0, 10));
+    }
+
+    #[test]
+    fn limits_whose_lower_bound_is_above_the_upper_are_empty() {
+        assert!(Limits::between(5, 10).within(Limits::between(11, 20)).is_empty());
+        assert!(!Limits::between(5, 5).is_empty());
+        assert!(!Limits { min: Some(5), max: None }.is_empty());
+    }
+
+    #[test]
+    fn a_side_without_a_bound_takes_every_amount() {
+        let at_least = Limits {
+            min: Some(10),
+            max: None,
+        };
+        assert!(!at_least.contains(9));
+        assert!(at_least.contains(10));
+        assert!(at_least.contains(i64::MAX));
+    }
+
+    #[test]
+    fn both_bounds_are_included() {
+        let limits = Limits::between(-5, 5);
+        assert!(limits.contains(-5) && limits.contains(5));
+        assert!(!limits.contains(-6) && !limits.contains(6));
+    }
+
+    #[test]
+    fn a_move_to_a_position_commands_that_position_and_a_move_by_a_distance_none() {
+        let quantities = |command: AxisCommand| {
+            let mut found = Vec::new();
+            Value::AxisCommand(command).quantities(|quantity, amount| found.push((quantity, amount)));
+            found
+        };
+        let to = AxisCommand::MoveTo {
+            position: 20,
+            direction: None,
+        };
+        assert_eq!(quantities(to), [(Quantity::Position, 20)]);
+        assert_eq!(quantities(AxisCommand::MoveBy { distance: 20 }), []);
+        assert_eq!(quantities(AxisCommand::Stop), []);
+    }
+}

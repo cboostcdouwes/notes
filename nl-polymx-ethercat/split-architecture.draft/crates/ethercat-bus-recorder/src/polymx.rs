@@ -15,6 +15,6 @@ pub fn load(machine: &Path, axis: &Path, light_lift: &Path) -> Result<(Config, M
     let machine = Machine::parse(&translated.machine).map_err(|error| error.to_string())?;
     let mut config = machine.config(&families());
     conversions(&mut config, &translated);
-    function_blocks(&mut config, &translated.interlocks);
+    function_blocks(&mut config, &translated);
     Ok((config, machine))
 }

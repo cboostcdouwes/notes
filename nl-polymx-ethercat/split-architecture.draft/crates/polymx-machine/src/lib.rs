@@ -255,12 +255,24 @@ fn up_to(max: i64) -> Limits {
     }
 }
 
+/// The function block that makes the sled's moves with speed changes: what 0.0.5's
+/// `Sled.MoveProfile` is served with. Its signals are named after it.
+pub const SLED_PROFILE: &str = "SledProfile";
+
 /// Adds the machine's function blocks to its configuration.
-pub fn function_blocks(config: &mut Config, interlocks: &[Interlock]) {
-    for interlock in interlocks {
+pub fn function_blocks(config: &mut Config, translated: &Translated) {
+    for interlock in &translated.interlocks {
         let members: Vec<&str> = interlock.members.iter().map(String::as_str).collect();
         functions::utility::mutually_exclusive(config, &interlock.name, &members);
     }
+    // A client gives the changes with each move. Until it does they hold values a move can
+    // have: at the thirds of the travel, at the sled's highest speed.
+    let travel = translated.sled_travel_um;
+    let (from, to) = (travel.min.unwrap_or(0), travel.max.unwrap_or(0));
+    let at = |thirds: i64| i32::try_from(from + (to - from) * thirds / 3).unwrap_or(0);
+    let highest = translated.sled_speed_um.max.and_then(|speed| u32::try_from(speed).ok());
+    let first = [1, 2].map(|thirds| (at(thirds), highest.unwrap_or(1)));
+    functions::utility::move_profile(config, SLED_PROFILE, SLED, first);
 }
 
 fn table<'a>(from: &'a Table, key: &str) -> Result<&'a Table, String> {

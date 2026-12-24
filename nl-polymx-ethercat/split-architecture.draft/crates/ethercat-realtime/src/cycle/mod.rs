@@ -117,6 +117,7 @@ impl<B: Bus> Cycle<B> {
                     slot: index as u16,
                     position: slot.position,
                 },
+                move_rates: None,
             };
             slot.device.decode(&slot.inputs, &mut io);
         }
@@ -149,6 +150,7 @@ impl<B: Bus> Cycle<B> {
                     slot: answer.slot,
                     position: slot.position,
                 },
+                move_rates: None,
             };
             let bytes = answer.result.map(|len| &answer.data[..usize::from(len)]);
             slot.device.sdo_done(answer.index, answer.sub, bytes, &mut io);

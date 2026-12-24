@@ -2073,3 +2073,61 @@ means the 0.0.5 gRPC interface can be implemented on top of the new backend." Th
 running spike as decided. On the first Claude answered that `MoveProfile` was not the only objection (the
 grouping spike of the same day found others), and re-weighed each of them against what changed since:
 parts exist, and the axis target can read as its state.
+
+**A gap reported by a peer session: no bus state for clients (2026-12-24).** The session "Ethercat server
+higher-level abstractions" wrote that you asked it to report this. Checked in the trial and recorded as a gap
+in `server-architecture.unsettled.md`, section 6; nothing designed or built. Its bench measurement of a gRPC
+client's command to effect is recorded there too.
+
+**The speed-settings spike's result (2026-12-24).** Built by a fork in `speed-settings.spike/`; Claude ran its
+tests again (432 passed, 0 failed, 1 ignored) and the trial is untouched. Numbers and findings are in its
+`RESULTS.md`. Not decided.
+
+**Decisions on the speed-settings spike (2026-12-24).** You: "The objections would also hold for the ILR sensor,
+where the tradeoffs have been accepted. Would this change also drop the special axis unit conversion? Tell the
+explanation chat about the move profile function block, it seems like a good real-world example of why they're
+useful. Virtual signals were planned to have limits later, would they be useful to add now? The move profile
+block (name it `move_profile`, so it's recognizable) is fairly specific to the PolyMX machine for now, so it does
+not have to work with all axis configurations. It could potentially even be moved to the final polymx crate,
+but it may have enough utility for later machines to justify it being in the generic code as a utility. My
+objection to commands executed by function blocks being checked by the guards was that it could cause
+accidental infinite recursion, is that true, and is there a way around it? 1. Adopt it. 2. Remove, I think it
+could be removed everywhere by using grouped commands. 3. I suppose so, yes. 4. Spike it, if it seems to work
+then build it. The hold and resume on a speed change move is perfectly fine, no client depends on that
+behavior." Under way: a fork builds the adoption in the trial (settings as parts, a move without a speed of its
+own, the replacement rule in both drivers, `move_profile`, limits on virtual numbers). After it: the spike of
+the complete split, then its build if it works. The explanation session is told about `move_profile`.
+Answered: the axis conversion cannot go entirely (a move's position and the settings still need it, and a
+conversion whose speed depends on the position needs the whole axis); a guard that sets a signal could recurse
+if sets were checked, and a set made while a guard runs can simply stay unchecked.
+
+**The linkage case given up (2026-12-24).** You: "I tink I'm willing to give up the linkage case entirely, a
+linkage with multiple axes would need special handling either way." So an axis's conversion is a scale only,
+and the special axis conversion can go with the complete split. Not built yet; the adoption that is running
+keeps the conversion as it is.
+
+**The guard check for a function block's commands; a property test (2026-12-24).** You: "Build the guard check
+for function block commands too if it doesn't require a large amount of special handling in the realtime
+code." and, on the shared test of the replacement rule: "Sounds like a good case for a property test." Both
+passed to the fork that builds the adoption. Claude scoped the guard check to a function block's commands to
+an axis: a set of a level or a number keeps today's rule, since making those sets fallible changes every
+function block; the fork reports what the wider check would take.
+
+**The guard check: all commands or none (2026-12-24).** You, on Claude's limit to axis commands: "I don't like
+that axes would get special handling as that creates hidden conditions that a person writing function blocks
+would have to remember. I would either apply it to all commands or none." The axis-only check is not built.
+The trial keeps one rule for every set a function makes; the fork reports what checking all of them would
+take, for your decision.
+
+**Refusals or the allowed set, in theory (2026-12-24).** You: "In theory, which is the least of two evils, the
+refusals or the allowed set? The build may clarify this." Claude's answer: the allowed set. A function block is
+the machine's own code; a rule that must hold against it belongs in a cycle function that has the last word,
+which the design has; a refusal inside the cycle has no one to report to and can block a fallback. A third
+way was named: a second, explicit call that asks the guards, for every kind of target. Not decided.
+
+**The adoption built (2026-12-24).** By a fork; Claude ran the workspace again: 670 passed, 0 failed, 1 ignored,
+real-bus check clean. The guard check was built for axis commands, then taken out on your correction; what
+checking every set would take: the guards' list shared with the functions' access, about 57 `io.set` calls by
+functions that could then fail (most set a level), an exemption for a block refused by its own guard, and a
+last-word function such as supervision that a guard could overrule. Found and open: a group of commands is
+not all-or-nothing.

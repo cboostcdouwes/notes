@@ -8,3 +8,5 @@ publish.workspace = true
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
+# The property every axis driver's tests run ([`axis_rules`]).
+proptest.workspace = true

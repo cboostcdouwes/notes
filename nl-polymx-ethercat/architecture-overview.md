@@ -64,7 +64,7 @@ later, as an optional module.
    with an outcome that names the period.
 3. Machine logic that must react within a cycle, or that waits for signals step by step, is a function block:
    plain code that runs in the cycle.
-4. A driver speaks its device's values only. What a value means (inverted, in mm, behind a linkage) is a
+4. A driver speaks its device's values only. What a value means (inverted, in micrometres) is a
    conversion the machine attaches, applied by the cycle.
 5. Tests run the real drivers against simulated devices, through the same bus interface as the real ring.
 6. The machine's own abstractions (the light lift as one axis, the lights' curve) are code of the machine's
@@ -119,7 +119,8 @@ caller then waits for room, for at most a time the machine configures. After tha
 client is told. No command goes ahead of another, a stop included.
 
 **Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them
-all, in order. Each still has its own outcome: one can be rejected while the others are applied.
+all, in order. Each still has its own outcome: one can be rejected while the others are applied. **Open**, and
+it matters for a move given with its speed: when the speed is rejected, the move still runs, at the old speed.
 
 **Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, up to one period. That
 cycle takes every command queued at that moment. The exception is a front end that is too far behind on
@@ -140,11 +141,12 @@ events: while there is no room for an outcome of every queued command, the cycle
    - a move by a distance is turned into a move to a position;
    - the conversion turns the value into the device's value, which is checked against the driver's limits.
 4. **Dispatch.** A binding table maps every target to its owner and its local number on that owner. The
-   owner is either a device slot or the reading itself:
+   owner is either a device slot or the cycle itself:
    - **A device's target** (the clamp, the sled): the core calls `apply(local, value)` on that device's
      driver. The driver stores what it must send: an output bit, or the axis's next setpoints and state
      machine. It can still reject with its own reason.
-   - **A virtual signal**: the value is stored in the readings at once.
+   - **A virtual signal**, or an axis's speed or acceleration setting (section 7): the value is stored in the
+     readings at once.
 
 **Back out.** Step 5 encodes the driver's stored values into the device's output bytes, and the next
 exchange carries them. For the sled, the driver's state machine produces control word and setpoints over
@@ -278,8 +280,7 @@ that the drivers now wait for (*Axes*).
 
 A function block is a machine's code that runs in the cycle (*Function blocks*). It replaces 0.0.5's
 `[[interlock]]` rules and any logic a client is too slow for. It can do everything a client can, on every
-kind of target, axes included, and set what a client cannot. A step sequence such as the flipper's hand-over is
-one too, started by a client through a virtual signal.
+kind of target, axes included, and set what a client cannot.
 
 There is no trait to implement. A machine adds closures to the configuration in `main`:
 
@@ -299,7 +300,18 @@ The rules (*Function blocks*, the rules):
   decides what that means. Outputs and virtual signals are always known.
 - **Realtime rules.** No blocking, no allocating, bounded work per period. Only review and tests enforce
   them.
-- **Few and careful.** Most work belongs in clients or in the machine's code above the port.
+
+**A real case: the sled's return stroke.** PolyMX's sled returns fast, passes the laser scanner slowly, and goes
+on fast, without stopping. A client that polls the position changes the speed too late. In 0.0.5 this is a
+command of its own, `Sled.MoveProfile`; the drive has no queue for it, so the driver keeps the list of changes and
+watches the position every cycle.
+
+Here the driver needs one general rule: a move given during a move replaces it. The function block `move_profile`
+(`functions/utility.rs`) reads the axis every cycle and, when the position passes a point, sets the speed and gives
+the same move again. The client writes the points, the speeds and their count to virtual signals and gives the
+move, all in one group. The block reacts as early as the driver did, no driver carries the list, and a machine
+without such a move does not add the block. A change the axis cannot follow stops it, and the block refuses
+moves until it is homed.
 
 **Virtual signals** connect clients and function blocks (*Virtual signals*). A virtual signal is a value no
 terminal backs. It is read-only for clients, or client-writable, in which case a client's write is a command
@@ -316,7 +328,8 @@ on something else, such as no travel past a position while the flipper is up.
 ## 7. Values and their meaning
 
 **Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
-function to a signal: `Inverted`, `Linear`, or its own, such as a linkage. Function blocks and clients see the
+function to a signal, such as `Inverted` or `Linear`. An axis's conversion becomes a scale only (decided
+2026-12-24, not built; *Conversions* still shows a linkage). Function blocks and clients see the
 converted value under the signal's one name, so a guard and a client never disagree. The cycle applies the
 conversion at every read and write. For an axis it converts moves and followed speeds; a stop or a home reaches the drive as
 given.
@@ -324,7 +337,7 @@ given.
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
 the machine states what its mechanics fix, in the signal's unit. The cycle checks both in one place. A value
 outside a limit is rejected, never lowered as 0.0.5 lowers a speed. An axis without stated travel has none,
-which suits a rotary table.
+which suits a rotary table. A virtual signal that holds a number can have limits too.
 
 **An axis is the same on every drive** (*Axes*). Clients and function blocks do not know which drive is fitted,
 so a drive is exchanged for another by editing the machine file.
@@ -333,6 +346,12 @@ so a drive is exchanged for another by editing the machine file.
   and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a speed. An axis has its
   driver's features, or of those the ones its machine states. A command of a feature it lacks is rejected with
   the same reason on every drive, and the start refuses a drive that lacks a feature the machine states.
+- **A move carries no speed of its own.** Speed and acceleration are two settings, parts of the axis
+  (`Sled.move_speed`, `Sled.move_acceleration`) that the cycle keeps. They start at the machine's highest. A client
+  that wants another speed writes the setting and gives the move in one group. A setting written during a move
+  is for the next one.
+- **A move given during a move replaces it**, at the settings of that moment. One given before the drive took the
+  move before it is rejected as busy.
 - **The machine states what depends on its mechanics**, once and in the axis's unit: travel, highest speed and
   acceleration, homing, position window. All but the limits can also be in the machine file, in the table of the
   axis's signal. They reach the driver in the drive's units. Values are whole
@@ -340,8 +359,8 @@ so a drive is exchanged for another by editing the machine file.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
 - **The power stage waits for `Enable`**: after the start, a `Disable`, a fault or a loss of power.
-- **A command can fail after it was `Applied`.** A drive that does not take it in time, or a move whose speed
-  changes come too fast, makes the axis give it up and raise a condition that says why. After a homing, a move
+- **A command can fail after it was `Applied`.** When a drive does not take it in time, the axis gives it up and
+  raises a condition that says so. After a homing, a move
   or a followed setpoint the axis reads `Error` until it is homed; after an `Enable` it stays off until the next
   one.
 - **While exchanges fail** an axis takes only `Stop` and `Disable`.
@@ -444,7 +463,8 @@ likely to surprise someone who knows 0.0.5:
   server and become a function block a machine may add. Until a machine adds it, no output falls back when a
   client goes quiet.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
-- A speed above the maximum is rejected, not lowered.
+- A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
+- `Sled.MoveProfile` leaves the driver and becomes a function block.
 - Device profile files become code in the driver.
 - One gRPC service per device becomes named targets of a fixed set of kinds.
 
@@ -455,6 +475,7 @@ them above:
 
 | Area | Where |
 |---|---|
+| Whether a rejected command stops the others of its group | unsettled, *The machine file* |
 | What a full event queue triggers | unsettled, *The port* |
 | Where 0.0.5's gRPC calls go; how a front end stops; what it gets from the machine file | unsettled, *Front end and clients* |
 | The Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
@@ -463,6 +484,7 @@ them above:
 | Failures and who notices them | unsettled, *Failures* |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
 | The machine file's format | *TODO* in the settled document |
+| An axis's reading split into targets of their own, being tried in a copy | unsettled, *The machine file* |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
 
@@ -473,4 +495,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-24, after the call-in about the machine-configuration proposal.
+on 2026-12-24, after the call-in that the move profile is in the draft.

@@ -36,7 +36,33 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   (`part_of`), so no grouping concept is needed; the axis's own target can read as its state, so the command
   target has a reading; `MoveProfile` may leave the port (`speed-settings.spike/`, running). Still true: the
   kinds do not get fewer, and the cycle keeps the whole reading inside. Claude's re-weighing is in the chat
-  of that evening; a decision waits for the running spike.
+  of that evening.
+- **Decided, not built** (you, 2026-12-24): an axis's conversion is a scale only. "I tink I'm willing to give
+  up the linkage case entirely, a linkage with multiple axes would need special handling either way." The
+  conversion a machine writes itself for an axis (`AxisConversion`, the linkage example of
+  `server-architecture.md`, section 11) goes with the complete split; a rotary axis keeps its mode.
+- **Built in the trial** (2026-12-24, on your decisions; by a fork, the workspace run again by Claude: 670
+  passed, 0 failed, 1 ignored; real-bus check clean): speed and acceleration as the parts `<axis>.move_speed`
+  and `<axis>.move_acceleration`, kept by the cycle; moves without a speed of their own; a move during a move
+  replacing it in both drivers, held by a property test both run; `MoveProfile` gone from the port, both
+  drivers and the gRPC interface; the function block `move_profile`, added for PolyMX's sled; limits on a
+  virtual signal that holds a number. **Found, open** (high): a group of commands is not all-or-nothing. When
+  the write of a setting in a "settings and move" group is rejected, the move still runs at the old setting.
+  **Not built**: a guard check of a function block's own sets (you: all commands or none; what "all" takes is
+  in the rounds log). **Provisional**: the new names (`MoveRates`, `Config::limit_as`, the block's signal
+  names). **Not verified on a drive**: all of it, including the replacement on the lights' drive, which
+  0.0.5 never used there.
+- **Spiked first** (2026-12-24, `speed-settings.spike/RESULTS.md`, by a fork; its tests run again by
+  Claude: 432 passed, 0 failed, 1 ignored): speed and acceleration as two parts of an axis that the cycle
+  keeps (`<axis>.move_speed`, `<axis>.move_acceleration`), a move given during a move replacing it in the
+  iX7NH driver, and `MoveProfile` gone from the port and that driver in favour of a function block
+  `speed_changes` with client-writable signals (you: "The move profile parameters would probably be client
+  writable signals"). It works on the simulated drive, in the same period as today. Of 115 iX7NH tests, 109
+  pass unchanged. Server code: about 384 lines added, 280 removed. What it leaves open: whether a move keeps
+  its own speed fields; an overspeed in a change is found only when the change is due, since a virtual
+  signal has no limits; a change the axis cannot follow leaves it Idle with the block's `failed` raised, not
+  in Error; a replacement on a rotary axis has no direction; the ECOMODUL is not converted (by reading, it
+  can be, the same small change). Not verified on a drive.
 - **Dropped** (you, 2026-12-24): a generic system for grouping targets, asked on 2026-12-23 ("I quite like
   the idea of having a smaller set of target types"). Spiked on the ECOMODUL driver
   (`target-groups.spike/RESULTS.md`): it works, and it does not make the kinds fewer. You: "I suppose the
@@ -215,6 +241,17 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the Python client for the new gRPC interface.
+- **Gap, not designed** (2026-12-24, reported by the session "Ethercat server higher-level abstractions";
+  checked in the trial): clients get no bus state. The port publishes it in every state (`BusState`: whether
+  the ring exchanges, failed exchanges, overruns, the longest time the functions took), but the client handle
+  gives only periods and readings, and the gRPC interface has no message for it. Section 7's table says an
+  overrun is "visible to clients"; in the trial it is not. Only "the last exchange failed" reaches a client,
+  as the target `bus.exchange_failed`. One way that needs no new kind of message: the counts as number targets
+  of the cycle's own, beside that one.
+- **Measured by that session** (2026-12-24, bench, 1 ms cycle, virtual signals only): from a gRPC client's
+  command to the effect the client sees, about 0.7 ms on average and 1.6 ms at most
+  (`split-architecture.draft/crates/polymx-demos/RESULTS.md`, last section). Its binary `client_latency`
+  calls `ethercat_grpc::serve`; a change to that function's signature breaks it.
 - **Found while building** (2026-12-24): gRPC's own buffering does hide a client that stopped reading from the
   pump, until the connection's window is full; how many readings that is on the rig's settings is not
   measured.

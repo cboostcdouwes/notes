@@ -1,0 +1,25 @@
+# A test machine: two sensors that follow the IO-Link Smart Sensor Profile on an EL6224's first
+# two ports, each with a measurement, a switching signal, an uncertainty flag and a control signal.
+
+machine = "profiled"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL6224"
+sensors = [
+    { port = 0, sensor = "PROFILED" },
+    { port = 1, sensor = "PROFILED" },
+]
+
+[signal.LevelA]
+device = 1
+port = 0
+
+[signal.LevelB]
+device = 1
+port = 1

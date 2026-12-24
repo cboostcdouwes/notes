@@ -8,6 +8,7 @@ use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{self, axis_command, outcome, outcomes, rejection, value};
 use ethercat_grpc::{ServiceOptions, VERSION_KEY, service, version};
 use ethercat_machine_file::Families;
+use ethercat_port::axis_part::MOVE_SPEED;
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
@@ -427,9 +428,14 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     assert_eq!(commanded(&mut client, one("Light1", axis(axis_command::Is::Home(nothing)))).await, applied());
     shows(&mut follow, proto::AxisState::Homing).await;
     shows(&mut follow, proto::AxisState::Idle).await;
+    // A move at the client's own speed: the write to the axis's setting and the move, together.
     let there = 2_000;
-    let to = proto::MoveTo { position: there, speed: None, acceleration: None, direction: None };
-    assert_eq!(commanded(&mut client, one("Light1", axis(axis_command::Is::MoveTo(to)))).await, applied());
+    let speed = proto::Value { is: Some(value::Is::Number(10_000)) };
+    let moved = axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None }));
+    let at_its_speed = proto::Commands {
+        commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],
+    };
+    assert_eq!(commanded(&mut client, at_its_speed).await, applied());
     let moving = shows(&mut follow, proto::AxisState::Moving).await;
     assert_eq!(moving.target, Some(there));
     assert_eq!(shows(&mut follow, proto::AxisState::Idle).await.position, there);

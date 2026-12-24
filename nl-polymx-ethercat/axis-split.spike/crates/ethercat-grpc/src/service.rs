@@ -1,0 +1,245 @@
+//! The calls of the interface. Each `Command` and each `Follow` is a client of the pump of its
+//! own, so one caller's unread readings or pending outcome never hold up another's.
+
+use crate::convert::{self, NotACommand};
+use crate::proto::machine_server::{Machine, MachineServer};
+use crate::{proto, version};
+use derive_setters::Setters;
+use ethercat_frontend::{Clients, Message, NotGiven};
+use ethercat_port::{MailboxError, SdoReply, TargetId};
+use futures_util::stream::{self, Stream};
+use std::pin::Pin;
+use std::sync::mpsc::Receiver;
+use std::time::Duration;
+use tonic::{Request, Response, Status};
+
+/// The call metadata that carries the version of the interface a client was written for.
+pub const VERSION_KEY: &str = "x-api-semver";
+
+/// What a machine's `main` decides about its gRPC service.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Setters)]
+#[non_exhaustive]
+pub struct ServiceOptions {
+    /// The server is started for debugging: clients may read and write the objects of the
+    /// devices' dictionaries. Off, both calls are refused.
+    pub object_access: bool,
+}
+
+/// The interface's service over one machine's front end.
+pub struct MachineService {
+    clients: Clients,
+    options: ServiceOptions,
+}
+
+/// The service to add to a tonic server, on whatever that server listens on.
+pub fn service(clients: Clients, options: ServiceOptions) -> MachineServer<MachineService> {
+    MachineServer::new(MachineService { clients, options })
+}
+
+fn may_command<T>(request: &Request<T>) -> bool {
+    let stated = request.metadata().get(VERSION_KEY).and_then(|version| version.to_str().ok());
+    stated.is_some_and(|client| version::compatible(client, version::current()))
+}
+
+/// Refuses a call that changes something unless its caller's version may command.
+fn commanding<T>(request: &Request<T>) -> Result<(), Status> {
+    match may_command(request) {
+        true => Ok(()),
+        false => Err(Status::failed_precondition(format!(
+            "this call needs `{VERSION_KEY}` with a version compatible with the server's {}",
+            version::current()
+        ))),
+    }
+}
+
+fn not_given(why: proto::not_given::Why) -> Response<proto::Outcomes> {
+    let not_given = proto::NotGiven { why: Some(why) };
+    Response::new(proto::Outcomes {
+        is: Some(proto::outcomes::Is::NotGiven(not_given)),
+        period: 0,
+    })
+}
+
+fn failure(error: MailboxError) -> proto::object_reply::Is {
+    match error {
+        MailboxError::Abort(code) => proto::object_reply::Is::Abort(code),
+        MailboxError::Full | MailboxError::Closed | MailboxError::NoSuchDevice | MailboxError::Bus(_) => {
+            proto::object_reply::Is::Failure(error.to_string())
+        }
+    }
+}
+
+/// The reply of a transfer the mailbox thread was asked for, waited for off the async threads.
+async fn transferred(asked: Result<Receiver<SdoReply>, MailboxError>) -> Response<proto::ObjectReply> {
+    let reply = match asked {
+        Ok(reply) => tokio::task::spawn_blocking(move || reply.recv()).await,
+        Err(not_queued) => Ok(Ok(Err(not_queued))),
+    };
+    let is = match reply {
+        Ok(Ok(Ok(data))) => proto::object_reply::Is::Data(data),
+        Ok(Ok(Err(error))) => failure(error),
+        // No reply will come: the mailbox thread ended, or this server is shutting down.
+        Ok(Err(_)) | Err(_) => failure(MailboxError::Closed),
+    };
+    Response::new(proto::ObjectReply { is: Some(is) })
+}
+
+impl MachineService {
+    fn target(&self, name: &str) -> Result<TargetId, Status> {
+        let found = self.clients.description().target(name);
+        found.ok_or_else(|| Status::not_found(format!("the machine has no target named {name}")))
+    }
+
+    fn targets(&self, names: &[String]) -> Result<Vec<TargetId>, Status> {
+        names.iter().map(|name| self.target(name)).collect()
+    }
+
+    /// The address of an object, for a server that gives access to them.
+    fn object(&self, device: u32, index: u32, subindex: u32) -> Result<(u16, u16, u8), Status> {
+        if !self.options.object_access {
+            return Err(Status::permission_denied("this server is not started for debugging"));
+        }
+        let address = (u16::try_from(device), u16::try_from(index), u8::try_from(subindex));
+        match address {
+            (Ok(device), Ok(index), Ok(subindex)) => Ok((device, index, subindex)),
+            _ => Err(Status::invalid_argument("no object has that device, index or subindex")),
+        }
+    }
+}
+
+#[tonic::async_trait]
+impl Machine for MachineService {
+    async fn describe(&self, _: Request<proto::DescribeRequest>) -> Result<Response<proto::Description>, Status> {
+        let description = self.clients.description();
+        let object_access = self.options.object_access;
+        Ok(Response::new(convert::description(description, version::current(), object_access)))
+    }
+
+    async fn hello(&self, request: Request<proto::HelloRequest>) -> Result<Response<proto::Welcome>, Status> {
+        Ok(Response::new(proto::Welcome {
+            interface_version: version::current().to_owned(),
+            may_command: may_command(&request),
+        }))
+    }
+
+    async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
+        use proto::not_given::Why;
+        commanding(&request)?;
+        // Every command is checked before any is given.
+        let mut commands = Vec::new();
+        for command in request.into_inner().commands {
+            let target = self.target(&command.target)?;
+            match convert::command_value(command.value) {
+                Ok(value) => commands.push((target, value)),
+                Err(NotACommand::Rejected(reason)) => {
+                    return Ok(not_given(Why::Rejected(convert::rejection(reason))));
+                }
+                Err(NotACommand::Malformed(field)) => {
+                    let problem = format!("the command to {} has no valid `{field}`", command.target);
+                    return Err(Status::invalid_argument(problem));
+                }
+            }
+        }
+        let mut client = self.clients.client();
+        let given = match commands.as_slice() {
+            [] => return Err(Status::invalid_argument("the call carries no command")),
+            [(target, value)] => client.command(*target, *value).await,
+            together => client.command_all(together).await,
+        };
+        let of = match given {
+            Ok(id) => id,
+            Err(NotGiven::Rejected(reason)) => {
+                return Ok(not_given(Why::Rejected(convert::rejection(reason))));
+            }
+            Err(NotGiven::QueueFull) => return Ok(not_given(Why::QueueFull(proto::Nothing {}))),
+            // This call's client is read below and so is not disconnected: the realtime part
+            // ended, or the front end has a reason this interface has no message for.
+            Err(other) => return Err(Status::unavailable(other.to_string())),
+        };
+        // From here the commands are in the queue. A caller that leaves drops this client,
+        // which cancels nothing.
+        loop {
+            match client.next().await {
+                Some(Message::Outcome { id, outcome, period }) if id == of => {
+                    return Ok(Response::new(proto::Outcomes {
+                        is: Some(proto::outcomes::Is::Outcome(convert::outcome(outcome))),
+                        period,
+                    }));
+                }
+                Some(_) => {}
+                None => {
+                    let ended = "the realtime part ended before the outcome was known";
+                    return Err(Status::unavailable(ended));
+                }
+            }
+        }
+    }
+
+    async fn read(&self, request: Request<proto::TargetNames>) -> Result<Response<proto::Readings>, Status> {
+        let names = request.into_inner().targets;
+        let (period, readings) = self.clients.readings(&self.targets(&names)?);
+        let told = |(target, reading): (String, Option<ethercat_port::Reading>)| {
+            let reading = reading.ok_or_else(|| Status::internal(format!("{target} has no reading")))?;
+            Ok(proto::Told { target, reading: Some(convert::reading(reading)), period })
+        };
+        let readings = names.into_iter().zip(readings).map(told);
+        Ok(Response::new(proto::Readings { readings: readings.collect::<Result<_, Status>>()? }))
+    }
+
+    type FollowStream = Pin<Box<dyn Stream<Item = Result<proto::Told, Status>> + Send>>;
+
+    async fn follow(&self, request: Request<proto::FollowRequest>) -> Result<Response<Self::FollowStream>, Status> {
+        let asked = request.into_inner();
+        if asked.targets.is_empty() {
+            return Err(Status::invalid_argument("the call names no target"));
+        }
+        let targets = self.targets(&asked.targets)?;
+        let client = self.clients.client();
+        let at_most_every = Duration::from_millis(asked.at_most_every_ms.into());
+        for target in targets {
+            client.follow(target, at_most_every);
+        }
+        let description = self.clients.description().clone();
+        // The stream is polled only while its caller reads, so a caller that does not read
+        // leaves this client's messages unread, and the pump disconnects it. The caller that
+        // ends the call drops the stream and with it the client.
+        let told = stream::unfold(Some(client), move |client| {
+            let description = description.clone();
+            async move {
+                let mut client = client?;
+                loop {
+                    match client.next().await {
+                        Some(Message::Reading { target, reading, period }) => {
+                            let told = proto::Told {
+                                target: description.targets[usize::from(target)].name.clone(),
+                                reading: Some(convert::reading(reading)),
+                                period,
+                            };
+                            return Some((Ok(told), Some(client)));
+                        }
+                        // This client gives no command, so no outcome comes for it.
+                        Some(_) => {}
+                        None => {
+                            let ended = "ended by the server: the readings were not read, or the realtime part ended";
+                            return Some((Err(Status::aborted(ended)), None));
+                        }
+                    }
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(told)))
+    }
+
+    async fn read_object(&self, request: Request<proto::ObjectRequest>) -> Result<Response<proto::ObjectReply>, Status> {
+        let of = request.into_inner();
+        let (device, index, subindex) = self.object(of.device, of.index, of.subindex)?;
+        Ok(transferred(self.clients.mailbox().sdo_read(device, index, subindex)).await)
+    }
+
+    async fn write_object(&self, request: Request<proto::ObjectWrite>) -> Result<Response<proto::ObjectReply>, Status> {
+        commanding(&request)?;
+        let of = request.into_inner();
+        let (device, index, subindex) = self.object(of.device, of.index, of.subindex)?;
+        Ok(transferred(self.clients.mailbox().sdo_write(device, index, subindex, of.data)).await)
+    }
+}

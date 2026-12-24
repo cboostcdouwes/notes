@@ -39,8 +39,8 @@ pub use cycle::io::{
 pub use functions::sequence::{NextCycle, SequenceIo};
 pub use cycle::virtual_signal::{NewVirtual, Virtual, VirtualNumber, VirtualValue};
 pub use device::{
-    Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment, Side, Startup,
-    SwitchReference, TargetSetup,
+    Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment, MoveRates, Side,
+    Startup, SwitchReference, TargetSetup,
 };
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;

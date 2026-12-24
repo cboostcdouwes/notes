@@ -873,12 +873,13 @@ pub trait AxisConversion: Send + 'static {
     /// A move as a function block or a client gives it, to the move the drive gets.
     /// `now` is the drive's last reading, in the drive's values.
     fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason>;
+    /// The speed or the acceleration a move is made with, to the drive's.
+    fn rate(&self, rate: u32, now: &AxisReading) -> Result<u32, Reason>;
     /// A speed to follow, to the drive's.
     fn speed(&self, speed: i32, now: &AxisReading) -> Result<i32, Reason>;
     /// A move by a distance, to the move to a position the drive gets. Has a default, which is right
     /// for every axis but a rotary one.
-    fn command_by(&self, distance: i32, speed: Option<u32>, acceleration: Option<u32>, now: &AxisReading)
-        -> Result<AxisCommand, Reason>;
+    fn command_by(&self, distance: i32, now: &AxisReading) -> Result<AxisCommand, Reason>;
     /// This conversion as a proportion, where it is one. A rotary axis needs it. Default: none.
     fn proportional(&self) -> Option<Linear>;
     /// The limits the description shows, from the limits the drive's driver declared.
@@ -1069,9 +1070,8 @@ pub enum AxisCommand {
     Enable,                                // the power stage is off from the start, until this
     Disable,
     Home,
-    MoveTo { position: i32, speed: Option<u32>, acceleration: Option<u32>, direction: Option<Direction> },
-    MoveBy { distance: i32, speed: Option<u32>, acceleration: Option<u32> },
-    MoveProfile { /* a move that changes its speed at positions on its way */ },
+    MoveTo { position: i32, direction: Option<Direction> },   // at the axis's set speed and acceleration
+    MoveBy { distance: i32 },
     Speed { speed: i32 },                  // followed until the next one, or a stop
     Torque { torque: i32 },                // in 0.1 % of rated torque, likewise
     Stop,
@@ -1143,7 +1143,16 @@ An axis that has a setup in the file is not configured in code as well: the star
   of power. While it is off the axis reads `Disabled`, or `Error` while the drive is in a fault, and takes
   nothing that would move it.
 - **Limits are the machine's.** It states the travel, the highest speed and the highest acceleration. A move
-  outside them is rejected. A move that names no speed or acceleration is made at the highest. An axis whose
+  outside them is rejected.
+- **A move carries no speed of its own.** The speed and the acceleration of an axis's moves are two settings,
+  parts of the axis that a client or a function block writes: `<axis>.move_speed` and
+  `<axis>.move_acceleration`. The cycle keeps them, so every drive has them. They start at the machine's
+  highest and are held to the axis's limits. A client that wants a move at its own speed writes them and gives
+  the move in one group of commands, which one cycle takes together. A setting written during a move is for
+  the next move.
+- **A move given during a move replaces it**, at the settings of that moment, to the same end or another. One
+  given before the drive took the move before it is rejected as busy. Every axis driver passes one test of
+  this rule, with arbitrary moves at arbitrary moments. An axis whose
   travel is not stated has none, and the start refuses a travel whose upper limit is not above its lower. No driver brings a highest speed of its own.
 - **A move by a distance** starts from where the axis's last move ends. The cycle works out its position, so
   every drive does it the same way.
@@ -1159,17 +1168,19 @@ An axis that has a setup in the file is not configured in code as well: the star
   drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's
   table.
 - **Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold and resume a
-  move.** A hold brakes the axis and keeps its `MoveTo`, `MoveBy` or `MoveProfile`; a resume goes on to the same
+  move.** A hold brakes the axis and keeps its `MoveTo` or `MoveBy`; a resume goes on to the same
   target. A homing and a followed speed or torque cannot be held: a hold is refused there, as where nothing
   is under way. The other commands belong to a feature, which a drive may lack:
-  `Positioning` (`MoveTo`, `MoveBy`), `MoveProfile`, `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
+  `Positioning` (`MoveTo`, `MoveBy`), `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
   start refuses a machine that uses an axis for a feature its driver lacks, and a command of a feature an axis
   lacks is rejected the same way on every drive.
-- **A `MoveProfile` whose speed changes come too fast is given up**: the axis brakes, reads `Error` and raises the
-  condition that says why. It is homed before it moves again. The conditions are `speed_changes_skipped` (it
-  passed two changes in one cycle), `speed_change_too_early` (it passed a change before the drive had taken the
-  one before it) and `target_before_speed_changes` (it was at its target with changes still to make). The changes
-  have to lie further apart than the axis travels while the drive takes one, which is a few cycles.
+- **A move that changes its speed on the way is a function block, not a command.** `move_profile`
+  (`functions/utility.rs`) reads the axis every cycle and, when its position passes a point, gives the move
+  again to the same end at another speed. The points and speeds are signals a client writes
+  (`<name>.at_1`, `.speed_1`, `.at_2`, `.speed_2`, `.count`), held to the axis's limits, and they belong to the
+  next move only. A change the axis cannot follow stops it and raises `<name>.failed` until it is homed.
+  0.0.5 had this as a command inside the sled's driver; PolyMX adds the block for its sled. It is not made
+  for a rotary axis.
 - **Two kinds of `Error`.** A fault of the drive ends with `ResetFault`. A command the axis gave up ends with
   `Home`; `ResetFault` is refused there, as the drive has no fault.
 - **A command the drive does not take in time is given up**, with the condition `command_not_taken`. Its outcome

@@ -184,6 +184,153 @@ impl Rig {
     }
 }
 
+/// Rules every axis driver keeps, for each driver's tests to run on a rig of its own drive.
+pub mod axis_rules {
+    use super::Rig;
+    use ethercat_port::{
+        AxisCommand, AxisReading, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value,
+        axis_part,
+    };
+    use proptest::prelude::*;
+    use proptest::test_runner::{Config, TestCaseError, TestRunner};
+    use std::ops::RangeInclusive;
+
+    /// An axis of a driver's rig, as the rules need it. Positions and speeds are in the unit
+    /// the axis is shown in.
+    pub struct MovedAxis<'a> {
+        pub name: &'a str,
+        /// Positions a move may name: within the axis's travel.
+        pub positions: RangeInclusive<i32>,
+        /// Speeds a move may be made at: within the axis's limits.
+        pub speeds: RangeInclusive<i32>,
+        /// The speed of the set-point the simulated drive holds, while it holds one.
+        pub set_point_speed: &'a dyn Fn(&Rig) -> Option<i32>,
+    }
+
+    /// How many sequences of moves [`moves_given_at_any_time_during_a_move`] tries.
+    pub const SEQUENCES: u32 = 48;
+
+    /// More periods than any move of the property takes.
+    const LONGEST_MOVE: usize = 200_000;
+    /// More periods than a drive takes to latch a set-point it was sent.
+    const LATCHED_WITHIN: usize = 50;
+
+    fn reading(rig: &Rig, axis: &str) -> AxisReading {
+        match rig.reading(axis).value {
+            Value::Axis(reading) => reading,
+            other => panic!("{axis} reads {other:?}"),
+        }
+    }
+
+    /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.
+    fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
+        let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
+        rig.send(&setting, Value::Number(speed));
+        let to = AxisCommand::MoveTo {
+            position,
+            direction: None,
+        };
+        rig.send(axis, Value::AxisCommand(to))
+    }
+
+    fn outcome_of(rig: &mut Rig, id: CommandId) -> Option<Outcome> {
+        for _ in 0..2 {
+            rig.step();
+            if rig.outcome(id).is_some() {
+                break;
+            }
+        }
+        rig.outcome(id)
+    }
+
+    /// For moves to any positions at any speeds, given any number of periods apart, also while
+    /// the move before is under way: every one is taken or refused as busy; one refused as
+    /// busy leaves the axis on its way to where it was going; the drive gets the last one
+    /// taken with its speed; and the axis ends where that one ends, without a fault.
+    ///
+    /// `homed` makes a rig whose axis is homed, powered and standing. Tries [`SEQUENCES`]
+    /// sequences of up to four moves.
+    pub fn moves_given_at_any_time_during_a_move(homed: &dyn Fn() -> Rig, axis: &MovedAxis) {
+        let a_move = (0usize..80, axis.positions.clone(), axis.speeds.clone());
+        let moves = prop::collection::vec(a_move, 1..=4);
+        let config = Config {
+            cases: SEQUENCES,
+            failure_persistence: None,
+            ..Config::default()
+        };
+        let held = TestRunner::new(config).run(&moves, |moves| {
+            let mut rig = homed();
+            sequence_holds(&mut rig, axis, &moves)
+        });
+        if let Err(broken) = held {
+            panic!("{broken}");
+        }
+    }
+
+    fn sequence_holds(
+        rig: &mut Rig,
+        axis: &MovedAxis,
+        moves: &[(usize, i32, i32)],
+    ) -> Result<(), TestCaseError> {
+        let name = axis.name;
+        let mut taken = None;
+        for (later, position, speed) in moves.iter().copied() {
+            rig.steps(later);
+            let going_to = reading(rig, name).target;
+            let id = send_move(rig, name, position, speed);
+            match outcome_of(rig, id) {
+                Some(Outcome::Applied) => taken = Some((position, speed)),
+                Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy))) => {
+                    prop_assert_eq!(reading(rig, name).target, going_to, "after a busy move");
+                }
+                other => prop_assert!(false, "a move to {position} came out as {other:?}"),
+            }
+        }
+        let Some((end, speed)) = taken else {
+            return Ok(());
+        };
+        let mut drive_has_it = false;
+        for _ in 0..LATCHED_WITHIN {
+            let ended = reading(rig, name).state != AxisState::Moving;
+            drive_has_it = ended || (axis.set_point_speed)(rig) == Some(speed);
+            if drive_has_it {
+                break;
+            }
+            rig.step();
+        }
+        prop_assert!(drive_has_it, "the drive did not get the move to {end} at {speed}");
+        let mut periods = 0;
+        while reading(rig, name).state == AxisState::Moving {
+            rig.step();
+            periods += 1;
+            prop_assert!(periods < LONGEST_MOVE, "the move to {end} never ended");
+        }
+        prop_assert_eq!(reading(rig, name).state, AxisState::Idle);
+        prop_assert_eq!(reading(rig, name).position, end);
+        Ok(())
+    }
+
+    /// A move given before the drive can have taken the move before it, in the same period,
+    /// is refused as busy, and the move before it is made. The axis is homed, powered and
+    /// standing; `first` and `then` are positions within its travel.
+    pub fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy(
+        rig: &mut Rig,
+        axis: &str,
+        (first, then): (i32, i32),
+        speed: i32,
+    ) {
+        let taken = send_move(rig, axis, first, speed);
+        let too_early = send_move(rig, axis, then, speed);
+        assert_eq!(outcome_of(rig, taken), Some(Outcome::Applied));
+        let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
+        assert_eq!(rig.outcome(too_early), Some(busy));
+        rig.step_until("the move ends", LONGEST_MOVE, |rig| {
+            reading(rig, axis).state != AxisState::Moving
+        });
+        assert_eq!(reading(rig, axis).position, first);
+    }
+}
+
 /// Runs `run` and returns how many allocations it made on this thread. The test binary must
 /// install [`CountingAllocator`] as its global allocator.
 pub fn count_allocations(run: impl FnOnce()) -> u64 {

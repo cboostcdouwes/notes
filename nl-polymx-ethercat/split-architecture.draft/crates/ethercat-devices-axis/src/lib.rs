@@ -10,7 +10,5 @@ mod interface;
 mod limits;
 // Provisional name.
 mod power;
-// Provisional name.
-mod speed_changes;
 pub mod ecomodul;
 pub mod ix7nh;

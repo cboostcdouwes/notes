@@ -1,0 +1,28 @@
+[package]
+name = "polymx-demos"
+description = "Demonstrations of function blocks on part of the PolyMX-QC ring: a machine crate with its own machine file and one binary per demonstration"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["ethercrab"]
+# The real ring, for `--interface`. Off, the binaries run on the simulated ring only.
+ethercrab = ["ethercat-realtime/ethercrab"]
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+ethercat-machine-file.workspace = true
+ethercat-frontend.workspace = true
+ethercat-grpc = { path = "../ethercat-grpc" }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+log.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros"] }
+tonic = "0.12"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+ethercat-testkit = { path = "../ethercat-testkit" }

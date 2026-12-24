@@ -392,6 +392,12 @@ impl SimEcomodul {
         self.axes[axis - 1].position.round() as i32
     }
 
+    /// The speed of the Profile Position setpoint axis `axis` has latched, in increments per
+    /// second.
+    pub fn setpoint_speed(&self, axis: usize) -> Option<u32> {
+        self.axes[axis - 1].trajectory.map(|trajectory| trajectory.velocity as u32)
+    }
+
     /// Whether axis `axis`'s power stage is on.
     pub fn powered(&self, axis: usize) -> bool {
         matches!(

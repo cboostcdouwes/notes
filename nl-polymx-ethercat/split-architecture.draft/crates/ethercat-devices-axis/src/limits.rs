@@ -39,7 +39,7 @@ pub(crate) fn highest(
 }
 
 /// The highest acceleration the machine states for the axis, which it has to: a stop before the
-/// first move brakes at it, and a move that names none is made at it.
+/// first move brakes at it.
 pub(crate) fn highest_acceleration(limits: &[(Quantity, Limits)]) -> Result<u32, String> {
     let highest = highest(limits, Quantity::Acceleration, "acceleration")?;
     let unstated = "state the axis's highest acceleration: a stop before the first move brakes at it";

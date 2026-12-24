@@ -1,0 +1,31 @@
+[package]
+name = "ethercat-devices-axis"
+description = "Axes behind the device interface: the LS Electric iX7NH and the JAT ECOMODUL two-axis amplifier"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# The configuration types can be read from a machine file's tables.
+machine-file = ["dep:serde"]
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+ethercrab-wire.workspace = true
+serde = { workspace = true, optional = true }
+log.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+ethercat-machine-file.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+
+[[test]]
+name = "ix7nh"
+required-features = ["machine-file"]
+
+[[test]]
+name = "ecomodul"
+required-features = ["machine-file"]

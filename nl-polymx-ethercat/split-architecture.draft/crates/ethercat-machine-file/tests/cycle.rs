@@ -955,7 +955,7 @@ fn a_number_a_client_writes_is_read_by_a_function_that_period_and_a_function_set
     let mut config = clamp();
     let given = config.virtual_signal("Given", 5).client_writable();
     let doubled = config.virtual_signal("Doubled", 0).read_only();
-    config.on_cycle("Double", move |io| io.set(doubled, io.read(given) * 2));
+    config.on_cycle("Double", move |io| io.set(doubled, io.read(given) * 2).unwrap());
     let mut rig = Rig::new(config);
     rig.step();
     assert_eq!(rig.reading("Doubled").value, Value::Number(10));
@@ -991,12 +991,47 @@ fn a_number_that_changes_is_an_event_and_one_set_to_what_it_held_is_not() {
     let mut periods = 0;
     config.on_cycle("Count", move |io| {
         periods += 1;
-        io.set(pairs, periods / 2);
+        io.set(pairs, periods / 2).unwrap();
     });
     let mut rig = Rig::new(config);
     rig.steps(5);
     assert_eq!(rig.reading("Pairs").value, Value::Number(2));
     assert_eq!(rig.changes("Pairs"), [Value::Number(1), Value::Number(2)]);
+}
+
+#[test]
+fn a_number_outside_the_limits_stated_for_it_is_rejected_to_a_client_and_refused_to_a_function() {
+    let mut config = clamp();
+    let given = config.virtual_signal("Given", 5).client_writable();
+    config.limit(given, Quantity::Value, Limits::between(0, 10));
+    let refused = config.virtual_signal("Refused", false).read_only();
+    config.on_cycle("Beyond", move |io| io.set(refused, io.set(given, 11).is_err()));
+    let mut rig = Rig::new(config);
+    let description = &rig.port.description;
+    let stated = &description.targets[usize::from(description.target("Given").unwrap())];
+    assert_eq!(stated.limits_of(Quantity::Value), Some(Limits::between(0, 10)));
+    rig.step();
+    assert_eq!(rig.reading("Refused").value, ON);
+    assert_eq!(rig.reading("Given").value, Value::Number(5));
+    let within = rig.send("Given", Value::Number(10));
+    let beyond = rig.send("Given", Value::Number(-1));
+    rig.step();
+    assert_eq!(rig.outcome(within), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(rig.reading("Given").value, Value::Number(10));
+}
+
+#[test]
+fn a_number_that_starts_outside_its_limits_and_limits_of_another_quantity_are_reported_at_start() {
+    let mut config = clamp();
+    let starts_outside = config.virtual_signal("StartsOutside", 11).read_only();
+    config.limit(starts_outside, Quantity::Value, Limits::between(0, 10));
+    assert_eq!(problems(config).len(), 1);
+
+    let mut config = clamp();
+    let number = config.virtual_signal("Number", 0).read_only();
+    config.limit(number, Quantity::Speed, Limits::between(0, 10));
+    assert_eq!(problems(config).len(), 1);
 }
 
 // -- sequences --

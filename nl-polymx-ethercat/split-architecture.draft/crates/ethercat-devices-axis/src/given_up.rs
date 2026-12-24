@@ -1,9 +1,7 @@
 //! Why an axis gives up a command it had taken, and how long the drive gets to take one.
 
 use crate::interface::state;
-use ethercat_port::axis_condition::{
-    COMMAND_NOT_TAKEN, SPEED_CHANGE_TOO_EARLY, SPEED_CHANGES_SKIPPED, TARGET_BEFORE_SPEED_CHANGES,
-};
+use ethercat_port::axis_condition::COMMAND_NOT_TAKEN;
 use ethercat_realtime::{DeviceIo, Local};
 use std::time::Duration;
 
@@ -55,12 +53,7 @@ impl Deadline {
 }
 
 /// Why a command is given up. Each is a condition of the axis.
-pub(crate) const GIVEN_UP: [&str; 4] = [
-    SPEED_CHANGES_SKIPPED,
-    SPEED_CHANGE_TOO_EARLY,
-    TARGET_BEFORE_SPEED_CHANGES,
-    COMMAND_NOT_TAKEN,
-];
+pub(crate) const GIVEN_UP: [&str; 1] = [COMMAND_NOT_TAKEN];
 
 /// States the conditions of [`GIVEN_UP`], declared in that order from `first` on: raised are
 /// the one the axis's last motion was given up for, and `COMMAND_NOT_TAKEN` also where the last

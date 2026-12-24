@@ -1,0 +1,21 @@
+[package]
+name = "ethercat-frontend"
+description = "The generic front end: one pump thread that gives each client what it asked for, and the machine's abstractions above the port"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+derive_setters.workspace = true
+thiserror.workspace = true
+# Its channels and its notification only: they work without its runtime.
+tokio = { version = "1", default-features = false, features = ["sync"] }
+
+[dev-dependencies]
+ethercat-realtime.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+ethercat-machine-file.workspace = true
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
+ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
+tokio = { version = "1", features = ["rt", "macros"] }

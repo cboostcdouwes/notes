@@ -1,7 +1,10 @@
 //! Function blocks every machine can use, as plain functions that add to a configuration.
 
-use crate::{Config, Input, Io, Output, Refusal, Virtual};
-use ethercat_port::{TargetId, TargetKind, Value};
+use crate::{Axis, Config, Input, Io, NumberOutput, Output, Refusal, Virtual, VirtualNumber};
+use ethercat_port::{
+    AxisCommand, AxisReading, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
+    TargetKind, Value, axis_part,
+};
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
 /// another is on is refused. Switching from one member to another takes two commands: the first
@@ -86,4 +89,329 @@ pub fn held_guard(
         Ok(())
     });
     guard
+}
+
+/// The most speed changes one move can have with [`move_profile`].
+pub const MOVE_PROFILE_CHANGES: usize = 2;
+
+/// The signals of [`move_profile`], as its two functions hold them.
+#[derive(Clone, Copy)]
+struct MoveProfileSignals {
+    moved: Axis,
+    /// The axis's [`axis_part::MOVE_SPEED`].
+    move_speed: NumberOutput,
+    count: VirtualNumber,
+    at: [VirtualNumber; MOVE_PROFILE_CHANGES],
+    speed: [VirtualNumber; MOVE_PROFILE_CHANGES],
+    failed: Virtual,
+}
+
+/// The move with speed changes that is under way.
+#[derive(Clone, Copy)]
+struct ProfiledMove {
+    end: i32,
+    /// How many of its changes are made.
+    made: usize,
+    increasing: bool,
+    /// What the axis's speed setting held when the move was given: written back when it ends.
+    speed_before: i32,
+    /// The axis was held in the period before.
+    held: bool,
+    /// The move was resumed, and the drive has yet to take it: a change the axis braked past
+    /// is given again every period until the drive does.
+    resuming: bool,
+}
+
+/// A move of an axis that changes its speed at positions on its way, without stopping: when
+/// the axis passes a change's position, the block writes the change's speed to the axis's
+/// speed setting and gives the axis the same move again, which replaces the move under way. A
+/// change starts the ramp to its speed; the speed is reached later. When the move ends the
+/// setting holds again what it held when the move was given.
+///
+/// Made for an axis with a travel; on a rotary axis the replacement would choose its way
+/// round anew, so it is not for one.
+///
+/// What a client writes and reads, each a virtual signal, in the axis's unit:
+/// - `name.at_1`, `name.speed_1`, `name.at_2`, `name.speed_2`: the changes, in the order the
+///   axis passes them, held to the axis's travel and to the limits of its speed. They keep
+///   their values from move to move; `first` gives those they start with.
+/// - `name.count`: how many of them the next move has. A client writes it in one group with
+///   that move: the changes, then the count, then the move. The block sets it back to 0 when
+///   the move ends, however it ends, so the changes are for that one move.
+/// - `name.failed`, read-only: a change could not be made: the axis passed two of them within
+///   one period, passed one before the drive had taken the move before it, or reached its
+///   target with changes left. The block stopped the axis, and refuses every command that
+///   would move it until it is homed again.
+///
+/// Refused as commands: a move whose changes do not lie strictly between where the axis is
+/// and where the move ends, in travel order, or one of whose changes was written in vain; a
+/// move, and a write to the changes, their count or the axis's speed setting, while a move
+/// with changes is under way; a write to the count while the axis moves. These are checks
+/// of a client's commands: a move a function block gives the axis passes none of them.
+///
+/// A move with changes can be held: the changes still ahead are made after the resume, and
+/// the axis goes on at the speed of the last one it braked past.
+pub fn move_profile(
+    config: &mut Config,
+    name: &str,
+    axis: &str,
+    first: [(i32, u32); MOVE_PROFILE_CHANGES],
+) {
+    let moved = config.axis(axis);
+    let mut number = |part: String, first: i32, quantity: Option<Quantity>| {
+        let signal = config.virtual_signal(&format!("{name}.{part}"), first).client_writable();
+        if let Some(quantity) = quantity {
+            config.limit_as(signal, moved, quantity);
+        }
+        signal
+    };
+    let count = number("count".to_owned(), 0, None);
+    let at = std::array::from_fn(|change| {
+        number(format!("at_{}", change + 1), first[change].0, Some(Quantity::Position))
+    });
+    let speed = std::array::from_fn(|change| {
+        let first = i32::try_from(first[change].1).unwrap_or(i32::MAX);
+        number(format!("speed_{}", change + 1), first, Some(Quantity::Speed))
+    });
+    config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as i64));
+    let signals = MoveProfileSignals {
+        moved,
+        move_speed: config.number_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
+        count,
+        at,
+        speed,
+        failed: config.virtual_signal(&format!("{name}.failed"), false).read_only(),
+    };
+    // What a client last wrote to each change, until the move they are for is given.
+    let mut written = [[None; 2]; MOVE_PROFILE_CHANGES];
+    config.on_command(name, move |io, command| {
+        signals.on_command(io, command.target, command.value, &mut written)
+    });
+    let mut under_way: Option<ProfiledMove> = None;
+    config.on_cycle(name, move |io| {
+        let armed = signals.armed(io);
+        if armed == 0 {
+            under_way = None;
+            return;
+        }
+        // Nothing is decided on a reading no exchange carried.
+        let Some(axis) = io.read(signals.moved) else {
+            return;
+        };
+        // A stop, a fault, the power stage going off and the end of the move end the changes;
+        // so does a count that no move followed in its period.
+        let moving_to = axis.target.filter(|_| axis.state == AxisState::Moving || axis.held);
+        let run = match (under_way, moving_to) {
+            (Some(run), Some(end)) if run.end == end => run,
+            (None, Some(end)) => ProfiledMove {
+                end,
+                made: 0,
+                increasing: end > axis.position,
+                speed_before: io.read(signals.move_speed),
+                held: false,
+                resuming: false,
+            },
+            (run, _) => {
+                signals.end(io, run);
+                under_way = None;
+                return;
+            }
+        };
+        match signals.step(io, run, armed, &axis) {
+            Ok(run) => under_way = Some(run),
+            Err(()) => {
+                io.stop(signals.moved);
+                io.set(signals.failed, true);
+                signals.end(io, Some(run));
+                under_way = None;
+            }
+        }
+    });
+}
+
+impl MoveProfileSignals {
+    /// How many changes the move under way, or the one about to be given, has.
+    fn armed(&self, io: &Io) -> usize {
+        usize::try_from(io.read(self.count)).unwrap_or(0).min(MOVE_PROFILE_CHANGES)
+    }
+
+    /// Whether the armed changes fit a move from `start` to `end`: they lie strictly between
+    /// the two in the order the axis passes them.
+    fn fit(&self, io: &Io, start: i32, end: i32) -> bool {
+        let increasing = end > start;
+        let mut previous = start;
+        (0..self.armed(io)).all(|change| {
+            let at = io.read(self.at[change]);
+            let ahead = match increasing {
+                true => previous < at && at < end,
+                false => previous > at && at > end,
+            };
+            previous = at;
+            ahead
+        }) && start != end
+    }
+
+    /// The changes are over: none is armed, and the axis's speed setting holds what it held
+    /// before the move, where one was under way.
+    fn end(&self, io: &Io, run: Option<ProfiledMove>) {
+        self.count_none(io);
+        if let Some(run) = run {
+            // What it held was within its limits.
+            let _ = io.set(self.move_speed, run.speed_before);
+        }
+    }
+
+    fn count_none(&self, io: &Io) {
+        io.set(self.count, 0).expect("the count's limits start at 0");
+    }
+
+    /// One period of a move with changes: the move as it is after it, or that a change could
+    /// not be made.
+    fn step(
+        &self,
+        io: &Io,
+        mut run: ProfiledMove,
+        armed: usize,
+        axis: &AxisReading,
+    ) -> Result<ProfiledMove, ()> {
+        if axis.held {
+            run.held = true;
+            return Ok(run);
+        }
+        let passed = |position: i32| match run.increasing {
+            true => axis.position >= position,
+            false => axis.position <= position,
+        };
+        if std::mem::take(&mut run.held) {
+            run.resuming = true;
+            // Of the changes the axis braked past, the last one counts.
+            while run.made + 1 < armed && passed(io.read(self.at[run.made + 1])) {
+                run.made += 1;
+            }
+        }
+        if run.made == armed {
+            return Ok(run);
+        }
+        if passed(run.end) {
+            return Err(());
+        }
+        if !passed(io.read(self.at[run.made])) {
+            run.resuming = false;
+            return Ok(run);
+        }
+        let next_is_due_too = run.made + 1 < armed && passed(io.read(self.at[run.made + 1]));
+        if next_is_due_too {
+            return Err(());
+        }
+        io.set(self.move_speed, io.read(self.speed[run.made])).map_err(|_| ())?;
+        let same_move = AxisCommand::MoveTo {
+            position: run.end,
+            direction: None,
+        };
+        match io.set(self.moved, same_move) {
+            Ok(()) => {
+                run.made += 1;
+                run.resuming = false;
+                Ok(run)
+            }
+            // The drive has yet to take the resumed move.
+            Err(Reason::Axis(AxisRefusal::Busy)) if run.resuming => Ok(run),
+            // Also where the drive has not yet taken the move before.
+            Err(_) => Err(()),
+        }
+    }
+
+    fn on_command(
+        &self,
+        io: &Io,
+        target: TargetId,
+        value: Value,
+        written: &mut [[Option<i32>; 2]; MOVE_PROFILE_CHANGES],
+    ) -> Result<(), Refusal> {
+        let armed = self.armed(io);
+        let reading = io.read(self.moved);
+        let moving = reading.is_some_and(|axis| axis.state == AxisState::Moving || axis.held);
+        let under_way = Refusal("a move with speed changes is under way");
+        let changes = self.at.iter().zip(&self.speed).zip(written.iter_mut());
+        for ((at, speed), written) in changes {
+            for (signal, written) in [at, speed].into_iter().zip(written) {
+                if signal.id() == target {
+                    if armed > 0 && moving {
+                        return Err(under_way);
+                    }
+                    if let Value::Number(number) = value {
+                        *written = Some(number);
+                    }
+                    return Ok(());
+                }
+            }
+        }
+        if target == self.count.id() {
+            return match moving {
+                true if armed > 0 => Err(under_way),
+                true => Err(Refusal("speed changes are given with their move, not during one")),
+                false => Ok(()),
+            };
+        }
+        if target == self.move_speed.id() {
+            return match armed > 0 && moving {
+                true => Err(under_way),
+                false => Ok(()),
+            };
+        }
+        let Value::AxisCommand(command) = value else {
+            return Ok(());
+        };
+        if target != self.moved.id() {
+            return Ok(());
+        }
+        let moves = matches!(
+            command,
+            AxisCommand::MoveTo { .. }
+                | AxisCommand::MoveBy { .. }
+                | AxisCommand::Speed { .. }
+                | AxisCommand::Torque { .. }
+        );
+        if io.read(self.failed) {
+            if command == AxisCommand::Home {
+                io.set(self.failed, false);
+            } else if moves {
+                return Err(Refusal("a speed change could not be made; home the axis"));
+            }
+        }
+        let end = match (command, reading) {
+            (AxisCommand::MoveTo { position, .. }, Some(_)) => Some(position),
+            (AxisCommand::MoveBy { distance }, Some(axis)) => {
+                axis.target.unwrap_or(axis.position).checked_add(distance)
+            }
+            _ => None,
+        };
+        if armed == 0 || !matches!(command, AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. }) {
+            return Ok(());
+        }
+        if moving {
+            return Err(under_way);
+        }
+        // A change a client wrote and the cycle rejected still holds its old value.
+        let taken = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
+        let taken = taken.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));
+        let all_taken = taken.into_iter().all(|(signal, written)| {
+            written.is_none_or(|written| io.read(*signal) == written)
+        });
+        *written = Default::default();
+        let refused = match (reading, end) {
+            _ if !all_taken => Some("a speed change was not taken"),
+            (Some(axis), Some(end)) if self.fit(io, axis.position, end) => None,
+            (Some(_), _) => Some("speed changes not on the way"),
+            (None, _) => Some("where the axis is is not known"),
+        };
+        match refused {
+            Some(why) => {
+                // The changes were for this move.
+                self.count_none(io);
+                Err(Refusal(why))
+            }
+            None => Ok(()),
+        }
+    }
 }

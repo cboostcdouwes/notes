@@ -288,6 +288,11 @@ impl SimIx7nh {
         self.position = f64::from(position);
     }
 
+    /// The speed of the Profile Position setpoint the drive has latched, in UU/s.
+    pub fn setpoint_speed_uu(&self) -> Option<u32> {
+        self.trajectory.map(|trajectory| trajectory.velocity as u32)
+    }
+
     pub fn velocity_uu(&self) -> i32 {
         self.velocity.round() as i32
     }

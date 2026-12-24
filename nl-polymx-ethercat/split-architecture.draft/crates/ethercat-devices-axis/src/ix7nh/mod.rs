@@ -17,15 +17,14 @@ use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_s
 use crate::limits::{highest, highest_acceleration, travel};
 use crate::power::PowerStage;
 use crate::given_up::{Deadline, GIVEN_UP, periods, state_given_up};
-use crate::speed_changes::SpeedChanges;
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisReading, AxisRefusal, AxisState, Quantity, Reason,
-    SpeedChange, Value, axis_condition,
+    Value, axis_condition,
 };
 use ethercat_realtime::{
     Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity, Local, Moment,
-    Side, Startup, TargetSetup,
+    MoveRates, Side, Startup, TargetSetup,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
@@ -189,11 +188,10 @@ struct MoveParams {
     accel_uu: u32,
 }
 
-/// A move that was paused: where it goes, and the speed changes it had not made yet.
+/// A move that was paused: where it goes, at the speed and acceleration it had last.
 #[derive(Debug, Clone, Copy)]
 struct HeldMove {
     target: MoveParams,
-    profile: SpeedChanges,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -304,9 +302,8 @@ struct Inner {
     /// The stop under way ends a followed setpoint: it brakes at a speed of zero in Cyclic
     /// Synchronous Velocity mode, which needs no Halt function in that mode.
     follow_brake: bool,
-    motion_profile: SpeedChanges,
-    /// A failed profile stays Error after Halt; only an explicit Home clears it. Holds the
-    /// condition code that says why.
+    /// A command that was given up stays Error after Halt; only an explicit Home clears it.
+    /// Holds the condition code that says why.
     given_up: Option<&'static str>,
     position_actual: i32,
     /// One turn in UU where the machine states the axis as rotary: the drive's
@@ -440,10 +437,8 @@ struct Ix7nh {
     /// The travel limits in UU, as the cycle states them before the start: the drive's own
     /// software limits (0x607D). `None` for an axis without travel limits.
     travel: Option<(i32, i32)>,
-    /// The highest speed and the highest acceleration the machine states for the axis, in UU/s
-    /// and UU/s²: what a move that names none is made at. No highest speed where the machine
-    /// states none.
-    highest_speed: Option<u32>,
+    /// The highest acceleration the machine states for the axis, in UU/s²: what a stop before
+    /// the first move brakes at.
     highest_acceleration: u32,
     inner: Inner,
     /// The reading as last published.
@@ -470,7 +465,6 @@ impl Ix7nh {
             reference: None,
             position_window: 0,
             travel: None,
-            highest_speed: None,
             highest_acceleration: 0,
             inner: Inner {
                 phase: Phase::Init,
@@ -479,7 +473,6 @@ impl Ix7nh {
                 held_move: None,
                 follow: None,
                 follow_brake: false,
-                motion_profile: SpeedChanges::default(),
                 given_up: None,
                 position_actual: 0,
                 turn: None,
@@ -510,7 +503,7 @@ impl Ix7nh {
     }
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
-    fn command(&mut self, command: AxisCommand) -> Result<(), Refused> {
+    fn command(&mut self, command: AxisCommand, rates: Option<MoveRates>) -> Result<(), Refused> {
         let switches = matches!(
             command,
             AxisCommand::Enable | AxisCommand::Disable | AxisCommand::Stop | AxisCommand::ResetFault
@@ -526,35 +519,15 @@ impl Ix7nh {
             AxisCommand::Enable => self.inner.power.enable(self.drive_fault)?,
             AxisCommand::Disable => self.disable(),
             AxisCommand::Home => self.home()?,
-            // A speed or an acceleration the move leaves out is the highest the machine states.
-            AxisCommand::MoveTo {
-                position,
-                speed,
-                acceleration,
-                ..
-            } => self.accept_move(
-                position,
-                speed.or(self.highest_speed).ok_or(AxisRefusal::SpeedNotStated)?,
-                acceleration.unwrap_or(self.highest_acceleration),
-                None,
-            )?,
+            AxisCommand::MoveTo { position, .. } => {
+                let rates = rates.ok_or(Reason::NoSuchCommand)?;
+                self.accept_move(position, rates.speed, rates.acceleration)?
+            }
             AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
             AxisCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
             AxisCommand::Torque { torque } => {
                 let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
                 self.follow(Setpoint::Torque(torque))?
-            }
-            AxisCommand::MoveProfile {
-                position,
-                speed,
-                acceleration,
-                changes,
-                changes_len,
-            } => {
-                let changes = changes
-                    .get(..usize::from(changes_len))
-                    .ok_or(AxisRefusal::InvalidProfile)?;
-                self.accept_move(position, speed, acceleration, Some(changes))?
             }
             AxisCommand::Stop => self.stop(),
             AxisCommand::Hold => self.hold()?,
@@ -590,7 +563,6 @@ impl Ix7nh {
         inner.held_move = None;
         inner.homed = false;
         inner.halt_latched = true;
-        inner.motion_profile = SpeedChanges::default();
         Ok(())
     }
 
@@ -628,12 +600,15 @@ impl Ix7nh {
         Ok(())
     }
 
+    /// A move from standstill, or one that replaces the move under way: to the same target at
+    /// another speed, or to another target. The drive takes the replacement while it moves
+    /// (Change Set Immediately, manual 5.4.1). One given before the drive has taken the move
+    /// before it is refused as busy; its giver can give it again in a later period.
     fn accept_move(
         &mut self,
         position_uu: i32,
         speed_uu: u32,
         accel_uu: u32,
-        transitions: Option<&[SpeedChange]>,
     ) -> Result<(), Refused> {
         // After the argument checks, because a request the axis could never accept is a
         // caller's bug whatever the safety circuit is doing.
@@ -656,7 +631,8 @@ impl Ix7nh {
         if !self.halt_option_verified {
             return Err(AxisRefusal::SetupUnverified.into());
         }
-        if inner.pending.is_some() || inner.phase != Phase::Init {
+        let replaces = inner.phase == Phase::PpMoving;
+        if inner.pending.is_some() || !(replaces || inner.phase == Phase::Init) {
             return Err(AxisRefusal::Busy.into());
         }
         // The position of a rotary axis reads outside one turn: the drive's Modulo function is
@@ -664,15 +640,20 @@ impl Ix7nh {
         if inner.turn.is_some_and(|turn| !(0..turn).contains(&inner.position_actual)) {
             return Err(Reason::Device("modulo_inactive").into());
         }
-        let changes = transitions
-            .map(|points| SpeedChanges::between(inner.position_actual, position_uu, points, Ok))
-            .transpose()?;
-        inner.motion_profile = changes.unwrap_or_default();
-        inner.pending = Some(Pending::Move(MoveParams {
+        let params = MoveParams {
             position_uu,
             speed_uu,
             accel_uu,
-        }));
+        };
+        if replaces {
+            inner.target_position = params.position_uu;
+            inner.velocity = params.speed_uu;
+            inner.accel = params.accel_uu;
+            // Drop the setpoint bit and see the acknowledge low before the next rising edge.
+            inner.phase = Phase::PpWaitAckLow;
+        } else {
+            inner.pending = Some(Pending::Move(params));
+        }
         self.status.state = AxisState::Moving;
         Ok(())
     }
@@ -727,8 +708,8 @@ impl Ix7nh {
         request_halt(&mut self.inner);
     }
 
-    /// Pause a move while retaining its target and the speed changes it has not made yet.
-    /// Homing cannot be resumed.
+    /// Pause a move while retaining its target, speed and acceleration. Homing cannot be
+    /// resumed.
     fn hold(&mut self) -> Result<(), AxisRefusal> {
         let inner = &mut self.inner;
         if inner.given_up.is_some() || self.status.state == AxisState::Error {
@@ -756,10 +737,7 @@ impl Ix7nh {
             }
             _ => return Err(AxisRefusal::NoMove),
         };
-        inner.held_move = Some(HeldMove {
-            target,
-            profile: inner.motion_profile,
-        });
+        inner.held_move = Some(HeldMove { target });
         request_halt(inner);
         self.status.held = true;
         self.status.state = AxisState::Moving;
@@ -783,15 +761,7 @@ impl Ix7nh {
         if !inner.homed {
             return Err(AxisRefusal::NotHomed);
         }
-        let HeldMove {
-            mut target,
-            mut profile,
-        } = inner.held_move.take().ok_or(AxisRefusal::NotHeld)?;
-        // The axis braked past these, so the move goes on at the speed of the last.
-        if let Some(speed) = profile.passed(inner.position_actual) {
-            target.speed_uu = speed;
-        }
-        inner.motion_profile = profile;
+        let HeldMove { target } = inner.held_move.take().ok_or(AxisRefusal::NotHeld)?;
         inner.pending = Some(Pending::Move(target));
         self.status.held = false;
         self.status.state = AxisState::Moving;
@@ -800,7 +770,6 @@ impl Ix7nh {
 }
 
 fn request_halt(inner: &mut Inner) {
-    inner.motion_profile = SpeedChanges::default();
     if inner.pending.is_none() && inner.phase == Phase::Init {
         return;
     }
@@ -831,10 +800,8 @@ fn give_up(inner: &mut Inner, code: &'static str) -> Phase {
     inner.phase
 }
 
-/// Advance the PP handshake and trigger velocity changes from this cycle's raw encoder
-/// reading. iX7NH V1.7 section 5.4.1, Change Immediately: bit 4 rising with bit 5 starts a
-/// replacement PP command while still moving. Every replacement keeps the same final target
-/// and changes only 0x6081.
+/// Advance the PP handshake. iX7NH V1.7 section 5.4.1, Change Immediately: bit 4 rising with
+/// bit 5 starts a replacement PP command while still moving.
 fn advance_pp_phase(
     inner: &mut Inner,
     ack: bool,
@@ -843,16 +810,6 @@ fn advance_pp_phase(
     velocity: i32,
     window: u32,
 ) -> Phase {
-    let acknowledged = inner.phase == Phase::PpMoving;
-    match inner.motion_profile.step(position, inner.target_position, acknowledged) {
-        Ok(Some(speed)) => {
-            inner.velocity = speed;
-            // Drop bit 4/observe ACK low before generating the next rising edge.
-            inner.phase = Phase::PpWaitAckLow;
-        }
-        Ok(None) => {}
-        Err(why) => return give_up(inner, why),
-    }
     match inner.phase {
         Phase::PpSettle(0) => Phase::PpWaitAckLow,
         Phase::PpSettle(n) => Phase::PpSettle(n - 1),
@@ -864,7 +821,6 @@ fn advance_pp_phase(
         Phase::PpMoving
             if move_complete(reached, velocity, inner.off_target(position), window) =>
         {
-            inner.motion_profile = SpeedChanges::default();
             Phase::Init
         }
         phase => phase,
@@ -875,7 +831,6 @@ fn advance_pp_phase(
 /// gone unless the machine states that it holds; an interrupted homing run leaves none either
 /// way.
 fn lose_operation_enable(inner: &mut Inner) {
-    inner.motion_profile = SpeedChanges::default();
     inner.held_move = None;
     inner.pending = None;
     let homing = matches!(
@@ -1234,9 +1189,8 @@ impl Ix7nh {
 }
 
 /// What the axis can be used for.
-static FEATURES: [AxisFeature; 4] = [
+static FEATURES: [AxisFeature; 3] = [
     AxisFeature::Positioning,
-    AxisFeature::MoveProfile,
     AxisFeature::Speed,
     AxisFeature::Torque,
 ];
@@ -1260,7 +1214,8 @@ impl Device for Ix7nh {
         let window = setup.position_window.filter(|window| *window > 0);
         self.position_window = window.ok_or("the axis needs a position window above 0")?;
         self.travel = travel(setup.limits, "UU")?;
-        self.highest_speed = highest(setup.limits, Quantity::Speed, "speed")?;
+        // Refused where it is not a 32-bit speed.
+        highest(setup.limits, Quantity::Speed, "speed")?;
         self.highest_acceleration = highest_acceleration(setup.limits)?;
         self.inner.accel = self.highest_acceleration;
         self.inner.keeps_reference = setup.keeps_reference;
@@ -1349,7 +1304,6 @@ impl Device for Ix7nh {
 
         let followed = matches!(inner.phase, Phase::FollowArm | Phase::Following);
         if fault {
-            inner.motion_profile = SpeedChanges::default();
             inner.held_move = None;
             inner.phase = Phase::Init;
             inner.pending = None;
@@ -1493,7 +1447,7 @@ impl Device for Ix7nh {
     }
 
     fn apply(&mut self, _target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
-        self.command(value.axis_command()?)?;
+        self.command(value.axis_command()?, io.move_rates())?;
         io.set(AXIS, Value::Axis(self.status));
         Ok(())
     }
@@ -1641,11 +1595,7 @@ mod tests {
         };
         let mut drive = Ix7nh::new(config, Duration::from_millis(10));
         drive.inner.power.enabled = true;
-        let by = AxisCommand::MoveBy {
-            distance: 10,
-            speed: None,
-            acceleration: None,
-        };
-        assert_eq!(drive.command(by), Err(Reason::NoSuchCommand.into()));
+        let by = AxisCommand::MoveBy { distance: 10 };
+        assert_eq!(drive.command(by, None), Err(Reason::NoSuchCommand.into()));
     }
 }

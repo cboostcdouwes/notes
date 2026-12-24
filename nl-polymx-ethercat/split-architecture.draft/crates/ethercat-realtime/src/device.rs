@@ -245,6 +245,14 @@ pub struct Capabilities {
     pub features: &'static [AxisFeature],
 }
 
+/// The speed and the acceleration an axis's driver makes a move with, in the drive's values:
+/// what the axis's two settings ([`ethercat_port::axis_part`]) hold when the move is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveRates {
+    pub speed: u32,
+    pub acceleration: u32,
+}
+
 /// A device's side of one period: the readings of the targets it declared, and SDO access to
 /// its own object dictionary.
 pub struct DeviceIo<'a> {
@@ -257,6 +265,8 @@ pub struct DeviceIo<'a> {
     /// Every target's record.
     pub(crate) targets: &'a mut [Target],
     pub(crate) sdo: SdoAccess<'a>,
+    /// What the move being applied is made with; `None` outside the apply of a move.
+    pub(crate) move_rates: Option<MoveRates>,
 }
 
 /// What a device's transfers go out through.
@@ -295,6 +305,12 @@ impl DeviceIo<'_> {
             let period = self.period;
             self.reading(target).fresh_at = Some(period);
         }
+    }
+
+    /// In [`Device::apply`] of an axis's `MoveTo`: the speed and the acceleration to make the
+    /// move with. `None` in every other call.
+    pub fn move_rates(&self) -> Option<MoveRates> {
+        self.move_rates
     }
 
     pub fn get(&self, target: Local) -> Value {
