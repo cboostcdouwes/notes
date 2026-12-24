@@ -148,6 +148,25 @@ fn a_sensors_further_signal_and_its_condition_are_named_after_it_and_described_a
 }
 
 #[test]
+fn a_distance_with_a_scale_in_its_signals_table_reads_as_a_decimal_in_that_unit() {
+    let first = "device = 1\nkind = \"measurement\"\nport = 0\n";
+    assert!(DISTANCE.contains(first));
+    // Ten of the sensor's counts to the centimetre.
+    let in_cm = format!("{first}unit = \"cm\"\nscale = {{ device = 10 }}\n");
+    let machine = DISTANCE.replace(first, &in_cm);
+    let mut rig = Rig::new(config(&machine, &families()), ring_with(ilr1040s(3)));
+    for port in 0..2 {
+        set_sensor(&rig, port, 1234, quality_bits(1));
+    }
+    rig.step();
+    assert_eq!(measurement(&rig, SIGNALS[0]), Some(123.4));
+    assert_eq!(measurement(&rig, SIGNALS[1]), Some(1234.0), "the sensor without a scale");
+    let description = &rig.port.description;
+    let scaled = description.target(SIGNALS[0]).unwrap();
+    assert_eq!(description.targets[usize::from(scaled)].unit.as_deref(), Some("cm"));
+}
+
+#[test]
 fn a_port_out_of_operation_reads_no_measurement_while_the_others_keep_reading_and_comes_back() {
     let mut rig = started();
     for port in 0..3 {

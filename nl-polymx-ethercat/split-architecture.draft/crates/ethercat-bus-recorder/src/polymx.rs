@@ -2,7 +2,7 @@
 
 use ethercat_machine_file::Machine;
 use ethercat_realtime::Config;
-use polymx_machine::{PERIOD_US, conversions, families, function_blocks, translate};
+use polymx_machine::{PERIOD_US, families, function_block_types, translate};
 use std::path::Path;
 
 /// The machine's configuration with its function blocks, and its machine file, from the 0.0.5
@@ -14,7 +14,6 @@ pub fn load(machine: &Path, axis: &Path, light_lift: &Path) -> Result<(Config, M
     let translated = translate(&read(machine)?, &read(axis)?, &read(light_lift)?, PERIOD_US)?;
     let machine = Machine::parse(&translated.machine).map_err(|error| error.to_string())?;
     let mut config = machine.config(&families());
-    conversions(&mut config, &translated);
-    function_blocks(&mut config, &translated);
+    machine.function_blocks(&mut config, &function_block_types());
     Ok((config, machine))
 }

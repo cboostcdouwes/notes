@@ -7,14 +7,24 @@
 use crate::proto;
 use ethercat_port as port;
 
-pub(crate) fn description(of: &port::Description, version: &str, object_access: bool) -> proto::Description {
+/// `display_group` gives the group a target is shown in, by its place in the description.
+pub(crate) fn description(
+    of: &port::Description,
+    version: &str,
+    object_access: bool,
+    display_group: impl Fn(port::TargetId) -> Option<String>,
+) -> proto::Description {
+    let targets = of.targets.iter().enumerate().map(|(place, info)| proto::Target {
+        display_group: display_group(place as port::TargetId),
+        ..target(info, of)
+    });
     proto::Description {
         machine: of.machine.clone(),
         boot_id: of.boot_id,
         fingerprint: of.fingerprint,
         period_us: of.period.as_micros() as u64,
         interface_version: version.to_owned(),
-        targets: of.targets.iter().map(|info| target(info, of)).collect(),
+        targets: targets.collect(),
         devices: of.devices.iter().map(device).collect(),
         function_blocks: of.functions.iter().map(|function| function.name.clone()).collect(),
         ring_mismatches: of.ring_mismatches.clone(),
@@ -42,6 +52,7 @@ fn target(info: &port::TargetInfo, of: &port::Description) -> proto::Target {
         unit: info.unit.clone(),
         fault_codes: info.fault_codes.iter().map(fault_code).collect(),
         part_of: info.part_of.map(|whole| of.targets[usize::from(whole)].name.clone()),
+        display_group: None,
     }
 }
 

@@ -1,7 +1,7 @@
 //! What a function block is called with: [`Io`] reads and sets any signal, wired or virtual,
 //! through the typed handles the configuration gave out.
 
-use super::convert::Conversion;
+use crate::conversion::Conversion;
 use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
 use crate::start::config::AxisParts;
@@ -170,7 +170,8 @@ impl Core {
         })
     }
 
-    /// An axis's whole reading as function blocks see it: in the axis's unit.
+    /// An axis's whole reading as function blocks see it: in the axis's unit, each amount a
+    /// whole number.
     pub fn axis(&self, axis: TargetId) -> Option<AxisReading> {
         let reading = self.axis_of_device(axis)?;
         Some(match &self.targets[usize::from(axis)].conversion {
@@ -180,7 +181,8 @@ impl Core {
     }
 
     /// Makes every axis's parts of what the axis reads now: its measured amounts, whether it
-    /// is held, its fault code, and whether its torque is kept off. Each part is as fresh as
+    /// is held, its fault code, and whether its torque is kept off. Each part gets the device's
+    /// value, as any target holds it, and is converted where it is read. Each is as fresh as
     /// the axis's reading, and a measured part holds none until an exchange carried one. The
     /// safe-torque-off part is never fresh while the drive does not tell: unknown, not closed.
     pub fn split_axes(&mut self) {
@@ -188,7 +190,7 @@ impl Core {
             let Some(parts) = self.targets[axis].parts else {
                 continue;
             };
-            let Some(shown) = self.axis(axis as TargetId) else {
+            let Some(shown) = self.axis_of_device(axis as TargetId) else {
                 continue;
             };
             let fresh_at = self.targets[axis].reading.fresh_at;
@@ -244,9 +246,8 @@ impl Core {
         Ok(value)
     }
 
-    /// What a move of this axis is made with now: its two settings, as its driver takes them.
-    /// A setting that holds none refuses the move. So does one that is outside what the driver
-    /// takes once converted.
+    /// What a move of this axis is made with now: its two settings, which hold the device's
+    /// values as any target does. A setting that holds none refuses the move.
     fn move_rates(&self, axis: TargetId) -> Result<MoveRates, Reason> {
         let of = &self.targets[usize::from(axis)];
         let (speed, acceleration) = of.move_settings.ok_or(Reason::NoSuchCommand)?;
@@ -259,23 +260,7 @@ impl Core {
         let speed = set(speed).ok_or(Reason::Axis(AxisRefusal::SpeedNotStated))?;
         let acceleration =
             set(acceleration).ok_or(Reason::Axis(AxisRefusal::AccelerationNotStated))?;
-        let (rates, limits) = match &of.conversion {
-            Some((Conversion::Axis(scale), limits)) => {
-                ((scale.rate(speed)?, scale.rate(acceleration)?), limits)
-            }
-            _ => ((speed, acceleration), &of.limits),
-        };
-        let within = |quantity: Quantity, rate: u32| {
-            let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
-            of_quantity.into_iter().all(|(_, limits)| limits.contains(rate.into()))
-        };
-        if !within(Quantity::Speed, rates.0) || !within(Quantity::Acceleration, rates.1) {
-            return Err(Reason::OutOfRange);
-        }
-        Ok(MoveRates {
-            speed: rates.0,
-            acceleration: rates.1,
-        })
+        Ok(MoveRates { speed, acceleration })
     }
 
     /// Forgets where an axis's last move ends once the axis is neither moving nor standing

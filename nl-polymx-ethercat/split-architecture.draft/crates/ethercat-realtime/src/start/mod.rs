@@ -7,7 +7,7 @@ pub(crate) mod config;
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
-use crate::cycle::convert::{AxisMode, AxisScale, Conversion, Linear, Rotary};
+use crate::conversion::{AxisMode, AxisScale, Conversion, Scale};
 use crate::cycle::io::{Core, Owner, Target};
 use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
@@ -51,6 +51,14 @@ fn axis_features(
     let missing = used.iter().filter(|feature| !driver.contains(feature));
     let has = if used.is_empty() { driver } else { used };
     (has.into(), missing.copied().collect())
+}
+
+/// Everything [`build`] reports before it touches a bus: the configuration's problems, as
+/// [`StartError::Config`]. It builds the configuration against a ring without devices and
+/// starts nothing, so no network interface is opened.
+pub fn check(config: Config) -> Result<(), StartError> {
+    let (no_ring, _) = crate::SimBus::with_ring(Vec::new(), config.period());
+    build(config, no_ring, &RealtimeConfig::default()).map(drop)
 }
 
 /// Builds the cycle without starting a thread, on the thread that will step it: reports the
@@ -134,8 +142,7 @@ pub fn build<B: Bus>(
             _ => None,
         };
         let homing = setup.homing.map(|homing| in_device_units(conversion, homing));
-        let window = setup.position_window;
-        let window = window.map(|window| converted(conversion, Quantity::Position, window));
+        let window = setup.position_window.map(|window| converted(conversion, window));
         if matches!(homing, Some(None)) || matches!(window, Some(None)) {
             errors.push(format!(
                 "{}: its homing or its position window is beyond what the drive's numbers hold",
@@ -155,12 +162,13 @@ pub fn build<B: Bus>(
         let info = &targets[usize::from(target)];
         let scale = match &kept[usize::from(target)].conversion {
             // The drive's own values: one of them per unit.
-            None => Some(Linear::new(NonZeroU32::MIN, "")),
-            Some((Conversion::Axis(scale), _)) => Some(scale.linear()),
-            Some((Conversion::Digital(_), _)) => None,
+            None => Some(Scale::new(NonZeroU32::MIN, "")),
+            Some((Conversion::Axis(scale), _)) => Some(scale.scale().clone()),
+            Some(_) => None,
         };
-        let rotary = scale.map(|scale| Rotary::new(scale, turn));
-        let Some((rotary, device_turn)) = rotary.and_then(|rotary| Some((rotary, rotary.device_turn()?)))
+        let rotary = scale.map(|scale| AxisScale::rotary(scale, turn));
+        let Some((rotary, device_turn)) =
+            rotary.and_then(|rotary| rotary.device_turn().map(|turn| (rotary, turn)))
         else {
             errors.push(format!(
                 "{}: a rotary axis needs a scale under which one turn is a whole number of the \
@@ -169,8 +177,7 @@ pub fn build<B: Bus>(
             ));
             continue;
         };
-        let rotary = Conversion::Axis(AxisScale::Rotary(rotary));
-        kept[usize::from(target)].conversion = Some((rotary, Box::default()));
+        kept[usize::from(target)].conversion = Some((Conversion::Axis(rotary), Box::default()));
         device_turns[usize::from(target)] = Some(device_turn);
     }
     // Per target of a device: the limits the description shows, and the limits in the device's
@@ -185,11 +192,11 @@ pub fn build<B: Bus>(
                 .collect();
             let declared = std::mem::take(&mut info.limits);
             let (shown, device) = match &kept[usize::from(*target)].conversion {
-                Some((Conversion::Axis(conversion), _)) => (
-                    narrowed(&conversion.limits(&declared), &stated),
+                Some((conversion, _)) => (
+                    narrowed(&conversion.shown_limits(&declared), &stated),
                     narrowed(&declared, &conversion.device_limits(&stated)),
                 ),
-                _ => {
+                None => {
                     let both = narrowed(&declared, &stated);
                     (both.clone(), both)
                 }
@@ -323,10 +330,24 @@ pub fn build<B: Bus>(
                 _ => 0,
             };
             let limits = vec![(Quantity::Value, limits)];
+            // A setting holds the drive's value, as any target does: under the axis's scale
+            // it takes the scale without its direction.
+            let mut of_device = first;
+            if let Some((Conversion::Axis(scale), _)) = &kept[axis].conversion {
+                let setting = scale.of_parts().move_setting;
+                let device_limits = setting.device_limits(&limits);
+                match setting.to_device(Value::Number(first), None) {
+                    Ok(Value::Number(device)) => of_device = device,
+                    _ => errors.push(format!(
+                        "{}: its first value is beyond what the drive's numbers hold",
+                        targets[part].name
+                    )),
+                }
+                kept[part].conversion = Some((setting, device_limits.into()));
+            }
             kept[part].limits = limits.clone().into();
             targets[part].limits = limits;
-            kept[part].reading.value = Value::Number(first);
-            kept[part].reported = Value::Number(first);
+            kept[part].reading.value = Value::Number(of_device);
         }
         if takes_moves {
             kept[axis].move_settings = Some((settings.speed, settings.acceleration));
@@ -337,6 +358,20 @@ pub fn build<B: Bus>(
     for (axis, parts) in &axis_parts {
         let axis = usize::from(*axis);
         kept[axis].parts = Some(*parts);
+        // Under the axis's scale each amount is converted as any numeric target is.
+        if let Some((Conversion::Axis(scale), _)) = &kept[axis].conversion {
+            let of = scale.of_parts();
+            let converted = [
+                (parts.position, Some(of.position)),
+                (parts.move_end, Some(of.move_end)),
+                (parts.speed, Some(of.speed)),
+                (parts.torque, of.torque),
+            ];
+            for (part, conversion) in converted {
+                let conversion = conversion.map(|conversion| (conversion, Box::default()));
+                kept[usize::from(part)].conversion = conversion;
+            }
+        }
         let unit = targets[axis].unit.clone();
         let per = |per: &str| unit.as_ref().map(|unit| format!("{unit}/{per}"));
         targets[usize::from(parts.position)].unit = unit.clone();
@@ -436,36 +471,26 @@ pub fn build<B: Bus>(
 /// The unit of the torque an axis reports ([`axis_part::TORQUE`](ethercat_port::axis_part)).
 const TORQUE_UNIT: &str = "0.1 % of rated torque";
 
-/// An amount of one of an axis's quantities in the drive's units: converted as the upper limit of
-/// that quantity is. `None` where the drive's number cannot hold it.
-fn converted(
-    conversion: Option<&AxisScale>,
-    quantity: Quantity,
-    amount: u32,
-) -> Option<u32> {
+/// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.
+/// `None` where the drive's number cannot hold it.
+fn converted(conversion: Option<&AxisScale>, amount: u32) -> Option<u32> {
     let Some(conversion) = conversion else {
         return Some(amount);
     };
-    let stated = Limits {
-        min: None,
-        max: Some(amount.into()),
-    };
-    let device = conversion.device_limits(&[(quantity, stated)]);
-    let (_, limits) = device.iter().find(|(of, _)| *of == quantity)?;
-    u32::try_from(limits.max?).ok()
+    u32::try_from(conversion.scale().magnitude().to_device(amount.into())).ok()
 }
 
 /// A homing as its machine states it, in the drive's units.
 fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Homing> {
-    let rate = |quantity, rate: Option<u32>| match rate {
-        Some(rate) => converted(conversion, quantity, rate).map(Some),
+    let rate = |rate: Option<u32>| match rate {
+        Some(rate) => converted(conversion, rate).map(Some),
         None => Some(None),
     };
     Some(Homing {
         method: homing.method,
-        switch_speed: converted(conversion, Quantity::Speed, homing.switch_speed)?,
-        zero_speed: rate(Quantity::Speed, homing.zero_speed)?,
-        acceleration: rate(Quantity::Acceleration, homing.acceleration)?,
+        switch_speed: converted(conversion, homing.switch_speed)?,
+        zero_speed: rate(homing.zero_speed)?,
+        acceleration: rate(homing.acceleration)?,
     })
 }
 

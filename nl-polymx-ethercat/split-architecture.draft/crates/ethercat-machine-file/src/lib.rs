@@ -1,22 +1,35 @@
-//! The machine file: which devices sit where on the ring and the named signals wired to them,
-//! and the utility that turns one into the [`Config`] the realtime part takes. A machine's
-//! `main` loads its file here, adds its function blocks to the configuration in code, and
-//! starts. Nothing of a function block is in the file.
+//! The machine file: which devices sit where on the ring, the named signals wired to them, and
+//! the function blocks of the types the machine's `main` lists; and the utility that turns one
+//! into the [`Config`] the realtime part takes. A machine's `main` reads its file here, makes
+//! the configuration of its devices and signals, adds the function blocks it writes itself,
+//! then those the file names, and starts.
 //!
 //! A signal's `active_low` is the machine's wiring, not its device's: the utility attaches it to
-//! the signal as a conversion, and the device's driver never sees it.
+//! the signal as a conversion, and the device's driver never sees it. The same holds for what
+//! a signal's table states of the machine's mechanics: a `unit` with its `scale`, `limits`, and
+//! an axis's setup.
 //!
 //! What a device's table and a signal's table hold beyond the fields below is the device
 //! model's own: its [`Factory::Config`] and [`Factory::Wiring`], read with their `Deserialize`.
 //! [`Families`] lists the device models a file may name.
+//!
+//! A `[function.<name>]` table is one function block: its `type`, and that type's keys.
+//! [`FunctionBlockTypes`] lists the types a file may name. A block is still code; the file says
+//! which type, under what name, on which signals.
+//!
+//! What is the machine's and not the computer's beside that: `[realtime]`, the sizes of the
+//! realtime part's queues, and `[clients]`, how long clients may keep things waiting. A key
+//! left out keeps the value the code has.
 
 #![forbid(unsafe_code)]
 
-use ethercat_port::TargetKind;
-use ethercat_realtime::{AxisSetup, Config, Factory, Inverted};
+use ethercat_port::{Limits, Quantity, TargetKind};
+use ethercat_realtime::functions::utility::{self, FallbackTo, MOVE_PROFILE_CHANGES};
+use ethercat_realtime::{AxisSetup, Config, Factory, Inverted, RealtimeConfig, Scale};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
@@ -44,6 +57,48 @@ pub struct Machine {
     pub devices: Vec<DeviceEntry>,
     /// In file order.
     pub signals: Vec<Signal>,
+    /// The file's `[function.<name>]` tables, in file order.
+    pub functions: Vec<FunctionBlock>,
+    /// The file's `[realtime]` table.
+    pub queue_sizes: QueueSizes,
+    /// The file's `[clients]` table.
+    pub client_limits: StatedClientLimits,
+}
+
+/// One `[function.<name>]` table: a function block of a type the machine's `main` lists.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionBlock {
+    pub name: String,
+    /// The table's `type`.
+    pub block_type: String,
+    /// The rest of the table: the type's keys.
+    pub keys: toml::Table,
+}
+
+/// The sizes of the realtime part's queues the file states; `None` where it states none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QueueSizes {
+    pub max_commands_per_period: Option<usize>,
+    pub max_unprocessed_periods: Option<usize>,
+    pub mailbox_requests: Option<usize>,
+}
+
+/// How long clients may keep things waiting, as far as the file states it; `None` where it
+/// states nothing. The front end has the values for what is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatedClientLimits {
+    /// The file's `unread`: how many unread messages a client may have.
+    pub unread: Option<usize>,
+    /// The file's `queue_wait_ms`: how long a command waits for room in the command queue.
+    pub queue_wait: Option<Duration>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ClientKeys {
+    unread: Option<usize>,
+    queue_wait_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,8 +123,23 @@ pub struct Signal {
     /// because of how the machine is built. `None` where it states none of them. The machine's
     /// code can add to it before it calls [`Machine::config`].
     pub setup: Option<AxisSetup>,
+    /// The table's `unit` and `scale`: the unit the signal is shown in, and how many of its
+    /// device's units make how many of that unit. For an axis, a measurement or a number.
+    pub scale: Option<Scale>,
+    /// The table's `limits`, per quantity, in the unit the signal is shown in: of an axis its
+    /// `position`, `speed`, `acceleration` and `torque`, of a number that is written its
+    /// `value`.
+    pub limits: Vec<(Quantity, Limits)>,
     /// The rest of the `[signal.<name>]` table: what wires the signal to its device.
     pub config: toml::Table,
+}
+
+impl Signal {
+    /// The limits the table states for one quantity.
+    pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {
+        let stated = self.limits.iter().find(|(of, _)| *of == quantity);
+        stated.map(|(_, limits)| *limits)
+    }
 }
 
 /// Every problem found in a machine file, so one edit fixes them all.
@@ -173,6 +243,163 @@ impl Families {
     }
 }
 
+/// Adds one block of a type to the configuration, from the block's name and its keys.
+type AddBlock = Box<dyn Fn(&mut Config, &str, &toml::Table) -> Result<(), String> + Send + Sync>;
+
+/// The function block types a machine file may name. A machine's `main` builds the list: the
+/// types every machine can use, and the machine's own.
+#[derive(Default)]
+pub struct FunctionBlockTypes {
+    types: Vec<(&'static str, AddBlock)>,
+}
+
+impl FunctionBlockTypes {
+    /// No type: a file that names a function block is refused.
+    pub fn new() -> FunctionBlockTypes {
+        FunctionBlockTypes::default()
+    }
+
+    /// The types the realtime crate's `functions::utility` has: `mutually_exclusive`
+    /// ([`MutuallyExclusiveKeys`]), `held_guard` ([`HeldGuardKeys`]), `move_profile`
+    /// ([`MoveProfileKeys`]) and `fallback` ([`FallbackKeys`]).
+    pub fn every_machines() -> FunctionBlockTypes {
+        FunctionBlockTypes::new()
+            .block_type("mutually_exclusive", |config, name, keys: MutuallyExclusiveKeys| {
+                let members: Vec<&str> = keys.members.iter().map(String::as_str).collect();
+                utility::mutually_exclusive(config, name, &members);
+            })
+            .block_type("held_guard", |config, name, keys: HeldGuardKeys| {
+                let require: Vec<(&str, bool)> =
+                    keys.require.iter().map(|(signal, level)| (signal.as_str(), *level)).collect();
+                let refuse: Vec<&str> = keys.refuse.iter().map(String::as_str).collect();
+                utility::held_guard(config, name, &require, &refuse);
+            })
+            .block_type("move_profile", |config, name, keys: MoveProfileKeys| {
+                let first = keys.first.map(|change| (change.at, change.speed));
+                utility::move_profile(config, name, &keys.axis, first);
+            })
+            .block_type("fallback", |config, name, keys: FallbackKeys| {
+                let outputs: Vec<(&str, FallbackTo)> = keys
+                    .outputs
+                    .iter()
+                    .map(|(output, to)| (output.as_str(), FallbackTo::from(*to)))
+                    .collect();
+                // Every listed axis is stopped: that is the one thing an axis can be given.
+                let axes: Vec<&str> = keys.axes.keys().map(String::as_str).collect();
+                let quiet = Duration::from_millis(keys.quiet_ms);
+                utility::fallback(config, name, quiet, &outputs, &axes);
+            })
+    }
+
+    /// Lets machine files name the type `name`. `add` adds one block of it to the
+    /// configuration, from the block's name and the keys of its table, read into `K`: a `K`
+    /// that refuses unknown fields makes a misspelt key a problem.
+    pub fn block_type<K: DeserializeOwned>(
+        mut self,
+        name: &'static str,
+        add: impl Fn(&mut Config, &str, K) + Send + Sync + 'static,
+    ) -> FunctionBlockTypes {
+        assert!(self.of(name).is_none(), "function block type {name} is listed twice");
+        let add = move |config: &mut Config, block: &str, keys: &toml::Table| {
+            add(config, block, read::<K>(keys)?);
+            Ok(())
+        };
+        self.types.push((name, Box::new(add)));
+        self
+    }
+
+    fn of(&self, name: &str) -> Option<&AddBlock> {
+        let listed = self.types.iter().find(|(listed, _)| *listed == name);
+        listed.map(|(_, add)| add)
+    }
+
+    pub fn names(&self) -> Vec<&'static str> {
+        self.types.iter().map(|(name, _)| *name).collect()
+    }
+}
+
+/// The keys of a `mutually_exclusive` block: the outputs of which at most one is on.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MutuallyExclusiveKeys {
+    pub members: Vec<String>,
+}
+
+/// The keys of a `held_guard` block: `require = { DoorClosed = true }`, the levels that must
+/// hold when a client applies the guard, and `refuse`, the targets it then holds.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldGuardKeys {
+    #[serde(default)]
+    pub require: IndexMap<String, bool>,
+    pub refuse: Vec<String>,
+}
+
+/// One speed change of a `move_profile` block: the position it is made at, and its speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedChangeKeys {
+    pub at: i32,
+    pub speed: u32,
+}
+
+/// The keys of a `move_profile` block: its axis, and the speed changes its signals start
+/// with, `first = [{ at = 400000, speed = 500000 }, { at = 800000, speed = 1000000 }]`, in
+/// the axis's unit and within its limits.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveProfileKeys {
+    pub axis: String,
+    pub first: [SpeedChangeKeys; MOVE_PROFILE_CHANGES],
+}
+
+/// The keys of a `fallback` block: `quiet_ms`, how long the heartbeat may keep one level;
+/// `outputs = { Valve = false, Light = 1000, Vacuum = "hold" }`, what each is set to while
+/// the clients are quiet; `axes = { Sled = "stop" }`, the axes that are stopped when they go
+/// quiet.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FallbackKeys {
+    pub quiet_ms: u64,
+    #[serde(default)]
+    pub outputs: IndexMap<String, FallbackKey>,
+    #[serde(default)]
+    pub axes: IndexMap<String, WhenQuiet>,
+}
+
+/// An output's fallback as the file writes it: a level, a number, or `"hold"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum FallbackKey {
+    Level(bool),
+    Number(i32),
+    Kept(Kept),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    Hold,
+}
+
+/// What an axis does when its clients go quiet, as the file writes it. An axis that is to
+/// finish what it does is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenQuiet {
+    Stop,
+}
+
+impl From<FallbackKey> for FallbackTo {
+    fn from(key: FallbackKey) -> FallbackTo {
+        match key {
+            FallbackKey::Level(level) => FallbackTo::Level(level),
+            FallbackKey::Number(number) => FallbackTo::Number(number),
+            FallbackKey::Kept(Kept::Hold) => FallbackTo::Hold,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -184,16 +411,74 @@ struct File {
     devices: Vec<toml::Table>,
     #[serde(default)]
     signal: IndexMap<String, toml::Table>,
+    #[serde(default)]
+    function: IndexMap<String, toml::Table>,
+    #[serde(default)]
+    realtime: QueueSizes,
+    #[serde(default)]
+    clients: ClientKeys,
 }
 
-/// A signal's table without the keys every signal has: the fields of an axis's setup, and
-/// what is left for the signal's device.
+/// A signal's table without the keys every signal has: what it states of the machine's
+/// mechanics, and what is left for the signal's device.
 #[derive(Deserialize)]
-struct SetupAndWiring {
+struct MechanicsAndWiring {
     #[serde(flatten)]
     setup: AxisSetup,
+    unit: Option<String>,
+    scale: Option<ScaleKeys>,
+    #[serde(default)]
+    limits: LimitKeys,
     #[serde(flatten)]
     wiring: toml::Table,
+}
+
+/// `scale = { device = 40330, units = 1000 }`: so many of the device's units per so many of the
+/// signal's unit, `units` being 1 where it is left out. `reversed = true` where the device
+/// counts the other way round.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScaleKeys {
+    device: NonZeroU32,
+    units: Option<NonZeroU32>,
+    #[serde(default)]
+    reversed: bool,
+}
+
+/// `limits.position = { min = 0, max = 1207000 }`, one key per quantity.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct LimitKeys {
+    position: Option<Bounds>,
+    speed: Option<Bounds>,
+    acceleration: Option<Bounds>,
+    torque: Option<Bounds>,
+    value: Option<Bounds>,
+}
+
+/// Both ends included; one that is left out is open.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bounds {
+    min: Option<i64>,
+    max: Option<i64>,
+}
+
+impl LimitKeys {
+    fn stated(self) -> Vec<(Quantity, Limits)> {
+        let per_quantity = [
+            (Quantity::Position, self.position),
+            (Quantity::Speed, self.speed),
+            (Quantity::Acceleration, self.acceleration),
+            (Quantity::Torque, self.torque),
+            (Quantity::Value, self.value),
+        ];
+        let stated = per_quantity.into_iter().filter_map(|(quantity, bounds)| {
+            let Bounds { min, max } = bounds?;
+            Some((quantity, Limits { min, max }))
+        });
+        stated.collect()
+    }
 }
 
 impl Machine {
@@ -263,14 +548,28 @@ impl Machine {
                     false
                 }
             };
-            let setup = match toml::Value::Table(config.clone()).try_into() {
-                Ok(SetupAndWiring { setup, wiring }) => {
+            let mechanics = toml::Value::Table(config.clone()).try_into();
+            let (setup, scale, limits) = match mechanics {
+                Ok(MechanicsAndWiring { setup, unit, scale, limits, wiring }) => {
                     config = wiring;
-                    Some(setup).filter(|setup| *setup != AxisSetup::default())
+                    let scale = match (unit, scale) {
+                        (Some(unit), Some(keys)) => {
+                            let units = keys.units.unwrap_or(NonZeroU32::MIN);
+                            let scale = Scale::ratio(keys.device, units, &unit);
+                            Some(if keys.reversed { scale.reversed() } else { scale })
+                        }
+                        (None, None) => None,
+                        _ => {
+                            errors.push(format!("{name}: `unit` and `scale` go together"));
+                            None
+                        }
+                    };
+                    let setup = Some(setup).filter(|setup| *setup != AxisSetup::default());
+                    (setup, scale, limits.stated())
                 }
                 Err(error) => {
                     errors.push(format!("{name}: {error}"));
-                    None
+                    (None, None, Vec::new())
                 }
             };
             let Some(device) = device else {
@@ -287,8 +586,22 @@ impl Machine {
                 group,
                 active_low,
                 setup,
+                scale,
+                limits,
                 config,
             });
+        }
+
+        let mut functions = Vec::new();
+        for (name, mut keys) in file.function {
+            match take(&mut keys, "type") {
+                Some(toml::Value::String(block_type)) => functions.push(FunctionBlock {
+                    name,
+                    block_type,
+                    keys,
+                }),
+                _ => errors.push(format!("function {name}: needs `type = \"...\"`")),
+            }
         }
 
         if !errors.is_empty() {
@@ -300,7 +613,59 @@ impl Machine {
             allow_undeclared_devices: file.allow_undeclared_devices,
             devices,
             signals,
+            functions,
+            queue_sizes: file.realtime,
+            client_limits: StatedClientLimits {
+                unread: file.clients.unread,
+                queue_wait: file.clients.queue_wait_ms.map(Duration::from_millis),
+            },
         })
+    }
+
+    /// `given` with the queue sizes the file states in place of its own.
+    pub fn realtime(&self, given: RealtimeConfig) -> RealtimeConfig {
+        let stated = self.queue_sizes;
+        RealtimeConfig {
+            max_commands_per_period: stated
+                .max_commands_per_period
+                .unwrap_or(given.max_commands_per_period),
+            max_unprocessed_periods: stated
+                .max_unprocessed_periods
+                .unwrap_or(given.max_unprocessed_periods),
+            mailbox_requests: stated.mailbox_requests.unwrap_or(given.mailbox_requests),
+            ..given
+        }
+    }
+
+    /// The group each signal is shown in, for the signals the file gives one: a signal's name
+    /// with its `group`.
+    pub fn display_groups(&self) -> Vec<(String, String)> {
+        let grouped = self.signals.iter().filter_map(|signal| {
+            let group = signal.group.clone()?;
+            Some((signal.name.clone(), group))
+        });
+        grouped.collect()
+    }
+
+    /// Adds the file's function blocks to the configuration, in file order, after whatever the
+    /// configuration holds already: a machine's `main` calls this where the file's blocks
+    /// belong among its own. A block of a type `types` lacks, and keys its type cannot read,
+    /// are problems the configuration keeps.
+    pub fn function_blocks(&self, config: &mut Config, types: &FunctionBlockTypes) {
+        for block in &self.functions {
+            let Some(add) = types.of(&block.block_type) else {
+                config.problem(format_args!(
+                    "function {}: unknown type {} (known: {})",
+                    block.name,
+                    block.block_type,
+                    types.names().join(", ")
+                ));
+                continue;
+            };
+            if let Err(problem) = add(config, &block.name, &block.keys) {
+                config.problem(format_args!("function {}: {problem}", block.name));
+            }
+        }
     }
 
     pub fn device(&self, position: u16) -> Option<&DeviceEntry> {
@@ -369,6 +734,55 @@ impl Machine {
                 )),
                 // Its device was not added, and the configuration holds that problem.
                 None => {}
+            }
+        }
+        for signal in &self.signals {
+            let name = &signal.name;
+            let declared = config.targets().iter().find(|target| target.name == *name);
+            // Without it, the signal's device was not added, and the configuration holds that
+            // problem.
+            let Some(kind) = declared.map(|target| target.kind) else {
+                continue;
+            };
+            if let Some(scale) = signal.scale.clone() {
+                match kind {
+                    TargetKind::Axis => {
+                        let axis = config.axis(name);
+                        config.convert(axis, scale);
+                    }
+                    TargetKind::Measurement => {
+                        let measurement = config.measurement(name);
+                        config.convert(measurement, scale);
+                    }
+                    TargetKind::NumberIn => {
+                        let number = config.number_input(name);
+                        config.convert(number, scale);
+                    }
+                    TargetKind::NumberOut => {
+                        let number = config.number_output(name);
+                        config.convert(number, scale);
+                    }
+                    kind => config.problem(format_args!(
+                        "{name}: a scale is for an axis, a measurement or a number, not a {}",
+                        kind.name()
+                    )),
+                }
+            }
+            for (quantity, limits) in &signal.limits {
+                match (kind, quantity) {
+                    (TargetKind::NumberOut, Quantity::Value) => {
+                        let number = config.number_output(name);
+                        config.limit(number, *quantity, *limits);
+                    }
+                    (TargetKind::Axis, quantity) if *quantity != Quantity::Value => {
+                        let axis = config.axis(name);
+                        config.limit(axis, *quantity, *limits);
+                    }
+                    (kind, quantity) => config.problem(format_args!(
+                        "{name}: a {} has no limits of a {quantity:?} to state",
+                        kind.name()
+                    )),
+                }
             }
         }
         config

@@ -29,8 +29,19 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   6): limits, unit and scale on the signal; function block types as a list a machine adds to; the command
   line with `clap`, and a `main` that shows the loading steps and the machine's function blocks; `group` to
   the front end as a display group; a direction in the scale; no notes and no virtual signals of their own in
-  the file. **Open**: the fallback function block's four points (its section 7). **Not decided**: a
-  calibration table for an axis's position.
+  the file. The fallback function block's four points are answered (its section 7): one heartbeat
+  per block for now, to be discussed when the design is presented; it waits for the new interface. A
+  calibration table was an example and is not built. **Built in the trial** (2026-12-24, on "Yes, build it with the scale as one conversion";
+  by a fork, the workspace run again by Claude: 717 passed, 0 failed, 1 ignored; real-bus check clean): the
+  first step of the configuration. The scale is one conversion for every numeric target, in a module of its
+  own (`ethercat-realtime/src/conversion/`); `unit`, `scale` with `reversed` and `limits` are keys of a signal;
+  PolyMX's translation writes them and the axis setup, and its lights read in micrometres upwards. **It saved
+  no lines**: the conversion code went from 444 to 590 lines without tests, because numbers and measurements
+  take a scale now, a scale has a direction, and each part of an axis has a conversion of its own. **Chosen
+  while building, for your review**: a number is rounded and a measurement is not, so an axis's position,
+  speed and move end read as decimals; a reversed scale does not turn a homing method's sides, which stay the
+  drive's. **Not built**: a scale on a virtual signal. **Not verified on a drive**, the lights under a reversed
+  scale included.
 - **Idea, not worked out** (you, 2026-12-23): a description of the machine generated into a file, by a git hook,
   so that a client's author knows the whole machine without connecting to it; behaviour that the interface does
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know

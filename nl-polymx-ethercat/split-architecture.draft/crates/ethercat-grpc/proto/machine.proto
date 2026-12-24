@@ -83,6 +83,9 @@ message Target {
   // The name of the target this one belongs to, which its own name starts with: an axis for
   // its parts and its conditions, a sensor for its further signals.
   optional string part_of = 9;
+  // The group a display shows the target in, where the machine gives one. A part without a
+  // group of its own has that of the target it belongs to. It means nothing to the machine.
+  optional string display_group = 10;
 }
 
 enum Kind {

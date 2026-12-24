@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 mod bus;
+mod conversion;
 mod cycle;
 mod device;
 pub mod functions;
@@ -30,7 +31,7 @@ pub use bus::ethercrab::EthercrabBus;
 pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 pub use cycle::Cycle;
-pub use cycle::convert::{AxisMode, Convertible, DigitalConversion, Inverted, Linear};
+pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
 pub use cycle::io::{
     Axis, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output, Read, Set,
 };
@@ -45,4 +46,4 @@ pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};
 pub use start::bind::{Binder, Entry, Signal};
 pub use start::config::{AxisSetup, Config, Refusal};
-pub use start::{StartError, Started, build};
+pub use start::{StartError, Started, build, check};

@@ -12,9 +12,9 @@ use ethercat_port::{
     Reason, TargetInfo, TargetKind, Value, axis_condition,
 };
 use ethercat_machine_file::{Families, LoadError, Machine};
-use ethercat_realtime::functions::utility::move_profile;
+use ethercat_realtime::functions::utility::{fallback, move_profile};
 use ethercat_realtime::{
-    AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Linear, Side,
+    AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Scale, Side,
     SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
@@ -52,8 +52,8 @@ fn travel_uu() -> Limits {
     }
 }
 
-fn mm() -> Linear {
-    Linear::new(NonZeroU32::new(UU_PER_MM.unsigned_abs()).unwrap(), "mm")
+fn mm() -> Scale {
+    Scale::new(NonZeroU32::new(UU_PER_MM.unsigned_abs()).unwrap(), "mm")
 }
 
 /// The highest speed and acceleration the test machine states for its slide, in mm/s and mm/s².
@@ -834,8 +834,9 @@ fn a_function_reads_a_part_of_an_axis_as_the_whole_axis_reads_in_the_same_period
     let position = config.measurement(&format!("Slide.{POSITION}"));
     let differed = config.virtual_signal("PartDiffered", false).read_only();
     config.on_cycle("Compare", move |io| {
+        // The whole axis reads in whole millimetres, the part as the decimal it is.
         let whole = io.read(slide).map(|axis| f64::from(axis.position));
-        if io.read(position) != whole {
+        if io.read(position).map(f64::round) != whole {
             io.set(differed, true);
         }
     });
@@ -846,6 +847,61 @@ fn a_function_reads_a_part_of_an_axis_as_the_whole_axis_reads_in_the_same_period
     rig.step_until("the move ends", 500, |rig| axis(rig).state == AxisState::Idle);
     assert_eq!(axis(&rig).position, 120);
     assert_eq!(rig.reading("PartDiffered").value, Value::Digital(false));
+}
+
+#[test]
+fn the_parts_of_a_scaled_axis_read_as_decimals_where_the_whole_axis_reads_whole_numbers() {
+    let mut rig = homed();
+    // Half a millimetre and a little more, in the drive's units.
+    let at = TRAVEL_MM.min.unwrap() as i32 * UU_PER_MM + 3 * UU_PER_MM / 5;
+    drive(&rig, |sim| sim.set_position_uu(at));
+    rig.step();
+    let position = part(&rig, POSITION).value;
+    assert_eq!(position, Value::Measurement(Some(f64::from(at) / f64::from(UU_PER_MM))));
+    assert_eq!(axis(&rig).position, TRAVEL_MM.min.unwrap() as i32 + 1);
+}
+
+/// The slide's table of a machine file that states what `devices` states in code.
+fn slide_stated_in_the_file(machine: &str) -> String {
+    let table = "[signal.Slide]\ndevice = 2\nkind = \"axis\"\n";
+    assert!(machine.contains(table));
+    let (low, high) = (TRAVEL_MM.min.unwrap(), TRAVEL_MM.max.unwrap());
+    let homing = homing(INTO_THE_NEGATIVE_STOP, 1);
+    let keys = format!(
+        "unit = \"mm\"\n\
+         scale = {{ device = {UU_PER_MM} }}\n\
+         limits.position = {{ min = {low}, max = {high} }}\n\
+         limits.speed.max = {SPEED_MAX_MM}\n\
+         limits.acceleration.max = {ACCELERATION_MAX_MM}\n\
+         position_window = 1\n\
+         homing = {{ method = {{ stop = {{ at = \"negative\", at_index_pulse = false }} }}, \
+         switch_speed = {}, zero_speed = {} }}\n",
+        homing.switch_speed,
+        homing.zero_speed.unwrap(),
+    );
+    machine.replace(table, &format!("{table}{keys}"))
+}
+
+#[test]
+fn an_axis_whose_mechanics_its_file_states_is_described_as_one_whose_code_states_them() {
+    let from_the_file = started_with(file(&slide_stated_in_the_file(SLIDE)), |_| ());
+    let from_code = started_with(devices(SLIDE), |_| ());
+    assert_eq!(from_the_file.port.description.targets, from_code.port.description.targets);
+}
+
+#[test]
+fn an_axis_whose_mechanics_its_file_states_moves_in_the_files_unit() {
+    let mut rig = started_with(file(&slide_stated_in_the_file(SLIDE)), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(120, 100)), Some(Outcome::Applied));
+    rig.step_until("the move ends", 500, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(drive(&rig, |sim| sim.position_uu()), 120 * UU_PER_MM);
+    let beyond = TRAVEL_MM.max.unwrap() as i32 + 1;
+    assert_eq!(
+        command(&mut rig, move_to(beyond, 100)),
+        Some(Outcome::Rejected(Reason::OutOfRange))
+    );
 }
 
 // -- a move during a move --
@@ -1762,7 +1818,7 @@ const TURN: u32 = 360;
 fn table() -> Config {
     let mut config = file(SLIDE);
     let table = config.axis("Slide");
-    config.convert(table, Linear::new(NonZeroU32::new(UU).unwrap(), "deg"));
+    config.convert(table, Scale::new(NonZeroU32::new(UU).unwrap(), "deg"));
     let turn = NonZeroU32::new(TURN).unwrap();
     config.configure(table, slide_setup(1).mode(AxisMode::Rotary { turn }));
     state_speeds(&mut config, 1);
@@ -2483,3 +2539,88 @@ fn a_move_is_refused_where_the_machine_states_no_highest_speed_and_none_was_writ
     moved(&mut rig, to);
     assert_eq!(drive(&rig, |drive| drive.position_uu()), 1000);
 }
+
+// -- clients that go quiet --
+
+/// The fallback block of these tests, and its two signals.
+const CLIENTS: &str = "Clients";
+const HEARTBEAT: &str = "Clients.heartbeat";
+const ALIVE: &str = "Clients.alive";
+/// Ten of the slide's periods.
+const QUIET: Duration = Duration::from_millis(100);
+
+/// A client's sign of life: the heartbeat at the other level.
+fn beat(rig: &mut Rig) {
+    let level = rig.reading(HEARTBEAT).value == Value::Digital(false);
+    rig.send(HEARTBEAT, Value::Digital(level));
+}
+
+/// Steps with a heartbeat in every period, until `done`.
+fn alive_until(rig: &mut Rig, what: &str, limit: usize, done: impl Fn(&Rig) -> bool) {
+    for _ in 0..limit {
+        beat(rig);
+        rig.step();
+        if done(rig) {
+            return;
+        }
+    }
+    panic!("{what}: not within {limit} periods");
+}
+
+/// Homed and moving towards 300 mm, with a fallback block that lists `axes` and clients that
+/// were alive until now.
+fn moving_with_a_fallback(axes: &[&str]) -> Rig {
+    let mut config = config(SLIDE);
+    fallback(&mut config, CLIENTS, QUIET, &[], axes);
+    let mut rig = switched_off(config, |_| ());
+    send(&mut rig, AxisCommand::Enable);
+    alive_until(&mut rig, "the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    send(&mut rig, AxisCommand::Home);
+    alive_until(&mut rig, "homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    send(&mut rig, move_to(300, 100));
+    alive_until(&mut rig, "the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    rig
+}
+
+#[test]
+fn an_axis_a_fallback_block_lists_is_stopped_when_the_clients_go_quiet() {
+    let mut rig = moving_with_a_fallback(&["Slide"]);
+    rig.step_until("the clients are quiet", 20, |rig| rig.reading(ALIVE).value == Value::Digital(false));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert!(axis(&rig).position < 300, "{}", axis(&rig).position);
+    assert_eq!(axis(&rig).target, None);
+}
+
+#[test]
+fn an_axis_a_fallback_block_does_not_list_finishes_its_move() {
+    let mut rig = moving_with_a_fallback(&[]);
+    rig.step_until("the move ends", 1000, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(rig.reading(ALIVE).value, Value::Digital(false));
+    assert_eq!(axis(&rig).position, 300);
+}
+
+#[test]
+fn a_clients_command_to_a_listed_axis_is_refused_while_the_clients_are_quiet() {
+    let mut rig = moving_with_a_fallback(&["Slide"]);
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    let (_, id) = send(&mut rig, move_to(300, 100));
+    rig.step();
+    let block = rig.function(CLIENTS);
+    assert!(matches!(
+        rig.outcome(id),
+        Some(Outcome::Rejected(Reason::Refused { function, .. })) if function == block
+    ));
+}
+
+#[test]
+fn after_a_toggle_an_axis_the_block_stopped_takes_a_move_again() {
+    let mut rig = moving_with_a_fallback(&["Slide"]);
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    beat(&mut rig);
+    send(&mut rig, move_to(300, 100));
+    alive_until(&mut rig, "the move ends", 1000, |rig| {
+        let axis = axis(rig);
+        axis.state == AxisState::Idle && axis.position == 300
+    });
+}
+

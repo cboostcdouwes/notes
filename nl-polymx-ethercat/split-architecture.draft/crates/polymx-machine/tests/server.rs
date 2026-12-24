@@ -1,0 +1,137 @@
+//! The machine's server as a process: its check of a machine file, and a run on the simulated
+//! ring that a gRPC client reaches.
+
+use ethercat_grpc::proto::machine_client::MachineClient;
+use ethercat_grpc::proto::{DescribeRequest, FollowRequest};
+use ethercat_port::bus_target::EXCHANGE_FAILED;
+use polymx_machine::{PERIOD_US, translate};
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+use tonic::transport::{Channel, Endpoint};
+
+const SERVER: &str = env!("CARGO_BIN_EXE_polymx-server");
+const CONFIG: &str = "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/config";
+
+/// The machine's file, translated from the 0.0.5 server's files as they are now.
+fn machine_file() -> String {
+    let read = |name: &str| std::fs::read_to_string(format!("{CONFIG}/{name}")).unwrap();
+    let translated = translate(&read("machine.toml"), &read("axis.toml"), &read("light-lift.toml"), PERIOD_US);
+    translated.unwrap().machine
+}
+
+/// Writes a machine file where the server can read it; `test` keeps the tests' files apart.
+fn written(test: &str, text: &str) -> PathBuf {
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{test}.toml"));
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn checked(test: &str, text: &str) -> ExitStatus {
+    let file = written(test, text);
+    Command::new(SERVER).arg(file).arg("--check").stderr(Stdio::null()).status().unwrap()
+}
+
+#[test]
+fn a_check_of_the_machines_file_ends_with_success_without_a_ring() {
+    assert!(checked("checked", &machine_file()).success());
+}
+
+#[test]
+fn a_check_of_a_file_whose_function_block_names_a_signal_the_machine_lacks_ends_with_a_failure() {
+    let file: toml::Table = machine_file().parse().unwrap();
+    let blocks = file["function"].as_table().unwrap();
+    let interlock = blocks.values().find(|block| block.get("members").is_some()).expect("an interlock");
+    let member = interlock["members"][0].as_str().unwrap();
+    let misnamed = machine_file().replace(&format!("\"{member}\""), "\"NoSuchSignal\"");
+    assert_ne!(misnamed, machine_file());
+    assert!(!checked("misnamed", &misnamed).success());
+}
+
+#[test]
+fn the_translate_program_writes_a_file_the_server_accepts() {
+    let translate = env!("CARGO_BIN_EXE_polymx-translate");
+    let translated = Command::new(translate).arg(CONFIG).stderr(Stdio::null()).output().unwrap();
+    assert!(translated.status.success());
+    let text = String::from_utf8(translated.stdout).unwrap();
+    assert!(checked("from_the_translate_program", &text).success());
+}
+
+#[test]
+fn the_translate_program_without_its_directory_ends_with_a_failure() {
+    let translate = env!("CARGO_BIN_EXE_polymx-translate");
+    assert!(!Command::new(translate).stderr(Stdio::null()).status().unwrap().success());
+}
+
+#[test]
+fn a_file_that_cannot_be_read_ends_with_a_failure() {
+    assert!(!checked("unreadable", "machine = ").success());
+}
+
+/// The server on the simulated ring, and a client of it.
+struct Served {
+    server: Child,
+    client: MachineClient<Channel>,
+}
+
+async fn served(test: &str) -> Served {
+    let file = written(test, &machine_file());
+    // Port 0: any free port, which the server prints.
+    let mut server = Command::new(SERVER)
+        .arg(file)
+        .args(["--sim", "--address", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut printed = String::new();
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut printed).unwrap();
+    let address = printed.trim().rsplit(' ').next().expect("the server printed its address");
+    let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
+    let client = MachineClient::new(endpoint.connect().await.expect("the server listens"));
+    Served { server, client }
+}
+
+impl Served {
+    /// Asks the server to end, as its supervisor does, and waits for it.
+    fn ended(mut self) -> (ExitStatus, Duration) {
+        let asked_at = Instant::now();
+        let asked = Command::new("kill").args(["-TERM", &self.server.id().to_string()]).status().unwrap();
+        assert!(asked.success());
+        (self.server.wait().unwrap(), asked_at.elapsed())
+    }
+}
+
+// The server ends while the client is still connected: the client's side of the connection has
+// to run on another thread than the one that waits for the server.
+
+#[tokio::test(flavor = "multi_thread")]
+async fn on_the_simulated_ring_the_server_answers_a_client_and_ends_with_success_when_asked_to() {
+    let mut served = served("served").await;
+    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
+    let stated: toml::Table = machine_file().parse().unwrap();
+    assert_eq!(Some(description.machine.as_str()), stated["machine"].as_str());
+    assert!(description.ring_mismatches.is_empty());
+    assert!(served.ended().0.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_that_follows_a_target_does_not_keep_the_server_from_ending() {
+    let mut served = served("followed").await;
+    let follow = FollowRequest { targets: vec![EXCHANGE_FAILED.to_owned()], at_most_every_ms: 0 };
+    let mut told = served.client.follow(follow).await.unwrap().into_inner();
+    told.message().await.unwrap().expect("the present reading");
+    let (status, took) = served.ended();
+    assert!(status.success());
+    // The stream is ended by the server; nothing waits for the client to leave.
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert!(told.message().await.is_err(), "the server ended the stream");
+}
+
+#[test]
+fn a_server_that_is_given_neither_a_ring_nor_a_check_does_not_start() {
+    let file = written("no_ring", &machine_file());
+    let status = Command::new(SERVER).arg(file).stderr(Stdio::null()).status().unwrap();
+    assert!(!status.success());
+}

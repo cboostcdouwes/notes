@@ -1,0 +1,23 @@
+[package]
+name = "ethercat-server"
+description = "What is the same in every machine's main: the command line, and the start of the realtime part, the front end and the gRPC interface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+default = ["ethercrab"]
+# The real ring, for `--interface`. Off, a server runs on a simulated ring only.
+ethercrab = ["ethercat-realtime/ethercrab"]
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+ethercat-machine-file.workspace = true
+ethercat-frontend.workspace = true
+ethercat-grpc = { path = "../ethercat-grpc" }
+clap = { version = "4.6", features = ["derive"] }
+log.workspace = true
+thiserror.workspace = true
+# The runtime the gRPC interface is served on, and the signals that end it.
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }

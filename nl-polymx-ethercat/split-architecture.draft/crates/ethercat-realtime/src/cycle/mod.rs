@@ -3,7 +3,6 @@
 //! directly. Everything in this module and below it runs in every period: it must not allocate
 //! or block.
 
-pub(crate) mod convert;
 pub(crate) mod io;
 pub(crate) mod virtual_signal;
 

@@ -1,9 +1,11 @@
-//! What a machine brings to the generic realtime part: which device models it composes, its
-//! machine file and its function blocks. The machine file here is not written by hand:
-//! [`translate`] builds it from the 0.0.5 server's three files, so the machine is described once.
+//! What a machine brings to the generic server: which device models it composes
+//! ([`families`]), which function block types its file may name ([`function_block_types`]),
+//! and its machine file. The machine file here is not written by hand: [`translate`] builds it
+//! from the 0.0.5 server's three files, so the machine is described once. The file states the
+//! axes' units, scales, limits and setup, and the machine's function blocks; nothing of them
+//! is in this code.
 //!
-//! A machine's `main` loads its file with [`families`], adds [`function_blocks`] and starts;
-//! `ethercat-machine-file`'s `examples/clamp.rs` is one in full.
+//! The machine's `main` is `src/main.rs`.
 
 #![forbid(unsafe_code)]
 
@@ -13,12 +15,9 @@ use ethercat_devices_beckhoff::{
 use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory, SimEcomodul};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory, SimIx7nh};
-use ethercat_machine_file::{Families, Machine};
-use ethercat_port::{Limits, Quantity};
-use ethercat_realtime::{
-    AxisSetup, Config, Homing, Linear, SimDevice, functions,
-};
-use std::num::NonZeroU32;
+use ethercat_machine_file::{Families, FunctionBlockTypes, Machine};
+use ethercat_realtime::functions::utility::MOVE_PROFILE_CHANGES;
+use ethercat_realtime::{Homing, SimDevice};
 use toml::{Table, Value};
 
 /// Every device model the machine's file may name.
@@ -31,8 +30,17 @@ pub fn families() -> Families {
         .family(Ix7nhFactory)
 }
 
+/// Every function block type the machine's file may name. The machine has no type of its own.
+pub fn function_block_types() -> FunctionBlockTypes {
+    FunctionBlockTypes::every_machines()
+}
+
 /// 0.0.5's bus period, which it keeps in code.
 pub const PERIOD_US: u64 = 10_000;
+
+/// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
+/// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
+const QUIET_MS: i64 = 200;
 
 /// The machine's hardware, simulated: one device per ring position the machine file declares.
 pub fn simulated_ring(machine: &Machine) -> Result<Vec<Box<dyn SimDevice>>, String> {
@@ -88,75 +96,15 @@ pub fn at_stop(block: &str) -> String {
     format!("{block}.at_stop")
 }
 
-/// The split's machine file, what of the 0.0.5 files is a function block in the split, and
-/// every key of those files the split has no place for.
+/// The split's machine file, and every key of the 0.0.5 files the split has no place for.
 pub struct Translated {
     pub machine: String,
-    pub interlocks: Vec<Interlock>,
-    /// The sled drive's units per millimetre: 0.0.5's `uu_per_mm`.
-    pub sled_uu_per_mm: NonZeroU32,
-    /// The sled's travel in micrometres: 0.0.5's `safety_margin_mm` and `max_travel_mm`.
-    pub sled_travel_um: Limits,
-    /// The sled's highest speed and acceleration in micrometres per second and per second
-    /// squared: 0.0.5's `speed_max_uu` and `accel_max_uu`, which are in the drive's units.
-    pub sled_speed_um: Limits,
-    pub sled_acceleration_um: Limits,
-    /// How the sled finds its reference, in micrometres per second: 0.0.5's homing method and
-    /// speeds, which are in the drive's units.
-    pub sled_homing: Homing,
-    /// How close to its target the sled counts as there, in micrometres: 0.0.5's
-    /// `pos_window_uu`.
-    pub sled_position_window_um: u32,
-    /// Each light's travel in the drive's increments, from 0.0.5's heights above home.
-    pub light_travel: Limits,
-    /// Each light's speed and acceleration in the drive's increments per second and per second
-    /// squared, from 0.0.5's `speed_um_s` and `acceleration_um_s2`.
-    pub light_speed: Limits,
-    pub light_acceleration: Limits,
-    /// How each light finds its reference, in the drive's increments, from 0.0.5's homing in
-    /// micrometres.
-    pub light_homing: Homing,
     pub dropped: Vec<String>,
-}
-
-/// One `[[interlock]]` of 0.0.5's machine file: outputs of which at most one is on.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Interlock {
-    pub name: String,
-    pub members: Vec<String>,
 }
 
 /// Micrometres per millimetre: the sled is in micrometres, because its position window and its
 /// slower homing speed are below a millimetre.
 const UM_PER_MM: u32 = 1000;
-
-/// Attaches the machine's conversions to its configuration and states its axes' limits and
-/// setup: the sled is commanded, read and limited in micrometres, the lights in their
-/// drive's increments.
-pub fn conversions(config: &mut Config, translated: &Translated) {
-    let sled = config.axis(SLED);
-    let per_mm = NonZeroU32::new(UM_PER_MM).expect("above zero");
-    config.convert(sled, Linear::ratio(translated.sled_uu_per_mm, per_mm, "um"));
-    config.limit(sled, Quantity::Position, translated.sled_travel_um);
-    config.limit(sled, Quantity::Speed, translated.sled_speed_um);
-    config.limit(sled, Quantity::Acceleration, translated.sled_acceleration_um);
-    let reference = AxisSetup::default()
-        .homing(translated.sled_homing)
-        .position_window(translated.sled_position_window_um);
-    config.configure(sled, reference);
-    for light in LIGHTS {
-        let light = config.axis(light);
-        config.limit(light, Quantity::Position, translated.light_travel);
-        config.limit(light, Quantity::Speed, translated.light_speed);
-        config.limit(light, Quantity::Acceleration, translated.light_acceleration);
-        // A light is driven through a worm screw, which nothing moves while its power stage
-        // is off.
-        let setup = AxisSetup::default()
-            .keeps_reference(true)
-            .homing(translated.light_homing);
-        config.configure(light, setup);
-    }
-}
 
 /// The keys of 0.0.5's `axis.toml` that are the machine's and not the drive's.
 const SLED_OF_THE_MACHINE: [&str; 8] = [
@@ -204,36 +152,52 @@ fn stated(amount: i64, what: &str) -> Result<u32, String> {
     u32::try_from(amount).map_err(|_| format!("{what} {amount} is not a positive 32-bit number"))
 }
 
-/// The sled's homing in micrometres per second, from 0.0.5's in the drive's units.
-fn sled_homing(axis: &Table, uu_per_mm: i64) -> Result<Homing, String> {
-    let homing = table(axis, "homing")?;
-    let um = |key: &str| -> Result<u32, String> {
-        stated(integer(homing, key)? * i64::from(UM_PER_MM) / uu_per_mm, key)
-    };
-    let method = ix7nh::homing_method(homing_number(homing)?);
-    Ok(Homing::new(method, um("switch_speed_uu")?).zero_speed(um("zero_speed_uu")?))
-}
+/// The unit the axes are shown in. The lights' file is in micrometres; the sled is given the
+/// same, because its position window and its slower homing speed are below a millimetre.
+const AXIS_UNIT: &str = "um";
 
-/// The lights' homing in the drive's increments, from 0.0.5's in micrometres.
-fn light_homing(lift: &Table) -> Result<Homing, String> {
-    let homing = table(lift, "homing")?;
-    let increments = |key: &str| -> Result<Option<u32>, String> {
-        match homing.contains_key(key) {
-            true => Ok(Some(stated(light_increments(lift, integer(homing, key)?)?, key)?)),
-            false => Ok(None),
+/// `limits` of a signal's table: per quantity its lowest and highest value, where stated.
+fn limits(per_quantity: &[(&str, Option<i64>, Option<i64>)]) -> Value {
+    let mut limits = Table::new();
+    for (quantity, min, max) in per_quantity {
+        let mut bounds = Table::new();
+        for (key, bound) in [("min", min), ("max", max)] {
+            if let Some(bound) = bound {
+                bounds.insert(key.into(), (*bound).into());
+            }
         }
-    };
-    let switch_speed = increments("switch_speed_um_s")?;
-    let switch_speed = switch_speed.ok_or("homing.switch_speed_um_s is missing")?;
-    let mut homing_run = Homing::new(ecomodul::homing_method(homing_number(homing)?), switch_speed);
-    homing_run.zero_speed = increments("zero_speed_um_s")?;
-    homing_run.acceleration = increments("acceleration_um_s2")?;
-    Ok(homing_run)
+        limits.insert((*quantity).into(), bounds.into());
+    }
+    limits.into()
 }
 
-/// The sled's travel in millimetres, from 0.0.5's `axis.toml`. As in 0.0.5 it has to fit on the
-/// axis, with the margin kept at its low end also kept clear of the far end stop.
-fn sled_travel(axis: &Table) -> Result<Limits, String> {
+/// `scale` of a signal's table.
+fn scale(device: i64, units: i64, reversed: bool) -> Value {
+    let mut scale = Table::new();
+    scale.insert("device".into(), device.into());
+    scale.insert("units".into(), units.into());
+    if reversed {
+        scale.insert("reversed".into(), true.into());
+    }
+    scale.into()
+}
+
+/// `homing` of a signal's table.
+fn homing_keys(homing: Homing) -> Result<Value, String> {
+    Value::try_from(homing).map_err(|error| error.to_string())
+}
+
+/// What the sled's signal states of the machine's mechanics, from 0.0.5's `axis.toml`: the
+/// axis in micrometres, where that file is in millimetres and in the drive's units.
+fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
+    let uu_per_mm = integer(axis, "uu_per_mm")?;
+    if uu_per_mm <= 0 {
+        return Err("axis.uu_per_mm must be above 0".into());
+    }
+    let um_per_mm = i64::from(UM_PER_MM);
+    let um = |uu: i64| uu * um_per_mm / uu_per_mm;
+    // As in 0.0.5 the travel has to fit on the axis, with the margin kept at its low end also
+    // kept clear of the far end stop.
     let length = integer(axis, "axis_length_mm")?;
     let (margin, max) = (integer(axis, "safety_margin_mm")?, integer(axis, "max_travel_mm")?);
     if !(0 <= margin && margin <= max && max <= length - margin) {
@@ -243,36 +207,133 @@ fn sled_travel(axis: &Table) -> Result<Limits, String> {
              on an axis of {length} mm"
         ));
     }
-    let um = i64::from(UM_PER_MM);
-    Ok(Limits::between(margin * um, max * um))
+    let homing = table(axis, "homing")?;
+    let speed = |key: &str| stated(um(integer(homing, key)?), key);
+    let method = ix7nh::homing_method(homing_number(homing)?);
+    let homing = Homing::new(method, speed("switch_speed_uu")?).zero_speed(speed("zero_speed_uu")?);
+    let window = stated(um(integer(axis, "pos_window_uu")?), "pos_window_uu")?;
+    Ok(vec![
+        ("unit", AXIS_UNIT.into()),
+        ("scale", scale(uu_per_mm, um_per_mm, false)),
+        (
+            "limits",
+            limits(&[
+                ("position", Some(margin * um_per_mm), Some(max * um_per_mm)),
+                ("speed", None, Some(um(integer(axis, "speed_max_uu")?))),
+                ("acceleration", None, Some(um(integer(axis, "accel_max_uu")?))),
+            ]),
+        ),
+        ("position_window", i64::from(window).into()),
+        ("homing", homing_keys(homing)?),
+    ])
 }
 
-/// Limits without a lowest value.
-fn up_to(max: i64) -> Limits {
-    Limits {
-        min: None,
-        max: Some(max),
-    }
+/// What each light's signal states of the machine's mechanics, from the light lift's file,
+/// which is in micrometres. Heights count upwards from the homing reference and the drive's
+/// positions downwards, so the scale is reversed.
+fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
+    let homing = table(lift, "homing")?;
+    let rate = |key: &str| -> Result<Option<u32>, String> {
+        match homing.contains_key(key) {
+            true => Ok(Some(stated(integer(homing, key)?, key)?)),
+            false => Ok(None),
+        }
+    };
+    let switch_speed = rate("switch_speed_um_s")?.ok_or("homing.switch_speed_um_s is missing")?;
+    let mut run = Homing::new(ecomodul::homing_method(homing_number(homing)?), switch_speed);
+    run.zero_speed = rate("zero_speed_um_s")?;
+    run.acceleration = rate("acceleration_um_s2")?;
+    let per_revolution = integer(lift, "increments_per_revolution")?;
+    Ok(vec![
+        ("unit", AXIS_UNIT.into()),
+        ("scale", scale(per_revolution, integer(lift, "um_per_revolution")?, true)),
+        (
+            "limits",
+            limits(&[
+                (
+                    "position",
+                    Some(integer(lift, "min_above_home_um")?),
+                    Some(integer(lift, "max_above_home_um")?),
+                ),
+                ("speed", None, Some(integer(lift, "speed_um_s")?)),
+                ("acceleration", None, Some(integer(lift, "acceleration_um_s2")?)),
+            ]),
+        ),
+        // A light is driven through a worm screw, which nothing moves while its power stage
+        // is off.
+        ("keeps_reference", true.into()),
+        ("homing", homing_keys(run)?),
+    ])
 }
 
 /// The function block that makes the sled's moves with speed changes: what 0.0.5's
 /// `Sled.MoveProfile` is served with. Its signals are named after it.
 pub const SLED_PROFILE: &str = "SledProfile";
 
-/// Adds the machine's function blocks to its configuration.
-pub fn function_blocks(config: &mut Config, translated: &Translated) {
-    for interlock in &translated.interlocks {
-        let members: Vec<&str> = interlock.members.iter().map(String::as_str).collect();
-        functions::utility::mutually_exclusive(config, &interlock.name, &members);
+/// The function block for clients that go quiet: 0.0.5's supervision of outputs and axes. Its
+/// signals are named after it.
+pub const SUPERVISION: &str = "Supervision";
+
+/// The sled's `move_profile` block. A client gives the changes with each move; until it does
+/// they hold values a move can have: at the thirds of the travel, at the sled's highest speed.
+fn sled_profile(axis: &Table) -> Result<Table, String> {
+    let uu_per_mm = integer(axis, "uu_per_mm")?;
+    let um_per_mm = i64::from(UM_PER_MM);
+    let (from, to) = (integer(axis, "safety_margin_mm")?, integer(axis, "max_travel_mm")?);
+    let highest = integer(axis, "speed_max_uu")? * um_per_mm / uu_per_mm.max(1);
+    let first = (1..=MOVE_PROFILE_CHANGES as i64).map(|change| {
+        let mut at = Table::new();
+        let thirds = from + (to - from) * change / (MOVE_PROFILE_CHANGES as i64 + 1);
+        at.insert("at".into(), (thirds * um_per_mm).into());
+        at.insert("speed".into(), highest.into());
+        Value::Table(at)
+    });
+    let mut block = Table::new();
+    block.insert("type".into(), "move_profile".into());
+    block.insert("axis".into(), SLED.into());
+    block.insert("first".into(), Value::Array(first.collect()));
+    Ok(block)
+}
+
+/// The `fallback` block: every output 0.0.5 marks `supervised` with its `fallback`, and the
+/// axes as its `on_supervision_loss` says.
+fn supervision(machine: &Table) -> Result<Table, String> {
+    let mut outputs = Table::new();
+    for section in ["output", "analog"] {
+        for (name, output) in machine.get(section).and_then(Value::as_table).into_iter().flatten() {
+            let output = output.as_table().ok_or("an output is not a table")?;
+            if output.get("supervised").and_then(Value::as_bool) != Some(true) {
+                continue;
+            }
+            // 0.0.5's fallback where none is written: a level off, an analog output at zero.
+            let unwritten = if section == "analog" { Value::Integer(0) } else { Value::Boolean(false) };
+            let fallback = output.get("fallback").cloned().unwrap_or(unwritten);
+            // 0.0.5 gives an analog fallback in per-mille of its curve; only zero is the same
+            // in counts.
+            if fallback.as_integer().is_some_and(|per_mille| per_mille != 0) {
+                return Err(format!("{name}: an analog fallback in per-mille has no translation"));
+            }
+            outputs.insert(name.clone(), fallback);
+        }
     }
-    // A client gives the changes with each move. Until it does they hold values a move can
-    // have: at the thirds of the travel, at the sled's highest speed.
-    let travel = translated.sled_travel_um;
-    let (from, to) = (travel.min.unwrap_or(0), travel.max.unwrap_or(0));
-    let at = |thirds: i64| i32::try_from(from + (to - from) * thirds / 3).unwrap_or(0);
-    let highest = translated.sled_speed_um.max.and_then(|speed| u32::try_from(speed).ok());
-    let first = [1, 2].map(|thirds| (at(thirds), highest.unwrap_or(1)));
-    functions::utility::move_profile(config, SLED_PROFILE, SLED, first);
+    let on_loss = machine.get("axis").and_then(Value::as_table).and_then(|axis| axis.get("on_supervision_loss"));
+    let mut axes = Table::new();
+    match on_loss.and_then(Value::as_str) {
+        Some("stop") => {
+            for axis in [SLED].into_iter().chain(LIGHTS) {
+                axes.insert(axis.into(), "stop".into());
+            }
+        }
+        // An axis the block does not list finishes what it does.
+        Some("continue") | None => {}
+        Some(other) => return Err(format!("axis.on_supervision_loss = {other:?} has no translation")),
+    }
+    let mut block = Table::new();
+    block.insert("type".into(), "fallback".into());
+    block.insert("quiet_ms".into(), QUIET_MS.into());
+    block.insert("outputs".into(), outputs.into());
+    block.insert("axes".into(), axes.into());
+    Ok(block)
 }
 
 fn table<'a>(from: &'a Table, key: &str) -> Result<&'a Table, String> {
@@ -293,34 +354,24 @@ fn text<'a>(from: &'a Table, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("no string {key}"))
 }
 
-/// Copies the keys the split's machine file knows and records the others as dropped.
-fn signal(name: &str, from: &Table, keep: &[&str], dropped: &mut Vec<String>) -> Table {
+/// Copies the keys the split's machine file has on a signal and records the others as
+/// dropped, but for those in `elsewhere`, which the translation puts in another table.
+fn signal(
+    name: &str,
+    from: &Table,
+    keep: &[&str],
+    elsewhere: &[&str],
+    dropped: &mut Vec<String>,
+) -> Table {
     let mut signal = Table::new();
     for (key, value) in from {
         if keep.contains(&key.as_str()) {
             signal.insert(key.clone(), value.clone());
-        } else {
+        } else if !elsewhere.contains(&key.as_str()) {
             dropped.push(format!("{name}.{key}"));
         }
     }
     signal
-}
-
-/// Each light's travel in the drive's increments, from the light lift's file in µm. Heights
-/// count upwards from the homing reference, the drive's positions downwards.
-fn light_travel(lift: &Table) -> Result<Limits, String> {
-    let per_revolution = integer(lift, "increments_per_revolution")?;
-    let um_per_revolution = integer(lift, "um_per_revolution")?;
-    let increments = |um: i64| um * per_revolution / um_per_revolution;
-    Ok(Limits::between(
-        -increments(integer(lift, "max_above_home_um")?),
-        -increments(integer(lift, "min_above_home_um")?),
-    ))
-}
-
-/// A length of the light lift's file, which is in µm, in the drive's increments.
-fn light_increments(lift: &Table, um: i64) -> Result<i64, String> {
-    Ok(um * integer(lift, "increments_per_revolution")? / integer(lift, "um_per_revolution")?)
 }
 
 /// The ECOMODUL's per-axis tables from the light lift's file.
@@ -367,10 +418,6 @@ pub fn translate(
     let mut signals = Table::new();
     let mut safety_position = None;
     let mut stop_trigger = None;
-    let uu_per_mm = integer(&axis, "uu_per_mm")?;
-    let um_per_mm = i64::from(UM_PER_MM);
-    let sled_uu_per_mm = u32::try_from(uu_per_mm).ok().and_then(NonZeroU32::new);
-    let sled_uu_per_mm = sled_uu_per_mm.ok_or("axis.uu_per_mm must be above 0")?;
 
     let subdevices = machine
         .get("subdevice")
@@ -399,7 +446,7 @@ pub fn translate(
         if model.starts_with("iX7NH") {
             device.insert("model".into(), "iX7NH".into());
             device.extend(sled_axis(&axis));
-            signals.insert(SLED.into(), on_device(&[]));
+            signals.insert(SLED.into(), on_device(&sled_mechanics(&axis)?));
         } else {
             device.insert("model".into(), model.into());
         }
@@ -407,14 +454,11 @@ pub fn translate(
             "ECOMODUL" => {
                 device.insert("axis".into(), light_axes(&lift)?.into());
                 for (number, name) in LIGHTS.iter().enumerate() {
-                    signals.insert(
-                        (*name).into(),
-                        on_device(&[("axis", (number as i64 + 1).into())]),
-                    );
+                    let mut keys = vec![("axis", (number as i64 + 1).into())];
+                    keys.extend(light_mechanics(&lift)?);
+                    signals.insert((*name).into(), on_device(&keys));
                 }
-                for key in ["offset_um", "um_per_revolution"] {
-                    dropped.push(format!("light-lift.{key}"));
-                }
+                dropped.push("light-lift.offset_um".to_owned());
             }
             // 0.0.5 fits the same sensor model to every port, in code.
             "EL6224" => {
@@ -446,9 +490,11 @@ pub fn translate(
     }
 
     let wiring = ["device", "channel", "active_low", "group"];
+    // What becomes the fallback function block.
+    let supervised = ["supervised", "fallback"];
     for (name, input) in machine.get("input").and_then(Value::as_table).into_iter().flatten() {
         let input = input.as_table().ok_or("an input is not a table")?;
-        let mut input = signal(name, input, &wiring, &mut dropped);
+        let mut input = signal(name, input, &wiring, &[], &mut dropped);
         if stop_trigger == Some(name.as_str()) {
             input.insert("stop_trigger".into(), true.into());
         }
@@ -456,7 +502,7 @@ pub fn translate(
     }
     for (name, output) in machine.get("output").and_then(Value::as_table).into_iter().flatten() {
         let output = output.as_table().ok_or("an output is not a table")?;
-        let mut out = signal(name, output, &wiring, &mut dropped);
+        let mut out = signal(name, output, &wiring, &supervised, &mut dropped);
         // The safety controller has a channel 0 on both sides.
         if out.get("device").and_then(Value::as_integer) == safety_position {
             out.insert("output".into(), true.into());
@@ -465,52 +511,40 @@ pub fn translate(
     }
     for (name, analog) in machine.get("analog").and_then(Value::as_table).into_iter().flatten() {
         let analog = analog.as_table().ok_or("an analog output is not a table")?;
-        signals.insert(name.clone(), signal(name, analog, &wiring, &mut dropped).into());
+        signals.insert(name.clone(), signal(name, analog, &wiring, &supervised, &mut dropped).into());
     }
 
-    let mut interlocks = Vec::new();
+    // In the order they run: the fallback last, so that it has the last word.
+    let mut functions = Table::new();
     let declared = machine.get("interlock").and_then(Value::as_array);
     for (number, interlock) in declared.into_iter().flatten().enumerate() {
         let name = format!("Interlock{}", number + 1);
         let interlock = interlock.as_table().ok_or("an interlock is not a table")?;
-        let kind = text(interlock, "kind")?;
-        if kind != "mutually_exclusive" {
-            return Err(format!("{name}: no function block for the kind {kind}"));
+        let mut block = Table::new();
+        for (key, value) in interlock {
+            // 0.0.5 names a function block's type `kind`.
+            let key = if key == "kind" { "type" } else { key.as_str() };
+            block.insert(key.into(), value.clone());
         }
-        let members = interlock.get("members").and_then(Value::as_array);
-        let members = members
-            .ok_or_else(|| format!("{name}: no members"))?
-            .iter()
-            .map(|member| member.as_str().map(str::to_owned))
-            .collect::<Option<Vec<String>>>()
-            .ok_or_else(|| format!("{name}: a member is not a string"))?;
-        interlocks.push(Interlock { name, members });
+        functions.insert(name, block.into());
     }
     for (key, _) in machine.get("axis").and_then(Value::as_table).into_iter().flatten() {
-        dropped.push(format!("axis.{key}"));
+        // What the fallback block's axes come from.
+        if key != "on_supervision_loss" {
+            dropped.push(format!("axis.{key}"));
+        }
     }
+    functions.insert(SLED_PROFILE.into(), sled_profile(&axis)?.into());
+    functions.insert(SUPERVISION.into(), supervision(&machine)?.into());
 
     let mut out = Table::new();
     out.insert("machine".into(), machine["machine"].clone());
     out.insert("period_us".into(), (period_us as i64).into());
     out.insert("device".into(), Value::Array(devices));
     out.insert("signal".into(), signals.into());
+    out.insert("function".into(), functions.into());
     Ok(Translated {
         machine: toml::to_string(&out).map_err(|error| error.to_string())?,
-        interlocks,
-        sled_uu_per_mm,
-        sled_travel_um: sled_travel(&axis)?,
-        sled_speed_um: up_to(integer(&axis, "speed_max_uu")? * um_per_mm / uu_per_mm),
-        sled_acceleration_um: up_to(integer(&axis, "accel_max_uu")? * um_per_mm / uu_per_mm),
-        sled_homing: sled_homing(&axis, uu_per_mm)?,
-        sled_position_window_um: stated(
-            integer(&axis, "pos_window_uu")? * um_per_mm / uu_per_mm,
-            "pos_window_uu",
-        )?,
-        light_homing: light_homing(&lift)?,
-        light_travel: light_travel(&lift)?,
-        light_speed: up_to(light_increments(&lift, integer(&lift, "speed_um_s")?)?),
-        light_acceleration: up_to(light_increments(&lift, integer(&lift, "acceleration_um_s2")?)?),
         dropped,
     })
 }

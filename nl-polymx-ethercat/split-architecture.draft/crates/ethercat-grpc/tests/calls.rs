@@ -80,6 +80,13 @@ async fn lamps() -> (Client, CycleThread, SimHandle) {
 
 /// Two lights on a simulated drive, behind a service with these options.
 async fn lights(options: ServiceOptions) -> (Client, CycleThread, SimHandle) {
+    let (clients, cycle, sim) = lights_machine();
+    let served = Served::new(clients, options);
+    (served.connect(None).await, cycle, sim)
+}
+
+/// Two lights on a simulated drive.
+fn lights_machine() -> (Clients, CycleThread, SimHandle) {
     let families = Families::new().family(EcomodulFactory);
     let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
     let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
@@ -93,9 +100,7 @@ async fn lights(options: ServiceOptions) -> (Client, CycleThread, SimHandle) {
     }
     let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
-    let served = Served::new(clients, options);
-    (served.connect(None).await, cycle, sim)
+    (start(port, Vec::new(), ClientLimits::default()).unwrap(), cycle, sim)
 }
 
 fn stop(cycle: CycleThread) {
@@ -184,6 +189,22 @@ async fn a_part_is_described_with_the_name_of_the_target_it_belongs_to() {
     assert_eq!(of("Light1").kind(), proto::Kind::Axis);
     assert_eq!(of("Light1.drive_fault").part_of.as_deref(), Some("Light1"));
     assert_eq!(of("Light2.drive_fault").part_of.as_deref(), Some("Light2"));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_target_is_described_with_the_group_it_is_shown_in_and_a_part_with_that_of_its_whole() {
+    let (clients, cycle, _sim) = lights_machine();
+    let grouped = clients.with_display_groups(&[("Light1".to_owned(), "Lift".to_owned())]);
+    let mut client = Served::new(grouped, ServiceOptions::default()).connect(None).await;
+    let description = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
+    let group_of = |name: &str| {
+        let target = description.targets.iter().find(|target| target.name == name).expect(name);
+        target.display_group.clone()
+    };
+    assert_eq!(group_of("Light1").as_deref(), Some("Lift"));
+    assert_eq!(group_of(&format!("Light1.{POSITION}")).as_deref(), Some("Lift"));
+    assert_eq!(group_of("Light2"), None);
     stop(cycle);
 }
 

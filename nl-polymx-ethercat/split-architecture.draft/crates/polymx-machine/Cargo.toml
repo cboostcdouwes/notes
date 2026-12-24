@@ -5,10 +5,24 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+default = ["ethercrab"]
+# The real ring, for the server's `--interface`. Off, it runs on the simulated ring only.
+ethercrab = ["ethercat-server/ethercrab"]
+
+[[bin]]
+name = "polymx-server"
+path = "src/main.rs"
+
+[[bin]]
+name = "polymx-translate"
+path = "src/bin/translate.rs"
+
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
+ethercat-server = { path = "../ethercat-server", default-features = false }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
@@ -16,3 +30,7 @@ toml.workspace = true
 
 [dev-dependencies]
 ethercat-testkit = { path = "../ethercat-testkit" }
+# The server's tests call the running server as a client does.
+ethercat-grpc = { path = "../ethercat-grpc" }
+tonic = "0.12"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

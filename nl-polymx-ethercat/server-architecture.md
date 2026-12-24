@@ -837,25 +837,38 @@ writes a given signal is arranged between the clients.
 
 A driver works in its device's values only: the level on the wire, the drive's own units. What a value means is
 a fact of the machine, of its wiring and its mechanics, so the machine states it: as a conversion attached to
-the signal, before the start.
+the signal, before the start. In the machine file, on the signal:
 
-```rust
-// Provisional names.
-fn conversions(config: &mut Config, geometry: &LiftGeometry) {
-    // An input that is true when its wire is low.
-    let pressed = config.input("RobotGripperPressed");
-    config.convert(pressed, Inverted);
+```toml
+[signal.RobotGripperPressed]
+device = 2
+channel = 5
+active_low = true                              # the level's conversion: Inverted
 
-    // An axis whose position is proportional to the drive's.
-    let sled = config.axis("Sled");
-    config.convert(sled, Linear::ratio(uu_per_mm, um_per_mm, "um"));
-    // Its travel, in the conversion's unit.
-    config.limit(sled, Quantity::Position, Limits::between(0, 1_200_000));
-}
+[signal.Sled]
+device = 11
+unit = "um"
+scale = { device = 40330, units = 1000 }       # 40330 of the drive's units per 1000 um
+limits.position = { min = 0, max = 1207000 }   # its travel, in the scale's unit
+
+[signal.Light1]
+device = 10
+axis = 1
+unit = "um"
+scale = { device = 8000, units = 1000, reversed = true }   # the drive counts down where the light goes up
 ```
 
-`Inverted` and `Linear` come with the generic server. An axis's conversion is a scale and nothing else: a
-machine does not write one of its own. A level's conversion it may write:
+The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))`,
+`config.limit(..)`). A conversion or a limit stated in both places stops the start.
+
+There are two conversions. A level takes `Inverted`, or one the machine writes itself. Every numeric value
+takes a **scale**: a number, a measurement, and each amount of an axis (its position, speed, the end of its
+last move, its two move settings). The scale's rules exist once: so many of the device's units per so many
+units, a unit text, a direction, rounding, and limits carried both ways. A machine does not write a numeric
+conversion of its own. Conversions are a module of their own in the realtime crate; a machine that attaches
+none runs none of it.
+
+A level's conversion a machine may write:
 
 ```rust
 // Provisional names.
@@ -876,6 +889,12 @@ pub trait DigitalConversion: Send + 'static {
   move that are read, to a move's position or distance, to a speed to follow and to the two settings of a
   move. Every other command, a stop or a home for instance, reaches the drive as given. A rotary axis has its
   mode beside the scale.
+- **A number is rounded, a measurement is not.** A scaled sensor reads 123.4. An axis's position, speed and
+  move end are measurements, so they read as decimals; a function block that reads the whole axis gets whole
+  numbers.
+- **A reversed scale turns** positions, the speed that is read, a speed to follow and the torque. It does not
+  turn what has no direction: the two move settings, the homing speeds, the position window. A homing method's
+  sides stay the drive's own.
 - **Limits go both ways.** What the machine states for the axis is in the conversion's unit and reaches the
   driver in the drive's values. What the driver declares is in the drive's values and reaches the description
   in the conversion's unit. A move is checked against the described limits before it is converted and against
@@ -1083,12 +1102,12 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 - The cycle makes the parts, so every drive has them. A driver still reports one whole reading, and a
   function block still reads the whole axis in one call (`io.read(axis)`).
 
-What holds for an axis because of how the machine is built, its machine states once. The conversion and the
-limits are stated in code; the setup in code or in the machine file:
+What holds for an axis because of how the machine is built, its machine states once: its scale, its limits
+and its setup, in the machine file or in code. In code:
 
 ```rust
 // Provisional names.
-config.convert(sled, Linear::ratio(uu_per_mm, um_per_mm, "um"));
+config.convert(sled, Scale::ratio(uu_per_mm, um_per_mm, "um"));
 config.limit(sled, Quantity::Position, travel);
 config.limit(sled, Quantity::Speed, highest_speed);
 config.limit(sled, Quantity::Acceleration, highest_acceleration);

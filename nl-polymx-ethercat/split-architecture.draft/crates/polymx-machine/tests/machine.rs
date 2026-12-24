@@ -2,18 +2,22 @@
 //! machine file translated from the 0.0.5 server's own files.
 
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
+use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
-    AxisCommand, AxisState, BlockStatus, Limits, Outcome, Reason, TargetKind, Value,
+    AxisCommand, AxisState, BlockStatus, Limits, Outcome, Quantity, Reason, TargetKind, Value,
 };
 use ethercat_machine_file::Machine;
-use ethercat_realtime::{AxisReading, Config, Refusal, SequenceIo, SimDevice, StartError};
+use ethercat_realtime::{
+    AxisReading, Config, Refusal, Scale, SequenceIo, SimDevice, StartError,
+};
 use ethercat_testkit::{CountingAllocator, Rig};
+use std::num::NonZeroU32;
 use polymx_machine::{
-    LIGHTS, PERIOD_US, SLED, SLED_PROFILE, Translated, at_stop, conversions, distance,
-    distance_quality, function_blocks, simulated_ring, translate,
+    LIGHTS, PERIOD_US, SLED, SLED_PROFILE, SUPERVISION, Translated, at_stop, distance,
+    distance_quality, function_block_types, simulated_ring, translate,
 };
 
 #[global_allocator]
@@ -57,13 +61,31 @@ fn machine_file() -> String {
     translated().machine
 }
 
-/// The configuration of a machine file, with the machine's function blocks.
+/// The configuration of a machine file, with the function blocks the file names.
+fn without_a_client(machine: &str) -> Config {
+    let file = Machine::parse(machine).expect("the machine file loads");
+    let mut config = file.config(&polymx_machine::families());
+    file.function_blocks(&mut config, &function_block_types());
+    config
+}
+
+/// The level a client toggles for the machine's fallback block, and the block's own level.
+fn heartbeat() -> String {
+    format!("{SUPERVISION}.heartbeat")
+}
+
+fn alive() -> String {
+    format!("{SUPERVISION}.alive")
+}
+
+const CLIENT_THAT_IS_THERE: &str = "ClientThatIsThere";
+
+/// The same, with a client that is there for as long as the test runs: the heartbeat toggles in
+/// every period.
 fn config(machine: &str) -> Config {
-    let mut config = ethercat_machine_file::config(machine, &polymx_machine::families())
-        .expect("the machine file loads");
-    let translated = translated();
-    conversions(&mut config, &translated);
-    function_blocks(&mut config, &translated);
+    let mut config = without_a_client(machine);
+    let heartbeat = config.output(&heartbeat());
+    config.on_cycle(CLIENT_THAT_IS_THERE, move |io| io.set(heartbeat, !io.read(heartbeat)));
     config
 }
 
@@ -204,6 +226,10 @@ fn sled_to(position_mm: i32) -> AxisCommand {
     light_to(position_mm * 1000)
 }
 
+/// A height the lights are sent to, in micrometres above their homing reference.
+const LIGHT_HEIGHT_UM: i32 = 10_000;
+
+/// A move of a light to a height in micrometres above its homing reference.
 fn light_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo {
         position,
@@ -228,26 +254,46 @@ fn the_translated_machine_file_loads_and_names_every_signal_of_the_0_0_5_file() 
     assert_eq!(machine.devices.len(), subdevices + 1);
 }
 
+/// A whole number of 0.0.5's files as a count that is above zero.
+fn count(number: i64) -> NonZeroU32 {
+    NonZeroU32::new(u32::try_from(number).unwrap()).unwrap()
+}
+
 #[test]
-fn the_sleds_scale_travel_and_speeds_are_kept_for_the_machine_and_not_given_to_the_drive() {
+fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_the_drive() {
     let axis: toml::Table = read("axis.toml").parse().unwrap();
     let source = |key: &str| axis[key].as_integer().unwrap();
-    let translated = translated();
-    let machine = Machine::parse(&translated.machine).unwrap();
+    let machine = Machine::parse(&machine_file()).unwrap();
     let sled = machine.signals.iter().find(|signal| signal.name == SLED).unwrap();
     let drive = &machine.device(sled.device).unwrap().config;
 
-    assert_eq!(i64::from(translated.sled_uu_per_mm.get()), source("uu_per_mm"));
-    assert!(!drive.contains_key("uu_per_mm"));
     let um = 1000;
-    assert_eq!(
-        translated.sled_travel_um,
-        Limits::between(source("safety_margin_mm") * um, source("max_travel_mm") * um)
-    );
     let per_mm = source("uu_per_mm");
-    assert_eq!(translated.sled_speed_um.max, Some(source("speed_max_uu") * um / per_mm));
-    assert_eq!(translated.sled_acceleration_um.max, Some(source("accel_max_uu") * um / per_mm));
+    assert_eq!(sled.scale, Some(Scale::ratio(count(per_mm), count(um), "um")));
+    assert!(!drive.contains_key("uu_per_mm"));
+    assert_eq!(
+        sled.limits_of(Quantity::Position),
+        Some(Limits::between(source("safety_margin_mm") * um, source("max_travel_mm") * um))
+    );
+    let highest = |key: &str| Limits { min: None, max: Some(source(key) * um / per_mm) };
+    assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
+    assert_eq!(sled.limits_of(Quantity::Acceleration), Some(highest("accel_max_uu")));
     assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
+}
+
+#[test]
+fn a_lights_height_is_stated_in_micrometres_upwards_on_a_drive_that_counts_downwards() {
+    let lift: toml::Table = read("light-lift.toml").parse().unwrap();
+    let source = |key: &str| lift[key].as_integer().unwrap();
+    let machine = Machine::parse(&machine_file()).unwrap();
+    for light in LIGHTS {
+        let light = machine.signals.iter().find(|signal| signal.name == light).unwrap();
+        let per_revolution = count(source("increments_per_revolution"));
+        let scale = Scale::ratio(per_revolution, count(source("um_per_revolution")), "um");
+        assert_eq!(light.scale, Some(scale.reversed()));
+        let heights = Limits::between(source("min_above_home_um"), source("max_above_home_um"));
+        assert_eq!(light.limits_of(Quantity::Position), Some(heights));
+    }
 }
 
 #[test]
@@ -360,7 +406,7 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
     // Two commands in one period: both lights start in the same exchange.
     let moves: Vec<_> = LIGHTS
         .iter()
-        .map(|light| rig.send(light, Value::AxisCommand(light_to(-80_000))))
+        .map(|light| rig.send(light, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM))))
         .collect();
     rig.steps(2);
     for id in moves {
@@ -385,8 +431,12 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
             && LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
     });
     assert_eq!(axis(&rig, SLED).position, 300_000);
-    for light in LIGHTS {
-        assert_eq!(axis(&rig, light).position, -80_000);
+    for (number, light) in LIGHTS.iter().enumerate() {
+        assert_eq!(axis(&rig, light).position, LIGHT_HEIGHT_UM);
+        // The drive counts downwards from its reference.
+        let drive = position(&rig, light);
+        let at = rig.sim.with_device::<SimEcomodul, _>(drive, |drive| drive.position(number + 1));
+        assert!(at < 0, "the drive stands at {at}");
     }
     assert_eq!(rig.reading(&distance(1)).value, Value::Measurement(Some(-4321.0)));
     assert_eq!(
@@ -641,7 +691,7 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
             300 => {
                 rig.send(SLED, Value::AxisCommand(sled_to(400)));
                 for light in LIGHTS {
-                    rig.send(light, Value::AxisCommand(light_to(-40_000)));
+                    rig.send(light, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM / 2)));
                 }
             }
             500 => rig
@@ -676,82 +726,174 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
     assert!(blasts > 10, "the ejector ran: {blasts} blasts");
 }
 
-const SUPERVISION: &str = "Supervision";
-const HEARTBEAT: &str = "Heartbeat";
-/// True while the heartbeat toggles.
-const CLIENT_ALIVE: &str = "ClientAlive";
-/// Periods without a heartbeat after which the supervised outputs go to their fallback.
-const QUIET: u32 = 5;
+// -- the function blocks of the file --
 
-/// Supervision as a machine's function block: a client toggles the heartbeat signal. Once it
-/// kept one level for `QUIET` periods, every listed output is set to its fallback in every
-/// period and a command to one is refused, until the heartbeat toggles again.
-fn supervision(config: &mut Config, fallbacks: &[(&str, bool)]) {
-    let heartbeat = config.virtual_signal(HEARTBEAT, false).client_writable();
-    let alive = config.virtual_signal(CLIENT_ALIVE, true).read_only();
-    let outputs: Vec<_> = fallbacks
-        .iter()
-        .map(|(name, level)| (config.output(name), *level))
-        .collect();
-
-    let supervised: Vec<_> = outputs.iter().map(|(output, _)| output.id()).collect();
-    config.on_command(SUPERVISION, move |io, command| {
-        match !io.read(alive) && supervised.contains(&command.target) {
-            true => Err(Refusal("no heartbeat from a client")),
-            false => Ok(()),
-        }
-    });
-
-    let (mut last, mut quiet) = (false, 0_u32);
-    config.on_cycle(SUPERVISION, move |io| {
-        let beat = io.read(heartbeat);
-        quiet = if beat == last { quiet.saturating_add(1) } else { 0 };
-        last = beat;
-        io.set(alive, quiet < QUIET);
-        if quiet >= QUIET {
-            for (output, level) in &outputs {
-                io.set(*output, *level);
-            }
-        }
-    });
-}
-
-/// The machine with the flipper's vacuum supervised and switched on by a client.
-fn supervised() -> Rig {
-    let mut config = machine();
-    supervision(&mut config, &[("FlipperVacuum", false)]);
-    let mut rig = started(config);
-    assert_eq!(rig.command(HEARTBEAT, Value::Digital(true)), Some(Outcome::Applied));
-    assert_eq!(rig.command("FlipperVacuum", Value::Digital(true)), Some(Outcome::Applied));
-    rig
+/// The file's blocks of one type, each with its name.
+fn blocks_of_type(block_type: &str) -> Vec<(String, toml::Table)> {
+    let file: toml::Table = machine_file().parse().unwrap();
+    let blocks = file["function"].as_table().unwrap().iter();
+    let of_type = blocks.filter(|(_, block)| block["type"].as_str() == Some(block_type));
+    of_type.map(|(name, block)| (name.clone(), block.as_table().unwrap().clone())).collect()
 }
 
 #[test]
-fn while_the_heartbeat_toggles_a_supervised_output_keeps_its_commanded_level() {
-    let mut rig = supervised();
-    let mut beat = true;
-    for _ in 0..4 * QUIET {
-        beat = !beat;
-        assert_eq!(rig.command(HEARTBEAT, Value::Digital(beat)), Some(Outcome::Applied));
-        assert_eq!(rig.reading("FlipperVacuum").value, Value::Digital(true));
-    }
+fn every_interlock_of_0_0_5_is_a_function_block_of_the_file_with_the_same_members() {
+    let source: toml::Table = read("machine.toml").parse().unwrap();
+    let declared: Vec<toml::Value> =
+        source["interlock"].as_array().unwrap().iter().map(|interlock| interlock["members"].clone()).collect();
+    let written: Vec<toml::Value> =
+        blocks_of_type("mutually_exclusive").into_iter().map(|(_, block)| block["members"].clone()).collect();
+    assert!(!declared.is_empty());
+    assert_eq!(written, declared);
 }
 
 #[test]
-fn after_quiet_periods_without_a_heartbeat_a_supervised_output_goes_to_its_fallback() {
-    let mut rig = supervised();
-    rig.steps(2 * QUIET as usize);
-    assert_eq!(rig.reading("FlipperVacuum").value, Value::Digital(false));
-}
-
-#[test]
-fn a_command_to_a_supervised_output_without_a_heartbeat_is_refused_naming_the_supervision() {
-    let mut rig = supervised();
-    rig.steps(2 * QUIET as usize);
-    let function = rig.function(SUPERVISION);
+fn a_second_member_of_an_interlock_is_refused_naming_the_files_block() {
+    let (name, block) = blocks_of_type("mutually_exclusive").remove(0);
+    let members: Vec<&str> = block["members"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
+    let mut rig = started(machine());
+    assert_eq!(rig.command(members[0], Value::Digital(true)), Some(Outcome::Applied));
+    let function = rig.function(&name);
     assert!(matches!(
-        rig.command("FlipperVacuum", Value::Digital(true)),
+        rig.command(members[1], Value::Digital(true)),
         Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
     ));
-    assert_eq!(rig.reading(CLIENT_ALIVE).value, Value::Digital(false));
+}
+
+#[test]
+fn the_sleds_move_profile_is_a_function_block_of_the_file_under_the_name_the_code_gives() {
+    let profiles = blocks_of_type("move_profile");
+    let names: Vec<&str> = profiles.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, [SLED_PROFILE]);
+    assert_eq!(profiles[0].1["axis"].as_str(), Some(SLED));
+}
+
+// -- clients that go quiet --
+
+/// The machine file's function block for clients that go quiet.
+fn fallback_block() -> toml::Table {
+    let file: toml::Table = machine_file().parse().unwrap();
+    file["function"][SUPERVISION].as_table().unwrap().clone()
+}
+
+/// The periods the heartbeat may keep one level.
+fn quiet_periods() -> usize {
+    let quiet_us = fallback_block()["quiet_ms"].as_integer().unwrap() as u64 * 1000;
+    quiet_us.div_ceil(PERIOD_US) as usize
+}
+
+/// The outputs 0.0.5 supervises, each with its fallback as 0.0.5's file writes it. Where the
+/// file writes none, 0.0.5 switches a level off and takes an analog output to zero
+/// (`server/lib/src/machine.rs`, `de_energised` and `dark`).
+fn supervised_in_0_0_5() -> Vec<(String, toml::Value)> {
+    let source: toml::Table = read("machine.toml").parse().unwrap();
+    let mut supervised = Vec::new();
+    for (section, unwritten) in [("output", toml::Value::Boolean(false)), ("analog", toml::Value::Integer(0))] {
+        for (name, output) in source[section].as_table().unwrap() {
+            if output.get("supervised").and_then(toml::Value::as_bool) == Some(true) {
+                let fallback = output.get("fallback").cloned().unwrap_or(unwritten.clone());
+                supervised.push((name.clone(), fallback));
+            }
+        }
+    }
+    supervised
+}
+
+/// An output 0.0.5 supervises and switches off when its client goes quiet.
+fn switched_off_when_quiet() -> String {
+    let off = toml::Value::Boolean(false);
+    let found = supervised_in_0_0_5().into_iter().find(|(_, fallback)| *fallback == off);
+    found.expect("0.0.5 supervises an output with the fallback off").0
+}
+
+#[test]
+fn the_fallback_block_lists_every_output_0_0_5_supervises_with_its_fallback_and_no_other() {
+    let block = fallback_block();
+    let listed: Vec<(String, toml::Value)> =
+        block["outputs"].as_table().unwrap().iter().map(|(name, to)| (name.clone(), to.clone())).collect();
+    assert!(!listed.is_empty());
+    assert_eq!(listed, supervised_in_0_0_5());
+}
+
+#[test]
+fn the_fallback_block_stops_every_axis_as_0_0_5_stops_its_axes() {
+    let source: toml::Table = read("machine.toml").parse().unwrap();
+    assert_eq!(source["axis"]["on_supervision_loss"].as_str(), Some("stop"));
+    let block = fallback_block();
+    let stopped: Vec<&String> = block["axes"].as_table().unwrap().keys().collect();
+    assert_eq!(stopped, [SLED].into_iter().chain(LIGHTS).collect::<Vec<_>>());
+}
+
+/// The machine without a client, with an output 0.0.5 switches off when quiet switched on
+/// while the first heartbeat is not yet overdue.
+fn abandoned() -> (Rig, String) {
+    let output = switched_off_when_quiet();
+    let mut rig = started(without_a_client(&machine_file()));
+    assert_eq!(rig.command(&output, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.reading(&output).value, Value::Digital(true));
+    rig.steps(quiet_periods());
+    (rig, output)
+}
+
+#[test]
+fn while_a_client_toggles_the_heartbeat_a_supervised_output_keeps_its_commanded_level() {
+    let output = switched_off_when_quiet();
+    let mut rig = started(machine());
+    assert_eq!(rig.command(&output, Value::Digital(true)), Some(Outcome::Applied));
+    rig.steps(3 * quiet_periods());
+    assert_eq!(rig.reading(&alive()).value, Value::Digital(true));
+    assert_eq!(rig.reading(&output).value, Value::Digital(true));
+}
+
+#[test]
+fn without_a_heartbeat_a_supervised_output_goes_to_its_fallback() {
+    let (rig, output) = abandoned();
+    assert_eq!(rig.reading(&alive()).value, Value::Digital(false));
+    assert_eq!(rig.reading(&output).value, Value::Digital(false));
+}
+
+#[test]
+fn a_command_to_a_supervised_output_without_a_heartbeat_is_refused_naming_the_fallback_block() {
+    let (mut rig, output) = abandoned();
+    let function = rig.function(SUPERVISION);
+    assert!(matches!(
+        rig.command(&output, Value::Digital(true)),
+        Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+    ));
+}
+
+/// A client's sign of life: the heartbeat at the other level.
+fn beat(rig: &mut Rig) {
+    let level = rig.reading(&heartbeat()).value == Value::Digital(false);
+    rig.send(&heartbeat(), Value::Digital(level));
+}
+
+/// Steps with a heartbeat in every period, until `done`.
+fn alive_until(rig: &mut Rig, what: &str, limit: usize, done: impl Fn(&Rig) -> bool) {
+    for _ in 0..limit {
+        beat(rig);
+        rig.step();
+        if done(rig) {
+            return;
+        }
+    }
+    panic!("{what}: not within {limit} periods");
+}
+
+#[test]
+fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
+    let mut rig = started(without_a_client(&machine_file()));
+    rig.send(SLED, Value::AxisCommand(AxisCommand::Enable));
+    alive_until(&mut rig, "the sled is powered", 50, |rig| axis(rig, SLED).state != AxisState::Disabled);
+    rig.send(SLED, Value::AxisCommand(AxisCommand::Home));
+    alive_until(&mut rig, "the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
+    // 200 mm/s: the stroke takes far longer than the heartbeat may stay away.
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Number(200_000));
+    let far_mm = 1000;
+    rig.send(SLED, Value::AxisCommand(sled_to(far_mm)));
+    alive_until(&mut rig, "the sled moves", 50, |rig| axis(rig, SLED).state == AxisState::Moving);
+
+    rig.step_until("the sled stands", 10 * quiet_periods(), |rig| axis(rig, SLED).state == AxisState::Idle);
+    assert_eq!(rig.reading(&alive()).value, Value::Digital(false));
+    assert!(axis(&rig, SLED).position < far_mm * 1000, "{}", axis(&rig, SLED).position);
 }

@@ -7,7 +7,7 @@
 //! used, because that start fails.
 
 use super::bind::{Binder, Signal};
-use crate::cycle::convert::{Attached, AxisMode, Converted, Convertible};
+use crate::conversion::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Homing, Local};
 use crate::cycle::io::{
     Axis, Binding, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output,
@@ -44,7 +44,8 @@ pub struct AxisSetup {
     #[setters(into)]
     pub features: Vec<AxisFeature>,
     /// How the axis finds its reference, in the axis's unit. A driver that homes its axis needs
-    /// it.
+    /// it. The sides its method names are the drive's own, also where the axis's scale is
+    /// reversed: the method is the drive's run, with the drive's switches.
     pub homing: Option<Homing>,
     /// How close to its target the axis counts as there, in the axis's unit.
     pub position_window: Option<u32>,
@@ -392,7 +393,8 @@ impl Config {
     // -- conversions --
 
     /// Attaches a conversion to a device's signal: to a level one of the machine's own or
-    /// [`Inverted`](crate::Inverted), to an axis its scale ([`Linear`](crate::Linear)). From
+    /// [`Inverted`](crate::Inverted), to a number, a measurement or an axis its
+    /// [`Scale`](crate::Scale). From
     /// then on every function block and every client reads and sets the signal converted, and
     /// its description shows the conversion's unit and limits; the signal's driver keeps the
     /// device's values.
@@ -410,7 +412,7 @@ impl Config {
             return;
         }
         let info = &mut self.targets[target];
-        info.unit = unit.map(str::to_owned).or(info.unit.take());
+        info.unit = unit.or(info.unit.take());
         self.conversions.push(converted);
     }
 

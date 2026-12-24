@@ -232,6 +232,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 ## 5. Order of work, if accepted
 
 1. Limits, unit and scale in the file; the translation writes them and the axis setup; `conversions` goes.
+   **Built on 2026-12-24**, with the scale as one conversion for every numeric target.
 2. Function block types in the file; PolyMX's interlocks and its move profile move there.
 3. The machine's own table; the two optional tables.
 4. `load` and `run`, and PolyMX's `main`.
@@ -253,9 +254,16 @@ Each is one step with its tests.
 
 Also decided: no virtual signals of their own in the file.
 
-Asked the same day, not decided: a calibration of an axis's position, for a spindle or a worm wheel. It fits
-as a correction table for the position beside the scale, as data and not as code; the speed and acceleration
-keep the plain scale, since such a correction changes them by far less than a drive's own tolerance.
+A calibration of an axis's position, for a spindle or a worm wheel, was an example in the discussion and is not
+built for the split (you, 2026-12-24). Where it would fit: a correction table for the position beside the
+scale, as data and not as code.
+
+Wanted by you on 2026-12-24, not decided as a design: "I want conversion on axes to use the exact same code as
+the other targets". Today it does not: a level has a conversion a machine can write; an axis has a scale that
+axis code applies to the whole reading and to the quantities inside a command; a number and a measurement have
+none. What would make it one: the scale as a conversion any numeric target takes (a number, a measurement, an
+axis's parts), with the same rounding and limit rules everywhere. Two pieces stay the axis's: applying that
+scale to the position, distance or speed inside a command, and a rotary axis's wrap.
 
 ## 7. The fallback function block, worked out
 
@@ -291,14 +299,6 @@ axes = { Sled = "stop", Light1 = "stop", Light2 = "stop" }
   with two clients that are responsible for different things has two blocks, each with its heartbeat and its
   own outputs. A debug panel then does not keep the QC application's outputs alive by being connected.
 
-Open points:
-
-1. One heartbeat per block, as above, or 0.0.5's way: every client has a lease, and an output falls back when
-   the client that last commanded it goes quiet? The second needs the server to know clients, which the port
-   and the generic interface do not.
-2. After the clients come back: outputs stay at their fallback until commanded, as above? 0.0.5 also keeps a
-   health state that is reset only after the abandoned outputs were written again.
-3. `quiet_ms` in the file, one per block, with 0.0.5's 200 ms as PolyMX's value?
-4. The first step of the switch keeps 0.0.5's gRPC interface and answers its session calls without effect
-   (decided 2026-12-23, "step 1 will stay minimal"). Until the new interface, nothing toggles a heartbeat.
-   Does the fallback block wait for the second step, or should step 1's session calls drive it?
+Your answers (2026-12-24): one heartbeat per block "is fine for now, it will be discussed when the design is
+presented"; outputs stay at their fallback until commanded; `quiet_ms` in the file is "good for now"; "the
+fallback waits for the new interface", so the first step of the switch does not drive it.

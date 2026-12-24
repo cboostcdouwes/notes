@@ -171,7 +171,8 @@ pub fn start(
         ended: AtomicBool::new(false),
     });
     let (requests, requested) = std::sync::mpsc::channel();
-    let clients = Clients { shared: shared.clone(), requests };
+    let ungrouped = shared.description.targets.iter().map(|_| None).collect();
+    let clients = Clients { shared: shared.clone(), requests, display_groups: ungrouped };
     let pump = Pump {
         follows: shared.description.targets.iter().map(|_| Vec::new()).collect(),
         shared,

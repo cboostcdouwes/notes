@@ -1,0 +1,157 @@
+//! What a signal's table states of the machine's mechanics: a unit with its scale, and limits.
+//! On the clamp's light, a number the terminal takes as counts.
+
+mod common;
+
+use common::{CLAMP, EL4002, Rig, devices};
+use ethercat_machine_file::Machine;
+use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, Value};
+use ethercat_realtime::{Config, Scale, StartError, build, SimBus};
+use std::num::NonZeroU32;
+
+/// The light's table in the clamp's file.
+const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number_out\"\nchannel = 1\n";
+/// The terminal's counts per volt, as this test's machine has it.
+const COUNTS_PER_VOLT: i32 = 3000;
+
+/// The clamp's file with more keys in the light's table.
+fn with_light(keys: &str) -> String {
+    assert!(CLAMP.contains(LIGHT));
+    CLAMP.replace(LIGHT, &format!("{LIGHT}{keys}"))
+}
+
+fn in_volts() -> String {
+    with_light(&format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\n"))
+}
+
+fn light(rig: &Rig) -> TargetInfo {
+    let description = &rig.port.description;
+    description.targets[usize::from(description.target("Light").unwrap())].clone()
+}
+
+/// The counts the terminal's second channel carries.
+fn counts(rig: &Rig) -> i32 {
+    let outputs = rig.sim.outputs(EL4002);
+    i16::from_le_bytes([outputs[2], outputs[3]]).into()
+}
+
+fn problems(config: Config) -> Vec<String> {
+    let (bus, _sim) = SimBus::with_ring(common::clamp_ring(), config.period());
+    match build(config, bus, &Default::default()) {
+        Err(StartError::Config(problems)) => problems,
+        Err(other) => panic!("{other}"),
+        Ok(_) => Vec::new(),
+    }
+}
+
+#[test]
+fn a_number_with_a_scale_is_commanded_and_read_in_its_unit_and_reaches_the_device_scaled() {
+    let mut rig = Rig::new(devices(&in_volts()));
+    rig.step();
+    let id = rig.send("Light", Value::Number(7));
+    rig.steps(2);
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    assert_eq!(counts(&rig), 7 * COUNTS_PER_VOLT);
+    assert_eq!(rig.reading("Light").value, Value::Number(7));
+    assert_eq!(light(&rig).unit.as_deref(), Some("V"));
+}
+
+#[test]
+fn the_devices_range_is_described_in_the_scales_unit_and_a_value_beyond_it_is_rejected() {
+    let in_counts = light(&Rig::new(devices(CLAMP))).limits_of(Quantity::Value).unwrap();
+    let mut rig = Rig::new(devices(&in_volts()));
+    let highest = in_counts.max.unwrap() / i64::from(COUNTS_PER_VOLT);
+    let shown = Limits::between(in_counts.min.unwrap(), highest);
+    assert_eq!(light(&rig).limits_of(Quantity::Value), Some(shown));
+    rig.step();
+    let beyond = rig.send("Light", Value::Number(highest as i32 + 1));
+    rig.steps(2);
+    assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
+}
+
+#[test]
+fn a_reversed_scale_turns_a_number_and_its_range_round() {
+    let reversed = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT}, reversed = true }}\n");
+    let mut rig = Rig::new(devices(&with_light(&reversed)));
+    let range = light(&rig).limits_of(Quantity::Value).unwrap();
+    assert_eq!(range.max, Some(0));
+    assert!(range.min.unwrap() < 0, "{range:?}");
+    rig.step();
+    let id = rig.send("Light", Value::Number(-7));
+    rig.steps(2);
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    assert_eq!(counts(&rig), 7 * COUNTS_PER_VOLT);
+}
+
+#[test]
+fn limits_in_a_signals_table_are_in_the_signals_unit() {
+    let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 5 }}\n");
+    let mut rig = Rig::new(devices(&with_light(&keys)));
+    assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5));
+    rig.step();
+    let (at, above) = (rig.send("Light", Value::Number(5)), rig.send("Light", Value::Number(6)));
+    rig.steps(2);
+    assert_eq!(rig.outcome(at), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(counts(&rig), 5 * COUNTS_PER_VOLT);
+}
+
+#[test]
+fn a_scale_reads_into_the_signal_with_its_unit_its_ratio_and_its_direction() {
+    let keys = "unit = \"deg\"\nscale = { device = 7, units = 3, reversed = true }\n";
+    let machine = Machine::parse(&with_light(keys)).unwrap();
+    let light = machine.signals.iter().find(|signal| signal.name == "Light").unwrap();
+    let count = |count| NonZeroU32::new(count).unwrap();
+    assert_eq!(light.scale, Some(Scale::ratio(count(7), count(3), "deg").reversed()));
+}
+
+#[test]
+fn a_unit_without_a_scale_and_a_scale_without_a_unit_are_refused() {
+    assert!(Machine::parse(&with_light("unit = \"V\"\n")).is_err());
+    assert!(Machine::parse(&with_light("scale = { device = 3000 }\n")).is_err());
+}
+
+#[test]
+fn a_key_a_scale_or_a_limit_does_not_have_and_a_scale_of_zero_are_refused() {
+    for keys in [
+        "unit = \"V\"\nscale = { device = 3000, offset = 1 }\n",
+        "unit = \"V\"\nscale = { device = 0 }\n",
+        "limits.value = { most = 5 }\n",
+        "limits.brightness = { max = 5 }\n",
+    ] {
+        assert!(Machine::parse(&with_light(keys)).is_err(), "{keys}");
+    }
+}
+
+#[test]
+fn a_scale_on_a_level_is_a_configuration_problem() {
+    let lamp = "[signal.Lamp]\ndevice = 2\nchannel = 7\n";
+    assert!(CLAMP.contains(lamp));
+    let scaled = CLAMP.replace(lamp, &format!("{lamp}unit = \"V\"\nscale = {{ device = 2 }}\n"));
+    let problems = problems(devices(&scaled));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Lamp"), "{problems:?}");
+}
+
+#[test]
+fn limits_of_a_quantity_the_signal_does_not_have_are_a_configuration_problem() {
+    let problems = problems(devices(&with_light("limits.position = { max = 5 }\n")));
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Light"), "{problems:?}");
+}
+
+#[test]
+fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
+    let mut config = devices(&in_volts());
+    let light = config.number_output("Light");
+    let per_volt = NonZeroU32::new(COUNTS_PER_VOLT.unsigned_abs()).unwrap();
+    config.convert(light, Scale::new(per_volt, "V"));
+    let twice = problems(config);
+    assert_eq!(twice.len(), 1, "{twice:?}");
+
+    let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
+    let light = config.number_output("Light");
+    config.limit(light, Quantity::Value, Limits::between(0, 4));
+    let twice = problems(config);
+    assert_eq!(twice.len(), 1, "{twice:?}");
+}

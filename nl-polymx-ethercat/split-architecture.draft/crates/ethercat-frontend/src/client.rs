@@ -70,6 +70,8 @@ pub enum NotGiven {
 pub struct Clients {
     pub(crate) shared: Arc<Shared>,
     pub(crate) requests: Sender<Request>,
+    /// Per target of the description, the group a transport shows it in.
+    pub(crate) display_groups: Arc<[Option<String>]>,
 }
 
 impl Clients {
@@ -77,6 +79,29 @@ impl Clients {
     /// place in this list.
     pub fn description(&self) -> &Arc<Description> {
         &self.shared.description
+    }
+
+    /// The same clients, with the groups targets are shown in: each entry a target's name and
+    /// its group. A part without a group of its own is shown with the target it belongs to. The
+    /// groups are for a display, such as a debug panel's; nothing below the transports reads
+    /// them.
+    pub fn with_display_groups(mut self, groups: &[(String, String)]) -> Clients {
+        let targets = &self.shared.description.targets;
+        let stated = |name: &str| {
+            let found = groups.iter().find(|(target, _)| target == name);
+            found.map(|(_, group)| group.clone())
+        };
+        let of = |target: &ethercat_port::TargetInfo| {
+            let whole = target.part_of.map(|whole| &targets[usize::from(whole)]);
+            stated(&target.name).or_else(|| stated(&whole?.name))
+        };
+        self.display_groups = targets.iter().map(of).collect();
+        self
+    }
+
+    /// The group a transport shows the target in, where it has one.
+    pub fn display_group(&self, target: TargetId) -> Option<&str> {
+        self.display_groups.get(usize::from(target))?.as_deref()
     }
 
     /// Reads and writes of the devices' objects, outside the cycle.

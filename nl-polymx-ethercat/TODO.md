@@ -52,8 +52,9 @@
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile
 - [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
 - [x] The seven questions of the [configuration proposal](machine-configuration.proposal.md) answered (2026-12-24)
-- [ ] Build the configuration in the proposal's order of work (not started; waits for the go-ahead)
-- [ ] Decide the fallback function block's four open points (proposal, section 7)
+- [ ] Build the configuration in the proposal's order of work: step 1 done; steps 2 to 4 next (function block types and the fallback block in the file; queue sizes, client limits and display groups; `clap`, `main` and `run`)
+- [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
+- [x] The scale as one conversion for every numeric target, in a module of its own; `unit`, `scale`, `limits` in the machine file (2026-12-24)
 - [x] Bus state for clients as number targets: `bus.failed_exchanges`, `bus.overruns`, `bus.functions_max` (2026-12-24)
 - [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
 - [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)

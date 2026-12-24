@@ -155,7 +155,7 @@ impl Rig {
         };
         let part = |part: &str| self.reading(&format!("{name}.{part}")).value;
         let measured = |part_name: &str| match part(part_name) {
-            Value::Measurement(amount) => amount.map(|amount| amount as i32),
+            Value::Measurement(amount) => amount.map(|amount| amount.round() as i32),
             other => panic!("{name}.{part_name} reads {other:?}"),
         };
         let code = match part(axis_part::FAULT_CODE) {

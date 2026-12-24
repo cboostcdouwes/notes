@@ -7,6 +7,7 @@ use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
     TargetKind, Value, axis_part,
 };
+use std::time::Duration;
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
 /// another is on is refused. Switching from one member to another takes two commands: the first
@@ -416,4 +417,133 @@ impl MoveProfileSignals {
             None => Ok(()),
         }
     }
+}
+
+/// What an output is set to while the clients of a [`fallback`] block are quiet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FallbackTo {
+    /// It keeps what it has. A client's command to it is still refused while the clients are
+    /// quiet.
+    Hold,
+    /// For a digital output.
+    Level(bool),
+    /// For an output that takes a number, such as an analog output's counts.
+    Number(i32),
+}
+
+/// What happens to outputs and axes when the clients that command them go quiet.
+///
+/// The block makes two levels, named after it:
+/// - `name.heartbeat`, which a client writes: a client toggles it for as long as it is there.
+/// - `name.alive`, read-only: true until the heartbeat kept one level for `quiet`. `quiet` is
+///   counted in periods, at least two.
+///
+/// While the clients are quiet, in every period each of `outputs` is set to its fallback, and a
+/// client's command to one of `outputs` or `axes` is refused with this block's name. In the
+/// period they go quiet each of `axes` is stopped, once; an axis that is not listed finishes
+/// what it does. When the heartbeat toggles again commands are taken again, from the command
+/// after the toggle in the same group on; the outputs stay where they are until a client
+/// commands them.
+///
+/// It has the last word over the blocks added before it, and none over a block added after it:
+/// add it last.
+pub fn fallback(
+    config: &mut Config,
+    name: &str,
+    quiet: Duration,
+    outputs: &[(&str, FallbackTo)],
+    axes: &[&str],
+) {
+    let quiet_periods = quiet.as_nanos().div_ceil(config.period().as_nanos().max(1));
+    let quiet_periods = u32::try_from(quiet_periods).unwrap_or(u32::MAX).max(2);
+
+    enum Held {
+        Level(Output, Option<bool>),
+        Number(NumberOutput, Option<i32>),
+    }
+    let mut held = Vec::new();
+    let mut supervised = Vec::new();
+    for (output, to) in outputs {
+        let declared = config.targets().iter().find(|target| target.name == *output);
+        let kind = declared.map(|target| target.kind);
+        let declared_range = declared.and_then(|target| target.limits_of(Quantity::Value));
+        match (kind, *to) {
+            (Some(TargetKind::DigitalOut), FallbackTo::Level(_) | FallbackTo::Hold) => {
+                let level = match to {
+                    FallbackTo::Level(level) => Some(*level),
+                    _ => None,
+                };
+                let output = config.output(output);
+                supervised.push(output.id());
+                held.push(Held::Level(output, level));
+            }
+            (Some(TargetKind::NumberOut), FallbackTo::Number(_) | FallbackTo::Hold) => {
+                let number = match to {
+                    FallbackTo::Number(number) => Some(*number),
+                    _ => None,
+                };
+                let outside = number.zip(declared_range).is_some_and(|(number, range)| {
+                    !range.contains(number.into())
+                });
+                if outside {
+                    config.problem(format_args!(
+                        "{name}: the fallback of {output} is outside what the output takes"
+                    ));
+                }
+                let output = config.number_output(output);
+                supervised.push(output.id());
+                held.push(Held::Number(output, number));
+            }
+            (Some(kind), _) => config.problem(format_args!(
+                "{name}: {output} is a {} and cannot fall back to {to:?}",
+                kind.name()
+            )),
+            // The handle's own problem names the missing output.
+            (None, _) => drop(config.target(output)),
+        }
+    }
+    let axes: Vec<Axis> = axes.iter().map(|axis| config.axis(axis)).collect();
+    supervised.extend(axes.iter().map(|axis| axis.id()));
+
+    let heartbeat = config.virtual_signal(&format!("{name}.heartbeat"), false).client_writable();
+    let alive = config.virtual_signal(&format!("{name}.alive"), true).read_only();
+
+    config.on_command(name, move |io, command| {
+        // A toggle revives at once, so that a command after it in the same group is taken.
+        if command.target == heartbeat.id() {
+            if command.value != Value::Digital(io.read(heartbeat)) {
+                io.set(alive, true);
+            }
+            return Ok(());
+        }
+        match !io.read(alive) && supervised.contains(&command.target) {
+            true => Err(Refusal("no heartbeat from a client")),
+            false => Ok(()),
+        }
+    });
+
+    let (mut last, mut unchanged, mut was_alive) = (false, 0_u32, true);
+    config.on_cycle(name, move |io| {
+        let beat = io.read(heartbeat);
+        unchanged = if beat == last { unchanged.saturating_add(1) } else { 0 };
+        last = beat;
+        let is_alive = unchanged < quiet_periods;
+        io.set(alive, is_alive);
+        if !is_alive {
+            for output in &held {
+                match *output {
+                    Held::Level(output, Some(level)) => io.set(output, level),
+                    // A number the machine's own limits refuse leaves the output as it is.
+                    Held::Number(output, Some(number)) => drop(io.set(output, number)),
+                    Held::Level(_, None) | Held::Number(_, None) => {}
+                }
+            }
+            if was_alive {
+                for axis in &axes {
+                    io.stop(*axis);
+                }
+            }
+        }
+        was_alive = is_alive;
+    });
 }

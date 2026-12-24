@@ -2196,3 +2196,25 @@ when looking at the machine code. 4. The fallback function block, it will have t
 more detail. 5. Give it to the frontend as a display group 7. Direction in the scale". Recorded in the
 proposal's section 6; the fallback block is worked out in its section 7 with four open points. Answered on
 the calibration: it fits as a correction table for the position beside the scale. Nothing built.
+
+**Conversion on axes as on other targets; the fallback's points (2026-12-24).** You: "What other signals in the
+future could potentially be affected by the conversion limits? I want conversion on axes to use the exact same
+code as the other targets, is that the case today, or if not what limits it? The calibration curve is only an
+example, it will not actually be built for the split. 1. One heartbeat is fine for now, it will be discussed
+when the design is presented. 2. The current proposal is fine. 3. Good for now. 4. The fallback waits for the
+new interface." Recorded in the proposal. Answered from the trial's `cycle/convert.rs`: it is not the same code
+today; what limits it is that an axis's scale is applied to a whole reading and to quantities inside a
+command. Proposed: the scale as a conversion of any numeric target. Not decided.
+
+**Go-ahead for the first configuration step (2026-12-24).** You: "Yes, build it with the scale as one conversion.
+How many lines of code does it save to no longer have separate conversions? Conversion is designed as an
+optional addon, make sure it is in its own file/module so the separation is clear." Under way in the trial, by
+a fork: the scale as one conversion for every numeric target in a module of its own; `unit`, `scale` with a
+direction and `limits` on a signal in the machine file; PolyMX's translation writing them. The line counts are
+measured by the build and reported with it.
+
+**The first configuration step built (2026-12-24).** By a fork; Claude ran the workspace again: 717 passed, 0
+failed, 1 ignored; real-bus check clean. To your question on the lines saved: none; the conversion code grew
+from 444 to 590 lines without tests (319 to 413 without comments and blank lines), and PolyMX's crate lost 24.
+`polymx-machine.translated.toml` is regenerated: the sled's and the lights' tables carry unit, scale, limits
+and setup.
