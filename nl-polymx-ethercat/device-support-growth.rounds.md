@@ -1927,3 +1927,9 @@ settled document; readings at an interval are gone as a request of their own. `G
 (Claude's choice, alternatives offered). A changed modulo setting restarts the drive and stops the start, two
 failing tests first. A new test hung once in 60 runs, by a race in the test itself (it commanded before it had
 its present reading); fixed, 300 runs clean. The whole workspace passes; the real-bus check is clean.
+
+**The version by Hello or metadata; three questions; the grouping spike (2026-12-24).** You: "Would the `Hello` as
+an authenticate call work, with it returning a write command handle, or would the metadata be better? What is the
+purpose of `Measurement` as opposed to `AnalogOut`? How is the difference between commanded and current position,
+speed and torque apparent in the current design? Spike the grouping on one driver." The spike is a throwaway
+copy, `target-groups.spike/`, on the ECOMODUL driver, built by a subagent.

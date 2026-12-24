@@ -1,0 +1,25 @@
+# A test machine: one servo axis behind a door switch.
+
+machine = "slide"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL1008"
+
+[[device]]
+position = 2
+model = "iX7NH"
+stopper = { torque = 300, hold_ms = 100 }
+
+[signal.DoorClosed]
+device = 1
+channel = 0
+
+[signal.Slide]
+device = 2
+kind = "axis"

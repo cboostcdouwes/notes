@@ -1,0 +1,78 @@
+# A demo machine: a clamp with two valves and two end switches, a lamp and a dimmable light.
+#
+#   cargo run -p ethercat-server -- --machine machines/demo.toml --sim
+#
+# Every device on the ring is declared, the coupler included, in ring order from position 0.
+
+machine = "demo"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL1008"
+
+[[device]]
+position = 2
+model = "EL2008"
+
+[[device]]
+position = 3
+model = "EL4002"
+
+# -- inputs --
+
+[input.ClampClosed]
+device = 1
+channel = 0
+group = "Clamp"
+
+# Wired normally closed: a cut cable reads as open, not as closed.
+[input.ClampOpen]
+device = 1
+channel = 1
+active_low = true
+group = "Clamp"
+
+[input.StartButton]
+device = 1
+channel = 2
+group = "Panel"
+
+# -- outputs --
+
+[output.Close]
+device = 2
+channel = 0
+group = "Clamp"
+
+[output.Open]
+device = 2
+channel = 1
+group = "Clamp"
+
+[output.Lamp]
+device = 2
+channel = 7
+group = "Panel"
+
+[analog.Light]
+device = 3
+channel = 0
+group = "Vision"
+
+# -- protection rules, asked in this order --
+
+[rule.ClampValves]
+kind = "mutually_exclusive"
+members = ["Close", "Open"]
+
+# Applied by a client while it works on the clamped part: nothing opens the clamp until that
+# client releases it.
+[rule.KeepClamped]
+kind = "held_guard"
+require = { Close = true, ClampClosed = true }
+refuse = ["Close", "Open"]

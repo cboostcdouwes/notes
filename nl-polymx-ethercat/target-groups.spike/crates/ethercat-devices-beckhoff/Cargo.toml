@@ -1,0 +1,39 @@
+[package]
+name = "ethercat-devices-beckhoff"
+description = "Beckhoff devices behind the device interface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# The configuration types can be read from a machine file's tables.
+machine-file = ["dep:serde"]
+# The EL6224 IO-Link master.
+iolink = ["dep:ethercat-devices-iolink"]
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true
+ethercat-devices-iolink = { path = "../ethercat-devices-iolink", optional = true }
+serde = { workspace = true, optional = true }
+log.workspace = true
+
+[dev-dependencies]
+ethercat-machine-file.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+
+[[test]]
+name = "ek1960"
+required-features = ["machine-file"]
+
+[[test]]
+name = "terminal"
+required-features = ["machine-file"]
+
+[[test]]
+name = "el6224_profile"
+required-features = ["machine-file", "iolink"]
+
+[[test]]
+name = "el6224_ilr1040"
+required-features = ["machine-file", "iolink"]
