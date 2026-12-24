@@ -2,7 +2,7 @@
 
 Kept on the user's request of 2026-12-23, to show what the redesign is worth. One row per problem, grouped by
 whether it was known before the redesign started. Each row names where the problem and its fix are recorded;
-the details are there. "Fixed" means: in the design and the trial (`function-blocks.draft/`), not on the machine.
+the details are there. "Fixed" means: in the design and the trial (`split-architecture.draft/`), not on the machine.
 
 Started on 2026-12-23 from the notes; earlier findings may be missing. Add a row when the design or the trial
 fixes something 0.0.5 has.

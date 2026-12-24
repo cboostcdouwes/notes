@@ -5,10 +5,12 @@
 - [ ] ECOMODUL with `0x6007 = 0`: outputs when the server is killed (rig)
 - [ ] Settle its `TODO:` parts
       ([what is not settled](server-architecture.unsettled.md))
-- [ ] Review the [function blocks draft](function-blocks.draft/REPORT.md) (built, not reviewed)
+- [ ] Review the [split architecture draft](split-architecture.draft/REPORT.md) (built, not reviewed)
 - [ ] Draft's real bus: working-counter check before the rig (`TODO` in
-      [bus/ethercrab.rs](function-blocks.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))
+      [bus/ethercrab.rs](split-architecture.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))
 - [ ] Draft's real bus: report an SDO abort as `MailboxError::Abort`, not `Bus` text
+- [x] `#[non_exhaustive]` on the two values of `Event`, and the rule "several changes of one target in one
+      period" (2026-12-24)
 - [x] Draft's real bus: `PDI_LEN` was below the PolyMX ring's process data; now in the `Bus` trait, at 0.0.5's value (2026-12-22)
 - [ ] iX7NH on the rig: which of 0x1C32:01 and 0x1C33:01 the drive refuses (not the homing speeds: rig log read 2026-12-22)
 - [ ] EL6224 on the rig: one diagnosis history message (0x10F3) after an IO-Link event
@@ -33,8 +35,12 @@
 - [x] One deadline for every axis command; the port made ready for a front end; `ethercat-frontend` with the shared port and the guards (2026-12-22)
 - [x] Front end: design run ([log](frontend.md)); decided 2026-12-23, to be reviewed
 - [ ] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
-- [x] Front end, generic crate in its final form in the trial: pump, client handle, abstractions ([crate](function-blocks.draft/crates/ethercat-frontend/); 2026-12-23); `SharedPort` is in `old/shared-port.rejected/`
-- [ ] Decide: a generic grouping of targets with fewer kinds (asked 2026-12-23; [spiked](target-groups.spike/RESULTS.md) 2026-12-24); before the gRPC crate
+- [x] Front end, generic crate in its final form in the trial: pump, client handle, abstractions ([crate](split-architecture.draft/crates/ethercat-frontend/); 2026-12-23); `SharedPort` is in `old/shared-port.rejected/`
+- [x] A generic grouping of targets: dropped (2026-12-24; [spike](target-groups.spike/RESULTS.md))
+- [x] Analog counts merged into the number kinds; the gRPC draft carries the version as call metadata;
+      the trial renamed to `split-architecture.draft` (2026-12-24)
+- [ ] Decide: a target's group as description only; whether a move keeps its own speed and acceleration
+      ([what is not settled](server-architecture.unsettled.md), section 1); before the gRPC crate
 - [ ] Review the gRPC interface draft ([machine.proto](grpc-interface.draft/machine.proto), [open points](grpc-interface.draft/README.md))
 - [ ] Front end, gRPC crate in its final form in the trial, after that review
 - [ ] Idea: a generated description file of the machine for client authors (git hook), with the hardware setup; not worked out
@@ -54,11 +60,11 @@
 - [ ] Rig: record more full cycles ([recorder](flipper-handover-test/record_cycle.py), reads only; ask before connecting, it was stopped on 2026-12-23 because extra clients might cause a problem), then put the [measured times](flipper-handover-performance-test.md#appendix-measured-times) in `estimate_savings.py`
 - [ ] Rig: `RobotGripperPressed` never came on in two recorded robot grips (2026-12-23): check press depth, sensor, wiring and `active_low`
 - [ ] QC application: may the sled's blow-off minimum run while the robot moves away from the sled pickup, as it does at the flipper? ([estimate](flipper-handover-performance-test.md#appendix-expected-savings-in-the-whole-cycle): up to 1 s per plate)
-- [ ] Demos on the rig: first run, comet lamp switching ([README](function-blocks.draft/crates/polymx-demos/README.md))
+- [ ] Demos on the rig: first run, comet lamp switching ([README](split-architecture.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure
 - [ ] Decide: capability launcher into the repository ([README](capability-launcher.draft/README.md))
 - [ ] Bench: what to do about idle-state wake-ups (`/dev/cpu_dma_latency` needs root) and cross-core
-      wake-ups (pinning); the last 0.3 ms needs kernel tracing; fault paths, a CoE device ([results](function-blocks.draft/crates/polymx-demos/RESULTS.md))
+      wake-ups (pinning); the last 0.3 ms needs kernel tracing; fault paths, a CoE device ([results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
 - [ ] Ring loopback: 3 ms between edges ([results](old/ring-loopback.spike/RESULTS.md))
 - [ ] Rig `igb`: keep `rx-usecs 0` across reboots
 - [x] Explainability role: hand the [brief](explainability-brief.md) to the architecture coordinator
@@ -114,8 +120,9 @@
 ## Postponed
 
 - [ ] Simulation beyond the devices, Gazebo (`~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`)
-- [ ] Bus recorder ([crate](function-blocks.draft/crates/ethercat-bus-recorder/))
+- [ ] Bus recorder ([crate](split-architecture.draft/crates/ethercat-bus-recorder/))
 - [ ] Calibration curve
 - [ ] A driver for a serial device behind a terminal (when one is needed)
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)
+- [ ] Where the cycle waits (exchange first or last), as a setting of the machine ([what is not settled](server-architecture.unsettled.md), section 8)
 - [ ] Realtime setup of an industrial PC ([realtime-limits.md](realtime-limits.md))

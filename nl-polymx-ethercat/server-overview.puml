@@ -1,7 +1,7 @@
 ' The overview diagrams of server-architecture.md.
 ' Read from: for 0.0.5, old/ethercat-server-split-architecture-proposal.overview-0.0.5.md (In short);
-' for the crates, function-blocks.draft/crates/*/Cargo.toml; the gRPC crate is decided and not built;
-' for the start, function-blocks.draft/crates/ethercat-machine-file/examples/clamp.rs.
+' for the crates, split-architecture.draft/crates/*/Cargo.toml; the gRPC crate is decided and not built;
+' for the start, split-architecture.draft/crates/ethercat-machine-file/examples/clamp.rs.
 ' Only what server-architecture.md states as settled is drawn.
 ' Render: plantuml -tsvg server-overview.puml
 

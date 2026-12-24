@@ -1,5 +1,5 @@
 ' A driver's SDO transfer while the cycle runs, step by step.
-' Read from function-blocks.draft/crates/ethercat-realtime/src: cycle/mod.rs, device.rs,
+' Read from split-architecture.draft/crates/ethercat-realtime/src: cycle/mod.rs, device.rs,
 ' runtime/{mailbox,device_mail}.rs, bus/mod.rs.
 ' Render: plantuml -tsvg server-driver-sdo.puml
 

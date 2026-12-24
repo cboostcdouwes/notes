@@ -7,11 +7,17 @@ syntax = "proto3";
 
 package ethercat.v1;
 
+// The client's version of this interface travels as call metadata, `x-api-semver`, as
+// "major.minor.patch": the key 0.0.5's clients send already. `Command` and `WriteObject` need
+// it, and a version compatible with the server's as semantic versioning defines it; without
+// either the call fails with FAILED_PRECONDITION and nothing is given to the machine. Every
+// other call is open to every client, with or without it.
 service Machine {
   // What the machine is. Fixed for the life of the server process. Open to every client.
   rpc Describe(DescribeRequest) returns (Description);
 
-  // Whether a client written for this version of the interface may command. Changes nothing.
+  // Whether the version in this call's metadata may command. Changes nothing, and no call
+  // needs it first.
   rpc Hello(HelloRequest) returns (Welcome);
 
   // One command, or several to targets of the machine that one cycle takes together. Returns
@@ -70,19 +76,21 @@ message Target {
   optional string unit = 7;
   // What the fault codes of the target's device mean.
   repeated FaultCode fault_codes = 8;
+  // The value moves in every cycle, as an analog input's counts do: `Follow` gives it at most
+  // once a cycle, and what it was in between is not told.
+  bool moves_every_period = 9;
 }
 
 enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_DIGITAL_IN = 1;
   KIND_DIGITAL_OUT = 2;
-  KIND_ANALOG_IN = 3;
-  KIND_ANALOG_OUT = 4;
-  KIND_AXIS = 5;
-  KIND_MEASUREMENT = 6;
-  KIND_SAFETY_BLOCK = 7;
-  KIND_NUMBER_IN = 8;
-  KIND_NUMBER_OUT = 9;
+  KIND_AXIS = 3;
+  KIND_MEASUREMENT = 4;
+  KIND_SAFETY_BLOCK = 5;
+  // A number, such as an analog terminal's counts.
+  KIND_NUMBER_IN = 6;
+  KIND_NUMBER_OUT = 7;
 }
 
 enum AxisFeature {
@@ -126,13 +134,11 @@ message Device {
 message Value {
   oneof is {
     bool digital = 1;
-    // Terminal counts.
-    sint32 analog = 2;
-    AxisReading axis = 3;
-    AxisCommand axis_command = 4;
-    Measurement measurement = 5;
-    SafetyBlock safety_block = 6;
-    sint32 number = 7;
+    AxisReading axis = 2;
+    AxisCommand axis_command = 3;
+    Measurement measurement = 4;
+    SafetyBlock safety_block = 5;
+    sint32 number = 6;
   }
 }
 
@@ -301,24 +307,17 @@ message NotGiven {
     Rejection rejected = 1;
     // The command queue had no room within the time the machine allows.
     Nothing queue_full = 2;
-    // The version the client was written for does not let it command (see `Hello`).
-    Nothing incompatible = 3;
   }
 }
 
 // ---- what a client does ----
 
-// A client may command only when the version it was written for is compatible with the
-// server's, as semantic versioning defines it. Reading and following are open to every client.
-message HelloRequest {
-  // As "major.minor.patch".
-  string interface_version = 1;
-}
+message HelloRequest {}
 
 message Welcome {
   // The server's version of this interface.
   string interface_version = 1;
-  // Whether a client of the version asked about may command.
+  // Whether a client of the version in the call's metadata may command. False without one.
   bool may_command = 2;
 }
 
@@ -327,9 +326,7 @@ message TargetNames {
 }
 
 message Commands {
-  // The version of this interface the client was written for.
-  string interface_version = 1;
-  repeated TargetValue commands = 2;
+  repeated TargetValue commands = 1;
 }
 
 // What came of a `Command`.
@@ -379,8 +376,6 @@ message ObjectWrite {
   uint32 index = 2;
   uint32 subindex = 3;
   bytes data = 4;
-  // The version of this interface the client was written for.
-  string interface_version = 5;
 }
 
 message ObjectReply {

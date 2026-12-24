@@ -191,20 +191,20 @@ pub struct TargetInfo {
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
     pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
+    pub moves_every_period: bool,       // as an analog input's counts: no change of it is an event
 }
 
 pub enum TargetKind {
-    DigitalIn, DigitalOut, AnalogIn, AnalogOut, Axis, Measurement, SafetyBlock, NumberIn, NumberOut,
+    DigitalIn, DigitalOut, Axis, Measurement, SafetyBlock, NumberIn, NumberOut,
 }
 
 pub enum Value {
     Digital(bool),
-    Analog(i16),                        // terminal counts
     Axis(AxisReading),                  // what an axis reports
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
     Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
     SafetyBlock(BlockStatus),
-    Number(i32),                        // a number a device reports, or a virtual signal holds
+    Number(i32),                        // a terminal's counts, a number a device reports or a virtual signal holds
 }
 
 pub struct Command {
@@ -263,7 +263,10 @@ workaround of its own where its drive has no function for it.
 The enums a front end reads, such as `Event`, `Reason`, `TargetKind` and `Value`, are `#[non_exhaustive]`: a new value
 does not stop a front end from compiling, and each front end says what it does with a value it does not know.
 What a driver has to handle, `AxisCommand`, is not marked, so the compiler names every driver that lacks a new
-command. Nor are `Outcome`, `Origin` and `MailboxError`.
+command. Nor are `Outcome`, `Origin` and `MailboxError`. The two values of `Event` are marked themselves as
+well, so that one can get a field later, such as the time of an edge, and a front end names the fields it
+reads. One target can have several `Changed` events in one period, in the order they happened; today's cycle
+sends at most one.
 
 The channels:
 
@@ -338,8 +341,8 @@ pub struct Limits {
 | Kind of target | Limited quantities | Meaning |
 |---|---|---|
 | Digital input or output | None | |
-| Analog input | Its counts | What the terminal can measure |
-| Analog output | Its counts | What may be commanded |
+| Number of a device, read (an analog input's counts) | Its value | What the terminal can measure |
+| Number of a device, written (an analog output's counts) | Its value | What may be commanded |
 | Axis | Position, speed, acceleration, each on its own | What may be commanded |
 | Measurement | The measured value | What the sensor can measure |
 
@@ -388,8 +391,9 @@ For the port as a whole:
 - No command goes ahead of another, a stop included. The server is not a safety system: what must stop a
   machine does not depend on a command arriving.
 - A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
-  moves every cycle is not reported as changes; a client reads it from the state. An analog input's counts are
-  such a value.
+  moves every cycle is not reported as changes; a client reads it from the state. A position and a measured
+  value are such values by their kind. A number is one where its device says so, as for an analog input's
+  counts, which have no kind of their own: they are numbers.
 
 ## The front end
 
@@ -646,11 +650,10 @@ impl Config {
     // Handles by name, for the functions.
     pub fn input(&mut self, name: &str) -> Input;
     pub fn output(&mut self, name: &str) -> Output;
-    pub fn analog_input(&mut self, name: &str) -> AnalogInput;
-    pub fn analog_output(&mut self, name: &str) -> AnalogOutput;
     pub fn axis(&mut self, name: &str) -> Axis;
     pub fn measurement(&mut self, name: &str) -> Measured;
-    pub fn number_input(&mut self, name: &str) -> NumberInput;
+    pub fn number_input(&mut self, name: &str) -> NumberInput;      // also an analog input's counts
+    pub fn number_output(&mut self, name: &str) -> NumberOutput;    // an analog output's counts
     pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
 }
 
@@ -670,8 +673,8 @@ impl SequenceIo {
 |---|---|---|
 | Digital input | `Option<bool>` | |
 | Digital output | `bool` | `bool` |
-| Analog input | `Option<i16>` | |
-| Analog output | `i16` | `i16` |
+| Number of a device, read | `Option<i32>` | |
+| Number of a device, written | `i32` | `i32` |
 | Axis | `Option<AxisReading>` | `AxisCommand` |
 | Measurement | `Option<f64>` | |
 | Virtual signal | its value | a value of its kind |

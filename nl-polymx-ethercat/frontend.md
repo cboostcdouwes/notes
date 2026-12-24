@@ -27,7 +27,7 @@ What exists now:
   is a process of its own (`decisions.md`, 2026-11-03); the debug panel (`client/debug_panel.py`,
   `serve_panel.py`); test scripts. A client's replies come 12 to 20 ms apart with a worst gap of 560 ms measured,
   against a 10 ms cycle (`decisions.md`, 2026-11-03).
-- **The split server's trial** (`function-blocks.draft/`): everything below the port is built. The port
+- **The split server's trial** (`split-architecture.draft/`): everything below the port is built. The port
   (`crates/ethercat-port`) has one owner per end: one writer of commands, one thread that reads updates. It
   carries a fixed description, commands in, the latest state, and events (a command's outcome; a target's
   change). `server-architecture.md`, section 5.
@@ -438,7 +438,7 @@ Harms of the leading choice, a few steps ahead:
 |---|---|---|---|
 | A reaction above the port takes 2 periods to its outcome, from the reading thread or from a woken thread of its own; 3 through a thread only the next state wakes; a function block is one period faster | `frontend.spike/tests/reaction_threads.rs` and `reaction_periods.rs` (run); the cycle's order in `server-architecture.md` §4 | 2026-12-23 | measured on real threads with a simulated ring, on a PC without realtime settings; second source agrees |
 | A layer with the port's shape needs three additions to the port | message of the chat "Ethercat server higher-level abstractions", from reading `ethercat-port/src/channels.rs`; recorded in `server-architecture.unsettled.md` §6 | 2026-12-23 | one reader, not cross-checked |
-| Channels of `tokio::sync` work without a runtime | `function-blocks.draft/crates/ethercat-frontend/src/shared_port.rs` (a std thread sends on them; its tests pass) | 2026-12-22 | verified by run |
+| Channels of `tokio::sync` work without a runtime | `split-architecture.draft/crates/ethercat-frontend/src/shared_port.rs` (a std thread sends on them; its tests pass) | 2026-12-22 | verified by run |
 | A wake-up of a thread in the process costs no period | `frontend.spike/tests/reaction_threads.rs` (run) | 2026-12-23 | measured; under full load at 1 ms 2 of 500 took longer |
 | gRPC between two containers: about 0.1 ms per round trip (median), below 0.3 ms at the 99th percentile | `grpc-latency.spike/RESULTS.md`, `runs.txt` | 2026-12-23 | measured by a subagent, three runs, one PC, not idle; not re-run by Claude |
 | With OPC UA, Zenoh, ROS 2 or DDS a reader thread of our own stays; licences, maturity and what remains to write per library | subagent report of 2026-12-23, with URLs, in `frontend.rounds.md` | 2026-12-23 | one search pass, not cross-checked; latency, binary size and slow-reader behaviour not verified |

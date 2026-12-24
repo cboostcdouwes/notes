@@ -15,7 +15,7 @@ Status words:
 - **Carried over**: from the split proposal or its prototype, not looked at since.
 - **Postponed**: by you, until something needs it.
 
-Paths without a folder in front are relative to `function-blocks.draft/crates/`.
+Paths without a folder in front are relative to `split-architecture.draft/crates/`.
 
 ## 1. The machine file
 
@@ -29,15 +29,16 @@ Paths without a folder in front are relative to `function-blocks.draft/crates/`.
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know
   about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
   is such a fact.
-- **Open** (you, 2026-12-23): "Could there be a generic system for grouping targets? I quite like the idea of
-  having a smaller set of target types." With groups stated in the description, the members of an axis would
-  belong together by declaration, not by name. It changes the port's kinds and values, both axis drivers and
-  the cycle's axis code, and has to be settled before the gRPC crate, whose messages carry those kinds.
-  Spiked on the ECOMODUL driver on 2026-12-24 (`target-groups.spike/RESULTS.md`, by a subagent; its tests run
-  again by Claude: 440 passed): it works, at about 430 lines added and 130 removed in the server's code, and
-  it does not make the kinds fewer: the command target stays a kind of its own, one axis becomes seven
-  targets, and the whole reading survives inside the cycle, with one function to split it and one to gather
-  it. Your decision is open.
+- **Dropped** (you, 2026-12-24): a generic system for grouping targets, asked on 2026-12-23 ("I quite like
+  the idea of having a smaller set of target types"). Spiked on the ECOMODUL driver
+  (`target-groups.spike/RESULTS.md`): it works, and it does not make the kinds fewer. You: "I suppose the
+  grouping could be dropped, although it's a shame that these multiple ways of specifying speed and
+  acceleration cannot be combined." Done on your word of 2026-12-24: analog counts are numbers, so the kinds
+  go from nine to seven; an analog input's rule (its counts move every period and are no events) became a
+  statement of its device, `Binder::moves_every_period`, shown in the description. **Open**: a target's group
+  as description only, and whether a move keeps its own speed and acceleration (you: with speed and
+  acceleration commanded apart, the ones in `MoveTo` and `MoveBy` are "technically redundant"; `MoveProfile`
+  is where that split breaks down).
 - **Idea that led to it** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
   together, and an axis-command target could keep the move with speed changes; what stays is that the targets
   of one axis belong together by their names only. You: "Alright, maybe it is not a good idea."
@@ -158,6 +159,12 @@ Listed for you on 2026-12-17, none asked for:
   events queue on its own.
 - **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
   without it, none. The draft's port has `sdo_read` only and no flag.
+- **Postponed with the distributed clocks**: terminals that stamp several edges per period (EL1258, EL1259,
+  EL2258). Prepared on 2026-12-24, proposed by the session "Ethercat server higher-level abstractions" and
+  accepted by you: the two values of `Event` are `#[non_exhaustive]` themselves, so a field for an edge's time
+  can be added, and `Event::Changed` states that one target can have several changes in one period.
+  - For when it is built: a driver must be able to report an edge itself (a pulse within one period leaves
+    the compared value unchanged), and `RealtimeConfig::capacities` counts one change per target and period.
 
 ## 6. Front end and clients
 
@@ -216,6 +223,41 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 
 **Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
 thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.
+
+**Postponed option, not built or measured** (2026-12-24): where the cycle waits, as a setting of the machine.
+You, as the session "Ethercat server higher-level abstractions" passed it on: "I mostly meant the wait
+location as a machine configuration option, some machines may find that potentially useful." The analysis is
+that session's, from `cycle/mod.rs`; its numbers are estimates.
+
+- The steps keep their order; only the wait moves. Now: wait, exchange, decode, commands, functions, encode;
+  the exchange starts right after the wake-up, so its timing is the most even. With the exchange at the end:
+  wait, commands, functions, encode, exchange, decode.
+- With the exchange at the end a client's command goes out after 0.5 cycle on average, not 1.5. A function
+  block's input to output stays 1 cycle. The exchange's moment then varies with how long commands and
+  functions take.
+- One setting for the machine, not per client: every client shares the cycle.
+- To settle if it is built: a command's outcome would come from the same period's exchange (today
+  `Cycle::exchange` reports `Applied` only for a command of an earlier period, checked in the trial); the
+  state has to be published after decoding, or clients get the inputs a cycle later than now; commands and
+  functions would work with the inputs and the exchange result of the period before, the check that rejects
+  commands while the bus is not exchanging included; in the first period the functions run without inputs.
+- That session sees nothing that has to change now to keep it possible.
+
+**A separate, later idea of that session, not yours** (2026-12-24): a second exchange in the same cycle, right
+after the outputs are encoded. Not built or measured; exchange times on the bench were 30 to 90 µs with the
+coupler only.
+
+- Why: almost all of the latency is the wait between encoding and the next exchange, not the exchange.
+- Its estimate, without the terminals' own delays, input to output through a function block / client command
+  to output on average: now 1 cycle / 1.5 cycles; with a second exchange about 0.1 to 0.2 ms / 0.5 cycle.
+- A shorter cycle needs no design change and keeps the output timing even: the first thing to try.
+- Weighed and found to give less: send and receive as separate functions (no latency gain); several cycles
+  in flight (only where an exchange takes longer than the cycle, and EtherCrab's `tx_rx` holds the group's
+  lock for the whole exchange).
+- To settle if it is built: a command's outcome would come from the second exchange; what a failure of only
+  the second exchange means; whether the inputs it brings back are decoded; output timing that varies with
+  how long commands and functions take; with distributed clocks, a drive that acts on SYNC gains only when
+  the second exchange arrives before the pulse. Function blocks would not change.
 
 ## 9. Larger questions
 

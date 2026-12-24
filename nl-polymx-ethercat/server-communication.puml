@@ -1,6 +1,6 @@
 ' How the threads of the split server communicate. A driver's SDO during a cycle has a diagram
 ' of its own: server-driver-sdo.puml.
-' Read from function-blocks.draft/crates: ethercat-port/src/{channels,mailbox}.rs,
+' Read from split-architecture.draft/crates: ethercat-port/src/{channels,mailbox}.rs,
 ' ethercat-realtime/src/cycle/mod.rs, runtime/{mod,mailbox,device_mail}.rs, bus/{mod,ethercrab}.rs.
 ' The front end as decided on 2026-12-23 (frontend.md): ethercat-frontend/src/{pump,client}.rs.
 ' Its gRPC transport is not built: dashed.

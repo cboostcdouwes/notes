@@ -8,7 +8,7 @@ source rather than repeating them:
 
 - `server-architecture.md`: what is settled. Sections are named in italics, e.g. *The port*.
 - `server-architecture.unsettled.md`: what is still being designed. Its sections are cited as "unsettled, *Name*".
-- `function-blocks.draft/`: the draft code that runs in tests on a simulated ring.
+- `split-architecture.draft/`: the draft code that runs in tests on a simulated ring.
 
 Marks used here:
 
@@ -201,22 +201,28 @@ top of `Value`. What holds for every drive stays in the realtime crate on purpos
 implements those rules for itself: conversions, limits, an axis's features, a move by a distance. Adding a drive
 changes no code in the core.
 
-**Growing the port.** Most enums a front end reads, `Event` included, are `#[non_exhaustive]`, so a new value does not stop a front
-end from compiling. `AxisCommand` is not, so the compiler names every driver that lacks a new command.
+**Changes.** A change is an event when the target's value differs from the period before. A value that moves all
+the time sends none and is read from the state: positions and measurements by their kind, and a number where
+its device says so, which the description shows (`moves_every_period`). An analog input is such a number;
+analog signals have no kind of their own. One target can have several changes in one period, in order.
+
+**Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
+new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
+driver that lacks a new command.
 
 ## 5. The front end
 
 The front end serves clients through one pump thread and a client handle. Each client gets the answers and values
 it asked for and nothing else. Decided on 2026-12-23 (*The front end*; the reasons and measurements are in
-`frontend.md`) and not built.
+`frontend.md`). The generic part is built in the draft's `ethercat-frontend` crate; the gRPC part is not built.
 
 - **A server has one front end**, because the port has one owner per side. `main` gives it the port, and it serves
   until shutdown. It never touches a driver: all it knows of the machine is the description, the state and the
   events.
-- **The pump** is one thread, the port's only reader. It gives each client the outcomes of its own commands, the
-  changes of the targets it follows, and the readings it asked for every so many cycles. Following starts with
-  the present value, so a client that waits for a signal follows it. A value that moves all the time, such as an
-  analog input or a position, reports no changes and is read at an interval.
+- **The pump** is one thread, the port's only reader. It gives each client the outcomes of its own commands and
+  the readings of the targets it follows. Following starts with the present reading; after that one comes
+  whenever it differs from the last one sent, but no more often than the client asked. Without such a least
+  time, a position comes in every cycle it moves.
 - **A client handle** is one client's connection to the pump. The gRPC part holds one per connection; the
   machine's own services and a test each hold one.
 - **A command is submitted by its caller**, not by the pump, behind a lock that the cycle thread never takes. A
@@ -231,7 +237,11 @@ it asked for and nothing else. Decided on 2026-12-23 (*The front end*; the reaso
 **The switch from 0.0.5 takes two steps.** First the new back end behind 0.0.5's gRPC interface, so that today's
 clients keep working: PolyMX's services are then code on the handle. Then the new gRPC interface, to which clients
 move. In the first step 0.0.5's session calls are answered without effect: nobody owns an output, and every client
-may command. The fallback that 0.0.5's sessions gave exists only where the machine adds it as a function block.
+may command. The fallback that 0.0.5's sessions gave is gone in this step: no function block is added for it.
+
+**Draft**: the new gRPC interface (`grpc-interface.draft/`, not decided) is one service of plain calls for every
+machine: describe, command, read, follow. Targets go by name. A command's call returns at its outcome. The
+client's version travels as call metadata, and commanding needs a compatible one.
 
 **Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
 disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
@@ -253,7 +263,7 @@ that the drivers now wait for (*Axes*).
 - How it is stopped, and what `main` does when it ends.
 - Where each of 0.0.5's gRPC calls goes in the first step. Its fault and stop histories have no counterpart below
   the port.
-- The new gRPC interface and the Python client, and how abstractions are described to clients.
+- The rest of the new gRPC interface, the Python client, and how abstractions are described to clients.
 - How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
   typed configuration of its own.
 - The debug flag that gives clients SDO writes (decided, not built; unsettled, *The port*).
@@ -457,5 +467,5 @@ Kept current by the explanation session (`explainability-brief.md`) whenever a d
 something above. The sources stay the authority: where this guide and a source disagree, the source is
 right and this guide is out of date.
 
-Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `function-blocks.draft/`
-on 2026-12-23, after the call-in about the decided front end.
+Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
+on 2026-12-24, after the call-in about analog counts as numbers.

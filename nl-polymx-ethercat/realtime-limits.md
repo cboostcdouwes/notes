@@ -5,7 +5,7 @@ limits motion control, and how to set up an industrial PC for it. Collected 2026
 2026-12-22 from bench measurements on this development PC and a web search. Nothing here has been
 tried on an industrial PC.
 
-Measurements this rests on: `function-blocks.draft/crates/polymx-demos/RESULTS.md` (bench, from
+Measurements this rests on: `split-architecture.draft/crates/polymx-demos/RESULTS.md` (bench, from
 2026-12-17) and `old/ring-loopback.spike/RESULTS.md` (rig).
 
 ## What one cycle waits for

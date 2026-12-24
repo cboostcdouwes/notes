@@ -13,7 +13,7 @@ use frontend_spike::Message;
 use frontend_spike::delivery::{Client, ClientLimits, FrontTarget, NotGiven, pump};
 
 const LIGHTS: &str =
-    include_str!("../../function-blocks.draft/crates/ethercat-devices-axis/tests/machines/lights.toml");
+    include_str!("../../split-architecture.draft/crates/ethercat-devices-axis/tests/machines/lights.toml");
 const TRAVEL: Limits = Limits { min: Some(0), max: Some(600_000) };
 
 /// Two lights as one axis.

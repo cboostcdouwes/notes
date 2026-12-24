@@ -1937,3 +1937,44 @@ copy, `target-groups.spike/`, on the ECOMODUL driver, built by a subagent.
 **The grouping spike's result (2026-12-24).** A subagent converted the ECOMODUL driver and what it needs in
 `target-groups.spike/`; Claude ran its tests again (440 passed, 0 failed, 1 ignored) and counted its changes
 against the trial. Numbers and findings are in its `RESULTS.md`. Not decided.
+
+**Two proposals for `Event::Changed` from a peer session (2026-12-24).** The session "Ethercat server
+higher-level abstractions" sent them and wrote that you asked it to, and that you decided on neither: the
+variant marked `#[non_exhaustive]`, and a documented rule that one target can have several changes in one
+period. Claude checked both against the trial and changed no code. They are in
+`server-architecture.unsettled.md`, section 5. Not decided.
+
+**Grouping dropped; the two changes to `Event` applied (2026-12-24).** You: "I mostly meant that `Hello` would
+return what was `Operate` in the original design, but that would probably also introduce more state. How does
+0.0.5 handle commanded position and speed? Remind me on the smaller steps. I suppose the grouping could be
+dropped, although it's a shame that these multiple ways of specifying speed and acceleration cannot be
+combined. Apply the two suggested changes." Done: both values of `Event` are `#[non_exhaustive]` (Claude
+proposed `Outcome` with `Changed` in its question), the rule is on `Event::Changed`, and a test feeds the pump
+two changes of one target in one period. `RealtimeConfig::capacities` is unchanged. Not decided: the version
+in `Hello` or in metadata, commanded speed and torque as readings, the two smaller steps, and what combining
+the ways of giving speed and acceleration means.
+
+**Rename, analog merge, version as metadata (2026-12-24).** You: "Maybe the "function-blocks" draft should be
+renamed to the "split-architecture.draft", as it has taken over the main role of being the new design. Merge
+the analog counts, I don't think there is a special reason they need to be their own type. MoveProfile
+currently takes multiple speed changes, how is that passed through the port as a command? What do the axis's
+conditions currently entail? How could the gap between the sensor distance and quality and the axis be closed?
+`MoveTo` and `MoveBy` have their own speed and acelleration, which is functionally the same as commanding
+speed/acelleration and then a move command, so this is technically redundant. The one place where this split
+would break down is the `MoveProfile`. Use the version metadata gRPC interface." Done: the folder is
+`split-architecture.draft` (entries above this one name the old folder, as do the files in `old/`); the analog
+kinds and value are merged into the numbers; the gRPC draft carries the version as metadata. One reason for
+the analog input's own kind was found and kept in another form: its counts move every period and send no
+change events, which its device now states (`moves_every_period`, a provisional name). Not decided: whether a
+move keeps its own speed and acceleration, and how a sensor's signals and an axis's conditions are tied to
+what they belong to.
+
+**A postponed option from a peer session: a second exchange per cycle (2026-12-24).** The session "Ethercat
+server higher-level abstractions" sent it and wrote that you asked it to, as an option to record and not to
+build. It is in `server-architecture.unsettled.md`, section 8, as that session's analysis; Claude checked one
+claim of it in the trial and built nothing.
+
+**Correction from the peer session: the postponed option is where the cycle waits (2026-12-24).** It passed on
+your words: "I mostly meant the wait location as a machine configuration option, some machines may find that
+potentially useful." The entry in `server-architecture.unsettled.md`, section 8, now has that as the postponed
+option, and the second exchange as that session's own later idea.

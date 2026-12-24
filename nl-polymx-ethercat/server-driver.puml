@@ -1,6 +1,6 @@
 ' The way of a value between a client or a function block and a device's driver: every layer it passes
 ' in the cycle thread, in both directions.
-' Read from function-blocks.draft/crates/ethercat-realtime/src: cycle/mod.rs (Cycle::apply, exchange,
+' Read from split-architecture.draft/crates/ethercat-realtime/src: cycle/mod.rs (Cycle::apply, exchange,
 ' encode, publish), cycle/io.rs (Core::to_device, Core::write, Core::shown, Io), cycle/convert.rs,
 ' device.rs (Device, DeviceIo), start/bind.rs.
 ' Render: plantuml -tsvg server-driver.puml

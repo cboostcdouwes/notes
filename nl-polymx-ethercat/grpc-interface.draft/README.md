@@ -3,8 +3,8 @@
 `machine.proto`, drafted on 2026-12-23 for the user's review. Not built and not decided. It is the second
 step of the switch from 0.0.5 (`../frontend.md`, R23): one interface for every machine, where 0.0.5 has a
 service per device kind. The meanings are those of the port's types
-(`../function-blocks.draft/crates/ethercat-port/src/types.rs`) and of the client handle
-(`../function-blocks.draft/crates/ethercat-frontend/src/client.rs`).
+(`../split-architecture.draft/crates/ethercat-port/src/types.rs`) and of the client handle
+(`../split-architecture.draft/crates/ethercat-frontend/src/client.rs`).
 
 ## Shape
 
@@ -16,7 +16,7 @@ the machine"):
 - **`Read`**: readings now. **`Follow`**: readings at once and whenever one differs from the last sent, with a
   least time between two readings of a target, as a stream that ends when its caller ends the call. One request
   where the first drafts had `Follow` and `Every` (you, 2026-12-23).
-- **`Hello`**: whether a client of a given version may command.
+- **`Hello`**: whether the version in the call's metadata may command; no call needs it first.
 - **`ReadObject`, `WriteObject`**: an SDO read or write, only on a server started for debugging.
 
 A script uses the same calls as any client.
@@ -25,6 +25,10 @@ A script uses the same calls as any client.
 
 - The client's version of the interface is part of the protocol. "Compatible" is semantic versioning's, by
   0.0.5's own function (`server/lib/src/api.rs`, `compatible`), which the gRPC crate takes over with its tests.
+- The version travels as call metadata, under 0.0.5's key (you, 2026-12-24: "Use the version metadata gRPC
+  interface"). `Command` and `WriteObject` need it; a call without it, or with an incompatible one, fails
+  with FAILED_PRECONDITION, as in 0.0.5 (`server/src/control.rs`, `identity`). A `Hello` that returns a
+  handle for commanding was weighed and dropped: the server would keep state per client.
 - Targets are named by name only: "the speed would barely matter".
 - A command's answer comes at its outcome; for an axis that is "the drive received it".
 - SDO write is in, beside the read; both behind the debug flag (decided 2026-12-21).
@@ -38,7 +42,4 @@ A script uses the same calls as any client.
 
 ## Open points
 
-1. **Where the client's version travels.** The draft has it as a field of `Command` and `WriteObject`, and asks with `Hello`. 0.0.5 sends
-   it as call metadata (`x-api-semver`) on every control call; that would keep today's clients' habit and keep
-   the messages smaller.
-2. **Data of a kind the port does not have** (R19) would need a new field in `Value`.
+1. **Data of a kind the port does not have** (R19) would need a new field in `Value`.

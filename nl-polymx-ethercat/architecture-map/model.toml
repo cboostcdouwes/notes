@@ -8,7 +8,7 @@
 
 [map]
 title = "The split EtherCAT server"
-workspace = "../function-blocks.draft"
+workspace = "../split-architecture.draft"
 # Document keys are used in `doc` and `row` references: "<key>#<heading>" and "<key>#<heading>/<row>".
 documents = { settled = "../server-architecture.md", unsettled = "../server-architecture.unsettled.md" }
 # The document whose Rust blocks define the interfaces checked against the code.

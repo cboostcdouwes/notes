@@ -4,7 +4,7 @@
 
 A map of the split server as designed in
 [server-architecture.md](../server-architecture.md) and drafted in
-[function-blocks.draft](../function-blocks.draft), in full detail:
+[split-architecture.draft](../split-architecture.draft), in full detail:
 
 - parts and crates as boxes that open by zooming, down to types and functions and their uses;
 - the interfaces between parts visible as such;
