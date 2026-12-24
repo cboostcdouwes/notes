@@ -441,6 +441,12 @@ server and a machine's function blocks are each tested on their own. 0.0.5's `Si
 
 ## 11. From 0.0.5
 
+0.0.5 serves one machine. The diagram shows where PolyMX's own knowledge sits in it. In the split
+design the server's part of that knowledge moves to the machine's crate and its file. `redesign-fixes.md`, *What in 0.0.5 is not generic*, has the
+answer per item and what is still open.
+
+![](server-today-polymx.svg)
+
 *Where each piece of 0.0.5 goes* maps every part of 0.0.5 to its place in the split server. The changes most
 likely to surprise someone who knows 0.0.5:
 
@@ -452,7 +458,8 @@ likely to surprise someone who knows 0.0.5:
 - A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
 - `Sled.MoveProfile` leaves the driver and becomes a function block.
 - Device profile files become code in the driver.
-- One gRPC service per device becomes named targets of a fixed set of kinds.
+- One gRPC service per device, with PolyMX's signal names in the protocol, becomes named targets of a fixed set
+  of kinds.
 
 ## 12. What is open
 
@@ -479,4 +486,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-24, after the call-in about an axis as a target with parts.
+on 2026-12-24, after the call-in about the diagram of 0.0.5's PolyMX parts.

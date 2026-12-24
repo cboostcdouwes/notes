@@ -24,13 +24,20 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   ones have a way to create them." The start parameters (realtime settings, the bus's interface, the front
   end's limits) have no file either. PolyMX's file as the trial translates it from 0.0.5's three:
   `polymx-machine.translated.toml`. **Proposed, not decided** (2026-12-24, on "Work out how the configuration
-  would get all of the missing parts"): `machine-configuration.proposal.md`, with seven questions; revised
-  after the explanation session's check, which found fifteen points.
+  would get all of the missing parts"): `machine-configuration.proposal.md`; revised after the explanation
+  session's check, which found fifteen points. **Decided, not built** (2026-12-24, your answers in its section
+  6): limits, unit and scale on the signal; function block types as a list a machine adds to; the command
+  line with `clap`, and a `main` that shows the loading steps and the machine's function blocks; `group` to
+  the front end as a display group; a direction in the scale; no notes and no virtual signals of their own in
+  the file. **Open**: the fallback function block's four points (its section 7). **Not decided**: a
+  calibration table for an axis's position.
 - **Idea, not worked out** (you, 2026-12-23): a description of the machine generated into a file, by a git hook,
   so that a client's author knows the whole machine without connecting to it; behaviour that the interface does
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know
   about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
-  is such a fact.
+  is such a fact. Decided on 2026-12-24: such facts are not keys of the machine file, which ships to
+  the customer; they go in a documentation file in the directory where the generated interface specification
+  lands.
 - **Built in the trial** (2026-12-24, on "Spike it, if it seems to work then build it"; spiked in a copy by a
   fork, `axis-split.spike/RESULTS.md`, then carried over by Claude, who ran the trial again: 675 passed, 0
   failed, 1 ignored; real-bus check clean): an axis is a target with parts. The target reads as its state;

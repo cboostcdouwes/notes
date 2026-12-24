@@ -1,7 +1,8 @@
 # Proposal: where every part of a machine's configuration comes from
 
 Worked out on 2026-12-24 on your request ("Work out how the configuration would get all of the missing
-parts"). **Not decided, nothing built.** Revised the same day after the explanation session's check.
+parts"). Revised the same day after the explanation session's check. **Decided on 2026-12-24, nothing built**:
+your answers are in section 6; the fallback function block (section 7) still has open points.
 
 **In one sentence:** the machine file states everything about the machine that is data, the machine's code
 everything that is behaviour, and the command line everything about the computer it runs on.
@@ -29,11 +30,10 @@ Terms used here that `server-architecture.md` does not define:
 | Limits of a signal's quantities | Code only (`Config::limit`) | The file, on the signal |
 | An axis's unit and scale | Code only (`Config::convert` with `Linear`) | The file, on the signal |
 | Blocks of a function block type (PolyMX: three `mutually_exclusive`) | Code only (`polymx-machine/src/lib.rs`, `function_blocks`) | The file, one table per block |
-| Virtual signals | Code only (`Config::virtual_signal`) | The file, where a block from the file needs one |
 | What only the machine's own code reads | Dropped by the translation | The file, in a table of the machine's own |
 | What differs per computer: network interface, listen address, thread priority, core, debug access | Demos: command line. No `main` for PolyMX exists | The command line |
 | What is the machine's and not the computer's: queue sizes, client limits | Hard-coded defaults (`RealtimeConfig`, `ClientLimits`) | The file, optional tables |
-| A note on the hardware for a reader (the laser scanner on the sled's encoder output) | Nowhere | The file, a `note` key |
+| A note on the hardware for a reader (the laser scanner on the sled's encoder output) | Nowhere | Not the configuration (decided 2026-12-24): a documentation file, in the directory where the generated interface specification lands |
 | 0.0.5's `supervised`, `fallback`, `on_supervision_loss` | Dropped; a function block for it exists in one test only (`polymx-machine/tests/machine.rs`) | Open, question 4 |
 | A signal's `group` | Read by the loader, used by nothing | Open, question 5 |
 
@@ -69,7 +69,6 @@ PolyMX's sled as it would be written, with today's values:
 ```toml
 [signal.Sled]
 device = 11
-note = "The laser scanner is wired to this drive's encoder output."
 
 unit = "um"
 scale = { device = 40330, units = 1000 }     # 40330 of the drive's units per 1000 um
@@ -141,15 +140,13 @@ refuse = ["Sled", "Light1", "Light2"]
 Weighed: a fixed set of types inside the file's crate. Less code; a machine could then not offer a type of
 its own to its file, and every new type would change that crate.
 
-### Virtual signals
+### Not in the file
 
-```toml
-[virtual.Heartbeat]
-initial = false
-client_writable = true
-```
-
-A made-up example. Only where a block from the file needs a virtual signal that no block creates itself.
+- **Virtual signals of their own** (you, 2026-12-24: "I don't see any use for creating a signal that is not used
+  by any function"). A function block type makes the virtual signals it needs, as `held_guard` and
+  `move_profile` do.
+- **Notes** (you, 2026-12-24: "it should just be a documentation file, where the generated interface
+  specification lands in the same directory. Having it in the configuration means it ships to the customer").
 
 ### The machine's own table
 
@@ -195,57 +192,113 @@ What differs between the rig, the bench and a test computer:
 Weighed: these in the file too. One place less, and a file that differs per computer, which a machine file
 kept in the machine's repository should not.
 
-`main` in two calls, so that nothing calls its code back:
+`main` shows how the machine is built, step by step (you, 2026-12-24: "the load could be expanded a little in
+the main to show the configuration loading steps, to make it clear how the machine is built. The function
+blocks should probably be defined in the main as well, as it is one of the main pieces of machine
+configuration, so it should be visible as the first thing when looking at the machine code"). Arguments are
+parsed with `clap`. Nothing calls `main`'s code back:
 
 ```rust
 // Provisional names.
 fn main() -> Result<(), Box<dyn Error>> {
-    // The arguments and the file: devices, signals, limits, scales, blocks of the types given.
-    let mut machine = ethercat_server::load(&families(), &function_block_types())?;
+    // What differs per computer.
+    let args = Args::parse();
 
-    // What only code can state: the machine's own function blocks.
-    own_function_blocks(&mut machine.config, &machine.own);
+    // The machine file: devices and signals, with their limits, scales and setups.
+    let file = MachineFile::read(&args.machine)?;
+    let mut config = file.devices_and_signals(&families())?;
 
-    // The bus, the realtime part, the front end, the gRPC interface; until a signal stops it.
-    machine.run(abstractions())
+    // The machine's own function blocks, written here.
+    config.on_cycle("Ejector", ejector(&mut config));
+
+    // The function blocks the file names, of these types. Last, so that the fallback has the
+    // last word over every block above.
+    file.function_blocks(&mut config, &function_block_types())?;
+
+    // The bus, the realtime part, the front end and the gRPC interface, until a signal stops it.
+    run(config, &file, &args, abstractions(&file))
 }
 ```
 
-- **`load`** returns the loaded machine: the configuration, the realtime and client settings, the machine's
-  own table, and the arguments. `ethercat_machine_file::Machine` holds part of this already.
+- **The order of the blocks is `main`'s**, and visible there. Blocks from the file are added where `main` calls
+  for them; after the machine's own, they have the last word.
+- **`run`** is what is the same for every machine: open the real or the simulated bus, start the realtime part
+  with the file's queue sizes, start the front end with the file's client limits and display groups, serve
+  the gRPC interface on the address given, stop everything on a signal.
 - **`--check`** ends in `run`, after the configuration's own check and before the bus is opened. It reports a
   wrong name in the file and a wrong name in the machine's code alike, since the configuration keeps every
   problem until then.
-- A machine that wants another order, a second transport or its own arguments writes the steps itself, as
-  `server-architecture.md`, section 8, lists them; the two calls are those steps for the usual case.
 
 ## 5. Order of work, if accepted
 
 1. Limits, unit and scale in the file; the translation writes them and the axis setup; `conversions` goes.
-2. Function block types and virtual signals in the file; PolyMX's interlocks move there.
+2. Function block types in the file; PolyMX's interlocks and its move profile move there.
 3. The machine's own table; the two optional tables.
 4. `load` and `run`, and PolyMX's `main`.
 
 Each is one step with its tests.
 
-## 6. Questions
+## 6. Your answers (2026-12-24)
 
-1. Limits and scale on the signal, as above, or in tables apart?
-2. Function block types: a list the machine can add to, or a fixed set?
-3. The command line for what differs per computer, and `load` and `run` for every machine's `main`?
-4. Supervision. 0.0.5 marks outputs `supervised` with a `fallback` level, and the axes with
-   `on_supervision_loss`: what they do when the client that commanded them goes quiet
-   (`server-architecture.md`, section 6, shows it as a function block the machine writes). Should it be a
-   function block type, with the outputs and their fallback levels in the file? Then it runs before every
-   block in code, and section 6's rule that it is added last, "so it has the last word", no longer holds: a
-   block in code could overrule a fallback. Or does it stay in each machine's code?
-5. `group`. 0.0.5's debug panel shows the signals under their group ("Flipper", "Vision"). The port lost
-   its group field on 2026-12-23, so no client can read it now. Drop the key, or give it to the front end to
-   show?
-6. `note`. You described a description of the machine generated into a file, so that a client's author knows
-   the machine without connecting to it, hardware facts included. Is a free text per device and signal
-   enough for that, or should some facts be keys of their own?
-7. The lights' direction. Give `scale` a direction, so that the lights read in micrometres upwards in the
-   realtime part and the lift's abstraction converts nothing? Or leave them in increments and let the
-   abstraction convert, with its number in the machine's own table? Since an axis's conversion is a scale
-   only now, a direction in the scale is the one way left to turn an axis round below the port.
+1. Limits, unit and scale: **on the signal**.
+2. Function block types: **a list that can be added to**.
+3. What differs per computer: **the command line, with `clap`**; `main` shows the loading steps and the
+   machine's function blocks, as in section 4.
+4. Supervision: **a fallback function block**, "it will have to be worked out in a little more detail":
+   section 7.
+5. `group`: **to the front end, as a display group**. The front end's description of a target gets it, and the
+   gRPC interface passes it on; the port stays without it.
+6. `note`: **not in the configuration**; a documentation file beside the generated interface specification.
+7. The lights' direction: **a direction in the scale**.
+
+Also decided: no virtual signals of their own in the file.
+
+Asked the same day, not decided: a calibration of an axis's position, for a spindle or a worm wheel. It fits
+as a correction table for the position beside the scale, as data and not as code; the speed and acceleration
+keep the plain scale, since such a correction changes them by far less than a drive's own tolerance.
+
+## 7. The fallback function block, worked out
+
+What 0.0.5 has, to carry over (`config/machine.toml`): twelve outputs marked `supervised`, each with a
+`fallback` of a level, counts, or `"hold"`; and for the axes `on_supervision_loss`, one of `continue`, `stop`
+and `return_home`, the last refused at load. 0.0.5 ties an output to the session that commanded it.
+
+As a function block type:
+
+```toml
+[function.Supervision]
+type = "fallback"
+quiet_ms = 200
+outputs = { FlipperRelease = false, VisionLightTop = 1000, FlipperVacuum = "hold" }
+axes = { Sled = "stop", Light1 = "stop", Light2 = "stop" }
+```
+
+- **The heartbeat.** The block makes a level a client writes, `<name>.heartbeat`, and a level every client
+  reads, `<name>.alive`. A client toggles the heartbeat. When it kept one level for `quiet_ms`, the block
+  calls its clients quiet. `quiet_ms` becomes a number of periods at the start, at least two.
+- **While quiet**, in every cycle: each listed output is set to its fallback; `"hold"` leaves it as it is.
+  A client's command to a listed output or axis is rejected with the block's name. A front end that stalls is
+  covered, since no heartbeat arrives then either.
+- **Axes.** At the moment the clients go quiet, each listed axis is given a stop, once. An axis that is not
+  listed finishes its move, which is 0.0.5's `continue`. `return_home` is not offered: it starts motion at the
+  moment nobody watches.
+- **Coming back.** When the heartbeat toggles again, commands are taken again. Outputs stay at their fallback
+  until a client commands them; nothing is restored.
+- **The last word.** `main` adds the file's blocks after its own (section 4), and the file lists the fallback
+  block last. A function block's set passes no guard (decided 2026-12-24), so only the order protects a
+  fallback from a block that sets the same output.
+- **One heartbeat per block, not per client.** The block does not know who commanded an output. A machine
+  with two clients that are responsible for different things has two blocks, each with its heartbeat and its
+  own outputs. A debug panel then does not keep the QC application's outputs alive by being connected.
+
+Open points:
+
+1. One heartbeat per block, as above, or 0.0.5's way: every client has a lease, and an output falls back when
+   the client that last commanded it goes quiet? The second needs the server to know clients, which the port
+   and the generic interface do not.
+2. After the clients come back: outputs stay at their fallback until commanded, as above? 0.0.5 also keeps a
+   health state that is reset only after the abandoned outputs were written again.
+3. `quiet_ms` in the file, one per block, with 0.0.5's 200 ms as PolyMX's value?
+4. The first step of the switch keeps 0.0.5's gRPC interface and answers its session calls without effect
+   (decided 2026-12-23, "step 1 will stay minimal"). Until the new interface, nothing toggles a heartbeat.
+   Does the fallback block wait for the second step, or should step 1's session calls drive it?

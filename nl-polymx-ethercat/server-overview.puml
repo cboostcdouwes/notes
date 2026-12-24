@@ -54,6 +54,63 @@ EC <-down-> RING
 
 @enduml
 
+@startuml server-today-polymx
+title 0.0.5 today: which parts hold PolyMX's own knowledge\nFrom redesign-fixes.md, "What in 0.0.5 is not generic"
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 12
+skinparam ArrowFontSize 11
+skinparam wrapWidth 300
+skinparam nodesep 50
+skinparam ranksep 50
+skinparam package {
+  BorderColor #506580
+  FontColor #254F84
+}
+skinparam component {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+skinparam database {
+  BackgroundColor #F0F5FC
+  BorderColor #406EA3
+}
+
+rectangle "**Clients**\nthe QC application, the panel, the Python client\n----\n<size:11>The Python client holds PolyMX's names and helpers, and the sled's limits copied from the server</size>" as CL #FFE3C2
+rectangle "**Configuration**\nmachine.toml, axis.toml, light-lift.toml\n----\n<size:11>One file per axis of this machine. The data is PolyMX's, as it should be; the shape of the files is too</size>" as FILE #FFE3C2
+
+package "Server process" {
+  component "**gRPC handlers**\none service per device: Io, Sled, LightLift, DistanceSensor, Safety, ...\n----\n<size:11>A service per device of this machine. They assume one axis and one IO-Link master. The light lift as one axis, with its offset, is logic here</size>" as H #F9B27A
+  database "**Sessions**\nleases, heartbeats; locked\n----\n<size:11>One policy for a client that goes quiet, built in for every machine</size>" as SES #FFE3C2
+  component "**Coordinating task**\nsessions, faults, health\n----\n<size:11>Fault names start with "polymx."</size>" as TASK #FFE3C2
+  database "**Drivers**\neach locks its own state\n----\n<size:11>The sled's driver works in millimetres and holds its move with speed changes. One sensor model for every port, in code. The sled's encoder output count is stored as a fact of the drive model</size>" as DRV #FFE3C2
+  component "**Cycle thread**\nevery cycle: exchange, update() on every driver\n----\n<size:11>The period is fixed at 10 ms in code. Machine logic is one fixed sort: the mutually exclusive interlock</size>" as CY #FFE3C2
+  component "EtherCrab" as EC #FFFFFF
+}
+
+rectangle "EtherCAT ring" as RING #FFFFFF
+
+CL <-down-> H : gRPC: PolyMX's signal names\nare values of the protocol
+FILE .down.> DRV : read at the start
+H -down-> DRV : calls driver methods\ndirectly
+H -right-> SES
+TASK -left-> SES
+TASK -down-> DRV
+CY -up-> DRV : update()
+CY <-down-> EC
+EC <-down-> RING
+
+legend right
+  |<#F9B27A>      | Written for PolyMX: another machine needs other code |
+  |<#FFE3C2>      | Generic in purpose, with PolyMX's facts or choices inside (below the line) |
+  |<#FFFFFF>      | Generic |
+endlegend
+
+@enduml
+
+
 @startuml server-crates
 title The crates, and what a machine's server crate uses\nAn arrow reads "depends on". Dashed arrow: in tests only. Dashed box: not built. The crate names are provisional
 

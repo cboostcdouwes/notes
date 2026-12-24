@@ -2173,3 +2173,26 @@ bug in the design skill." Then: "Write the old log's Decision, ask the seven que
 read the proposal document first." Written as a draft in `device-support-growth.md`, from the log and this
 file; its *Why* and *Rejected* wait for your confirmation. Seen in the skill, not changed: its gate counts any
 change of a log's file in the session as writing the log, also a mechanical replacement of a path.
+
+**First answers on the configuration; a diagram of 0.0.5's PolyMX parts (2026-12-24).** The seven questions were
+put in the chat ("Never mind, state the questions here, I will add remarks freely"). You: "What was the reason
+that signals can't use user defined conversions, like a calibration curve? Would it be possible to show in the
+old architecture diagram which parts are polymx specific? (For the explanation chat) I don't like the idea of
+having a note field in the configuration, it should just be a documentation file, where the generated
+interface specification lands in the same directory. Having it in the configuration means it ships to the
+customer. I don't see any use for creating a signal that is not used by any function." Decided: no `note` key;
+no virtual signals of their own in the file. Made: the diagram `server-today-polymx.svg` (source in
+`server-overview.puml`), from the list in `redesign-fixes.md`. Answered: nothing forbids a conversion a
+machine writes itself; it is postponed for numbers and measurements since 2026-12-17, exists for levels, and
+was removed for axes on 2026-12-24 with the linkage case.
+
+**The configuration's answers (2026-12-24).** You: "What makes axes special that they cannot have the general
+conversion in them? I'd like to enable things like spindle or worm wheel calibration, is that still possible
+some other way, or should the conversion change? 1. On the signal 2. A list that can be added to 3. Command
+line with `clap`, I think the load could be expanded a little in the main to show the configuration loading
+steps, to make it clear how the machine is built. The function blocks should probably be defined in the main as
+well, as it is one of the main pieces of machine configuration, so it should be visible as the first thing
+when looking at the machine code. 4. The fallback function block, it will have to be worked out in a little
+more detail. 5. Give it to the frontend as a display group 7. Direction in the scale". Recorded in the
+proposal's section 6; the fallback block is worked out in its section 7 with four open points. Answered on
+the calibration: it fits as a correction table for the position beside the scale. Nothing built.
