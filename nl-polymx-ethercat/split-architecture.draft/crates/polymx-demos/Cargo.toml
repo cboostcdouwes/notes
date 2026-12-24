@@ -14,8 +14,12 @@ ethercrab = ["ethercat-realtime/ethercrab"]
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
+ethercat-frontend.workspace = true
+ethercat-grpc = { path = "../ethercat-grpc" }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
 log.workspace = true
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros"] }
+tonic = "0.12"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

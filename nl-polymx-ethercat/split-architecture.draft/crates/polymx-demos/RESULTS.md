@@ -205,3 +205,26 @@ off (`ethtool -c`: `rx-usecs 0`, `rx-frames 1`).
   125 µs. Pinning adds little once the cores don't sleep.
 - About 750 exchanges per 20 s (about 37 a second) take just over 0.1 ms in every run, with or
   without pinning: a steady share, mostly under 0.2 ms. Not looked into.
+
+## 2026-12-24, bench (a coupler only), `client_latency`
+
+From a gRPC client on this PC giving a command to it seeing the change the command caused. The
+coalescing off, the build optimized, `config/bench.toml`; for the last row a copy with a 10 ms
+period. Times in ms.
+
+| Run | Rounds | Least | Median | Mean | 99% | Most |
+|---|---|---|---|---|---|---|
+| 1 ms, simulated ring | 2000 | 0.116 | 0.795 | 0.803 | 1.729 | 2.090 |
+| 1 ms, bench | 2000 | 0.110 | 0.706 | 0.723 | 1.455 | 1.643 |
+| 1 ms, bench, `--priority 80` | 2000 | 0.102 | 0.679 | 0.684 | 1.331 | 1.633 |
+| the same again | 2000 | 0.110 | 0.766 | 0.773 | 1.508 | 1.621 |
+| 10 ms, bench, `--priority 80` | 1000 | 0.272 | 5.955 | 5.884 | 10.989 | 11.361 |
+
+- The change was always of the cycle that applied the command, and the client saw it 0.01 ms after
+  the outcome or less, on average.
+- The commands are spread evenly over the cycle, so half a period of the mean is waiting for the
+  next cycle. The rest is 0.2 to 0.3 ms at 1 ms and 0.9 ms at 10 ms. A read, which waits for no
+  cycle, took 0.14 to 0.17 ms on average on the bench at 1 ms and 0.62 ms at 10 ms.
+- The two runs with `--priority 80` differ as much from each other as from the one without it.
+- Not in the times: an output, a wire and an input. Client and server are in one process, and the
+  client is written in Rust, so these are not the times of the Python client.

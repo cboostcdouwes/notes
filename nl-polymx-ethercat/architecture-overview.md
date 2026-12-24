@@ -207,7 +207,8 @@ several changes in one period, in order.
 
 **Parts.** A target can be a part of another: the description states it (`part_of`), and its name is
 `<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the sensor's further
-signals and its condition are its parts, such as `Distance0.quality`.
+signals and its condition are its parts, such as `Distance0.quality`. A safety block's copy latched at the last
+stop is `<block>.at_stop`.
 
 **Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
 new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
@@ -217,7 +218,8 @@ driver that lacks a new command.
 
 The front end serves clients through one pump thread and a client handle. Each client gets the answers and values
 it asked for and nothing else. Decided on 2026-12-23 (*The front end*; the reasons and measurements are in
-`frontend.md`). The generic part is built in the draft's `ethercat-frontend` crate; the gRPC part is not built.
+`frontend.md`). The draft has the generic part in `ethercat-frontend` and the new gRPC interface in
+`ethercat-grpc`. The switch from 0.0.5 is not built.
 
 - **A server has one front end**, because the port has one owner per side. `main` gives it the port, and it serves
   until shutdown. It never touches a driver: all it knows of the machine is the description, the state and the
@@ -242,9 +244,10 @@ clients keep working: PolyMX's services are then code on the handle. Then the ne
 move. In the first step 0.0.5's session calls are answered without effect: nobody owns an output, and every client
 may command. The fallback that 0.0.5's sessions gave is gone in this step: no function block is added for it.
 
-**Draft**: the new gRPC interface (`grpc-interface.draft/`, not decided) is one service of plain calls for every
-machine: describe, command, read, follow. Targets go by name. A command's call returns at its outcome. The
-client's version travels as call metadata, and commanding needs a compatible one.
+**Draft**: the new gRPC interface (`grpc-interface.draft/`; accepted by the user, with a thorough review to
+come) is one service of plain calls for every machine: describe, command, read, follow. Targets go by name. A
+command's call returns at its outcome. The client's version travels as call metadata, and commanding needs a
+compatible one. A machine's `main` binds an address and calls `ethercat_grpc::serve`.
 
 **Clients that go quiet** are not the front end's concern. The generic server does nothing when a client
 disconnects: outputs keep their values. A machine that wants supervision adds it as a function block: a
@@ -266,10 +269,10 @@ that the drivers now wait for (*Axes*).
 - How it is stopped, and what `main` does when it ends.
 - Where each of 0.0.5's gRPC calls goes in the first step. Its fault and stop histories have no counterpart below
   the port.
-- The rest of the new gRPC interface, the Python client, and how abstractions are described to clients.
-- How it gets what it needs of the machine file. **Leaning**: `main` reads the file and hands each part a
+- The Python client, and how abstractions are described to clients.
+- How it gets what it needs of the machine file (proposed, not decided: `machine-configuration.proposal.md`).
+  **Leaning**: `main` reads the file and hands each part a
   typed configuration of its own.
-- The debug flag that gives clients SDO writes (decided, not built; unsettled, *The port*).
 
 ## 6. Machine logic in the cycle: function blocks
 
@@ -389,7 +392,7 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 - Distributed clocks are postponed. Adding them changes only the bus and the cycle's wait.
 
 **SDO for clients**: only on a server started with a debug flag. In production clients have none (decided
-2026-12-21, not built).
+2026-12-21; in the draft an option of the gRPC service).
 
 ## 9. A machine's crate and its `main`
 
@@ -453,10 +456,9 @@ them above:
 | Area | Where |
 |---|---|
 | What a full event queue triggers | unsettled, *The port* |
-| SDO writes for clients behind a debug flag | unsettled, *The port* |
 | Where 0.0.5's gRPC calls go; how a front end stops; what it gets from the machine file | unsettled, *Front end and clients* |
-| The new gRPC interface and the Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
-| A key for an axis's limits and conversion | unsettled, *The machine file* |
+| The Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
+| What else the machine file holds: limits, conversions, predefined function blocks | unsettled, *The machine file*; `machine-configuration.proposal.md` |
 | A stop path from machine protection to the hardware | unsettled, *Failures* |
 | Failures and who notices them | unsettled, *Failures* |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
@@ -471,4 +473,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-24, after the call-in about targets as parts of another.
+on 2026-12-24, after the call-in about the machine-configuration proposal.

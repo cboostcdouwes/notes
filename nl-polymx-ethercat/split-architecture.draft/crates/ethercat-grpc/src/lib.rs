@@ -5,8 +5,10 @@
 //! - `version`: the interface's version and which client versions may command.
 //! - `convert`: the port's types as messages, and a command's message as a port value.
 //! - `service`: the calls, each on a client of the pump of its own.
+//! - `serve`: the service on a TCP address.
 //!
-//! A machine's `main` adds [`service`] to a tonic server on whatever it listens on.
+//! A machine's `main` binds an address and calls [`serve`]. One that wants another transport, or
+//! other services beside this one, adds [`service`] to a tonic server of its own.
 
 #![forbid(unsafe_code)]
 
@@ -17,7 +19,9 @@ pub mod proto {
 }
 
 mod convert;
+mod serve;
 mod service;
 pub mod version;
 
+pub use serve::{ServeError, serve};
 pub use service::{MachineService, ServiceOptions, VERSION_KEY, service};

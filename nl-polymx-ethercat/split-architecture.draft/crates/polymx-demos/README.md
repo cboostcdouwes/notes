@@ -4,10 +4,11 @@ Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring
 bench with only a coupler. Laid out as a machine's own server crate would be: a machine file
 (`config/machine.toml` for the rig, `config/bench.toml` for the bench) and one binary per
 demonstration. A binary's main file holds its function block and its tests, and its `main` loads
-the machine file, adds the function block and starts. On hardware only `blinker` has run, on the
-bench (2026-12-17); nothing has run on the rig.
+the machine file, adds the function block and starts. What has run on hardware is in
+`RESULTS.md`; nothing has run on the rig.
 
-There is no front end yet. `src/console.rs` stands in for one: it holds the port, sends each typed
+`client_latency` serves its machine with the front end and gRPC. The others use `src/console.rs`
+in place of a front end: it holds the port, sends each typed
 line `<signal> on|off` as a command, and prints every outcome and every change of the signals the
 demonstration watches, with its cycle and the cycles since the change before it. A line
 `sdo <position> <index> <subindex>` (decimal, or hexadecimal with `0x`) reads an object of a declared
@@ -20,6 +21,7 @@ device through the port's mailbox and prints the reply's bytes or its error.
 | `sorter` | `src/bin/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
 | `comet` | `src/bin/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
 | `blinker` | `src/bin/blinker.rs` | `Blink on`, `Blink off` | The virtual signal `Lamp` changes level every `--half` cycles. No terminal is involved, so it runs with either machine file. |
+| `client_latency` | `src/bin/client_latency.rs` | Nothing: it ends by itself | A gRPC client in the same process gives `--rounds` commands, spread evenly over the cycle, and prints how long each took to its outcome and to the change it caused. A function block repeats the commanded signal in the followed one; both are virtual, so no output or input is in the times. |
 
 The comet switches each lamp up to once per brightness frame (`FRAME` in `src/bin/comet.rs`, in
 cycles). Whether the lamps take that is not checked.
@@ -37,9 +39,10 @@ does not follow `LoopOut` there.
 `config/bench.toml` declares the coupler and nothing else; a ring that holds more is refused.
 
     blinker crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
+    client_latency crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
 
 started as a user that may open a raw socket, or on a development PC through `ethercat-launch`
-(`capability-launcher.draft/` in the notes). `quit` or Ctrl-C ends it and prints the cycles run,
+(`capability-launcher.draft/` in the notes). `quit` or Ctrl-C ends `blinker` and prints the cycles run,
 the failed exchanges, the overrun cycles and the longest the cycle functions took.
 
 ## On the rig

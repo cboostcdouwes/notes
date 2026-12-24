@@ -1,4 +1,4 @@
-//! What stands in for a front end until one exists: it takes the port, sends every typed line
+//! What a demonstration uses in place of a front end: it takes the port, sends every typed line
 //! `<signal> on|off` as a command and prints the outcomes and the changes of the signals a
 //! demonstration watches, each with its cycle. A line `sdo <position> <index> <subindex>` reads
 //! an object of a device through the port's mailbox and prints the reply.
@@ -13,7 +13,7 @@ use ethercat_port::{
     Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, SdoReply,
     TargetId, TargetKind, Value,
 };
-use ethercat_realtime::{Config, RealtimeConfig, SimBus, SimHandle, start};
+use ethercat_realtime::{Config, CycleThread, RealtimeConfig, SimBus, SimHandle, start};
 use std::collections::HashMap;
 use std::error::Error;
 use std::path::PathBuf;
@@ -133,7 +133,7 @@ fn start_on_interface(
     interface: &str,
     config: Config,
     realtime: RealtimeConfig,
-) -> Result<(Port, ethercat_realtime::CycleThread), Box<dyn Error>> {
+) -> Result<(Port, CycleThread), Box<dyn Error>> {
     let bus = ethercat_realtime::EthercrabBus::open(interface, realtime.priority)?;
     Ok(start(config, bus, realtime)?)
 }
@@ -143,20 +143,17 @@ fn start_on_interface(
     _interface: &str,
     _config: Config,
     _realtime: RealtimeConfig,
-) -> Result<(Port, ethercat_realtime::CycleThread), Box<dyn Error>> {
+) -> Result<(Port, CycleThread), Box<dyn Error>> {
     Err("built without the `ethercrab` feature: only --sim is available".into())
 }
 
-/// Starts the machine on the ring the arguments name and serves the console until `quit` is
-/// typed or the process is asked to end. Changes of the `watch` signals are printed. The
-/// `closing` commands are sent before the cycle stops.
-pub fn run(
+/// Starts the machine on the ring the arguments name and prints it as the port describes it. A
+/// ring that is not the machine's is an error. The handle is that of a simulated ring.
+pub fn start_machine(
     arguments: &Arguments,
     machine: &Machine,
     config: Config,
-    watch: &[&str],
-    closing: &[(&str, bool)],
-) -> Result<(), Box<dyn Error>> {
+) -> Result<(Port, CycleThread, Option<SimHandle>), Box<dyn Error>> {
     // Fails only when a logger is installed already, which then prints instead.
     if log::set_logger(&PrintedLog).is_ok() {
         log::set_max_level(log::LevelFilter::Info);
@@ -177,20 +174,33 @@ pub fn run(
             (port, cycle, None)
         }
     };
+    describe(&port.description);
+    if !port.description.ring_mismatches.is_empty() {
+        cycle.stop();
+        cycle.join();
+        let mismatches = port.description.ring_mismatches.join("; ");
+        return Err(format!("the ring is not the machine's: {mismatches}").into());
+    }
+    Ok((port, cycle, sim))
+}
+
+/// Starts the machine on the ring the arguments name and serves the console until `quit` is
+/// typed or the process is asked to end. Changes of the `watch` signals are printed. The
+/// `closing` commands are sent before the cycle stops.
+pub fn run(
+    arguments: &Arguments,
+    machine: &Machine,
+    config: Config,
+    watch: &[&str],
+    closing: &[(&str, bool)],
+) -> Result<(), Box<dyn Error>> {
+    let (port, cycle, sim) = start_machine(arguments, machine, config)?;
     let Port {
         description,
         commands,
         mut updates,
         mailbox,
     } = port;
-
-    describe(&description);
-    if !description.ring_mismatches.is_empty() {
-        cycle.stop();
-        cycle.join();
-        let mismatches = description.ring_mismatches.join("; ");
-        return Err(format!("the ring is not the machine's: {mismatches}").into());
-    }
     println!("{LINES}");
 
     end_on_signals();

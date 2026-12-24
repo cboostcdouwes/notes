@@ -40,6 +40,7 @@
 - [x] Analog counts merged into the number kinds; the gRPC draft carries the version as call metadata;
       the trial renamed to `split-architecture.draft` (2026-12-24)
 - [x] A target as a part of another (`part_of`), with the naming rule; `moves_every_period` removed (2026-12-24)
+- [ ] Spike running: speed and acceleration as parts of the axis, `MoveProfile` as a function block (`speed-settings.spike/`)
 - [ ] Decide: whether a move keeps its own speed and acceleration
       ([what is not settled](server-architecture.unsettled.md), section 1); before the gRPC crate
 - [x] gRPC interface accepted and built in the trial as `ethercat-grpc` (2026-12-24; [what building settled](grpc-interface.draft/README.md)); thorough review with the final design
@@ -47,6 +48,7 @@
 - [x] iX7NH: a changed encoder output setting restarts the drive and stops the start; the laser scanner is wired to that output (2026-12-23)
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile
 - [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
+- [ ] Decide the seven questions of the [configuration proposal](machine-configuration.proposal.md)
 - [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
 - [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)
@@ -54,7 +56,7 @@
 - [x] The device interface's section in the settled document (2026-12-22)
 - [x] Settled document: bus, port and conversion blocks as the draft has them (2026-12-22)
 - [ ] Crate names: `ethercat` is a reserved name, so the crates are renamed at some point
-- [ ] End-to-end client latency test (needs a gRPC front end)
+- [ ] End-to-end client latency through a real output and input (needs the EL1008 and EL2008; [without them](split-architecture.draft/crates/polymx-demos/RESULTS.md))
 - [ ] gRPC latency from another computer through a switch, also with the network congested ([spike](grpc-latency.spike/RESULTS.md)); needs two computers
 - [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
 - [ ] Rig: record more full cycles ([recorder](flipper-handover-test/record_cycle.py), reads only; ask before connecting, it was stopped on 2026-12-23 because extra clients might cause a problem), then put the [measured times](flipper-handover-performance-test.md#appendix-measured-times) in `estimate_savings.py`

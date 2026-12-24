@@ -1,0 +1,10 @@
+[package]
+name = "ethercat-testkit"
+description = "What a device crate's tests need: a stepped cycle on a simulated ring and an allocation counter"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-realtime.workspace = true

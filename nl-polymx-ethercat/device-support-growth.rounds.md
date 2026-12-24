@@ -2013,3 +2013,63 @@ the two addresses: "I believe this was tried earlier and rejected, remove it as 
 **The gRPC crate built (2026-12-24).** By a fork of this session; Claude ran the whole workspace again after
 it: 658 passed, 0 failed, 1 ignored, and the real-bus check is clean. The choices the interface left open are
 in `grpc-interface.draft/README.md`, *Settled while building*; none of them is confirmed by you yet.
+
+**A start utility; the simplest option for a move's speed; the configuration (2026-12-24).** You: "I think the
+gRPC crate soups probably have a utility for starting the server, as that is mostly specific to gRPC. Move's
+own speed and acceleration: what is the simplest option? Work out how the configuration would get all of the
+missing parts." Done: `ethercat_grpc::serve(clients, options, listener, until)`, with reflection and three
+tests on a TCP address of this computer; the workspace has 661 passed, 0 failed, 1 ignored.
+
+**The configuration proposal (2026-12-24).** Written to `machine-configuration.proposal.md` from an inventory a
+subagent read out of the trial and 0.0.5's files. Not decided; six questions. On a move's own speed and
+acceleration Claude answered that the simplest option is to keep them as they are.
+
+**The explanation session's check of the configuration proposal (2026-12-24).** Fifteen points; all taken
+into the proposal. The ones that changed its content: the sled is device 11; the lift's offset is no example
+of the machine's own table, since it is no longer needed; the lights' direction does not fit a scale (new
+question 7); a start function that is handed the machine's code would call it back, so `main` is two calls,
+`load` and `run`; blocks from the file run before every block in code, which matters for supervision; the
+key for a block's type is `type`, not `kind`. Also corrected in the settled document: section 8's `main`
+shows the built `ethercat_grpc::serve`.
+
+**How an axis is commanded, and speed and acceleration as targets (2026-12-24).** You: "I think I missed it
+earlier, how is an axis commanded from the driver, and why can the move commands not use the commanded speed
+and acelleration targets?" Answered: the drive has speed and acceleration as objects of their own in its
+cyclic output data, and takes them with a new set-point; the port bundles them into the move command by
+choice, not by need. Splitting them off as parts of the axis is possible. Not decided.
+
+**Position as a target; `MoveProfile`; whether speed is writable (2026-12-24).** You: "Could the position also be
+split from the axis, or would that break relative moves? It seems the drive itself does not actually have a
+queue of moves for `MoveProfile`, so the driver interface seems like it is more complex than it has to be. Is
+the speed currently a writable target at all? I may be misunderstanding the current interface." Answered: no
+speed target exists, readable or writable; an axis is one target. A position target would not break relative
+moves, but a write to it would be an action, not a setting. With speed as a setting that applies during a
+move, `MoveProfile` could be a function block and leave the port and both drivers. Not decided.
+
+**What the `Speed` command is (2026-12-24).** You: "As I understand it speed is a separate command on an axis
+target, is that true? Or is it an active move command instead of a setting?" Answered: it is a command of its
+own on the axis's one target, and it moves the axis; it sets nothing for later moves.
+
+**Where `MoveProfile` comes from (2026-12-24).** You: "What is `MoveProfile` based on? How is it used in the PolyMX
+machine?" Answered from 0.0.5's `docs/CONTINUOUS_SLED_PROFILE.md` and commit 8a333b7 (2026-09-28), and from the
+QC application's `slide_controller/profile.py`: one use, the sled's return stroke with a slow zone, behind a
+launch argument that is off by default and switched on in the release deployment
+(`nl-polymx-automated-qc/flexcompose.release.yaml`).
+
+**A spike of speed and acceleration as parts (2026-12-24).** You: "Spike speed and acceleration as parts on the
+iX7NH, with `MoveProfile` as a function block that can be added by the machine. I would make the set-point
+replacement also a behavior in the function block, as that makes the driver more general. Does the move profile
+function block also generalize to the ECOMODUL, or does it not have the required capabilities? If it does then
+in theory the driver should allow it by construction, as they have the same interface." Started as a throwaway
+copy, `speed-settings.spike/`, by a fork of this session. Claude's reading before the result: the handshake
+with the drive stays in the driver, since a function block sees targets and not the controlword; what moves
+to the function block is the decision, as a new move given during a move, which the driver then has to take
+as a replacement where it refuses it as busy today.
+
+**The complete split of an axis, again (2026-12-24).** You: "Previously, the only objection to splitting the axis
+into targets completely (with one `AxisCommand` target) was the `MoveProfile`, with that objection gone,
+reevaluate the complete split. The move profile parameters would probably be client writable signals, as that
+means the 0.0.5 gRPC interface can be implemented on top of the new backend." The second is passed to the
+running spike as decided. On the first Claude answered that `MoveProfile` was not the only objection (the
+grouping spike of the same day found others), and re-weighed each of them against what changed since:
+parts exist, and the axis target can read as its state.

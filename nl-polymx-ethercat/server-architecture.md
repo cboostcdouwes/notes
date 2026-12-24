@@ -402,9 +402,8 @@ For the port as a whole:
 ## The front end
 
 Decided on 2026-12-23 (`frontend.md` has the options, the measurements and the reasons). The generic part is
-built in the trial (`ethercat-frontend`); the gRPC part is not. The communication diagram in *The port* shows
-its threads. The communication diagram in *The port* still draws the front end as not
-settled.
+built in the trial (`ethercat-frontend`), and so is the gRPC part (`ethercat-grpc`). The communication diagram
+in *The port* shows its threads.
 
 ```rust
 // Provisional names.
@@ -558,7 +557,7 @@ The machine's `main` constructs the server as local values and starts it. Nothin
 4. Opens a bus: the real one on an interface, or a simulated ring.
 5. Starts the realtime part with the configuration and the bus. This returns the port and a handle on the
    cycle thread.
-6. Hands the port to its front end, which serves until shutdown.
+6. Hands the port to its front end, and serves the front end's gRPC interface on an address until shutdown.
 7. Stops the cycle thread.
 
 ```rust
@@ -577,8 +576,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let bus = EthercrabBus::open(&args.interface)?;
     let (port, cycle) = start(config, bus, RealtimeConfig::default())?;
 
-    // 6. The front end takes the port and serves until shutdown.
-    front_end::serve(port, &args.listen)?;
+    // 6. The front end takes the port; its gRPC interface is served until shutdown.
+    let clients = ethercat_frontend::start(port, abstractions(), ClientLimits::default())?;
+    let listener = TcpListener::bind(&args.listen)?;
+    async_runtime.block_on(ethercat_grpc::serve(clients, ServiceOptions::default(), listener, shutdown()))?;
 
     // 7.
     cycle.stop();

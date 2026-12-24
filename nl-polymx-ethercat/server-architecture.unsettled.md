@@ -23,12 +23,20 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   from the file", as its setup can; "The function blocks could also come from configuration if the predefined
   ones have a way to create them." The start parameters (realtime settings, the bus's interface, the front
   end's limits) have no file either. PolyMX's file as the trial translates it from 0.0.5's three:
-  `polymx-machine.translated.toml`.
+  `polymx-machine.translated.toml`. **Proposed, not decided** (2026-12-24, on "Work out how the configuration
+  would get all of the missing parts"): `machine-configuration.proposal.md`, with seven questions; revised
+  after the explanation session's check, which found fifteen points.
 - **Idea, not worked out** (you, 2026-12-23): a description of the machine generated into a file, by a git hook,
   so that a client's author knows the whole machine without connecting to it; behaviour that the interface does
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know
   about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
   is such a fact.
+- **Reopened** (you, 2026-12-24, the same evening): the complete split of an axis into targets, with one
+  target that takes the commands. What changed since it was dropped: a target can be a part of another
+  (`part_of`), so no grouping concept is needed; the axis's own target can read as its state, so the command
+  target has a reading; `MoveProfile` may leave the port (`speed-settings.spike/`, running). Still true: the
+  kinds do not get fewer, and the cycle keeps the whole reading inside. Claude's re-weighing is in the chat
+  of that evening; a decision waits for the running spike.
 - **Dropped** (you, 2026-12-24): a generic system for grouping targets, asked on 2026-12-23 ("I quite like
   the idea of having a smaller set of target types"). Spiked on the ECOMODUL driver
   (`target-groups.spike/RESULTS.md`): it works, and it does not make the kinds fewer. You: "I suppose the
@@ -196,17 +204,20 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
   ("The gRPC interface is accepted, I'll do a more thorough review during the final design review. Add it to
   the draft."), as the crate `ethercat-grpc`: plain calls, targets by name, the client's version as call
   metadata with 0.0.5's compatibility rule, SDO read and write behind the debug option. A machine's `main`
-  adds the service to its own tonic server; the crate opens no socket. What the interface did not settle and
+  binds a TCP address and calls `ethercat_grpc::serve` (you, 2026-12-24: the crate "should probably have a
+  utility for starting the server, as that is mostly specific to gRPC"); the utility also serves gRPC
+  reflection, as 0.0.5 does, and probes connections so that a client that went away is found. A `main` that
+  wants another transport adds `service` to a tonic server of its own. What the interface did not settle and
   how it was built is in `grpc-interface.draft/README.md`, *Settled while building*. **Provisional**: the
-  interface version's value (`proto/INTERFACE_VERSION`) and the crate's public names. **Not built**: a
-  reflection service, which 0.0.5 has. **Not measured**: a follower that does not read is ended only after
+  interface version's value (`proto/INTERFACE_VERSION`) and the crate's public names. **Not measured**: a follower that does not read is ended only after
   the connection's own buffer is full, a few thousand small readings with default window sizes.
 - **Decided, not built**: the two steps of the switch.
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
-- **Open**: the new gRPC interface and the Python client; with it, how the front end's own targets are
-  described to clients, and the exact shape of the trait a machine writes them with.
-- **Open**: whether gRPC's own buffering hides a client that stopped reading from the pump.
+- **Open**: the Python client for the new gRPC interface.
+- **Found while building** (2026-12-24): gRPC's own buffering does hide a client that stopped reading from the
+  pump, until the connection's window is full; how many readings that is on the rig's settings is not
+  measured.
 - **Decided** (you, 2026-12-23): the first step stays minimal, as it is replaced later; no function block for a
   client that goes quiet is added there, though 0.0.5's sessions gave that fallback.
 - **Open**: how clients are supervised in the end (heartbeats). The settled document's section 6 is an example

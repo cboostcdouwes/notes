@@ -7,8 +7,9 @@
 //! PolyMX-QC ring and lets every other device stay in PRE-OP. `config/bench.toml` is the one for
 //! a bench with only a coupler.
 //!
-//! No front end exists yet. [`console`] stands in for one: it holds the port, sends what is
-//! typed as commands and prints the events.
+//! The `client_latency` binary serves its machine with the front end and gRPC. The others use
+//! [`console`] in place of a front end: it holds the port, sends what is typed as commands and
+//! prints the events.
 
 pub mod console;
 
