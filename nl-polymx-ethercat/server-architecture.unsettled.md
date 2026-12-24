@@ -33,12 +33,30 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   the idea of having a smaller set of target types"). Spiked on the ECOMODUL driver
   (`target-groups.spike/RESULTS.md`): it works, and it does not make the kinds fewer. You: "I suppose the
   grouping could be dropped, although it's a shame that these multiple ways of specifying speed and
-  acceleration cannot be combined." Done on your word of 2026-12-24: analog counts are numbers, so the kinds
-  go from nine to seven; an analog input's rule (its counts move every period and are no events) became a
-  statement of its device, `Binder::moves_every_period`, shown in the description. **Open**: a target's group
-  as description only, and whether a move keeps its own speed and acceleration (you: with speed and
-  acceleration commanded apart, the ones in `MoveTo` and `MoveBy` are "technically redundant"; `MoveProfile`
-  is where that split breaks down).
+  acceleration cannot be combined." Done on your word of 2026-12-24:
+  - Analog counts are numbers, so the kinds go from nine to seven. An analog input's own rule (its counts move
+    every period and are no events) was first kept as a statement of its device and then removed on your word
+    ("Yes, remove `moves_every_period` everywhere"): every change of a number is an event. A terminal whose
+    counts should not be events can declare a measurement.
+  - A target can be a part of another: the description states it (`TargetInfo::part_of`) and the name shows it
+    (`<whole>.<part>`). You: "Go for the declared tie in the description with the naming rule." An axis's
+    conditions are parts of the axis. A machine names an IO-Link sensor once, by one signal on its port; the
+    sensor's further signals and its condition are parts under the sensor's own names. What this took away: a
+    machine can no longer name one signal of a sensor itself or leave one out, and the key `signal` of a
+    signal's table is gone. For a sensor with several channels the first channel's measurement carries the
+    sensor's name and the other channels are its parts; no such sensor is on a machine yet.
+  - A safety block is written once in the machine file. Its copy latched at the stop is a part the EK1960's
+    driver declares, `<block>.at_stop`, for every block of a device that has a stop trigger (you, 2026-12-24:
+    "Yes, build the latched copy as a part"). The key `at_stop` is gone; a machine cannot pick which blocks get
+    a copy. Each block keeps its two entries, `state` and `diag`: a shorter way of
+    addressing a block was tried and dropped on 2026-12-03 (`safety-function-block-status.md`, "Change after
+    the rig run"), and you confirmed on 2026-12-24 that it stays dropped.
+  - Commanded speed and torque are not readable (you: "I don't think commanded speed and torque need to be
+    readable").
+  - **Open**: whether a move keeps its own speed and acceleration (you: with speed and acceleration commanded
+    apart, the ones in `MoveTo` and `MoveBy` are "technically redundant"; `MoveProfile` is where that split
+    breaks down). Checked on 2026-12-24: a move's speed is fixed when it is taken, and a second move or a
+    speed command during a move is refused as busy; an axis has no speed or acceleration target today.
 - **Idea that led to it** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
   together, and an axis-command target could keep the move with speed changes; what stays is that the targets
   of one axis belong together by their names only. You: "Alright, maybe it is not a good idea."
@@ -157,8 +175,9 @@ Listed for you on 2026-12-17, none asked for:
 - **Open**: what a full events queue triggers beyond a dropped change being counted. You, 2026-12-23: the
   fallback "will have to be designed later"; the front end's design assumes the realtime part handles a full
   events queue on its own.
-- **Decided, not built** (2026-12-21): a server started with a debug flag gives clients SDO read and write;
-  without it, none. The draft's port has `sdo_read` only and no flag.
+- **Built in the trial** (2026-12-24, decided 2026-12-21): a server started with a debug option gives clients
+  SDO read and write; without it, none. The option is the gRPC service's (`ServiceOptions::object_access`);
+  the port's mailbox always has read and write. The write has no test of its own below the gRPC crate.
 - **Postponed with the distributed clocks**: terminals that stamp several edges per period (EL1258, EL1259,
   EL2258). Prepared on 2026-12-24, proposed by the session "Ethercat server higher-level abstractions" and
   accepted by you: the two values of `Event` are `#[non_exhaustive]` themselves, so a field for an edge's time
@@ -173,11 +192,16 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 
 - **Built in the trial** (2026-12-23, to be reviewed with the whole): the pump thread, the client handle and the
   abstractions' trait, in `ethercat-frontend`.
-- **Drafted, revised once on your review** (2026-12-23): the new gRPC interface,
-  `grpc-interface.draft/machine.proto`: plain calls (command, read, follow with a least time between readings), targets by name, the client's
-  version in the protocol with 0.0.5's compatibility rule, SDO read and write behind the debug flag. Its open
-  points are in the README beside it.
-- **Decided, not built**: the gRPC crate that serves it; the two steps of the switch.
+- **Built in the trial** (2026-12-24, to be reviewed with the whole): the new gRPC interface, accepted by you
+  ("The gRPC interface is accepted, I'll do a more thorough review during the final design review. Add it to
+  the draft."), as the crate `ethercat-grpc`: plain calls, targets by name, the client's version as call
+  metadata with 0.0.5's compatibility rule, SDO read and write behind the debug option. A machine's `main`
+  adds the service to its own tonic server; the crate opens no socket. What the interface did not settle and
+  how it was built is in `grpc-interface.draft/README.md`, *Settled while building*. **Provisional**: the
+  interface version's value (`proto/INTERFACE_VERSION`) and the crate's public names. **Not built**: a
+  reflection service, which 0.0.5 has. **Not measured**: a follower that does not read is ended only after
+  the connection's own buffer is full, a few thousand small readings with default window sizes.
+- **Decided, not built**: the two steps of the switch.
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the new gRPC interface and the Python client; with it, how the front end's own targets are

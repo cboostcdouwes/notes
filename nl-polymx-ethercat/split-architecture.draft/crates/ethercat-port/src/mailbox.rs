@@ -23,11 +23,13 @@ pub enum MailboxError {
     Bus(String),
 }
 
-/// A read-only SDO request. Clients get no write path.
+/// One SDO transfer with a device: a read of an object, or a write of `write` to it.
 pub struct MailboxRequest {
     pub device: u16,
     pub index: u16,
     pub sub: u8,
+    /// The bytes to write to the object; `None` reads it.
+    pub write: Option<Vec<u8>>,
     pub reply: SyncSender<SdoReply>,
 }
 
@@ -65,19 +67,43 @@ impl Drop for Mailbox {
 }
 
 impl Mailbox {
-    /// Queues an SDO upload without blocking. Each accepted request gets exactly one reply on
-    /// the returned receiver; a receiver that disconnects without one means the thread ended.
+    /// Queues a read of an object without blocking. Each accepted request gets exactly one
+    /// reply on the returned receiver; a receiver that disconnects without one means the thread
+    /// ended.
     pub fn sdo_read(
         &self,
         device: u16,
         index: u16,
         sub: u8,
     ) -> Result<Receiver<SdoReply>, MailboxError> {
+        self.request(device, index, sub, None)
+    }
+
+    /// Queues a write of `data` to an object without blocking, answered as a read is; the reply
+    /// of a write that was carried out is empty.
+    pub fn sdo_write(
+        &self,
+        device: u16,
+        index: u16,
+        sub: u8,
+        data: Vec<u8>,
+    ) -> Result<Receiver<SdoReply>, MailboxError> {
+        self.request(device, index, sub, Some(data))
+    }
+
+    fn request(
+        &self,
+        device: u16,
+        index: u16,
+        sub: u8,
+        write: Option<Vec<u8>>,
+    ) -> Result<Receiver<SdoReply>, MailboxError> {
         let (reply, receiver) = mpsc::sync_channel(1);
         match self.requests.try_send(MailboxRequest {
             device,
             index,
             sub,
+            write,
             reply,
         }) {
             Ok(()) => {

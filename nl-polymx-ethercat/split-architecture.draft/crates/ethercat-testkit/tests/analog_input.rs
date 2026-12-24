@@ -1,5 +1,5 @@
-//! An analog input through the cycle: a number whose value moves in every period. Its device
-//! exists only in this test: no terminal driver declares one yet.
+//! An analog input through the cycle: its counts are a number. Its device exists only in this
+//! test: no terminal driver declares one yet.
 
 use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::{
@@ -35,7 +35,6 @@ impl Factory for GaugeFactory {
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
             let counts = binder.target(entry, TargetKind::NumberIn, Value::Number(0))?;
-            binder.moves_every_period(counts);
             binder.limit(counts, Quantity::Value, RANGE);
         }
         Ok(Box::new(Gauge))
@@ -106,17 +105,6 @@ fn a_function_reads_the_counts_an_exchange_carried_and_nothing_when_none_did() {
 }
 
 #[test]
-fn the_counts_are_in_the_state_of_every_period_and_a_change_of_them_is_not_an_event() {
-    let mut rig = gauge();
-    for counts in [100, 200] {
-        set(&rig, counts);
-        rig.step();
-        assert_eq!(rig.reading(LEVEL).value, Value::Number(counts.into()));
-    }
-    assert!(rig.changes(LEVEL).is_empty());
-}
-
-#[test]
 fn a_command_to_an_analog_input_is_rejected_as_read_only() {
     let mut rig = gauge();
     rig.step();
@@ -132,6 +120,5 @@ fn an_analog_input_is_described_with_the_range_its_device_states() {
     let description = &rig.port.description;
     let level = &description.targets[usize::from(description.target(LEVEL).unwrap())];
     assert_eq!(level.kind, TargetKind::NumberIn);
-    assert!(level.moves_every_period);
     assert_eq!(level.limits_of(Quantity::Value), Some(RANGE));
 }

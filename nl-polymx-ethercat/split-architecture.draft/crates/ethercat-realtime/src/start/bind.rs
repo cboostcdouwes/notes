@@ -118,10 +118,32 @@ impl<'a, W> Binder<'a, W> {
                 limits: Vec::new(),
                 unit: None,
                 fault_codes: &[],
-                moves_every_period: false,
+                part_of: None,
             },
             initial,
         ))
+    }
+
+    /// Declares a further target of the device as a part of one it declared: named
+    /// `<whole>.<part>` and described as belonging to it. For what a signal of the configuration
+    /// brings with it beyond its own target, such as a sensor's grade of its measurement.
+    pub fn part_of(&mut self, whole: Local, part: &str, kind: TargetKind, initial: Value) -> Local {
+        let of = self.own[usize::from(whole)];
+        let name = format!("{}.{part}", self.targets[usize::from(of)].name);
+        self.declare(
+            TargetInfo {
+                name,
+                kind,
+                origin: Origin::Wired,
+                device: Some(self.position),
+                features: Vec::new(),
+                limits: Vec::new(),
+                unit: None,
+                fault_codes: &[],
+                part_of: Some(of),
+            },
+            initial,
+        )
     }
 
     /// States the limits of one quantity of a declared target, in the target's unit. The cycle
@@ -137,13 +159,6 @@ impl<'a, W> Binder<'a, W> {
         self.targets[usize::from(id)].fault_codes = codes;
     }
 
-    /// States that a declared target's value moves in every period, as an analog input's counts
-    /// do with noise: the cycle sends no change event for it.
-    pub fn moves_every_period(&mut self, target: Local) {
-        let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].moves_every_period = true;
-    }
-
     /// States the unit of a declared target's values.
     pub fn unit(&mut self, target: Local, unit: &'static str) {
         let id = self.own[usize::from(target)];
@@ -156,17 +171,18 @@ impl<'a, W> Binder<'a, W> {
     /// that has no target of its own, such as an axis nothing is wired to.
     pub fn condition(&mut self, code: &str) -> Local {
         let name = format!("{}.{code}", self.label);
-        self.declare_condition(name)
+        self.declare_condition(name, None)
     }
 
-    /// Declares a condition of one of the device's targets, named after that target and `code`.
+    /// Declares a condition of one of the device's targets, named after that target and `code`
+    /// and described as a part of it.
     pub fn condition_of(&mut self, target: Local, code: &str) -> Local {
-        let of = &self.targets[usize::from(self.own[usize::from(target)])].name;
-        let name = format!("{of}.{code}");
-        self.declare_condition(name)
+        let of = self.own[usize::from(target)];
+        let name = format!("{}.{code}", self.targets[usize::from(of)].name);
+        self.declare_condition(name, Some(of))
     }
 
-    fn declare_condition(&mut self, name: String) -> Local {
+    fn declare_condition(&mut self, name: String, part_of: Option<TargetId>) -> Local {
         self.declare(
             TargetInfo {
                 name,
@@ -177,7 +193,7 @@ impl<'a, W> Binder<'a, W> {
                 limits: Vec::new(),
                 unit: None,
                 fault_codes: &[],
-                moves_every_period: false,
+                part_of,
             },
             Value::Digital(false),
         )

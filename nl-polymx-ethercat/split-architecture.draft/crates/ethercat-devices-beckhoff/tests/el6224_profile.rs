@@ -1,6 +1,6 @@
 //! Sensors that follow the IO-Link Smart Sensor Profile on an EL6224 on a simulated ring,
 //! through the cycle: several signals per port, a control signal a port's sensor takes, ports
-//! dropping out of operation, and refused machine files.
+//! dropping out of operation.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::smart_sensor::{
@@ -9,7 +9,7 @@ use ethercat_devices_iolink::smart_sensor::{
 use ethercat_devices_iolink::SimIoLinkSensor;
 use ethercat_machine_file::Families;
 use ethercat_port::Value;
-use ethercat_realtime::{Config, RealtimeConfig, SimBus, StartError, build};
+use ethercat_realtime::Config;
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 
 #[global_allocator]
@@ -70,16 +70,6 @@ fn level(rig: &Rig, name: &str) -> Option<f64> {
     }
 }
 
-fn refused_before_the_bus(machine: &str) {
-    let config = config(machine, SENSOR);
-    let (bus, sim) = SimBus::with_ring(ring_of(&SENSOR), config.period());
-    let error = build(config, bus, &RealtimeConfig::default())
-        .err()
-        .expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-    assert!(sim.sdo_writes().is_empty(), "the bus was touched");
-}
-
 /// The values written to an object of the master during the start.
 fn written(rig: &Rig, index: u16, sub: u8) -> Vec<Vec<u8>> {
     rig.sim
@@ -93,7 +83,7 @@ fn written(rig: &Rig, index: u16, sub: u8) -> Vec<Vec<u8>> {
 // -- readings --
 
 #[test]
-fn each_of_a_sensors_signals_reads_on_the_signal_wired_to_it() {
+fn each_of_a_sensors_signals_reads_on_a_target_of_its_own() {
     let mut rig = started();
     sensor(&rig, 0, |sensor| {
         sensor.channels[0].measured = Measured::Value(-1234.0);
@@ -103,8 +93,8 @@ fn each_of_a_sensors_signals_reads_on_the_signal_wired_to_it() {
     measure(&rig, 1, Measured::Value(77.0));
     rig.step();
     assert_eq!(level(&rig, "LevelA"), Some(-1234.0));
-    assert_eq!(rig.reading("NearA").value, Value::Digital(true));
-    assert_eq!(rig.reading("DoubtA").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.SSC.1").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.Uncertainty").value, Value::Digital(true));
     assert_eq!(level(&rig, "LevelB"), Some(77.0));
 
     sensor(&rig, 0, |sensor| {
@@ -112,8 +102,8 @@ fn each_of_a_sensors_signals_reads_on_the_signal_wired_to_it() {
         sensor.channels[0].uncertain = false;
     });
     rig.step();
-    assert_eq!(rig.reading("NearA").value, Value::Digital(false));
-    assert_eq!(rig.reading("DoubtA").value, Value::Digital(false));
+    assert_eq!(rig.reading("LevelA.SSC.1").value, Value::Digital(false));
+    assert_eq!(rig.reading("LevelA.Uncertainty").value, Value::Digital(false));
 }
 
 #[test]
@@ -139,7 +129,7 @@ fn a_substitute_value_reads_as_no_measurement_on_a_port_that_stays_in_operation(
 }
 
 #[test]
-fn a_sensor_with_several_channels_reads_each_channel_on_its_own_signal() {
+fn a_sensor_with_several_channels_reads_each_channel_on_a_target_of_its_own() {
     let wide = ProfileSensor {
         input: Input::Pdi144Msdc48_3,
         output: None,
@@ -147,12 +137,7 @@ fn a_sensor_with_several_channels_reads_each_channel_on_its_own_signal() {
         ..SENSOR
     };
     let (devices, _) = PROFILED.split_once("[signal.").unwrap();
-    let machine = format!(
-        "{devices}\
-         [signal.First]\ndevice = 1\nport = 1\nsignal = \"MDC1\"\n\
-         [signal.Third]\ndevice = 1\nport = 1\nsignal = \"MDC3\"\n\
-         [signal.ThirdNear]\ndevice = 1\nport = 1\nsignal = \"SSC3.2\"\n"
-    );
+    let machine = format!("{devices}[signal.Wide]\ndevice = 1\nport = 1\n");
     let mut rig = Rig::new(config(&machine, wide), ring_of(&wide));
     sensor(&rig, 1, |sensor| {
         sensor.channels[0].measured = Measured::Value(100_000.0);
@@ -160,9 +145,9 @@ fn a_sensor_with_several_channels_reads_each_channel_on_its_own_signal() {
         sensor.channels[2].switching = [false, true];
     });
     rig.step();
-    assert_eq!(level(&rig, "First"), Some(100_000.0));
-    assert_eq!(level(&rig, "Third"), Some(-300_000.0));
-    assert_eq!(rig.reading("ThirdNear").value, Value::Digital(true));
+    assert_eq!(level(&rig, "Wide"), Some(100_000.0));
+    assert_eq!(level(&rig, "Wide.MDC3"), Some(-300_000.0));
+    assert_eq!(rig.reading("Wide.SSC3.2").value, Value::Digital(true));
 }
 
 // -- control signals --
@@ -172,16 +157,16 @@ fn a_control_signal_reaches_the_sensor_of_its_own_port_only() {
     let mut rig = started();
     measure(&rig, 0, Measured::Value(10.0));
     measure(&rig, 1, Measured::Value(20.0));
-    rig.command("OffA", Value::Digital(true));
+    rig.command("LevelA.CSC", Value::Digital(true));
     rig.steps(2);
     assert!(sensor(&rig, 0, |sensor| sensor.disabled(0)));
     assert!(!sensor(&rig, 1, |sensor| sensor.disabled(0)));
-    assert_eq!(rig.reading("OffA").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.CSC").value, Value::Digital(true));
     assert_eq!(level(&rig, "LevelA"), None);
     assert_eq!(level(&rig, "LevelB"), Some(20.0));
 
-    rig.command("OffA", Value::Digital(false));
-    rig.command("OffB", Value::Digital(true));
+    rig.command("LevelA.CSC", Value::Digital(false));
+    rig.command("LevelB.CSC", Value::Digital(true));
     rig.steps(2);
     assert_eq!(level(&rig, "LevelA"), Some(10.0));
     assert_eq!(level(&rig, "LevelB"), None);
@@ -197,11 +182,7 @@ fn a_sensor_with_a_control_signal_gets_an_output_pdo_per_port_and_one_without_ge
         output: None,
         ..SENSOR
     };
-    let machine = PROFILED
-        .replace("[signal.OffA]", "[signal.SecondA]")
-        .replace("[signal.OffB]", "[signal.SecondB]")
-        .replace("signal = \"CSC\"", "signal = \"SSC.2\"");
-    let mut rig = Rig::new(config(&machine, reading_only), ring_of(&reading_only));
+    let mut rig = Rig::new(config(PROFILED, reading_only), ring_of(&reading_only));
     rig.step();
     assert!(written(&rig, 0x1C12, 0x00).is_empty());
     assert!(written(&rig, 0x1600, 0x00).is_empty());
@@ -214,38 +195,19 @@ fn a_port_out_of_operation_reads_no_measurement_and_its_levels_go_stale() {
     let mut rig = started();
     sensor(&rig, 0, |sensor| sensor.channels[0].switching = [true, false]);
     rig.step();
-    let near = rig.reading("NearA");
+    let near = rig.reading("LevelA.SSC.1");
     rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.unplug(0));
     rig.steps(2);
     assert_eq!(level(&rig, "LevelA"), None);
-    assert_eq!(rig.reading("NearA").value, near.value);
-    assert_eq!(rig.reading("NearA").fresh_at, near.fresh_at);
-    for signal in ["LevelA", "NearA", "DoubtA", "OffA"] {
-        assert_eq!(rig.edges(&format!("{signal}.out_of_operation")), (1, 0), "{signal}");
-    }
+    assert_eq!(rig.reading("LevelA.SSC.1").value, near.value);
+    assert_eq!(rig.reading("LevelA.SSC.1").fresh_at, near.fresh_at);
+    assert_eq!(rig.edges("LevelA.out_of_operation"), (1, 0));
     assert_eq!(rig.edges("LevelB.out_of_operation"), (0, 0));
 
     rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.plug(0));
     rig.step();
-    assert!(rig.reading("NearA").fresh_at > near.fresh_at);
-    assert_eq!(rig.edges("NearA.out_of_operation"), (1, 1));
-}
-
-// -- machine file --
-
-#[test]
-fn a_signal_naming_none_of_a_sensors_several_signals_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&PROFILED.replace("port = 1\nsignal = \"MDC\"", "port = 1"));
-}
-
-#[test]
-fn a_signal_naming_a_signal_the_sensor_does_not_have_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&PROFILED.replace("signal = \"SSC.1\"", "signal = \"SSC.3\""));
-}
-
-#[test]
-fn two_signals_wired_to_one_signal_of_a_port_are_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&PROFILED.replace("signal = \"SSC.1\"", "signal = \"MDC\""));
+    assert!(rig.reading("LevelA.SSC.1").fresh_at > near.fresh_at);
+    assert_eq!(rig.edges("LevelA.out_of_operation"), (1, 1));
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --
@@ -257,8 +219,8 @@ fn periods_with_readings_commands_and_ports_dropping_out_dont_allocate() {
     for period in 0..300u32 {
         measure(&rig, (period % 2) as usize, Measured::Value(f64::from(period) - 150.0));
         match period % 50 {
-            5 => drop(rig.send("OffA", Value::Digital(true))),
-            15 => drop(rig.send("OffA", Value::Digital(false))),
+            5 => drop(rig.send("LevelA.CSC", Value::Digital(true))),
+            15 => drop(rig.send("LevelA.CSC", Value::Digital(false))),
             25 => rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.unplug(1)),
             35 => rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.plug(1)),
             _ => {}

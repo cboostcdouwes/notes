@@ -24,7 +24,7 @@ fn one_input() -> (Port, CycleEnd) {
         limits: vec![],
         unit: None,
         fault_codes: &[],
-        moves_every_period: false,
+        part_of: None,
     };
     let description = Description {
         machine: "one input".into(),

@@ -83,6 +83,27 @@ async fn following_starts_with_the_present_reading_and_tells_each_change_once() 
 }
 
 #[tokio::test]
+async fn readings_asked_for_together_are_of_one_published_state_with_its_period() {
+    let (clients, cycle, _sim) = machine();
+    let mut client = clients.client();
+    let lit = lamp(&clients, 1);
+    let id = client.command(lit, ON).await.unwrap();
+    let applied_in = loop {
+        if let Some(Message::Outcome { id: of, period, .. }) = client.next().await
+            && of == id
+        {
+            break period;
+        }
+    };
+    let nobodys = clients.description().targets.len() as TargetId;
+    let (period, readings) = clients.readings(&[lit, lamp(&clients, 0), nobodys]);
+    let values: Vec<_> = readings.iter().map(|reading| reading.map(|reading| reading.value)).collect();
+    assert_eq!(values, [Some(ON), Some(OFF), None]);
+    assert!(period >= applied_in, "{period} before {applied_in}");
+    stop(cycle);
+}
+
+#[tokio::test]
 async fn a_client_is_told_nothing_it_did_not_ask_for() {
     let (clients, cycle, _sim) = machine();
     let (mut watches, mut acts) = (clients.client(), clients.client());

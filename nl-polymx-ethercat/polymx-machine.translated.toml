@@ -85,109 +85,49 @@ hold_ms = 1000
 [signal.Distance0]
 device = 7
 port = 0
-signal = "distance"
-
-[signal.Distance0Quality]
-device = 7
-port = 0
-signal = "quality"
 
 [signal.Distance1]
 device = 7
 port = 1
-signal = "distance"
-
-[signal.Distance1Quality]
-device = 7
-port = 1
-signal = "quality"
 
 [signal.Distance2]
 device = 7
 port = 2
-signal = "distance"
-
-[signal.Distance2Quality]
-device = 7
-port = 2
-signal = "quality"
 
 [signal.FB_EStop_S11]
 device = 9
 state = "0xF188:0F"
 diag = "0xF18C:0F"
 
-[signal.FB_EStop_S11_AtStop]
-device = 9
-state = "0xF188:0F"
-diag = "0xF18C:0F"
-at_stop = true
-
 [signal.FB_EStop_S12]
 device = 9
 state = "0xF188:10"
 diag = "0xF18C:10"
-
-[signal.FB_EStop_S12_AtStop]
-device = 9
-state = "0xF188:10"
-diag = "0xF18C:10"
-at_stop = true
 
 [signal.FB_EStop_S15]
 device = 9
 state = "0xF188:11"
 diag = "0xF18C:11"
 
-[signal.FB_EStop_S15_AtStop]
-device = 9
-state = "0xF188:11"
-diag = "0xF18C:11"
-at_stop = true
-
 [signal.FB_EStop_S16]
 device = 9
 state = "0xF188:12"
 diag = "0xF18C:12"
-
-[signal.FB_EStop_S16_AtStop]
-device = 9
-state = "0xF188:12"
-diag = "0xF18C:12"
-at_stop = true
 
 [signal.FB_EStop_Robot]
 device = 9
 state = "0xF188:13"
 diag = "0xF18C:13"
 
-[signal.FB_EStop_Robot_AtStop]
-device = 9
-state = "0xF188:13"
-diag = "0xF18C:13"
-at_stop = true
-
 [signal.FB_LightCurtain]
 device = 9
 state = "0xF188:14"
 diag = "0xF18C:14"
 
-[signal.FB_LightCurtain_AtStop]
-device = 9
-state = "0xF188:14"
-diag = "0xF18C:14"
-at_stop = true
-
 [signal.FB_Door]
 device = 9
 state = "0xF188:15"
 diag = "0xF18C:15"
-
-[signal.FB_Door_AtStop]
-device = 9
-state = "0xF188:15"
-diag = "0xF18C:15"
-at_stop = true
 
 [signal.Light1]
 device = 10

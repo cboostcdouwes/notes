@@ -276,7 +276,7 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
     assert!(description.ring_mismatches.is_empty());
     let period = rig.state.as_ref().unwrap().period;
     for target in &description.targets {
-        if target.device.is_none() || target.name.ends_with("_AtStop") {
+        if target.device.is_none() || target.name.ends_with(&at_stop("")) {
             continue;
         }
         assert_eq!(

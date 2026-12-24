@@ -140,8 +140,7 @@ The port is the one interface between the realtime part and a front end. It has 
 cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
 outcome to the client that sent the command, are that front end's work.
 
-How the threads communicate. The front end's parts are in *The front end*; its gRPC transport is not built and
-is drawn dashed.
+How the threads communicate. The front end's parts are in *The front end*.
 
 ![](server-communication.svg)
 
@@ -191,7 +190,7 @@ pub struct TargetInfo {
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<&'static str>,     // an axis's length unit, a measurement's unit
     pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
-    pub moves_every_period: bool,       // as an analog input's counts: no change of it is an event
+    pub part_of: Option<TargetId>,      // the target it belongs to: an axis for its condition, a sensor for its further signals
 }
 
 pub enum TargetKind {
@@ -392,8 +391,13 @@ For the port as a whole:
   machine does not depend on a command arriving.
 - A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
   moves every cycle is not reported as changes; a client reads it from the state. A position and a measured
-  value are such values by their kind. A number is one where its device says so, as for an analog input's
-  counts, which have no kind of their own: they are numbers.
+  value are such values. Every change of a number is an event, an analog input's counts included: they have
+  no kind of their own.
+- A target can be a part of another, which the description states (`part_of`) and its name shows: a part is
+  named `<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the
+  sensor's first signal carries that name, and its further signals and its condition are parts of it, such
+  as `Distance0.quality` and `Distance0.out_of_operation`. A safety block's copy from the moment of the last
+  stop is a part of the block, `<block>.at_stop`, on a safety controller that has a stop trigger.
 
 ## The front end
 
@@ -1030,7 +1034,8 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   What a value means is the machine's, as a conversion. See *Conversions*.
 - **Names are not the driver's.** A device declares one target per signal wired to it, and the conditions it
   can report, such as a fault. A condition is a target that is read like a digital input and is true while it
-  lasts. What a target is called comes from the machine.
+  lasts. What a target is called comes from the machine. Only a part's own name is the driver's: what a
+  signal brings with it beyond its own target is named `<signal>.<part>` and described as a part of it.
 - **A device refuses the start itself.** A configuration it cannot take is refused before the bus is
   touched. A process image it cannot work with is refused during start-up.
 - **What the machine states meets what the drive can do.** The machine states a rotary axis, a kept
@@ -1043,8 +1048,10 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   keep a front end's requests waiting; a device that does not answer delays the other transfers by the bus's
   mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told.
 - **An IO-Link sensor's driver runs in the realtime part too**, behind the driver of its master. A sensor
-  states its signals; a measurement is a floating point number or none; a sensor's own grade of its reading
-  is a signal of its own.
+  states its signals; a measurement is a floating point number or none. A machine wires one signal to the
+  sensor's port and so names the sensor: the sensor's first signal is that target, and each further one, such
+  as a sensor's own grade of its reading, is a part of it under the sensor's name for it. A machine cannot
+  leave one of a sensor's signals out or give it another name.
 - **A simulated device per model**, written from the device's manual and not from its driver, refuses what
   the real device refuses. See *Testing without hardware*.
 - **Adding a driver changes no code of the generic server.**

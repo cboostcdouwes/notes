@@ -63,9 +63,14 @@ impl<M: BusMailbox> MailboxServer<M> {
         loop {
             match self.end.requests.try_recv() {
                 Ok(request) => {
-                    let reply = self
-                        .bus
-                        .sdo_read(request.device, request.index, request.sub);
+                    let (device, index, sub) = (request.device, request.index, request.sub);
+                    let reply = match &request.write {
+                        Some(data) => {
+                            let written = self.bus.sdo_write(device, index, sub, data);
+                            written.map(|()| Vec::new())
+                        }
+                        None => self.bus.sdo_read(device, index, sub),
+                    };
                     // The requester may have given up waiting; its reply then has no reader.
                     let _ = request.reply.send(reply);
                     served = Served::Something;

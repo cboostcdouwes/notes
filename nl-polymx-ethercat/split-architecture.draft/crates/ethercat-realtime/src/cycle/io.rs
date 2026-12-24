@@ -91,8 +91,6 @@ pub(crate) struct Target {
     pub binding: Binding,
     /// Its value is the server's own state and so always known.
     pub always_known: bool,
-    /// Its value moves in every period: no change of it is an event.
-    pub moves_every_period: bool,
     /// The limits of its quantities as the description shows them.
     pub limits: Box<[(Quantity, Limits)]>,
     /// Its conversion, with the limits its driver gets.

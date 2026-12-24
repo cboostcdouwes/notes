@@ -79,9 +79,17 @@ impl Clients {
         &self.shared.description
     }
 
-    /// Reads of the devices' objects, outside the cycle.
+    /// Reads and writes of the devices' objects, outside the cycle.
     pub fn mailbox(&self) -> &Mailbox {
         &self.shared.mailbox
+    }
+
+    /// The readings of these targets in the latest published state, all of that one state, with
+    /// its period. `None` for a target nobody has.
+    pub fn readings(&self, targets: &[TargetId]) -> (u64, Vec<Option<Reading>>) {
+        let state = self.shared.state();
+        let of = |target: &TargetId| self.shared.reading(*target, &state.readings);
+        (state.period, targets.iter().map(of).collect())
     }
 
     pub fn client(&self) -> Client {

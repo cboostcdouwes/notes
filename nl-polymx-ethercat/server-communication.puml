@@ -3,7 +3,6 @@
 ' Read from split-architecture.draft/crates: ethercat-port/src/{channels,mailbox}.rs,
 ' ethercat-realtime/src/cycle/mod.rs, runtime/{mod,mailbox,device_mail}.rs, bus/{mod,ethercrab}.rs.
 ' The front end as decided on 2026-12-23 (frontend.md): ethercat-frontend/src/{pump,client}.rs.
-' Its gRPC transport is not built: dashed.
 ' Render: plantuml -tsvg server-communication.puml
 
 @startuml server-communication
@@ -34,7 +33,7 @@ rectangle "Clients" as CL #FFFFFF
 
 package "Server process" {
   package "Front end" as FE {
-    component "**gRPC transport**\none client handle per connection" as TRP #FFFFFF;line.dashed
+    component "**gRPC transport**\none client handle per call" as TRP
     component "**Client handle**, one per client\ngives commands on its caller's thread;\nan abstraction's code turns one\ncommand into several here" as CH
     component "**Pump thread**\nthe port's one reader; keeps what each\nclient asked for and gives it only that;\nnever waits" as PU
   }

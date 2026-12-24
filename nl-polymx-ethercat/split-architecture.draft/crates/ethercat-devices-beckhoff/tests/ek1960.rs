@@ -258,8 +258,23 @@ fn a_block_address_that_does_not_parse_is_refused_before_the_bus_is_touched() {
 }
 
 #[test]
-fn at_stop_without_a_stop_trigger_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("stop_trigger = true\n", ""));
+fn a_block_entry_given_to_two_signals_is_refused_before_the_bus_is_touched() {
+    refused_before_the_bus(&SAFETY.replace("\"0xF188:14\"", "\"0xF188:0F\""));
+}
+
+#[test]
+fn a_blocks_latched_copy_is_named_after_the_block_and_described_as_its_part() {
+    let rig = started_on(SAFETY, |_| ());
+    let description = &rig.port.description;
+    let block = description.target("FB_LightCurtain").unwrap();
+    let latched = description.target("FB_LightCurtain.at_stop").expect("named after the block");
+    assert_eq!(description.targets[usize::from(latched)].part_of, Some(block));
+}
+
+#[test]
+fn a_device_without_a_stop_trigger_has_no_latched_copies() {
+    let rig = started_on(&SAFETY.replace("stop_trigger = true\n", ""), |_| ());
+    assert_eq!(rig.port.description.target("FB_LightCurtain.at_stop"), None);
 }
 
 #[test]
@@ -278,7 +293,7 @@ fn a_second_stop_trigger_on_the_device_is_refused_before_the_bus_is_touched() {
 
 #[test]
 fn an_unknown_key_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&SAFETY.replace("at_stop = true", "at_stop = true\nlatched = true"));
+    refused_before_the_bus(&SAFETY.replace("stop_trigger = true", "stop_trigger = true\nlatched = true"));
     refused_before_the_bus(&SAFETY.replace("outputs = 8", "outputs = 8\nblocks = 2"));
 }
 
@@ -351,11 +366,11 @@ fn a_falling_trigger_latches_the_blocks_into_the_at_stop_targets_and_raises_stop
     trip(&mut rig, (SAFE, 0x0001));
     let stopped_at = period(&rig);
     rig.steps(3);
-    assert_eq!(block(&rig, "FB_LightCurtain_AtStop"), status(SAFE, 0x0001));
-    assert_eq!(block(&rig, "FB_EStop_S11_AtStop"), status(RUN, 0));
+    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(SAFE, 0x0001));
+    assert_eq!(block(&rig, "FB_EStop_S11.at_stop"), status(RUN, 0));
     // Fresh as of the period the trigger fell, which dates the latch.
     assert_eq!(
-        rig.reading("FB_LightCurtain_AtStop").fresh_at,
+        rig.reading("FB_LightCurtain.at_stop").fresh_at,
         Some(stopped_at)
     );
     assert_eq!(rig.edges(STOP), (1, 0));
@@ -368,7 +383,7 @@ fn later_block_changes_do_not_alter_the_latched_values() {
     ek1960(&rig, |sim| sim.set_block(LIGHT_CURTAIN, START, 0x0002));
     rig.steps(2);
     assert_eq!(block(&rig, "FB_LightCurtain"), status(START, 0x0002));
-    assert_eq!(block(&rig, "FB_LightCurtain_AtStop"), status(SAFE, 0));
+    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(SAFE, 0));
 }
 
 #[test]
@@ -390,9 +405,9 @@ fn a_newer_stop_replaces_the_latched_values() {
     });
     rig.step();
     trip(&mut rig, (4, 0x0003));
-    assert_eq!(block(&rig, "FB_LightCurtain_AtStop"), status(4, 0x0003));
+    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(4, 0x0003));
     assert_eq!(
-        rig.reading("FB_LightCurtain_AtStop").fresh_at,
+        rig.reading("FB_LightCurtain.at_stop").fresh_at,
         Some(period(&rig))
     );
     assert_eq!(rig.edges(STOP), (2, 1));
@@ -402,8 +417,8 @@ fn a_newer_stop_replaces_the_latched_values() {
 fn a_trigger_low_from_the_first_exchange_records_no_stop() {
     let mut rig = started_on(SAFETY, |sim| sim.set_block(LIGHT_CURTAIN, SAFE, 0));
     rig.steps(3);
-    assert_eq!(block(&rig, "FB_LightCurtain_AtStop"), status(0, 0));
-    assert_eq!(rig.reading("FB_LightCurtain_AtStop").fresh_at, None);
+    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(0, 0));
+    assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
     assert_eq!(rig.edges(STOP), (0, 0));
 }
 
@@ -413,7 +428,7 @@ fn a_trigger_that_rises_or_stays_records_nothing() {
     rig.step();
     ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
     rig.steps(2);
-    assert_eq!(rig.reading("FB_LightCurtain_AtStop").fresh_at, None);
+    assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
     assert_eq!(rig.edges(STOP), (0, 0));
 }
 
@@ -448,7 +463,7 @@ fn an_output_command_is_carried_by_the_next_exchange() {
 #[test]
 fn a_command_to_an_input_or_a_block_is_refused_as_read_only() {
     let mut rig = running();
-    for name in ["SafetyActive", "FB_EStop_S11", "FB_EStop_S11_AtStop"] {
+    for name in ["SafetyActive", "FB_EStop_S11", "FB_EStop_S11.at_stop"] {
         assert_eq!(
             rig.command(name, Value::Digital(true)),
             Some(Outcome::Rejected(Reason::ReadOnly)),

@@ -19,29 +19,7 @@ sensors = [
 [signal.LevelA]
 device = 1
 port = 0
-signal = "MDC"
-
-[signal.NearA]
-device = 1
-port = 0
-signal = "SSC.1"
-
-[signal.DoubtA]
-device = 1
-port = 0
-signal = "Uncertainty"
-
-[signal.OffA]
-device = 1
-port = 0
-signal = "CSC"
 
 [signal.LevelB]
 device = 1
 port = 1
-signal = "MDC"
-
-[signal.OffB]
-device = 1
-port = 1
-signal = "CSC"

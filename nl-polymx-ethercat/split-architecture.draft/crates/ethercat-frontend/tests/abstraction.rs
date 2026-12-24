@@ -45,7 +45,7 @@ impl FrontTarget for Lift {
             limits: vec![(Quantity::Position, self.travel)],
             unit: None,
             fault_codes: &[],
-            moves_every_period: false,
+            part_of: None,
         }
     }
 

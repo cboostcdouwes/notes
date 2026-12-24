@@ -1,7 +1,6 @@
 ' The overview diagrams of server-architecture.md.
 ' Read from: for 0.0.5, old/ethercat-server-split-architecture-proposal.overview-0.0.5.md (In short);
-' for the crates, split-architecture.draft/crates/*/Cargo.toml; the gRPC crate is decided and not built;
-' for the start, split-architecture.draft/crates/ethercat-machine-file/examples/clamp.rs.
+' for the crates, split-architecture.draft/crates/*/Cargo.toml; ' for the start, split-architecture.draft/crates/ethercat-machine-file/examples/clamp.rs.
 ' Only what server-architecture.md states as settled is drawn.
 ' Render: plantuml -tsvg server-overview.puml
 
@@ -85,7 +84,7 @@ package "Machine repo: one per machine" as MR {
 
 package "Generic server: the same for every machine" as GEN {
   component "**ethercat-machine-file**\nmachine file -> configuration" as MF
-  component "**ethercat-grpc**\nthe gRPC interface, served\non client handles" as GRPC #FFFFFF;line.dashed
+  component "**ethercat-grpc**\nthe gRPC interface, served\non client handles" as GRPC
   component "**ethercat-frontend**\npump thread, client handle,\nthe trait for abstractions" as FE
   component "**Device family crates**\none per vendor or device class\n\nper model: the driver\nand its simulated device" as DEV
   component "**ethercat-testkit**\na test's rig: a configuration on\na simulated ring, stepped by the test" as TK

@@ -35,6 +35,10 @@ const MAX_OUTPUT_CHANNELS: usize = u32::BITS as usize;
 /// The device's condition raised in the period the stop trigger falls, cleared when it is high
 /// again.
 const STOP: &str = "stop";
+/// The part of a block that holds the block as it was in the period the stop trigger last fell,
+/// named `<block>.at_stop`: what to read to find the cause of a stop. Every block has one on a
+/// device with a stop trigger.
+const AT_STOP: &str = "at_stop";
 
 /// A CoE object entry, written as the server logs it at start-up: `"0xF188:01"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -383,16 +387,12 @@ pub struct Ek1960Wiring {
     /// Standard signals only: the server writes the channel instead of reading it.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub output: bool,
-    /// Inputs only, at most one per device: the input whose fall marks the period the
-    /// `at_stop` blocks are latched in, for finding the cause of a stop. 0.0.5's
-    /// `[safety] trigger`.
+    /// Inputs only, at most one per device: the input whose fall marks the period every
+    /// block's `at_stop` part is latched in. 0.0.5's `[safety] trigger`.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub stop_trigger: bool,
     pub state: Option<EntryAddress>,
     pub diag: Option<EntryAddress>,
-    /// Blocks only: the block as it was in the period the stop trigger last fell.
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub at_stop: bool,
 }
 
 /// What one of the device's targets reads or drives.
@@ -402,7 +402,8 @@ enum Wired {
     Output { channel: usize },
     /// Index into the device's blocks.
     Block { block: usize },
-    /// Index into the device's blocks; latched at the stop trigger's fall.
+    /// Index into the device's blocks; latched at the stop trigger's fall. The block's
+    /// [`AT_STOP`] part.
     AtStop { block: usize },
 }
 
@@ -463,25 +464,28 @@ impl Factory for Ek1960Factory {
             }
         }
         let mut claimed = std::collections::BTreeSet::new();
-        for (block, target) in wired.iter().filter_map(|wired| match wired {
-            Wired::Block { block } => Some((*block, "live")),
-            Wired::AtStop { block } => Some((*block, "at_stop")),
-            _ => None,
-        }) {
-            let entry = block_entries[block];
-            if target == "at_stop" && trigger.is_none() {
-                errors.push(entry.error("at_stop needs a stop_trigger input on the device"));
-            }
-            for address in [blocks[block].state, blocks[block].diag] {
-                if !claimed.insert((address, target)) {
+        for (block, entry) in blocks.iter().zip(&block_entries) {
+            for address in [block.state, block.diag] {
+                if !claimed.insert(address) {
                     errors.push(entry.error(format_args!(
-                        "{address} is already given to another {target} block"
+                        "{address} is already given to another block"
                     )));
                 }
             }
         }
         if !errors.is_empty() {
             return Err(errors.join("; "));
+        }
+        if trigger.is_some() {
+            for target in 0..wired.len() {
+                let Wired::Block { block } = wired[target] else {
+                    continue;
+                };
+                let unknown = Value::SafetyBlock(BlockStatus { state: 0, diag: 0 });
+                let latched = binder.part_of(target as Local, AT_STOP, TargetKind::SafetyBlock, unknown);
+                debug_assert_eq!(usize::from(latched), wired.len());
+                wired.push(Wired::AtStop { block });
+            }
         }
         let stop = trigger.map(|_| binder.condition(STOP));
         Ok(Box::new(Ek1960 {
@@ -513,9 +517,6 @@ fn bind_signal(
     let wiring = entry.wiring();
     match (wiring.channel, wiring.state, wiring.diag) {
         (Some(channel), None, None) => {
-            if wiring.at_stop {
-                return Err(entry.error("at_stop is for blocks"));
-            }
             let output = wiring.output;
             let (direction, count) = match output {
                 true => ("outputs", config.outputs),
@@ -568,10 +569,7 @@ fn bind_signal(
                 state,
                 diag,
             });
-            wired.push(match wiring.at_stop {
-                true => Wired::AtStop { block },
-                false => Wired::Block { block },
-            });
+            wired.push(Wired::Block { block });
             Ok(None)
         }
         _ => Err(entry.error("needs either `channel` or both `state` and `diag`")),

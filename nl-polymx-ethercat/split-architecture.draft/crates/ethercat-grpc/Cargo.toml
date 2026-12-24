@@ -1,0 +1,33 @@
+[package]
+name = "ethercat-grpc"
+description = "The generic gRPC transport: one service for every machine, over the front end's client handle"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+ethercat-port.workspace = true
+ethercat-frontend.workspace = true
+derive_setters.workspace = true
+tonic = "0.12"
+prost = "0.13"
+semver = "1"
+# The stream of a `Follow` call, made of a client's messages.
+futures-util = { version = "0.3", default-features = false }
+# A reply of the mailbox is waited for on a blocking thread.
+tokio = { version = "1", default-features = false, features = ["rt"] }
+
+[build-dependencies]
+tonic-build = "0.12"
+
+[dev-dependencies]
+ethercat-realtime.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+ethercat-machine-file.workspace = true
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
+ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
+tokio = { version = "1", features = ["rt", "macros", "io-util", "time"] }
+tokio-stream = "0.1"
+# The in-memory connection between a test's client and the service.
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower = { version = "0.4", features = ["util"] }

@@ -238,8 +238,8 @@ impl<B: Bus> Cycle<B> {
         }
     }
 
-    /// Step 6: the state, and a change event for every target whose value does not move in every
-    /// period and changed as [`Value::changed`] defines it. Both carry a converted target's
+    /// Step 6: the state, and a change event for every target whose value changed as
+    /// [`Value::changed`] defines it. Both carry a converted target's
     /// value converted.
     fn publish(&mut self, period: u64, at: Instant) {
         let core = &mut *self.core.borrow_mut();
@@ -249,7 +249,7 @@ impl<B: Bus> Cycle<B> {
             if of.always_known {
                 of.reading.fresh_at = Some(period);
             }
-            if !of.moves_every_period && shown.changed(&of.reported) {
+            if shown.changed(&of.reported) {
                 self.port.changed(target as TargetId, shown, period);
             }
             of.reported = shown;

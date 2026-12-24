@@ -50,7 +50,7 @@ const PORT_STATUS_PDO: u16 = 0x1A80;
 /// The status byte of a port whose IO-Link device is in operation.
 const PORT_OPERATE: u8 = 3;
 
-/// The condition of a signal whose port is out of operation, named `<signal>.out_of_operation`.
+/// The condition of a sensor whose port is out of operation, named `<signal>.out_of_operation`.
 const OUT_OF_OPERATION: &str = "out_of_operation";
 
 /// The master's configuration.
@@ -72,15 +72,14 @@ pub struct Fitted {
     pub sensor: String,
 }
 
-/// What wires a signal to the master: a port, and which of its device's signals.
+/// What wires a signal to the master: the port its sensor is on. The signal names the sensor:
+/// its target is the sensor's first signal, and each other signal of the sensor is a target
+/// named `<signal>.<the sensor's name for it>`, described as a part of the first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Port {
     pub port: u8,
-    /// The device's name for the signal. Not needed for a device with one signal.
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub signal: Option<String>,
 }
 
 /// The model `EL6224`, with the sensor models it can be given.
@@ -138,6 +137,9 @@ impl El6224Factory {
                 )
             })?;
             let signals = sensor.signals();
+            if signals.is_empty() {
+                return Err(format!("the {} offers no signal", sensor.model()));
+            }
             let settings = sensor.settings();
             let sent = pd_octets(settings.pd_in_length);
             if sent == 0 {
@@ -158,7 +160,7 @@ impl El6224Factory {
                 inputs: inputs..inputs + sent,
                 outputs: outputs..outputs + taken,
                 wired: vec![None; signals.len()],
-                out_of_operation: Vec::new(),
+                out_of_operation: 0,
                 values: signals.iter().map(|signal| signal.kind.initial()).collect(),
                 signals,
             });
@@ -196,34 +198,26 @@ impl Factory for El6224Factory {
                 errors.push(entry.error(format_args!("port {} carries no sensor", wiring.port)));
                 continue;
             };
-            let index = match &wiring.signal {
-                Some(name) => port.signals.iter().position(|signal| signal.name == name),
-                None if port.signals.len() == 1 => Some(0),
-                None => None,
-            };
-            let Some(index) = index else {
-                let names: Vec<_> = port.signals.iter().map(|signal| signal.name).collect();
+            if port.wired[0].is_some() {
                 errors.push(entry.error(format_args!(
-                    "names none of the {}'s signals with `signal` ({})",
-                    port.sensor.model(),
-                    names.join(", ")
-                )));
-                continue;
-            };
-            if port.wired[index].is_some() {
-                errors.push(entry.error(format_args!(
-                    "{} of port {} is already wired to another signal",
-                    port.signals[index].name, wiring.port
+                    "port {} is already wired to another signal",
+                    wiring.port
                 )));
                 continue;
             }
-            let signal = port.signals[index];
-            match binder.target(entry, signal.kind.target(), signal.kind.initial()) {
-                Ok(target) => {
-                    if let Some(unit) = signal.unit {
-                        binder.unit(target, unit);
+            let (first, others) = port.signals.split_first().expect("fitted with a signal");
+            match binder.target(entry, first.kind.target(), first.kind.initial()) {
+                Ok(sensor) => {
+                    port.wired[0] = Some(sensor);
+                    for (wired, signal) in port.wired[1..].iter_mut().zip(others) {
+                        let part = signal.kind.target();
+                        *wired = Some(binder.part_of(sensor, signal.name, part, signal.kind.initial()));
                     }
-                    port.wired[index] = Some(target);
+                    for (target, signal) in port.wired.iter().zip(&port.signals) {
+                        if let (Some(target), Some(unit)) = (target, signal.unit) {
+                            binder.unit(*target, unit);
+                        }
+                    }
                 }
                 Err(error) => errors.push(error),
             }
@@ -232,16 +226,10 @@ impl Factory for El6224Factory {
             return Err(errors.join("; "));
         }
         for port in &mut ports {
-            port.out_of_operation = port
-                .wired
-                .iter()
-                .flatten()
-                .map(|target| binder.condition_of(*target, OUT_OF_OPERATION))
-                .collect();
-            if port.out_of_operation.is_empty() {
-                let code = format!("port_{}.{OUT_OF_OPERATION}", port.port);
-                port.out_of_operation.push(binder.condition(&code));
-            }
+            port.out_of_operation = match port.wired[0] {
+                Some(sensor) => binder.condition_of(sensor, OUT_OF_OPERATION),
+                None => binder.condition(&format!("port_{}.{OUT_OF_OPERATION}", port.port)),
+            };
         }
         Ok(Box::new(El6224 { ports }))
     }
@@ -258,11 +246,11 @@ struct FittedPort {
     /// The port's output process data in the output image; empty for a device that takes no
     /// signal.
     outputs: Range<usize>,
-    /// The target of each signal; `None` for one no signal is wired to.
+    /// The target of each signal; `None` where no signal is wired to the port.
     wired: Vec<Option<Local>>,
-    /// Raised while the port's status byte doesn't read "operate": one per wired signal, named
-    /// after it, or one named after the port where nothing is wired.
-    out_of_operation: Vec<Local>,
+    /// Raised while the port's status byte doesn't read "operate": named after the signal wired
+    /// to the port, or after the port where none is.
+    out_of_operation: Local,
     /// The value of each signal: what the device sent last, and what it is to take.
     values: Vec<Value>,
 }
@@ -384,12 +372,10 @@ impl Device for El6224 {
             if operating {
                 port.sensor.decode(&inputs[port.inputs.clone()], &mut port.values);
             }
-            for condition in &port.out_of_operation {
-                if operating {
-                    io.clear(*condition);
-                } else {
-                    io.raise(*condition);
-                }
+            if operating {
+                io.clear(port.out_of_operation);
+            } else {
+                io.raise(port.out_of_operation);
             }
             let signals = port.signals.iter().zip(&port.wired).zip(&port.values);
             for ((signal, target), value) in signals {

@@ -24,7 +24,7 @@ impl Config {
             limits: Vec::new(),
             unit: None,
             fault_codes: &[],
-            moves_every_period: false,
+            part_of: None,
         });
         self.initial.push(initial.value());
         self.bindings.push(Binding {

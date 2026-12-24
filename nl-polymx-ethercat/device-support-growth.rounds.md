@@ -1978,3 +1978,38 @@ claim of it in the trial and built nothing.
 your words: "I mostly meant the wait location as a machine configuration option, some machines may find that
 potentially useful." The entry in `server-architecture.unsettled.md`, section 8, now has that as the postponed
 option, and the second exchange as that session's own later idea.
+
+**A fix for the fixes log (2026-12-24).** You: "One issue that the new design fixes is that commands to devices
+would not take effect deterministically within cycles, is that already in the design fixes document?" It was
+not; a row is added to `redesign-fixes.md`, under *Found during the redesign* until you say which group.
+
+**The flag removed; the declared tie built; questions on moves (2026-12-24).** You, on the description field in
+the gRPC draft: "I'm not sure this is needed, as some devices could now report more than once per period. I'll
+get to the other points in a moment." Then: "Yes, remove `moves_every_period` everywhere." and: "Go for the
+declared tie in the description with the naming rule. How do drivers execute `Move*` commands on the bus? Is
+there a special PDO for commands? Doesn't a speed setting in the debug panel already affect a running move
+command? Axes already have a speed and acelleration target, why would they need new kinds? I don't think
+commanded speed and torque need to be readable." Done: the flag is gone from the port, the cycle, the binder
+and the gRPC draft, with the test of its rule; `TargetInfo::part_of` and `Binder::part_of` are added, a
+condition of a target is a part of it, and the EL6224 takes one signal per port and declares the sensor's
+further signals as its parts. Five tests of wiring a single signal of a sensor went with the key `signal`; one
+test of the new rule was added. Answered from the trial: a move goes out in the drive's cyclic output data
+with the controlword's new set-point bit; a speed command during a move is refused as busy; an axis has no
+speed or acceleration target. Not decided: whether a move keeps its own speed and acceleration.
+
+**The gRPC interface accepted; the safety blocks (2026-12-24).** You, on a key of the translated machine file:
+"What does `at_stop` mean?" Then: "The gRPC interface is accepted, I'll do a more thorough review during the
+final design review. Add it to the draft. Is there a cleaner way to express the safety blocks?" and: "Yes,
+build the latched copy as a part". Done: every block of an EK1960 with a stop trigger has the part
+`<block>.at_stop`; the key `at_stop` and three start checks are gone; PolyMX's translation writes seven block
+entries where it wrote fourteen. The gRPC crate is built by a fork of this session; its result is recorded
+when it reports.
+
+**A block's two addresses stay (2026-12-24).** You, on Claude's open point that `block = 0x12` might replace
+the two addresses: "I believe this was tried earlier and rejected, remove it as open." Found in
+`safety-function-block-status.md`: the addressing by an entry number was dropped after the rig run of
+2026-12-03, and each block names its `state` and `diag` entries. The open point is removed.
+
+**The gRPC crate built (2026-12-24).** By a fork of this session; Claude ran the whole workspace again after
+it: 658 passed, 0 failed, 1 ignored, and the real-bus check is clean. The choices the interface left open are
+in `grpc-interface.draft/README.md`, *Settled while building*; none of them is confirmed by you yet.

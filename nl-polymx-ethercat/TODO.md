@@ -39,10 +39,10 @@
 - [x] A generic grouping of targets: dropped (2026-12-24; [spike](target-groups.spike/RESULTS.md))
 - [x] Analog counts merged into the number kinds; the gRPC draft carries the version as call metadata;
       the trial renamed to `split-architecture.draft` (2026-12-24)
-- [ ] Decide: a target's group as description only; whether a move keeps its own speed and acceleration
+- [x] A target as a part of another (`part_of`), with the naming rule; `moves_every_period` removed (2026-12-24)
+- [ ] Decide: whether a move keeps its own speed and acceleration
       ([what is not settled](server-architecture.unsettled.md), section 1); before the gRPC crate
-- [ ] Review the gRPC interface draft ([machine.proto](grpc-interface.draft/machine.proto), [open points](grpc-interface.draft/README.md))
-- [ ] Front end, gRPC crate in its final form in the trial, after that review
+- [x] gRPC interface accepted and built in the trial as `ethercat-grpc` (2026-12-24; [what building settled](grpc-interface.draft/README.md)); thorough review with the final design
 - [ ] Idea: a generated description file of the machine for client authors (git hook), with the hardware setup; not worked out
 - [x] iX7NH: a changed encoder output setting restarts the drive and stops the start; the laser scanner is wired to that output (2026-12-23)
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile

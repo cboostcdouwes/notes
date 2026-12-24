@@ -201,10 +201,13 @@ top of `Value`. What holds for every drive stays in the realtime crate on purpos
 implements those rules for itself: conversions, limits, an axis's features, a move by a distance. Adding a drive
 changes no code in the core.
 
-**Changes.** A change is an event when the target's value differs from the period before. A value that moves all
-the time sends none and is read from the state: positions and measurements by their kind, and a number where
-its device says so, which the description shows (`moves_every_period`). An analog input is such a number;
-analog signals have no kind of their own. One target can have several changes in one period, in order.
+**Changes.** A changed value is an event, except for positions and measurements, which are read from the state.
+An analog signal is a plain number, so every change of an analog input's counts is an event. One target can have
+several changes in one period, in order.
+
+**Parts.** A target can be a part of another: the description states it (`part_of`), and its name is
+`<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the sensor's further
+signals and its condition are its parts, such as `Distance0.quality`.
 
 **Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
 new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
@@ -468,4 +471,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-24, after the call-in about analog counts as numbers.
+on 2026-12-24, after the call-in about targets as parts of another.

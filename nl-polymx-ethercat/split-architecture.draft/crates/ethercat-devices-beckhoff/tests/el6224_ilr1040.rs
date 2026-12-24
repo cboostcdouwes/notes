@@ -22,7 +22,8 @@ const DISTANCE: &str = include_str!("machines/distance.toml");
 const MASTER: u16 = 1;
 /// The machine file's signals, by port.
 const SIGNALS: [&str; 3] = ["DistanceA", "DistanceB", "DistanceC"];
-const QUALITIES: [&str; 3] = ["QualityA", "QualityB", "QualityC"];
+/// Each sensor's grade of its distance, named after the sensor.
+const QUALITIES: [&str; 3] = ["DistanceA.quality", "DistanceB.quality", "DistanceC.quality"];
 
 fn families() -> Families {
     Families::new()
@@ -88,12 +89,10 @@ fn level(rig: &Rig, name: &str) -> bool {
     }
 }
 
-/// The machine file without the signals of port 2.
+/// The machine file without the signal of port 2.
 fn without_port_2() -> String {
-    let (before, rest) = DISTANCE.split_once("[signal.DistanceC]").unwrap();
-    let (_, after) = rest.split_once("[signal.QualityA]").unwrap();
-    let (kept, _) = after.split_once("[signal.QualityC]").unwrap();
-    format!("{before}[signal.QualityA]{kept}")
+    let (before, _) = DISTANCE.split_once("[signal.DistanceC]").unwrap();
+    before.to_owned()
 }
 
 /// The status byte of an ILR1040 reporting this quality in bits 2-3.
@@ -135,6 +134,20 @@ fn each_populated_port_reads_its_own_sensors_distance_and_quality() {
 }
 
 #[test]
+fn a_sensors_further_signal_and_its_condition_are_named_after_it_and_described_as_its_parts() {
+    let rig = started();
+    let description = &rig.port.description;
+    for (sensor, quality) in SIGNALS.iter().zip(QUALITIES) {
+        let whole = description.target(sensor).unwrap();
+        assert_eq!(description.targets[usize::from(whole)].part_of, None, "{sensor}");
+        for part in [quality.to_owned(), format!("{sensor}.out_of_operation")] {
+            let target = description.target(&part).expect("named after the sensor");
+            assert_eq!(description.targets[usize::from(target)].part_of, Some(whole), "{part}");
+        }
+    }
+}
+
+#[test]
 fn a_port_out_of_operation_reads_no_measurement_while_the_others_keep_reading_and_comes_back() {
     let mut rig = started();
     for port in 0..3 {
@@ -162,13 +175,13 @@ fn a_port_out_of_operation_keeps_its_last_quality_which_goes_stale() {
     let mut rig = started();
     set_sensor(&rig, 1, 500, quality_bits(2));
     rig.step();
-    let before = rig.reading("QualityB");
+    let before = rig.reading(QUALITIES[1]);
     master(&rig, |master| master.unplug(1));
     set_sensor(&rig, 1, 500, quality_bits(3));
     rig.steps(2);
-    assert_eq!(rig.reading("QualityB").value, before.value);
-    assert_eq!(rig.reading("QualityB").fresh_at, before.fresh_at);
-    assert_eq!(rig.edges("QualityB.out_of_operation"), (1, 0));
+    assert_eq!(rig.reading(QUALITIES[1]).value, before.value);
+    assert_eq!(rig.reading(QUALITIES[1]).fresh_at, before.fresh_at);
+    assert_eq!(rig.edges("DistanceB.out_of_operation"), (1, 0));
 }
 
 #[test]
@@ -187,7 +200,7 @@ fn the_quality_reads_as_the_number_in_bits_2_and_3_of_the_status_octet() {
     for quality in 0..4u8 {
         set_sensor(&rig, 0, 1, quality_bits(quality));
         rig.step();
-        assert_eq!(number(&rig, "QualityA"), i32::from(quality));
+        assert_eq!(number(&rig, QUALITIES[0]), i32::from(quality));
     }
 }
 
@@ -197,7 +210,7 @@ fn the_other_bits_of_the_status_octet_leave_the_quality_as_it_is() {
     for quality in [0, 3] {
         set_sensor(&rig, 0, 1, quality_bits(quality) | !quality_bits(3));
         rig.step();
-        assert_eq!(number(&rig, "QualityA"), i32::from(quality));
+        assert_eq!(number(&rig, QUALITIES[0]), i32::from(quality));
     }
 }
 
@@ -212,7 +225,7 @@ fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
     assert!(rig.changes.is_empty(), "{:?}", rig.changes);
     set_sensor(&rig, 0, 2, quality_bits(2));
     rig.step();
-    let quality = rig.port.description.target("QualityA").unwrap();
+    let quality = rig.port.description.target(QUALITIES[0]).unwrap();
     assert_eq!(rig.changes, [(quality, Value::Number(2))]);
 }
 
@@ -321,14 +334,8 @@ fn a_signal_on_an_unpopulated_port_is_refused_before_the_bus_is_touched() {
 }
 
 #[test]
-fn two_signals_on_one_signal_of_a_sensor_are_refused_before_the_bus_is_touched() {
-    let both_on_port_1 = "port = 1\nsignal = \"distance\"";
-    refused_before_the_bus(&DISTANCE.replace("port = 2\nsignal = \"distance\"", both_on_port_1));
-}
-
-#[test]
-fn a_signal_that_names_none_of_a_sensors_several_signals_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("port = 2\nsignal = \"distance\"", "port = 2"));
+fn two_signals_on_one_port_are_refused_before_the_bus_is_touched() {
+    refused_before_the_bus(&DISTANCE.replace("device = 1\nport = 2", "device = 1\nport = 1"));
 }
 
 #[test]
@@ -453,11 +460,9 @@ fn probes_sending(probe: &Probe) -> SimEl6224 {
     )
 }
 
-/// The machine file with probes for its sensors, their `good` on the quality signals.
+/// The machine file with probes for its sensors.
 fn probe_machine() -> String {
-    DISTANCE
-        .replace("sensor = \"ILR1040\"", "sensor = \"PROBE\"")
-        .replace("signal = \"quality\"", "signal = \"good\"")
+    DISTANCE.replace("sensor = \"ILR1040\"", "sensor = \"PROBE\"")
 }
 
 #[test]
@@ -470,8 +475,8 @@ fn a_sensor_model_defined_outside_every_crate_reads_on_the_master() {
     });
     rig.step();
     assert_eq!(measurement(&rig, "DistanceC"), Some(123_456.0));
-    assert!(level(&rig, "QualityC"));
-    assert!(!level(&rig, "QualityA"));
+    assert!(level(&rig, "DistanceC.good"));
+    assert!(!level(&rig, "DistanceA.good"));
 }
 
 #[test]
@@ -526,7 +531,7 @@ fn a_sensor_with_process_data_of_another_length_reads_on_every_port() {
     rig.step();
     for (port, name) in SIGNALS.iter().enumerate() {
         assert_eq!(measurement(&rig, name), Some(100.0 + port as f64), "{name}");
-        assert_eq!(level(&rig, QUALITIES[port]), port == 1, "{name}");
+        assert_eq!(level(&rig, &format!("{name}.good")), port == 1, "{name}");
     }
 }
 
@@ -545,11 +550,6 @@ fn a_sensor_sending_another_length_than_its_port_is_told_reads_no_measurement() 
     assert_eq!(rig.edges("DistanceA.out_of_operation"), (1, 0));
 }
 
-#[test]
-fn a_signal_naming_a_signal_the_sensor_does_not_have_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("signal = \"quality\"", "signal = \"speed\""));
-}
-
 // -- a model per port --
 
 /// The ILR1040 on port 0, the probe on port 3, nothing on the ports between.
@@ -559,10 +559,8 @@ fn mixed_machine() -> String {
         "{devices}sensors = [\n    \
              {{ port = 3, sensor = \"PROBE\" }},\n    \
              {{ port = 0, sensor = \"ILR1040\" }},\n]\n\
-         [signal.Laser]\ndevice = 1\nport = 0\nsignal = \"distance\"\n\
-         [signal.Grade]\ndevice = 1\nport = 0\nsignal = \"quality\"\n\
-         [signal.Probe]\ndevice = 1\nport = 3\nsignal = \"distance\"\n\
-         [signal.ProbeGood]\ndevice = 1\nport = 3\nsignal = \"good\"\n"
+         [signal.Laser]\ndevice = 1\nport = 0\n\
+         [signal.Probe]\ndevice = 1\nport = 3\n"
     )
 }
 
@@ -586,9 +584,9 @@ fn each_port_reads_the_model_fitted_to_it() {
     master(&rig, |master| master.sensor::<SimProbe>(3).value = -77);
     rig.step();
     assert_eq!(measurement(&rig, "Laser"), Some(1500.0));
-    assert_eq!(number(&rig, "Grade"), 3);
+    assert_eq!(number(&rig, "Laser.quality"), 3);
     assert_eq!(measurement(&rig, "Probe"), Some(-77.0));
-    assert!(level(&rig, "ProbeGood"));
+    assert!(level(&rig, "Probe.good"));
 }
 
 #[test]

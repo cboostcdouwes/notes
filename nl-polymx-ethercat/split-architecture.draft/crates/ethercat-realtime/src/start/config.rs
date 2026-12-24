@@ -109,7 +109,7 @@ impl Config {
                 limits: Vec::new(),
                 unit: None,
                 fault_codes: &[],
-                moves_every_period: false,
+                part_of: None,
             }],
             initial: vec![Value::Digital(false)],
             bindings: vec![Binding {

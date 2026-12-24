@@ -64,10 +64,9 @@ pub struct TargetInfo {
     /// What the fault codes of the target's device mean, by code: of an axis, those its
     /// reading carries as `fault_code`. Empty where the device's driver has none.
     pub fault_codes: &'static [(u32, &'static str)],
-    /// The value moves in every period, as an analog input's counts do with noise: no change
-    /// of it is an [`Event::Changed`], and a client reads it from the state.
-    // Provisional name.
-    pub moves_every_period: bool,
+    /// The target this one belongs to, which its name starts with: an axis for its condition,
+    /// a sensor's first signal for the sensor's other signals.
+    pub part_of: Option<TargetId>,
 }
 
 impl TargetInfo {
@@ -623,7 +622,7 @@ pub enum AxisRefusal {
 }
 
 /// The codes of the conditions an axis can have, the same on every drive: an axis's condition
-/// is the signal named `<axis>.<code>`. A driver declares those it can tell, and codes of its
+/// is the signal named `<axis>.<code>`, described as a part of the axis. A driver declares those it can tell, and codes of its
 /// own only for what no other drive has.
 pub mod axis_condition {
     /// The drive is in a fault.

@@ -1,5 +1,5 @@
-// Draft of the split server's generic gRPC interface (2026-12-23). Not built, not decided.
-// The same for every machine: what a machine has is in its description, not in this file.
+// The split server's generic gRPC interface. Its version is in INTERFACE_VERSION, beside this
+// file. The same for every machine: what a machine has is in its description, not in this file.
 // It carries what the generic front end's client handle offers (ethercat-frontend) and the
 // port's types (ethercat-port/src/types.rs), which are the source for every meaning below.
 
@@ -49,7 +49,7 @@ message Description {
   // Changes when the targets' names, kinds or units change.
   uint64 fingerprint = 3;
   uint64 period_us = 4;
-  // The version of this interface the server speaks, as "major.minor".
+  // The version of this interface the server speaks, as "major.minor.patch".
   string interface_version = 5;
   // Clients name a target by its name.
   repeated Target targets = 6;
@@ -76,9 +76,9 @@ message Target {
   optional string unit = 7;
   // What the fault codes of the target's device mean.
   repeated FaultCode fault_codes = 8;
-  // The value moves in every cycle, as an analog input's counts do: `Follow` gives it at most
-  // once a cycle, and what it was in between is not told.
-  bool moves_every_period = 9;
+  // The name of the target this one belongs to, which its own name starts with: an axis for
+  // its condition, a sensor for its further signals.
+  optional string part_of = 9;
 }
 
 enum Kind {
@@ -337,7 +337,7 @@ message Outcomes {
     Outcome outcome = 1;
     NotGiven not_given = 2;
   }
-  // The cycle that gave the outcome.
+  // The cycle that gave the outcome; 0 where the commands were not given.
   uint64 period = 3;
 }
 

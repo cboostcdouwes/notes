@@ -58,18 +58,6 @@ device = 1
 state = "0xF188:14"
 diag = "0xF18C:14"
 
-[signal.FB_EStop_S11_AtStop]
-device = 1
-state = "0xF188:0F"
-diag = "0xF18C:0F"
-at_stop = true
-
-[signal.FB_LightCurtain_AtStop]
-device = 1
-state = "0xF188:14"
-diag = "0xF18C:14"
-at_stop = true
-
 [signal.Lamp]
 device = 2
 channel = 0

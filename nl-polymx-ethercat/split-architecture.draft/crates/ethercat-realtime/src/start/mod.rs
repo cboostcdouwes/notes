@@ -106,7 +106,6 @@ pub fn build<B: Bus>(
                 reported: value,
                 binding,
                 always_known,
-                moves_every_period: info.moves_every_period,
                 limits: Box::default(),
                 conversion: None,
                 end: None,
@@ -273,7 +272,7 @@ pub fn build<B: Bus>(
         bring_up(&mut bus, &mut devices, &discovered)?;
     }
 
-    let reporting = targets.iter().filter(|target| !target.moves_every_period).count();
+    let reporting = targets.len();
     let description = Description {
         machine: name,
         boot_id: std::collections::hash_map::RandomState::new()

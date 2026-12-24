@@ -67,7 +67,8 @@ impl SignalKind {
 /// One thing a device offers a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signal {
-    /// The name a machine file writes for it.
+    /// The device's name for it: what its target is named after the sensor, as `<sensor>.<name>`,
+    /// unless it is the device's first signal.
     pub name: &'static str,
     pub kind: SignalKind,
     /// The unit of a measurement's value, where a source states one.
@@ -83,8 +84,10 @@ pub trait IoLinkSensor: Send + Sync + 'static {
     /// What the master is told about a port this model is fitted to.
     fn settings(&self) -> PortSettings;
 
-    /// What a device of this model offers. `values` of [`decode`](Self::decode) and
-    /// [`encode`](Self::encode) holds one value per signal, in this order.
+    /// What a device of this model offers, at least one signal. The first is what the device is
+    /// for: its target carries the name a machine gives the sensor, and the others are parts of
+    /// it. `values` of [`decode`](Self::decode) and [`encode`](Self::encode) holds one value per
+    /// signal, in this order.
     fn signals(&self) -> Vec<Signal>;
 
     /// The input process data of one exchange with a port in operation: sets the value of

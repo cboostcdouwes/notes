@@ -81,11 +81,11 @@ pub fn distance(port: usize) -> String {
 }
 /// That sensor's own grade of its distance.
 pub fn distance_quality(port: usize) -> String {
-    format!("Distance{port}Quality")
+    format!("{}.quality", distance(port))
 }
 /// A safety block's reading as of the last stop.
 pub fn at_stop(block: &str) -> String {
-    format!("{block}_AtStop")
+    format!("{block}.at_stop")
 }
 
 /// The split's machine file, what of the 0.0.5 files is a function block in the split, and
@@ -412,13 +412,7 @@ pub fn translate(
                     sensor.insert("port".into(), port.into());
                     sensor.insert("sensor".into(), "ILR1040".into());
                     fitted.push(Value::Table(sensor));
-                    for (name, signal) in [
-                        (distance(port as usize), "distance"),
-                        (distance_quality(port as usize), "quality"),
-                    ] {
-                        let wiring = [("port", port.into()), ("signal", signal.into())];
-                        signals.insert(name, on_device(&wiring));
-                    }
+                    signals.insert(distance(port as usize), on_device(&[("port", port.into())]));
                 }
                 device.insert("sensors".into(), fitted.into());
             }
@@ -434,9 +428,6 @@ pub fn translate(
                 let name = text(block, "name")?;
                 let entries = [("state", block["state"].clone()), ("diag", block["diag"].clone())];
                 signals.insert(name.into(), on_device(&entries));
-                let mut latched = entries.to_vec();
-                latched.push(("at_stop", true.into()));
-                signals.insert(at_stop(name), on_device(&latched));
             }
         }
         devices.push(device.into());
