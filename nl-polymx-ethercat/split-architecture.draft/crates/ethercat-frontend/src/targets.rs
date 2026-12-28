@@ -17,6 +17,12 @@ pub trait FrontTarget: Send + Sync {
         Vec::new()
     }
 
+    /// The group a display shows it in, where the machine wants it in one. What it is made
+    /// of and its parts are shown with it, unless they have a group of their own.
+    fn display_group(&self) -> Option<String> {
+        None
+    }
+
     /// The machine's commands that carry out a command to this target, taken by one cycle
     /// together, or why it is refused before anything is sent. Runs on the caller's thread,
     /// with the readings of the latest published state, which can be one period old.

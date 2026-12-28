@@ -104,6 +104,22 @@ button.chip { cursor: pointer; }
 .chip[data-raised="true"] { background: var(--fault-soft); color: var(--fault); font-weight: 600; }
 .chip[data-level="attention"] { background: var(--attention-soft); color: var(--attention); }
 
+.pinned { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .5rem; padding: .1rem 1rem .5rem; }
+.pinned-item {
+  display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .35rem .15rem .5rem; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg); font-size: .9rem;
+}
+.pinned-name { border: 0; background: none; padding: 0; cursor: pointer; font-weight: 550; }
+.pinned-name:hover { color: var(--accent); }
+.pinned-item .btn[aria-pressed="true"] { color: var(--attention); border-color: var(--attention); background: var(--attention-soft); font-weight: 700; }
+.pinned-item .btn[data-rejected="true"] { color: var(--fault); border-color: var(--fault); background: var(--fault-soft); }
+.pinned-item .fb { margin: 0; min-height: 0; }
+.pinned-item .fb:is([data-state="pending"], [data-state="applied"], [data-state="done"]) { display: none; }
+.pin { flex: none; border: 0; background: none; padding: 0 .1rem; cursor: pointer; color: var(--faint); font-size: 1rem; line-height: 1; opacity: .55; }
+.pin:hover, .pin:focus-visible { opacity: 1; color: var(--text); }
+.pin[aria-pressed="true"] { color: var(--attention); opacity: 1; }
+.link { border: 0; background: none; padding: 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; }
+
 #notices:empty { display: none; }
 #notices { padding: 0 1rem .5rem; display: grid; gap: .35rem; }
 .notice { padding: .45rem .7rem; border-radius: 7px; font-size: .9rem; background: var(--attention-soft); color: var(--text); border-left: 4px solid var(--attention); }
@@ -259,6 +275,13 @@ button.chip { cursor: pointer; }
   position: absolute; top: -.45rem; width: 0; height: 0; margin-left: -.4rem;
   border-left: .4rem solid transparent; border-right: .4rem solid transparent; border-top: .55rem solid var(--attention);
 }
+.travel-bar[data-aims="true"] { cursor: crosshair; touch-action: none; user-select: none; }
+.aimed-at {
+  position: fixed; z-index: 40; transform: translate(-50%, -170%); pointer-events: none; white-space: nowrap;
+  padding: .15rem .5rem; border-radius: 6px; background: var(--text); color: var(--surface);
+  font-family: var(--mono); font-size: .88rem; font-variant-numeric: tabular-nums;
+}
+.travel-scale .btn { font: inherit; color: var(--muted); border-color: var(--line); }
 .travel-scale { display: flex; justify-content: space-between; font-family: var(--mono); font-size: .78rem; color: var(--faint); margin-top: .15rem; }
 .axis-body { display: flex; flex-wrap: wrap; gap: .7rem 2.2rem; margin-top: .7rem; }
 .axis-block { flex: 1 1 auto; min-width: 0; }
@@ -307,8 +330,11 @@ button.chip { cursor: pointer; }
 .schematic-frame { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: .6rem; overflow: auto; }
 
 .inspector {
-  flex: 0 0 23rem; max-width: 100%; position: sticky; top: 9.5rem; background: var(--bg); align-self: flex-start;
+  flex: 0 0 23rem; max-width: 100%; position: sticky; top: calc(var(--top-height) + 1rem); background: var(--bg); align-self: flex-start;
+  max-height: calc(100vh - var(--top-height) - 4.6rem); overflow-y: auto;
 }
+.inspector > .w + .w { margin-top: .5rem; }
+.inspector .row.setting { flex-wrap: wrap; }
 .inspector-head { display: flex; align-items: center; margin-bottom: .4rem; color: var(--muted); font-size: .85rem; }
 .inspector-head button { margin-left: auto; }
 .inspector .w-axis .axis-read { margin-left: 0; }
@@ -358,7 +384,7 @@ dialog button { padding: .35rem .9rem; border-radius: 7px; border: 1px solid var
   .group-body { grid-template-columns: 1fr; }
   .row.setting { flex-wrap: wrap; }
   .axis-read { margin-left: 0; }
-  .inspector { position: static; flex-basis: auto; width: 100%; }
+  .inspector { position: static; flex-basis: auto; width: 100%; max-height: none; }
   .log-lines li { grid-template-columns: 1fr; gap: 0; }
   .views { padding: 0 .4rem; overflow-x: auto; }
   .ring { grid-template-columns: 1fr; }

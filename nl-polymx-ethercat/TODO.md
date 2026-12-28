@@ -54,7 +54,8 @@
 - [x] The seven questions of the [configuration proposal](machine-configuration.proposal.md) answered (2026-12-24)
 - [x] The configuration built in the trial, steps 1 to 4 (2026-12-24); proposal accepted 2026-12-28
 - [x] Stop-detection keys on the axis's signal; the audit of the trial for hand-copied facts; the debug interface `ethercat-debug-panel` with ring view and schematic (2026-12-28; [screenshots](debug-panel.screenshots/))
-- [ ] Queued (you, 2026-12-28): display groups for parts (their whole's) and for the cycle's own targets; a safety block's states as a list in the interface, if small
+- [x] Display groups for parts to any depth, the cycle's own targets and abstractions; a safety block's states as a list in the interface (2026-12-28)
+- [ ] Decide whether PolyMX's file states a display group for the 49 targets without one (`Sled`, distance sensors, safety blocks, function block signals)
 - [ ] Decide: point 4 of the debug interface's list (a function block's signals and the name in a refusal); the stale reading (1) is dropped, the condition marker (2) waits
 - [x] The flipper and sled protection rule as the function block type `collision_protection`, with a bypass (2026-12-28)
 - [ ] Confirm PolyMX's stretch for it: partly under from 506 000 to 1 204 000 um (provisional)
@@ -147,3 +148,4 @@
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)
 - [ ] Where the cycle waits (exchange first or last), as a setting of the machine ([what is not settled](server-architecture.unsettled.md), section 8)
 - [ ] Realtime setup of an industrial PC ([realtime-limits.md](realtime-limits.md))
+- [ ] Debug panel usability (you, 2026-12-28): the schematic as the first view; improvements from a walk through first-time tasks; your own points still to hear

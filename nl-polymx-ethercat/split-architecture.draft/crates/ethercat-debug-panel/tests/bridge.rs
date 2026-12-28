@@ -4,7 +4,7 @@
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
-use ethercat_debug_panel::{Machine, PanelOptions, Schematic, panel};
+use ethercat_debug_panel::{Machine, PanelOptions, Schematic, panel, view};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{ClientLimits, start};
@@ -428,7 +428,7 @@ fn drawing(svg: &str) -> PanelOptions {
 async fn a_drawing_the_program_was_given_is_served_as_it_is() {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><circle data-target="{LONE}" r="4"/></svg>"#);
     let bench = Bench::lamps(drawing(&svg));
-    assert_eq!(bench.description().await["schematic"], true);
+    assert_eq!(bench.description().await["views"][0], view::DRAWING);
     let (status, body) = bench.asked(Request::get("/api/schematic").body(Body::empty()).unwrap()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(String::from_utf8(body).unwrap(), svg);
@@ -438,7 +438,7 @@ async fn a_drawing_the_program_was_given_is_served_as_it_is() {
 #[tokio::test]
 async fn without_a_drawing_the_description_says_so_and_there_is_none_to_fetch() {
     let bench = Bench::lamps(PanelOptions::default());
-    assert_eq!(bench.description().await["schematic"], false);
+    assert_eq!(bench.description().await["views"][0], view::TARGETS);
     assert_eq!(bench.get("/api/schematic").await.0, StatusCode::NOT_FOUND);
     bench.end().await;
 }

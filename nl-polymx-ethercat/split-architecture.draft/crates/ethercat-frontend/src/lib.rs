@@ -17,5 +17,5 @@ mod client;
 mod pump;
 pub mod targets;
 
-pub use client::{Client, ClientLimits, Clients, Message, NotGiven};
+pub use client::{CYCLE_DISPLAY_GROUP, Client, ClientLimits, Clients, Message, NotGiven};
 pub use pump::{StartError, start};

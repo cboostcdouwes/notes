@@ -1096,6 +1096,20 @@ async fn the_light_lift_is_described_as_an_axis_with_the_two_lights_and_its_heig
 }
 
 #[tokio::test]
+async fn the_light_lift_its_height_the_two_lights_and_their_parts_are_shown_in_one_group() {
+    let machine = with_the_lift();
+    let group = machine.clients.display_group(machine.target(LIGHT_LIFT)).expect("the lift states a group");
+    let mut with_the_lift = vec![format!("{LIGHT_LIFT}.{POSITION}")];
+    for light in LIGHTS {
+        with_the_lift.extend([light.to_owned(), format!("{light}.{POSITION}")]);
+    }
+    for name in with_the_lift {
+        assert_eq!(machine.clients.display_group(machine.target(&name)), Some(group), "{name}");
+    }
+    machine.stop();
+}
+
+#[tokio::test]
 async fn the_light_lifts_travel_and_unit_are_what_the_machine_states_for_the_lights() {
     let machine = with_the_lift();
     let stated = LIGHTS.map(|light| machine.described(light).limits_of(Quantity::Position).unwrap());

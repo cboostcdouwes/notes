@@ -20,6 +20,7 @@ mod schematic;
 mod standing_in;
 mod words;
 
+pub use json::view;
 pub use machine::Machine;
 pub use routes::{PanelOptions, panel};
 pub use schematic::{NotServed, Refused, Schematic};

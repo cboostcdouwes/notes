@@ -3,7 +3,7 @@
 //! | Request | Answer |
 //! |---|---|
 //! | `GET /` and the page's files | The page. It fetches nothing from anywhere else. |
-//! | `GET /api/description` | The machine's description, whether this program may command, and what the drawing names that the machine lacks. |
+//! | `GET /api/description` | The machine's description, whether this program may command, the page's views in their order, and what the drawing names that the machine lacks. |
 //! | `GET /api/readings` | Server-sent events: `page` (the page's number and the machine's boot id), `readings` (what changed), `fresh` (every reading with its freshness, at an interval), `standing_in` (a toggled level's commands start or stop being applied), `ended` (the machine's server ended the stream). |
 //! | `POST /api/commands` | One group of commands; answered at its outcome. |
 //! | `POST /api/stand_in` | Toggle a level at an interval for a page, or stop. |
@@ -127,8 +127,9 @@ async fn description(State(panel): State<Arc<Panel>>) -> Response {
     let welcome = panel.machine.welcome().await.unwrap_or_default();
     *panel.function_blocks.write().expect("no holder panics") = described.function_blocks.clone();
     let described_targets: Vec<String> = described.targets.iter().map(|target| target.name.clone()).collect();
+    let views = json::views(panel.options.schematic.is_some(), described.object_access);
     let mut described = json::description(&described, &welcome, &panel.machine);
-    described["schematic"] = json!(panel.options.schematic.is_some());
+    described["views"] = json!(views);
     // What the drawing names and the machine does not have, for the page to say so.
     let lacking: Vec<&String> = match &panel.options.schematic {
         Some(schematic) => {

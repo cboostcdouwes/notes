@@ -237,10 +237,38 @@ pub enum Value {
 /// A safety function block as the safety logic reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockStatus {
-    /// 0 undefined (no data), 1 RUN, 2 STOP, 3 SAFE, 4 ERROR, 5 RESET, 6 START.
+    /// The block's state as the safety logic numbers it. [`BlockState::of`] names it; a state
+    /// only the block's own type has is a number without a name.
     pub state: u8,
     /// The block's diagnosis word.
     pub diag: u16,
+}
+
+/// The states of a safety function block that have a name, each with the number the safety
+/// logic gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
+#[non_exhaustive]
+#[repr(u8)]
+pub enum BlockState {
+    /// The safety logic gave no data.
+    Undefined = 0,
+    Run = 1,
+    Stop = 2,
+    Safe = 3,
+    Error = 4,
+    Reset = 5,
+    Start = 6,
+}
+
+impl BlockState {
+    /// The state the safety logic gives this number, where it has a name.
+    pub fn of(number: u8) -> Option<BlockState> {
+        Self::ALL.iter().copied().find(|state| state.number() == number)
+    }
+
+    pub const fn number(self) -> u8 {
+        self as u8
+    }
 }
 
 impl Value {
@@ -538,7 +566,7 @@ macro_rules! every_value {
         }
     )*};
 }
-every_value!(Quantity, TargetKind, AxisState, AxisFeature, AxisRefusal);
+every_value!(Quantity, TargetKind, AxisState, AxisFeature, AxisRefusal, BlockState);
 
 impl Value {
     /// One value of every kind.
@@ -547,7 +575,7 @@ impl Value {
         Value::Axis(AxisState::Idle),
         Value::AxisCommand(AxisCommand::Stop),
         Value::Measurement(Some(1.5)),
-        Value::SafetyBlock(BlockStatus { state: 1, diag: 2 }),
+        Value::SafetyBlock(BlockStatus { state: BlockState::Run.number(), diag: 2 }),
         Value::Number(-3),
     ];
 }
@@ -646,6 +674,9 @@ pub mod bus_target {
     /// The longest the cycle's functions took in one period within the last second, in
     /// microseconds. A measurement. It shows a slow period for a second and then lets go.
     pub const FUNCTIONS_LONGEST: &str = "bus.functions_longest";
+    /// Every name above.
+    pub const ALL: &[&str] =
+        &[EXCHANGE_FAILED, FAILED_EXCHANGES, OVERRUNS, FUNCTIONS_TIME, FUNCTIONS_LONGEST];
 }
 
 /// The codes of the conditions an axis can have, the same on every drive: an axis's condition
@@ -682,6 +713,15 @@ mod tests {
         assert_eq!(kinds(&Value::ONE_OF_EACH), <Value as strum::EnumCount>::COUNT);
         assert_eq!(kinds(&AxisCommand::ONE_OF_EACH), <AxisCommand as strum::EnumCount>::COUNT);
         assert_eq!(kinds(&Reason::ONE_OF_EACH), <Reason as strum::EnumCount>::COUNT);
+    }
+
+    #[test]
+    fn a_block_state_is_named_by_its_number_and_a_number_without_a_name_by_none() {
+        for state in BlockState::ALL {
+            assert_eq!(BlockState::of(state.number()), Some(*state));
+        }
+        let unnamed = (0..=u8::MAX).find(|number| BlockState::ALL.iter().all(|state| state.number() != *number));
+        assert_eq!(BlockState::of(unnamed.unwrap()), None);
     }
 
     #[test]

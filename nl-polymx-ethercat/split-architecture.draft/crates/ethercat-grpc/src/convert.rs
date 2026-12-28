@@ -113,13 +113,29 @@ fn value(of: port::Value) -> proto::Value {
         port::Value::AxisCommand(command) => Some(Is::AxisCommand(axis_command(command))),
         port::Value::Measurement(value) => Some(Is::Measurement(proto::Measurement { value })),
         port::Value::SafetyBlock(block) => Some(Is::SafetyBlock(proto::SafetyBlock {
-            state: block.state.into(),
+            state: block_state(block.state),
             diag: block.diag.into(),
         })),
         port::Value::Number(number) => Some(Is::Number(number)),
         _ => None,
     };
     proto::Value { is }
+}
+
+/// A safety block's state: the interface's state of the name the port has for the number,
+/// and the number itself where neither has a name for it.
+fn block_state(number: u8) -> i32 {
+    let named = match port::BlockState::of(number) {
+        Some(port::BlockState::Undefined) => proto::BlockState::Undefined,
+        Some(port::BlockState::Run) => proto::BlockState::Run,
+        Some(port::BlockState::Stop) => proto::BlockState::Stop,
+        Some(port::BlockState::Safe) => proto::BlockState::Safe,
+        Some(port::BlockState::Error) => proto::BlockState::Error,
+        Some(port::BlockState::Reset) => proto::BlockState::Reset,
+        Some(port::BlockState::Start) => proto::BlockState::Start,
+        _ => return number.into(),
+    };
+    named.into()
 }
 
 fn axis_state(of: port::AxisState) -> proto::AxisState {
@@ -296,6 +312,9 @@ mod tests {
         for of in port::AxisRefusal::ALL {
             assert_ne!(axis_refusal(*of), proto::AxisRefusal::Unspecified, "{of:?}");
         }
+        for of in port::BlockState::ALL {
+            assert!(proto::BlockState::try_from(block_state(of.number())).is_ok(), "{of:?}");
+        }
         for of in port::Value::ONE_OF_EACH {
             assert!(value(of).is.is_some(), "{of:?}");
         }
@@ -303,6 +322,28 @@ mod tests {
         for of in port::Reason::ONE_OF_EACH {
             assert_ne!(rejection(of).why, Some(unspecified.clone()), "{of:?}");
         }
+    }
+
+    /// The state a client is given for a safety block that reports this number.
+    fn state_told(number: u8) -> i32 {
+        let block = port::Value::SafetyBlock(port::BlockStatus { state: number, diag: 0 });
+        match value(block).is {
+            Some(proto::value::Is::SafetyBlock(told)) => told.state,
+            other => panic!("not a safety block: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_safety_blocks_state_keeps_the_safety_logics_number_with_or_without_a_name() {
+        for number in 0..=u8::MAX {
+            assert_eq!(state_told(number), i32::from(number));
+        }
+    }
+
+    #[test]
+    fn a_safety_blocks_state_without_a_name_is_no_state_of_the_interfaces_list() {
+        let unnamed = (0..=u8::MAX).find(|number| port::BlockState::of(*number).is_none()).unwrap();
+        assert!(proto::BlockState::try_from(state_told(unnamed)).is_err());
     }
 
     #[test]

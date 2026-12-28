@@ -6,7 +6,7 @@
 use crate::machine::Machine;
 use crate::words;
 use ethercat_grpc::proto::{
-    self, AxisFeature, AxisState, Description, Direction, Kind, Nothing, ObjectReply, Outcomes, Quantity,
+    self, AxisFeature, AxisState, BlockState, Description, Direction, Kind, Nothing, ObjectReply, Outcomes, Quantity,
     Reason, Target, TargetValue, Told, Welcome, axis_command, not_given, object_reply, outcome,
     outcomes, rejection, value,
 };
@@ -39,6 +39,14 @@ fn feature(number: i32) -> String {
 fn axis_state(number: i32) -> String {
     let state = AxisState::try_from(number).unwrap_or(AxisState::Unspecified);
     named(state.as_str_name(), "AXIS_STATE_")
+}
+
+/// A safety block's state: its name, or its number where the interface has no name for it.
+fn block_state(number: i32) -> Value {
+    match BlockState::try_from(number) {
+        Ok(state) => named(state.as_str_name(), "BLOCK_STATE_").into(),
+        Err(_) => number.into(),
+    }
 }
 
 /// The whole each target is folded under, in the targets' order: what its `part_of` names, when
@@ -138,6 +146,27 @@ fn names() -> Value {
     })
 }
 
+/// The page's views, as the page gets them named.
+pub mod view {
+    /// The machine's own drawing.
+    pub const DRAWING: &str = "schematic";
+    /// Every target, in groups.
+    pub const TARGETS: &str = "targets";
+    /// The devices in the ring's order.
+    pub const RING: &str = "ring";
+    /// The objects of the devices' dictionaries.
+    pub const OBJECTS: &str = "objects";
+}
+
+/// The views a page has, in the order of their tabs; it opens on the first. A machine's drawing
+/// comes before the list of its targets, and the objects are a view only where the server lets
+/// them be read.
+pub fn views(has_drawing: bool, object_access: bool) -> Vec<&'static str> {
+    let drawing = has_drawing.then_some(view::DRAWING);
+    let objects = object_access.then_some(view::OBJECTS);
+    drawing.into_iter().chain([view::TARGETS, view::RING]).chain(objects).collect()
+}
+
 /// The machine as the page shows it. `welcome` says whether this program may command it.
 pub fn description(description: &Description, welcome: &Welcome, machine: &Machine) -> Value {
     let devices: Vec<Value> = description
@@ -178,7 +207,7 @@ fn value(value: &proto::Value) -> Value {
         Some(value::Is::Axis(state)) => json!({ "axis": axis_state(*state) }),
         Some(value::Is::Measurement(measurement)) => json!({ "measurement": measurement.value }),
         Some(value::Is::SafetyBlock(block)) => {
-            json!({ "safety_block": { "state": block.state, "diag": block.diag } })
+            json!({ "safety_block": { "state": block_state(block.state), "diag": block.diag } })
         }
         Some(value::Is::Number(number)) => json!({ "number": number }),
         // A command is never a reading.
@@ -400,6 +429,17 @@ mod tests {
     }
 
     #[test]
+    fn a_safety_blocks_state_reaches_the_page_by_its_name_and_one_without_a_name_as_its_number() {
+        let state_told = |state: i32| {
+            let block = value::Is::SafetyBlock(proto::SafetyBlock { state, diag: 0 });
+            value(&proto::Value { is: Some(block) })["safety_block"]["state"].clone()
+        };
+        assert_eq!(state_told(BlockState::Stop.into()), json!("stop"));
+        let unnamed = (0..).find(|number| BlockState::try_from(*number).is_err()).unwrap();
+        assert_eq!(state_told(unnamed), json!(unnamed));
+    }
+
+    #[test]
     fn each_command_of_an_axis_becomes_that_command_of_the_interface() {
         use axis_command::Is;
         let command = |text: &str| {
@@ -468,16 +508,28 @@ mod tests {
 
     #[test]
     fn every_bus_target_named_by_the_port_starts_with_the_bus_prefix() {
-        let named = [
-            bus_target::FAILED_EXCHANGES,
-            bus_target::OVERRUNS,
-            bus_target::FUNCTIONS_TIME,
-            bus_target::FUNCTIONS_LONGEST,
-        ];
-        for name in named {
+        for name in bus_target::ALL {
             assert!(name.starts_with(bus_prefix()), "{name}");
         }
         assert!(bus_prefix().ends_with('.'));
+    }
+
+    #[test]
+    fn a_machines_drawing_is_the_view_a_page_opens_on() {
+        assert_eq!(views(true, false).first(), Some(&view::DRAWING));
+    }
+
+    #[test]
+    fn without_a_drawing_a_page_opens_on_the_targets_and_has_no_view_for_one() {
+        let views = views(false, false);
+        assert_eq!(views.first(), Some(&view::TARGETS));
+        assert!(!views.contains(&view::DRAWING));
+    }
+
+    #[test]
+    fn the_objects_are_a_view_only_where_the_server_lets_them_be_read() {
+        assert!(views(false, true).contains(&view::OBJECTS));
+        assert!(!views(false, false).contains(&view::OBJECTS));
     }
 
     #[test]

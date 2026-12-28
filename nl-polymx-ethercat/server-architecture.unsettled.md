@@ -324,6 +324,14 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
   explanatory?") and waits for what the protection rule's bypass needs; point 3, a safety block's states as a
   list, "could do, if it's not too much extra code"; point 6, display groups, "Do it": a part takes its whole's
   group and the cycle's own targets get one. Point 4 was explained again and is not decided.
+- **Built in the trial** (2026-12-28, by a fork; the workspace run again by Claude: 884 passed, 0 failed, 1 ignored): a part takes the
+  display group of the nearest whole that states one, to any depth; the cycle's own targets are in a group
+  of the front end's (`CYCLE_DISPLAY_GROUP`); an abstraction can state its group (`FrontTarget::display_group`).
+  A safety block's states are one list, `BlockState` in the port and an enum in the proto; a number the list
+  lacks still reaches a client as that number. **Provisional**: the group names "Light lift" and "Ring and
+  cycle"; the proto's zero value is the safety logic's own "undefined". **Left to you**: 49 of PolyMX's 152
+  targets have no group, since the file gives none (`Sled`, the distance sensors, the safety blocks, the
+  signals of function blocks).
 - **What the debug interface found hard in the gRPC interface** (the fork's list, for your decision):
   1. `Follow` tells value changes only, so a reading that goes stale is never told; the panel reads everything
      once a second beside it.

@@ -1,10 +1,10 @@
 //! The pump thread: the port's one reader. It never waits for a client or for the queue.
 
-use crate::client::{ClientLimits, Clients, Message};
+use crate::client::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, Message};
 use crate::targets::FrontTarget;
 use ethercat_port::{
     Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason,
-    State, TargetId, Updates, Value,
+    State, TargetId, TargetInfo, Updates, Value, bus_target,
 };
 use std::collections::HashMap;
 use std::io;
@@ -200,6 +200,12 @@ pub fn start(
     let Port { description, commands, updates, mailbox } = port;
     let machine_targets = description.targets.len();
     let with_front = described(&description, &targets)?;
+    let of_the_cycle = |target: &TargetInfo| {
+        bus_target::ALL.contains(&target.name.as_str()).then(|| CYCLE_DISPLAY_GROUP.to_owned())
+    };
+    let display_groups = (description.targets.iter().map(of_the_cycle))
+        .chain(targets.iter().map(|target| target.display_group()))
+        .collect();
     let shared = Arc::new(Shared {
         description: Arc::new(with_front),
         machine_targets,
@@ -217,8 +223,7 @@ pub fn start(
         ended: AtomicBool::new(false),
     });
     let (requests, requested) = std::sync::mpsc::channel();
-    let ungrouped = shared.description.targets.iter().map(|_| None).collect();
-    let clients = Clients { shared: shared.clone(), requests, display_groups: ungrouped };
+    let clients = Clients { shared: shared.clone(), requests, display_groups };
     let pump = Pump {
         follows: shared.description.targets.iter().map(|_| Vec::new()).collect(),
         shared,

@@ -2405,3 +2405,36 @@ Claude ran the workspace after it: 871 passed, 0 failed, 1 ignored. `polymx-mach
 regenerated with the block `SledFlipperProtection`. The rearranged drawing was then looked at inside the
 running panel against `polymx-server --sim`; three screenshots are added, and one text that did not fill in
 (the sled's state) is out of the drawing, since the sled's outline shows the state by its colour.
+
+**Display groups and a safety block's states built (2026-12-28).** By a fork, on "Do it." and "Could do, if
+it's not too much extra code." (132 lines added and 40 removed outside tests, so the second was not stopped).
+The fork's run and Claude's own run of the workspace after it: 884 passed, 0 failed, 1 ignored.
+Of PolyMX's 152 targets 103 have a display group; the 49 without are those the file gives none: `Sled` and
+its parts, the three distance sensors, the seven safety blocks, `EK1960-0000@9.stop`, and the signals of the
+function blocks. Provisional names picked by the fork: the groups "Light lift" and "Ring and cycle".
+
+**The user (2026-12-28):** "Can the simulated server be run to let me test the panel?" Started by Claude from
+copies of the two programs in the scratch folder: `polymx-server --sim` on 127.0.0.1:50973 and the panel on
+http://127.0.0.1:8973, with `polymx-machine.translated.toml` and the example drawing.
+
+
+**The user (2026-12-28), after trying the panel on the simulated machine:** "I think the debug tool could use
+some usability improvements, and the schematic as the first panel." Which improvements is not said. Claude
+starts a build for the schematic as the first view and for what a walk through three first-time tasks finds
+(picked by Claude: targets pinned in every view, the page remembering its state, a group's count), and asks
+the user what got in their way.
+
+**The user (2026-12-28), on what got in their way:** "Toggling things on the schematic took multiple clicks,
+the heartbeat was hard to find, I couldn't move the sled by dragging or clicking the axis, and some more I
+forgot right now." Added to the running build: one click on a writable level in the drawing switches it; an
+axis moves by a click or a drag on its travel bar, and by dragging its element in the drawing; the heartbeat
+is covered by the pinned strip. Claude named the cost to the user: on a real machine one misplaced click now
+switches a valve or starts a move.
+
+**The user (2026-12-28):** "The flipper up box is hard to click on, and the at up and at down boxes do not
+have the same size." Added to the running build: the inside of an outline and a lamp's label take the click
+(read by Claude as the cause, not confirmed); the two flipper outlines get one length and thickness about
+one joint.
+
+**The user (2026-12-28):** "The axes should have a way to send them to the end or start." Added to the
+running build: a control at each end of an axis's travel bar that moves it to that end of its travel.

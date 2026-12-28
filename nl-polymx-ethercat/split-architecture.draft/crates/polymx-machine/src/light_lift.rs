@@ -89,6 +89,10 @@ impl FrontTarget for LightLift {
         self.lights.into()
     }
 
+    fn display_group(&self) -> Option<String> {
+        Some("Light lift".into())
+    }
+
     fn commands(&self, value: Value, readings: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason> {
         let both = || Ok(self.lights.map(|light| (light, value)).into());
         match value.axis_command()? {

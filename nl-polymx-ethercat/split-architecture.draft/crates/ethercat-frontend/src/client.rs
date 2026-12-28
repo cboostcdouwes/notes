@@ -65,12 +65,15 @@ pub enum NotGiven {
     Ended,
 }
 
+/// The group the cycle's own targets ([`ethercat_port::bus_target`]) are shown in.
+pub const CYCLE_DISPLAY_GROUP: &str = "Ring and cycle";
+
 /// Makes clients. A transport holds one and makes a client per connection.
 #[derive(Clone)]
 pub struct Clients {
     pub(crate) shared: Arc<Shared>,
     pub(crate) requests: Sender<Request>,
-    /// Per target of the description, the group a transport shows it in.
+    /// Per target of the description, the group stated for the target itself.
     pub(crate) display_groups: Arc<[Option<String>]>,
 }
 
@@ -81,27 +84,34 @@ impl Clients {
         &self.shared.description
     }
 
-    /// The same clients, with the groups targets are shown in: each entry a target's name and
-    /// its group. A part without a group of its own is shown with the target it belongs to. The
-    /// groups are for a display, such as a debug panel's; nothing below the transports reads
-    /// them.
+    /// The same clients, with these groups for targets to be shown in: each entry a target's
+    /// name and its group, which replaces a group the target had. The groups are for a
+    /// display, such as a debug panel's; nothing below the transports reads them.
     pub fn with_display_groups(mut self, groups: &[(String, String)]) -> Clients {
         let targets = &self.shared.description.targets;
-        let stated = |name: &str| {
-            let found = groups.iter().find(|(target, _)| target == name);
-            found.map(|(_, group)| group.clone())
+        let stated = |(target, before): (&ethercat_port::TargetInfo, &Option<String>)| {
+            let given = groups.iter().find(|(name, _)| *name == target.name);
+            given.map(|(_, group)| group.clone()).or_else(|| before.clone())
         };
-        let of = |target: &ethercat_port::TargetInfo| {
-            let whole = target.part_of.map(|whole| &targets[usize::from(whole)]);
-            stated(&target.name).or_else(|| stated(&whole?.name))
-        };
-        self.display_groups = targets.iter().map(of).collect();
+        self.display_groups = targets.iter().zip(self.display_groups.iter()).map(stated).collect();
         self
     }
 
-    /// The group a transport shows the target in, where it has one.
+    /// The group a transport shows the target in, where it has one: the group stated for the
+    /// target, and for a part without one the group of the nearest target above it that has
+    /// one. The cycle's own targets are in [`CYCLE_DISPLAY_GROUP`], and an abstraction in the
+    /// group it states, unless [`Clients::with_display_groups`] gave another.
     pub fn display_group(&self, target: TargetId) -> Option<&str> {
-        self.display_groups.get(usize::from(target))?.as_deref()
+        let targets = &self.shared.description.targets;
+        let mut shown_with = target;
+        // No way up is longer than the number of targets, unless it goes round.
+        for _ in 0..targets.len() {
+            if let Some(group) = self.display_groups.get(usize::from(shown_with))? {
+                return Some(group);
+            }
+            shown_with = targets[usize::from(shown_with)].part_of?;
+        }
+        None
     }
 
     /// Reads and writes of the devices' objects, outside the cycle.

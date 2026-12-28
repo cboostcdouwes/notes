@@ -37,8 +37,8 @@ function measured(number) {
 }
 const words = (name) => String(name).replace(/_/g, ' ');
 
-// What a safety block's state number means, as the interface's description of the message says.
-const SAFETY_STATES = ['undefined', 'run', 'stop', 'safe', 'error', 'reset', 'start'];
+// A safety block's state in words: the interface's name for it, or its number where the interface has none.
+const blockState = (block) => (typeof block.state === 'string' ? block.state : `state ${block.state}`);
 
 // ---- what the page knows ----
 
@@ -51,7 +51,9 @@ const panel = {
   drawing: false,
   page: null,
   standing: new Map(),
-  view: 'targets',
+  pinned: [],
+  shutGroups: new Set(),
+  view: null,
   filter: '',
   activeOnly: false,
   inspected: null,
@@ -77,6 +79,7 @@ function scope() {
   };
 }
 let pageScope = scope();
+let pinnedScope = scope();
 
 function touched(name) {
   panel.dirty.add(name);
@@ -114,17 +117,37 @@ function took(told, isChange) {
   if (!same || !isChange || !before) touched(told.target);
 }
 
+// What the person keeps in this browser for a machine: lists of names, under the machine's name.
+const keptAs = (what) => `${what}:${panel.description.machine}`;
+function kept(what) {
+  try {
+    const names = JSON.parse(localStorage.getItem(keptAs(what)));
+    return Array.isArray(names) ? names.filter((name) => typeof name === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function keep(what, names) {
+  try { localStorage.setItem(keptAs(what), JSON.stringify(names)); } catch { /* a private window keeps nothing */ }
+}
+
 const isCondition = (target) => target.kind === 'digital_in' && target.virtual && target.device !== null;
 const isWritten = (target) => ['digital_out', 'number_out', 'axis'].includes(target.kind);
 const raised = (target) => isCondition(target) && levelOf(target.name) === true;
 
 // ---- giving commands ----
 
-function show(feedback, state, text) {
+/** Says beside a control what came of it. A function block named in it leads to the block's signals. */
+function show(feedback, state, text, block = null) {
   if (!feedback) return;
   clearTimeout(feedback.fading);
   feedback.dataset.state = state;
-  feedback.textContent = text;
+  const at = block && signalsOf(block).length ? text.indexOf(block) : -1;
+  if (at < 0) feedback.textContent = text;
+  else {
+    const signals = el('button', { class: 'link', type: 'button', text: block, title: 'Show its signals beside the view', onclick: () => inspectBlock(block) });
+    feedback.replaceChildren(text.slice(0, at), signals, text.slice(at + block.length));
+  }
   if (state === 'applied' || state === 'done') {
     feedback.fading = setTimeout(() => delete feedback.dataset.state, 2500);
   }
@@ -158,7 +181,7 @@ async function ask(path, body) {
 async function give(commands, feedback, what) {
   show(feedback, 'pending', 'given, waiting for its outcome…');
   const result = await ask('/api/commands', { commands });
-  show(feedback, result.outcome, inWords(result));
+  show(feedback, result.outcome, inWords(result), result.function_block);
   logged(what, result.outcome, inWords(result));
   return result;
 }
@@ -174,6 +197,72 @@ function logged(what, state, came) {
   const last = byId('log-last');
   last.textContent = `${what}   ${came}`;
   last.dataset.state = state;
+}
+
+// ---- moving an axis by pointing at where it is to go ----
+
+const moveTo = (axis, position, feedback) =>
+  give([{ target: axis.name, value: { axis_command: { move_to: { position } } } }], feedback, `${axis.name} ← move to ${whole(position)}`);
+
+/** A position along a travel as a round number, as fine as one pixel of the travel tells apart, within the limits. */
+function neat(position, perPixel, limits) {
+  const fine = perPixel > 1 && Number.isFinite(perPixel) ? 10 ** Math.floor(Math.log10(perPixel)) : 1;
+  return Math.min(limits.max, Math.max(limits.min, Math.round(position / fine) * fine));
+}
+
+/** The position a held pointer aims at, shown at the pointer. */
+const aimedAt = el('div', { class: 'aimed-at', hidden: true });
+
+/** A pointer that moved less than this many pixels on a shape of the drawing clicked it; further, it drags it. */
+const DRAG_FROM_PX = 5;
+
+/** A press on `handle` moves `axis` to the place the pointer is released at. The place is shown at
+ *  the pointer while it is held, and Esc gives the move up. `begin(down)` gives the press's
+ *  `place(event)`, the `feedback()` element its outcome is said in, and optionally `show(place or
+ *  null)`; null where there is nothing to aim from. A pointer released within `clickWithin`
+ *  pixels of where it went down is left to the click. */
+function pointsTo(handle, axis, clickWithin, begin) {
+  handle.dataset.aims = 'true';
+  handle.addEventListener('pointerdown', (down) => {
+    const press = down.button === 0 ? begin(down) : null;
+    if (!press) return;
+    const held = new AbortController();
+    let dragged = false;
+    const aim = (event) => {
+      dragged ||= Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) >= clickWithin;
+      if (!dragged) return null;
+      const to = press.place(event);
+      aimedAt.hidden = false;
+      aimedAt.textContent = [whole(to), axis.unit].filter(Boolean).join(' ');
+      aimedAt.style.left = `${event.clientX}px`;
+      aimedAt.style.top = `${event.clientY}px`;
+      press.show?.(to);
+      return to;
+    };
+    const over = () => {
+      held.abort();
+      aimedAt.hidden = true;
+      press.show?.(null);
+      if (!dragged) return;
+      // The click that ends a drag picks nothing.
+      const unpicked = (click) => click.stopImmediatePropagation();
+      handle.addEventListener('click', unpicked, { capture: true, once: true });
+      setTimeout(() => handle.removeEventListener('click', unpicked, true));
+    };
+    document.addEventListener('pointermove', aim, { signal: held.signal });
+    document.addEventListener('pointercancel', over, { signal: held.signal });
+    document.addEventListener('pointerup', (up) => {
+      const to = aim(up);
+      over();
+      if (to !== null) moveTo(axis, to, press.feedback());
+    }, { signal: held.signal });
+    document.addEventListener('keydown', (key) => {
+      if (key.key !== 'Escape') return;
+      key.stopPropagation();
+      over();
+    }, { signal: held.signal, capture: true });
+    aim(down);
+  });
 }
 
 // ---- pieces of a target ----
@@ -198,7 +287,7 @@ function valueText(target) {
   }
   if ('measurement' in value) return value.measurement === null ? ['none', null] : [measured(value.measurement), unitWords(target.unit)];
   if ('axis' in value) return [words(value.axis), null];
-  if ('safety_block' in value) return [SAFETY_STATES[value.safety_block.state] ?? `state ${value.safety_block.state}`, null];
+  if ('safety_block' in value) return [blockState(value.safety_block), null];
   return null;
 }
 
@@ -325,8 +414,24 @@ function giving(field, button, feedback, act) {
 
 // ---- a level that toggles by itself ----
 
+/** The interval a level toggles at where the person gave none. */
+const TOGGLE_EVERY_MS = 100;
+
+/** Has the program toggle a level at an interval for this page; 0 stops it. */
+async function setToggling(target, every_ms, feedback) {
+  const answer = await ask('/api/stand_in', { page: panel.page, target: target.name, every_ms });
+  if (answer.outcome === 'failed') {
+    show(feedback, 'failed', inWords(answer));
+    return;
+  }
+  if (every_ms) panel.standing.set(target.name, { every_ms, applied: null });
+  else panel.standing.delete(target.name);
+  logged(`${target.name} ← toggle by itself`, 'note', every_ms ? `every ${every_ms} ms, until stopped or this page closes` : 'stopped');
+  touched(`standing:${target.name}`), touched('standing');
+}
+
 function standIn(scoped, target, feedback) {
-  const every = el('input', { class: 'num narrow', type: 'number', min: 10, step: 10, value: 100, 'aria-label': `Toggle ${target.name} every so many milliseconds` });
+  const every = el('input', { class: 'num narrow', type: 'number', min: 10, step: 10, value: TOGGLE_EVERY_MS, 'aria-label': `Toggle ${target.name} every so many milliseconds` });
   const beat = el('span', { class: 'beat' });
   const text = el('span');
   const start = el('button', { class: 'btn small', type: 'button', text: 'Start' });
@@ -350,21 +455,54 @@ function standIn(scoped, target, feedback) {
       ? `toggling every ${on.every_ms} ms, but its commands are rejected`
       : `toggling by itself every ${on.every_ms} ms`;
   });
-  start.addEventListener('click', async () => {
-    const on = panel.standing.get(target.name);
-    const every_ms = on ? 0 : Math.max(10, Number(every.value) || 100);
-    const answer = await ask('/api/stand_in', { page: panel.page, target: target.name, every_ms });
-    if (answer.outcome === 'failed') {
-      show(feedback, 'failed', inWords(answer));
-      return;
-    }
-    if (every_ms) panel.standing.set(target.name, { every_ms, applied: null });
-    else panel.standing.delete(target.name);
-    logged(`${target.name} ← toggle by itself`, 'note', every_ms ? `every ${every_ms} ms, until stopped or this page closes` : 'stopped');
-    touched(key), touched('standing');
+  start.addEventListener('click', () => {
+    setToggling(target, panel.standing.has(target.name) ? 0 : Math.max(10, Number(every.value) || TOGGLE_EVERY_MS), feedback);
   });
   start.disabled = !panel.description.may_command;
   return { opener, row };
+}
+
+// ---- targets the person pinned: in view above every view ----
+
+function setPinned(name, on) {
+  panel.pinned = on ? [...panel.pinned, name] : panel.pinned.filter((one) => one !== name);
+  keep('pinned', panel.pinned);
+  touched('pinned');
+}
+
+function pin(scoped, target) {
+  const made = el('button', { class: 'pin', type: 'button', onclick: () => setPinned(target.name, !panel.pinned.includes(target.name)) });
+  scoped.watch(['pinned'], () => {
+    const on = panel.pinned.includes(target.name);
+    made.textContent = on ? '★' : '☆';
+    made.setAttribute('aria-pressed', String(on));
+    made.title = on ? 'Unpin' : 'Pin: keep it in view above every view';
+    made.setAttribute('aria-label', `${on ? 'Unpin' : 'Pin'} ${target.name}`);
+  });
+  return made;
+}
+
+/** A pinned target above the views: what it reads, a written level's switch and its toggling. Its name shows its widget beside the view. */
+function pinnedItem(scoped, target) {
+  const feedback = el('span', { class: 'fb', role: 'status' });
+  const isLevel = target.kind.startsWith('digital');
+  const written = target.kind === 'digital_out';
+  const name = el('button', { class: 'pinned-name', type: 'button', text: target.name, title: 'Show it beside the view', onclick: () => inspect(target.name) });
+  const toggling = written && el('button', {
+    class: 'btn quiet small', type: 'button', text: '⟳', disabled: !panel.description.may_command,
+    onclick: () => setToggling(target, panel.standing.has(target.name) ? 0 : TOGGLE_EVERY_MS, feedback),
+  });
+  if (toggling) scoped.watch([`standing:${target.name}`], () => {
+    const on = panel.standing.get(target.name);
+    toggling.setAttribute('aria-pressed', String(Boolean(on)));
+    toggling.dataset.rejected = on?.applied === false;
+    toggling.title = !on ? `Let it toggle by itself every ${TOGGLE_EVERY_MS} ms, until stopped or this page closes`
+      : `Toggles by itself every ${on.every_ms} ms${on.applied === false ? ', but its commands are rejected' : ''}: stop it`;
+    toggling.setAttribute('aria-label', `${on ? 'Stop toggling' : 'Toggle'} ${target.name} by itself`);
+  });
+  return el('span', { class: 'pinned-item' },
+    written ? levelSwitch(scoped, target, feedback) : isLevel ? lamp(scoped, target) : '', name, toggling,
+    isLevel ? '' : liveValue(scoped, target), pin(scoped, target), feedback);
 }
 
 // ---- one widget per kind of target ----
@@ -416,23 +554,28 @@ function conditionChip(scoped, target) {
 
 /** The line of one target: what it reads, and what can be given to it. What belongs under the
  *  line is put in `under`. */
+/** A written level's switch. `data-switches` names the level for what switches it from elsewhere on the page. */
+function levelSwitch(scoped, target, feedback) {
+  const flip = el('button', { class: 'switch', type: 'button', role: 'switch', disabled: !panel.description.may_command, 'aria-label': `Switch ${target.name}`, 'data-switches': target.name });
+  scoped.watch([target.name], () => flip.setAttribute('aria-checked', known(target.name) ? String(levelOf(target.name)) : 'mixed'));
+  flip.addEventListener('click', () => {
+    const to = !levelOf(target.name);
+    give([{ target: target.name, value: { digital: to } }], feedback, `${target.name} ← ${to ? 'on' : 'off'}`);
+  });
+  return flip;
+}
+
 function controlFor(scoped, target, feedback, under = []) {
-  const name = shortName(target);
+  const name = [shortName(target), pin(scoped, target)];
   const spacer = el('span', { class: 'w-spacer' });
   const may = panel.description.may_command;
   if (target.kind === 'digital_in') {
     return [lamp(scoped, target), name, spacer, liveValue(scoped, target)];
   }
   if (target.kind === 'digital_out') {
-    const flip = el('button', { class: 'switch', type: 'button', role: 'switch', disabled: !may, 'aria-label': `Switch ${target.name}` });
-    scoped.watch([target.name], () => flip.setAttribute('aria-checked', known(target.name) ? String(levelOf(target.name)) : 'mixed'));
-    flip.addEventListener('click', () => {
-      const to = !levelOf(target.name);
-      give([{ target: target.name, value: { digital: to } }], feedback, `${target.name} ← ${to ? 'on' : 'off'}`);
-    });
     const standing = standIn(scoped, target, feedback);
     under.push(standing.row);
-    return [flip, name, spacer, standing.opener, liveValue(scoped, target)];
+    return [levelSwitch(scoped, target, feedback), name, spacer, standing.opener, liveValue(scoped, target)];
   }
   if (target.kind === 'number_out') {
     const limits = target.limits.value;
@@ -449,7 +592,7 @@ function controlFor(scoped, target, feedback, under = []) {
     const diagnosis = el('span', { class: 'hint' });
     scoped.watch([target.name], () => {
       const block = valueOf(target.name)?.safety_block;
-      const word = known(target.name) && block ? SAFETY_STATES[block.state] ?? `state ${block.state}` : freshness(target.name) === 'never' ? 'never read' : '—';
+      const word = known(target.name) && block ? blockState(block) : freshness(target.name) === 'never' ? 'never read' : '—';
       state.textContent = word;
       state.dataset.state = word;
       diagnosis.textContent = known(target.name) && block ? `diagnosis 0x${block.diag.toString(16).toUpperCase().padStart(4, '0')}` : '';
@@ -470,7 +613,7 @@ function plainWidget(scoped, target) {
 }
 
 function readout(scoped, label, target) {
-  return el('span', { class: 'readout' }, el('span', { class: 'label', text: label }), liveValue(scoped, target));
+  return el('span', { class: 'readout' }, el('span', { class: 'label', text: label }), liveValue(scoped, target), pin(scoped, target));
 }
 
 function axisWidget(scoped, axis) {
@@ -503,9 +646,14 @@ function axisWidget(scoped, axis) {
   const fill = el('div', { class: 'travel-fill' });
   const end = el('div', { class: 'travel-end', hidden: true, title: 'Where its move ends' });
   const along = (value) => `${Math.min(100, Math.max(0, ((value - travel.min) / (travel.max - travel.min)) * 100))}%`;
-  const bar = hasTravel && position ? el('div', { class: 'travel' },
-    el('div', { class: 'travel-bar', role: 'img', 'aria-label': `Where ${axis.name} is in its travel` }, fill, at, end),
-    el('div', { class: 'travel-scale' }, el('span', { text: whole(travel.min) }), el('span', { text: `travel, ${axis.unit ?? 'in the drive\'s units'}` }), el('span', { text: whole(travel.max) }))) : null;
+  const moves = axis.features.includes('positioning');
+  // An end of the travel, as the limit the machine states: where the axis can be moved, a press moves it there.
+  const toEnd = (limit, called) => (moves && may
+    ? el('button', { class: 'btn quiet small', type: 'button', text: limit === 'min' ? `⇤ ${whole(travel.min)}` : `${whole(travel.max)} ⇥`, title: `Move to the ${called} of its travel`, onclick: () => moveTo(axis, travel[limit], feedback) })
+    : el('span', { text: whole(travel[limit]) }));
+  const track = el('div', { class: 'travel-bar', role: 'img', 'aria-label': `Where ${axis.name} is in its travel` }, fill, at, end);
+  const bar = hasTravel && position ? el('div', { class: 'travel' }, track,
+    el('div', { class: 'travel-scale' }, toEnd('min', 'start'), el('span', { text: `travel, ${axis.unit ?? 'in the drive\'s units'}` }), toEnd('max', 'end'))) : null;
 
   const watched = [axis.name, ...taken.map((one) => one.name)];
   scoped.watch(watched, () => {
@@ -531,17 +679,26 @@ function axisWidget(scoped, axis) {
     }
   });
 
-  const head = el('div', { class: 'axis-head' }, el('span', { class: 'w-name', text: axis.name }), state, staleTag(scoped, watched, root),
+  const head = el('div', { class: 'axis-head' }, el('span', { class: 'w-name', text: axis.name }), pin(scoped, axis), state, staleTag(scoped, watched, root),
     el('div', { class: 'axis-read' },
       position && readout(scoped, 'position', position), the('speed') && readout(scoped, 'speed', the('speed')),
       the('torque') && readout(scoped, 'torque', the('torque'))));
 
-  const moves = axis.features.includes('positioning');
   const to = numberField(travel, `A position for ${axis.name}`);
   to.placeholder = limitsHint(travel) ?? 'position';
   const go = el('button', { class: 'btn primary', type: 'button', text: 'Move to', disabled: !may });
-  giving(to, go, feedback, (number) => give([{ target: axis.name, value: { axis_command: { move_to: { position: number } } } }], feedback, `${axis.name} ← move to ${whole(number)}`));
+  giving(to, go, feedback, (number) => moveTo(axis, number, feedback));
   const span = hasTravel ? travel.max - travel.min : 1000;
+  if (bar && moves && may) {
+    track.title = 'Click or drag: move it there';
+    pointsTo(track, axis, 0, () => ({
+      place(event) {
+        const box = track.getBoundingClientRect();
+        return neat(travel.min + ((event.clientX - box.left) / box.width) * span, span / box.width, travel);
+      },
+      feedback: () => feedback,
+    }));
+  }
   const step = el('input', { class: 'num narrow', type: 'number', min: 1, step: 1, value: Math.max(1, 10 ** Math.floor(Math.log10(span / 20))), 'aria-label': `The size of a step of ${axis.name}` });
   const by = (sign) => el('button', {
     class: 'btn', type: 'button', text: sign > 0 ? '+ step' : '− step', disabled: !may,
@@ -614,18 +771,27 @@ function widget(scoped, target) {
 
 // ---- the list of targets, in groups ----
 
+/** The function block a target is a signal of, by its name; null for any other target. */
+function blockOf(target) {
+  const block = target.name.split('.')[0];
+  const named = target.name.includes('.') && panel.description.function_blocks.includes(block);
+  return named && target.device === null && target.kind !== 'axis' ? block : null;
+}
+
+const signalsOf = (block) => [...panel.targets.values()].filter((one) => !one.whole && blockOf(one) === block);
+
 function groupOf(target) {
   const description = panel.description;
   const hasAxis = target.kind === 'axis';
-  if (target.display_group) return { key: `group:${target.display_group}`, title: target.display_group, order: hasAxis ? 0 : 1 };
+  const ofTheCycle = target.name.startsWith(description.names.bus.prefix);
+  if (target.display_group) return { key: `group:${target.display_group}`, title: target.display_group, order: hasAxis ? 0 : ofTheCycle ? 5 : 1 };
   if (target.device !== null) {
     const device = description.devices[target.device];
     return { key: `device:${target.device}`, title: device?.name ?? 'Device', sub: `ring position ${target.device}`, order: hasAxis ? 0 : 2, at: target.device };
   }
   if (hasAxis) return { key: 'axes', title: 'Axes', sub: 'on no single device', order: 0, at: -1 };
-  if (target.name.startsWith(description.names.bus.prefix)) return { key: 'cycle', title: 'Ring and cycle', sub: 'every machine has these', order: 5 };
-  const block = target.name.split('.')[0];
-  if (target.name.includes('.') && description.function_blocks.includes(block)) return { key: `block:${block}`, title: block, sub: 'function block', order: 3 };
+  const block = blockOf(target);
+  if (block) return { key: `block:${block}`, title: block, sub: 'function block', order: 3 };
   return { key: 'virtual', title: 'Virtual signals', sub: 'held by the machine\'s server, backed by no terminal', order: 4 };
 }
 
@@ -645,13 +811,20 @@ function buildTargets() {
   for (const group of ordered) {
     const body = el('div', { class: 'group-body' }, group.targets.map((target) => {
       const made = widget(pageScope, target);
+      made.dataset.count = 1 + below(target).length;
       made.dataset.search = [target.name, ...below(target).map((one) => one.name), group.title, group.sub ?? '', words(target.kind)].join(' ').toLowerCase();
       return made;
     }));
     const count = el('span', { class: 'group-count' });
-    view.append(el('details', { class: 'group', open: true, 'data-count': group.targets.length },
-      el('summary', {}, el('span', { class: 'group-title', text: group.title }), group.sub && el('span', { class: 'group-sub', text: group.sub }), count),
-      body));
+    const summary = el('summary', {}, el('span', { class: 'group-title', text: group.title }), group.sub && el('span', { class: 'group-sub', text: group.sub }), count);
+    const made = el('details', { class: 'group', open: !panel.shutGroups.has(group.key) }, summary, body);
+    // After the click has opened or shut it: that is how the person wants this group, here and at the next visit.
+    summary.addEventListener('click', () => setTimeout(() => {
+      delete made.dataset.openedFor;
+      if (made.open) panel.shutGroups.delete(group.key); else panel.shutGroups.add(group.key);
+      keep('shut-groups', [...panel.shutGroups]);
+    }));
+    view.append(made);
   }
   view.append(el('p', { class: 'empty', id: 'nothing-shown', hidden: true, text: 'Nothing matches. Esc clears the filter.' }));
   applyFilter();
@@ -667,14 +840,18 @@ function isActive(target) {
 
 function applyFilter() {
   const terms = panel.filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const narrowed = terms.length > 0 || panel.activeOnly;
   let any = false;
   for (const group of document.querySelectorAll('#view-targets .group')) {
+    // Counted in targets, parts included.
     let visible = 0;
+    let total = 0;
     for (const made of group.querySelectorAll(':scope > .group-body > .w')) {
       const target = panel.targets.get(made.dataset.target);
       const matches = terms.every((term) => made.dataset.search.includes(term)) && (!panel.activeOnly || isActive(target));
       made.hidden = !matches;
-      if (matches) visible += 1;
+      total += Number(made.dataset.count);
+      if (matches) visible += Number(made.dataset.count);
       for (const folded of made.querySelectorAll('details.fold')) {
         const holds = terms.length > 0 && terms.every((term) => folded.dataset.search.includes(term));
         if (holds && !folded.open) {
@@ -688,7 +865,14 @@ function applyFilter() {
     }
     group.hidden = visible === 0;
     any ||= visible > 0;
-    const total = Number(group.dataset.count);
+    // What the list is narrowed to is shown, also in a group the person shut.
+    if (narrowed && !group.open) {
+      group.open = true;
+      group.dataset.openedFor = 'filter';
+    } else if (!narrowed && group.dataset.openedFor) {
+      group.open = false;
+      delete group.dataset.openedFor;
+    }
     group.querySelector('.group-count').textContent = visible === total ? `${total}` : `${visible} of ${total}`;
   }
   const nothing = byId('nothing-shown');
@@ -778,11 +962,20 @@ function buildTop() {
   }
   if (!description.may_command) notices.append(el('div', { class: 'notice' }, el('b', { text: 'Read only. ' }), may.title));
 
+  const pinned = byId('pinned');
+  pageScope.watch(['pinned'], () => {
+    pinnedScope.drop();
+    pinned.hidden = panel.pinned.length === 0;
+    pinned.replaceChildren(...panel.pinned.map((name) => pinnedItem(pinnedScope, panel.targets.get(name))));
+  });
+
+  // A pinned level says at its pin that it toggles.
   const toggling = byId('standing');
-  pageScope.watch(['standing'], () => {
-    toggling.hidden = panel.standing.size === 0;
+  pageScope.watch(['standing', 'pinned'], () => {
+    const elsewhere = [...panel.standing].filter(([name]) => !panel.pinned.includes(name));
+    toggling.hidden = elsewhere.length === 0;
     toggling.replaceChildren(el('span', { class: 'beat' }), el('span', { text: 'toggling by itself:' }),
-      ...[...panel.standing].map(([name, on]) => el('button', {
+      ...elsewhere.map(([name, on]) => el('button', {
         class: 'chip', type: 'button', text: `${name} every ${on.every_ms} ms`, title: 'Show it in the list',
         'data-rejected': on.applied === false, onclick: () => reveal(name),
       })));
@@ -805,51 +998,65 @@ function setLink(state, text) {
   byId('link-text').textContent = text;
 }
 
-const VIEWS = [
-  ['targets', 'Targets', () => true, () => [...panel.targets.values()].filter((one) => !one.whole).length],
-  ['ring', 'Ring', () => true, () => panel.description.devices.length],
-  ['schematic', 'Schematic', () => panel.description.schematic, () => ''],
-  ['objects', 'Objects', () => panel.description.object_access, () => ''],
-];
-const shownViews = () => VIEWS.filter(([, , offered]) => offered());
+// A view's title and the count beside it, by the name the panel program gives the view.
+const VIEWS = {
+  schematic: ['Schematic', () => ''],
+  targets: ['Targets', () => panel.targets.size],
+  ring: ['Ring', () => panel.description.devices.length],
+  objects: ['Objects', () => ''],
+};
+/** The machine's views in the order the panel program gives them; the page opens on the first. */
+const shownViews = () => (panel.description?.views ?? []).filter((key) => VIEWS[key]);
 
 function buildViews() {
   const nav = byId('views');
-  nav.replaceChildren(...shownViews().map(([key, title, , count], at) =>
-    el('button', { type: 'button', role: 'tab', 'data-view': key, title: `${title} (${at + 1})`, onclick: () => selectView(key) }, title, el('span', { class: 'count', text: count() }))));
-  if (!shownViews().some(([key]) => key === panel.view)) panel.view = 'targets';
-  selectView(panel.view);
+  nav.replaceChildren(...shownViews().map((key, at) => {
+    const [title, count] = VIEWS[key];
+    return el('button', { type: 'button', role: 'tab', 'data-view': key, title: `${title} (${at + 1})`, onclick: () => selectView(key) }, title, el('span', { class: 'count', text: count() }));
+  }));
+  showView(shownViews().includes(panel.view) ? panel.view : shownViews()[0]);
 }
 
-function selectView(view) {
+function showView(view) {
   panel.view = view;
-  for (const [key] of VIEWS) byId(`view-${key}`).hidden = key !== view;
+  for (const key of Object.keys(VIEWS)) byId(`view-${key}`).hidden = key !== view;
   for (const tab of byId('views').children) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
-  byId('inspector').hidden = !panel.inspected || !['ring', 'schematic'].includes(view);
 }
 
-// ---- the selected target, beside the ring and the schematic ----
+/** Shows the view the person picked and keeps it in the address, so a reload or a link opens it. */
+function selectView(view) {
+  showView(view);
+  const address = new URL(location.href);
+  address.searchParams.set('view', view);
+  history.replaceState(null, '', address);
+}
+
+// ---- what the person picked, beside the view ----
+
+const everywhere = (selector) => [...document.querySelectorAll(selector), ...(panel.drawn?.querySelectorAll(selector) ?? [])];
+
+/** Shows the widgets of these targets beside the view, under a title; without any, nothing is beside it. */
+function beside(owners, title) {
+  panel.inspectorScope?.drop();
+  const aside = byId('inspector');
+  everywhere('[data-selected="true"]').forEach((one) => delete one.dataset.selected);
+  panel.inspected = owners[0]?.name ?? null;
+  aside.hidden = owners.length === 0;
+  if (!owners.length) return;
+  panel.inspectorScope = scope();
+  const close = el('button', { class: 'btn quiet small', type: 'button', text: '✕', 'aria-label': 'Close', onclick: () => beside([]) });
+  const inList = el('button', { class: 'btn quiet small', type: 'button', text: 'show in the list', onclick: () => reveal(owners[0].name) });
+  aside.replaceChildren(el('div', { class: 'inspector-head' }, el('span', { text: title }), inList, close), ...owners.map((owner) => widget(panel.inspectorScope, owner)));
+}
 
 function inspect(name) {
   const target = panel.targets.get(name);
   const owner = target ? widgetOwner(target) : null;
-  panel.inspectorScope?.drop();
-  const aside = byId('inspector');
-  const everywhere = (selector) => [...document.querySelectorAll(selector), ...(panel.drawn?.querySelectorAll(selector) ?? [])];
-  everywhere('[data-selected="true"]').forEach((one) => delete one.dataset.selected);
-  if (!owner) {
-    panel.inspected = null;
-    aside.hidden = true;
-    return;
-  }
-  panel.inspected = owner.name;
-  panel.inspectorScope = scope();
-  const close = el('button', { class: 'btn quiet small', type: 'button', text: '✕', 'aria-label': 'Close', onclick: () => inspect(null) });
-  const inList = el('button', { class: 'btn quiet small', type: 'button', text: 'show in the list', onclick: () => reveal(owner.name) });
-  aside.replaceChildren(el('div', { class: 'inspector-head' }, el('span', { text: groupOf(owner).title }), inList, close), widget(panel.inspectorScope, owner));
-  aside.hidden = !['ring', 'schematic'].includes(panel.view);
-  everywhere(`[data-shows="${CSS.escape(owner.name)}"], svg [data-target="${CSS.escape(name)}"]`).forEach((one) => { one.dataset.selected = 'true'; });
+  beside(owner ? [owner] : [], owner && groupOf(owner).title);
+  if (owner) everywhere(`[data-shows="${CSS.escape(owner.name)}"], svg [data-target="${CSS.escape(name)}"]`).forEach((one) => { one.dataset.selected = 'true'; });
 }
+
+const inspectBlock = (block) => beside(signalsOf(block), block);
 
 // ---- the ring, from the description alone ----
 
@@ -910,7 +1117,7 @@ async function buildSchematic() {
   const view = byId('view-schematic');
   view.replaceChildren();
   panel.drawn = null;
-  if (!panel.description.schematic) return;
+  if (!shownViews().includes('schematic')) return;
   let text;
   try {
     text = await (await fetch('/api/schematic')).text();
@@ -946,9 +1153,14 @@ async function buildSchematic() {
 function bindShape(shape, target) {
   shape.setAttribute('tabindex', '0');
   shape.setAttribute('role', 'button');
-  const pick = () => inspect(target.name);
-  shape.addEventListener('click', pick);
-  shape.addEventListener('keydown', (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), pick()));
+  // A written level is switched by the click, at its switch beside the drawing, where what came of it is said.
+  const pick = () => {
+    inspect(target.name);
+    if (target.kind === 'digital_out') byId('inspector').querySelector(`[data-switches="${CSS.escape(target.name)}"]`)?.click();
+  };
+  // The innermost named shape takes the click: one drawn inside another's is not also a pick of that one.
+  shape.addEventListener('click', (event) => (event.stopPropagation(), pick()));
+  shape.addEventListener('keydown', (event) => (event.key === 'Enter' || event.key === ' ') && (event.preventDefault(), event.stopPropagation(), pick()));
   let title = [...shape.children].find((child) => child.localName === 'title');
   const isText = ['text', 'tspan'].includes(shape.localName);
   if (!title && !isText) {
@@ -961,6 +1173,17 @@ function bindShape(shape, target) {
   const travel = (shape.dataset.travel ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
   const moves = travel.length === 2 && travel.every(Number.isFinite) && mover && range && range.min !== null && range.max !== null && range.max > range.min;
   const base = shape.getAttribute('transform') ?? '';
+  const where = () => {
+    const read = mover && known(mover.name) ? valueOf(mover.name) : null;
+    return read?.measurement ?? read?.number ?? null;
+  };
+  const placedAt = (at) => {
+    const along = Math.min(1, Math.max(0, (at - range.min) / (range.max - range.min)));
+    return `translate(${along * travel[0]} ${along * travel[1]}) ${base}`.trim();
+  };
+  if (moves && target.kind === 'axis' && target.features.includes('positioning') && panel.description.may_command) {
+    draggedAlong(shape, target, travel, range, where, placedAt);
+  }
   pageScope.watch([...new Set([target.name, mover?.name ?? target.name])], () => {
     const fresh = freshness(target.name);
     shape.dataset.fresh = fresh === 'unseen' ? 'never' : fresh;
@@ -970,16 +1193,50 @@ function bindShape(shape, target) {
     if (title) title.textContent = `${target.name}: ${said}`;
     if (target.kind.startsWith('digital')) shape.dataset.level = value === null ? 'unknown' : !value.digital ? 'off' : isCondition(target) ? 'raised' : 'on';
     else if (target.kind === 'axis') shape.dataset.state = value?.axis ?? 'unknown';
-    else if (target.kind === 'safety_block') shape.dataset.state = value ? SAFETY_STATES[value.safety_block.state] ?? 'unknown' : 'unknown';
+    else if (target.kind === 'safety_block') shape.dataset.state = typeof value?.safety_block.state === 'string' ? value.safety_block.state : 'unknown';
     else if (isText) shape.textContent = shape.dataset.unit === 'none' && text ? text[0] : said;
-    if (moves) {
-      const read = known(mover.name) ? valueOf(mover.name) : null;
-      const at = read?.measurement ?? read?.number ?? null;
-      if (at !== null) {
-        const along = Math.min(1, Math.max(0, (at - range.min) / (range.max - range.min)));
-        shape.setAttribute('transform', `translate(${along * travel[0]} ${along * travel[1]}) ${base}`.trim());
-      }
-    }
+    if (moves && where() !== null) shape.setAttribute('transform', placedAt(where()));
+  });
+}
+
+/** An axis's shape is dragged along its travel in the drawing to move the axis there. A copy of
+ *  the shape shows where to while the pointer is held; the shape itself stays where the axis is. */
+function draggedAlong(shape, axis, travel, range, where, placedAt) {
+  pointsTo(shape, axis, DRAG_FROM_PX, (down) => {
+    const from = where();
+    const toScreen = shape.parentNode.getScreenCTM?.();
+    if (from === null || !toScreen) return null;
+    const toDrawing = toScreen.inverse();
+    const span = range.max - range.min;
+    const pixels = Math.hypot(toScreen.a * travel[0] + toScreen.c * travel[1], toScreen.b * travel[0] + toScreen.d * travel[1]);
+    let copy = null;
+    return {
+      place(event) {
+        const [x, y] = [event.clientX - down.clientX, event.clientY - down.clientY];
+        const moved = [toDrawing.a * x + toDrawing.c * y, toDrawing.b * x + toDrawing.d * y];
+        const along = (moved[0] * travel[0] + moved[1] * travel[1]) / (travel[0] ** 2 + travel[1] ** 2);
+        return neat(from + along * span, span / pixels, range);
+      },
+      show(to) {
+        if (to === null) {
+          copy?.remove();
+          copy = null;
+          return;
+        }
+        if (!copy) {
+          copy = shape.cloneNode(true);
+          copy.removeAttribute('tabindex');
+          delete copy.dataset.selected;
+          copy.dataset.aimed = 'true';
+          shape.after(copy);
+        }
+        copy.setAttribute('transform', placedAt(to));
+      },
+      feedback() {
+        inspect(axis.name);
+        return byId('inspector').querySelector(`.w[data-target="${CSS.escape(axis.name)}"] > .fb`);
+      },
+    };
   });
 }
 
@@ -1048,8 +1305,10 @@ function adopt(description) {
   panel.description = description;
   if (same) return;
   pageScope.drop();
+  pinnedScope.drop();
   panel.inspectorScope?.drop();
   pageScope = scope();
+  pinnedScope = scope();
   panel.watchers.clear();
   panel.readings.clear();
   panel.targets.clear();
@@ -1059,6 +1318,8 @@ function adopt(description) {
     target.whole = panel.targets.get(target.part_of) ?? null;
     target.parts = target.parts.map((name) => panel.targets.get(name));
   }
+  panel.pinned = kept('pinned').filter((name) => panel.targets.has(name));
+  panel.shutGroups = new Set(kept('shut-groups'));
   buildTop();
   buildTargets();
   buildRing();
@@ -1151,6 +1412,9 @@ function wire() {
   if (asked.get('filter')) { filter.value = asked.get('filter'); panel.filter = filter.value; }
   if (asked.get('active') === 'only') panel.activeOnly = true, byId('active-only').setAttribute('aria-pressed', 'true');
   setInterval(() => panel.activeOnly && applyFilter(), 1000);
+  // What sticks under the top of the page starts below it, however many rows it has.
+  document.body.append(aimedAt);
+  new ResizeObserver(() => document.documentElement.style.setProperty('--top-height', `${byId('top').offsetHeight}px`)).observe(byId('top'));
 
   document.addEventListener('keydown', (event) => {
     const typing = event.target.closest?.('input, select, textarea');
@@ -1161,13 +1425,13 @@ function wire() {
         applyFilter();
       }
       typing?.blur();
-      if (panel.inspected && !typing) inspect(null);
+      if (panel.inspected && !typing) beside([]);
       return;
     }
     if (typing || event.ctrlKey || event.metaKey || event.altKey || byId('help').open) return;
     if (event.key === '?') return byId('help').showModal();
     const views = shownViews();
-    if (/^[1-9]$/.test(event.key) && views[Number(event.key) - 1]) return selectView(views[Number(event.key) - 1][0]);
+    if (/^[1-9]$/.test(event.key) && views[Number(event.key) - 1]) return selectView(views[Number(event.key) - 1]);
     if (event.target.closest?.('button, summary, [role="button"]') && (event.key === ' ' || event.key === 'Enter')) return;
     if (event.key === '/' || /^[\p{L}_.]$/u.test(event.key)) {
       selectView('targets');
