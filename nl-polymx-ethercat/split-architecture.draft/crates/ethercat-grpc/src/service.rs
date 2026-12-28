@@ -7,10 +7,13 @@ use crate::{proto, version};
 use derive_setters::Setters;
 use ethercat_frontend::{Clients, Message, NotGiven};
 use ethercat_port::{MailboxError, SdoReply, TargetId};
+use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
-use std::pin::Pin;
+use std::pin::{Pin, pin};
+use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
+use tokio::sync::watch;
 use tonic::{Request, Response, Status};
 
 /// The call metadata that carries the version of the interface a client was written for.
@@ -29,11 +32,34 @@ pub struct ServiceOptions {
 pub struct MachineService {
     clients: Clients,
     options: ServiceOptions,
+    /// True once the server that serves this is ending: every `Follow` call then ends.
+    ending: Arc<watch::Sender<bool>>,
 }
 
-/// The service to add to a tonic server, on whatever that server listens on.
+/// The service to add to a tonic server, on whatever that server listens on. Its `Follow`
+/// calls end when their callers end them; a server that is to end them itself is [`serve`].
+///
+/// [`serve`]: crate::serve
 pub fn service(clients: Clients, options: ServiceOptions) -> MachineServer<MachineService> {
-    MachineServer::new(MachineService { clients, options })
+    ending_service(clients, options).0
+}
+
+/// The service, with the means to tell it that its server is ending: setting it to true ends
+/// every `Follow` call, which a caller would otherwise keep open for as long as it likes.
+pub(crate) fn ending_service(
+    clients: Clients,
+    options: ServiceOptions,
+) -> (MachineServer<MachineService>, Arc<watch::Sender<bool>>) {
+    let ending = Arc::new(watch::Sender::new(false));
+    let service = MachineService { clients, options, ending: ending.clone() };
+    (MachineServer::new(service), ending)
+}
+
+/// Completes when the server is ending. Never, where nothing can say so any more.
+async fn server_is_ending(ending: &mut watch::Receiver<bool>) {
+    if ending.wait_for(|ending| *ending).await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 fn may_command<T>(request: &Request<T>) -> bool {
@@ -201,22 +227,34 @@ impl Machine for MachineService {
             client.follow(target, at_most_every);
         }
         let description = self.clients.description().clone();
+        let ending = self.ending.subscribe();
         // The stream is polled only while its caller reads, so a caller that does not read
         // leaves this client's messages unread, and the pump disconnects it. The caller that
         // ends the call drops the stream and with it the client.
-        let told = stream::unfold(Some(client), move |client| {
+        let told = stream::unfold(Some((client, ending)), move |following| {
             let description = description.clone();
             async move {
-                let mut client = client?;
+                let (mut client, mut ending) = following?;
                 loop {
-                    match client.next().await {
+                    let next = {
+                        let message = pin!(client.next());
+                        let server_ends = pin!(server_is_ending(&mut ending));
+                        match future::select(message, server_ends).await {
+                            Either::Left((message, _)) => message,
+                            Either::Right(((), _)) => {
+                                let ended = Status::unavailable("the server is ending");
+                                return Some((Err(ended), None));
+                            }
+                        }
+                    };
+                    match next {
                         Some(Message::Reading { target, reading, period }) => {
                             let told = proto::Told {
                                 target: description.targets[usize::from(target)].name.clone(),
                                 reading: Some(convert::reading(reading)),
                                 period,
                             };
-                            return Some((Ok(told), Some(client)));
+                            return Some((Ok(told), Some((client, ending))));
                         }
                         // This client gives no command, so no outcome comes for it.
                         Some(_) => {}

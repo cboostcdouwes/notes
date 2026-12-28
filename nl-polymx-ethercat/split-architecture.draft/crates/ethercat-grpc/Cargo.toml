@@ -17,8 +17,9 @@ prost = "0.13"
 semver = "1"
 # The stream of a `Follow` call, made of a client's messages.
 futures-util = { version = "0.3", default-features = false }
-# A reply of the mailbox is waited for on a blocking thread; `serve` listens on a TCP address.
-tokio = { version = "1", default-features = false, features = ["rt", "net"] }
+# A reply of the mailbox is waited for on a blocking thread; `serve` listens on a TCP address,
+# tells its follows that it is ending and bounds how long it waits for calls under way.
+tokio = { version = "1", default-features = false, features = ["rt", "net", "sync", "time"] }
 
 [build-dependencies]
 tonic-build = "0.12"

@@ -2,10 +2,12 @@
 //! measurement and each numeric part of an axis go through the functions of this file.
 
 use ethercat_port::Limits;
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 
-/// So many of the device's units per so many units, a gear ratio included, with the unit's name
-/// and whether the device counts the other way round.
+/// So many of the device's units per so many units, a gear ratio included, with the unit's name.
+/// A negative number of the device's units is a device that counts the other way round: its
+/// positive is the unit's negative. An amount without a direction, such as the speed of a move,
+/// is not turned.
 ///
 /// A whole number is rounded to the nearest, both ways, so that with at least one of the
 /// device's units per unit a value reads back as it was set. A measurement is a decimal and is
@@ -13,8 +15,10 @@ use std::num::NonZeroU32;
 /// limits is within the device's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scale {
+    /// The size of the ratio's first number.
     device: i64,
     units: i64,
+    /// The ratio's first number is negative: the device counts the other way round.
     reversed: bool,
     unit: String,
 }
@@ -28,27 +32,22 @@ fn scaled(value: i64, by: i64, over: i64) -> i64 {
 }
 
 impl Scale {
-    /// `device_per_unit` of the device's units per unit.
-    pub fn new(device_per_unit: NonZeroU32, unit: &str) -> Scale {
+    /// `device_per_unit` of the device's units per unit; negative for a device that counts the
+    /// other way round.
+    pub fn new(device_per_unit: NonZeroI32, unit: &str) -> Scale {
         Scale::ratio(device_per_unit, NonZeroU32::MIN, unit)
     }
 
     /// `device` of the device's units per `units` units: an encoder's counts per turn times the
-    /// gear's ratio, per 360 degrees.
-    pub fn ratio(device: NonZeroU32, units: NonZeroU32, unit: &str) -> Scale {
+    /// gear's ratio, per 360 degrees. A negative `device` is a device that counts the other way
+    /// round.
+    pub fn ratio(device: NonZeroI32, units: NonZeroU32, unit: &str) -> Scale {
         Scale {
-            device: device.get().into(),
+            device: i64::from(device.get()).abs(),
             units: units.get().into(),
-            reversed: false,
+            reversed: device.get() < 0,
             unit: unit.to_owned(),
         }
-    }
-
-    /// The same scale for a device that counts the other way: its positive is the unit's
-    /// negative. An amount without a direction, such as the speed of a move, is not turned.
-    pub fn reversed(mut self) -> Scale {
-        self.reversed = true;
-        self
     }
 
     /// The name of the unit.
@@ -150,22 +149,22 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn per_unit(device: u32) -> Scale {
-        Scale::new(NonZeroU32::new(device).unwrap(), "mm")
+    fn per_unit(device: i32) -> Scale {
+        Scale::new(NonZeroI32::new(device).unwrap(), "mm")
     }
 
     /// 7 of the device's units per 3 units: no whole number either way.
     fn geared() -> Scale {
-        Scale::ratio(NonZeroU32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg")
+        Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg")
     }
 
     /// So many of the device's units per so many units, at least one per unit, either way
     /// round.
     fn ratios() -> impl Strategy<Value = Scale> {
-        (1u32..=1000, 1u32..=1000, any::<bool>()).prop_map(|(units, more, reversed)| {
-            let device = NonZeroU32::new(units.saturating_mul(more) / 7 + units).unwrap();
-            let scale = Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg");
-            if reversed { scale.reversed() } else { scale }
+        (1u32..=1000, 1i32..=1000, any::<bool>()).prop_map(|(units, more, reversed)| {
+            let size = units as i32 * more / 7 + units as i32;
+            let device = NonZeroI32::new(if reversed { -size } else { size }).unwrap();
+            Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg")
         })
     }
 
@@ -183,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_reversed_scale_turns_a_value_round_and_its_magnitude_does_not() {
-        let reversed = per_unit(8).reversed();
+        let reversed = per_unit(-8);
         assert_eq!(reversed.to_device(5), -40);
         assert_eq!(reversed.from_device(-40), 5);
         assert_eq!(reversed.measured_from_device(-4.0), 0.5);
@@ -193,7 +192,7 @@ mod tests {
     #[test]
     fn the_direction_of_a_scale_is_none_unless_it_is_reversed() {
         assert_eq!(per_unit(8).direction(), None);
-        let direction = per_unit(8).reversed().direction().unwrap();
+        let direction = per_unit(-8).direction().unwrap();
         assert_eq!(direction.to_device(300), -300);
     }
 
@@ -210,7 +209,7 @@ mod tests {
 
     #[test]
     fn a_reversed_scale_swaps_the_limits_and_turns_them_round() {
-        let reversed = per_unit(8).reversed();
+        let reversed = per_unit(-8);
         assert_eq!(reversed.shown_limits(Limits::between(-624_000, 0)), Limits::between(0, 78_000));
         assert_eq!(reversed.device_limits(Limits::between(0, 78_000)), Limits::between(-624_000, 0));
         let open = Limits { min: Some(-80), max: None };

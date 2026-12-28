@@ -171,14 +171,12 @@ fn limits(per_quantity: &[(&str, Option<i64>, Option<i64>)]) -> Value {
     limits.into()
 }
 
-/// `scale` of a signal's table.
-fn scale(device: i64, units: i64, reversed: bool) -> Value {
+/// `scale` of a signal's table: `device` of the drive's units per `units` units, `device`
+/// negative for a drive that counts the other way round.
+fn scale(device: i64, units: i64) -> Value {
     let mut scale = Table::new();
     scale.insert("device".into(), device.into());
     scale.insert("units".into(), units.into());
-    if reversed {
-        scale.insert("reversed".into(), true.into());
-    }
     scale.into()
 }
 
@@ -214,7 +212,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let window = stated(um(integer(axis, "pos_window_uu")?), "pos_window_uu")?;
     Ok(vec![
         ("unit", AXIS_UNIT.into()),
-        ("scale", scale(uu_per_mm, um_per_mm, false)),
+        ("scale", scale(uu_per_mm, um_per_mm)),
         (
             "limits",
             limits(&[
@@ -230,7 +228,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
 
 /// What each light's signal states of the machine's mechanics, from the light lift's file,
 /// which is in micrometres. Heights count upwards from the homing reference and the drive's
-/// positions downwards, so the scale is reversed.
+/// positions downwards, so the scale's `device` is negative.
 fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let homing = table(lift, "homing")?;
     let rate = |key: &str| -> Result<Option<u32>, String> {
@@ -246,7 +244,7 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
     Ok(vec![
         ("unit", AXIS_UNIT.into()),
-        ("scale", scale(per_revolution, integer(lift, "um_per_revolution")?, true)),
+        ("scale", scale(-per_revolution, integer(lift, "um_per_revolution")?)),
         (
             "limits",
             limits(&[

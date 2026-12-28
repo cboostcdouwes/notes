@@ -83,7 +83,7 @@ optional module (*The front end*).
 | Cycle, period | A cycle is one pass of the realtime loop. The period is its duration. |
 | Signal | A named input or output of the machine, as in 0.0.5's machine file. |
 | Target | What a command or a read names: a signal, an axis, a sensor. |
-| Function block | Code of the machine that runs in the cycle. It can do anything a client can, and more. |
+| Function block | Code that runs in the cycle. It can do anything a client can, and more. A machine writes its own, or names in its machine file a block of a type that exists already, such as an interlock. |
 | Guard | A function block that can reject commands. Mostly for machine protection. |
 | Virtual signal | A signal that no terminal backs. It exists only in the server, and holds a value like any sensor or output does. |
 | Conversion | A pure function the machine attaches to a device's signal. Function blocks and clients see the converted value; the driver keeps the device's own. |
@@ -463,6 +463,10 @@ per layer with a port on both sides: with the port as it is, each such layer cos
 An example of what function blocks can do, not a settled design: how clients are supervised in the end is open.
 What follows works with what exists and may be replaced.
 
+Since 2026-12-24 the generic server has this as a function block type, `fallback`, that a machine file names
+with its outputs, their fallback levels and its axes (`functions/utility.rs`); the code below shows how such a
+block is made from what function blocks have.
+
 The generic server does nothing when a client goes quiet: outputs and virtual signals keep their values.
 Whether anything is supervised, and what its fallback is, is the machine's choice, and a machine that wants it
 adds it as a function block. It needs nothing that *Function blocks* and *Virtual signals* do not have.
@@ -552,59 +556,53 @@ tests of those.
 
 ## 8. A machine's server: `main`
 
-The machine's `main` constructs the server as local values and starts it. Nothing calls `main`'s code back.
+The machine's `main` shows how the machine is built, step by step, and starts it. Nothing calls `main`'s
+code back.
 
-1. Reads its arguments.
-2. Has the machine-file utility turn the file into a configuration, giving it the device families the file may
-   name. The bus is not touched.
-3. Attaches its conversions and adds its function blocks to the configuration, in code.
-4. Opens a bus: the real one on an interface, or a simulated ring.
-5. Starts the realtime part with the configuration and the bus. This returns the port and a handle on the
-   cycle thread.
-6. Hands the port to its front end, and serves the front end's gRPC interface on an address until shutdown.
-7. Stops the cycle thread.
+1. Reads its arguments: what differs per computer.
+2. Loads the machine file and makes the configuration from it, giving the device families the file may name:
+   the devices and signals, with their limits, scales and setups. The bus is not touched.
+3. Adds the machine's own function blocks, in code.
+4. Adds the function blocks the file names, giving the types the file may use. Last, so that a block from the
+   file that must have the last word, the fallback for clients that go quiet, has it.
+5. Calls `run`, which is the same for every machine: it opens the real or the simulated bus, starts the
+   realtime part and the front end, serves the gRPC interface, and stops all of it when the process is asked
+   to end.
+
+PolyMX's `main`, as it is in the trial (`polymx-machine/src/main.rs`):
 
 ```rust
 // Provisional names: everything the generic server provides here.
 fn main() -> Result<(), Box<dyn Error>> {
-    let args = Args::parse();
+    // What differs per computer.
+    let arguments = Arguments::parse();
 
-    // 2. Machine file -> configuration. No bus.
-    let mut config = ethercat_machine_file::load(&args.machine, &families())?;
+    // The machine file: the devices and signals, with their limits, scales and setups.
+    let file = Machine::load(&arguments.machine)?;
+    let mut config = file.config(&families());
 
-    // 3. Conversions and function blocks, in code.
-    conversions(&mut config);
-    function_blocks(&mut config);
+    // The machine's own function blocks are written here, with `config.on_cycle`,
+    // `config.on_command` and `config.sequence`. PolyMX has none yet.
 
-    // 4, 5. The bus, then the realtime part. The port and the cycle handle are local values.
-    let bus = EthercrabBus::open(&args.interface)?;
-    let (port, cycle) = start(config, bus, RealtimeConfig::default())?;
+    // The function blocks the file names, of these types. Last, so that the fallback has the
+    // last word over every block above.
+    file.function_blocks(&mut config, &function_block_types());
 
-    // 6. The front end takes the port; its gRPC interface is served until shutdown.
-    let clients = ethercat_frontend::start(port, abstractions(), ClientLimits::default())?;
-    let listener = TcpListener::bind(&args.listen)?;
-    async_runtime.block_on(ethercat_grpc::serve(clients, ServiceOptions::default(), listener, shutdown()))?;
+    // The machine's devices simulated, where the arguments ask for them in place of the ring.
+    let simulated = arguments.sim.then(|| simulated_ring(&file)).transpose()?;
 
-    // 7.
-    cycle.stop();
-    cycle.join();
-    Ok(())
-}
-
-/// The device families this machine's file may name.
-fn families() -> Families {
-    Families::new()
-        .family(Terminals)
-        .family(Ek1960Factory)
-        .family(El6224Factory::new().with_sensor(Ilr1040))
-        .family(EcomodulFactory)
-        .family(Ix7nhFactory)
+    // The ring, the realtime part, the front end and the gRPC interface, until the process is
+    // asked to end.
+    Ok(run(config, &file, &arguments, Vec::new(), simulated)?)
 }
 ```
 
-- A machine file is checked without a bus: steps 2 and 3 need none.
-- A test does the same with a simulated ring in step 4 and no front end.
-- The call that starts the front end is a placeholder here.
+The arguments, parsed with `clap`, the same for every machine: the machine file's path; `--interface <name>`
+or `--sim`; `--address`; `--priority` and `--core` for the cycle thread; `--debug-objects` for SDO access;
+`--check`, which reports everything the start would report before it touches the bus, and exits.
+
+- A machine file is checked without a bus: steps 2 to 4 need none, and `--check` stops there.
+- A test does the same with a simulated ring and no front end, or runs the whole of it with `--sim`.
 - A wrong signal name is reported at the start, with every other problem of the configuration, and not at
   the call that asks for its handle.
 
@@ -623,9 +621,10 @@ The start compares the ring with the devices the configuration declares.
 
 ## 9. Function blocks
 
-A function block is behaviour of the machine that has to run in the cycle, protective or not. It is code in the
-machine's server crate; nothing of it is in the machine file. It takes the place of 0.0.5's interlocks and of
-logic that a client is too slow for.
+A function block is behaviour of the machine that has to run in the cycle, protective or not. It is code: the
+machine's own in its server crate, or of a type the generic server has, which the machine file then names with
+the signals it works on (*The machine file*). It takes the place of 0.0.5's interlocks and of logic that a
+client is too slow for.
 
 A function block can do anything: whatever a client's command can do, on every kind of target, axes included,
 and it can set what a client cannot.
@@ -855,7 +854,7 @@ limits.position = { min = 0, max = 1207000 }   # its travel, in the scale's unit
 device = 10
 axis = 1
 unit = "um"
-scale = { device = 8000, units = 1000, reversed = true }   # the drive counts down where the light goes up
+scale = { device = -8000, units = 1000 }       # negative: the drive counts down where the light goes up
 ```
 
 The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))`,
@@ -864,7 +863,7 @@ The same in code, for a machine that builds its configuration there (`config.con
 There are two conversions. A level takes `Inverted`, or one the machine writes itself. Every numeric value
 takes a **scale**: a number, a measurement, and each amount of an axis (its position, speed, the end of its
 last move, its two move settings). The scale's rules exist once: so many of the device's units per so many
-units, a unit text, a direction, rounding, and limits carried both ways. A machine does not write a numeric
+units, a unit text, a direction (the sign of the device's count), rounding, and limits carried both ways. A machine does not write a numeric
 conversion of its own. Conversions are a module of their own in the realtime crate; a machine that attaches
 none runs none of it.
 
@@ -892,7 +891,7 @@ pub trait DigitalConversion: Send + 'static {
 - **A number is rounded, a measurement is not.** A scaled sensor reads 123.4. An axis's position, speed and
   move end are measurements, so they read as decimals; a function block that reads the whole axis gets whole
   numbers.
-- **A reversed scale turns** positions, the speed that is read, a speed to follow and the torque. It does not
+- **A scale with a negative `device` turns** positions, the speed that is read, a speed to follow and the torque. It does not
   turn what has no direction: the two move settings, the homing speeds, the position window. A homing method's
   sides stay the drive's own.
 - **Limits go both ways.** What the machine states for the axis is in the conversion's unit and reaches the
@@ -924,7 +923,13 @@ impl Families {
     pub fn family<F>(self, factory: F) -> Families;
 }
 
-pub fn load(path: &Path, families: &Families) -> Result<Config, LoadError>;
+impl Machine {
+    pub fn load(path: &Path) -> Result<Machine, LoadError>;
+    /// The devices and signals, with their limits, scales and setups.
+    pub fn config(&self, families: &Families) -> Config;
+    /// Adds the function blocks the file names, where `main` calls this.
+    pub fn function_blocks(&self, config: &mut Config, types: &FunctionBlockTypes);
+}
 ```
 
 - The realtime part depends on no file format.
@@ -945,7 +950,8 @@ pub struct Ek1960Config {
 }
 ```
 
-- Function blocks are not in the file.
+- A function block of a type that exists already is named in the file, with the signals it works on: `[function.<name>]` with `type` and the type's keys. The types come from a list `main` builds, as the device families do; the generic server gives `mutually_exclusive`, `held_guard`, `move_profile` and `fallback`. A block the machine writes itself is code.
+- Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes, `[clients]` for the client limits. A signal's `group` is its display group, which the front end passes on to clients.
 
 ### TODO: section about the machine file's format
 
@@ -1302,7 +1308,7 @@ has only its two implementations and no code depends on the cycle thread keeping
 | Drivers lock their state: spin mutexes, atomics, watch channels | The cycle thread owns all driver state; the locks go |
 | Handlers read driver state through watch channels | The cycle thread publishes the machine's whole state every cycle; a read is answered from the latest one |
 | The cycle in `ethercat.rs` and the coordinating task | The cycle thread with its fixed steps; no coordinating task |
-| `[[interlock]]` in the machine file | Guards: function blocks that reject commands, written in code in the machine's server crate |
+| `[[interlock]]` in the machine file | Function blocks. One of a type that exists already, such as the mutually exclusive interlock, is named in the machine file; any other rule is code in the machine's server crate |
 | Drivers written against EtherCrab's types | Drivers reach the ring through the bus interface: EtherCrab, or a simulated ring |
 | The `Simulated` driver and `machine-simulated.toml` | A simulated device per model below the real driver, so the real driver is what runs in a test |
 | One gRPC service per device: `Io`, `Sled`, `LightLift`, ... | Named targets of a fixed set of kinds. The kinds are in the protocol; the names come from the machine |

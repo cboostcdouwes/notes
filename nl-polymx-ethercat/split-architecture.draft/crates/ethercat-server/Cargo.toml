@@ -19,5 +19,6 @@ ethercat-grpc = { path = "../ethercat-grpc" }
 clap = { version = "4.6", features = ["derive"] }
 log.workspace = true
 thiserror.workspace = true
-# The runtime the gRPC interface is served on, and the signals that end it.
-tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "sync", "time"] }
+# The runtime the gRPC interface is served on, with the timer `serve` bounds its end with, and
+# the signals that end it.
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "time"] }

@@ -11,12 +11,6 @@ use ethercat_realtime::{
     Config, CycleThread, RealtimeConfig, SimBus, SimDevice, StartError, check, start,
 };
 use std::net::TcpListener;
-use std::time::Duration;
-use tokio::sync::Notify;
-
-/// How long the calls under way get to end once the server was asked to end. A client that
-/// has stopped answering is not waited for any longer.
-const CALLS_END_WITHIN: Duration = Duration::from_secs(2);
 
 /// Why a server did not run, or ended.
 #[derive(thiserror::Error)]
@@ -136,7 +130,7 @@ pub fn run(
     let mismatches = port.description.ring_mismatches.clone();
     let served = match mismatches.is_empty() {
         true => clients(port, file, abstractions)
-            .and_then(|clients| serving(clients, arguments, listener, &cycle)),
+            .and_then(|clients| serving(clients, arguments, listener)),
         false => Err(RunError::RingMismatch(mismatches)),
     };
     cycle.stop();
@@ -162,13 +156,12 @@ fn clients(
 }
 
 /// Serves the gRPC interface until the process is asked to end or the realtime part ends.
-/// Then the cycle is told to stop, which ends every client's stream of readings, and the calls
-/// under way get [`CALLS_END_WITHIN`] to end.
+/// `serve` then ends the clients' streams of readings and lets the calls under way end, while
+/// the cycle still runs: a command that was given gets its answer.
 fn serving(
     clients: Clients,
     arguments: &Arguments,
     listener: TcpListener,
-    cycle: &CycleThread,
 ) -> Result<(), RunError> {
     let listening_on = listener.local_addr().map_err(io("reading the bound address"))?;
     let options = ServiceOptions::default().object_access(arguments.debug_objects);
@@ -182,24 +175,14 @@ fn serving(
         // A client that follows nothing is sent nothing; its messages end with the realtime part.
         let mut watching = clients.client();
         let realtime_ended = async move { while watching.next().await.is_some() {} };
-        let ending = Notify::new();
         let until = async {
             tokio::select! {
                 () = asked_to_end => {}
                 () = realtime_ended => {}
             }
-            cycle.stop();
-            ending.notify_one();
-        };
-        let out_of_time = async {
-            ending.notified().await;
-            tokio::time::sleep(CALLS_END_WITHIN).await;
         };
         println!("gRPC interface on {listening_on}");
-        tokio::select! {
-            served = serve(clients, options, listener, until) => Ok(served?),
-            () = out_of_time => Ok(()),
-        }
+        Ok(serve(clients, options, listener, until).await?)
     })
 }
 

@@ -34,7 +34,8 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   calibration table was an example and is not built. **Built in the trial** (2026-12-24, on "Yes, build it with the scale as one conversion";
   by a fork, the workspace run again by Claude: 717 passed, 0 failed, 1 ignored; real-bus check clean): the
   first step of the configuration. The scale is one conversion for every numeric target, in a module of its
-  own (`ethercat-realtime/src/conversion/`); `unit`, `scale` with `reversed` and `limits` are keys of a signal;
+  own (`ethercat-realtime/src/conversion/`); `unit`, `scale` and `limits` are keys of a signal, the scale's direction being the sign of its `device`
+  (you, 2026-12-24: "Couldn't it just use a negative number?");
   PolyMX's translation writes them and the axis setup, and its lights read in micrometres upwards. **It saved
   no lines**: the conversion code went from 444 to 590 lines without tests, because numbers and measurements
   take a scale now, a scale has a direction, and each part of an axis has a conversion of its own. **Chosen
@@ -42,6 +43,26 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   speed and move end read as decimals; a reversed scale does not turn a homing method's sides, which stay the
   drive's. **Not built**: a scale on a virtual signal. **Not verified on a drive**, the lights under a reversed
   scale included.
+- **Built in the trial** (2026-12-24, steps 2 to 4 of the configuration, by a fork; the workspace run again by
+  Claude: 771 passed, 0 failed, 1 ignored; real-bus check clean):
+  - Function block types in the machine file: `[function.<name>]` with `type`; a list `main` builds
+    (`FunctionBlockTypes`), with `mutually_exclusive`, `held_guard`, `move_profile` and the new `fallback` from
+    the generic code. PolyMX's file names its three interlocks, its sled's move profile and one fallback block
+    for twelve outputs and three axes; its code adds no block.
+  - Optional tables `[realtime]` and `[clients]`; a signal's `group` as the display group, kept by the front
+    end and passed on by the gRPC interface (`display_group`).
+  - A crate `ethercat-server` with the arguments (`clap`) and `run`; PolyMX's `main` (`polymx-server`) and a
+    tool that writes its machine file from 0.0.5's three (`polymx-translate`). Only `light-lift.offset_um` is
+    not carried over.
+  - **Chosen while building, for your review**: `move_profile` needs its first two changes in the file; a
+    fallback's `axes` takes only `"stop"`; a heartbeat toggle revives at once; PolyMX's tests run with a test
+    function that toggles the heartbeat, or the fallback would stop them after 200 ms.
+  - **Not built**: the machine's own table; nothing needs it. **Fixed the same day** (780 passed, 0 failed, 1 ignored): a fallback
+    value is checked at the start against the limits the machine states for its output, in the signal's unit;
+    `ethercat_grpc::serve` ends the follows it serves when it is told to end and gives calls under way two
+    seconds. **Limits of that fix**: a peer that stopped answering keeps its connection until the keepalive
+    closes it; a call that needs longer than the two seconds gets no answer. **Not verified** on a drive or the
+    real bus; `--interface` is only compiled.
 - **Idea, not worked out** (you, 2026-12-23): a description of the machine generated into a file, by a git hook,
   so that a client's author knows the whole machine without connecting to it; behaviour that the interface does
   not show would be in the same place, and so would the general hardware setup: "sometimes clients need to know

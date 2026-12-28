@@ -14,7 +14,7 @@ use ethercat_realtime::{
     AxisReading, Config, Refusal, Scale, SequenceIo, SimDevice, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig};
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
     LIGHTS, PERIOD_US, SLED, SLED_PROFILE, SUPERVISION, Translated, at_stop, distance,
     distance_quality, function_block_types, simulated_ring, translate,
@@ -259,6 +259,11 @@ fn count(number: i64) -> NonZeroU32 {
     NonZeroU32::new(u32::try_from(number).unwrap()).unwrap()
 }
 
+/// A whole number of 0.0.5's files as a scale's count of the device's units.
+fn of_device(number: i64) -> NonZeroI32 {
+    NonZeroI32::new(i32::try_from(number).unwrap()).unwrap()
+}
+
 #[test]
 fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_the_drive() {
     let axis: toml::Table = read("axis.toml").parse().unwrap();
@@ -269,7 +274,7 @@ fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_t
 
     let um = 1000;
     let per_mm = source("uu_per_mm");
-    assert_eq!(sled.scale, Some(Scale::ratio(count(per_mm), count(um), "um")));
+    assert_eq!(sled.scale, Some(Scale::ratio(of_device(per_mm), count(um), "um")));
     assert!(!drive.contains_key("uu_per_mm"));
     assert_eq!(
         sled.limits_of(Quantity::Position),
@@ -288,9 +293,10 @@ fn a_lights_height_is_stated_in_micrometres_upwards_on_a_drive_that_counts_downw
     let machine = Machine::parse(&machine_file()).unwrap();
     for light in LIGHTS {
         let light = machine.signals.iter().find(|signal| signal.name == light).unwrap();
-        let per_revolution = count(source("increments_per_revolution"));
+        // The drive counts downwards where the light goes up.
+        let per_revolution = of_device(-source("increments_per_revolution"));
         let scale = Scale::ratio(per_revolution, count(source("um_per_revolution")), "um");
-        assert_eq!(light.scale, Some(scale.reversed()));
+        assert_eq!(light.scale, Some(scale));
         let heights = Limits::between(source("min_above_home_um"), source("max_above_home_um"));
         assert_eq!(light.limits_of(Quantity::Position), Some(heights));
     }

@@ -218,10 +218,10 @@ impl Convertible<Scale> for Axis {
 mod tests {
     use super::*;
     use ethercat_port::{AxisState, BlockStatus};
-    use std::num::NonZeroU32;
+    use std::num::{NonZeroI32, NonZeroU32};
 
-    fn per_unit(device: u32) -> Scale {
-        Scale::new(NonZeroU32::new(device).unwrap(), "mm")
+    fn per_unit(device: i32) -> Scale {
+        Scale::new(NonZeroI32::new(device).unwrap(), "mm")
     }
 
     #[test]
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn the_settings_of_a_reversed_axis_take_the_factor_without_the_direction() {
-        let reversed = AxisScale::counting(per_unit(8).reversed());
+        let reversed = AxisScale::counting(per_unit(-8));
         let of = reversed.of_parts();
         assert_eq!(of.move_setting.to_device(Value::Number(5), None), Ok(Value::Number(40)));
         assert_eq!(of.speed.from_device(Value::Measurement(Some(-16.0))), Value::Measurement(Some(2.0)));

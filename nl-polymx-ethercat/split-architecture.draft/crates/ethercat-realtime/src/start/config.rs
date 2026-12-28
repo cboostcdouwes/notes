@@ -123,6 +123,9 @@ pub struct Config {
     /// Virtual numbers held to the limits of an axis's quantity: the signal, the axis, the
     /// quantity.
     pub(crate) limited_as: Vec<(TargetId, TargetId, Quantity)>,
+    /// Numbers a function block sets on an output later ([`Config::will_set`]): the output, the
+    /// number, and the problem to report where the output's limits do not hold it.
+    pub(crate) set_later: Vec<(TargetId, i32, String)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -164,6 +167,7 @@ impl Config {
             move_settings: Vec::new(),
             axis_parts: Vec::new(),
             limited_as: Vec::new(),
+            set_later: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -465,6 +469,14 @@ impl Config {
     /// machine starts: for a signal through which a position or a speed of that axis is given.
     pub fn limit_as(&mut self, signal: VirtualNumber, axis: Axis, quantity: Quantity) {
         self.limited_as.push((signal.id(), axis.id(), quantity));
+    }
+
+    /// States a number a function block sets on an output while the machine runs, such as a
+    /// fallback. The start checks it against the limits the description shows for the output,
+    /// which are known only then, and reports `problem` with every other problem of the
+    /// configuration where they do not hold it.
+    pub fn will_set(&mut self, output: NumberOutput, number: i32, problem: impl std::fmt::Display) {
+        self.set_later.push((output.id(), number, problem.to_string()));
     }
 
     // -- function blocks --

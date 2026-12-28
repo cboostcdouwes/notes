@@ -229,12 +229,13 @@ impl AxisScale {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::num::NonZeroI32;
 
-    fn per_unit(device: u32) -> Scale {
-        Scale::new(NonZeroU32::new(device).unwrap(), "mm")
+    fn per_unit(device: i32) -> Scale {
+        Scale::new(NonZeroI32::new(device).unwrap(), "mm")
     }
 
-    fn counting(device_per_unit: u32) -> AxisScale {
+    fn counting(device_per_unit: i32) -> AxisScale {
         AxisScale::counting(per_unit(device_per_unit))
     }
 
@@ -275,7 +276,7 @@ mod tests {
 
     #[test]
     fn a_speed_to_follow_reaches_the_drive_scaled_with_its_sign() {
-        let geared = Scale::ratio(NonZeroU32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
+        let geared = Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
         let follow = |speed| AxisCommand::Speed { speed };
         assert_eq!(AxisScale::counting(geared).command(follow(-30), &ANYWHERE), Ok(follow(-70)));
         let beyond = counting(1000).command(follow(i32::MIN / 1000 - 1), &ANYWHERE);
@@ -293,7 +294,7 @@ mod tests {
 
     #[test]
     fn a_reversed_axis_turns_positions_speeds_and_torques_round_and_no_rate_of_a_move() {
-        let reversed = AxisScale::counting(per_unit(8).reversed());
+        let reversed = AxisScale::counting(per_unit(-8));
         assert_eq!(reversed.command(move_to(5), &ANYWHERE), Ok(move_to(-40)));
         let follow = reversed.command(AxisCommand::Speed { speed: 5 }, &ANYWHERE);
         assert_eq!(follow, Ok(AxisCommand::Speed { speed: -40 }));
@@ -373,8 +374,8 @@ mod tests {
 
     /// So many of the drive's units per so many units, at least one per unit.
     fn ratios() -> impl Strategy<Value = AxisScale> {
-        (1u32..=1000, 1u32..=1000).prop_map(|(units, more)| {
-            let device = NonZeroU32::new(units.saturating_mul(more) / 7 + units).unwrap();
+        (1u32..=1000, 1i32..=1000).prop_map(|(units, more)| {
+            let device = NonZeroI32::new(units as i32 * more / 7 + units as i32).unwrap();
             AxisScale::counting(Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg"))
         })
     }
@@ -486,7 +487,7 @@ mod tests {
     #[test]
     fn one_turn_of_a_rotary_axis_is_a_whole_number_of_the_drives_units_or_none() {
         assert_eq!(rotary().device_turn(), NonZeroU32::new(360_000));
-        let odd = Scale::ratio(NonZeroU32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
+        let odd = Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
         assert_eq!(AxisScale::rotary(odd, NonZeroU32::new(361).unwrap()).device_turn(), None);
         assert_eq!(counting(1000).device_turn(), None);
     }

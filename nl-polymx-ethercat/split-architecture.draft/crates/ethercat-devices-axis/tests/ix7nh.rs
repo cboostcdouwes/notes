@@ -18,7 +18,7 @@ use ethercat_realtime::{
     SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 use std::time::Duration;
 
 #[global_allocator]
@@ -53,7 +53,7 @@ fn travel_uu() -> Limits {
 }
 
 fn mm() -> Scale {
-    Scale::new(NonZeroU32::new(UU_PER_MM.unsigned_abs()).unwrap(), "mm")
+    Scale::new(NonZeroI32::new(UU_PER_MM).unwrap(), "mm")
 }
 
 /// The highest speed and acceleration the test machine states for its slide, in mm/s and mm/s².
@@ -1818,7 +1818,7 @@ const TURN: u32 = 360;
 fn table() -> Config {
     let mut config = file(SLIDE);
     let table = config.axis("Slide");
-    config.convert(table, Scale::new(NonZeroU32::new(UU).unwrap(), "deg"));
+    config.convert(table, Scale::new(NonZeroI32::new(UU_PER_MM).unwrap(), "deg"));
     let turn = NonZeroU32::new(TURN).unwrap();
     config.configure(table, slide_setup(1).mode(AxisMode::Rotary { turn }));
     state_speeds(&mut config, 1);

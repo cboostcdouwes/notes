@@ -2218,3 +2218,20 @@ failed, 1 ignored; real-bus check clean. To your question on the lines saved: no
 from 444 to 590 lines without tests (319 to 413 without comments and blank lines), and PolyMX's crate lost 24.
 `polymx-machine.translated.toml` is regenerated: the sled's and the lights' tables carry unit, scale, limits
 and setup.
+
+**A scale's direction; configuration steps 2 to 4 built (2026-12-24).** You, on the `reversed` key: "Why does
+scale have a direction? Couldn't it just use a negative number?" Answered: yes, a negative `device` is
+equivalent, with the rule that only `device` may be negative; not decided, not built. Steps 2 to 4 were built
+by a fork meanwhile, started without a separate go-ahead since every question of theirs was answered; Claude
+ran the workspace again: 771 passed, 0 failed, 1 ignored; real-bus check clean. `polymx-machine.translated.toml`
+is now written by the trial's `polymx-translate`.
+
+**Three fixes ordered (2026-12-24).** You, on the scale's direction as a negative `device`: "1. switch", and on
+the two findings: "2. I suppose the limits should be tested at the setup of the fallback. Fix the serve hang."
+Under way in the trial, by a fork: the direction as the sign of `device` with `reversed` gone; the fallback
+block's values checked against the machine's limits at the start; `ethercat_grpc::serve` ending its follows
+and bounding the wait when it is told to end.
+
+**The three fixes built (2026-12-24).** By a fork; Claude ran the workspace again: 780 passed, 0 failed, 1
+ignored; real-bus check clean. The fallback fix also removed a wrong comparison: a fallback in the signal's
+unit had been checked against the terminal's range in counts. `polymx-machine.translated.toml` is regenerated.

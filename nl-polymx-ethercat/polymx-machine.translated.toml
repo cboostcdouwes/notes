@@ -136,9 +136,8 @@ unit = "um"
 keeps_reference = true
 
 [signal.Light1.scale]
-device = 8000
+device = -8000
 units = 1000
-reversed = true
 
 [signal.Light1.limits.position]
 min = 0
@@ -166,9 +165,8 @@ unit = "um"
 keeps_reference = true
 
 [signal.Light2.scale]
-device = 8000
+device = -8000
 units = 1000
-reversed = true
 
 [signal.Light2.limits.position]
 min = 0
@@ -561,5 +559,52 @@ device = 6
 channel = 1
 group = "Vision"
 
-# What the translation drops from 0.0.5's files, and what PolyMX still states in code:
-# split-architecture.draft/crates/polymx-machine/src/lib.rs (`Translated`, `translate`).
+[function.Interlock1]
+type = "mutually_exclusive"
+members = ["FlipperUp", "FlipperDown"]
+
+[function.Interlock2]
+type = "mutually_exclusive"
+members = ["FlipperVacuum", "FlipperRelease"]
+
+[function.Interlock3]
+type = "mutually_exclusive"
+members = ["RobotVacuum", "RobotRelease"]
+
+[function.SledProfile]
+type = "move_profile"
+axis = "Sled"
+
+[[function.SledProfile.first]]
+at = 402000
+speed = 1000000
+
+[[function.SledProfile.first]]
+at = 804000
+speed = 1000000
+
+[function.Supervision]
+type = "fallback"
+quiet_ms = 200
+
+[function.Supervision.outputs]
+FlipperUp = false
+FlipperDown = false
+FlipperVacuum = "hold"
+FlipperRelease = false
+SledVacuum = "hold"
+RobotVacuum = "hold"
+RobotRelease = false
+SledRelease = false
+BarcodeLaser = false
+SafetyErrorAcknowledge = false
+SafetyDumpValveTest = false
+SafetyEthercatSafe = false
+
+[function.Supervision.axes]
+Sled = "stop"
+Light1 = "stop"
+Light2 = "stop"
+
+# Made by `polymx-translate` (split-architecture.draft/crates/polymx-machine) from the 0.0.5 server's three files.
+# Not carried over: light-lift.offset_um.

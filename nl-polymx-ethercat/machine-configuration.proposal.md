@@ -1,8 +1,9 @@
 # Proposal: where every part of a machine's configuration comes from
 
 Worked out on 2026-12-24 on your request ("Work out how the configuration would get all of the missing
-parts"). Revised the same day after the explanation session's check. **Decided on 2026-12-24, nothing built**:
-your answers are in section 6; the fallback function block (section 7) still has open points.
+parts"). Revised the same day after the explanation session's check. **Decided and built in the trial on 2026-12-24**: your answers
+are in section 6 and 7. The code differs from this text in names and in a few choices made while building,
+which `server-architecture.unsettled.md`, section 1, lists.
 
 **In one sentence:** the machine file states everything about the machine that is data, the machine's code
 everything that is behaviour, and the command line everything about the computer it runs on.
@@ -250,7 +251,7 @@ Each is one step with its tests.
 5. `group`: **to the front end, as a display group**. The front end's description of a target gets it, and the
    gRPC interface passes it on; the port stays without it.
 6. `note`: **not in the configuration**; a documentation file beside the generated interface specification.
-7. The lights' direction: **a direction in the scale**.
+7. The lights' direction: **a direction in the scale**, written as a negative `device` (you, 2026-12-24: "Couldn't it just use a negative number?"; "switch").
 
 Also decided: no virtual signals of their own in the file.
 

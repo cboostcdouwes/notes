@@ -19,7 +19,7 @@ use ethercat_port::{
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -86,6 +86,7 @@ pub fn build<B: Bus>(
         move_settings,
         axis_parts,
         limited_as,
+        set_later,
         allow_undeclared,
         mut errors,
         ..
@@ -162,7 +163,7 @@ pub fn build<B: Bus>(
         let info = &targets[usize::from(target)];
         let scale = match &kept[usize::from(target)].conversion {
             // The drive's own values: one of them per unit.
-            None => Some(Scale::new(NonZeroU32::MIN, "")),
+            None => Some(Scale::new(NonZeroI32::new(1).expect("not 0"), "")),
             Some((Conversion::Axis(scale), _)) => Some(scale.scale().clone()),
             Some(_) => None,
         };
@@ -351,6 +352,14 @@ pub fn build<B: Bus>(
         }
         if takes_moves {
             kept[axis].move_settings = Some((settings.speed, settings.acceleration));
+        }
+    }
+    // Every target has its limits now: what a function block sets later has to be within them.
+    for (output, number, problem) in set_later {
+        let limits = kept[usize::from(output)].limits.iter();
+        let mut of_its_value = limits.filter(|(quantity, _)| *quantity == Quantity::Value);
+        if of_its_value.any(|(_, limits)| !limits.contains(number.into())) {
+            errors.push(problem);
         }
     }
     // An axis's parts and settings are in the axis's unit: its speed per second, its

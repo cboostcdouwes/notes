@@ -465,9 +465,7 @@ pub fn fallback(
     let mut supervised = Vec::new();
     for (output, to) in outputs {
         let declared = config.targets().iter().find(|target| target.name == *output);
-        let kind = declared.map(|target| target.kind);
-        let declared_range = declared.and_then(|target| target.limits_of(Quantity::Value));
-        match (kind, *to) {
+        match (declared.map(|target| target.kind), *to) {
             (Some(TargetKind::DigitalOut), FallbackTo::Level(_) | FallbackTo::Hold) => {
                 let level = match to {
                     FallbackTo::Level(level) => Some(*level),
@@ -482,15 +480,12 @@ pub fn fallback(
                     FallbackTo::Number(number) => Some(*number),
                     _ => None,
                 };
-                let outside = number.zip(declared_range).is_some_and(|(number, range)| {
-                    !range.contains(number.into())
-                });
-                if outside {
-                    config.problem(format_args!(
-                        "{name}: the fallback of {output} is outside what the output takes"
-                    ));
+                let named = *output;
+                let output = config.number_output(named);
+                if let Some(number) = number {
+                    let outside = format!("{name}: the fallback of {named}, {number}, is outside its limits");
+                    config.will_set(output, number, outside);
                 }
-                let output = config.number_output(output);
                 supervised.push(output.id());
                 held.push(Held::Number(output, number));
             }
@@ -533,7 +528,8 @@ pub fn fallback(
             for output in &held {
                 match *output {
                     Held::Level(output, Some(level)) => io.set(output, level),
-                    // A number the machine's own limits refuse leaves the output as it is.
+                    // The start checked the number against the output's limits; what is left
+                    // to refuse it is the device, which then keeps what it has.
                     Held::Number(output, Some(number)) => drop(io.set(output, number)),
                     Held::Level(_, None) | Held::Number(_, None) => {}
                 }

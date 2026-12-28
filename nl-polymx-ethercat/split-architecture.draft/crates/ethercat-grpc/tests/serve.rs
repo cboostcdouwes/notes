@@ -1,19 +1,22 @@
 //! The interface served on a TCP address of this computer, on the real cycle thread with a
 //! simulated ring.
 
-use ethercat_devices_beckhoff::{NoConfig, SimTerminal, Terminals};
+use ethercat_devices_beckhoff::{Channel as TerminalChannel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{ClientLimits, start};
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::machine_server::SERVICE_NAME;
 use ethercat_grpc::proto;
-use ethercat_grpc::{ServeError, ServiceOptions, serve};
-use ethercat_realtime::{Config, CycleThread, RealtimeConfig, SimBus};
+use ethercat_grpc::proto::{outcome, outcomes, value};
+use ethercat_grpc::{ServeError, ServiceOptions, VERSION_KEY, serve, version};
+use ethercat_port::bus_target::EXCHANGE_FAILED;
+use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
 use ethercat_testkit::ring;
 use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;
+use tonic::{Code, Request};
 use tonic::transport::{Channel, Endpoint};
 use tonic_reflection::pb::v1::server_reflection_client::ServerReflectionClient;
 use tonic_reflection::pb::v1::server_reflection_request::MessageRequest;
@@ -23,7 +26,9 @@ use tonic_reflection::pb::v1::ServerReflectionRequest;
 const MACHINE: &str = "served";
 const PERIOD: Duration = Duration::from_millis(5);
 
-/// A machine of one coupler, served on a free port of this computer.
+const LAMP: &str = "Lamp";
+
+/// A machine of a coupler and one lamp, served on a free port of this computer.
 struct Served {
     address: SocketAddr,
     stop: oneshot::Sender<()>,
@@ -32,9 +37,16 @@ struct Served {
 }
 
 fn served() -> Served {
-    let mut config = Config::new(MACHINE, PERIOD);
+    served_every(PERIOD)
+}
+
+/// The machine with a cycle of `period`.
+fn served_every(period: Duration) -> Served {
+    let mut config = Config::new(MACHINE, period);
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
-    let (bus, _sim) = SimBus::with_ring(ring![SimTerminal::new("EK1100")], PERIOD);
+    config.device(1, "EL2008", Terminals, NoConfig {}, vec![Signal::new(LAMP, TerminalChannel::new(0))]);
+    let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
+    let (bus, _sim) = SimBus::with_ring(ring, period);
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
     let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -82,6 +94,61 @@ async fn a_client_without_the_proto_file_is_told_the_service_and_its_calls() {
         matches!(answer.message_response, Some(MessageResponse::FileDescriptorResponse(_))),
         "{answer:?}"
     );
+    end(served.cycle);
+}
+
+/// Well above the time `serve` gives the calls under way, and far below a hang.
+const ENDS_WITHIN: Duration = Duration::from_secs(10);
+
+/// A follow of one of the cycle's own targets, with its first reading taken.
+async fn following(served: &Served) -> tonic::Streaming<proto::Told> {
+    let mut client = MachineClient::new(connected(served).await);
+    let asked = proto::FollowRequest { targets: vec![EXCHANGE_FAILED.to_owned()], at_most_every_ms: 0 };
+    let mut follow = client.follow(asked).await.unwrap().into_inner();
+    follow.next().await.expect("the present reading").unwrap();
+    follow
+}
+
+#[tokio::test]
+async fn serving_ends_within_a_bound_while_a_client_follows() {
+    let served = served();
+    let _follow = following(&served).await;
+    served.stop.send(()).unwrap();
+    let ended = tokio::time::timeout(ENDS_WITHIN, served.serving).await;
+    assert!(ended.expect("serving ended").unwrap().is_ok());
+    end(served.cycle);
+}
+
+#[tokio::test]
+async fn a_follow_ends_as_unavailable_when_serving_is_told_to_end() {
+    let served = served();
+    let mut follow = following(&served).await;
+    served.stop.send(()).unwrap();
+    let last = tokio::time::timeout(ENDS_WITHIN, follow.next()).await.expect("the follow ended");
+    assert_eq!(last.expect("a status").unwrap_err().code(), Code::Unavailable);
+    end(served.cycle);
+}
+
+#[tokio::test]
+async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
+    // Slow enough that the call is with the server, unanswered, when serving is told to end.
+    const SLOW: Duration = Duration::from_millis(100);
+    let served = served_every(SLOW);
+    let mut client = MachineClient::new(connected(&served).await);
+    let on = proto::Value { is: Some(value::Is::Digital(true)) };
+    let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
+    let mut given = Request::new(proto::Commands { commands: vec![lit] });
+    given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
+    let answer = tokio::spawn(async move { client.command(given).await });
+    tokio::time::sleep(SLOW / 10).await;
+    assert!(!answer.is_finished(), "the command was answered before serving was told to end");
+    served.stop.send(()).unwrap();
+
+    let answered = answer.await.unwrap().expect("the call is answered").into_inner().is;
+    let applied = outcome::Is::Applied(proto::Nothing {});
+    assert_eq!(answered, Some(outcomes::Is::Outcome(proto::Outcome { is: Some(applied) })));
+    let ended = tokio::time::timeout(ENDS_WITHIN, served.serving).await;
+    assert!(ended.expect("serving ended").unwrap().is_ok());
     end(served.cycle);
 }
 

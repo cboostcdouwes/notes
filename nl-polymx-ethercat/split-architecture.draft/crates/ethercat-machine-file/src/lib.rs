@@ -29,7 +29,7 @@ use ethercat_realtime::{AxisSetup, Config, Factory, Inverted, RealtimeConfig, Sc
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 use std::path::Path;
 use std::time::Duration;
 
@@ -434,15 +434,31 @@ struct MechanicsAndWiring {
 }
 
 /// `scale = { device = 40330, units = 1000 }`: so many of the device's units per so many of the
-/// signal's unit, `units` being 1 where it is left out. `reversed = true` where the device
-/// counts the other way round.
+/// signal's unit, `units` being 1 where it is left out. A negative `device` is a device that
+/// counts the other way round; `units` is above 0.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScaleKeys {
-    device: NonZeroU32,
-    units: Option<NonZeroU32>,
-    #[serde(default)]
-    reversed: bool,
+    device: i64,
+    units: Option<i64>,
+}
+
+impl ScaleKeys {
+    /// The scale in `unit`, or what is wrong with the two numbers.
+    fn scale(&self, unit: &str) -> Result<Scale, String> {
+        let device = i32::try_from(self.device).ok().and_then(NonZeroI32::new);
+        let device = device.ok_or_else(|| {
+            format!("`scale.device` is {}: it must be a whole number other than 0 that 32 bits hold", self.device)
+        })?;
+        let units = self.units.unwrap_or(1);
+        let units = u32::try_from(units).ok().and_then(NonZeroU32::new).ok_or_else(|| {
+            format!(
+                "`scale.units` is {units}: it must be above 0; a device that counts the other way \
+                 round has a negative `device`"
+            )
+        })?;
+        Ok(Scale::ratio(device, units, unit))
+    }
 }
 
 /// `limits.position = { min = 0, max = 1207000 }`, one key per quantity.
@@ -553,11 +569,13 @@ impl Machine {
                 Ok(MechanicsAndWiring { setup, unit, scale, limits, wiring }) => {
                     config = wiring;
                     let scale = match (unit, scale) {
-                        (Some(unit), Some(keys)) => {
-                            let units = keys.units.unwrap_or(NonZeroU32::MIN);
-                            let scale = Scale::ratio(keys.device, units, &unit);
-                            Some(if keys.reversed { scale.reversed() } else { scale })
-                        }
+                        (Some(unit), Some(keys)) => match keys.scale(&unit) {
+                            Ok(scale) => Some(scale),
+                            Err(problem) => {
+                                errors.push(format!("{name}: {problem}"));
+                                None
+                            }
+                        },
                         (None, None) => None,
                         _ => {
                             errors.push(format!("{name}: `unit` and `scale` go together"));
