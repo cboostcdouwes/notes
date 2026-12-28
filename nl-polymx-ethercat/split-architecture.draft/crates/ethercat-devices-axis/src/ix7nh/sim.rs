@@ -4,8 +4,9 @@
 //! handshake, Halt, the two cyclic synchronous modes for a speed and a torque, safe torque off
 //! and alarms.
 //!
-//! Seen on a drive, not read from the manual: Enable Operation with Halt set leaves the drive in
-//! Switched On.
+//! Assumed, not confirmed: Enable Operation with Halt set leaves the drive in Switched On. A drive
+//! stayed there once with that word; its manual defines Enable Operation without bit 8, and what
+//! else may have held it is not ruled out.
 //!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
@@ -407,8 +408,8 @@ impl SimIx7nh {
             _ if command & 0x02 == 0 => Power::SwitchOnDisabled,
             Power::SwitchOnDisabled if command == 0x06 => Power::ReadyToSwitchOn,
             Power::ReadyToSwitchOn if command == 0x07 => Power::SwitchedOn,
-            // With Halt (bit 8) in the word the drive stays in Switched On: seen on a drive, not
-            // stated in the manual.
+            // With Halt (bit 8) in the word the drive stays in Switched On: assumed from one
+            // drive that stayed there, not stated in the manual.
             Power::SwitchedOn if command == 0x0F && controlword & (1 << 8) == 0 => {
                 Power::OperationEnabled
             }

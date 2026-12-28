@@ -222,10 +222,10 @@ const MOTION: u16 = START | CHANGE_IMMEDIATELY | HALT;
 /// `command`, a word that walks or holds the power states, with the `motion` bits where the
 /// drive shows Operation Enabled and with none of them in any other state.
 ///
-/// They mean something only there. Sent earlier, one of them keeps a drive from getting there:
-/// an iX7NH given Enable Operation with Halt stayed in Switched On for as long as the bit was
-/// set. That Halt held it there is concluded from the words exchanged with that drive; its
-/// manual does not state it.
+/// They mean something only there, and the drives' manuals define the power commands without
+/// them. Sent earlier, one of them may keep a drive from getting there: an iX7NH given Enable
+/// Operation with Halt stayed in Switched On. That Halt held it there is not confirmed; its
+/// manual does not state it, and another cause is not ruled out.
 pub(crate) fn with_motion(command: u16, motion: u16, state: Option<DriveState>) -> u16 {
     match state {
         Some(DriveState::OperationEnabled) => command | (motion & MOTION),

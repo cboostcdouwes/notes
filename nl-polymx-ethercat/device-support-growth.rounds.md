@@ -2963,3 +2963,38 @@ manual. It changed nothing in the draft. Put to the user as a question of the wa
     maximum as the server's own, 1000 mm/s. The application's launch file defaults `slide_speed_mm_s` to 124;
     only `nl-polymx-automated-qc/flexcompose.release.yaml` asks for 1239. With "Reject", that value has to be
     corrected before the switch, or the slide node's reset move is rejected.
+31. The iX7NH's software limits, written but never switched on (0x2400): "Switch them on now".
+32. A number is rounded and a measurement is not: "Could numbers also become measurements, or does that lose
+    information?"
+33. A reversed scale and the homing method's sides: "The homing is in the drive's units, and keeps the
+    drive's behavior."
+
+**The Halt fix built (2026-12-28).** By a fork: the motion bits (4, 5, 8) are in the controlword only while
+the drive shows Operation Enabled (`ethercat-devices-axis/src/cia402.rs`, `with_motion`); the simulated drive
+no longer enables with Halt set, which made five tests fail before the fix. Six tests added. The ECOMODUL is
+not affected. The suite: 930 passed against the configuration the trial was written for, but **884 passed,
+46 failed as it stands on disk**: three test files read 0.0.5's `config/` from its checkout by a fixed path,
+and the session "Issue #114 fix review" switched that checkout to its branch `fix/sled-halt-enable` at
+16:23, whose `machine.toml` states 32 inputs for the EK1960 where `deploy/test-machine` states 40. Also
+found: `polymx-machine.translated.toml` and the file the user's simulated server runs on predate the move of
+the ECOMODUL's `inputs` onto the signal.
+34. How the trial gets 0.0.5's configuration: "A pinned copy in the trial".
+35. The unit of an axis's homing speeds in the machine file: "Keep the axis's unit".
+36. A number rounded, a measurement with decimals: "Keep as built". Remark: "Why can't things like analog
+    in/outputs also become measurements, or are those measurements already?"
+
+**From the session "Issue #114 fix review" (2026-12-28), a correction, not the user's words:** that Halt keeps
+the iX7NH from being enabled is less certain than its first message said. The manual and LS's Modbus guide
+define Enable Operation by bits 0 to 3 and 7 and do not mention bit 8; the evidence is the capture in #114
+and earlier recoveries without Halt, and a second candidate is the safety circuit being released while the
+drive is enabled. Sending the motion bits only in Operation Enabled matches the documentation either way.
+The simulated drive refusing to enable with Halt set models unconfirmed behaviour: an assumption until the
+machine test. The 0.0.5 texts on its branch are written as if confirmed, at the user's request, and are no
+evidence before that test.
+37. The fallback block reviving on one toggle and knowing only "stop" for an axis: "Fine as built".
+38. A speed change the axis cannot follow leaves it idle with the block's `failed` raised: "Fine as built".
+39. A function block reading an axis's part sees a move one period late: "Acceptable".
+40. The protection counting a disabled sled as "position not known": "An axis that has home counts, but I
+    believe the axis currently loses home when unpowered? Should that be changed?"
+41. The bypass when clients go quiet: "No, it stays".
+42. The protection's refusal naming the confirming input and the bypass: "Yes, name both".
