@@ -128,15 +128,20 @@ pub struct Stopper {
     pub hold_ms: u16,
 }
 
+impl Stopper {
+    fn validate(&self) -> Result<(), String> {
+        match self.torque == 0 || self.hold_ms == 0 {
+            true => Err("the stopper's torque and hold_ms must be positive".into()),
+            false => Ok(()),
+        }
+    }
+}
+
 /// What is wired to the drive and how it is set up: the drive's table in the machine file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisConfig {
-    /// When a homing method that drives into a stopper counts the stopper as found. Required
-    /// by those methods, refused by the others; see [`homes_on_stopper`].
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub stopper: Option<Stopper>,
     /// The switch that prohibits travel in the positive direction. Without one, startup takes
     /// the function off every input: the drive's stored assignment is a normally closed
     /// contact, which with nothing wired reads asserted and blocks every move.
@@ -154,9 +159,6 @@ pub struct AxisConfig {
 
 impl AxisConfig {
     pub fn validate(&self) -> Result<(), String> {
-        if self.stopper.is_some_and(|stopper| stopper.torque == 0 || stopper.hold_ms == 0) {
-            return Err("the stopper's torque and hold_ms must be positive".into());
-        }
         let switches = [self.positive_limit, self.negative_limit];
         if switches.iter().flatten().any(|switch| !(1..=INPUTS).contains(&switch.input)) {
             return Err(format!("a limit switch is on one of the inputs 1..={INPUTS}"));
@@ -425,6 +427,8 @@ impl Reference {
 
 struct Ix7nh {
     config: AxisConfig,
+    /// From the axis's signal: when a stopper homing method counts the stopper as found.
+    stopper: Option<Stopper>,
     /// From the machine's homing, once the axis is configured.
     reference: Option<Reference>,
     /// Position window (0x6067): how close to the target counts as reached, in UU.
@@ -455,8 +459,9 @@ struct Ix7nh {
 }
 
 impl Ix7nh {
-    fn new(config: AxisConfig, period: Duration) -> Ix7nh {
+    fn new(config: AxisConfig, stopper: Option<Stopper>, period: Duration) -> Ix7nh {
         Ix7nh {
+            stopper,
             reference: None,
             position_window: 0,
             travel: None,
@@ -1205,7 +1210,7 @@ impl Device for Ix7nh {
             self.inner.turn = Some(turn.get() as i32);
             capabilities.wraps = true;
         }
-        self.reference = Some(Reference::of(setup.homing, self.config.stopper)?);
+        self.reference = Some(Reference::of(setup.homing, self.stopper)?);
         let window = setup.position_window.filter(|window| *window > 0);
         self.position_window = window.ok_or("the axis needs a position window above 0")?;
         self.travel = travel(setup.limits, "UU")?;
@@ -1518,15 +1523,20 @@ impl Device for Ix7nh {
 #[derive(Debug, Clone, Copy)]
 pub struct Ix7nhFactory;
 
-/// What wires the drive's one signal to it: nothing beyond its name.
+/// What the table of the drive's one signal states of the axis, beside what every axis's does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
-pub struct NoWiring {}
+pub struct AxisWiring {
+    /// When a homing method that drives into a stopper counts the stopper as found. Required
+    /// by those methods, refused by the others; see [`homes_on_stopper`].
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub stopper: Option<Stopper>,
+}
 
 impl Factory for Ix7nhFactory {
     type Config = AxisConfig;
-    type Wiring = NoWiring;
+    type Wiring = AxisWiring;
 
     fn models(&self) -> Vec<&'static str> {
         vec!["iX7NH"]
@@ -1540,7 +1550,7 @@ impl Factory for Ix7nhFactory {
         &self,
         _model: &str,
         config: AxisConfig,
-        binder: &mut Binder<NoWiring>,
+        binder: &mut Binder<AxisWiring>,
     ) -> Result<Box<dyn Device>, String> {
         config.validate()?;
         let entries = binder.entries();
@@ -1550,11 +1560,15 @@ impl Factory for Ix7nhFactory {
                 entries.len()
             ));
         };
+        let AxisWiring { stopper } = *entry.wiring();
+        if let Some(stopper) = stopper {
+            stopper.validate().map_err(|problem| entry.error(problem))?;
+        }
         let axis = declare_axis(binder, entry, 1, &faults::ALARMS)?;
         for code in CONDITIONS.into_iter().chain(GIVEN_UP) {
             binder.condition_of(axis, code);
         }
-        Ok(Box::new(Ix7nh::new(config, binder.period())))
+        Ok(Box::new(Ix7nh::new(config, stopper, binder.period())))
     }
 }
 
@@ -1582,12 +1596,11 @@ mod tests {
     #[test]
     fn a_move_by_a_distance_the_cycle_did_not_work_out_is_refused() {
         let config = AxisConfig {
-            stopper: None,
             positive_limit: None,
             negative_limit: None,
             encoder_output_pulses: None,
         };
-        let mut drive = Ix7nh::new(config, Duration::from_millis(10));
+        let mut drive = Ix7nh::new(config, None, Duration::from_millis(10));
         drive.inner.power.enabled = true;
         let by = AxisCommand::MoveBy { distance: 10 };
         assert_eq!(drive.command(by, None), Err(Reason::NoSuchCommand.into()));

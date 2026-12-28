@@ -52,7 +52,8 @@
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile
 - [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
 - [x] The seven questions of the [configuration proposal](machine-configuration.proposal.md) answered (2026-12-24)
-- [x] The configuration built in the trial, steps 1 to 4 (2026-12-24)
+- [x] The configuration built in the trial, steps 1 to 4 (2026-12-24); proposal accepted 2026-12-28
+- [ ] Under way (2026-12-28): stop-detection keys onto the axis's signal; an audit of the trial for hand-copied facts; a debug interface for every machine
 - [x] `serve` no longer hangs at its end; a scale's direction is the sign of `device`; the fallback block checks its values at the start (2026-12-24) (function block types and the fallback block in the file; queue sizes, client limits and display groups; `clap`, `main` and `run`)
 - [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
 - [x] The scale as one conversion for every numeric target, in a module of its own; `unit`, `scale`, `limits` in the machine file (2026-12-24)
@@ -121,6 +122,8 @@
 - [ ] Unreachable name check in `Ix7nh::init`
 
 ## Single source of truth ([single-source-interdependencies.md](single-source-interdependencies.md))
+
+- [ ] Trial: act on the audit of hand-copied facts ([trial-duplication.md](single-source-audit/trial-duplication.md), 2026-12-28): 45 findings, five that hurt most at its top
 
 - [ ] Decide which duplicated facts to fix, in what order
 - [ ] Decide D10: `Stop` polarity and vision-light fallback differ between machine files

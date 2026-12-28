@@ -78,10 +78,6 @@ position = 11
 model = "iX7NH"
 encoder_output_pulses = 1024
 
-[device.stopper]
-torque = 1000
-hold_ms = 1000
-
 [signal.Distance0]
 device = 7
 port = 0
@@ -213,6 +209,10 @@ zero_speed = 123
 [signal.Sled.homing.method.stop]
 at = "negative"
 at_index_pulse = false
+
+[signal.Sled.stopper]
+torque = 1000
+hold_ms = 1000
 
 [signal.Start]
 device = 1
@@ -571,17 +571,13 @@ members = ["FlipperVacuum", "FlipperRelease"]
 type = "mutually_exclusive"
 members = ["RobotVacuum", "RobotRelease"]
 
+[function.SledVacuumInterlock]
+type = "mutually_exclusive"
+members = ["SledVacuum", "SledRelease"]
+
 [function.SledProfile]
 type = "move_profile"
 axis = "Sled"
-
-[[function.SledProfile.first]]
-at = 402000
-speed = 1000000
-
-[[function.SledProfile.first]]
-at = 804000
-speed = 1000000
 
 [function.Supervision]
 type = "fallback"
@@ -607,4 +603,4 @@ Light1 = "stop"
 Light2 = "stop"
 
 # Made by `polymx-translate` (split-architecture.draft/crates/polymx-machine) from the 0.0.5 server's three files.
-# Not carried over: light-lift.offset_um.
+# Not carried over: light-lift.offset_um. Added to what 0.0.5 states: SledVacuumInterlock.

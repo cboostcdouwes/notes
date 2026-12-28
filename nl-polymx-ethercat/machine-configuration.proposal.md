@@ -1,8 +1,9 @@
 # Proposal: where every part of a machine's configuration comes from
 
 Worked out on 2026-12-24 on your request ("Work out how the configuration would get all of the missing
-parts"). Revised the same day after the explanation session's check. **Decided and built in the trial on 2026-12-24**: your answers
-are in section 6 and 7. The code differs from this text in names and in a few choices made while building,
+parts"). Revised the same day after the explanation session's check. **Accepted on 2026-12-28** ("This proposal is accepted, add it to
+the draft") and built in the trial on 2026-12-24; `server-architecture.md`, section 12, now has the machine
+file's format. Your answers are in section 6 and 7. The code differs from this text in names and in a few choices made while building,
 which `server-architecture.unsettled.md`, section 1, lists.
 
 **In one sentence:** the machine file states everything about the machine that is data, the machine's code
@@ -35,8 +36,8 @@ Terms used here that `server-architecture.md` does not define:
 | What differs per computer: network interface, listen address, thread priority, core, debug access | Demos: command line. No `main` for PolyMX exists | The command line |
 | What is the machine's and not the computer's: queue sizes, client limits | Hard-coded defaults (`RealtimeConfig`, `ClientLimits`) | The file, optional tables |
 | A note on the hardware for a reader (the laser scanner on the sled's encoder output) | Nowhere | Not the configuration (decided 2026-12-24): a documentation file, in the directory where the generated interface specification lands |
-| 0.0.5's `supervised`, `fallback`, `on_supervision_loss` | Dropped; a function block for it exists in one test only (`polymx-machine/tests/machine.rs`) | Open, question 4 |
-| A signal's `group` | Read by the loader, used by nothing | Open, question 5 |
+| 0.0.5's `supervised`, `fallback`, `on_supervision_loss` | Dropped; a function block for it exists in one test only (`polymx-machine/tests/machine.rs`) | The file, as a function block of the type `fallback` (section 7) |
+| A signal's `group` | Read by the loader, used by nothing | The file; the front end passes it on as the display group |
 
 After this, a machine's code holds: its device families, the function blocks and sequences it writes itself,
 its abstractions, and its `main`. A conversion of an axis that a scale cannot express is no longer among
@@ -91,8 +92,8 @@ homing = { method = { stop = { at = "negative", at_index_pulse = false } }, swit
 - **Stated once.** A limit, a conversion or a setup that is in the file and also in code stops the start, as a
   setup stated twice does today.
 - **A conversion in code with limits in the file:** allowed, and the limits are then in that conversion's
-  unit. The file is loaded before the code attaches the conversion; whether the configuration takes them in
-  that order has to be checked when this is built.
+  unit. The file is loaded before the code attaches the conversion; the start settles the limits after both,
+  which a test holds.
 - **One change below the file:** a unit is a fixed text in the code today (`&'static str`). A unit read from a
   file needs the description to own its text.
 
@@ -259,12 +260,36 @@ A calibration of an axis's position, for a spindle or a worm wheel, was an examp
 built for the split (you, 2026-12-24). Where it would fit: a correction table for the position beside the
 scale, as data and not as code.
 
-Wanted by you on 2026-12-24, not decided as a design: "I want conversion on axes to use the exact same code as
-the other targets". Today it does not: a level has a conversion a machine can write; an axis has a scale that
-axis code applies to the whole reading and to the quantities inside a command; a number and a measurement have
-none. What would make it one: the scale as a conversion any numeric target takes (a number, a measurement, an
-axis's parts), with the same rounding and limit rules everywhere. Two pieces stay the axis's: applying that
-scale to the position, distance or speed inside a command, and a rotary axis's wrap.
+Built on 2026-12-24 on your wish that "conversion on axes [...] use the exact same code as the other targets":
+the scale is one conversion that every numeric target takes (a number, a measurement, an axis's parts), with
+the same rounding and limit rules everywhere. Two pieces stay the axis's: applying that scale to the position,
+distance or speed inside a command, and a rotary axis's wrap.
+
+## What is still open (2026-12-28)
+
+- **To discuss when the design is presented** (you): one heartbeat per fallback block, or a lease per client.
+- **Choices made while building, not reviewed by you**: a number is rounded and a measurement is not, so an
+  axis's position, speed and move end read as decimals; a negative scale does not turn a homing method's
+  sides; a fallback's `axes` takes only `"stop"`; a heartbeat toggle revives at once.
+- **Changed on 2026-12-28**: `move_profile` has no values in the file any more (you: "These are currently
+  communicated over gRPC, so it should probably not be fixed in the ethercat server"). Its changes start at 0,
+  and a change whose speed is still 0 fits no move.
+- **Not built**: the documentation file that replaces the `note` key, and the generated interface specification
+  it sits beside; a scale on a virtual signal; the machine's own table (nothing needs it).
+- **Checked on 2026-12-28**: a scale attached in code, after the load, to a signal whose limits are in the
+  file. The limits are then in that scale's unit, in the description and for a command
+  (`ethercat-machine-file/tests/mechanics.rs`, on a number; an axis's limits are settled in the same step of
+  the start, not tested apart).
+- **PolyMX's file** is still written by `polymx-translate` from 0.0.5's three files; no file kept by hand
+  exists. `light-lift.offset_um` is not carried over.
+- **Still in PolyMX's code**: the device families, the signal names its code uses, the period, the fallback's
+  quiet time, and the simulated ring. The sled's encoder output count is a key of the drive's table in the
+  file already (`encoder_output_pulses`); PolyMX's code holds the number only for `polymx-translate`, because
+  0.0.5 keeps it in its drive profile and not in its three files.
+- **Names** in this text are the proposal's; the code's differ (`Machine::load`, `Machine::config`) and are
+  provisional there too.
+- **Not written**: the architecture document's section on the machine file's format (a TODO heading there).
+- **Not verified**: anything on a drive or the real bus; `--interface` is only compiled.
 
 ## 7. The fallback function block, worked out
 

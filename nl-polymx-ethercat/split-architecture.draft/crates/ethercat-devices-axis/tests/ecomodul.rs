@@ -382,6 +382,78 @@ fn an_unknown_key_in_an_axis_table_is_refused() {
     assert_config_error(&LIGHTS.replacen("increments_per_revolution", "increments", 1));
 }
 
+// -- the end stop current: a key of the axis's signal --
+
+/// The current and the time at which light 1's drive counts an end stop as found, in the test.
+const END_STOP: (u32, u32) = (2000, 100);
+
+/// The lights' machine file with an end stop current in light 1's signal table.
+fn with_an_end_stop(current: u32, time_ms: u32) -> String {
+    let light_1 = "[signal.Light1]\n";
+    assert!(LIGHTS.contains(light_1));
+    let end_stop = format!("end_stop = {{ current = {current}, time_ms = {time_ms} }}\n");
+    LIGHTS.replace(light_1, &format!("{light_1}{end_stop}"))
+}
+
+/// Homing into the negative end stop, which light 1's drive finds by its motor current.
+fn into_the_end_stop() -> AxisSetup {
+    let stop = HomingMethod::Stop {
+        at: Side::Negative,
+        at_index_pulse: false,
+    };
+    AxisSetup::default().homing(Homing::new(stop, 40_000).acceleration(400_000))
+}
+
+/// The start of a machine file whose light 1 homes as `light_1` states.
+fn start_homing(machine: &str, light_1: AxisSetup) -> Result<Rig, StartError> {
+    let config = config_set_up(machine, [light_1, light_setup()]);
+    Rig::start(config, ring![SimEcomodul::new()])
+}
+
+#[test]
+fn an_end_stop_current_in_an_axis_s_signal_table_reaches_that_axis_of_the_drive() {
+    let (current, time_ms) = END_STOP;
+    let rig = start_homing(&with_an_end_stop(current, time_ms), into_the_end_stop());
+    let rig = rig.expect("the machine starts");
+    assert_eq!(module(&rig, |m| m.switched(1, 0x2699, 1)), current);
+    assert_eq!(module(&rig, |m| m.switched(1, 0x2699, 2)), time_ms);
+}
+
+#[test]
+fn an_end_stop_current_is_required_by_the_end_stop_methods_and_refused_by_the_others() {
+    let (current, time_ms) = END_STOP;
+    let refused = |machine: &str, light_1: AxisSetup| {
+        let error = start_homing(machine, light_1).err().expect("the start fails");
+        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+    };
+    refused(LIGHTS, into_the_end_stop());
+    refused(&with_an_end_stop(current, time_ms), light_setup());
+}
+
+#[test]
+fn an_end_stop_current_the_drives_object_does_not_hold_is_refused_before_the_bus_is_touched() {
+    let (current, time_ms) = END_STOP;
+    for beyond in [with_an_end_stop(16384, time_ms), with_an_end_stop(current, 1024)] {
+        let error = start_homing(&beyond, into_the_end_stop()).err().expect("the start fails");
+        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+    }
+}
+
+#[test]
+fn an_end_stop_current_in_the_axis_s_device_table_is_refused_as_a_key_it_does_not_have() {
+    let axis_1 = "[device.axis.1]\n";
+    assert!(LIGHTS.contains(axis_1));
+    let (current, time_ms) = END_STOP;
+    let end_stop = format!("end_stop = {{ current = {current}, time_ms = {time_ms} }}\n");
+    let misplaced = LIGHTS.replace(axis_1, &format!("{axis_1}{end_stop}"));
+    // Light 1 homes on its limit switch, so that nothing but the key's place is amiss.
+    let error = start_homing(&misplaced, light_setup()).err().expect("the start fails");
+    let StartError::Config(problems) = error else {
+        panic!("the start does not fail on its configuration: {error:?}")
+    };
+    assert!(problems.iter().any(|problem| problem.contains("end_stop")), "{problems:?}");
+}
+
 #[test]
 fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the_bus_is_touched() {
     let mut too_slow = light_setup().homing.unwrap();
@@ -923,7 +995,7 @@ const FAST: u32 = 40_000;
 /// Both axes homed, with the function block for speed changes on axis 1.
 fn with_move_profile() -> Rig {
     let mut config = config(LIGHTS);
-    move_profile(&mut config, PROFILE, LIGHT[0], [(CHANGE_AT, FAST), (2 * CHANGE_AT, FAST)]);
+    move_profile(&mut config, PROFILE, LIGHT[0]);
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
     rig.steps(2);
     for number in [1, 2] {
@@ -938,6 +1010,8 @@ fn with_move_profile() -> Rig {
 /// shortly before the change stands past it.
 fn with_one_speed_change(rig: &mut Rig) -> Option<Outcome> {
     let number = |number: u32| Value::Number(number.try_into().unwrap());
+    rig.send(&format!("{PROFILE}.at_1"), Value::Number(CHANGE_AT));
+    rig.send(&format!("{PROFILE}.speed_1"), number(FAST));
     rig.send(&format!("{PROFILE}.count"), Value::Number(1));
     rig.send(&format!("{}.{MOVE_SPEED}", LIGHT[0]), number(SLOW));
     rig.send(&format!("{}.{MOVE_ACCELERATION}", LIGHT[0]), number(20_000));

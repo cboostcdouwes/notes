@@ -491,11 +491,25 @@ fn a_travel_that_starts_below_zero_is_written_to_the_drive_as_its_backstop() {
 
 // -- homing methods --
 
-/// The slide's machine file without the drive's stopper settings.
+/// The key of the slide's signal by which the drive counts its stopper as found.
+const STOPPER_KEY: &str = "stopper";
+
+/// The slide's machine file without the stopper settings in the slide's table.
 fn without_stopper() -> String {
     let mut file: toml::Table = SLIDE.parse().unwrap();
+    let slide = file["signal"]["Slide"].as_table_mut().unwrap();
+    slide.remove(STOPPER_KEY).expect("the slide has a stopper");
+    file.to_string()
+}
+
+/// The slide's machine file with the stopper settings moved from the slide's table to the
+/// drive's.
+fn with_the_stopper_in_the_drives_table() -> String {
+    let mut file: toml::Table = SLIDE.parse().unwrap();
+    let slide = file["signal"]["Slide"].as_table_mut().unwrap();
+    let stopper = slide.remove(STOPPER_KEY).expect("the slide has a stopper");
     let drive = &mut file["device"].as_array_mut().unwrap()[usize::from(DRIVE)];
-    drive.as_table_mut().unwrap().remove("stopper").expect("the slide has a stopper");
+    drive.as_table_mut().unwrap().insert(STOPPER_KEY.into(), stopper);
     file.to_string()
 }
 
@@ -525,6 +539,26 @@ fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched(
 fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
     refused_before_the_bus(homing_by(&without_stopper(), INTO_THE_NEGATIVE_STOP));
     refused_before_the_bus(homing_by(SLIDE, HomingMethod::Here));
+}
+
+#[test]
+fn the_stopper_is_a_key_of_the_axis_s_signal_and_the_drives_table_refuses_it() {
+    // A method that uses no stopper, so that nothing but the key's place is amiss.
+    let misplaced = homing_by(&with_the_stopper_in_the_drives_table(), HomingMethod::Here);
+    let Err(StartError::Config(problems)) = start_on(misplaced, |_| ()) else {
+        panic!("the start does not fail on its configuration")
+    };
+    assert!(problems.iter().any(|problem| problem.contains(STOPPER_KEY)), "{problems:?}");
+}
+
+#[test]
+fn a_stopper_whose_torque_or_hold_time_is_zero_is_refused_before_the_bus_is_touched() {
+    for zeroed in ["torque = 300", "hold_ms = 100"] {
+        let (key, _) = zeroed.split_once(" = ").unwrap();
+        assert!(SLIDE.contains(zeroed));
+        let machine = SLIDE.replace(zeroed, &format!("{key} = 0"));
+        refused_before_the_bus(homing_by(&machine, INTO_THE_NEGATIVE_STOP));
+    }
 }
 
 #[test]
@@ -558,7 +592,8 @@ fn a_setup_in_the_machine_file_is_the_one_stated_in_code_and_code_can_add_to_it(
     let slide = machine.signals.iter_mut().find(|signal| signal.name == "Slide").unwrap();
     assert_eq!(slide.setup, Some(slide_setup(1)));
     slide.setup = slide.setup.take().map(|setup| setup.keeps_reference(true));
-    assert!(slide.config.is_empty(), "what is left is the device's: {:?}", slide.config);
+    // What the setup did not take is left for the device.
+    assert_eq!(slide.config.keys().collect::<Vec<_>>(), [STOPPER_KEY]);
 
     let mut config = machine.config(&families());
     let axis = config.axis("Slide");
@@ -1038,7 +1073,7 @@ fn of_the_changes(part: &str) -> String {
 /// Homed, with the function block for speed changes on the slide.
 fn with_speed_changes() -> Rig {
     let mut config = config(SLIDE);
-    move_profile(&mut config, CHANGES, "Slide", [(100, 100), (200, 100)]);
+    move_profile(&mut config, CHANGES, "Slide");
     let mut rig = started_with(config, |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
@@ -1203,6 +1238,30 @@ fn a_held_move_goes_on_at_the_speed_of_the_last_change_it_braked_past() {
     assert_eq!(axis(&rig).position, 400);
     assert!(fastest <= 50, "{fastest}");
     assert_eq!(rig.reading(&of_the_changes("failed")).value, Value::Digital(false));
+}
+
+#[test]
+fn a_speed_change_no_client_gave_a_speed_fits_no_move() {
+    let mut rig = with_speed_changes();
+    rig.send(&of_the_changes("at_1"), Value::Number(100));
+    rig.send(&of_the_changes("count"), Value::Number(1));
+    let outcome = command(&mut rig, move_to(300, 50));
+    assert!(matches!(outcome, Some(Outcome::Rejected(Reason::Refused { .. }))), "{outcome:?}");
+    rig.steps(5);
+    assert_eq!(axis(&rig).state, AxisState::Idle);
+}
+
+#[test]
+fn the_speed_changes_start_without_values_also_where_the_travel_does_not_hold_zero() {
+    let mut config = without_travel(SLIDE);
+    let slide = config.axis("Slide");
+    let above_zero = Limits::between((5 * UU_PER_MM).into(), travel_uu().max.unwrap());
+    config.limit(slide, Quantity::Position, above_zero);
+    move_profile(&mut config, CHANGES, "Slide");
+    let rig = started_with(config, |_| ());
+    for part in ["at_1", "speed_1", "at_2", "speed_2", "count"] {
+        assert_eq!(rig.reading(&of_the_changes(part)).value, Value::Number(0), "{part}");
+    }
 }
 
 #[test]

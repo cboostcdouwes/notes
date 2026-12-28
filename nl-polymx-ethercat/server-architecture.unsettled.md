@@ -25,7 +25,8 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   end's limits) have no file either. PolyMX's file as the trial translates it from 0.0.5's three:
   `polymx-machine.translated.toml`. **Proposed, not decided** (2026-12-24, on "Work out how the configuration
   would get all of the missing parts"): `machine-configuration.proposal.md`; revised after the explanation
-  session's check, which found fifteen points. **Decided, not built** (2026-12-24, your answers in its section
+  session's check, which found fifteen points. **Accepted on 2026-12-28** ("This proposal is accepted, add it
+  to the draft"); `server-architecture.md`, section 12, has the machine file's format. **Decided, not built** (2026-12-24, your answers in its section
   6): limits, unit and scale on the signal; function block types as a list a machine adds to; the command
   line with `clap`, and a `main` that shows the loading steps and the machine's function blocks; `group` to
   the front end as a display group; a direction in the scale; no notes and no virtual signals of their own in
@@ -54,7 +55,15 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   - A crate `ethercat-server` with the arguments (`clap`) and `run`; PolyMX's `main` (`polymx-server`) and a
     tool that writes its machine file from 0.0.5's three (`polymx-translate`). Only `light-lift.offset_um` is
     not carried over.
-  - **Chosen while building, for your review**: `move_profile` needs its first two changes in the file; a
+  - **Changed on 2026-12-28** (you: "These are currently communicated over gRPC, so it should probably not be
+    fixed in the ethercat server"): `move_profile` takes only its axis from the file. Its change signals start
+    at 0 and are held to the axis's limits when written; a change whose speed is still 0 fits no move.
+  - **Built on 2026-12-28** (you: "Yes, move the stop-detection keys onto the axis's signal"; 790 passed, 0
+    failed, 1 ignored): how a drive notices the mechanical stop while homing is a key of the axis's signal
+    that the driver reads, `stopper` on the iX7NH and `end_stop` on the ECOMODUL; in the drive's table it is
+    refused as unknown. Left in the ECOMODUL's per-axis tables, though they could move the same way: the
+    increments per revolution, the inputs and the rated current.
+  - **Chosen while building, for your review**: a
     fallback's `axes` takes only `"stop"`; a heartbeat toggle revives at once; PolyMX's tests run with a test
     function that toggles the heartbeat, or the fallback would stop them after 200 ms.
   - **Not built**: the machine's own table; nothing needs it. **Fixed the same day** (780 passed, 0 failed, 1 ignored): a fallback

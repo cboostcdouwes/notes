@@ -280,16 +280,17 @@ pub fn build<B: Bus>(
         }
         let stated = stated.iter().filter(|(of, ..)| usize::from(*of) == index);
         let of_an_axis = of_an_axis.iter().filter(|(of, _)| usize::from(*of) == index);
-        let limits: Vec<Limits> = stated
-            .map(|(_, _, limits)| *limits)
-            .chain(of_an_axis.map(|(_, limits)| *limits))
-            .collect();
+        let stated: Vec<Limits> = stated.map(|(_, _, limits)| *limits).collect();
+        // A first value is checked against what the machine stated for the signal itself.
+        let first_within = stated.iter().copied().fold(Limits::UNBOUNDED, Limits::within);
+        let limits: Vec<Limits> =
+            stated.into_iter().chain(of_an_axis.map(|(_, limits)| *limits)).collect();
         if limits.is_empty() {
             continue;
         }
         let limits = limits.into_iter().fold(Limits::UNBOUNDED, Limits::within);
         let first_is_within = match record.reading.value {
-            Value::Number(first) => limits.contains(first.into()),
+            Value::Number(first) => first_within.contains(first.into()),
             _ => true,
         };
         if limits.is_empty() {

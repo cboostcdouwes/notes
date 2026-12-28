@@ -24,7 +24,7 @@
 #![forbid(unsafe_code)]
 
 use ethercat_port::{Limits, Quantity, TargetKind};
-use ethercat_realtime::functions::utility::{self, FallbackTo, MOVE_PROFILE_CHANGES};
+use ethercat_realtime::functions::utility::{self, FallbackTo};
 use ethercat_realtime::{AxisSetup, Config, Factory, Inverted, RealtimeConfig, Scale};
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -275,8 +275,7 @@ impl FunctionBlockTypes {
                 utility::held_guard(config, name, &require, &refuse);
             })
             .block_type("move_profile", |config, name, keys: MoveProfileKeys| {
-                let first = keys.first.map(|change| (change.at, change.speed));
-                utility::move_profile(config, name, &keys.axis, first);
+                utility::move_profile(config, name, &keys.axis);
             })
             .block_type("fallback", |config, name, keys: FallbackKeys| {
                 let outputs: Vec<(&str, FallbackTo)> = keys
@@ -335,22 +334,11 @@ pub struct HeldGuardKeys {
     pub refuse: Vec<String>,
 }
 
-/// One speed change of a `move_profile` block: the position it is made at, and its speed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SpeedChangeKeys {
-    pub at: i32,
-    pub speed: u32,
-}
-
-/// The keys of a `move_profile` block: its axis, and the speed changes its signals start
-/// with, `first = [{ at = 400000, speed = 500000 }, { at = 800000, speed = 1000000 }]`, in
-/// the axis's unit and within its limits.
+/// The keys of a `move_profile` block: its axis. The speed changes are a client's to give.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MoveProfileKeys {
     pub axis: String,
-    pub first: [SpeedChangeKeys; MOVE_PROFILE_CHANGES],
 }
 
 /// The keys of a `fallback` block: `quiet_ms`, how long the heartbeat may keep one level;

@@ -137,7 +137,8 @@ struct ProfiledMove {
 /// What a client writes and reads, each a virtual signal, in the axis's unit:
 /// - `name.at_1`, `name.speed_1`, `name.at_2`, `name.speed_2`: the changes, in the order the
 ///   axis passes them, held to the axis's travel and to the limits of its speed. They keep
-///   their values from move to move; `first` gives those they start with.
+///   their values from move to move, and start at 0: a client gives them, the machine does
+///   not. A change whose speed is still 0 fits no move.
 /// - `name.count`: how many of them the next move has. A client writes it in one group with
 ///   that move: the changes, then the count, then the move. The block sets it back to 0 when
 ///   the move ends, however it ends, so the changes are for that one move.
@@ -154,28 +155,20 @@ struct ProfiledMove {
 ///
 /// A move with changes can be held: the changes still ahead are made after the resume, and
 /// the axis goes on at the speed of the last one it braked past.
-pub fn move_profile(
-    config: &mut Config,
-    name: &str,
-    axis: &str,
-    first: [(i32, u32); MOVE_PROFILE_CHANGES],
-) {
+pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     let moved = config.axis(axis);
-    let mut number = |part: String, first: i32, quantity: Option<Quantity>| {
-        let signal = config.virtual_signal(&format!("{name}.{part}"), first).client_writable();
+    let mut number = |part: String, quantity: Option<Quantity>| {
+        let signal = config.virtual_signal(&format!("{name}.{part}"), 0).client_writable();
         if let Some(quantity) = quantity {
             config.limit_as(signal, moved, quantity);
         }
         signal
     };
-    let count = number("count".to_owned(), 0, None);
-    let at = std::array::from_fn(|change| {
-        number(format!("at_{}", change + 1), first[change].0, Some(Quantity::Position))
-    });
-    let speed = std::array::from_fn(|change| {
-        let first = i32::try_from(first[change].1).unwrap_or(i32::MAX);
-        number(format!("speed_{}", change + 1), first, Some(Quantity::Speed))
-    });
+    let count = number("count".to_owned(), None);
+    let at: [_; MOVE_PROFILE_CHANGES] =
+        std::array::from_fn(|change| number(format!("at_{}", change + 1), Some(Quantity::Position)));
+    let speed: [_; MOVE_PROFILE_CHANGES] =
+        std::array::from_fn(|change| number(format!("speed_{}", change + 1), Some(Quantity::Speed)));
     config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as i64));
     let signals = MoveProfileSignals {
         moved,
@@ -239,7 +232,7 @@ impl MoveProfileSignals {
     }
 
     /// Whether the armed changes fit a move from `start` to `end`: they lie strictly between
-    /// the two in the order the axis passes them.
+    /// the two in the order the axis passes them, and each has a speed.
     fn fit(&self, io: &Io, start: i32, end: i32) -> bool {
         let increasing = end > start;
         let mut previous = start;
@@ -250,7 +243,7 @@ impl MoveProfileSignals {
                 false => previous > at && at > end,
             };
             previous = at;
-            ahead
+            ahead && io.read(self.speed[change]) > 0
         }) && start != end
     }
 

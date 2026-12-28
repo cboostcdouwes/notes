@@ -16,7 +16,6 @@ use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory, SimEcomodul};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory, SimIx7nh};
 use ethercat_machine_file::{Families, FunctionBlockTypes, Machine};
-use ethercat_realtime::functions::utility::MOVE_PROFILE_CHANGES;
 use ethercat_realtime::{Homing, SimDevice};
 use toml::{Table, Value};
 
@@ -128,17 +127,19 @@ fn sled_axis(axis: &Table) -> Table {
     out.insert("encoder_output_pulses".into(), SLED_ENCODER_OUTPUT_PULSES.into());
     let of_the_drive = |(key, _): &(&String, &Value)| !SLED_OF_THE_MACHINE.contains(&key.as_str());
     out.extend(axis.iter().filter(of_the_drive).map(|(key, value)| (key.clone(), value.clone())));
-    // 0.0.5 names the stopper's two values beside the homing method.
-    if let Some(homing) = axis.get("homing").and_then(Value::as_table) {
-        let mut stopper = Table::new();
-        for (key, from) in [("torque", "stopper_torque"), ("hold_ms", "stopper_hold_ms")] {
-            if let Some(value) = homing.get(from) {
-                stopper.insert(key.into(), value.clone());
-            }
-        }
-        out.insert("stopper".into(), stopper.into());
-    }
     out
+}
+
+/// When the sled's drive counts its stopper as found: a key the drive's driver reads from the
+/// sled's signal. 0.0.5 names its two values beside the homing method.
+fn sled_stopper(homing: &Table) -> Value {
+    let mut stopper = Table::new();
+    for (key, from) in [("torque", "stopper_torque"), ("hold_ms", "stopper_hold_ms")] {
+        if let Some(value) = homing.get(from) {
+            stopper.insert(key.into(), value.clone());
+        }
+    }
+    stopper.into()
 }
 
 /// The number 0.0.5 gives as a drive's homing method.
@@ -206,6 +207,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         ));
     }
     let homing = table(axis, "homing")?;
+    let stopper = sled_stopper(homing);
     let speed = |key: &str| stated(um(integer(homing, key)?), key);
     let method = ix7nh::homing_method(homing_number(homing)?);
     let homing = Homing::new(method, speed("switch_speed_uu")?).zero_speed(speed("zero_speed_uu")?);
@@ -223,6 +225,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         ),
         ("position_window", i64::from(window).into()),
         ("homing", homing_keys(homing)?),
+        ("stopper", stopper),
     ])
 }
 
@@ -272,25 +275,24 @@ pub const SLED_PROFILE: &str = "SledProfile";
 /// signals are named after it.
 pub const SUPERVISION: &str = "Supervision";
 
-/// The sled's `move_profile` block. A client gives the changes with each move; until it does
-/// they hold values a move can have: at the thirds of the travel, at the sled's highest speed.
-fn sled_profile(axis: &Table) -> Result<Table, String> {
-    let uu_per_mm = integer(axis, "uu_per_mm")?;
-    let um_per_mm = i64::from(UM_PER_MM);
-    let (from, to) = (integer(axis, "safety_margin_mm")?, integer(axis, "max_travel_mm")?);
-    let highest = integer(axis, "speed_max_uu")? * um_per_mm / uu_per_mm.max(1);
-    let first = (1..=MOVE_PROFILE_CHANGES as i64).map(|change| {
-        let mut at = Table::new();
-        let thirds = from + (to - from) * change / (MOVE_PROFILE_CHANGES as i64 + 1);
-        at.insert("at".into(), (thirds * um_per_mm).into());
-        at.insert("speed".into(), highest.into());
-        Value::Table(at)
-    });
+/// The interlock of the sled's vacuum and release valves. 0.0.5's file cannot state it: its
+/// interlocks hold between outputs of one terminal, and these two sit on two.
+pub const SLED_VACUUM_INTERLOCK: &str = "SledVacuumInterlock";
+const SLED_VACUUM_VALVES: [&str; 2] = ["SledVacuum", "SledRelease"];
+
+fn sled_vacuum_interlock() -> Table {
+    let mut block = Table::new();
+    block.insert("type".into(), "mutually_exclusive".into());
+    block.insert("members".into(), Value::Array(SLED_VACUUM_VALVES.map(Value::from).into()));
+    block
+}
+
+/// The sled's `move_profile` block. A client gives the changes with each move.
+fn sled_profile() -> Table {
     let mut block = Table::new();
     block.insert("type".into(), "move_profile".into());
     block.insert("axis".into(), SLED.into());
-    block.insert("first".into(), Value::Array(first.collect()));
-    Ok(block)
+    block
 }
 
 /// The `fallback` block: every output 0.0.5 marks `supervised` with its `fallback`, and the
@@ -532,7 +534,8 @@ pub fn translate(
             dropped.push(format!("axis.{key}"));
         }
     }
-    functions.insert(SLED_PROFILE.into(), sled_profile(&axis)?.into());
+    functions.insert(SLED_VACUUM_INTERLOCK.into(), sled_vacuum_interlock().into());
+    functions.insert(SLED_PROFILE.into(), sled_profile().into());
     functions.insert(SUPERVISION.into(), supervision(&machine)?.into());
 
     let mut out = Table::new();

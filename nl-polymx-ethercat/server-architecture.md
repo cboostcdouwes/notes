@@ -953,7 +953,40 @@ pub struct Ek1960Config {
 - A function block of a type that exists already is named in the file, with the signals it works on: `[function.<name>]` with `type` and the type's keys. The types come from a list `main` builds, as the device families do; the generic server gives `mutually_exclusive`, `held_guard`, `move_profile` and `fallback`. A block the machine writes itself is code.
 - Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes, `[clients]` for the client limits. A signal's `group` is its display group, which the front end passes on to clients.
 
-### TODO: section about the machine file's format
+### The machine file's format
+
+Accepted on 2026-12-28 (`machine-configuration.proposal.md` has how it came to be). The file states everything
+about the machine that is data; the machine's code states what is behaviour; the command line states what is
+about the computer. The loader (`ethercat-machine-file/src/lib.rs`) and the types it reads into are the source
+for every key; this section says what kinds of table there are and who defines their keys.
+
+| Table | States | Its keys are defined by |
+|---|---|---|
+| Top level | The machine's name, the cycle's period, whether devices nothing declares are allowed | The loader |
+| `[[device]]` | One device of the ring: its position, its model, and what that model needs to know | Position and model: the loader. The rest: the model's driver, as the fields of its configuration type |
+| `[signal.<name>]` | One signal: its device, how it is wired to it, and what the machine's mechanics make of it | The device and the display group: the loader. The wiring: the device's driver. The mechanics: the generic server, the same for every device |
+| `[function.<name>]` | One function block of a type that exists already, with the signals it works on | `type`: the loader. The rest: the function block type |
+| `[realtime]`, `[clients]` | The queue sizes and the client limits, where the machine wants others than the defaults | The generic server |
+
+**A signal's mechanics** are the keys every device's signals share:
+
+- `active_low` on a level.
+- `unit` with `scale = { device = .., units = .. }` on a number, a measurement or an axis: so many of the
+  device's units per so many units. A negative `device` counts the other way.
+- `limits.<quantity> = { min = .., max = .. }`, in the signal's unit.
+- On an axis its setup: the mode, whether it keeps its reference, what it is used for, how it finds its
+  reference, and its position window (*Axes*).
+- `group`: the display group, which the front end passes on to clients.
+
+**Rules.**
+
+- An unknown key is refused, at every level, naming the table.
+- What is stated in the file and also in code stops the start.
+- A function block of the file runs where `main` adds the file's blocks, in file order.
+- What differs per computer is not in the file: the network interface or the simulated ring, the listen
+  address, the cycle thread's priority and core, and debug access (*A machine's server: `main`*).
+- No notes: the file ships to the customer. What a reader has to know about the hardware goes in a
+  documentation file, beside the generated interface specification (neither exists yet).
 
 ## 13. The device interface
 

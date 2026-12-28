@@ -16,8 +16,8 @@ use ethercat_realtime::{
 use ethercat_testkit::{CountingAllocator, Rig};
 use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
-    LIGHTS, PERIOD_US, SLED, SLED_PROFILE, SUPERVISION, Translated, at_stop, distance,
-    distance_quality, function_block_types, simulated_ring, translate,
+    LIGHTS, PERIOD_US, SLED, SLED_PROFILE, SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop,
+    distance, distance_quality, function_block_types, simulated_ring, translate,
 };
 
 #[global_allocator]
@@ -750,7 +750,24 @@ fn every_interlock_of_0_0_5_is_a_function_block_of_the_file_with_the_same_member
     let written: Vec<toml::Value> =
         blocks_of_type("mutually_exclusive").into_iter().map(|(_, block)| block["members"].clone()).collect();
     assert!(!declared.is_empty());
-    assert_eq!(written, declared);
+    assert_eq!(written[..declared.len()], declared);
+}
+
+#[test]
+fn the_sleds_vacuum_valves_are_interlocked_though_they_sit_on_two_terminals() {
+    let file: toml::Table = machine_file().parse().unwrap();
+    let block = file["function"][SLED_VACUUM_INTERLOCK].as_table().unwrap();
+    let members: Vec<&str> = block["members"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
+    let terminal = |member: &str| file["signal"][member]["device"].as_integer().unwrap();
+    assert_ne!(terminal(members[0]), terminal(members[1]));
+
+    let mut rig = started(machine());
+    assert_eq!(rig.command(members[0], Value::Digital(true)), Some(Outcome::Applied));
+    let function = rig.function(SLED_VACUUM_INTERLOCK);
+    assert!(matches!(
+        rig.command(members[1], Value::Digital(true)),
+        Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+    ));
 }
 
 #[test]

@@ -467,6 +467,8 @@ impl Config {
 
     /// Holds a virtual number to the limits of one quantity of an axis, as they are when the
     /// machine starts: for a signal through which a position or a speed of that axis is given.
+    /// What is written to it is held to them; the value it starts with is not, since nobody
+    /// gave it.
     pub fn limit_as(&mut self, signal: VirtualNumber, axis: Axis, quantity: Quantity) {
         self.limited_as.push((signal.id(), axis.id(), quantity));
     }

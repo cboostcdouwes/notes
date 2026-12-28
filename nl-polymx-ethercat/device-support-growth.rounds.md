@@ -2235,3 +2235,42 @@ and bounding the wait when it is told to end.
 **The three fixes built (2026-12-24).** By a fork; Claude ran the workspace again: 780 passed, 0 failed, 1
 ignored; real-bus check clean. The fallback fix also removed a wrong comparison: a fallback in the signal's
 unit had been checked against the terminal's range in counts. `polymx-machine.translated.toml` is regenerated.
+
+**What is open in the configuration; a check (2026-12-28).** You: "What parts are still open for the machine file
+proposal?" Answered with a list, now in the proposal. Then: "Check the conversion in code with limits in the
+file. Could the sled encoder output count be specified in the file by the driver?" Checked with a new test:
+limits in the file are in the unit of a scale attached in code after the load. Answered: the encoder output
+count is a key of the drive's table already; only the translation tool holds the number.
+
+**Questions on PolyMX's file; the move profile's values out of it (2026-12-28).** You asked what the position
+window is, and what the homing block would be for an inductive sensor with an index pulse at the negative side;
+both answered from the trial. On the move profile's two changes in the file: "These are currently communicated
+over gRPC, so it should probably not be fixed in the ethercat server." Done: the block takes only its axis;
+its change signals start at 0, a first value is no longer checked against limits a signal takes from an axis,
+and a change whose speed is 0 fits no move. Two tests added; the workspace has 783 passed, 0 failed, 1 ignored
+after a rebuild (the scratch build folder had hit its quota); real-bus check clean. On the stopper table: "Should
+this be part of the axis, or is it shared for all of them?" Answered: it is one drive's, which is one axis; a
+driver could read it from the signal's table. Not decided.
+
+**The sled's vacuum interlock (2026-12-28).** You, on the interlocks in PolyMX's file: "There should also be a
+sled vacuum interlock, the current machine doesn't have one because 0.0.5 can only put interlocks on one
+terminal." Checked: 0.0.5's `machine.toml` says so itself, and the two valves sit on devices 3 and 4. Added:
+`polymx-translate` writes `SledVacuumInterlock` beside the three interlocks it carries over; one test, which
+also checks that the two valves sit on two terminals. The workspace has 784 passed, 0 failed, 1 ignored;
+real-bus check clean. A row is added to `redesign-fixes.md`.
+
+**The configuration accepted; three more orders (2026-12-28).** You: "Yes, move the stop-detection keys onto the
+axis's signal. This proposal is accepted, add it to the draft. This was an audit for duplication on 0.0.5, how
+much duplication is present in the draft? Try making a really nice debug interface that would feel good to use,
+and would be usable on all future machines that use this generic ethercat server code." Done: the proposal is
+marked accepted and `server-architecture.md` has a section on the machine file's format (its code was in the
+trial already). Under way: a fork moves the stop-detection keys in the trial; a subagent audits the trial for
+hand-copied facts by the method of `single-source-interdependencies.md`. Queued behind the fork: the debug
+interface.
+
+**The duplication audit of the trial (2026-12-28).** By a subagent that only read; its report is
+`single-source-audit/trial-duplication.md`. Far less than in 0.0.5: of the earlier audit's sections nearly all
+are gone or moved. 45 findings remain; nothing is fixed yet.
+
+**The stop-detection keys moved (2026-12-28).** By a fork; Claude ran the workspace again: 790 passed, 0 failed,
+1 ignored. `polymx-machine.translated.toml` is regenerated: the sled's `stopper` sits in its signal's table.

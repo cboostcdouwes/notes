@@ -97,6 +97,23 @@ fn limits_in_a_signals_table_are_in_the_signals_unit() {
 }
 
 #[test]
+fn limits_in_the_file_are_in_the_unit_of_a_scale_attached_in_code_after_the_load() {
+    let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
+    let light_output = config.number_output("Light");
+    let per_volt = NonZeroI32::new(COUNTS_PER_VOLT).unwrap();
+    config.convert(light_output, Scale::new(per_volt, "V"));
+    let mut rig = Rig::new(config);
+    assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5));
+    assert_eq!(light(&rig).unit.as_deref(), Some("V"));
+    rig.step();
+    let (at, above) = (rig.send("Light", Value::Number(5)), rig.send("Light", Value::Number(6)));
+    rig.steps(2);
+    assert_eq!(rig.outcome(at), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(counts(&rig), 5 * COUNTS_PER_VOLT);
+}
+
+#[test]
 fn a_scale_reads_into_the_signal_with_its_unit_its_ratio_and_its_direction() {
     let keys = "unit = \"deg\"\nscale = { device = -7, units = 3 }\n";
     let machine = Machine::parse(&with_light(keys)).unwrap();

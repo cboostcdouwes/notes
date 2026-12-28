@@ -141,6 +141,25 @@ pub struct EndStopCurrent {
     pub time_ms: u16,
 }
 
+impl EndStopCurrent {
+    /// Both values must fit the drive's object.
+    fn validate(&self) -> Result<(), String> {
+        if self.current > 16383 {
+            return Err(format!(
+                "homing end stop current {} is outside 0..=16383",
+                self.current
+            ));
+        }
+        if self.time_ms > 1023 {
+            return Err(format!(
+                "homing end stop time_ms {} is outside 0..=1023",
+                self.time_ms
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// The drive's number (0x6098) for a homing method, where it has the method (manual 5.14.1).
 /// Its numbers from 32 up are one below CiA 402's.
 fn homing_number(method: HomingMethod) -> Result<i8, String> {
@@ -289,10 +308,6 @@ pub struct AxisConfig {
     /// The drive's position scale: increments per motor revolution (0x608F:01), written at
     /// startup and read back.
     pub increments_per_revolution: u32,
-    /// When a homing method that drives into an end stop counts it as found. Required by those
-    /// methods, refused by the others; see [`uses_end_stop`].
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub end_stop: Option<EndStopCurrent>,
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub inputs: InputSwitches,
     /// The motor's rated current, in the drive's current scale (1..=16383, see 0x6078 in the
@@ -313,20 +328,6 @@ impl AxisConfig {
                 self.increments_per_revolution,
                 i32::MAX
             ));
-        }
-        if let Some(end_stop) = self.end_stop {
-            if end_stop.current > 16383 {
-                return Err(format!(
-                    "homing end stop current {} is outside 0..=16383",
-                    end_stop.current
-                ));
-            }
-            if end_stop.time_ms > 1023 {
-                return Err(format!(
-                    "homing end stop time_ms {} is outside 0..=1023",
-                    end_stop.time_ms
-                ));
-            }
         }
         if let Some(current) = self.rated_current
             && !(1..=MAX_CURRENT_VALUE).contains(&i64::from(current))
@@ -356,9 +357,13 @@ struct Reference {
 }
 
 impl Reference {
-    /// The machine's homing for an axis with this table, where every value fits the drive's
-    /// object after unit conversion and is one it acts on.
-    fn of(homing: Option<Homing>, config: &AxisConfig) -> Result<Reference, String> {
+    /// The machine's homing for an axis with this table and this end stop current, where every
+    /// value fits the drive's object after unit conversion and is one it acts on.
+    fn of(
+        homing: Option<Homing>,
+        config: &AxisConfig,
+        end_stop: Option<EndStopCurrent>,
+    ) -> Result<Reference, String> {
         let velocity = |name: &str, value: u32| {
             if value == 0 || value > MAX_VELOCITY_VALUE / 64 {
                 Err(format!(
@@ -391,7 +396,7 @@ impl Reference {
         }
         let stated = homing.acceleration.ok_or("the homing needs an acceleration")?;
         acceleration("homing acceleration", stated)?;
-        match (uses_end_stop(method), config.end_stop) {
+        match (uses_end_stop(method), end_stop) {
             (true, None) => {
                 return Err(format!("homing method {method} needs an end stop current"));
             }
@@ -1219,11 +1224,13 @@ struct Conditions {
     first_given_up: Local,
 }
 
-/// What the driver keeps of an axis's signal: its target and the conditions declared on it.
+/// What the driver keeps of an axis's signal: its target, the conditions declared on it, and
+/// what its table states of the axis.
 #[derive(Debug, Clone, Copy)]
 struct Wired {
     target: Local,
     conditions: Conditions,
+    end_stop: Option<EndStopCurrent>,
 }
 
 /// One axis: what it reported, its motion control if it has a signal, and its target.
@@ -1244,6 +1251,9 @@ struct Axis {
     /// the drive's own software limits (0x607D) as a backstop. `None` for an axis without
     /// travel limits.
     travel: Option<(i32, i32)>,
+    /// From the axis's signal: when a homing method that drives into an end stop counts it as
+    /// found.
+    end_stop: Option<EndStopCurrent>,
     /// How the axis finds its reference, once the machine's homing is taken. `None` for an
     /// axis without a signal.
     reference: Option<Reference>,
@@ -1273,6 +1283,7 @@ impl Ecomodul {
                 target: wired.map(|wired| wired.target),
                 conditions: wired.map(|wired| wired.conditions),
                 unwired_fault,
+                end_stop: wired.and_then(|wired| wired.end_stop),
                 travel: None,
                 reference: None,
                 command: Command::UNPOWERED,
@@ -1338,7 +1349,7 @@ impl Ecomodul {
             let stated = &self.axes[axis];
             verified[axis] = configure_axis(bus, axis, config, stated.travel, stated.reference)?;
             write(bus, 0x3001, 0, nodes[axis])?;
-            if let Some(end_stop) = config.end_stop {
+            if let Some(end_stop) = stated.end_stop {
                 write(bus, 0x2699, 1, end_stop.current)?;
                 write(bus, 0x2699, 2, end_stop.time_ms)?;
             }
@@ -1557,7 +1568,7 @@ impl Device for Ecomodul {
             speed_the_drive_takes(setup.limits)?;
             let acceleration = limits::highest_acceleration(setup.limits)?;
             if let Some(control) = axis.control.as_mut() {
-                axis.reference = Some(Reference::of(setup.homing, &control.config)?);
+                axis.reference = Some(Reference::of(setup.homing, &control.config, axis.end_stop)?);
                 control.state_highest_acceleration(acceleration);
                 control.keeps_reference = setup.keeps_reference;
                 capabilities.features = match control.config.rated_current {
@@ -1676,12 +1687,17 @@ pub struct EcomodulConfig {
     pub axis: BTreeMap<String, AxisConfig>,
 }
 
-/// What wires a signal to the module: which axis it is.
+/// What wires a signal to the module: which axis it is, and what its table states of that
+/// axis beside what every axis's does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisWiring {
     pub axis: usize,
+    /// When a homing method that drives into an end stop counts it as found. Required by those
+    /// methods, refused by the others; see [`uses_end_stop`].
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub end_stop: Option<EndStopCurrent>,
 }
 
 impl Factory for EcomodulFactory {
@@ -1716,7 +1732,7 @@ impl Factory for EcomodulFactory {
         }
         let mut wired: [Option<Wired>; AXES] = [None; AXES];
         for entry in binder.entries() {
-            let AxisWiring { axis: number } = *entry.wiring();
+            let AxisWiring { axis: number, end_stop } = *entry.wiring();
             if !(1..=AXES).contains(&number) {
                 return Err(entry.error(format_args!(
                     "axis {number} is not one of the ECOMODUL's axes 1..={AXES}"
@@ -1730,6 +1746,9 @@ impl Factory for EcomodulFactory {
                     "axis {number} has no configuration"
                 )));
             }
+            if let Some(end_stop) = end_stop {
+                end_stop.validate().map_err(|problem| entry.error(problem))?;
+            }
             // Below an acceleration of 16 the drive's value would be 0, which it does not take.
             let target = declare_axis(binder, entry, 16, &faults::ERRORS)?;
             binder.unit(target, "inc");
@@ -1739,7 +1758,7 @@ impl Factory for EcomodulFactory {
                 power_lost: binder.condition_of(target, axis_condition::POWER_LOST),
                 first_given_up: GIVEN_UP.map(|code| binder.condition_of(target, code))[0],
             };
-            wired[number - 1] = Some(Wired { target, conditions });
+            wired[number - 1] = Some(Wired { target, conditions, end_stop });
         }
         for number in 1..=AXES {
             if configs[number - 1].is_some() && wired[number - 1].is_none() {
@@ -1767,17 +1786,20 @@ mod tests {
 
     const PERIOD: Duration = Duration::from_millis(10);
 
-    /// An axis's table and the homing its machine states, checked as the start checks them.
+    /// An axis's table, its signal's end stop current and the homing its machine states, checked
+    /// as the start checks them.
     #[derive(Debug, Clone, Copy)]
     struct Stated {
         table: AxisConfig,
+        end_stop: Option<EndStopCurrent>,
         homing: Homing,
     }
 
     impl Stated {
         fn validate(&self) -> Result<(), String> {
             self.table.validate()?;
-            Reference::of(Some(self.homing), &self.table).map(drop)
+            self.end_stop.map_or(Ok(()), |end_stop| end_stop.validate())?;
+            Reference::of(Some(self.homing), &self.table, self.end_stop).map(drop)
         }
     }
 
@@ -1796,6 +1818,10 @@ mod tests {
     fn stated() -> Stated {
         Stated {
             table: config(),
+            end_stop: Some(EndStopCurrent {
+                current: 2000,
+                time_ms: 100,
+            }),
             homing: Homing::new(
                 HomingMethod::Stop {
                     at: Side::Negative,
@@ -1810,10 +1836,6 @@ mod tests {
     fn config() -> AxisConfig {
         AxisConfig {
             increments_per_revolution: 8000,
-            end_stop: Some(EndStopCurrent {
-                current: 2000,
-                time_ms: 100,
-            }),
             inputs: InputSwitches::default(),
             rated_current: None,
         }
@@ -1839,10 +1861,8 @@ mod tests {
     fn homing_on_positive_limit(input: u8) -> Stated {
         with_inputs(
             Stated {
-                table: AxisConfig {
-                    end_stop: None,
-                    ..config()
-                },
+                table: config(),
+                end_stop: None,
                 homing: Homing::new(
                     HomingMethod::LimitSwitch {
                         at: Side::Positive,
@@ -1969,21 +1989,21 @@ mod tests {
             ("acceleration left out", |c| c.homing.acceleration = None),
             ("method", |c| c.homing.method = HomingMethod::DriveSpecific(31)),
             ("end stop current", |c| {
-                c.table.end_stop.as_mut().unwrap().current = 16384
+                c.end_stop.as_mut().unwrap().current = 16384
             }),
             ("end stop time", |c| {
-                c.table.end_stop.as_mut().unwrap().time_ms = 1024
+                c.end_stop.as_mut().unwrap().time_ms = 1024
             }),
             ("zero_speed set for an end stop method", |c| {
                 c.homing.zero_speed = Some(1000)
             }),
             ("zero_speed missing for a switch method", |c| {
                 c.homing.method = ON_THE_NEGATIVE_LIMIT_SWITCH;
-                c.table.end_stop = None
+                c.end_stop = None
             }),
             ("zero_speed", |c| {
                 c.homing.method = ON_THE_NEGATIVE_LIMIT_SWITCH;
-                c.table.end_stop = None;
+                c.end_stop = None;
                 c.homing.zero_speed = Some(0)
             }),
         ];
@@ -2002,7 +2022,7 @@ mod tests {
             stated.homing.method = homing_method(method);
             stated.homing.zero_speed = Some(1000);
             if !uses_end_stop(method) {
-                stated.table.end_stop = None;
+                stated.end_stop = None;
             }
             stated.validate().is_ok()
         };
@@ -2023,7 +2043,7 @@ mod tests {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
             stated.homing.method = homing_method(method);
             stated.homing.zero_speed = uses_zero_speed(method).then_some(1000);
-            stated.table.end_stop = end_stop;
+            stated.end_stop = end_stop;
             stated.validate().is_ok()
         };
         let current = Some(EndStopCurrent {
