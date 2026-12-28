@@ -2274,3 +2274,80 @@ are gone or moved. 45 findings remain; nothing is fixed yet.
 
 **The stop-detection keys moved (2026-12-28).** By a fork; Claude ran the workspace again: 790 passed, 0 failed,
 1 ignored. `polymx-machine.translated.toml` is regenerated: the sled's `stopper` sits in its signal's table.
+
+**A schematic and a ring view for the debug interface (2026-12-28).** You: "Could the debug interface display a
+small schematic overview of the machine like many chemical plants have, or would that add too much extra
+communication protocol?" Answered: it needs no protocol; a drawing per machine with places bound to target
+names, fed by the readings the panel follows already; a view of the ring can be generated from the description.
+Then: "Yes, try adding both the schematic and the ring view. I'll get back to the duplication." Passed to the
+fork that builds the debug interface (`crates/ethercat-debug-panel` in the trial).
+
+**The duplication counted for the final code (2026-12-28).** You: "For the duplication, make sure only the final
+code as it would be after the refactor is counted." Re-sorted by Claude from the audit's rows, without a second
+reading of the code: 32 of the 45 findings are in code that stays; the translation from 0.0.5, the demos and
+the trial's own leftover documents are left out. Added to the audit's file.
+
+**Fixes ordered for the duplication (2026-12-28).** You: "Fix the three remaining in generic code if it doesn't
+add a large amount of code. For the homing methods, use the CiA402 enum with an override for specific cases in
+the driver. How much of the rest is in tests?" Answered from the audit's rows: of the 27 left after those
+fixes, 9 are only in tests, 4 partly, 14 in the server's code or comments, 6 of those of weight. The fixes wait
+for the debug interface's build, which occupies the trial.
+
+**One machine file for the real and the simulated ring; a generic simulated ring (2026-12-28).** You: "Could the
+real machine and the simulated ring use the same machine file?" Answered: they do in the trial; `--sim` is an
+argument. Then, on a simulated device per model coming from the device family: "I would add it, but I'm worried
+that it would complicate doing things like setting up an entire simulated machine (like the gazebo proposal) in
+the future." Answered: it need not, if the generic ring is only the default and a machine can still give its
+own ring, as `run` takes one today; a whole-machine simulation reaches the simulated devices through the same
+handle either way. Not decided.
+
+**The functions' time; a hardware interface on simulated devices; a small core (2026-12-28).** You, looking at
+the debug interface's first screenshot: "The function blocks time diagnostic currently becomes increasingly
+useless over time, is there a better way to communicate it? Could the simulated devices supply a hardware
+interface instead so that it wouldn't have to be replaced? I want to keep the draft core small, so make sure
+the simulated devices don't add too much noise for me and others to review." Answered: the longest time since
+the start only ever grows; proposed are the last period's time and the longest of the last second, as
+measurements. A simulated device can have a second face for what is wired to it, which a model of the machine
+connects to, so no device is replaced. Measured: simulated devices are about 2300 of the device crates' 10100
+source lines and 349 of the realtime crate's 6000, and always compiled. Proposed: behind a feature, in files of
+their own, and a generic simulated ring that does not touch the device interface. Not decided.
+
+**Three decisions queued; an abstraction in the debug panel (2026-12-28).** You: "Yes to all three, queue them
+behind the debug interface. The debug panel does not have the light lift abstraction, is there a way it could be
+shown, with the axes hidden under it? I would want the mechanism for it to be somewhat generic." Recorded as
+decided: the functions' time as two measurements; simulated devices behind a feature with a generic ring beside
+the device interface; a hardware face on simulated devices planned for the Gazebo work. Answered on the
+abstraction: `part_of` is the mechanism; an abstraction says which targets it is made of and the front end
+describes them as its parts. The panel's build is told to fold parts to any depth. The rest is not decided.
+
+**The abstraction in the debug interface queued (2026-12-28).** You: "Yes, queue it behind the debug interface."
+Queued: an abstraction states which targets it is made of; PolyMX's light lift is added to its server.
+
+**The example schematic is to match the machine (2026-12-28).** You, looking at the debug interface's
+screenshots: "The flipper is at the end of the sled travel, make the debug svg match the real layout of the
+machine." Passed to the fork with the sources for the real layout: the Gazebo spike's measured geometry
+(`nl-polymx-gazebo-spike/layout.py`), 0.0.5's configuration and the QC application's release settings. What no
+source places is to be shown apart and listed, not guessed.
+
+**A machine protection rule for the flipper and the sled; the schematic's form (2026-12-28).** You: "The flipper
+should not be down while the sled is partially under it, and the sled should not move while the flipper is
+down. I'd like to see this concept as a machine protection rule, but I'm not sure I'd want to keep it because
+it could make testing more difficult." Shown in the chat as a sketch of a function block of PolyMX's own
+(refuse lowering the flipper while the sled is partly under it, moving or not known; refuse a move of the sled
+unless the flipper is confirmed up; stop a sled that moves while the flipper is not up), with where it makes
+testing harder (in simulation, before homing, with a broken sensor) and ways around (a bypass a client holds,
+a block type the file can leave out). Not built; the two positions of the zone are not known to Claude. Then,
+on the redrawn schematic: "I liked the previous side view more, the current concept is too complicated. Can
+the previous concept be used with the real sizes?" Passed to the fork.
+
+**Where the light lifts are (2026-12-28).** You: "The two light lifts are at the sides of the sled at the start
+of travel, they move the bar lights that are next to the plate up and down to rake the light across the plate's
+face and adjust for plate thickness. It doesn't have to be represented exactly, but that information can be
+useful for the layout." Passed to the fork for the schematic, and kept with the other hardware facts in
+`server-architecture.unsettled.md`, section 1.
+
+**The debug interface built (2026-12-28).** By a fork; Claude ran the workspace again: 830 passed, 0 failed,
+1 ignored. 27 screenshots are in `debug-panel.screenshots/`, with the script that drew PolyMX's example
+schematic. The fork's eleven points on what the gRPC interface made hard are in
+`server-architecture.unsettled.md`, section 6, for your decision. Started after it: the duplication fixes with
+the homing methods and the functions' time.

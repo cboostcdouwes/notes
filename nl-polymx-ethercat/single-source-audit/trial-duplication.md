@@ -30,6 +30,46 @@ The five that hurt most when a copy is missed:
 5. `polymx-demos/config/machine.toml` retypes the rig's positions and channels by hand. A rewiring would drive
    the wrong output.
 
+## Counted for the final code only
+
+Added on 2026-12-28 on the user's word: "make sure only the final code as it would be after the refactor is
+counted". A re-sorting of the rows below by Claude, not a second reading of the code.
+
+Not final, and left out of this count:
+
+- The translation from 0.0.5's files: `translate` and everything in `polymx-machine/src/lib.rs` that only it
+  uses, the binary `polymx-translate`, and the tests that compare with 0.0.5's configuration. It goes once
+  PolyMX's machine file is kept by hand.
+- `polymx-demos`, another session's demos.
+- The trial's own leftovers: `README.md`, `REPORT.md`, `BRIEF.md`, `machines/demo.toml`.
+
+| Kind | All rows | Final code only | What drops out |
+|---|---|---|---|
+| Names | 8 | 7, two of them smaller | Function block type names (only the translation wrote them again). Smaller: model names and machine-file keys, where the translation's copies go and `simulated_ring`'s stay |
+| Values | 7 | 3 | The encoder output count, the quiet time and the period (translation); the priority's range (demos). Left: the torque's unit, a safety block's states, the unit `"inc"` twice |
+| Lists | 9 | 9 | Nothing: all are in generic code |
+| Logic | 7 | 6, one of them smaller | The log and start helpers copied in the demos. Smaller: a simulated device per position, two places where there were three |
+| Test data | 8 | 6 | The translation's rules derived again; the path to 0.0.5's configuration |
+| Documentation | 6 | 1 | The trial's README and REPORT, the old demo machine file. Left: the proto's comments |
+| **Total** | **45** | **32** | |
+
+Of the five that hurt most, two drop out (the translation's retyped values, the demos' machine file). Three
+remain, all in generic code: the port's lists joined to the proto's by catch-all arms; the end of a move by a
+distance worked out three times; `move_profile`'s own list of moving commands. Next after them: an axis's
+parts listed in five places with the compiler guarding one; the homing methods' numbers in several lists; the
+names of a function block's signals without constants.
+
+### How much of the rest is in tests
+
+Asked on 2026-12-28, for what is left of the 32 once the three in generic code and the two rows on homing
+methods are fixed (27 rows). Sorted by Claude from the rows below.
+
+| Where the copies are | Rows | Which |
+|---|---|---|
+| Only in tests | 9 | All six of *Test data*; the names `stop` and `out_of_operation`; the names of a block's signals; the hand list in the conversion's round-trip test |
+| Partly in tests | 4 | `at_stop` and `quality` (one accessor each in PolyMX's crate, the rest test literals); a safety block's states (a proto comment and test constants); a simulated device per position (PolyMX's crate and a test helper) |
+| In the server's code or its comments | 14 | Of weight: model names and machine-file keys in PolyMX's `simulated_ring`; the quantities of the file's `limits`; an axis's parts in five places; the order of the iX7NH's conditions; the refusal checks written per driver. Low: the names `halt_unconfirmed` and the ECOMODUL's inputs; the torque's unit; `"inc"` twice; the order of the cycle's own targets; a doc comment that lists the block types; the loader's period check; folding an axis's limits; the proto's comments |
+
 ## 1. Names stated more than once
 
 Counts are of independent literals, outside tests / in tests.

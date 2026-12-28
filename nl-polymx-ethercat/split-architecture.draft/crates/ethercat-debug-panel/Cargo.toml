@@ -1,0 +1,32 @@
+[package]
+name = "ethercat-debug-panel"
+description = "A debug panel for any machine on the generic server: a web page served by a program that is a plain client of the gRPC interface"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The interface's messages, its client, and the version this panel was built with.
+ethercat-grpc = { path = "../ethercat-grpc" }
+# The names of the targets every machine has, and of an axis's parts.
+ethercat-port.workspace = true
+tonic = "0.12"
+# The page's side: files, JSON calls and a stream of server-sent events.
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio"] }
+serde.workspace = true
+serde_json = "1"
+clap = { version = "4.6", features = ["derive"] }
+futures-util = { version = "0.3", default-features = false }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+tokio-stream = "0.1"
+
+[dev-dependencies]
+ethercat-realtime.workspace = true
+ethercat-frontend.workspace = true
+ethercat-machine-file.workspace = true
+ethercat-testkit = { path = "../ethercat-testkit" }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
+ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
+# A request given to the panel's router without a socket.
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

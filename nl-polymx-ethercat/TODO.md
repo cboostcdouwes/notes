@@ -53,7 +53,9 @@
 - [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
 - [x] The seven questions of the [configuration proposal](machine-configuration.proposal.md) answered (2026-12-24)
 - [x] The configuration built in the trial, steps 1 to 4 (2026-12-24); proposal accepted 2026-12-28
-- [ ] Under way (2026-12-28): stop-detection keys onto the axis's signal; an audit of the trial for hand-copied facts; a debug interface for every machine
+- [x] Stop-detection keys on the axis's signal; the audit of the trial for hand-copied facts; the debug interface `ethercat-debug-panel` with ring view and schematic (2026-12-28; [screenshots](debug-panel.screenshots/))
+- [ ] Decide the eleven points the debug interface found hard in the gRPC interface ([what is not settled](server-architecture.unsettled.md), section 6)
+- [ ] Decide: the flipper and sled protection rule (sketched 2026-12-28; needs the two positions of the zone)
 - [x] `serve` no longer hangs at its end; a scale's direction is the sign of `device`; the fallback block checks its values at the start (2026-12-24) (function block types and the fallback block in the file; queue sizes, client limits and display groups; `clap`, `main` and `run`)
 - [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
 - [x] The scale as one conversion for every numeric target, in a module of its own; `unit`, `scale`, `limits` in the machine file (2026-12-24)
@@ -123,7 +125,11 @@
 
 ## Single source of truth ([single-source-interdependencies.md](single-source-interdependencies.md))
 
-- [ ] Trial: act on the audit of hand-copied facts ([trial-duplication.md](single-source-audit/trial-duplication.md), 2026-12-28): 45 findings, five that hurt most at its top
+- [ ] Trial: act on the audit of hand-copied facts ([trial-duplication.md](single-source-audit/trial-duplication.md), 2026-12-28): 45 findings, 32 in the final code
+- [ ] Being built (2026-12-28): the three duplications in generic code; homing methods from the CiA 402 list with a driver's overrides; the functions' time as two measurements
+- [ ] Queued behind it too (you, 2026-12-28: "Yes to all three"): the functions' time as two measurements (last period; longest of the last second) in place of the longest since the start; simulated devices behind a feature and in files of their own, with a generic simulated ring built beside the device interface
+- [ ] Queued behind it too (you, 2026-12-28): an abstraction states which targets it is made of, and the front end describes them as its parts; PolyMX's light lift added to its server, so the debug interface shows it with the two axes folded under it
+- [ ] Planned for the Gazebo work, not now: a hardware face on every simulated device, which a model of the machine connects to
 
 - [ ] Decide which duplicated facts to fix, in what order
 - [ ] Decide D10: `Stop` polarity and vision-light fallback differ between machine files

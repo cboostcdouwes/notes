@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The PolyMX machine for the debug panel's schematic view: the sled's rail from the side,
+     with the flipper and the light lift, 0.4 units to the millimetre along the rail and upwards.
+
+     Lengths from a source:
+     - the sled's travel, 1207 mm: nl-polymx-ethercat config/axis.toml (max_travel_mm);
+     - the sled's length as drawn, 670 mm: the plate it carries (nl-polymx-gazebo-spike
+       layout.py, SFH-08);
+     - the flipper: its hinge 354.4 mm before the load end and 29.8 mm above the carriage's top,
+       its face from 47.8 to 649.7 mm from the hinge, raised and lowered (layout.py, SFH-01,
+       SFH-03, SFH-05; the load end is sled position 1206 mm);
+     - the lights' travel, 78 mm: config/light-lift.toml;
+     - the scan window, 240 to 918 mm of the sled's travel: nl-polymx-automated-qc
+       flexcompose.release.yaml (slide_scan_window_*).
+
+     Stated by the machine's owner (2026-12-28): the two light lifts stand at the sides of the
+     sled at the start of its travel, each moving a bar light beside the plate up and down.
+     From the side the two coincide; they are drawn end to end to show both.
+
+     Assumed, as layout.py marks it: that the flipper turns about an axis across the lane.
+
+     Not to scale: the sled's height, the bar lights' length and their height over the sled,
+     the symbols, and the boxes under the rail, whose signals no source places on the machine. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 716" font-family="system-ui, sans-serif" font-size="12"
+     fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+  <style>
+    .label { fill: currentColor; stroke: none; }
+    .small { font-size: 10px; opacity: .7; }
+    .head { font-size: 11px; font-weight: 700; letter-spacing: .08em; opacity: .6; }
+    .value { fill: currentColor; stroke: none; font-family: ui-monospace, monospace; font-size: 12px; }
+    .frame { opacity: .35; }
+    .zone { stroke: none; fill: currentColor; opacity: .22; }
+    .lamp, .sensor, .valve { stroke: currentColor; stroke-width: 1; }
+    .paddle { fill-opacity: .3; }
+    .paddle[data-level="off"] { fill: none; }
+  </style>
+
+  <text class="label small" x="20" y="24">The sled's rail from the side, with the flipper and the light lift, to one scale. The boxes below are not placed on the machine.</text>
+
+  <!-- The sled's travel: position 0 at the left, the load end at the right. -->
+  <line x1="230.0" y1="360" x2="712.8" y2="360" stroke-width="3"/>
+  <line x1="230.0" y1="352" x2="230.0" y2="370"/>
+  <line x1="712.8" y1="352" x2="712.8" y2="370"/>
+  <text class="label small" x="230.0" y="384" text-anchor="middle">0</text>
+  <text class="label small" x="712.8" y="384" text-anchor="middle">1207 mm, load end</text>
+  <rect class="zone" x="326.0" y="392" width="271.2" height="8"/>
+  <text class="label small" x="320.0" y="400" text-anchor="end">scan window 240–918 mm</text>
+
+  <!-- The flipper at the load end: its paddle lowered onto the sled, and raised. -->
+  <rect class="paddle" data-target="FlipperAtDown" x="589.8" y="313.1" width="240.7" height="10" stroke-dasharray="5 4"/>
+  <rect class="paddle" data-target="FlipperAtUp" x="536.5" y="58.2" width="43.7" height="240.8"/>
+  <circle cx="570.7" cy="318.1" r="4" fill="currentColor"/>
+  <text class="label head" x="592.2" y="64">FLIPPER</text>
+  <text class="label small" x="592.2" y="80">raised (at up)</text>
+  <text class="label small" x="830.5" y="306.1" text-anchor="end">lowered (at down)</text>
+
+  <!-- The light lift at the start of the travel: a bar light at each side of the sled, moved
+       up and down beside the plate. -->
+  <text class="label head" x="20" y="206">LIGHT LIFT</text>
+  <text class="label small" x="20" y="222">a bar light at each side of the sled</text>
+  <line class="frame" x1="230" y1="282.8" x2="230" y2="328" stroke-width="3"/>
+  <rect data-target="Light1" data-travel="0 -31.2" x="127" y="320" width="100" height="7" rx="2" stroke-width="2.5"/>
+  <rect data-target="Light2" data-travel="0 -31.2" x="233" y="320" width="100" height="7" rx="2" stroke-width="2.5"/>
+  <text class="label" x="220" y="254.8" text-anchor="end">Light1</text>
+  <text class="value" x="220" y="272.8" text-anchor="end" data-target="Light1.position">—</text>
+  <text class="label" x="240" y="254.8">Light2</text>
+  <text class="value" x="240" y="272.8" data-target="Light2.position">—</text>
+
+  <!-- The sled, as long as the plate it carries. Drawn at position 0. -->
+  <g data-target="Sled" data-travel="482.8 0" stroke-width="2.5">
+    <rect x="96.0" y="330" width="268.0" height="28" rx="4"/>
+    <circle class="valve" data-target="SledVacuum" cx="130" cy="344" r="7"/>
+    <circle class="valve" data-target="SledRelease" cx="150" cy="344" r="7"/>
+    <rect class="sensor" data-target="SledVacuumPresent" x="164" y="337" width="14" height="14"/>
+    <text class="label small" x="188" y="348">sled: vacuum · release · present</text>
+  </g>
+  <text class="label" x="60" y="438">position</text>
+  <text class="value" x="120" y="438" data-target="Sled.position">—</text>
+  <text class="label" x="260" y="438">speed</text>
+  <text class="value" x="304" y="438" data-target="Sled.speed">—</text>
+  <path data-target="Sled.drive_fault" d="M440 440 l9 -16 l9 16 z" stroke-width="1"/>
+  <text class="label small" x="464" y="438">drive fault</text>
+
+  <!-- The distance sensors, as the numbers they read. -->
+  <text class="label head" x="20" y="477">DISTANCE SENSORS</text>
+  <rect class="frame" x="20" y="489" width="210" height="76" rx="6"/>
+  <text class="label" x="34" y="511">Distance0</text><text class="value" x="130" y="511" data-target="Distance0">—</text>
+  <path data-target="Distance0.out_of_operation" d="M200 513 l7 -12 l7 12 z" stroke-width="1"/>
+  <text class="label" x="34" y="531">Distance1</text><text class="value" x="130" y="531" data-target="Distance1">—</text>
+  <path data-target="Distance1.out_of_operation" d="M200 533 l7 -12 l7 12 z" stroke-width="1"/>
+  <text class="label" x="34" y="551">Distance2</text><text class="value" x="130" y="551" data-target="Distance2">—</text>
+  <path data-target="Distance2.out_of_operation" d="M200 553 l7 -12 l7 12 z" stroke-width="1"/>
+
+  <!-- The flipper: two valves, two end sensors, its vacuum. -->
+  <text class="label head" x="260" y="477">FLIPPER</text>
+  <rect class="frame" x="260" y="489" width="240" height="76" rx="6"/>
+  <circle class="valve" data-target="FlipperUp" cx="282" cy="511" r="7"/><text class="label" x="296" y="515">up</text>
+  <circle class="valve" data-target="FlipperDown" cx="282" cy="543" r="7"/><text class="label" x="296" y="547">down</text>
+  <rect class="sensor" data-target="FlipperAtUp" x="340" y="504" width="14" height="14"/><text class="label" x="360" y="515">at up</text>
+  <rect class="sensor" data-target="FlipperAtDown" x="340" y="536" width="14" height="14"/><text class="label" x="360" y="547">at down</text>
+  <circle class="valve" data-target="FlipperVacuum" cx="422" cy="511" r="7"/><text class="label" x="436" y="515">vacuum</text>
+  <rect class="sensor" data-target="FlipperVacuumPresent" x="415" y="536" width="14" height="14"/><text class="label" x="436" y="547">present</text>
+
+  <!-- The robot's gripper. -->
+  <text class="label head" x="510" y="477">ROBOT GRIPPER</text>
+  <rect class="frame" x="510" y="489" width="230" height="76" rx="6"/>
+  <circle class="valve" data-target="RobotVacuum" cx="532" cy="511" r="7"/><text class="label" x="546" y="515">vacuum</text>
+  <circle class="valve" data-target="RobotRelease" cx="532" cy="543" r="7"/><text class="label" x="546" y="547">release</text>
+  <rect class="sensor" data-target="RobotVacuumPresent" x="620" y="504" width="14" height="14"/><text class="label" x="640" y="515">present</text>
+  <rect class="sensor" data-target="RobotGripperPressed" x="620" y="536" width="14" height="14"/><text class="label" x="640" y="547">pressed</text>
+
+  <!-- The vision lights' brightness, and their enables. -->
+  <text class="label head" x="770" y="477">VISION LIGHTS</text>
+  <rect class="frame" x="770" y="489" width="210" height="76" rx="6"/>
+  <circle class="valve" data-target="VisionLightTopEnable" cx="790" cy="511" r="7"/><text class="label" x="804" y="515">top</text>
+  <text class="value" x="870" y="515" data-target="VisionLightTop">—</text>
+  <circle class="valve" data-target="VisionLightSideEnable" cx="790" cy="543" r="7"/><text class="label" x="804" y="547">side</text>
+  <text class="value" x="870" y="547" data-target="VisionLightSide">—</text>
+
+  <!-- The pallet places. -->
+  <text class="label head" x="20" y="613">PALLET AT</text>
+  <rect class="sensor" data-target="PalletAtA" x="20" y="625" width="40" height="40" rx="3"/><text class="label" x="40" y="683" text-anchor="middle">A</text>
+  <rect class="sensor" data-target="PalletAtB" x="72" y="625" width="40" height="40" rx="3"/><text class="label" x="92" y="683" text-anchor="middle">B</text>
+  <rect class="sensor" data-target="PalletAtC" x="124" y="625" width="40" height="40" rx="3"/><text class="label" x="144" y="683" text-anchor="middle">C</text>
+  <rect class="sensor" data-target="PalletAtD" x="176" y="625" width="40" height="40" rx="3"/><text class="label" x="196" y="683" text-anchor="middle">D</text>
+
+  <!-- The operator's panel: three buttons and three lamps. -->
+  <text class="label head" x="260" y="613">OPERATOR PANEL</text>
+  <rect class="frame" x="260" y="625" width="320" height="76" rx="6"/>
+  <rect class="sensor" data-target="Start" x="278" y="639" width="22" height="22" rx="3"/><text class="label" x="289" y="681" text-anchor="middle">Start</text>
+  <rect class="sensor" data-target="Stop" x="328" y="639" width="22" height="22" rx="3"/><text class="label" x="339" y="681" text-anchor="middle">Stop</text>
+  <rect class="sensor" data-target="Reset" x="378" y="639" width="22" height="22" rx="3"/><text class="label" x="389" y="681" text-anchor="middle">Reset</text>
+  <circle class="lamp" data-target="Green" cx="452" cy="650" r="11"/><text class="label" x="452" y="681" text-anchor="middle">Green</text>
+  <circle class="lamp" data-target="Yellow" cx="500" cy="650" r="11"/><text class="label" x="500" y="681" text-anchor="middle">Yellow</text>
+  <circle class="lamp" data-target="Red" cx="548" cy="650" r="11"/><text class="label" x="548" y="681" text-anchor="middle">Red</text>
+
+  <!-- Safety: two of its signals, and the door's function block by its state. -->
+  <text class="label head" x="610" y="613">SAFETY</text>
+  <rect class="frame" x="610" y="625" width="370" height="76" rx="6"/>
+  <circle class="lamp" data-target="SafetyActive" cx="632" cy="663" r="8"/><text class="label" x="646" y="667">active</text>
+  <circle class="lamp" data-target="SafetyDoorClosed" cx="712" cy="663" r="8"/><text class="label" x="726" y="667">door closed</text>
+  <rect data-target="FB_Door" x="820" y="647" width="140" height="32" rx="4" stroke-width="2.5"/>
+  <text class="label" x="890" y="667" text-anchor="middle">door block</text>
+</svg>

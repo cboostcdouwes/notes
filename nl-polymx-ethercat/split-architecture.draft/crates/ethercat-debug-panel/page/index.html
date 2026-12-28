@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Debug panel</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header id="top">
+  <div class="top-row">
+    <div class="identity">
+      <h1 id="machine-name">Debug panel</h1>
+      <span id="link" class="pill" data-state="waiting"><span class="dot"></span><span id="link-text">connecting</span></span>
+      <span id="may-command" class="pill" hidden></span>
+    </div>
+    <div id="bus" class="bus" aria-label="The ring and the cycle"></div>
+    <div class="tools">
+      <label class="filter">
+        <span class="visually-hidden">Filter targets</span>
+        <input id="filter" type="search" placeholder="Filter targets  ( / )" autocomplete="off" spellcheck="false">
+      </label>
+      <button id="active-only" class="toggle" type="button" aria-pressed="false" title="Show only what is raised, moving or changed in the last seconds">Active</button>
+      <button id="theme" class="toggle" type="button" title="Switch between light and dark">Dark</button>
+      <button id="help-open" class="icon" type="button" title="Keys (?)" aria-label="Show the keys">?</button>
+    </div>
+  </div>
+  <div id="raised" class="raised" hidden></div>
+  <div id="standing" class="toggling" hidden></div>
+  <div id="notices"></div>
+  <nav id="views" class="views" role="tablist" aria-label="Views"></nav>
+</header>
+
+<main id="main">
+  <section id="view-targets" class="view" role="tabpanel"></section>
+  <section id="view-ring" class="view" role="tabpanel" hidden></section>
+  <section id="view-schematic" class="view" role="tabpanel" hidden></section>
+  <section id="view-objects" class="view" role="tabpanel" hidden></section>
+  <aside id="inspector" class="inspector" hidden aria-label="The selected target"></aside>
+</main>
+
+<footer id="log" class="log" data-open="false">
+  <button id="log-toggle" class="log-bar" type="button" aria-expanded="false" title="Show or hide the log">
+    <span class="log-title">Log</span>
+    <span id="log-last" class="log-last">nothing commanded yet</span>
+    <span class="log-chevron" aria-hidden="true">▴</span>
+  </button>
+  <ol id="log-lines" class="log-lines" reversed></ol>
+</footer>
+
+<dialog id="help">
+  <h2>Keys</h2>
+  <dl>
+    <dt><kbd>/</kbd> or just type</dt><dd>filter the targets</dd>
+    <dt><kbd>Esc</kbd></dt><dd>clear the filter, close what is open</dd>
+    <dt><kbd>1</kbd> … <kbd>4</kbd></dt><dd>the views</dd>
+    <dt><kbd>Tab</kbd>, <kbd>Enter</kbd>, <kbd>Space</kbd></dt><dd>reach and use every control</dd>
+    <dt>a click in Ring or Schematic</dt><dd>that target's widget beside the view</dd>
+  </dl>
+  <p class="muted">This page commands nothing by itself. A level you set to toggle stops toggling when the page is closed.</p>
+  <form method="dialog"><button type="submit">Close</button></form>
+</dialog>
+
+<script src="panel.js" defer></script>
+</body>
+</html>

@@ -78,7 +78,10 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   about the hardware to know how to implement a function". The laser scanner on the sled drive's encoder output
   is such a fact. Decided on 2026-12-24: such facts are not keys of the machine file, which ships to
   the customer; they go in a documentation file in the directory where the generated interface specification
-  lands.
+  lands. Hardware facts you gave, to go into that file when it exists: the laser scanner is wired to the sled
+  drive's encoder output; the flipper is at the end of the sled's travel; the two light lifts are at the sides
+  of the sled at the start of its travel and move the bar lights beside the plate up and down, to rake the
+  light across the plate's face and to adjust for the plate's thickness (2026-12-28).
 - **Built in the trial** (2026-12-24, on "Spike it, if it seems to work then build it"; spiked in a copy by a
   fork, `axis-split.spike/RESULTS.md`, then carried over by Claude, who ran the trial again: 675 passed, 0
   failed, 1 ignored; real-bus check clean): an axis is a target with parts. The target reads as its state;
@@ -301,6 +304,32 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the Python client for the new gRPC interface.
+- **Built in the trial** (2026-12-28, on "Try making a really nice debug interface that would feel good to use,
+  and would be usable on all future machines"; by a fork over about an hour, with a headless browser driving
+  it against `polymx-server --sim`; Claude ran the workspace again: 830 passed, 0 failed, 1 ignored): the crate
+  `ethercat-debug-panel`, a program of its own that is a normal client of the gRPC interface and serves one
+  web page, built from the description alone. It has a list of targets with a widget per kind and parts
+  folded to any depth, a view of the ring, a schematic from an SVG file the machine gives (`--schematic`), and
+  object access where the server allows it. A level can be set to toggle by itself, which is how a person
+  stands in for a client that a fallback block expects. Screenshots: `debug-panel.screenshots/`. PolyMX's
+  example schematic is a side view with the lengths its sources give; the script that drew it is kept beside
+  the screenshots. **Not built**: login or encryption, trends over time, several commands in one group from
+  the page, a direction for a rotary move. **Not verified**: any browser but Chromium; the display of a single
+  stale reading.
+- **What the debug interface found hard in the gRPC interface** (the fork's list, for your decision):
+  1. `Follow` tells value changes only, so a reading that goes stale is never told; the panel reads everything
+     once a second beside it.
+  2. Nothing marks a target as a condition; the panel infers it.
+  3. A safety block's states exist only as a comment; the page has its own list of words.
+  4. A function block's targets are found by their name's prefix, and a refusal names the block by index.
+  5. The bus's targets are found by a prefix the panel derives from one name.
+  6. 79 of PolyMX's 147 targets have no display group (axes, sensors, safety blocks).
+  7. A device's ring position is only its place in a list, and nothing says whether a device is present or
+     running.
+  8. A rejected group reports only its first rejection.
+  9. A command to an unknown target fails the call, while a reason "unknown target" also exists.
+  10. The boot id uses all 64 bits, so a page gets it as text.
+  11. The torque's unit is a scale, which reads badly beside a value.
 - **Built in the trial** (2026-12-24; the gap was reported by the session "Ethercat server higher-level
   abstractions", and you: "Add bus state for clients as number targets"): the cycle's own targets, which every
   machine has, are `bus.exchange_failed` (as before), `bus.failed_exchanges`, `bus.overruns` and
@@ -328,7 +357,12 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Not measured**: a client over a network through a switch, also with the network congested.
 - **Postponed** (you, 2026-12-23): behaviours in the front end, as an optional module, until a machine has
   behaviour that computes; a client giving data of a kind the port does not have; a machine's own calls beside
-  the generic interface; showing abstracted parts in the debug panel; a second front end such as ROS 2.
+  the generic interface; a second front end such as ROS 2.
+- **Decided, not built** (you, 2026-12-28, taking it out of the postponed items): an abstraction is shown in the
+  debug interface with what it is made of folded under it. The mechanism is `part_of`: an abstraction states
+  which targets of the machine it is made of, and the front end describes those as its parts in the
+  description clients get. PolyMX's light lift, which exists only in a test of the front end, is added to its
+  server.
 
 ## 7. Failures
 
@@ -354,6 +388,19 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 
 **Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
 thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.
+
+**Decided, not built** (you, 2026-12-28: "Yes to all three"):
+- The functions' longest time since the start (`bus.functions_max`) says nothing about now once it has grown.
+  In its place: the functions' time in the last period, and the longest within the last second, both as
+  measurements.
+- Simulated devices go behind a feature and into files of their own, so that a reviewer of the core can leave
+  them aside ("I want to keep the draft core small"). `--sim` gets its ring from the file for every machine:
+  a device family offers its simulated devices in a list beside the one of its drivers; the device interface
+  is not touched.
+- **Planned for the Gazebo work**: a simulated device has a second face, for what is wired to it (pins, a
+  measured distance, a drive's shaft). A model of the whole machine connects to those faces and replaces no
+  device ("Could the simulated devices supply a hardware interface instead so that it wouldn't have to be
+  replaced?"). Today's per-device methods that tests use to set inputs are its seed.
 
 **Postponed option, not built or measured** (2026-12-24): where the cycle waits, as a setting of the machine.
 You, as the session "Ethercat server higher-level abstractions" passed it on: "I mostly meant the wait

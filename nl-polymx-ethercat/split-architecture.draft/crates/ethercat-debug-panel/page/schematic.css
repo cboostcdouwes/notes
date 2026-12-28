@@ -1,0 +1,22 @@
+/* What the page lays over a machine's drawing. It is the drawing's only stylesheet from the
+   page: the drawing sits in a shadow root, so the page's other rules do not reach it and its
+   own do not reach the page. The colours are the page's, which a shadow root inherits. */
+/* Not narrower than it stays readable: on a narrow screen the frame scrolls sideways. */
+svg { display: block; width: 100%; min-width: 46rem; height: auto; max-height: 78vh; color: var(--text); }
+[data-target] { cursor: pointer; }
+/* Names a target the machine does not have. */
+[data-lacking="true"] { cursor: default; opacity: .35; stroke-dasharray: 2 2; }
+[data-target]:hover { filter: brightness(1.15); }
+[data-target]:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+[data-fresh="stale"] { opacity: .5; }
+[data-fresh="never"] { opacity: .4; stroke-dasharray: 3 2; }
+[data-level="on"] { fill: var(--on); }
+[data-level="off"] { fill: var(--off); }
+[data-level="raised"] { fill: var(--fault); }
+[data-level="unknown"] { fill: none; }
+[data-state="moving"], [data-state="homing"] { stroke: var(--accent); }
+[data-state="error"] { stroke: var(--fault); }
+[data-state="idle"], [data-state="run"] { stroke: var(--on); }
+[data-state="not_homed"], [data-state="disabled"], [data-state="stop"], [data-state="safe"],
+[data-state="reset"], [data-state="start"] { stroke: var(--attention); }
+[data-selected="true"] { outline: 2px solid var(--accent); outline-offset: 3px; }
