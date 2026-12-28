@@ -2896,3 +2896,70 @@ answers to the questions follow below as they come.
    during production (127.0.0.1:port). It will be handled during the release process with docker, keep the
    general command line for now."
 6. A watch-only start argument for the debug panel: "No".
+7. A full events queue: "Log line only".
+8. Following named in `features` where a travel is stated: "Keep: otherwise it would add special cases."
+9. `--describe`: "Part of the draft, keep it well separated. Make it a feature?"
+
+**The panel and server fixes built (2026-12-28, while the walk-through ran).** By a fork: 910 passed, 0
+failed, 1 ignored (its run; Claude's own run pending). Built: the panel's default rate of 20 ms and a rate
+list per page; a sheet for the picked target on a narrow screen; the click area in Firefox; `run` refusing
+a ring the build lacks before binding; tests for the mailbox's SDO write; the end sequence documented and
+tested; an object read that holds no thread (`Mailbox::transfer`). Not built: move settings on the light
+lift (a setting's unit and limits are not known when an abstraction describes itself). Measured: a follower
+that stops reading is ended by the server after about 74 s and 44 000 unread readings with the machine
+moving; at rest its own HTTP/2 library closes the whole connection after about 150 s, which would take a
+debug panel's other pages with it (read from the code, not tested).
+10. The Python client: "Now, without the heartbeat".
+11. What an axis's move settings start at: "Keep the maximum".
+12. The five "change nothing" proposals: "How much code would the no measurement direction be? Close the
+    other four." (closed: condition marker, ring position and presence, boot id, fault code table kept)
+13. An out-of-range reading's direction (about 35 lines, two conditions per sensor): "Build it".
+14. A quiet client in the first step: "Without, as decided" (the first step's file leaves `Supervision` out).
+15. The two blocks 0.0.5 lacks, in the first step's file: "Only the vacuum interlock".
+    Remark: "Another panel change to try: make the schematic representation able to be put into fullscreen."
+16. The receipt in the first step (crediting a session with the outputs it commanded): "Keep it for the 0.0.5
+    layer only."
+17. `Faults.GetFaults` refused and `Diagnostics.Read` unsupported: "The diagnostics should stay."
+18. The stop record's count and its inputs: "It's used for debugging, to see what triggered a stop."
+
+**The axis open points built (2026-12-28, while the walk-through ran).** By a fork: 911 before its change
+(the previous build's 910 plus one it did not look into), 924 passed, 0 failed, 1 ignored after; Claude's own
+run pending. Built: the ECOMODUL's `inputs` and `rated_current` are keys of the axis's signal
+(`increments_per_revolution` stays with the drive's channel); the iX7NH declares a torque limit of 300 %
+and writes it to 0x6072; a drive's stored software limits are switched off where no travel is stated; a
+guard can ask where a move ends (`Io::move_end`); torque reads in percent with decimals and is commanded in
+whole percent; `move_profile` on a rotary axis stops the start. Found, not changed: with a stated travel the
+iX7NH driver writes the software limits but never the object that switches them on (0x2400, factory value
+0), so the backstop works only where the drive has it stored; 0.0.5 does the same.
+19. The fault history in the first step: "It's somewhat useful, but it could potintially be left out as the
+    server debug log also has the information."
+20. The lift's offset and a disable in motion: "The offset would become a machine setting, the calibration is
+    done through the raw light axis access. The braking behavior should be fixed in general, how could it be
+    solved?"
+21. The new interface beside 0.0.5's in the first step: "Both if that works without a lot of effort."
+22. A disable given while an axis moves: "I think different behaviors may be wanted, is there a more general
+    solution?"
+23. What debug access covers: "I'm thinking also register writes, could the writes permanently damage the
+    modules?"
+24. The protection's stretch 506 000 to 1 204 000 um: "Good enough for now" (stays provisional).
+25. A disable during a move, as a key on the axis's signal (refuse / stop first / at once): "Yes, default
+    'stop first'".
+26. Register writes through debug access: "Writes, but not the EEPROM".
+27. The barcode laser's side of the flipper's joint: "Start side, as drawn".
+
+**From the session "Issue #114 fix review" (2026-12-28), not the user's words:** the draft's iX7NH driver has
+the bug of GitHub issue #114: a latched Halt (controlword bit 8) is still sent in Switched On, and on the
+machine on 2026-12-14 the drive then stayed there, so an `Enable` after a stop would end in
+`command_not_taken`. The draft's tests pass because the simulated drive looks only at the controlword's low
+four bits. Its rule in 0.0.5 (uncommitted, branch `fix/sled-halt-enable`, not tested on the machine): the
+bits that command motion are sent only in Operation Enabled. That bit 8 is the cause is inferred, not in the
+manual. It changed nothing in the draft. Put to the user as a question of the walk-through.
+28. The Halt bug of issue #114 in the draft's iX7NH driver: "Fix now".
+29. A speed above the maximum in the first step: "Reject, the release file may be outdated, check the toml in
+    nl-polymx-aqc."
+30. Per-mille for the two analog lights: "A scale in the machine file".
+    Checked on the user's word (2026-12-28): the application repository's copy of the server's
+    `config/axis.toml` (`nl-polymx-aqc-application/deps/nl-polymx-ethercat/config/axis.toml`) states the same
+    maximum as the server's own, 1000 mm/s. The application's launch file defaults `slide_speed_mm_s` to 124;
+    only `nl-polymx-automated-qc/flexcompose.release.yaml` asks for 1239. With "Reject", that value has to be
+    corrected before the switch, or the slide node's reset move is rejected.

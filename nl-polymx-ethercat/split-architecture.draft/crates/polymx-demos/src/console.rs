@@ -232,8 +232,11 @@ pub fn run(
     let mut reads: Vec<(String, Receiver<SdoReply>, u64)> = Vec::new();
     let mut last = None;
     let mut timing = Timing::default();
+    // The state has the longest of the last second; this is the longest of the run.
+    let mut functions_longest = Duration::ZERO;
     while let Some(update) = updates.wait() {
         timing.cycle(update.state.period, update.state.at);
+        functions_longest = functions_longest.max(update.state.bus.functions_longest);
         for event in update.events {
             match event {
                 Event::Outcome {
@@ -323,8 +326,8 @@ pub fn run(
     cycle.join();
     if let Some((period, bus)) = last {
         println!(
-            "{period} cycles; {} failed exchanges; {} cycles overrun; the cycle functions took at most {:?} in the last second",
-            bus.failed_exchanges, bus.overruns, bus.functions_longest
+            "{period} cycles; {} failed exchanges; {} cycles overrun; the cycle functions took at most {functions_longest:?}",
+            bus.failed_exchanges, bus.overruns
         );
     }
     if let Some(mean) = timing.mean() {

@@ -145,6 +145,9 @@ pub struct Config {
     /// What function blocks need their axes to offer ([`Config::will_use`]): the axis, the
     /// feature, and the function block.
     pub(crate) used_later: Vec<(TargetId, AxisFeature, String)>,
+    /// The axes function blocks go along by the order of their travel
+    /// ([`Config::will_go_by_travel_order`]), each with its function block.
+    pub(crate) by_travel_order: Vec<(TargetId, String)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -188,6 +191,7 @@ impl Config {
             limited_as: Vec::new(),
             set_later: Vec::new(),
             used_later: Vec::new(),
+            by_travel_order: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -507,6 +511,15 @@ impl Config {
     /// axis does not offer it.
     pub fn will_use(&mut self, axis: Axis, feature: AxisFeature, by: &str) {
         self.used_later.push((axis.id(), feature, by.to_owned()));
+    }
+
+    /// States that the function block `by` tells where `axis` is on its way by comparing
+    /// positions, which holds only where positions keep counting. The start reports the block
+    /// with every other problem of the configuration where the machine states the axis as
+    /// rotary: its positions start over, and a move without a direction chooses its way round
+    /// anew each time it is given.
+    pub fn will_go_by_travel_order(&mut self, axis: Axis, by: &str) {
+        self.by_travel_order.push((axis.id(), by.to_owned()));
     }
 
     // -- function blocks --

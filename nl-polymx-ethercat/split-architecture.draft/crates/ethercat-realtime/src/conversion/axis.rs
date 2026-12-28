@@ -6,7 +6,7 @@ use super::Conversion;
 use super::scale::Scale;
 use crate::device::AxisReading;
 use ethercat_port::{AxisCommand, Direction, Limits, Quantity, Reason};
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 
 // Provisional names: everything in this file.
 
@@ -32,12 +32,20 @@ pub enum AxisMode {
     Rotary { turn: NonZeroU32 },
 }
 
-/// An axis's scale with how its positions run: the scale of its amounts, and one turn in the
-/// scale's unit where the axis is rotary.
+/// The unit an axis's torque is shown in.
+pub(crate) const TORQUE_UNIT: &str = "% of rated torque";
+/// The steps of a torque at the device interface in one percent: a driver reports and takes a
+/// torque in 0.1 % of rated torque ([`AxisReading::torque`]).
+const TORQUE_STEPS_PER_PERCENT: NonZeroU32 = NonZeroU32::new(10).expect("not 0");
+
+/// An axis's scale with how its positions run: the scale of its amounts, one turn in the
+/// scale's unit where the axis is rotary, and the scale of its torque.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AxisScale {
     scale: Scale,
     turn: Option<i64>,
+    /// A torque is in percent on every axis, its sign the way round the axis counts.
+    torque: Scale,
 }
 
 /// The conversion of each part of an axis ([`ethercat_port::axis_part`]) that has one.
@@ -45,7 +53,7 @@ pub(crate) struct OfParts {
     pub position: Conversion,
     pub move_end: Conversion,
     pub speed: Conversion,
-    pub torque: Option<Conversion>,
+    pub torque: Conversion,
     /// Of the speed and of the acceleration of the axis's moves.
     pub move_setting: Conversion,
 }
@@ -53,14 +61,20 @@ pub(crate) struct OfParts {
 impl AxisScale {
     /// Of an axis whose positions keep counting.
     pub fn counting(scale: Scale) -> AxisScale {
-        AxisScale { scale, turn: None }
+        let torque = scale.the_same_way_round(TORQUE_STEPS_PER_PERCENT, TORQUE_UNIT);
+        AxisScale { scale, turn: None, torque }
+    }
+
+    /// Of an axis whose machine states no scale: its positions and speeds are the drive's.
+    pub fn in_the_drives_units() -> AxisScale {
+        AxisScale::counting(Scale::new(NonZeroI32::new(1).expect("not 0"), ""))
     }
 
     /// Of a rotary axis; `turn` is one turn in the scale's unit.
     pub fn rotary(scale: Scale, turn: NonZeroU32) -> AxisScale {
         AxisScale {
-            scale,
             turn: Some(turn.get().into()),
+            ..AxisScale::counting(scale)
         }
     }
 
@@ -85,7 +99,7 @@ impl AxisScale {
             position: position(),
             move_end: position(),
             speed: Conversion::Scale(self.scale.clone()),
-            torque: self.scale.direction().map(Conversion::Scale),
+            torque: Conversion::Scale(self.torque.clone()),
             move_setting: Conversion::Scale(self.scale.magnitude()),
         }
     }
@@ -102,7 +116,8 @@ impl AxisScale {
         shown.clamp(i32::MIN.into(), i32::MAX.into()) as i32
     }
 
-    fn within_turn(&self, position: i32) -> i32 {
+    /// A position in units as a place of the turn, where the axis is rotary.
+    pub fn within_turn(&self, position: i32) -> i32 {
         match self.turn {
             Some(turn) => i64::from(position).rem_euclid(turn) as i32,
             None => position,
@@ -120,15 +135,12 @@ impl AxisScale {
 
     /// The drive's whole reading, as a function block reads it.
     pub fn reading(&self, device: AxisReading) -> AxisReading {
-        let turned = self.scale.direction();
         AxisReading {
             position: self.within_turn(self.shown(device.position)),
             speed: self.shown(device.speed),
             target: device.target.map(|target| self.within_turn(self.shown(target))),
-            torque: device.torque.map(|torque| match &turned {
-                Some(direction) => direction.from_device(torque.into()) as i32,
-                None => torque,
-            }),
+            // Whatever a drive's number holds, a tenth of it fits.
+            torque: device.torque.map(|torque| self.torque.from_device(torque.into()) as i32),
             ..device
         }
     }
@@ -172,23 +184,22 @@ impl AxisScale {
             AxisCommand::Speed { speed } => Ok(AxisCommand::Speed {
                 speed: self.position(speed.into())?,
             }),
-            AxisCommand::Torque { torque } => Ok(AxisCommand::Torque {
-                torque: match self.scale.direction() {
-                    Some(direction) => direction.to_device(torque.into()) as i32,
-                    None => torque,
-                },
-            }),
+            AxisCommand::Torque { torque } => {
+                let steps = i32::try_from(self.torque.to_device(torque.into()));
+                Ok(AxisCommand::Torque {
+                    torque: steps.map_err(|_| Reason::OutOfRange)?,
+                })
+            }
             other => Ok(other),
         }
     }
 
     /// The scale a quantity of the axis takes.
-    fn of(&self, quantity: Quantity) -> Option<Scale> {
+    fn of(&self, quantity: Quantity) -> Scale {
         match quantity {
-            Quantity::Speed | Quantity::Acceleration => Some(self.scale.magnitude()),
-            // A torque is the drive's on either side.
-            Quantity::Torque => self.scale.direction(),
-            _ => Some(self.scale.clone()),
+            Quantity::Speed | Quantity::Acceleration => self.scale.magnitude(),
+            Quantity::Torque => self.torque.clone(),
+            _ => self.scale.clone(),
         }
     }
 
@@ -197,10 +208,7 @@ impl AxisScale {
     pub fn shown_limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let mut shown: Vec<(Quantity, Limits)> = device
             .iter()
-            .map(|(quantity, limits)| {
-                let scale = self.of(*quantity);
-                (*quantity, scale.map_or(*limits, |scale| scale.shown_limits(*limits)))
-            })
+            .map(|(quantity, limits)| (*quantity, self.of(*quantity).shown_limits(*limits)))
             .collect();
         if let Some(turn) = self.turn {
             shown.retain(|(quantity, _)| *quantity != Quantity::Position);
@@ -213,10 +221,9 @@ impl AxisScale {
     /// positions within the turn is no range of a rotary drive's counted position.
     pub fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let device = stated.iter().map(|(quantity, limits)| {
-            let limits = match (quantity, self.turn, self.of(*quantity)) {
-                (Quantity::Position, Some(_), _) => Limits::UNBOUNDED,
-                (_, _, Some(scale)) => scale.device_limits(*limits),
-                (_, _, None) => *limits,
+            let limits = match (quantity, self.turn) {
+                (Quantity::Position, Some(_)) => Limits::UNBOUNDED,
+                _ => self.of(*quantity).device_limits(*limits),
             };
             (*quantity, limits)
         });
@@ -283,12 +290,56 @@ mod tests {
     }
 
     #[test]
-    fn a_torque_and_its_limits_are_the_drives_on_both_sides_of_a_scale() {
-        let torque = [(Quantity::Torque, Limits::between(-300, 500))];
-        assert_eq!(counting(1000).shown_limits(&torque), torque);
-        assert_eq!(counting(1000).device_limits(&torque), torque);
-        let push = AxisCommand::Torque { torque: 300 };
-        assert_eq!(counting(1000).command(push, &ANYWHERE), Ok(push));
+    fn a_torque_and_its_limits_are_in_percent_whatever_the_scale_of_the_axis() {
+        let steps = [(Quantity::Torque, Limits::between(-3000, 5000))];
+        let percent = [(Quantity::Torque, Limits::between(-300, 500))];
+        for axis in [counting(1000), AxisScale::in_the_drives_units()] {
+            assert_eq!(axis.shown_limits(&steps), percent);
+            assert_eq!(axis.device_limits(&percent), steps);
+            let push = axis.command(AxisCommand::Torque { torque: 30 }, &ANYWHERE);
+            assert_eq!(push, Ok(AxisCommand::Torque { torque: 300 }));
+            let device = AxisReading { torque: Some(-126), ..AxisReading::INITIAL };
+            assert_eq!(axis.reading(device).torque, Some(-13));
+        }
+    }
+
+    #[test]
+    fn a_torque_the_drives_number_cannot_hold_is_out_of_range() {
+        let beyond = AxisCommand::Torque { torque: i32::MAX / 10 + 1 };
+        assert_eq!(counting(1000).command(beyond, &ANYWHERE), Err(Reason::OutOfRange));
+    }
+
+    #[test]
+    fn an_axis_in_its_drives_units_takes_and_reads_positions_and_speeds_as_they_are() {
+        let axis = AxisScale::in_the_drives_units();
+        assert_eq!(axis.command(move_to(-3), &ANYWHERE), Ok(move_to(-3)));
+        let follow = AxisCommand::Speed { speed: 7 };
+        assert_eq!(axis.command(follow, &ANYWHERE), Ok(follow));
+        let device = AxisReading { position: 41, speed: -9, target: Some(5), ..AxisReading::INITIAL };
+        let shown = axis.reading(device);
+        assert_eq!((shown.position, shown.speed, shown.target), (41, -9, Some(5)));
+    }
+
+    #[test]
+    fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended_not_from_where_the_axis_stands()
+    {
+        let now = standing_at(1040, Some(1000));
+        let by = AxisScale::in_the_drives_units().command(AxisCommand::MoveBy { distance: -300 }, &now);
+        assert_eq!(by, Ok(move_to(700)));
+    }
+
+    #[test]
+    fn a_move_by_a_distance_that_ends_beyond_what_a_position_holds_is_out_of_range() {
+        let far = standing_at(i32::MAX - 1, None);
+        let by = AxisScale::in_the_drives_units().command(AxisCommand::MoveBy { distance: 2 }, &far);
+        assert_eq!(by, Err(Reason::OutOfRange));
+    }
+
+    #[test]
+    fn a_command_without_an_amount_stays_as_it_is() {
+        for command in [AxisCommand::Stop, AxisCommand::Home, AxisCommand::Enable] {
+            assert_eq!(counting(1000).command(command, &ANYWHERE), Ok(command));
+        }
     }
 
     #[test]
@@ -297,7 +348,7 @@ mod tests {
         assert_eq!(reversed.command(move_to(5), &ANYWHERE), Ok(move_to(-40)));
         let follow = reversed.command(AxisCommand::Speed { speed: 5 }, &ANYWHERE);
         assert_eq!(follow, Ok(AxisCommand::Speed { speed: -40 }));
-        let push = reversed.command(AxisCommand::Torque { torque: 300 }, &ANYWHERE);
+        let push = reversed.command(AxisCommand::Torque { torque: 30 }, &ANYWHERE);
         assert_eq!(push, Ok(AxisCommand::Torque { torque: -300 }));
 
         let device = AxisReading {
@@ -308,12 +359,12 @@ mod tests {
             ..AxisReading::INITIAL
         };
         let shown = reversed.reading(device);
-        assert_eq!((shown.position, shown.speed, shown.target, shown.torque), (5, 2, Some(10), Some(300)));
+        assert_eq!((shown.position, shown.speed, shown.target, shown.torque), (5, 2, Some(10), Some(30)));
 
         let stated = [
             (Quantity::Position, Limits::between(0, 78_000)),
             (Quantity::Speed, Limits { min: None, max: Some(5000) }),
-            (Quantity::Torque, Limits::between(-100, 300)),
+            (Quantity::Torque, Limits::between(-10, 30)),
         ];
         assert_eq!(
             reversed.device_limits(&stated),

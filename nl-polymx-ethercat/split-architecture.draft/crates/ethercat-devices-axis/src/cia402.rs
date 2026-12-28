@@ -216,9 +216,60 @@ pub(crate) fn towards_operation(state: DriveState) -> Option<u16> {
     }
 }
 
+/// The controlword bits that command motion: a start, a setpoint that replaces at once, a halt.
+const MOTION: u16 = START | CHANGE_IMMEDIATELY | HALT;
+
+/// `command`, a word that walks or holds the power states, with the `motion` bits where the
+/// drive shows Operation Enabled and with none of them in any other state.
+///
+/// They mean something only there. Sent earlier, one of them keeps a drive from getting there:
+/// an iX7NH given Enable Operation with Halt stayed in Switched On for as long as the bit was
+/// set. That Halt held it there is concluded from the words exchanged with that drive; its
+/// manual does not state it.
+pub(crate) fn with_motion(command: u16, motion: u16, state: Option<DriveState>) -> u16 {
+    match state {
+        Some(DriveState::OperationEnabled) => command | (motion & MOTION),
+        _ => command & !MOTION,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const EVERY_STATE: [DriveState; 8] = [
+        DriveState::NotReadyToSwitchOn,
+        DriveState::SwitchOnDisabled,
+        DriveState::ReadyToSwitchOn,
+        DriveState::SwitchedOn,
+        DriveState::OperationEnabled,
+        DriveState::QuickStopActive,
+        DriveState::FaultReactionActive,
+        DriveState::Fault,
+    ];
+
+    #[test]
+    fn the_bits_that_command_motion_are_sent_only_in_operation_enabled() {
+        for motion in [START, START | CHANGE_IMMEDIATELY, HALT] {
+            for state in EVERY_STATE.map(Some).into_iter().chain([None]) {
+                let walk = state.and_then(towards_operation).unwrap_or(SHUTDOWN);
+                let sent = with_motion(walk, motion, state);
+                let expected = match state {
+                    Some(DriveState::OperationEnabled) => walk | motion,
+                    _ => walk,
+                };
+                assert_eq!(sent, expected, "{motion:#06x} in {state:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_fault_reset_is_sent_in_any_state_beside_the_motion_bits() {
+        for state in EVERY_STATE {
+            let sent = with_motion(DISABLE_VOLTAGE | FAULT_RESET, HALT, Some(state));
+            assert_eq!(sent & FAULT_RESET, FAULT_RESET, "{state:?}");
+        }
+    }
 
     #[test]
     fn a_homing_method_whose_number_is_not_verified_is_refused() {

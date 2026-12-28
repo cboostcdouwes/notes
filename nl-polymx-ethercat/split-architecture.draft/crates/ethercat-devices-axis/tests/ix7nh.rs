@@ -14,12 +14,13 @@ use ethercat_port::{
 use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
 use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
 use ethercat_realtime::{
-    AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Scale, Side,
-    SimDevice, StartError, SwitchReference,
+    AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Refusal, Scale,
+    Side, SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::num::{NonZeroI32, NonZeroU32};
 use std::ops::RangeInclusive;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[global_allocator]
@@ -717,6 +718,29 @@ fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_takes_a_move_to_any_p
         direction: None,
     };
     assert_eq!(command(&mut rig, beyond_the_slide), Some(Outcome::Applied));
+}
+
+/// Software Position Limit Function Select: both of the drive's software limits in use.
+const BOTH_SOFTWARE_LIMITS: u16 = 3;
+
+/// What the drive's Software Position Limit Function Select holds.
+fn software_limit_select(rig: &Rig) -> u32 {
+    drive(rig, |drive| drive.u32_object(0x2400, 0))
+}
+
+#[test]
+fn an_axis_whose_travel_is_not_stated_has_the_drives_stored_software_limits_switched_off() {
+    let stored = |drive: &mut SimIx7nh| drive.store(0x2400, 0, &BOTH_SOFTWARE_LIMITS.to_le_bytes());
+    let rig = started_with(without_travel(SLIDE), stored);
+    assert_eq!(software_limit_select(&rig), 0);
+}
+
+#[test]
+fn an_axis_with_a_stated_travel_leaves_which_software_limits_the_drive_uses_as_stored() {
+    for stored in [0, BOTH_SOFTWARE_LIMITS] {
+        let rig = started(|drive| drive.store(0x2400, 0, &stored.to_le_bytes()));
+        assert_eq!(software_limit_select(&rig), u32::from(stored));
+    }
 }
 
 #[test]
@@ -1850,6 +1874,36 @@ fn moved(rig: &mut Rig, to: impl Into<Given>) {
 }
 
 #[test]
+fn a_guard_that_holds_the_axis_to_positions_sees_where_a_move_ends_however_it_is_given() {
+    const REACH_MM: i32 = 150;
+    const STANDS_AT_MM: i32 = 100;
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    config.on_command("Reach", move |io, command| {
+        let Value::AxisCommand(given) = command.value else {
+            return Ok(());
+        };
+        match io.move_end(slide, given) {
+            Some(end) if command.target == slide.id() && end > REACH_MM => {
+                Err(Refusal("beyond the reach"))
+            }
+            _ => Ok(()),
+        }
+    });
+    let mut rig = started_with(config, |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    moved(&mut rig, move_to(STANDS_AT_MM, 100));
+    let refused = |outcome| matches!(outcome, Some(Outcome::Rejected(Reason::Refused { .. })));
+    assert!(refused(command(&mut rig, move_to(REACH_MM + 1, 100))));
+    assert!(refused(command(&mut rig, move_by(REACH_MM - STANDS_AT_MM + 1, 100))));
+    assert_eq!(
+        command(&mut rig, move_by(REACH_MM - STANDS_AT_MM, 100)),
+        Some(Outcome::Applied)
+    );
+}
+
+#[test]
 fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended() {
     let mut rig = homed_in_device_values();
     let first = 120 * UU_PER_MM;
@@ -1983,6 +2037,83 @@ fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_way_it_says_and_the_posi
     assert_eq!((axis(&rig).position, axis(&rig).target), (30, Some(30)));
     assert_eq!(turned(&mut rig, round(Direction::Negative, move_to(300, 300))), -90);
     assert_eq!((axis(&rig).position, axis(&rig).target), (300, Some(300)));
+}
+
+/// The table on its way round the positive way to 300 degrees, with less than half a turn
+/// behind it. How far the drive had turned before the move.
+fn turning_towards_300(rig: &mut Rig) -> i64 {
+    let before = drive(rig, |drive| drive.travelled_uu());
+    let on = round(Direction::Positive, move_to(300, 100));
+    assert_eq!(command(rig, on), Some(Outcome::Applied));
+    rig.step_until("the table is on its way", 400, |rig| (60..150).contains(&axis(rig).position));
+    before
+}
+
+/// Steps until the table stands, and gives how far the drive turned since `before`, in degrees.
+fn turned_since(rig: &mut Rig, before: i64) -> i64 {
+    rig.step_until("the table stands", 2000, |rig| axis(rig).state == AxisState::Idle);
+    (drive(rig, |drive| drive.travelled_uu()) - before) / i64::from(UU)
+}
+
+#[test]
+fn on_a_rotary_axis_a_move_given_during_a_move_goes_round_the_way_it_says_from_where_the_table_is()
+{
+    let mut rig = rotary();
+    let before = turning_towards_300(&mut rig);
+    // 30 lies behind the table: the positive way there is on past 300 and zero.
+    let on = round(Direction::Positive, move_to(30, 100));
+    assert_eq!(command(&mut rig, on), Some(Outcome::Applied));
+    assert_eq!(turned_since(&mut rig, before), 360 + 30);
+    assert_eq!(axis(&rig).position, 30);
+}
+
+#[test]
+fn on_a_rotary_axis_a_move_without_a_direction_given_during_a_move_goes_the_shorter_way_from_where_the_table_is()
+{
+    let mut rig = rotary();
+    let before = turning_towards_300(&mut rig);
+    // 30 lies less than half a turn behind the table: the shorter way turns it round.
+    assert_eq!(command(&mut rig, move_to(30, 100)), Some(Outcome::Applied));
+    assert_eq!(turned_since(&mut rig, before), 30);
+    assert_eq!(axis(&rig).position, 30);
+}
+
+#[test]
+fn on_a_rotary_axis_a_guard_sees_a_move_by_a_distance_end_at_a_place_of_the_turn() {
+    let seen = Arc::new(Mutex::new(None));
+    let told = seen.clone();
+    let mut config = table();
+    let turned = config.axis("Slide");
+    config.on_command("Watcher", move |io, command| {
+        if let Value::AxisCommand(given) = command.value
+            && command.target == turned.id()
+        {
+            *told.lock().unwrap() = io.move_end(turned, given);
+        }
+        Ok(())
+    });
+    let mut rig = started_with(config, |drive| {
+        store_modulo(drive);
+        drive.power_cycle();
+    });
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    moved(&mut rig, move_by(360 + 30, 300));
+    assert_eq!(*seen.lock().unwrap(), Some(30));
+    moved(&mut rig, move_by(-40, 300));
+    assert_eq!(*seen.lock().unwrap(), Some(350));
+}
+
+#[test]
+fn a_move_with_speed_changes_on_a_rotary_axis_stops_the_start() {
+    const BLOCK: &str = "TableProfile";
+    let mut config = table();
+    move_profile(&mut config, BLOCK, "Slide");
+    let (started, _) = start_attempt_on(config, |_| ());
+    let Err(StartError::Config(problems)) = started else {
+        panic!("the start does not fail on the configuration: {started:?}");
+    };
+    assert_eq!(problems.iter().filter(|problem| problem.contains(BLOCK)).count(), 1, "{problems:?}");
 }
 
 #[test]
@@ -2189,13 +2320,56 @@ fn a_torque_beyond_the_limit_the_machine_states_is_rejected_as_out_of_range() {
     assert_eq!(command(&mut rig, torque(-200)), Some(Outcome::Applied));
 }
 
+/// The drive's steps of a torque in one percent of rated torque.
+const TORQUE_STEPS_PER_PERCENT: i64 = 10;
+
+/// What the drive's Maximum Torque holds, in its steps.
+fn maximum_torque(rig: &Rig) -> i64 {
+    drive(rig, |drive| drive.u32_object(0x6072, 0)).into()
+}
+
 #[test]
-fn a_torque_the_drives_process_data_cannot_hold_is_rejected_as_out_of_range() {
+fn without_a_stated_torque_limit_the_axis_has_the_drives_maximum_torque_at_power_on_either_way() {
+    let at_power_on = i64::from(SimIx7nh::new().u32_object(0x6072, 0));
     let mut rig = homed();
-    assert_eq!(
-        command(&mut rig, torque(i32::from(i16::MAX) + 1)),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
+    let most = at_power_on / TORQUE_STEPS_PER_PERCENT;
+    assert_eq!(limits(&rig, Quantity::Torque), Limits::between(-most, most));
+    assert_eq!(maximum_torque(&rig), at_power_on);
+    let most = i32::try_from(most).unwrap();
+    for beyond in [most + 1, -most - 1] {
+        assert_eq!(command(&mut rig, torque(beyond)), Some(Outcome::Rejected(Reason::OutOfRange)));
+    }
+    assert_eq!(command(&mut rig, torque(-most)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_stated_torque_limit_reaches_the_drive_as_its_maximum_torque_by_its_larger_side() {
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    let (push, pull) = (120, -50);
+    config.limit(slide, Quantity::Torque, Limits::between(pull, push));
+    let rig = started_with(config, |_| ());
+    assert_eq!(maximum_torque(&rig), push * TORQUE_STEPS_PER_PERCENT);
+}
+
+#[test]
+fn a_drive_that_refuses_its_maximum_torque_stops_the_start() {
+    let (started, _) = start_attempt(SLIDE, |drive| drive.refuse_write(0x6072, 0));
+    assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
+}
+
+#[test]
+fn a_torque_is_commanded_in_percent_and_read_with_the_drives_decimals() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, torque(50)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 100, |rig| axis(rig).speed > 0);
+    let steps = drive(&rig, |drive| drive.torque_steps());
+    assert_eq!(steps, 50 * TORQUE_STEPS_PER_PERCENT);
+    let read = rig.reading(&setting(TORQUE)).value;
+    assert_eq!(read, Value::Measurement(Some(steps as f64 / TORQUE_STEPS_PER_PERCENT as f64)));
+    let description = &rig.port.description;
+    let part = &description.targets[usize::from(description.target(&setting(TORQUE)).unwrap())];
+    assert!(part.unit.as_deref().is_some_and(|unit| unit.starts_with('%')), "{:?}", part.unit);
 }
 
 #[test]
@@ -2349,6 +2523,60 @@ fn a_power_stage_lost_unasked_is_raised_until_the_axis_is_enabled_again() {
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step();
     assert_eq!(rig.edges("Slide.power_lost"), (1, 1));
+}
+
+/// The slide stopped on its way and standing, which the driver keeps halted until the next home
+/// or move.
+fn stopped_on_its_way() -> Rig {
+    let mut rig = moving();
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 500, |rig| axis(rig).state == AxisState::Idle);
+    rig
+}
+
+#[test]
+fn an_enable_after_a_stop_and_a_lost_power_stage_switches_the_power_stage_on() {
+    let mut rig = stopped_on_its_way();
+    drive(&rig, |drive| drive.drop_power());
+    rig.steps(5);
+    assert!(!drive(&rig, |drive| drive.powered()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+}
+
+#[test]
+fn an_enable_after_a_stop_and_a_disable_switches_the_power_stage_on() {
+    let mut rig = stopped_on_its_way();
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(5);
+    assert!(!drive(&rig, |drive| drive.powered()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+}
+
+#[test]
+fn a_stopped_axis_is_halted_again_once_its_power_stage_is_back_on() {
+    let mut rig = stopped_on_its_way();
+    assert!(drive(&rig, |drive| drive.halt_asked()));
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.steps(5);
+    assert!(!drive(&rig, |drive| drive.halt_asked()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    rig.steps(2);
+    assert!(drive(&rig, |drive| drive.halt_asked()));
+}
+
+#[test]
+fn an_enable_after_a_fault_and_its_reset_switches_the_power_stage_on() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(10);
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(20);
+    assert!(!drive(&rig, |drive| drive.powered()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
 }
 
 /// The slide's drive with its inputs arriving one exchange after it made them.

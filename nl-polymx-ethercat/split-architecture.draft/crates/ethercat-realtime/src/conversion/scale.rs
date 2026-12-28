@@ -64,15 +64,15 @@ impl Scale {
         }
     }
 
-    /// The direction without the factor, where the device counts the other way: for an amount
-    /// that is in the device's units on both sides and has a sign, such as a torque.
-    pub(crate) fn direction(&self) -> Option<Scale> {
-        self.reversed.then(|| Scale {
-            device: 1,
+    /// `device_per_unit` of the device's units per `unit`, counted the way round this scale
+    /// counts: for an amount with a sign whose factor is its own, such as a torque.
+    pub(crate) fn the_same_way_round(&self, device_per_unit: NonZeroU32, unit: &str) -> Scale {
+        Scale {
+            device: device_per_unit.get().into(),
             units: 1,
-            reversed: true,
-            unit: String::new(),
-        })
+            reversed: self.reversed,
+            unit: unit.to_owned(),
+        }
     }
 
     fn turned(&self, amount: i64) -> i64 {
@@ -190,10 +190,12 @@ mod tests {
     }
 
     #[test]
-    fn the_direction_of_a_scale_is_none_unless_it_is_reversed() {
-        assert_eq!(per_unit(8).direction(), None);
-        let direction = per_unit(-8).direction().unwrap();
-        assert_eq!(direction.to_device(300), -300);
+    fn a_scale_made_the_same_way_round_has_its_own_factor_and_the_others_direction() {
+        let ten = NonZeroU32::new(10).unwrap();
+        assert_eq!(per_unit(8).the_same_way_round(ten, "%").to_device(30), 300);
+        let reversed = per_unit(-8).the_same_way_round(ten, "%");
+        assert_eq!(reversed.to_device(30), -300);
+        assert_eq!(reversed.unit(), "%");
     }
 
     #[test]

@@ -7,7 +7,7 @@ pub(crate) mod config;
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
-use crate::conversion::{AxisMode, AxisScale, Conversion, Scale};
+use crate::conversion::{AxisMode, AxisScale, Conversion, TORQUE_UNIT};
 use crate::cycle::io::{Core, Owner, Target};
 use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
@@ -19,7 +19,7 @@ use ethercat_port::{
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
-use std::num::{NonZeroI32, NonZeroU32};
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -195,6 +195,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         limited_as,
         set_later,
         used_later,
+        by_travel_order,
         allow_undeclared,
         mut errors,
         ..
@@ -241,6 +242,15 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         let record = &mut kept[usize::from(converted.target)];
         record.conversion = Some((converted.conversion, Box::default()));
     }
+    // A device's axis without a scale is in its drive's units; its torque is in percent, as on
+    // every axis.
+    for (info, record) in targets.iter().zip(&mut kept) {
+        let of_a_device = matches!(record.binding.owner, Owner::Device(_));
+        if info.kind == TargetKind::Axis && of_a_device && record.conversion.is_none() {
+            let unscaled = Conversion::Axis(AxisScale::in_the_drives_units());
+            record.conversion = Some((unscaled, Box::default()));
+        }
+    }
     // Per target, the homing and the position window its machine states, in the drive's units.
     let mut homings: Vec<Option<Homing>> = targets.iter().map(|_| None).collect();
     let mut windows: Vec<Option<u32>> = targets.iter().map(|_| None).collect();
@@ -270,10 +280,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         };
         let info = &targets[usize::from(target)];
         let scale = match &kept[usize::from(target)].conversion {
-            // The drive's own values: one of them per unit.
-            None => Some(Scale::new(NonZeroI32::new(1).expect("not 0"), "")),
             Some((Conversion::Axis(scale), _)) => Some(scale.scale().clone()),
-            Some(_) => None,
+            _ => None,
         };
         let rotary = scale.map(|scale| AxisScale::rotary(scale, turn));
         let Some((rotary, device_turn)) =
@@ -482,6 +490,13 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             errors.push(format!("{by}: {} does not offer {feature:?}", targets[axis].name));
         }
     }
+    // A function block that goes by the order of a travel has no rotary axis.
+    for (axis, by) in by_travel_order {
+        if device_turns[usize::from(axis)].is_some() {
+            let name = &targets[usize::from(axis)].name;
+            errors.push(format!("{by}: {name} is rotary, and the block goes by the order of a travel"));
+        }
+    }
     // An axis's parts and settings are in the axis's unit: its speed per second, its
     // acceleration per second squared. The position holds the travel as what it can read.
     for (axis, parts) in &axis_parts {
@@ -491,14 +506,13 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         if let Some((Conversion::Axis(scale), _)) = &kept[axis].conversion {
             let of = scale.of_parts();
             let converted = [
-                (parts.position, Some(of.position)),
-                (parts.move_end, Some(of.move_end)),
-                (parts.speed, Some(of.speed)),
+                (parts.position, of.position),
+                (parts.move_end, of.move_end),
+                (parts.speed, of.speed),
                 (parts.torque, of.torque),
             ];
             for (part, conversion) in converted {
-                let conversion = conversion.map(|conversion| (conversion, Box::default()));
-                kept[usize::from(part)].conversion = conversion;
+                kept[usize::from(part)].conversion = Some((conversion, Box::default()));
             }
         }
         let unit = targets[axis].unit.clone();
@@ -530,9 +544,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         allow_undeclared,
     })
 }
-
-/// The unit of the torque an axis reports ([`axis_part::TORQUE`](ethercat_port::axis_part)).
-const TORQUE_UNIT: &str = "0.1 % of rated torque";
 
 /// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.
 /// `None` where the drive's number cannot hold it.

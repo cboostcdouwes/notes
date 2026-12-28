@@ -1,5 +1,5 @@
-# The bench on a development PC: a coupler and nothing behind it. For the demonstrations that use
-# virtual signals only. A ring that holds anything else is refused.
+# The bench on a development PC: a coupler and an output terminal. A ring that holds anything else
+# is refused.
 
 machine = "polymx-demos-bench"
 period_us = 1000
@@ -7,3 +7,13 @@ period_us = 1000
 [[device]]
 position = 0
 model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL2008"
+
+# `client_latency` switches it many times a second: wire nothing to it that must not be.
+
+[signal.BenchOutput]
+device = 1
+channel = 0

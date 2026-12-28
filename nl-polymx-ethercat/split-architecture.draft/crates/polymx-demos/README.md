@@ -1,7 +1,7 @@
 # polymx-demos
 
-Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring, and one for a
-bench with only a coupler. Laid out as a machine's own server crate would be: a machine file
+Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring, and two for a
+bench on a development PC. Laid out as a machine's own server crate would be: a machine file
 (`config/machine.toml` for the rig, `config/bench.toml` for the bench) and one binary per
 demonstration. A binary's main file holds its function block and its tests, and its `main` loads
 the machine file, adds the function block and starts. What has run on hardware is in
@@ -21,7 +21,7 @@ device through the port's mailbox and prints the reply's bytes or its error.
 | `sorter` | `src/bin/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
 | `comet` | `src/bin/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
 | `blinker` | `src/bin/blinker.rs` | `Blink on`, `Blink off` | The virtual signal `Lamp` changes level every `--half` cycles. No terminal is involved, so it runs with either machine file. |
-| `client_latency` | `src/bin/client_latency.rs` | Nothing: it ends by itself | A gRPC client in the same process gives `--rounds` commands, spread evenly over the cycle, and prints how long each took to its outcome and to the change it caused. A function block repeats the commanded signal in the followed one; both are virtual, so no output or input is in the times. |
+| `client_latency` | `src/bin/client_latency.rs` | Nothing: it ends by itself | A gRPC client in the same process gives `--rounds` commands, spread evenly over the cycle, and prints how long each took to its outcome and to the change it caused. A function block repeats the commanded signal in the followed one; both are virtual. Where the machine file has the output `BenchOutput`, the same is measured for that output, whose outcome comes once the terminal received the level. The cycle's own figures over the run follow each. |
 
 The comet switches each lamp up to once per brightness frame (`FRAME` in `src/bin/comet.rs`, in
 cycles). Whether the lamps take that is not checked.
@@ -34,9 +34,9 @@ A line that names a wired input sets that input's level in place of the field wi
 `PalletAtA on` and `PalletAtA off` let an item pass. The simulated ring has no loop wire: `LoopIn`
 does not follow `LoopOut` there.
 
-## On a bench with a coupler only
+## On the bench
 
-`config/bench.toml` declares the coupler and nothing else; a ring that holds more is refused.
+A ring that holds anything else than `config/bench.toml` declares is refused.
 
     blinker crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
     client_latency crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]

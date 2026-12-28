@@ -124,18 +124,6 @@ pub(crate) struct Core {
     pub mail: DeviceMail,
 }
 
-/// A move by a distance as the move to the position it ends at. Every other value as it is.
-fn absolute(value: Value, now: Option<AxisReading>) -> Result<Value, Reason> {
-    let (Value::AxisCommand(AxisCommand::MoveBy { distance }), Some(now)) = (value, now) else {
-        return Ok(value);
-    };
-    let from = now.move_by_starts_at();
-    Ok(Value::AxisCommand(AxisCommand::MoveTo {
-        position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
-        direction: None,
-    }))
-}
-
 /// Whether every quantity of a value is within the limits stated for it.
 fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
     let mut within = true;
@@ -232,17 +220,32 @@ impl Core {
         {
             return Err(Reason::Axis(AxisRefusal::NotRotary));
         }
-        let limits = &of.limits;
-        within(limits, &value)?;
-        let now = self.axis_of_device(target);
+        within(&of.limits, &value)?;
         let Some((conversion, device_limits)) = &of.conversion else {
-            let value = absolute(value, now)?;
-            within(limits, &value)?;
             return Ok(value);
         };
-        let value = conversion.to_device(value, now)?;
+        let value = conversion.to_device(value, self.axis_of_device(target))?;
         within(device_limits, &value)?;
         Ok(value)
+    }
+
+    /// Where a command would have an axis's move end, in the axis's unit: the position of a
+    /// move to one, and for a move by a distance that far from where the axis's last move
+    /// ends, or from where the axis stands where it has no such end. On a rotary axis it is a
+    /// place of the turn. `None` for a command that is no such move, and for an end beyond
+    /// what a position holds.
+    pub fn move_end(&self, axis: TargetId, command: AxisCommand) -> Option<i32> {
+        let end = match command {
+            AxisCommand::MoveTo { position, .. } => position,
+            AxisCommand::MoveBy { distance } => {
+                self.axis(axis)?.move_by_starts_at().checked_add(distance)?
+            }
+            _ => return None,
+        };
+        Some(match &self.targets[usize::from(axis)].conversion {
+            Some((Conversion::Axis(scale), _)) => scale.within_turn(end),
+            _ => end,
+        })
     }
 
     /// What a move of this axis is made with now: its two settings, which hold the device's
@@ -349,6 +352,16 @@ impl Io {
     pub fn stop(&self, axis: Axis) {
         self.write(axis.0, Value::AxisCommand(AxisCommand::Stop))
             .expect("a device takes an axis's stop in every state");
+    }
+
+    /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`
+    /// function that holds an axis to positions, whichever way the move is given. The position
+    /// of a move to one; for a move by a distance, that far from where the axis's last move
+    /// ends, or from where the axis stands where it has no such end; a place of the turn on a
+    /// rotary axis. `None` for a command that is no such move, and for an end beyond what a
+    /// position holds, which the cycle rejects.
+    pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<i32> {
+        self.core.borrow().move_end(axis.0, command)
     }
 
     /// The target's value, and whether it is known: its own state, or carried by this period's
@@ -489,57 +502,5 @@ impl Set for NumberOutput {
     type Done = Result<(), Reason>;
     fn set(self, io: &Io, number: i32) -> Result<(), Reason> {
         io.write(self.0, Value::Number(number))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn by(distance: i32) -> Value {
-        Value::AxisCommand(AxisCommand::MoveBy { distance })
-    }
-
-    fn to(position: i32) -> Value {
-        Value::AxisCommand(AxisCommand::MoveTo {
-            position,
-            direction: None,
-        })
-    }
-
-    /// Standing a little off where its last move ended, as an axis within its position window.
-    fn standing(target: Option<i32>) -> Option<AxisReading> {
-        Some(AxisReading {
-            position: 1040,
-            target,
-            ..AxisReading::INITIAL
-        })
-    }
-
-    #[test]
-    fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended_not_from_where_the_axis_stands()
-    {
-        assert_eq!(absolute(by(-300), standing(Some(1000))), Ok(to(700)));
-    }
-
-    #[test]
-    fn a_move_by_a_distance_starts_from_the_position_where_no_move_ended() {
-        assert_eq!(absolute(by(-300), standing(None)), Ok(to(740)));
-    }
-
-    #[test]
-    fn a_move_by_a_distance_that_ends_beyond_what_a_position_holds_is_out_of_range() {
-        let far = Some(AxisReading {
-            position: i32::MAX - 1,
-            ..AxisReading::INITIAL
-        });
-        assert_eq!(absolute(by(2), far), Err(Reason::OutOfRange));
-    }
-
-    #[test]
-    fn a_value_that_is_no_move_by_a_distance_stays_as_it_is() {
-        for value in [to(5), Value::AxisCommand(AxisCommand::Stop), Value::Digital(true)] {
-            assert_eq!(absolute(value, standing(Some(1000))), Ok(value));
-        }
     }
 }

@@ -38,6 +38,21 @@ pub(crate) fn highest(
     highest.map(fits).transpose()
 }
 
+/// The most torque the axis may make in either direction, in the drive's steps: the larger of
+/// the two sides of its torque limits. `None` where it has none.
+pub(crate) fn most_torque(limits: &[(Quantity, Limits)]) -> Result<Option<u16>, String> {
+    let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Torque);
+    let Some((_, Limits { min, max })) = stated else {
+        return Ok(None);
+    };
+    let (Some(min), Some(max)) = (min, max) else {
+        return Err("torque limits need both bounds".into());
+    };
+    let most = min.unsigned_abs().max(max.unsigned_abs());
+    let fits = u16::try_from(most).map_err(|_| format!("a torque limit of {most} is not 16-bit"));
+    fits.map(Some)
+}
+
 /// The highest acceleration the machine states for the axis, which it has to: a stop before the
 /// first move brakes at it.
 pub(crate) fn highest_acceleration(limits: &[(Quantity, Limits)]) -> Result<u32, String> {
@@ -83,6 +98,16 @@ mod tests {
         assert_eq!(highest(None), Ok(None));
         assert!(highest(Some(i64::from(u32::MAX) + 1)).is_err());
         assert!(highest(Some(-1)).is_err());
+    }
+
+    #[test]
+    fn the_most_torque_is_the_larger_side_of_the_torque_limits() {
+        let torque = |min, max| most_torque(&stated(Quantity::Torque, min, max));
+        assert_eq!(torque(Some(-500), Some(300)), Ok(Some(500)));
+        assert_eq!(torque(Some(-100), Some(300)), Ok(Some(300)));
+        assert_eq!(most_torque(&stated(Quantity::Speed, Some(1), Some(9))), Ok(None));
+        assert!(torque(Some(-500), None).is_err());
+        assert!(torque(Some(-70_000), Some(300)).is_err());
     }
 
     #[test]

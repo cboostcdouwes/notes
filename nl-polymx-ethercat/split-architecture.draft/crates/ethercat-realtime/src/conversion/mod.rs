@@ -1,7 +1,8 @@
 //! Conversions: what a machine attaches to a device's signal so that function blocks and clients
 //! see the value with its meaning, while the device's driver keeps the value of the wire. A
-//! machine that attaches none runs none of this module: a target without a conversion is read
-//! and written as its device has it.
+//! target without a conversion is read and written as its device has it. An axis always has
+//! one: where its machine attaches none its positions and speeds are the drive's, and its
+//! torque is in percent like every axis's.
 //!
 //! What the rest of the crate uses of it:
 //!
@@ -23,7 +24,7 @@ mod axis;
 mod scale;
 
 pub use axis::AxisMode;
-pub(crate) use axis::AxisScale;
+pub(crate) use axis::{AxisScale, TORQUE_UNIT};
 pub use scale::Scale;
 
 use crate::cycle::io::{Axis, Input, Measured, NumberInput, NumberOutput, Output};
@@ -258,9 +259,10 @@ mod tests {
         let of = reversed.of_parts();
         assert_eq!(of.move_setting.to_device(Value::Number(5), None), Ok(Value::Number(40)));
         assert_eq!(of.speed.from_device(Value::Measurement(Some(-16.0))), Value::Measurement(Some(2.0)));
-        let torque = of.torque.expect("a reversed axis turns its torque round");
-        assert_eq!(torque.from_device(Value::Measurement(Some(-300.0))), Value::Measurement(Some(300.0)));
-        assert!(AxisScale::counting(per_unit(8)).of_parts().torque.is_none());
+        // A torque reads in percent with the drive's decimals, turned round with the axis.
+        assert_eq!(of.torque.from_device(Value::Measurement(Some(-123.0))), Value::Measurement(Some(12.3)));
+        let unturned = AxisScale::counting(per_unit(8)).of_parts().torque;
+        assert_eq!(unturned.from_device(Value::Measurement(Some(-123.0))), Value::Measurement(Some(-12.3)));
     }
 
     #[test]

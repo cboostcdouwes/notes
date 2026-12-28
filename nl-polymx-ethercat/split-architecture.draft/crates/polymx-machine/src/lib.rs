@@ -373,27 +373,31 @@ fn signal(
     signal
 }
 
-/// The ECOMODUL's per-axis tables from the light lift's file.
+/// The ECOMODUL's per-axis tables from the light lift's file: how each light's channel of the
+/// drive is set.
 fn light_axes(lift: &Table) -> Result<Table, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
-    let inputs = table(lift, "inputs")?;
-
     let mut axes = Table::new();
     for (axis, _) in LIGHTS.iter().enumerate() {
-        let mut inputs_out = Table::new();
-        for (function, switches) in inputs {
-            let switch = switches
-                .as_array()
-                .and_then(|per_axis| per_axis.get(axis))
-                .ok_or_else(|| format!("inputs.{function} has no entry for axis {}", axis + 1))?;
-            inputs_out.insert(function.clone(), switch.clone());
-        }
         let mut out = Table::new();
         out.insert("increments_per_revolution".into(), per_revolution.into());
-        out.insert("inputs".into(), inputs_out.into());
         axes.insert((axis + 1).to_string(), out.into());
     }
     Ok(axes)
+}
+
+/// The switches wired to one light, by the drive's inputs, from the light lift's file, which
+/// lists each function's switch per axis.
+fn light_inputs(lift: &Table, axis: usize) -> Result<Table, String> {
+    let mut inputs = Table::new();
+    for (function, switches) in table(lift, "inputs")? {
+        let switch = switches
+            .as_array()
+            .and_then(|per_axis| per_axis.get(axis))
+            .ok_or_else(|| format!("inputs.{function} has no entry for axis {}", axis + 1))?;
+        inputs.insert(function.clone(), switch.clone());
+    }
+    Ok(inputs)
 }
 
 /// Builds the split's machine file from 0.0.5's `machine.toml`, `axis.toml` and
@@ -453,7 +457,10 @@ pub fn translate(
             "ECOMODUL" => {
                 device.insert("axis".into(), light_axes(&lift)?.into());
                 for (number, name) in LIGHTS.iter().enumerate() {
-                    let mut keys = vec![("axis", (number as i64 + 1).into())];
+                    let mut keys = vec![
+                        ("axis", (number as i64 + 1).into()),
+                        ("inputs", light_inputs(&lift, number)?.into()),
+                    ];
                     keys.extend(light_mechanics(&lift)?);
                     signals.insert((*name).into(), on_device(&keys));
                 }

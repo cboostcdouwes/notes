@@ -104,7 +104,7 @@ pub enum Quantity {
     Speed,
     /// An axis's acceleration, in the target's unit per second squared.
     Acceleration,
-    /// An axis's torque, in 0.1% of rated torque.
+    /// An axis's torque, in percent of rated torque.
     Torque,
 }
 
@@ -384,7 +384,7 @@ pub enum AxisCommand {
     /// command. Made to be given anew in any period: the axis follows the last one given, and
     /// only a `Stop` ends it. Zero stands still without ending it.
     Speed { speed: i32 },
-    /// Push with a torque, in 0.1% of rated torque, its sign the direction, until another
+    /// Push with a torque, in percent of rated torque, its sign the direction, until another
     /// command. Given and ended as `Speed`.
     Torque { torque: i32 },
     Stop,
@@ -646,8 +646,8 @@ pub mod axis_part {
     /// How fast the axis goes, in the axis's unit per second, its sign the direction. A
     /// measurement.
     pub const SPEED: &str = "speed";
-    /// The torque the drive reports, in 0.1% of rated torque. A measurement, which holds none
-    /// where the drive does not report it.
+    /// The torque the drive reports, in percent of rated torque, with the decimals the drive
+    /// reports. A measurement, which holds none where the drive does not report it.
     pub const TORQUE: &str = "torque";
     /// Where the last move the axis took ends, in the axis's unit, while the axis moves there
     /// or stands there. A measurement, which holds none once the axis was stopped, homed,

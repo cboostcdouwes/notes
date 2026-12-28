@@ -303,28 +303,29 @@ impl InputSwitches {
     }
 }
 
-/// What one axis needs to move: its entry in [`EcomodulConfig`]. Properties
-/// of the mechanics the drive is bolted to; all positions in increments.
+/// What the module's table states of one of its axes: how the axis's channel of the drive is
+/// set. Its entry in [`EcomodulConfig`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
-pub struct AxisConfig {
+pub struct AxisChannel {
     /// The drive's position scale: increments per motor revolution (0x608F:01), written at
-    /// startup and read back.
+    /// startup and read back. Every position of the axis is in the increments it defines.
     pub increments_per_revolution: u32,
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub inputs: InputSwitches,
-    /// The motor's rated current, in the drive's current scale (1..=16383, see 0x6078 in the
-    /// manual): the current that makes its rated torque. The drive takes a current to follow,
-    /// not a torque, and has no object for the motor's rated current, so an axis follows a
-    /// torque only where this is stated.
-    #[cfg_attr(feature = "machine-file", serde(default))]
-    pub rated_current: Option<u16>,
+}
+
+/// What one axis needs to move: its channel's setting from the module's table, and what is
+/// wired to it and its motor from the axis's signal ([`AxisWiring`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AxisConfig {
+    increments_per_revolution: u32,
+    inputs: InputSwitches,
+    rated_current: Option<u16>,
 }
 
 impl AxisConfig {
     /// Every value must fit the drive's object, after unit conversion, and be one it acts on.
-    pub fn validate(&self) -> Result<(), String> {
+    fn validate(&self) -> Result<(), String> {
         // The manual gives 0x608F:01 a signed range despite its unsigned type.
         if self.increments_per_revolution == 0 || self.increments_per_revolution > i32::MAX as u32 {
             return Err(format!(
@@ -1466,10 +1467,11 @@ fn configure_axis(
     let offset = axis as u16 * AXIS_OBJECT_OFFSET;
     // First, because every position and speed below is in the increments it defines.
     let scale_verified = set_scale(bus, axis, config.increments_per_revolution);
-    if let Some((min, max)) = travel {
-        write(bus, 0x607D + offset, 1, min)?;
-        write(bus, 0x607D + offset, 2, max)?;
-    }
+    // An axis without a travel gets both at 0, with which the drive uses none (manual 5.12.7):
+    // limits left in the drive are another machine's.
+    let (min, max) = travel.unwrap_or((0, 0));
+    write(bus, 0x607D + offset, 1, min)?;
+    write(bus, 0x607D + offset, 2, max)?;
     if let Some(homing) = reference {
         write(bus, 0x6098 + offset, 0, homing.method)?;
         write(bus, 0x6099 + offset, 1, velocity_value(homing.switch_speed))?;
@@ -1683,18 +1685,18 @@ impl Device for Ecomodul {
 #[derive(Debug, Clone, Copy)]
 pub struct EcomodulFactory;
 
-/// The module's configuration: one [`AxisConfig`] per axis that has a signal, under the
+/// The module's configuration: one [`AxisChannel`] per axis that has a signal, under the
 /// axis's number. In a machine file a `[device.axis.<n>]` table.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct EcomodulConfig {
     #[cfg_attr(feature = "machine-file", serde(default))]
-    pub axis: BTreeMap<String, AxisConfig>,
+    pub axis: BTreeMap<String, AxisChannel>,
 }
 
 /// What wires a signal to the module: which axis it is, and what its table states of that
-/// axis beside what every axis's does.
+/// axis beside what every axis's does: what is wired to the axis, and its motor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
@@ -1704,6 +1706,15 @@ pub struct AxisWiring {
     /// methods, refused by the others.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub end_stop: Option<EndStopCurrent>,
+    /// The axis's switches, by the module's inputs they are wired to.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub inputs: InputSwitches,
+    /// The motor's rated current, in the drive's current scale (1..=16383, see 0x6078 in the
+    /// manual): the current that makes its rated torque. The drive takes a current to follow,
+    /// not a torque, and has no object for the motor's rated current, so an axis follows a
+    /// torque only where this is stated.
+    #[cfg_attr(feature = "machine-file", serde(default))]
+    pub rated_current: Option<u16>,
 }
 
 impl Factory for EcomodulFactory {
@@ -1724,21 +1735,19 @@ impl Factory for EcomodulFactory {
         table: EcomodulConfig,
         binder: &mut Binder<AxisWiring>,
     ) -> Result<Box<dyn Device>, String> {
-        let mut configs: [Option<AxisConfig>; AXES] = [None; AXES];
-        for (key, config) in table.axis {
+        let mut channels: [Option<AxisChannel>; AXES] = [None; AXES];
+        for (key, channel) in table.axis {
             let number = key
                 .parse::<usize>()
                 .ok()
                 .filter(|number| (1..=AXES).contains(number))
                 .ok_or_else(|| format!("axis.{key}: the ECOMODUL has axes 1..={AXES}"))?;
-            config
-                .validate()
-                .map_err(|problem| format!("ECOMODUL axis {number}: {problem}"))?;
-            configs[number - 1] = Some(config);
+            channels[number - 1] = Some(channel);
         }
+        let mut configs: [Option<AxisConfig>; AXES] = [None; AXES];
         let mut wired: [Option<Wired>; AXES] = [None; AXES];
         for entry in binder.entries() {
-            let AxisWiring { axis: number, end_stop } = *entry.wiring();
+            let AxisWiring { axis: number, end_stop, inputs, rated_current } = *entry.wiring();
             if !(1..=AXES).contains(&number) {
                 return Err(entry.error(format_args!(
                     "axis {number} is not one of the ECOMODUL's axes 1..={AXES}"
@@ -1747,11 +1756,18 @@ impl Factory for EcomodulFactory {
             if wired[number - 1].is_some() {
                 return Err(entry.error(format_args!("axis {number} already has a signal")));
             }
-            if configs[number - 1].is_none() {
+            let Some(channel) = channels[number - 1] else {
                 return Err(entry.error(format_args!(
                     "axis {number} has no configuration"
                 )));
-            }
+            };
+            let config = AxisConfig {
+                increments_per_revolution: channel.increments_per_revolution,
+                inputs,
+                rated_current,
+            };
+            config.validate().map_err(|problem| entry.error(problem))?;
+            configs[number - 1] = Some(config);
             if let Some(end_stop) = end_stop {
                 end_stop.validate().map_err(|problem| entry.error(problem))?;
             }
@@ -1767,7 +1783,7 @@ impl Factory for EcomodulFactory {
             wired[number - 1] = Some(Wired { target, conditions, end_stop });
         }
         for number in 1..=AXES {
-            if configs[number - 1].is_some() && wired[number - 1].is_none() {
+            if channels[number - 1].is_some() && wired[number - 1].is_none() {
                 return Err(format!(
                     "axis {number} has a configuration but no signal"
                 ));

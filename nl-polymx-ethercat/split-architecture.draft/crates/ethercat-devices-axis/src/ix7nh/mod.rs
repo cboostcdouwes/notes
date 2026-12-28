@@ -13,15 +13,16 @@ pub use sim::SimIx7nh;
 
 use crate::cia402::{
     self, ACKNOWLEDGE, HOMING_ERROR, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
-    PROFILE_POSITION, SHUTDOWN, START, TARGET_REACHED, towards_operation,
+    PROFILE_POSITION, SHUTDOWN, START, TARGET_REACHED, towards_operation, with_motion,
 };
 use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
-use crate::limits::{highest, highest_acceleration, travel};
+use crate::limits::{highest, highest_acceleration, most_torque, travel};
 use crate::power::PowerStage;
 use crate::given_up::{Deadline, GIVEN_UP, periods, state_given_up};
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Quantity, Reason, Value, axis_condition,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value,
+    axis_condition,
 };
 use ethercat_realtime::{
     AxisReading, Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity,
@@ -41,6 +42,16 @@ pub(crate) const BUS_NAME: &str = "iX7NH - Standard EtherCAT drive";
 const MODULO_ABSOLUTE: i64 = 4;
 /// The largest Modulo Factor the drive takes.
 const MODULO_FACTOR_MAX: u32 = 0x3FFF_FFFF;
+
+/// Maximum Torque (0x6072): the most the motor makes, in 0.1% of rated torque, either way
+/// round.
+const MAXIMUM_TORQUE: u16 = 0x6072;
+/// What Maximum Torque holds after every power-on (manual, 0x6072: initial value 3000, not
+/// saved): the torque limit the drive has where the machine states none.
+const MAXIMUM_TORQUE_AT_POWER_ON: u16 = 3000;
+/// Software Position Limit Function Select (0x2400): which of the two software position limits
+/// (0x607D) the drive uses. 0 is neither (manual, 0x2400).
+const SOFTWARE_LIMIT_SELECT: u16 = 0x2400;
 
 /// A setting the drive keeps: saved individually where it changes, and active only after the
 /// drive's next power-on.
@@ -438,6 +449,9 @@ struct Ix7nh {
     /// The travel limits in UU, as the cycle states them before the start: the drive's own
     /// software limits (0x607D). `None` for an axis without travel limits.
     travel: Option<(i32, i32)>,
+    /// The most torque the axis may make either way round, in 0.1% of rated torque: the drive's
+    /// Maximum Torque.
+    most_torque: u16,
     /// The highest acceleration the machine states for the axis, in UU/s²: what a stop before
     /// the first move brakes at.
     highest_acceleration: u32,
@@ -467,6 +481,7 @@ impl Ix7nh {
             reference: None,
             position_window: 0,
             travel: None,
+            most_torque: MAXIMUM_TORQUE_AT_POWER_ON,
             highest_acceleration: 0,
             inner: Inner {
                 phase: Phase::Init,
@@ -1132,12 +1147,21 @@ impl Ix7nh {
 
         tolerated(bus, 0x6067, 0, &self.position_window.to_le_bytes(), "position window");
 
-        // Software position limits (0x607D), as a backstop in the drive behind the range check
-        // on a move command.
-        if let Some((min, max)) = self.travel {
-            sdo(bus, 0x607D, 1, min.to_le_bytes())?;
-            sdo(bus, 0x607D, 2, max.to_le_bytes())?;
+        // Software position limits (0x607D), behind the range check on a move command. The
+        // drive uses them where its Software Position Limit Function Select says so, which is
+        // left as the drive has it stored.
+        match self.travel {
+            Some((min, max)) => {
+                sdo(bus, 0x607D, 1, min.to_le_bytes())?;
+                sdo(bus, 0x607D, 2, max.to_le_bytes())?;
+            }
+            // An axis without a travel: limits the drive has stored are another machine's.
+            None => sdo(bus, SOFTWARE_LIMIT_SELECT, 0, 0u16.to_le_bytes())?,
         }
+        // Behind the range check on a torque command. The manual states Maximum Torque as the
+        // limit where Torque Limit Function Select (0x2110) is 0 or 1; that select is left as
+        // the drive has it stored.
+        sdo(bus, MAXIMUM_TORQUE, 0, self.most_torque.to_le_bytes())?;
         Ok(())
     }
 
@@ -1216,6 +1240,8 @@ impl Device for Ix7nh {
         let window = setup.position_window.filter(|window| *window > 0);
         self.position_window = window.ok_or("the axis needs a position window above 0")?;
         self.travel = travel(setup.limits, "UU")?;
+        let most = most_torque(setup.limits)?;
+        self.most_torque = most.ok_or("the axis has no torque limits")?;
         // Refused where it is not a 32-bit speed.
         highest(setup.limits, Quantity::Speed, "speed")?;
         self.highest_acceleration = highest_acceleration(setup.limits)?;
@@ -1477,17 +1503,21 @@ impl Device for Ix7nh {
             controlword |= FAULT_RESET;
         }
         self.decoded = false;
-        match inner.phase {
-            _ if !inner.power.enabled => {}
-            Phase::HomingStart => controlword |= START,
-            Phase::PpSendSetpoint => controlword |= START | CHANGE_IMMEDIATELY,
+        let mut motion = match inner.phase {
+            Phase::HomingStart => START,
+            Phase::PpSendSetpoint => START | CHANGE_IMMEDIATELY,
             // Halt: decelerate to standstill per the halt option code, without leaving
             // Operation Enabled the way a Quick Stop would.
-            Phase::Halting(_) => controlword |= HALT,
-            _ => {}
+            Phase::Halting(_) => HALT,
+            _ => 0,
+        };
+        // The latch outlasts a stay outside Operation Enabled: Halt is back once the stage is
+        // on again, and stays until a home or a move replaces what was stopped.
+        if inner.halt_latched {
+            motion |= HALT;
         }
-        if inner.halt_latched && inner.power.enabled {
-            controlword |= HALT;
+        if inner.power.enabled {
+            controlword = with_motion(controlword, motion, self.state);
         }
 
         // Mode byte in the PDO: homing while homing, the mode of a followed setpoint, and
@@ -1567,6 +1597,8 @@ impl Factory for Ix7nhFactory {
             stopper.validate().map_err(|problem| entry.error(problem))?;
         }
         let axis = declare_axis(binder, entry, 1, &faults::ALARMS)?;
+        let most = i64::from(MAXIMUM_TORQUE_AT_POWER_ON);
+        binder.limit(axis, Quantity::Torque, Limits::between(-most, most));
         for code in CONDITIONS.into_iter().chain(GIVEN_UP) {
             binder.condition_of(axis, code);
         }

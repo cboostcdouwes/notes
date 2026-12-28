@@ -4,9 +4,13 @@
 //! handshake, Halt, the two cyclic synchronous modes for a speed and a torque, safe torque off
 //! and alarms.
 //!
+//! Seen on a drive, not read from the manual: Enable Operation with Halt set leaves the drive in
+//! Switched On.
+//!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
-//! and ends at position 0, the software position limits (0x607D) are stored but not enforced,
+//! and ends at position 0, the software position limits (0x607D), their function select
+//! (0x2400) and the Maximum Torque (0x6072) are stored but not enforced,
 //! a target velocity is reached within one exchange, a target torque accelerates the axis by
 //! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
 //! latched Profile Position setpoint outlasts a stay in another mode.
@@ -142,6 +146,9 @@ impl SimIx7nh {
         object(0x6067, 0, &100u32.to_le_bytes());
         object(0x607D, 1, &i32::MIN.to_le_bytes());
         object(0x607D, 2, &i32::MAX.to_le_bytes());
+        // Software Position Limit Function Select, and Maximum Torque.
+        object(0x2400, 0, &0u16.to_le_bytes());
+        object(0x6072, 0, &3000u16.to_le_bytes());
         // Digital inputs 1 to 6: POT and NOT on contact B, HOME, STOP, PCON, GAIN2.
         for (input, selection) in [0x8001u16, 0x8002, 0x0003, 0x0004, 0x0005, 0x0006]
             .into_iter()
@@ -245,6 +252,11 @@ impl SimIx7nh {
         self.sto_open = open;
     }
 
+    /// Whether the last controlword asked for a halt (bit 8).
+    pub fn halt_asked(&self) -> bool {
+        self.controlword & (1 << 8) != 0
+    }
+
     /// Whether the power stage is on.
     pub fn powered(&self) -> bool {
         self.power == Power::OperationEnabled
@@ -306,6 +318,11 @@ impl SimIx7nh {
         self.velocity = 0.0;
         self.trajectory = None;
         self.homing_left = None;
+    }
+
+    /// The torque the motor makes, in the drive's steps of 0.1% of rated torque.
+    pub fn torque_steps(&self) -> i64 {
+        self.torque.into()
     }
 
     /// What an object of up to 32 bits holds.
@@ -390,7 +407,11 @@ impl SimIx7nh {
             _ if command & 0x02 == 0 => Power::SwitchOnDisabled,
             Power::SwitchOnDisabled if command == 0x06 => Power::ReadyToSwitchOn,
             Power::ReadyToSwitchOn if command == 0x07 => Power::SwitchedOn,
-            Power::SwitchedOn if command == 0x0F => Power::OperationEnabled,
+            // With Halt (bit 8) in the word the drive stays in Switched On: seen on a drive, not
+            // stated in the manual.
+            Power::SwitchedOn if command == 0x0F && controlword & (1 << 8) == 0 => {
+                Power::OperationEnabled
+            }
             Power::SwitchedOn | Power::OperationEnabled if command == 0x06 => {
                 Power::ReadyToSwitchOn
             }

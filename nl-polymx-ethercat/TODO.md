@@ -70,7 +70,7 @@
 - [x] The device interface's section in the settled document (2026-12-22)
 - [x] Settled document: bus, port and conversion blocks as the draft has them (2026-12-22)
 - [ ] Crate names: `ethercat` is a reserved name, so the crates are renamed at some point
-- [ ] End-to-end client latency through a real output and input (needs the EL1008 and EL2008; [without them](split-architecture.draft/crates/polymx-demos/RESULTS.md))
+- [ ] End-to-end client latency through a real output and input (needs the EL1008; [the output alone](split-architecture.draft/crates/polymx-demos/RESULTS.md))
 - [ ] gRPC latency from another computer through a switch, also with the network congested ([spike](grpc-latency.spike/RESULTS.md)); needs two computers
 - [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
 - [ ] Rig: record more full cycles ([recorder](flipper-handover-test/record_cycle.py), reads only; ask before connecting, it was stopped on 2026-12-23 because extra clients might cause a problem), then put the [measured times](flipper-handover-performance-test.md#appendix-measured-times) in `estimate_savings.py`
@@ -159,3 +159,4 @@
 - [x] PolyMX's drawing moved to `polymx-machine/polymx-schematic.svg` (2026-12-28)
 - [ ] Where in a machine's release its drawing lies is not laid down
 - [ ] Your decisions on `open-points.proposals.md` (14 points, checked by the explanation session) and `first-step-call-map.proposal.md` (being written, not yet checked)
+- [ ] Before the switch: `nl-polymx-automated-qc/flexcompose.release.yaml` asks for `slide_speed_mm_s:=1239`, above the sled's maximum of 1000 mm/s; the new server rejects it where 0.0.5 lowers it (you, 2026-12-28: "Reject")

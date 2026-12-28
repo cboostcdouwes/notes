@@ -231,7 +231,7 @@ fn each_axis_gets_its_input_switch_behind_the_axis_switch() {
     let machine: toml::Table = toml::from_str(LIGHTS).unwrap();
     let rig = started(|_| ());
     for number in [1, 2] {
-        let switch = &machine["device"][0]["axis"][number.to_string().as_str()]["inputs"]
+        let switch = &machine["signal"][format!("Light{number}").as_str()]["inputs"]
             ["positive_limit"];
         let input = switch["input"].as_integer().unwrap() as u32;
         let normally_closed = switch["normally_closed"].as_bool().unwrap();
@@ -324,27 +324,31 @@ fn an_axis_without_a_signal_is_never_powered_and_still_reports_its_fault() {
 
 // -- machine file --
 
+/// What the start wrote last to one of a drive's software position limits.
+fn software_limit_written(rig: &Rig, index: u16, sub: u8) -> i64 {
+    let writes = rig.sim.sdo_writes();
+    let write = writes.iter().rev().find(|(_, at, of, ..)| (*at, *of) == (index, sub));
+    let bytes = &write.expect("the limit was written").3;
+    i64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
+}
+
 #[test]
-fn axes_whose_travel_is_not_stated_start_and_get_no_backstop() {
+fn axes_whose_travel_is_not_stated_start_with_both_software_limits_at_zero_which_switches_them_off()
+{
     let rig = Rig::start(devices(LIGHTS), ring![SimEcomodul::new()]).expect("the machine starts");
-    let backstop = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| {
-        [0x607D, 0x607D + AXIS_OBJECT_OFFSET].contains(index)
-    };
-    assert!(!rig.sim.sdo_writes().iter().any(backstop));
+    for limits_object in [0x607D, 0x607D + AXIS_OBJECT_OFFSET] {
+        for sub in [1, 2] {
+            assert_eq!(software_limit_written(&rig, limits_object, sub), 0);
+        }
+    }
 }
 
 #[test]
 fn the_travel_the_machine_states_is_written_to_each_axis_as_its_backstop() {
     let rig = started(|_| {});
-    let writes = rig.sim.sdo_writes();
-    let written = |index: u16, sub: u8| {
-        let write = writes.iter().rev().find(|(_, at, of, ..)| (*at, *of) == (index, sub));
-        let bytes = &write.expect("the limit was written").3;
-        i64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
-    };
     for limits_object in [0x607D, 0x607D + AXIS_OBJECT_OFFSET] {
-        assert_eq!(Some(written(limits_object, 1)), TRAVEL.min);
-        assert_eq!(Some(written(limits_object, 2)), TRAVEL.max);
+        assert_eq!(Some(software_limit_written(&rig, limits_object, 1)), TRAVEL.min);
+        assert_eq!(Some(software_limit_written(&rig, limits_object, 2)), TRAVEL.max);
     }
 }
 
@@ -355,10 +359,7 @@ fn a_signal_on_an_axis_the_module_does_not_have_is_refused_before_the_bus_is_tou
 
 #[test]
 fn an_axis_table_for_an_axis_the_module_does_not_have_is_refused() {
-    assert_config_error(&LIGHTS.replace("[device.axis.2]", "[device.axis.3]").replace(
-        "[device.axis.2.",
-        "[device.axis.3.",
-    ));
+    assert_config_error(&LIGHTS.replace("[device.axis.2]", "[device.axis.3]"));
 }
 
 #[test]
@@ -380,6 +381,20 @@ fn an_invalid_axis_table_is_refused() {
 #[test]
 fn an_unknown_key_in_an_axis_table_is_refused() {
     assert_config_error(&LIGHTS.replacen("increments_per_revolution", "increments", 1));
+}
+
+#[test]
+fn what_is_wired_to_an_axis_and_its_motor_are_not_stated_in_the_modules_table() {
+    let channel = "increments_per_revolution = 8000";
+    let of_the_axis = [
+        "inputs = { positive_limit = { input = 1, normally_closed = false } }",
+        "rated_current = 2000",
+    ];
+    for key in of_the_axis {
+        let machine = LIGHTS.replacen(channel, &format!("{channel}\n{key}"), 1);
+        assert_ne!(machine, LIGHTS, "the machine file has no such line");
+        assert_config_error(&machine);
+    }
 }
 
 // -- the end stop current: a key of the axis's signal --
@@ -952,8 +967,8 @@ fn a_speed_is_followed_either_way_round_until_a_stop_ends_it() {
 
 /// The lights' machine file with the rated current of the first axis's motor stated.
 fn with_rated_current() -> String {
-    let scale = "increments_per_revolution = 8000";
-    let machine = LIGHTS.replacen(scale, &format!("{scale}\nrated_current = 2000"), 1);
+    let light_1 = "[signal.Light1]\n";
+    let machine = LIGHTS.replacen(light_1, &format!("{light_1}rated_current = 2000\n"), 1);
     assert_ne!(machine, LIGHTS, "the machine file has no such line");
     machine
 }

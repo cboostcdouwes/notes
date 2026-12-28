@@ -5,7 +5,7 @@
 //!
 //! The machine file is `config/machine.toml`. It declares a few plain terminals of the
 //! PolyMX-QC ring and lets every other device stay in PRE-OP. `config/bench.toml` is the one for
-//! a bench with only a coupler.
+//! the bench on a development PC.
 //!
 //! The `client_latency` binary serves its machine with the front end and gRPC. The others use
 //! [`console`] in place of a front end: it holds the port, sends what is typed as commands and

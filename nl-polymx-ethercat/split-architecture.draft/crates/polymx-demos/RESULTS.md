@@ -228,3 +228,29 @@ period. Times in ms.
 - The two runs with `--priority 80` differ as much from each other as from the one without it.
 - Not in the times: an output, a wire and an input. Client and server are in one process, and the
   client is written in Rust, so these are not the times of the Python client.
+
+## 2026-12-28, bench (a coupler and an EL2008), `client_latency`
+
+As on 2026-12-24, now also with the terminal's first output, and with the cycle's own figures. Every
+row is one run's 2000 commands (500 at 10 ms). Times in ms.
+
+| Run | Command to | Least | Median | Mean | 99% | Most |
+|---|---|---|---|---|---|---|
+| 1 ms | virtual signal, effect seen | 0.097 | 0.630 | 0.661 | 1.294 | 1.585 |
+| 1 ms | output, received by the terminal | 1.106 | 1.677 | 1.689 | 2.316 | 2.503 |
+| 1 ms, `--priority 80` | virtual signal, effect seen | 0.103 | 0.648 | 0.675 | 1.322 | 1.479 |
+| 1 ms, `--priority 80` | output, received by the terminal | 0.994 | 1.672 | 1.691 | 2.393 | 4.462 |
+| the same again | virtual signal, effect seen | 0.106 | 0.640 | 0.660 | 1.326 | 3.668 |
+| the same again | output, received by the terminal | 0.895 | 1.670 | 1.673 | 2.298 | 6.557 |
+| 10 ms, `--priority 80` | virtual signal, effect seen | 0.224 | 5.464 | 5.521 | 10.564 | 10.971 |
+| 10 ms, `--priority 80` | output, received by the terminal | 10.214 | 15.540 | 15.524 | 20.462 | 20.985 |
+
+- "Received by the terminal" is when the client has the command's outcome. It always came one cycle
+  after the one that took the command. The way back to the client is in the time, the output's own
+  switching time is not.
+- No exchange failed and no cycle overran. At 1 ms a cycle started at most 0.49 ms late, an exchange
+  took at most 0.57 ms and a whole cycle at most 0.57 ms.
+- So the times above 3 ms do not come from the cycle: it was on time while they happened. Single
+  reads, which wait for no cycle, took up to 3.1 ms in the same runs. The time is lost between the
+  cycle and the client: the pump, gRPC or the client's thread, none of which runs at a realtime
+  priority. Which of them was not looked into. The PC had other work (load about 2.5).

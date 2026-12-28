@@ -265,7 +265,8 @@ pub struct AxisReading {
     /// `None` once the axis was stopped, homed, switched off or in a fault, and before its
     /// first move. The cycle keeps it, not the drive's driver.
     pub target: Option<i32>,
-    /// In 0.1% of rated torque; `None` when the drive doesn't report it.
+    /// From a driver in 0.1% of rated torque, `None` when the drive doesn't report it; to a
+    /// function block in whole percent.
     pub torque: Option<i32>,
     /// A hold was asked for; true while decelerating and while standing held.
     pub held: bool,
