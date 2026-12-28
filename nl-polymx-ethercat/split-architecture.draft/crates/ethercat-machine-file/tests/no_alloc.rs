@@ -4,6 +4,7 @@
 mod common;
 
 use common::{KEEP_CLOSED, Rig, clamp};
+use ethercat_realtime::WakeUp;
 use ethercat_port::Value;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -86,7 +87,7 @@ fn a_period_with_commands_functions_a_sequence_and_a_failed_exchange_doesnt_allo
         // The simulated bus's lock and recording aren't the cycle's; only the step is measured.
         rig.sim.set_failing(round % 10 == 5);
         COUNTING.with(|on| on.set(true));
-        rig.cycle.step(0);
+        rig.cycle.step(WakeUp::ON_TIME);
         COUNTING.with(|on| on.set(false));
         rig.read();
     }

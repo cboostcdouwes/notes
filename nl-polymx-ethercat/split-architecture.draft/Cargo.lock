@@ -1482,6 +1482,7 @@ dependencies = [
 name = "polymx-machine"
 version = "0.1.0"
 dependencies = [
+ "ethercat-debug-panel",
  "ethercat-devices-axis",
  "ethercat-devices-beckhoff",
  "ethercat-devices-iolink",

@@ -12,6 +12,7 @@ use ethercat_realtime::{
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroU32;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const MODEL: &str = "PLAIN";
@@ -86,13 +87,9 @@ impl SimDevice for SimPlain {
 /// The highest speed and acceleration the test's machine states for the axis.
 const HIGHEST: [(Quantity, i64); 2] = [(Quantity::Speed, 100), (Quantity::Acceleration, 1000)];
 
-/// The axis on a driver that has `had`, with each of `stated` stated for it, in that order,
-/// and the highest of each of `highest`.
-fn start_stating(
-    had: &'static [AxisFeature],
-    stated: &[AxisSetup],
-    highest: &[(Quantity, i64)],
-) -> Result<Rig, StartError> {
+/// The configuration of the axis on a driver that has `had`, with each of `stated` stated for
+/// it, in that order, and the highest of each of `highest`.
+fn stating(had: &'static [AxisFeature], stated: &[AxisSetup], highest: &[(Quantity, i64)]) -> Config {
     let mut config = Config::new("plain", Duration::from_millis(1));
     config.device(0, MODEL, Having(had), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
@@ -102,7 +99,16 @@ fn start_stating(
     for (quantity, highest) in highest {
         config.limit(axis, *quantity, Limits::between(1, *highest));
     }
-    Rig::start(config, ring![SimPlain])
+    config
+}
+
+/// The machine of [`stating`], started.
+fn start_stating(
+    had: &'static [AxisFeature],
+    stated: &[AxisSetup],
+    highest: &[(Quantity, i64)],
+) -> Result<Rig, StartError> {
+    Rig::start(stating(had, stated, highest), ring![SimPlain])
 }
 
 /// The same, with the highest speed and acceleration of [`HIGHEST`].
@@ -187,6 +193,11 @@ fn each_feature_the_machine_uses_and_the_driver_lacks_is_a_problem_that_stops_th
 }
 
 #[test]
+fn stated_features_that_name_none_stop_the_start() {
+    assert_eq!(problems(start(&[Positioning], &[used_for(&[])])), 1);
+}
+
+#[test]
 fn the_machine_starts_where_the_driver_has_every_feature_it_uses() {
     assert_eq!(problems(start(&[Positioning, Speed], &[used_for(&[Speed])])), 0);
 }
@@ -196,6 +207,40 @@ fn a_command_of_a_feature_the_machine_did_not_state_is_rejected_though_the_drive
     let mut rig = start(&[Positioning, Speed], &[used_for(&[Speed])]).unwrap();
     assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1 }), Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, MOVE_TO), LACKED);
+}
+
+#[test]
+fn a_function_blocks_command_of_a_feature_the_axis_does_not_offer_is_rejected() {
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let told = answers.clone();
+    let mut config = stating(&[Positioning, Speed], &[used_for(&[Speed])], &HIGHEST);
+    let axis = config.axis(AXIS);
+    config.on_cycle("Mover", move |io| {
+        let given = [MOVE_TO, AxisCommand::Speed { speed: 1 }].map(|command| io.set(axis, command));
+        *told.lock().unwrap() = given.to_vec();
+    });
+    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    rig.step();
+    assert_eq!(*answers.lock().unwrap(), [Err(Reason::NoSuchCommand), Ok(())]);
+}
+
+#[test]
+fn a_function_block_that_needs_a_feature_its_axis_does_not_offer_stops_the_start() {
+    const BLOCK: &str = "Mover";
+    let needing = |stated: &[AxisSetup]| {
+        let mut config = stating(&[Positioning, Speed], stated, &HIGHEST);
+        let axis = config.axis(AXIS);
+        config.will_use(axis, Positioning, BLOCK);
+        match Rig::start(config, ring![SimPlain]).err() {
+            Some(StartError::Config(errors)) => {
+                errors.iter().filter(|error| error.contains(BLOCK) && error.contains(AXIS)).count()
+            }
+            Some(other) => panic!("the start fails with {other}"),
+            None => 0,
+        }
+    };
+    assert_eq!(needing(&[used_for(&[Speed])]), 1);
+    assert_eq!(needing(&[]), 0);
 }
 
 #[test]

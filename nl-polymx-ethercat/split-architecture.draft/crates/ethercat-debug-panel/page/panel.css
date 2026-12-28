@@ -282,7 +282,7 @@ button.chip { cursor: pointer; }
   font-family: var(--mono); font-size: .88rem; font-variant-numeric: tabular-nums;
 }
 .travel-scale .btn { font: inherit; color: var(--muted); border-color: var(--line); }
-.travel-scale { display: flex; justify-content: space-between; font-family: var(--mono); font-size: .78rem; color: var(--faint); margin-top: .15rem; }
+.travel-scale { display: flex; justify-content: space-between; align-items: center; font-family: var(--mono); font-size: .78rem; color: var(--faint); margin-top: .15rem; }
 .axis-body { display: flex; flex-wrap: wrap; gap: .7rem 2.2rem; margin-top: .7rem; }
 .axis-block { flex: 1 1 auto; min-width: 0; }
 .axis-block h3 { font-size: .75rem; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); margin-bottom: .35rem; }

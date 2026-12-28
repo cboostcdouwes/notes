@@ -10,7 +10,7 @@ use ethercat_port::{
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
     AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, SimMailbox,
-    StartError, Started, build,
+    StartError, Started, WakeUp, build,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -65,7 +65,7 @@ impl Rig {
 
     pub fn step(&mut self) {
         self.mailbox.serve_pending();
-        self.cycle.step(0);
+        self.cycle.step(WakeUp::ON_TIME);
         self.read();
     }
 
@@ -211,7 +211,7 @@ impl Rig {
     /// install [`CountingAllocator`] as its global allocator.
     pub fn step_counting_allocations(&mut self) -> u64 {
         self.mailbox.serve_pending();
-        let allocations = count_allocations(|| self.cycle.step(0));
+        let allocations = count_allocations(|| self.cycle.step(WakeUp::ON_TIME));
         self.read();
         allocations
     }

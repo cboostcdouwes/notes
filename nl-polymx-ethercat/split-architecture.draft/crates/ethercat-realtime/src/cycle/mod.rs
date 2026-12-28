@@ -9,8 +9,8 @@ pub(crate) mod virtual_signal;
 use crate::bus::Bus;
 use crate::device::{DeviceIo, SdoAccess};
 use crate::start::config::{
-    CommandFunction, CycleFunction, EXCHANGE_FAILED, FAILED_EXCHANGES, FUNCTIONS_LONGEST,
-    FUNCTIONS_TIME, OVERRUNS, Refusal,
+    CYCLE_LONGEST, CYCLE_TIME, CommandFunction, CycleFunction, EXCHANGE_FAILED, EXCHANGE_LONGEST,
+    FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal, WAKE_LATE_LONGEST,
 };
 use ethercat_port::{
     BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, Taken, TargetId,
@@ -39,6 +39,23 @@ pub struct Cycle<B: Bus> {
     ring_matches: bool,
     bus_state: BusState,
     functions_longest: LongestOfASecond,
+    cycle_longest: LongestOfASecond,
+    wake_late_longest: LongestOfASecond,
+    exchange_longest: LongestOfASecond,
+}
+
+/// How the cycle thread came to a period.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WakeUp {
+    /// The deadlines that passed unrun before this period.
+    pub missed: u64,
+    /// How long after its planned time this period starts.
+    pub late: Duration,
+}
+
+impl WakeUp {
+    /// A period that starts at its planned time, with none missed before it.
+    pub const ON_TIME: WakeUp = WakeUp { missed: 0, late: Duration::ZERO };
 }
 
 /// The longest of the times noted in the periods of the last second.
@@ -110,19 +127,23 @@ impl<B: Bus> Cycle<B> {
             ring_matches,
             bus_state: BusState::default(),
             functions_longest: LongestOfASecond::with_a_cycle_every(every),
+            cycle_longest: LongestOfASecond::with_a_cycle_every(every),
+            wake_late_longest: LongestOfASecond::with_a_cycle_every(every),
+            exchange_longest: LongestOfASecond::with_a_cycle_every(every),
         }
     }
 
-    /// Runs one period. `missed` counts the deadlines that passed before this one.
-    pub fn step(&mut self, missed: u64) {
+    /// Runs one period.
+    pub fn step(&mut self, woke: WakeUp) {
         self.period += 1;
         let period = self.period;
         let at = Instant::now();
-        self.bus_state.overruns += missed;
+        self.bus_state.overruns += woke.missed;
+        self.bus_state.wake_late_longest = self.wake_late_longest.note(period, woke.late);
         self.core.borrow_mut().period = period;
 
         if self.ring_matches {
-            self.exchange(period);
+            self.exchange(period, at);
             self.answer_devices(period);
         }
         self.apply_commands(period);
@@ -131,13 +152,18 @@ impl<B: Bus> Cycle<B> {
             self.encode();
         }
         self.publish(period, at);
+        // Known only now, so the next period's state tells it.
+        let took = at.elapsed();
+        self.bus_state.cycle_took = took;
+        self.bus_state.cycle_longest = self.cycle_longest.note(period, took);
     }
 
     /// Steps 1 and 2: exchange, and decode the inputs. A failed exchange leaves every reading's
-    /// `fresh_at` where it was.
-    fn exchange(&mut self, period: u64) {
+    /// `fresh_at` where it was. `started` is when the period started, which is with the exchange.
+    fn exchange(&mut self, period: u64, started: Instant) {
         let core = &mut *self.core.borrow_mut();
         let failed = self.bus.exchange().is_err();
+        self.bus_state.exchange_longest = self.exchange_longest.note(period, started.elapsed());
         core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
         self.bus_state.exchanging = !failed;
         if failed {
@@ -304,7 +330,15 @@ impl<B: Bus> Cycle<B> {
             let shown = i32::try_from(count).unwrap_or(i32::MAX);
             core.targets[target].reading.value = Value::Number(shown);
         }
-        for (target, time) in [(FUNCTIONS_TIME, bus.functions_took), (FUNCTIONS_LONGEST, bus.functions_longest)] {
+        let times = [
+            (FUNCTIONS_TIME, bus.functions_took),
+            (FUNCTIONS_LONGEST, bus.functions_longest),
+            (CYCLE_TIME, bus.cycle_took),
+            (CYCLE_LONGEST, bus.cycle_longest),
+            (WAKE_LATE_LONGEST, bus.wake_late_longest),
+            (EXCHANGE_LONGEST, bus.exchange_longest),
+        ];
+        for (target, time) in times {
             let microseconds = time.as_micros() as f64;
             core.targets[target].reading.value = Value::Measurement(Some(microseconds));
         }

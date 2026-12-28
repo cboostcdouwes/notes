@@ -2438,3 +2438,375 @@ one joint.
 
 **The user (2026-12-28):** "The axes should have a way to send them to the end or start." Added to the
 running build: a control at each end of an axis's travel bar that moves it to that end of its travel.
+
+**The user (2026-12-28):** "When the build is done, could I try it from my phone and laptop simultaneously?"
+Asked which address the panel should listen on (Tailscale or the office Wi-Fi, the page having no login):
+"The wifi address."
+
+**The usability pass built (2026-12-28).** By a fork; the workspace run again by Claude: 887 passed, 0 failed, 1 ignored. Clicks from a fresh load, before and after: homing the sled and moving it to the middle
+11 clicks and 41 keys by the list, 13 clicks and no keys on a first visit, 6 with pins kept; the flipper
+task 9 clicks and 25 keys, then 11 and 6. The new panel is started by Claude on the Wi-Fi address the user
+chose, http://10.72.1.33:8974, beside the first one, both on the one simulated server.
+
+
+**The user (2026-12-28):** "The page doesn't seem to load on my phone. Could the light lift have a control
+for the abstraction in the schematic? How general is the panel's code?" The panel listens on the Wi-Fi
+address and only this PC had connected to it; what stops the phone is not found (asked whether the phone is
+on the same network). The example drawing got a carriage on the lift's post that shows `LightLift`, is
+dragged to move both lights, and opens the lift's widget, with the lift's height beside it: two elements in
+the drawing, no change to the page. Checked in a browser; the Wi-Fi panel restarted with it.
+
+**The user (2026-12-28):** "It was my mistake, I had a VPN on. The panel wouldn't normally be enabled on the
+production machine, how could someone doing repairs still get access to the machine via the panel without
+restarting the machine?" Answered: the panel is a client program, started at any time against the running
+server; only the Objects view depends on a start argument of the server (`--debug-objects`). Named as not
+designed: nothing decides who may connect, and the panel and the production client command side by side.
+
+**The user (2026-12-28):** "The sled now has a follow torque option, would that option be refused on the
+real sled drive? Using it may damage the ends of the rail because of the momentum, and I'm unsure if the
+travel limits would be respected. The gRPC may potentially only listen on local ports, with the debug panel
+not being shipped with the machine. Because the debug panel is generic that shouldn't matter, but the SVG
+wouldn't come with the machine. How to solve this?"
+Found in the trial: the iX7NH driver states the features speed and torque and takes both commands once the
+axis is enabled and homed (`ethercat-devices-axis/src/ix7nh/mod.rs`, `follow`); the cycle checks the range of
+a move only, so a followed speed or torque is checked against no limit of the file; the one backstop is the
+drive's software position limits (0x607D), written at the start, and whether the drive keeps to them in the
+cyclic torque mode is not known. 0.0.5's sled interface has moves only. Proposed, not decided: the machine
+file states which of a driver's features an axis offers; the drawing reaches the panel through the gRPC
+interface from a file named in the machine file.
+
+**The user (2026-12-28):** "How much CPU load does a debug connection from the panel that watches all
+outputs cause?" Measured by Claude on the simulated machine (below, once the run ends).
+**The user (2026-12-28)**, on "the machine file states which of a driver's features an axis offers, and
+PolyMX's sled offers positioning only": "Seems like a good solution." And: "What would shipping the drawing
+over gRPC entail, would it add much complexity?"
+
+**CPU time of the server with the panel watching (2026-12-28, measured by Claude).** Simulated PolyMX
+machine, 10 ms cycle, debug build, this PC (i7-10750H, frequency scaling on), 20 s per figure from the
+process's own CPU time, in percent of one core; script
+`/tmp/claude-1000/s/312215487008/scratchpad/usability-run/load.sh`, two runs.
+No client 1.35 and 1.75; panel connected without a page 1.45 and 1.60; one page watching all 152 targets,
+machine at rest 1.95 and 2.25; one page, three axes moving and a heartbeat toggling at 100 ms 3.45 and 9.55;
+the same movement given by a script with no page (second run only) 5.45. The two runs differ by more than
+the page's share while moving, so that share is not pinned down: at rest about half a percent of a core,
+moving at most a few percent. Not measured: a release build, the rig's PC, the cycle's own time or overruns.
+
+**The user (2026-12-28):** "The gRPC interface would get a file and a call that production normally does not
+use, what about adding the file in the release?" And on "an axis whose signal leaves features out offers
+everything its driver states": "This would probably be fine."
+Claude agrees on the drawing: it is a file of the machine's release, beside the machine file, and reaches a
+panel on a service laptop by a copy; nothing is added to the gRPC interface or the server. The proposal to
+hand it out through the interface is dropped.
+
+**The user (2026-12-28):** "The function's time is currently in the debug information in the port, but the
+whole cycle time is not, what would be the best way to make the timing information available, in general?"
+Proposed by Claude, not decided: the cycle's own targets get the whole period's work time, how late the
+cycle woke, and the exchange's time, each as the longest of the last second, on the same path as the
+functions' time (read from the state, no events); and a log line with the period's breakdown when a deadline
+is missed. A histogram and a metrics endpoint were weighed and not proposed.
+
+**The axis features built (2026-12-28).** By a fork; the workspace run again by Claude: 894 passed,
+0 failed, 1 ignored. Most of the rule was in the trial already (the key, the refusal of a feature the driver
+lacks, the description, the cycle's rejection); added: an empty list stops the start, a function block
+states the feature it needs, the translation writes the sled's `features`. `polymx-machine.translated.toml`
+has the line. The simulated server the user tests with is still the build from before this change.
+
+## Moved from `server-architecture.unsettled.md` (2026-12-28)
+
+The user, 2026-12-28: "Remove the points that are closed from this document." and "The document also has a
+lot of what is log instead of undecided points, trim it and put the log in the log file." The records below
+stood in that document until then, word for word, under its section titles. What of them is still open
+stays there in short.
+
+### From its section 1. The machine file
+
+- **To work out next** (you, 2026-12-23, after the gRPC draft): an axis's limits and conversions "should come
+  from the file", as its setup can; "The function blocks could also come from configuration if the predefined
+  ones have a way to create them." The start parameters (realtime settings, the bus's interface, the front
+  end's limits) have no file either. PolyMX's file as the trial translates it from 0.0.5's three:
+  `polymx-machine.translated.toml`. **Proposed, not decided** (2026-12-24, on "Work out how the configuration
+  would get all of the missing parts"): `machine-configuration.proposal.md`; revised after the explanation
+  session's check, which found fifteen points. **Accepted on 2026-12-28** ("This proposal is accepted, add it
+  to the draft"); `server-architecture.md`, section 12, has the machine file's format. **Decided, not built** (2026-12-24, your answers in its section
+  6): limits, unit and scale on the signal; function block types as a list a machine adds to; the command
+  line with `clap`, and a `main` that shows the loading steps and the machine's function blocks; `group` to
+  the front end as a display group; a direction in the scale; no notes and no virtual signals of their own in
+  the file. The fallback function block's four points are answered (its section 7): one heartbeat
+  per block for now, to be discussed when the design is presented; it waits for the new interface. A
+  calibration table was an example and is not built. **Built in the trial** (2026-12-24, on "Yes, build it with the scale as one conversion";
+  by a fork, the workspace run again by Claude: 717 passed, 0 failed, 1 ignored; real-bus check clean): the
+  first step of the configuration. The scale is one conversion for every numeric target, in a module of its
+  own (`ethercat-realtime/src/conversion/`); `unit`, `scale` and `limits` are keys of a signal, the scale's direction being the sign of its `device`
+  (you, 2026-12-24: "Couldn't it just use a negative number?");
+  PolyMX's translation writes them and the axis setup, and its lights read in micrometres upwards. **It saved
+  no lines**: the conversion code went from 444 to 590 lines without tests, because numbers and measurements
+  take a scale now, a scale has a direction, and each part of an axis has a conversion of its own. **Chosen
+  while building, for your review**: a number is rounded and a measurement is not, so an axis's position,
+  speed and move end read as decimals; a reversed scale does not turn a homing method's sides, which stay the
+  drive's. **Not built**: a scale on a virtual signal. **Not verified on a drive**, the lights under a reversed
+  scale included.
+- **Built in the trial** (2026-12-24, steps 2 to 4 of the configuration, by a fork; the workspace run again by
+  Claude: 771 passed, 0 failed, 1 ignored; real-bus check clean):
+  - Function block types in the machine file: `[function.<name>]` with `type`; a list `main` builds
+    (`FunctionBlockTypes`), with `mutually_exclusive`, `held_guard`, `move_profile` and the new `fallback` from
+    the generic code. PolyMX's file names its three interlocks, its sled's move profile and one fallback block
+    for twelve outputs and three axes; its code adds no block.
+  - Optional tables `[realtime]` and `[clients]`; a signal's `group` as the display group, kept by the front
+    end and passed on by the gRPC interface (`display_group`).
+  - A crate `ethercat-server` with the arguments (`clap`) and `run`; PolyMX's `main` (`polymx-server`) and a
+    tool that writes its machine file from 0.0.5's three (`polymx-translate`). Only `light-lift.offset_um` is
+    not carried over.
+  - **Changed on 2026-12-28** (you: "These are currently communicated over gRPC, so it should probably not be
+    fixed in the ethercat server"): `move_profile` takes only its axis from the file. Its change signals start
+    at 0 and are held to the axis's limits when written; a change whose speed is still 0 fits no move.
+  - **Built on 2026-12-28** (you: "Yes, move the stop-detection keys onto the axis's signal"; 790 passed, 0
+    failed, 1 ignored): how a drive notices the mechanical stop while homing is a key of the axis's signal
+    that the driver reads, `stopper` on the iX7NH and `end_stop` on the ECOMODUL; in the drive's table it is
+    refused as unknown. Left in the ECOMODUL's per-axis tables, though they could move the same way: the
+    increments per revolution, the inputs and the rated current.
+  - **Chosen while building, for your review**: a
+    fallback's `axes` takes only `"stop"`; a heartbeat toggle revives at once; PolyMX's tests run with a test
+    function that toggles the heartbeat, or the fallback would stop them after 200 ms.
+  - **Not built**: the machine's own table; nothing needs it. **Fixed the same day** (780 passed, 0 failed, 1 ignored): a fallback
+    value is checked at the start against the limits the machine states for its output, in the signal's unit;
+    `ethercat_grpc::serve` ends the follows it serves when it is told to end and gives calls under way two
+    seconds. **Limits of that fix**: a peer that stopped answering keeps its connection until the keepalive
+    closes it; a call that needs longer than the two seconds gets no answer. **Not verified** on a drive or the
+    real bus; `--interface` is only compiled.
+- **Built in the trial** (2026-12-24, on "Spike it, if it seems to work then build it"; spiked in a copy by a
+  fork, `axis-split.spike/RESULTS.md`, then carried over by Claude, who ran the trial again: 675 passed, 0
+  failed, 1 ignored; real-bus check clean): an axis is a target with parts. The target reads as its state;
+  `position`, `speed`, `torque`, `move_end`, `held`, `fault_code` and `safe_torque_off` are read-only parts the
+  cycle makes. An axis's conversion is a scale only; the conversion a machine wrote itself is gone, and three
+  tests of it. `AxisReading` belongs to the realtime crate. A published reading is 32 bytes where it was 56;
+  PolyMX's whole state is 142 targets in 4544 bytes where it was 122 in 6832. **Changed against the first
+  idea**: `safe_torque_off` is a part on every axis and not a condition, so that "unknown" is not lost.
+  **Provisional**: the parts' names, 0 for no fault code, the torque's unit text. **To know**: a function
+  block that reads a part right after another gave a move still sees the old value; reading the axis itself
+  shows the new one. **Not verified on a drive.**
+- **Reopened** (you, 2026-12-24, the same evening): the complete split of an axis into targets, with one
+  target that takes the commands. What changed since it was dropped: a target can be a part of another
+  (`part_of`), so no grouping concept is needed; the axis's own target can read as its state, so the command
+  target has a reading; `MoveProfile` may leave the port (`speed-settings.spike/`, running). Still true: the
+  kinds do not get fewer, and the cycle keeps the whole reading inside. Claude's re-weighing is in the chat
+  of that evening.
+- **Decided, not built** (you, 2026-12-24): an axis's conversion is a scale only. "I tink I'm willing to give
+  up the linkage case entirely, a linkage with multiple axes would need special handling either way." The
+  conversion a machine writes itself for an axis (`AxisConversion`, the linkage example of
+  `server-architecture.md`, section 11) goes with the complete split; a rotary axis keeps its mode.
+- **Built in the trial** (2026-12-24, on your decisions; by a fork, the workspace run again by Claude: 670
+  passed, 0 failed, 1 ignored; real-bus check clean): speed and acceleration as the parts `<axis>.move_speed`
+  and `<axis>.move_acceleration`, kept by the cycle; moves without a speed of their own; a move during a move
+  replacing it in both drivers, held by a property test both run; `MoveProfile` gone from the port, both
+  drivers and the gRPC interface; the function block `move_profile`, added for PolyMX's sled; limits on a
+  virtual signal that holds a number. **Found and closed** (2026-12-24): when the write of a setting in a "settings and move" group was rejected,
+  the move still ran at the old setting. A group now stops at its first rejection (you: "Build the group that
+  stops at its first rejection"); nothing is rolled back.
+  **Decided** (you, 2026-12-24): a function block's sets are not checked by the guards, "the writer will have to
+  know their own rules"; no second, checked call either. **Provisional**: the new names (`MoveRates`, `Config::limit_as`, the block's signal
+  names). **Not verified on a drive**: all of it, including the replacement on the lights' drive, which
+  0.0.5 never used there.
+- **Spiked first** (2026-12-24, `speed-settings.spike/RESULTS.md`, by a fork; its tests run again by
+  Claude: 432 passed, 0 failed, 1 ignored): speed and acceleration as two parts of an axis that the cycle
+  keeps (`<axis>.move_speed`, `<axis>.move_acceleration`), a move given during a move replacing it in the
+  iX7NH driver, and `MoveProfile` gone from the port and that driver in favour of a function block
+  `speed_changes` with client-writable signals (you: "The move profile parameters would probably be client
+  writable signals"). It works on the simulated drive, in the same period as today. Of 115 iX7NH tests, 109
+  pass unchanged. Server code: about 384 lines added, 280 removed. What it leaves open: whether a move keeps
+  its own speed fields; an overspeed in a change is found only when the change is due, since a virtual
+  signal has no limits; a change the axis cannot follow leaves it Idle with the block's `failed` raised, not
+  in Error; a replacement on a rotary axis has no direction; the ECOMODUL is not converted (by reading, it
+  can be, the same small change). Not verified on a drive.
+- **Dropped** (you, 2026-12-24): a generic system for grouping targets, asked on 2026-12-23 ("I quite like
+  the idea of having a smaller set of target types"). Spiked on the ECOMODUL driver
+  (`target-groups.spike/RESULTS.md`): it works, and it does not make the kinds fewer. You: "I suppose the
+  grouping could be dropped, although it's a shame that these multiple ways of specifying speed and
+  acceleration cannot be combined." Done on your word of 2026-12-24:
+  - Analog counts are numbers, so the kinds go from nine to seven. An analog input's own rule (its counts move
+    every period and are no events) was first kept as a statement of its device and then removed on your word
+    ("Yes, remove `moves_every_period` everywhere"): every change of a number is an event. A terminal whose
+    counts should not be events can declare a measurement.
+  - A target can be a part of another: the description states it (`TargetInfo::part_of`) and the name shows it
+    (`<whole>.<part>`). You: "Go for the declared tie in the description with the naming rule." An axis's
+    conditions are parts of the axis. A machine names an IO-Link sensor once, by one signal on its port; the
+    sensor's further signals and its condition are parts under the sensor's own names. What this took away: a
+    machine can no longer name one signal of a sensor itself or leave one out, and the key `signal` of a
+    signal's table is gone. For a sensor with several channels the first channel's measurement carries the
+    sensor's name and the other channels are its parts; no such sensor is on a machine yet.
+  - A safety block is written once in the machine file. Its copy latched at the stop is a part the EK1960's
+    driver declares, `<block>.at_stop`, for every block of a device that has a stop trigger (you, 2026-12-24:
+    "Yes, build the latched copy as a part"). The key `at_stop` is gone; a machine cannot pick which blocks get
+    a copy. Each block keeps its two entries, `state` and `diag`: a shorter way of
+    addressing a block was tried and dropped on 2026-12-03 (`safety-function-block-status.md`, "Change after
+    the rig run"), and you confirmed on 2026-12-24 that it stays dropped.
+  - Commanded speed and torque are not readable (you: "I don't think commanded speed and torque need to be
+    readable").
+  - **Open**: whether a move keeps its own speed and acceleration (you: with speed and acceleration commanded
+    apart, the ones in `MoveTo` and `MoveBy` are "technically redundant"; `MoveProfile` is where that split
+    breaks down). Checked on 2026-12-24: a move's speed is fixed when it is taken, and a second move or a
+    speed command during a move is refused as busy; an axis has no speed or acceleration target today.
+- **Idea that led to it** (you, 2026-12-23): an axis as a collection of targets. A move could be commands given
+  together, and an axis-command target could keep the move with speed changes; what stays is that the targets
+  of one axis belong together by their names only. You: "Alright, maybe it is not a good idea."
+- **Open**: the machine file has no key for an axis's limits and conversion, so a machine states them in code. The
+  rest of what it states about an axis can be in the file. Where it reads the numbers from follows from how the front end
+  gets its part of the file (section 6).
+
+### From its section 5. The port
+
+- **Built in the trial** (2026-12-24, decided 2026-12-21): a server started with a debug option gives clients
+  SDO read and write; without it, none. The option is the gRPC service's (`ServiceOptions::object_access`);
+  the port's mailbox always has read and write. The write has no test of its own below the gRPC crate.
+
+### From its section 6. Front end and clients
+
+- **Built in the trial** (2026-12-23, to be reviewed with the whole): the pump thread, the client handle and the
+  abstractions' trait, in `ethercat-frontend`.
+- **Built in the trial** (2026-12-24, to be reviewed with the whole): the new gRPC interface, accepted by you
+  ("The gRPC interface is accepted, I'll do a more thorough review during the final design review. Add it to
+  the draft."), as the crate `ethercat-grpc`: plain calls, targets by name, the client's version as call
+  metadata with 0.0.5's compatibility rule, SDO read and write behind the debug option. A machine's `main`
+  binds a TCP address and calls `ethercat_grpc::serve` (you, 2026-12-24: the crate "should probably have a
+  utility for starting the server, as that is mostly specific to gRPC"); the utility also serves gRPC
+  reflection, as 0.0.5 does, and probes connections so that a client that went away is found. A `main` that
+  wants another transport adds `service` to a tonic server of its own. What the interface did not settle and
+  how it was built is in `grpc-interface.draft/README.md`, *Settled while building*. **Provisional**: the
+  interface version's value (`proto/INTERFACE_VERSION`) and the crate's public names. **Not measured**: a follower that does not read is ended only after
+  the connection's own buffer is full, a few thousand small readings with default window sizes.
+- **Built in the trial** (2026-12-28, on "Try making a really nice debug interface that would feel good to use,
+  and would be usable on all future machines"; by a fork over about an hour, with a headless browser driving
+  it against `polymx-server --sim`; Claude ran the workspace again: 830 passed, 0 failed, 1 ignored): the crate
+  `ethercat-debug-panel`, a program of its own that is a normal client of the gRPC interface and serves one
+  web page, built from the description alone. It has a list of targets with a widget per kind and parts
+  folded to any depth, a view of the ring, a schematic from an SVG file the machine gives (`--schematic`), and
+  object access where the server allows it. A level can be set to toggle by itself, which is how a person
+  stands in for a client that a fallback block expects. Screenshots: `debug-panel.screenshots/`. PolyMX's
+  example schematic is a side view with the lengths its sources give; the script that drew it is kept beside
+  the screenshots. **Not built**: login or encryption, trends over time, several commands in one group from
+  the page, a direction for a rotary move. **Not verified**: any browser but Chromium; the display of a single
+  stale reading.
+- **Your decisions on that list** (2026-12-28): point 1, telling a stale reading, is not built ("a lot of code
+  to write for little gain"); point 2, a marker for conditions, is doubted ("Isn't the name self
+  explanatory?") and waits for what the protection rule's bypass needs; point 3, a safety block's states as a
+  list, "could do, if it's not too much extra code"; point 6, display groups, "Do it": a part takes its whole's
+  group and the cycle's own targets get one. Point 4 was explained again and is not decided.
+- **Built in the trial** (2026-12-28, by a fork; the workspace run again by Claude: 884 passed, 0 failed, 1 ignored): a part takes the
+  display group of the nearest whole that states one, to any depth; the cycle's own targets are in a group
+  of the front end's (`CYCLE_DISPLAY_GROUP`); an abstraction can state its group (`FrontTarget::display_group`).
+  A safety block's states are one list, `BlockState` in the port and an enum in the proto; a number the list
+  lacks still reaches a client as that number. **Provisional**: the group names "Light lift" and "Ring and
+  cycle"; the proto's zero value is the safety logic's own "undefined". **Left to you**: 49 of PolyMX's 152
+  targets have no group, since the file gives none (`Sled`, the distance sensors, the safety blocks, the
+  signals of function blocks).
+- **Built in the trial** (2026-12-28, a usability pass on the debug interface after you tried it; by a fork,
+  the workspace run again by Claude: 887 passed, 0 failed, 1 ignored; page behaviour checked in headless Chromium only, with no
+  automated test): the drawing is the first view where a machine has one; any target can be pinned into a
+  strip shown in every view, kept per machine in the browser; shut groups are remembered; one click on a
+  written level in the drawing switches it; an axis moves by a click or a drag on its travel bar, by buttons
+  at the bar's ends, and by dragging its shape in the drawing; a group in the drawing that carries a target
+  takes the click as a whole; a function block's name in a rejection shows the block's signals. The gRPC
+  interface and the server are unchanged. **To know**: a click on a travel bar or on an output in the drawing
+  acts at once, so a stray click on a real machine switches a valve or starts a move (a watch-only lock is
+  offered, not built). **Open**: `Esc` both clears the filter and closes the widget beside the view; on a
+  narrow screen that widget sits under the whole view; a refusal by `collision_protection` names neither
+  the confirming input nor the bypass (`ethercat-realtime/src/functions/utility.rs`).
+- **Built in the trial** (2026-12-28, on your "Seems like a good solution." and, for the default, "This
+  would probably be fine."): an axis's signal in the machine file can state `features`, the features of its
+  driver the axis offers; left out, it offers all the driver states. The description carries only those, the
+  cycle rejects a command of another feature before any driver sees it, an empty list or a feature the
+  driver lacks stops the start, and a function block states the feature it needs of an axis
+  (`Config::will_use`). Most of this was in the trial already; the build closed the gaps. PolyMX's sled
+  offers positioning only. **To know**: PolyMX's two lights still offer "follow speed", which is held to no
+  travel limit, as the sled's was; an abstraction's use of a feature its parts do not offer is not caught at
+  the start, its command is rejected.
+- **Decided** (you, 2026-12-28): the debug panel is not shipped with a machine, and a machine's drawing is a
+  file of its release, beside the machine file. A repair person brings the panel, reaches a gRPC address
+  that listens locally through an SSH port forward, and copies the drawing from the machine. The interface
+  gets no call for it. **Not laid down**: where in a release the file lies; who may connect and command on
+  a production machine (the interface has no login).
+- **What the debug interface found hard in the gRPC interface** (the fork's list, for your decision):
+  1. `Follow` tells value changes only, so a reading that goes stale is never told; the panel reads everything
+     once a second beside it.
+  2. Nothing marks a target as a condition; the panel infers it.
+  3. A safety block's states exist only as a comment; the page has its own list of words.
+  4. A function block's targets are found by their name's prefix, and a refusal names the block by index.
+  5. The bus's targets are found by a prefix the panel derives from one name.
+  6. 79 of PolyMX's 147 targets have no display group (axes, sensors, safety blocks).
+  7. A device's ring position is only its place in a list, and nothing says whether a device is present or
+     running.
+  8. A rejected group reports only its first rejection.
+  9. A command to an unknown target fails the call, while a reason "unknown target" also exists.
+  10. The boot id uses all 64 bits, so a page gets it as text.
+  11. The torque's unit is a scale, which reads badly beside a value.
+- **Built in the trial** (2026-12-24; the gap was reported by the session "Ethercat server higher-level
+  abstractions", and you: "Add bus state for clients as number targets"): the cycle's own targets, which every
+  machine has, are `bus.exchange_failed` (as before), `bus.failed_exchanges`, `bus.overruns` and
+  `bus.functions_max` (in microseconds; replaced on 2026-12-28, see section 8). They are numbers a client reads and follows like any target, and a
+  function block too. A count stops at the largest a number holds. Whether the ring exchanges at all while it
+  mismatches the configuration is in the description's `ring_mismatches`, not in a target.
+- **Measured by that session** (2026-12-24, bench, 1 ms cycle, virtual signals only): from a gRPC client's
+  command to the effect the client sees, about 0.7 ms on average and 1.6 ms at most
+  (`split-architecture.draft/crates/polymx-demos/RESULTS.md`, last section). Its binary `client_latency`
+  calls `ethercat_grpc::serve`; a change to that function's signature breaks it.
+- **Found while building** (2026-12-24): gRPC's own buffering does hide a client that stopped reading from the
+  pump, until the connection's window is full; how many readings that is on the rig's settings is not
+  measured.
+- **Decided** (you, 2026-12-23): the first step stays minimal, as it is replaced later; no function block for a
+  client that goes quiet is added there, though 0.0.5's sessions gave that fallback.
+- **Open**: how the front end gets what it needs of the machine file (you, 2026-12-17: `main` reads the file
+  and hands each part a typed configuration of its own). The signals' groups are no longer in the port;
+  `ethercat_machine_file::Machine` has them for `main`.
+- **Built in the trial** (2026-12-28, taken out of the postponed items by you; by a fork, the workspace run
+  again by Claude: 871 passed, 0 failed, 1 ignored): an abstraction states which targets of the machine it is
+  made of (`FrontTarget::made_of`), and the front end describes those as its parts in the description clients
+  get. A target that is already a part, or that the machine lacks, stops the front end's start. PolyMX's light
+  lift is in its server (`polymx-machine/src/light_lift.rs`): an axis made of `Light1` and `Light2`, with its
+  height as a part; the lights stay reachable. The debug interface shows it with the two lights folded under
+  it, without a change. **Not built**: move settings on the lift itself; a display group for the lift.
+- **Built in the trial** (2026-12-28, on "Make the protection rule a block type with a bypass"): the function
+  block type `collision_protection`. It refuses lowering the actuator while the axis stands in a stated
+  stretch, moves or is not known; refuses a move of the axis unless an input confirms the actuator is clear;
+  and stops an axis that moves without that confirmation. A client-held `<block>.bypass` lifts all three and
+  shows as the condition `<axis>.protection_bypassed`, which a function block can now give a target
+  (`Config::condition_of`). PolyMX's block `SledFlipperProtection` has the stretch 506 000 to 1 204 000 um,
+  **provisional, not confirmed by you**. **To know**: a disabled sled counts as "position not known", so the
+  flipper cannot be lowered while the sled's power stage is off; the bypass is not in the fallback block, so
+  it stays on when clients go quiet; a person at `polymx-server --sim` needs the bypass before the sled
+  moves, since nothing in the simulated ring connects the flipper's valve to its sensor.
+
+### From its section After section 6: the realtime part
+
+**Decided** (you, 2026-12-28: "Yes to all three"); the first two are built:
+- **Built on 2026-12-28** (837 passed, 0 failed, 1 ignored): the functions' longest time since the start said
+  nothing about now once it had grown. In its place are two measurements in microseconds,
+  `bus.functions_time` (the last period) and `bus.functions_longest` (the longest within the last second).
+  Neither is an event. The cycle's own targets are five now, so every other target's id moved up by one.
+- **Built on 2026-12-28** (843 passed, 0 failed, 1 ignored; the run before it confirmed the previous build's
+  837): simulated devices are behind the feature `simulated-ring` and each in a file of its own, so that a
+  reviewer of the core can leave them aside ("I want to keep the draft core small"). A server built without
+  the feature holds no simulated device and refuses `--sim` with a message. `--sim` gets its ring from the
+  file for every machine: a device family says how to simulate each of its models, beside the device
+  interface, which is not touched; PolyMX's own ring is gone. A machine can still give `run` a ring of its
+  own. Measured: the core is 14612 source lines, with 2931 behind the feature; before, about 200 lines of
+  simulated devices sat in core files and nothing was behind a feature. **To know**: the feature is not
+  additive: with it on, every family and every sensor model must offer a simulated device or the build fails,
+  and a machine's crate has to pass the feature on to its device crates. **Found, low**: `run` binds the
+  address before it refuses `--sim`, so a taken address hides the real reason.
+
+**The user (2026-12-28):** "Move the drawing." On the three time measurements and the log line for a missed
+deadline: "Yes, but make sure the log isn't spammed. Make the simple version if that turns out to be too much
+code." "Limit the lights to positioning too, and restart the simulated server. (close the older server if
+it's still running)" On an abstraction's feature not being caught at the start and `polymx-translate --help`
+failing: "These don't seem important to me."
+Done by Claude: PolyMX's drawing is `polymx-machine/polymx-schematic.svg`, with a test that every target it
+names is one the machine describes (read as the debug panel reads it); the panel's README points to it; the
+two lights offer moves only, as the sled (`MOVES_ONLY`); `polymx-machine.translated.toml` regenerated. The
+three programs of the earlier trial run were stopped by their process ids; a new simulated server
+(127.0.0.1:50973) and one panel (http://10.72.1.33:8974) run from the new build. The whole suite for these
+edits is run by the fork that builds the time measurements, before its own change.
+
+
+**The user (2026-12-28):** "How much of the open points could you work out yourself? How can I set the update
+rate in the debug panel?" Answered: the rate is the panel's start argument `--at-most-every-ms` (default 100),
+with no control in the page. The open points sorted by Claude into: finished without the user, a proposal
+for the user to decide, and only the user or the hardware.

@@ -8,8 +8,8 @@ use ethercat_devices_iolink::SimIlr1040;
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven};
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, BlockStatus, Limits, Outcome, Quantity, Reason, TargetId,
-    TargetInfo, TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, BlockStatus, Limits, Outcome, Quantity,
+    Reason, TargetId, TargetInfo, TargetKind, Value,
 };
 use ethercat_machine_file::Machine;
 use ethercat_realtime::functions::utility::PROTECTION_BYPASSED;
@@ -20,8 +20,8 @@ use ethercat_realtime::{
 use ethercat_testkit::{CountingAllocator, Rig};
 use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
-    LIGHT_LIFT, LIGHTS, PERIOD_US, SLED, SLED_FLIPPER_PROTECTION, SLED_PROFILE, SLED_VACUUM_INTERLOCK,
-    SUPERVISION, Translated, at_stop,
+    LIGHT_LIFT, LIGHTS, MOVES_ONLY, PERIOD_US, SLED, SLED_FLIPPER_PROTECTION, SLED_PROFILE,
+    SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop,
     distance, distance_quality, families, function_block_types, light_lift, translate,
 };
 
@@ -302,6 +302,26 @@ fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_t
     assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
     assert_eq!(sled.limits_of(Quantity::Acceleration), Some(highest("accel_max_uu")));
     assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
+}
+
+#[test]
+fn the_sled_and_the_lights_offer_moves_and_take_no_speed_or_torque_to_follow() {
+    let mut rig = started(machine());
+    for axis in [SLED].into_iter().chain(LIGHTS) {
+        let description = &rig.port.description;
+        let described = &description.targets[usize::from(description.target(axis).unwrap())];
+        assert_eq!(described.features, MOVES_ONLY, "{axis}");
+
+        let followed = [AxisCommand::Speed { speed: 1 }, AxisCommand::Torque { torque: 1 }];
+        for follow in followed {
+            assert!(!MOVES_ONLY.contains(&follow.feature().unwrap()), "{follow:?}");
+            let refused = Some(Outcome::Rejected(Reason::NoSuchCommand));
+            assert_eq!(command(&mut rig, axis, follow), refused, "{axis} {follow:?}");
+        }
+        assert!(MOVES_ONLY.contains(&light_to(LIGHT_HEIGHT_UM).feature().unwrap()));
+        let moved = command(&mut rig, axis, light_to(LIGHT_HEIGHT_UM));
+        assert_ne!(moved, Some(Outcome::Rejected(Reason::NoSuchCommand)), "{axis}");
+    }
 }
 
 #[test]
@@ -646,7 +666,7 @@ fn the_ejector_opens_the_valve_delay_periods_after_the_item_passed_for_blast_per
 #[test]
 fn an_item_passing_without_an_eject_request_is_not_ejected() {
     let mut rig = with_ejector();
-    assert_eq!(pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize), []);
+    assert_eq!(pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize), Vec::<usize>::new());
 }
 
 #[test]
@@ -1105,6 +1125,18 @@ async fn the_light_lift_its_height_the_two_lights_and_their_parts_are_shown_in_o
     }
     for name in with_the_lift {
         assert_eq!(machine.clients.display_group(machine.target(&name)), Some(group), "{name}");
+    }
+    machine.stop();
+}
+
+#[tokio::test]
+async fn the_machines_drawing_names_only_targets_the_machine_describes() {
+    let machine = with_the_lift();
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("polymx-schematic.svg");
+    let drawing = ethercat_debug_panel::Schematic::of_file(&file).unwrap();
+    assert!(!drawing.targets().is_empty());
+    for name in drawing.targets() {
+        assert!(machine.clients.description().target(name).is_some(), "{name}");
     }
     machine.stop();
 }

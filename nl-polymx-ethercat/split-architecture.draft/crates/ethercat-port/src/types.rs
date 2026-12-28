@@ -33,6 +33,13 @@ impl Description {
         let index = self.targets.iter().position(|target| target.name == name)?;
         Some(index as TargetId)
     }
+
+    /// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are measurements.
+    /// What they read depends on the clock.
+    pub fn cycle_times(&self) -> impl Iterator<Item = TargetId> + '_ {
+        let own = bus_target::ALL.iter().filter_map(|name| self.target(name));
+        own.filter(|target| self.targets[usize::from(*target)].kind == TargetKind::Measurement)
+    }
 }
 
 /// What a device on the ring says it is.
@@ -393,7 +400,7 @@ pub enum AxisCommand {
 /// stop, a fault reset, and the hold and resume of a move.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum AxisFeature {
@@ -455,6 +462,15 @@ pub struct BusState {
     pub functions_took: Duration,
     /// The longest they took in one period within the last second.
     pub functions_longest: Duration,
+    /// How long the cycle worked in the period before this one, from its wake-up to the end of
+    /// publishing: a period's own end comes after its state is published.
+    pub cycle_took: Duration,
+    /// The longest it worked in one period within the last second.
+    pub cycle_longest: Duration,
+    /// The longest a period started after its planned time within the last second.
+    pub wake_late_longest: Duration,
+    /// The longest an exchange with the ring took within the last second.
+    pub exchange_longest: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -674,9 +690,32 @@ pub mod bus_target {
     /// The longest the cycle's functions took in one period within the last second, in
     /// microseconds. A measurement. It shows a slow period for a second and then lets go.
     pub const FUNCTIONS_LONGEST: &str = "bus.functions_longest";
+    /// How long the cycle worked in the period before the one read, from its wake-up to the
+    /// end of publishing, in microseconds: a period's own end comes after its state is
+    /// published. A measurement, as `FUNCTIONS_TIME`.
+    pub const CYCLE_TIME: &str = "bus.cycle_time";
+    /// The longest the cycle worked in one period within the last second, in microseconds. A
+    /// measurement, as `FUNCTIONS_LONGEST`: against the period it tells how much room is left.
+    pub const CYCLE_LONGEST: &str = "bus.cycle_longest";
+    /// The longest a period started after its planned time within the last second, in
+    /// microseconds: how late the operating system woke the cycle, or how far the period
+    /// before ran over. A measurement, as `FUNCTIONS_LONGEST`.
+    pub const WAKE_LATE_LONGEST: &str = "bus.wake_late_longest";
+    /// The longest an exchange with the ring took within the last second, in microseconds. A
+    /// measurement, as `FUNCTIONS_LONGEST`. Nothing where the ring is not exchanged with.
+    pub const EXCHANGE_LONGEST: &str = "bus.exchange_longest";
     /// Every name above.
-    pub const ALL: &[&str] =
-        &[EXCHANGE_FAILED, FAILED_EXCHANGES, OVERRUNS, FUNCTIONS_TIME, FUNCTIONS_LONGEST];
+    pub const ALL: &[&str] = &[
+        EXCHANGE_FAILED,
+        FAILED_EXCHANGES,
+        OVERRUNS,
+        FUNCTIONS_TIME,
+        FUNCTIONS_LONGEST,
+        CYCLE_TIME,
+        CYCLE_LONGEST,
+        WAKE_LATE_LONGEST,
+        EXCHANGE_LONGEST,
+    ];
 }
 
 /// The codes of the conditions an axis can have, the same on every drive: an axis's condition

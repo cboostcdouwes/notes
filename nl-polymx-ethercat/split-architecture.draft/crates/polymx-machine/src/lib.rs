@@ -18,6 +18,7 @@ use ethercat_devices_iolink::Ilr1040;
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory};
 use ethercat_machine_file::{Families, FunctionBlockTypes};
+use ethercat_port::AxisFeature;
 use ethercat_realtime::Homing;
 use toml::{Table, Value};
 
@@ -84,6 +85,15 @@ const SLED_OF_THE_MACHINE: [&str; 8] = [
 /// Pulses per motor revolution on the sled drive's encoder output, which 0.0.5 keeps in its
 /// profile of the drive model.
 const SLED_ENCODER_OUTPUT_PULSES: i64 = 1024;
+
+/// What the sled and the lights offer of what their drives can do: moves. A speed or a torque a
+/// drive follows is held to no travel, and 0.0.5 gives its axes moves only.
+pub const MOVES_ONLY: [AxisFeature; 1] = [AxisFeature::Positioning];
+
+/// `MOVES_ONLY` as the machine file's `features`.
+fn moves_only() -> Result<Value, String> {
+    Value::try_from(MOVES_ONLY).map_err(|error| error.to_string())
+}
 
 /// The sled drive's table from 0.0.5's `axis.toml`.
 fn sled_axis(axis: &Table) -> Table {
@@ -178,6 +188,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let window = stated(um(integer(axis, "pos_window_uu")?), "pos_window_uu")?;
     Ok(vec![
         ("unit", AXIS_UNIT.into()),
+        ("features", moves_only()?),
         ("scale", scale(uu_per_mm, um_per_mm)),
         (
             "limits",
@@ -211,6 +222,7 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
     Ok(vec![
         ("unit", AXIS_UNIT.into()),
+        ("features", moves_only()?),
         ("scale", scale(-per_revolution, integer(lift, "um_per_revolution")?)),
         (
             "limits",

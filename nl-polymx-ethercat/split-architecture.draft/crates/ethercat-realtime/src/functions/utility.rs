@@ -229,6 +229,8 @@ struct ProfiledMove {
 /// change starts the ramp to its speed; the speed is reached later. When the move ends the
 /// setting holds again what it held when the move was given.
 ///
+/// The start refuses the block on an axis that does not offer moves.
+///
 /// Made for an axis with a travel; on a rotary axis the replacement would choose its way
 /// round anew, so it is not for one.
 ///
@@ -255,6 +257,7 @@ struct ProfiledMove {
 /// the axis goes on at the speed of the last one it braked past.
 pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     let moved = config.axis(axis);
+    config.will_use(moved, AxisFeature::Positioning, name);
     let mut number = |part: String, quantity: Option<Quantity>| {
         let signal = config.virtual_signal(&format!("{name}.{part}"), 0).client_writable();
         if let Some(quantity) = quantity {

@@ -208,16 +208,20 @@ mod tests {
 
     #[test]
     fn a_file_that_is_not_there_is_not_served() {
-        let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/no-such-drawing.svg");
+        let missing = Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-drawing.svg");
         assert!(matches!(Schematic::of_file(&missing), Err(NotServed::Unreadable(_))));
     }
 
     #[test]
-    fn the_example_drawing_is_read_from_its_file_and_names_targets() {
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/polymx-schematic.svg");
-        let read = Schematic::of_file(&example).unwrap();
-        assert_eq!(read.svg(), std::fs::read_to_string(&example).unwrap());
-        assert!(!read.targets().is_empty());
+    fn a_drawing_is_read_from_its_file_and_names_targets() {
+        let svg = r#"<svg><rect data-target="Lamp"/></svg>"#;
+        let file = std::env::temp_dir().join(format!("a-drawing-read-from-its-file-{}.svg", std::process::id()));
+        std::fs::write(&file, svg).unwrap();
+        let read = Schematic::of_file(&file);
+        std::fs::remove_file(&file).unwrap();
+        let read = read.unwrap();
+        assert_eq!(read.svg(), svg);
+        assert_eq!(read.targets(), ["Lamp"]);
     }
 
     #[test]

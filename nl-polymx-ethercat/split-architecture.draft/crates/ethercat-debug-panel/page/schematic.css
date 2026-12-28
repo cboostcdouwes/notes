@@ -7,8 +7,9 @@ svg {
   display: block; width: 100%; min-width: 46rem; height: auto; color: var(--text);
   max-height: max(24rem, calc(100vh - var(--top-height) - 6.6rem));
 }
-/* The whole of a named shape takes the pointer, also where the drawing leaves it unfilled. */
-[data-target] { cursor: pointer; pointer-events: all; }
+/* The whole of a named shape takes the pointer, also where the drawing leaves it unfilled; and
+   where the browser knows how, the whole box around a named group, also between its shapes. */
+[data-target] { cursor: pointer; pointer-events: all; pointer-events: bounding-box; }
 /* An axis's shape that is dragged along its travel, and the copy that shows where to. */
 [data-aims="true"] { cursor: grab; touch-action: none; user-select: none; }
 [data-aimed="true"] { opacity: .4; pointer-events: none; }

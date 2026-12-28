@@ -27,8 +27,9 @@ computer, and the page's content policy lets only its own script run.
 ## What it shows
 
 - **Always in view**: the connection to the machine's server, whether this program may command
-  (the server's answer to `Hello`), the ring's exchange and what the machine tells about its ring
-  and cycle, every raised condition, the targets the person pinned, every level that toggles by
+  (the server's answer to `Hello`), the ring's exchange, the levels and counts the machine keeps
+  about its ring and cycle and the longest a period took (the cycle's other times are in the
+  list), every raised condition, the targets the person pinned, every level that toggles by
   itself, and a log of every command with its outcome and, for a rejection, who rejected it and
   why.
 - **Schematic**: the machine's drawing with the readings laid over it, when one was given. It is
@@ -103,33 +104,14 @@ attribute, an `href` or `src` that leaves the file (anything but `#…` or `data
 a document type or entity declaration. Nothing is stripped: the file is served as it is or not
 at all. The page drops the same elements and attributes again when it takes the drawing in.
 
-### The example: the PolyMX machine
+### An example: the PolyMX machine
 
-`examples/polymx-schematic.svg` shows the sled's rail from the side: the lights at the start of the
-travel, the scan window along it, and the flipper with the barcode laser towards the load end. What
-a symbol controls or reports sits where that thing is on the machine: the lights' enables and
-brightness at the lights, the flipper's valves and vacuum beside the flipper, the sled's vacuum on
-the sled. A circle is an output, a square an input. Under the rail are boxes for the signals that
-have no place in this view.
-
-It is a schematic: the relative places are the machine's, the sizes are not. Where things are comes
-from the machine's owner (2026-12-28), and the file's header lists it:
-
-- the two light lifts stand at the sides of the sled at the start of its travel, each moving a bar
-  light beside the plate up and down; from the side the two coincide, so `Light1` and `Light2` are
-  drawn end to end, each moved by its own axis;
-- the top lights are the same bar lights, above the lift and aimed at the middle of the plate
-  across the lane, which a side view does not show; they show `VisionLightTopEnable`;
-- the flipper is at the end of the travel; the raised outline shows `FlipperAtUp`, the lowered one
-  `FlipperAtDown`. Both are the one bar turned about its joint, and the lowered one has its middle
-  over the load end, where the middle of the sled's carriage then is;
-- the barcode laser is slightly behind the flipper's joint; it shows `BarcodeLaser`.
-
-The file is kept by hand. It was first written by a script that read lengths from 0.0.5's
-configuration and other sources; that script is not part of this crate.
+A drawing belongs to its machine and is kept with it. The PolyMX machine's,
+`crates/polymx-machine/polymx-schematic.svg`, uses every attribute above; its header says what it
+shows and where that comes from.
 
 ```
-ethercat-debug-panel --server 127.0.0.1:50051 --schematic crates/ethercat-debug-panel/examples/polymx-schematic.svg
+ethercat-debug-panel --server 127.0.0.1:50051 --schematic crates/polymx-machine/polymx-schematic.svg
 ```
 
 ## The page's interface to the program

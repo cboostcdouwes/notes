@@ -8,8 +8,8 @@ use ethercat_port::axis_part::{
     TORQUE,
 };
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, CommandId, Direction, Limits, Outcome, Quantity, Reading,
-    Reason, TargetInfo, TargetKind, Value, axis_condition,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, CommandId, Direction, Limits, Outcome,
+    Quantity, Reading, Reason, TargetInfo, TargetKind, Value, axis_condition,
 };
 use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
 use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
@@ -631,7 +631,60 @@ fn a_key_of_a_signal_that_no_axis_setup_has_is_its_devices_which_refuses_one_it_
 #[test]
 fn a_setup_for_a_signal_that_is_no_axis_stops_the_start() {
     let door = "[signal.DoorClosed]";
-    refused_before_the_bus(file(&SLIDE.replace(door, &format!("{door}\nkeeps_reference = true"))));
+    for key in ["keeps_reference = true", r#"features = ["positioning"]"#] {
+        refused_before_the_bus(file(&SLIDE.replace(door, &format!("{door}\n{key}"))));
+    }
+}
+
+/// The slide's machine file with its setup and these features stated for the slide.
+fn offering(features: &str) -> String {
+    let window = "position_window = 1\n";
+    assert!(with_setup().contains(window));
+    with_setup().replace(window, &format!("{window}features = {features}\n"))
+}
+
+/// The configuration of a machine file that states the slide's setup, with the slide in
+/// millimetres.
+fn with_the_files_setup(machine: &str) -> Config {
+    let mut config = file(machine);
+    let axis = config.axis("Slide");
+    config.convert(axis, mm());
+    config.limit(axis, Quantity::Position, TRAVEL_MM);
+    state_speeds(&mut config, 1);
+    config
+}
+
+fn features(rig: &Rig) -> Vec<AxisFeature> {
+    let description = &rig.port.description;
+    let slide = description.target("Slide").expect("the machine has the slide");
+    description.targets[usize::from(slide)].features.clone()
+}
+
+#[test]
+fn the_features_a_machine_file_states_for_an_axis_are_the_only_ones_it_offers() {
+    let follows = [AxisCommand::Speed { speed: 1 }, AxisCommand::Torque { torque: 1 }];
+    let lacked = Some(Outcome::Rejected(Reason::NoSuchCommand));
+
+    let mut all = started_with(with_the_files_setup(&with_setup()), |_| ());
+    let mut moves_only = started_with(with_the_files_setup(&offering(r#"["positioning"]"#)), |_| ());
+    assert_eq!(features(&moves_only), [AxisFeature::Positioning]);
+    for follow in follows {
+        assert!(features(&all).contains(&follow.feature().unwrap()), "{follow:?}");
+        assert_ne!(command(&mut all, follow), lacked, "{follow:?}");
+        assert_eq!(command(&mut moves_only, follow), lacked, "{follow:?}");
+    }
+}
+
+#[test]
+fn a_feature_in_a_machine_file_that_is_none_is_refused_with_the_signals_name_and_the_word() {
+    let LoadError(problems) = Machine::parse(&offering(r#"["flying"]"#)).unwrap_err();
+    let named = |problem: &String| problem.contains("Slide") && problem.contains("flying");
+    assert!(problems.iter().any(named), "{problems:?}");
+}
+
+#[test]
+fn features_in_a_machine_file_that_name_none_stop_the_start() {
+    refused_before_the_bus(with_the_files_setup(&offering("[]")));
 }
 
 #[test]

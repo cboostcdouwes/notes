@@ -4,8 +4,8 @@ use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_realtime::{
-    Config, Cycle, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, build,
-    functions,
+    Config, Cycle, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, WakeUp,
+    build, functions,
 };
 use std::collections::HashMap;
 
@@ -96,7 +96,7 @@ impl Rig {
     }
 
     pub fn step(&mut self) {
-        self.cycle.step(0);
+        self.cycle.step(WakeUp::ON_TIME);
         self.read();
     }
 

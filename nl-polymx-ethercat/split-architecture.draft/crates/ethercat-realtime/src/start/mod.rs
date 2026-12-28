@@ -42,15 +42,14 @@ pub struct Started<B: Bus> {
     pub mailbox: MailboxServer<B::Mailbox>,
 }
 
-/// The features an axis has, and those of `used` its driver lacks: `used` where the machine
-/// states what it uses the axis for, else all its driver has.
+/// The features an axis offers, and those of `stated` its driver lacks: `stated` where the
+/// machine states what the axis offers, else all its driver has.
 fn axis_features(
     driver: &[AxisFeature],
-    used: &[AxisFeature],
+    stated: Option<&[AxisFeature]>,
 ) -> (Box<[AxisFeature]>, Vec<AxisFeature>) {
-    let missing = used.iter().filter(|feature| !driver.contains(feature));
-    let has = if used.is_empty() { driver } else { used };
-    (has.into(), missing.copied().collect())
+    let missing = stated.unwrap_or_default().iter().filter(|feature| !driver.contains(feature));
+    (stated.unwrap_or(driver).into(), missing.copied().collect())
 }
 
 /// Everything [`build`] reports before it touches a bus: the configuration's problems, as
@@ -195,6 +194,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         axis_parts,
         limited_as,
         set_later,
+        used_later,
         allow_undeclared,
         mut errors,
         ..
@@ -349,7 +349,11 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                             info.name
                         ));
                     }
-                    let (has, missing) = axis_features(capabilities.features, &setup.features);
+                    let stated = setup.features.as_deref();
+                    if stated.is_some_and(|stated| stated.is_empty()) {
+                        errors.push(format!("{}: its stated features name none", info.name));
+                    }
+                    let (has, missing) = axis_features(capabilities.features, stated);
                     errors.extend(missing.iter().map(|feature| {
                         format!("{}: its driver has no {feature:?}", info.name)
                     }));
@@ -469,6 +473,13 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         let mut of_its_value = limits.filter(|(quantity, _)| *quantity == Quantity::Value);
         if of_its_value.any(|(_, limits)| !limits.contains(number.into())) {
             errors.push(problem);
+        }
+    }
+    // Every axis has its features now: what a function block uses has to be among them.
+    for (axis, feature, by) in used_later {
+        let axis = usize::from(axis);
+        if !kept[axis].features.contains(&feature) {
+            errors.push(format!("{by}: {} does not offer {feature:?}", targets[axis].name));
         }
     }
     // An axis's parts and settings are in the axis's unit: its speed per second, its

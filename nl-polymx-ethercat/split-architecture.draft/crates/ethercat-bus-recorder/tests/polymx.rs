@@ -4,10 +4,10 @@ use ethercat_bus_recorder::{
     Call, Difference, Kind, Recording, Step, Trace, TraceHandle, Until, compare, polymx,
 };
 use ethercat_devices_beckhoff::SimEk1960;
-use ethercat_port::bus_target::{FUNCTIONS_LONGEST, FUNCTIONS_TIME};
-use ethercat_port::{AxisCommand, Command, Event, Port, Reading, Value};
+use ethercat_port::{AxisCommand, Command, Event, Port, Reading, TargetId, Value};
 use ethercat_realtime::{
-    Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, build,
+    Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started,
+    WakeUp, build,
 };
 use ethercat_testkit::{CountingAllocator, count_allocations};
 use polymx_machine::{SLED, families};
@@ -60,7 +60,7 @@ fn recorded(
     let handle: TraceHandle = handle.expect("the bus was wrapped");
     let error = match started {
         Ok(Started { mut cycle, .. }) => {
-            (0..periods).for_each(|_| cycle.step(0));
+            (0..periods).for_each(|_| cycle.step(WakeUp::ON_TIME));
             None
         }
         Err(error) => Some(error),
@@ -254,9 +254,9 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         .description
         .target(SLED)
         .expect("the machine has the sled");
-    // How long the functions took depends on the clock.
-    let timed = [FUNCTIONS_TIME, FUNCTIONS_LONGEST]
-        .map(|name| port.description.target(name).expect("every machine has it"));
+    // What the cycle's own times read depends on the clock.
+    let timed: Vec<TargetId> = port.description.cycle_times().collect();
+    assert!(!timed.is_empty());
     let mut published = Vec::new();
     for period in 0..400 {
         match period {
@@ -273,7 +273,7 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
             210 => sim.set_failing(false),
             _ => {}
         }
-        cycle.step(0);
+        cycle.step(WakeUp::ON_TIME);
         let update = port.updates.wait().expect("the cycle is running");
         let all = update.state.readings.iter().zip(0..);
         let readings = all.filter(|(_, target)| !timed.contains(target)).map(|(reading, _)| *reading).collect();
@@ -340,7 +340,7 @@ fn recording_a_period_does_not_allocate() {
     let Started { mut cycle, .. } = started.unwrap();
     // Past the recorded exchanges too, where the wrapper only passes the calls on.
     let allocations: u64 = (0..2 * periods)
-        .map(|_| count_allocations(|| cycle.step(0)))
+        .map(|_| count_allocations(|| cycle.step(WakeUp::ON_TIME)))
         .sum();
     assert_eq!(allocations, 0);
     assert_eq!(

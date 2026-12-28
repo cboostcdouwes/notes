@@ -7,6 +7,7 @@ pub(crate) mod mailbox;
 pub(crate) mod priority;
 
 use crate::bus::Bus;
+use crate::cycle::WakeUp;
 use crate::start::config::Config;
 use crate::start::{StartError, Started, build};
 use priority::setup_thread;
@@ -120,7 +121,8 @@ pub fn start<B: Bus>(
                 while !stopped.load(Ordering::Relaxed) {
                     let (sleep, missed) = pacer.advance(Instant::now());
                     thread::sleep(sleep);
-                    cycle.step(missed);
+                    let late = pacer.late(Instant::now());
+                    cycle.step(WakeUp { missed, late });
                 }
             }));
             if ran.is_err() {
@@ -166,6 +168,11 @@ impl Pacer {
         self.next += self.period;
         (sleep, missed)
     }
+
+    /// How long after its planned time the period that `advance` last gave starts at `now`.
+    pub fn late(&self, now: Instant) -> Duration {
+        now.saturating_duration_since(self.next - self.period)
+    }
 }
 
 #[cfg(test)]
@@ -201,4 +208,26 @@ mod tests {
             (Duration::from_millis(4), 0)
         );
     }
+    #[test]
+    fn a_period_is_late_by_the_time_since_its_planned_start() {
+        let start = Instant::now();
+        let mut pacer = Pacer::new(PERIOD, start);
+        pacer.advance(start);
+        // The period planned at start + 10 ms.
+        pacer.advance(start + Duration::from_millis(3));
+        assert_eq!(pacer.late(start + Duration::from_millis(9)), Duration::ZERO);
+        assert_eq!(pacer.late(start + Duration::from_millis(12)), Duration::from_millis(2));
+    }
+
+    #[test]
+    fn a_period_after_missed_ones_is_late_from_the_last_deadline_that_passed() {
+        let start = Instant::now();
+        let mut pacer = Pacer::new(PERIOD, start);
+        pacer.advance(start);
+        // The deadlines at 10 and 20 ms passed unrun; the period given is the one planned at 30 ms.
+        let now = start + Duration::from_millis(35);
+        pacer.advance(now);
+        assert_eq!(pacer.late(now), Duration::from_millis(5));
+    }
 }
+

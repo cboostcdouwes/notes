@@ -1,6 +1,7 @@
 //! The start of a machine's server and its end: the ring, the realtime part, the front end and
 //! the gRPC interface.
 
+use crate::missed_deadlines::log_missed_deadlines;
 use crate::{Arguments, SimulatedRing};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients};
@@ -182,6 +183,7 @@ fn serving(
             }
         };
         println!("gRPC interface on {listening_on}");
+        tokio::spawn(log_missed_deadlines(clients.clone()));
         Ok(serve(clients, options, listener, until).await?)
     })
 }

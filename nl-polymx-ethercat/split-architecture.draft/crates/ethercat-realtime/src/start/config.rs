@@ -38,11 +38,12 @@ pub struct AxisSetup {
     /// Only a driver that can keep the reference takes it; with any other the start reports a
     /// problem of the configuration.
     pub keeps_reference: bool,
-    /// What clients and function blocks use the axis for. The start reports a problem of the
-    /// configuration where the axis's driver lacks one of them, and the cycle rejects every
-    /// command of another feature. Left empty, the axis has every feature its driver has.
+    /// What the axis offers clients and function blocks, of what its driver has. The start
+    /// reports a problem of the configuration where the driver lacks one of them or none is
+    /// named, and the cycle rejects every command of another feature. Left out, the axis offers
+    /// every feature its driver has.
     #[setters(into)]
-    pub features: Vec<AxisFeature>,
+    pub features: Option<Vec<AxisFeature>>,
     /// How the axis finds its reference, in the axis's unit. A driver that homes its axis needs
     /// it. The sides its method names are the drive's own, also where the axis's scale is
     /// reversed: the method is the drive's run, with the drive's switches.
@@ -92,14 +93,27 @@ pub(crate) const FAILED_EXCHANGES: usize = 1;
 pub(crate) const OVERRUNS: usize = 2;
 pub(crate) const FUNCTIONS_TIME: usize = 3;
 pub(crate) const FUNCTIONS_LONGEST: usize = 4;
+pub(crate) const CYCLE_TIME: usize = 5;
+pub(crate) const CYCLE_LONGEST: usize = 6;
+pub(crate) const WAKE_LATE_LONGEST: usize = 7;
+pub(crate) const EXCHANGE_LONGEST: usize = 8;
 /// In the order of the indexes above: name, kind, first value, unit.
 const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len()] = [
     (bus_target::EXCHANGE_FAILED, TargetKind::DigitalIn, Value::Digital(false), None),
     (bus_target::FAILED_EXCHANGES, TargetKind::NumberIn, Value::Number(0), None),
     (bus_target::OVERRUNS, TargetKind::NumberIn, Value::Number(0), None),
-    (bus_target::FUNCTIONS_TIME, TargetKind::Measurement, Value::Measurement(Some(0.0)), Some("us")),
-    (bus_target::FUNCTIONS_LONGEST, TargetKind::Measurement, Value::Measurement(Some(0.0)), Some("us")),
+    a_time(bus_target::FUNCTIONS_TIME),
+    a_time(bus_target::FUNCTIONS_LONGEST),
+    a_time(bus_target::CYCLE_TIME),
+    a_time(bus_target::CYCLE_LONGEST),
+    a_time(bus_target::WAKE_LATE_LONGEST),
+    a_time(bus_target::EXCHANGE_LONGEST),
 ];
+
+/// One of the cycle's own times: a measurement in microseconds.
+const fn a_time(name: &str) -> (&str, TargetKind, Value, Option<&str>) {
+    (name, TargetKind::Measurement, Value::Measurement(Some(0.0)), Some("us"))
+}
 
 pub struct Config {
     pub(crate) name: String,
@@ -128,6 +142,9 @@ pub struct Config {
     /// Numbers a function block sets on an output later ([`Config::will_set`]): the output, the
     /// number, and the problem to report where the output's limits do not hold it.
     pub(crate) set_later: Vec<(TargetId, i32, String)>,
+    /// What function blocks need their axes to offer ([`Config::will_use`]): the axis, the
+    /// feature, and the function block.
+    pub(crate) used_later: Vec<(TargetId, AxisFeature, String)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -170,6 +187,7 @@ impl Config {
             axis_parts: Vec::new(),
             limited_as: Vec::new(),
             set_later: Vec::new(),
+            used_later: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -481,6 +499,14 @@ impl Config {
     /// configuration where they do not hold it.
     pub fn will_set(&mut self, output: NumberOutput, number: i32, problem: impl std::fmt::Display) {
         self.set_later.push((output.id(), number, problem.to_string()));
+    }
+
+    /// States a feature the function block `by` needs `axis` to offer for what it does while
+    /// the machine runs. The start checks it against what the axis offers, which is known only
+    /// then, and reports the block with every other problem of the configuration where the
+    /// axis does not offer it.
+    pub fn will_use(&mut self, axis: Axis, feature: AxisFeature, by: &str) {
+        self.used_later.push((axis.id(), feature, by.to_owned()));
     }
 
     // -- function blocks --

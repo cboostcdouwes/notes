@@ -934,9 +934,11 @@ function buildTop() {
   }
   bus.append(el('span', { class: 'stat', title: 'The period of the cycle' }, el('span', { text: 'cycle' }), el('b', { text: `${whole(description.period_us)} us` })));
   // Whatever else the machine tells about its ring and cycle, by kind and unit: a level that is
-  // on, a count that is not zero and a time over half the cycle's period are marked.
+  // on, a count that is not zero and a time over half the cycle's period are marked. Of the
+  // cycle's times only the longest a period took is here, beside the period; the list has all.
   for (const target of panel.targets.values()) {
     if (!target.name.startsWith(names.prefix) || target === failed || target.whole) continue;
+    if (target.kind === 'measurement' && target.name !== names.cycle_longest) continue;
     const label = el('span', { text: words(target.name.slice(names.prefix.length)) });
     const isLevel = target.kind.startsWith('digital');
     const value = isLevel ? lamp(pageScope, target) : el('b');

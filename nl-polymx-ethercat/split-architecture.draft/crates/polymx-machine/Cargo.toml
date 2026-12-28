@@ -42,6 +42,8 @@ toml.workspace = true
 # The tests run the machine on its simulated ring.
 polymx-machine = { path = ".", features = ["simulated-ring"] }
 ethercat-testkit = { path = "../ethercat-testkit" }
+# The machine's drawing is read as the debug panel reads it.
+ethercat-debug-panel = { path = "../ethercat-debug-panel" }
 # The server's tests call the running server as a client does.
 ethercat-grpc = { path = "../ethercat-grpc" }
 tonic = "0.12"

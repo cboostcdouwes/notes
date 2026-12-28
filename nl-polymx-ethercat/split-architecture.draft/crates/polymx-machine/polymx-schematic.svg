@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The PolyMX machine for the debug panel's schematic view: the sled's rail from the side, with
+<!-- The PolyMX machine's drawing, for the schematic view of the debug panel
+     (crates/ethercat-debug-panel, whose README describes the attributes): the sled's rail from the side, with
      the lights at the start of its travel, the scan window along it, and the flipper with the
      barcode laser towards the load end. A schematic: the relative places are the machine's, the
      sizes are not (the machine's owner, 2026-12-28: "as long as the relative positions are
@@ -52,10 +53,13 @@
   <text class="value" x="224" y="84" data-target="VisionLightTop">—</text>
 
   <!-- The light lift at the start of the travel: a bar light at each side of the sled, each
-       moved up and down by its own axis. -->
-  <line class="frame" x1="150" y1="176" x2="150" y2="260" stroke-width="3"/>
+       moved up and down by its own axis. The carriage on the post is the two as one lift. -->
+  <line class="frame" x1="150" y1="170" x2="150" y2="266" stroke-width="3"/>
+  <rect data-target="LightLift" data-travel="0 -60" x="141" y="237" width="18" height="27" rx="4" stroke-width="2.5"/>
   <rect data-target="Light1" data-travel="0 -60" x="90" y="246" width="57" height="9" rx="2" stroke-width="2.5"/>
   <rect data-target="Light2" data-travel="0 -60" x="153" y="246" width="57" height="9" rx="2" stroke-width="2.5"/>
+  <text class="label" x="76" y="158" text-anchor="end">lift</text>
+  <text class="value" x="76" y="173" text-anchor="end" data-target="LightLift.position">—</text>
   <text class="label" x="76" y="196" text-anchor="end">Light1</text>
   <text class="value" x="76" y="211" text-anchor="end" data-target="Light1.position">—</text>
   <text class="label" x="76" y="234" text-anchor="end">Light2</text>

@@ -129,6 +129,7 @@ diag = "0xF18C:15"
 device = 10
 axis = 1
 unit = "um"
+features = ["positioning"]
 keeps_reference = true
 
 [signal.Light1.scale]
@@ -158,6 +159,7 @@ at_index_pulse = false
 device = 10
 axis = 2
 unit = "um"
+features = ["positioning"]
 keeps_reference = true
 
 [signal.Light2.scale]
@@ -186,6 +188,7 @@ at_index_pulse = false
 [signal.Sled]
 device = 11
 unit = "um"
+features = ["positioning"]
 position_window = 247
 
 [signal.Sled.scale]

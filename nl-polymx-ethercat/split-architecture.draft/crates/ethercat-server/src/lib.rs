@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod arguments;
+mod missed_deadlines;
 mod running;
 #[cfg_attr(not(feature = "simulated-ring"), path = "no_simulated.rs")]
 mod simulated;

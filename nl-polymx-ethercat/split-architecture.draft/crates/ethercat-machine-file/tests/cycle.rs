@@ -5,7 +5,10 @@ use common::{
     clamp_without_its_coupler, devices,
 };
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_port::bus_target::{FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS};
+use ethercat_port::bus_target::{
+    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, FAILED_EXCHANGES,
+    FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST,
+};
 use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_realtime::*;
@@ -428,7 +431,7 @@ fn failed_exchanges_are_counted_in_a_number_a_client_and_a_function_read() {
 #[test]
 fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
     let mut rig = Rig::new(clamp());
-    rig.cycle.step(3);
+    rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
     rig.read();
     assert_eq!(rig.reading(OVERRUNS).value, Value::Number(3));
 }
@@ -474,27 +477,131 @@ fn the_time_the_functions_took_is_that_of_the_last_period_in_microseconds() {
 fn the_longest_the_functions_took_is_kept_for_a_second_and_then_let_go() {
     let slow = SLOW.as_micros() as f64;
     let mut rig = slow_in_its_first_period();
-    let period = rig.port.description.period;
-    let periods_of_a_second = (Duration::from_secs(1).as_micros() / period.as_micros()) as usize;
-    rig.steps(periods_of_a_second);
+    rig.steps(periods_of_a_second(&rig));
     assert!(microseconds(&rig, FUNCTIONS_LONGEST) >= slow);
     rig.step();
     assert!(microseconds(&rig, FUNCTIONS_LONGEST) < slow);
 }
 
+/// How many periods the rig's machine has in a second.
+fn periods_of_a_second(rig: &Rig) -> usize {
+    let period = rig.port.description.period;
+    (Duration::from_secs(1).as_micros() / period.as_micros()) as usize
+}
+
 #[test]
-fn a_new_time_of_the_functions_is_no_event() {
+fn the_time_the_cycle_worked_is_that_of_the_period_before_in_microseconds() {
+    let slow = SLOW.as_micros() as f64;
+    let mut rig = slow_in_its_first_period();
+    rig.step();
+    assert!(microseconds(&rig, CYCLE_TIME) < slow);
+    rig.step();
+    assert!(microseconds(&rig, CYCLE_TIME) >= slow);
+    rig.step();
+    assert!(microseconds(&rig, CYCLE_TIME) < slow);
+    let described = &rig.port.description;
+    let target = described.target(CYCLE_TIME).unwrap();
+    assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
+}
+
+#[test]
+fn the_longest_the_cycle_worked_is_kept_for_a_second_and_then_let_go() {
+    let slow = SLOW.as_micros() as f64;
+    let mut rig = slow_in_its_first_period();
+    // The first period's time is told from the second on.
+    let told = 1 + periods_of_a_second(&rig);
+    rig.steps(told);
+    assert!(microseconds(&rig, CYCLE_LONGEST) >= slow);
+    rig.step();
+    assert!(microseconds(&rig, CYCLE_LONGEST) < slow);
+}
+
+#[test]
+fn the_longest_a_period_started_late_is_kept_for_a_second_and_then_let_go() {
+    let late = Duration::from_millis(3);
+    let mut rig = Rig::new(clamp());
+    rig.cycle.step(WakeUp { late, ..WakeUp::ON_TIME });
+    rig.read();
+    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
+    rig.steps(periods_of_a_second(&rig) - 1);
+    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
+    rig.step();
+    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), 0.0);
+}
+
+/// A simulated device whose first exchange takes [`SLOW`].
+struct SlowInItsFirstExchange {
+    device: Box<dyn SimDevice>,
+    exchanged: bool,
+}
+
+impl SimDevice for SlowInItsFirstExchange {
+    fn identity(&self) -> Identity {
+        self.device.identity()
+    }
+
+    fn image_sizes(&self) -> (usize, usize) {
+        self.device.image_sizes()
+    }
+
+    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
+        self.device.sdo_read(index, sub)
+    }
+
+    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
+        self.device.sdo_write(index, sub, data)
+    }
+
+    fn register_write(&mut self, address: u16, data: &[u8]) {
+        self.device.register_write(address, data);
+    }
+
+    fn enter_safe_op(&mut self) -> Result<(), String> {
+        self.device.enter_safe_op()
+    }
+
+    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
+        if !std::mem::replace(&mut self.exchanged, true) {
+            std::thread::sleep(SLOW);
+        }
+        self.device.exchange(outputs, inputs, period);
+    }
+}
+
+#[test]
+fn the_longest_an_exchange_took_is_kept_for_a_second_and_then_let_go() {
+    let slow = SLOW.as_micros() as f64;
+    let mut ring = clamp_ring();
+    let coupler = ring.remove(0);
+    ring.insert(0, Box::new(SlowInItsFirstExchange { device: coupler, exchanged: false }));
+    let mut rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
+    rig.steps(periods_of_a_second(&rig));
+    assert!(microseconds(&rig, EXCHANGE_LONGEST) >= slow);
+    // The functions' time does not hold the exchange's.
+    assert!(microseconds(&rig, FUNCTIONS_LONGEST) < slow);
+    rig.step();
+    assert!(microseconds(&rig, EXCHANGE_LONGEST) < slow);
+}
+
+#[test]
+fn a_new_time_of_the_cycle_is_no_event() {
     let mut rig = slow_in_its_first_period();
     rig.steps(5);
-    assert!(rig.changes(FUNCTIONS_TIME).is_empty());
-    assert!(rig.changes(FUNCTIONS_LONGEST).is_empty());
+    let times: Vec<String> = {
+        let described = &rig.port.description;
+        described.cycle_times().map(|time| described.targets[usize::from(time)].name.clone()).collect()
+    };
+    assert!(times.iter().any(|time| time == CYCLE_TIME));
+    for time in times {
+        assert!(rig.changes(&time).is_empty(), "{time}");
+    }
 }
 
 #[test]
 fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
     let mut rig = Rig::new(clamp());
     rig.step();
-    for name in [FAILED_EXCHANGES, OVERRUNS, FUNCTIONS_TIME, FUNCTIONS_LONGEST] {
+    for name in bus_target::ALL.iter().filter(|name| **name != EXCHANGE_FAILED) {
         let id = rig.send(name, Value::Number(0));
         rig.step();
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
@@ -504,7 +611,7 @@ fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
 #[test]
 fn missed_periods_are_counted_in_the_state() {
     let mut rig = Rig::new(clamp());
-    rig.cycle.step(3);
+    rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
     rig.read();
     assert_eq!(rig.state.as_ref().unwrap().bus.overruns, 3);
 }
@@ -553,7 +660,7 @@ fn the_event_queue_holds_every_change_of_the_periods_the_front_end_may_leave_unp
         let mut rig = Rig::start(config, clamp_ring(), &realtime).unwrap();
         rig.step();
         for _ in 0..unread {
-            rig.cycle.step(0);
+            rig.cycle.step(WakeUp::ON_TIME);
         }
         rig.port.updates.wait().expect("the cycle is running").events_lost
     };

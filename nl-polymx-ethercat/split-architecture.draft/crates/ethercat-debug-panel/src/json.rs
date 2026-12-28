@@ -141,6 +141,7 @@ fn names() -> Value {
         },
         "bus": {
             "exchange_failed": bus_target::EXCHANGE_FAILED,
+            "cycle_longest": bus_target::CYCLE_LONGEST,
             "prefix": bus_prefix(),
         },
     })
