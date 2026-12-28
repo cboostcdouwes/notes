@@ -21,6 +21,11 @@ impl<'a> SimulatedRing<'a> {
         SimulatedRing(PhantomData)
     }
 
+    /// Whether this build can run on simulated devices: it cannot.
+    pub(crate) fn in_this_build() -> Result<(), RunError> {
+        Err(RunError::NoSimulatedRing)
+    }
+
     pub(crate) fn start(
         self,
         _config: Config,

@@ -64,6 +64,14 @@ impl log::Log for PrintedLog {
     fn flush(&self) {}
 }
 
+/// Whether this build can run on a real ring.
+fn real_ring_in_this_build() -> Result<(), RunError> {
+    match cfg!(feature = "ethercrab") {
+        true => Ok(()),
+        false => Err(RunError::NoRealRing),
+    }
+}
+
 #[cfg(feature = "ethercrab")]
 fn start_on_interface(
     interface: &str,
@@ -94,8 +102,21 @@ fn start_on_interface(
 /// - `simulated`: what `--sim` runs on in place of a ring.
 ///
 /// With `--check` it reports what the start refuses before it touches a ring and returns:
-/// nothing is opened and nothing runs. Otherwise it binds the address first, so that one that
-/// is taken stops the start before the machine runs, and prints the address it listens on.
+/// nothing is opened and nothing runs. Otherwise it first refuses a ring this build cannot run
+/// on, then binds the address, so that one that is taken stops the start before the machine
+/// runs, and prints the address it listens on.
+///
+/// How it ends, once the process is asked to or the realtime part is gone:
+/// 1. The gRPC interface takes no new call, ends every stream of readings, and gives the calls
+///    under way their time (`ethercat_grpc::serve`). The cycle still runs, so a command that
+///    was given gets its answer.
+/// 2. The cycle is stopped after its current period and waited for. Nothing takes the ring out
+///    of OP: the exchange stops, and the devices' watchdogs take their outputs to their safe
+///    state.
+/// 3. With the cycle the port ends, and with the port the front end, which has no stop of its
+///    own: its pump thread ends, every client's messages end and its commands are not given
+///    any more. The mailbox thread ends once the last client is dropped. These threads are
+///    not waited for: `run` returns, and the process ends with `main`.
 pub fn run(
     config: Config,
     file: &Machine,
@@ -109,6 +130,10 @@ pub fn run(
     }
     if arguments.check {
         return Ok(check(config)?);
+    }
+    match &arguments.interface {
+        Some(_) => real_ring_in_this_build()?,
+        None => SimulatedRing::in_this_build()?,
     }
     let listener = TcpListener::bind(arguments.address).map_err(io("binding the address"))?;
     let realtime = file.realtime(RealtimeConfig {

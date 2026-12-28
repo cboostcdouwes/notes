@@ -50,6 +50,7 @@ const panel = {
   dirty: new Set(),
   drawing: false,
   page: null,
+  rate: null,
   standing: new Map(),
   pinned: [],
   shutGroups: new Set(),
@@ -129,6 +130,40 @@ function kept(what) {
 }
 function keep(what, names) {
   try { localStorage.setItem(keptAs(what), JSON.stringify(names)); } catch { /* a private window keeps nothing */ }
+}
+
+// How often this page takes a target's reading, in milliseconds between two of them: from the
+// cycle's period, below which nothing changes, up to the interval at which the program sends
+// every reading anyway. The person's pick is kept in this browser for the machine.
+function offeredRates() {
+  const description = panel.description;
+  const [fastest, slowest] = [Math.max(1, Math.ceil(description.period_us / 1000)), description.at_most_every_ms_highest];
+  const steps = [fastest, 20, 50, 100, 200, 500, slowest].filter((ms) => ms >= fastest && ms <= slowest);
+  return [...new Set([...steps, description.at_most_every_ms])].sort((a, b) => a - b);
+}
+function keptRate() {
+  try {
+    const ms = Number(localStorage.getItem(keptAs('rate')));
+    return offeredRates().includes(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
+/** Has the program send this page its readings at the page's rate. */
+async function askRate() {
+  if (panel.page === null) return;
+  const answer = await ask('/api/rate', { page: panel.page, at_most_every_ms: panel.rate });
+  if (answer.outcome === 'failed') logged(`readings every ${panel.rate} ms`, 'failed', inWords(answer));
+}
+function setRate(ms) {
+  panel.rate = ms;
+  try { localStorage.setItem(keptAs('rate'), String(ms)); } catch { /* a private window keeps nothing */ }
+  askRate();
+}
+function buildRate() {
+  panel.rate = keptRate() ?? panel.description.at_most_every_ms;
+  byId('rate').replaceChildren(...offeredRates().map((ms) => el('option', { value: String(ms), text: `${ms} ms` })));
+  byId('rate').value = String(panel.rate);
 }
 
 const isCondition = (target) => target.kind === 'digital_in' && target.virtual && target.device !== null;
@@ -1150,6 +1185,21 @@ async function buildSchematic() {
     view.append(el('div', { class: 'notice' }, el('b', { text: 'The drawing names targets this machine does not have: ' }), lacks.join(', ')));
   }
   view.append(frame);
+  // The whole box around a named group takes the pointer, also between its shapes: a shape of
+  // that box, which paints nothing, is laid under the group's own. The boxes are measured once
+  // the drawing is on the screen; one that is not shown has no sizes.
+  const onScreen = new ResizeObserver(() => {
+    if (!frame.offsetWidth) return;
+    onScreen.disconnect();
+    for (const group of svg.querySelectorAll('g[data-target]:not([data-lacking])')) {
+      const box = group.getBBox();
+      const under = document.createElementNS(SVG, 'rect');
+      for (const side of ['x', 'y', 'width', 'height']) under.setAttribute(side, box[side]);
+      for (const [name, value] of [['fill', 'none'], ['stroke', 'none'], ['pointer-events', 'all']]) under.setAttribute(name, value);
+      group.insertBefore(under, [...group.children].find((child) => child.localName !== 'title') ?? null);
+    }
+  });
+  onScreen.observe(frame);
 }
 
 function bindShape(shape, target) {
@@ -1322,6 +1372,7 @@ function adopt(description) {
   }
   panel.pinned = kept('pinned').filter((name) => panel.targets.has(name));
   panel.shutGroups = new Set(kept('shut-groups'));
+  buildRate();
   buildTop();
   buildTargets();
   buildRing();
@@ -1341,6 +1392,7 @@ function followed() {
       if (said.boot_id !== panel.description.boot_id) return over('the machine\'s server started anew');
       panel.page = said.page;
       setLink('live', `live · ${panel.description.server}`);
+      if (panel.rate !== panel.description.at_most_every_ms) askRate();
     });
     stream.addEventListener('readings', (event) => data(event).forEach((told) => took(told, true)));
     stream.addEventListener('fresh', (event) => data(event).forEach((told) => took(told, false)));
@@ -1401,6 +1453,7 @@ function wire() {
   const filter = byId('filter');
   filter.addEventListener('input', () => { panel.filter = filter.value; applyFilter(); });
   byId('active-only').addEventListener('click', () => setActiveOnly(!panel.activeOnly));
+  byId('rate').addEventListener('change', (event) => setRate(Number(event.target.value)));
   byId('theme').addEventListener('click', () => {
     const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
     setTheme(dark ? 'light' : 'dark');
@@ -1414,9 +1467,11 @@ function wire() {
   if (asked.get('filter')) { filter.value = asked.get('filter'); panel.filter = filter.value; }
   if (asked.get('active') === 'only') panel.activeOnly = true, byId('active-only').setAttribute('aria-pressed', 'true');
   setInterval(() => panel.activeOnly && applyFilter(), 1000);
-  // What sticks under the top of the page starts below it, however many rows it has.
+  // What sticks under the top of the page starts below it, and what lies over a view's foot ends
+  // above the log, whatever their heights.
   document.body.append(aimedAt);
   new ResizeObserver(() => document.documentElement.style.setProperty('--top-height', `${byId('top').offsetHeight}px`)).observe(byId('top'));
+  new ResizeObserver(() => document.documentElement.style.setProperty('--log-height', `${byId('log').offsetHeight}px`)).observe(byId('log'));
 
   document.addEventListener('keydown', (event) => {
     const typing = event.target.closest?.('input, select, textarea');

@@ -90,6 +90,7 @@ body[data-link="away"] :is(.bus, .schematic-frame, .device-body, .axis-reports, 
   cursor: pointer;
 }
 .icon { padding: .35rem .55rem; min-width: 2.1rem; }
+select.toggle { padding: .35rem .3rem; font-variant-numeric: tabular-nums; }
 .toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .toggle:hover, .icon:hover, .btn:hover { border-color: var(--accent); }
 
@@ -384,7 +385,14 @@ dialog button { padding: .35rem .9rem; border-radius: 7px; border: 1px solid var
   .group-body { grid-template-columns: 1fr; }
   .row.setting { flex-wrap: wrap; }
   .axis-read { margin-left: 0; }
-  .inspector { position: static; flex-basis: auto; width: 100%; max-height: none; }
+  /* Beside a view there is no room: what is picked lies over the view's foot, above the log,
+     and the view can be scrolled clear of it. */
+  .inspector {
+    position: fixed; left: 0; right: 0; top: auto; bottom: var(--log-height); z-index: 25; width: auto;
+    max-height: min(52vh, calc(100vh - var(--top-height) - var(--log-height)));
+    padding: .5rem .7rem .7rem; border-top: 1px solid var(--line-strong); box-shadow: 0 -6px 18px rgba(0, 0, 0, .16);
+  }
+  #main:has(> .inspector:not([hidden])) { padding-bottom: 54vh; }
   .log-lines li { grid-template-columns: 1fr; gap: 0; }
   .views { padding: 0 .4rem; overflow-x: auto; }
   .ring { grid-template-columns: 1fr; }

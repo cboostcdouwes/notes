@@ -1,3 +1,7 @@
+//! What the test programs of this crate share. Each is built for one set of features and uses
+//! its part.
+#![allow(dead_code)]
+
 use ethercat_devices_beckhoff::Terminals;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_server::{Arguments, Parser};
@@ -21,6 +25,10 @@ pub fn families() -> Families {
 
 /// The arguments of a server asked for simulated devices, on a port of the system's choice.
 pub fn on_simulated_devices() -> Arguments {
-    Arguments::try_parse_from(["server", "machine.toml", "--sim", "--address", "127.0.0.1:0"])
-        .unwrap()
+    on_simulated_devices_at("127.0.0.1:0")
+}
+
+/// The arguments of a server asked for simulated devices, listening on `address`.
+pub fn on_simulated_devices_at(address: &str) -> Arguments {
+    Arguments::try_parse_from(["server", "machine.toml", "--sim", "--address", address]).unwrap()
 }

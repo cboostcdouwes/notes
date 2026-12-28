@@ -153,8 +153,9 @@
 - [x] The machine file states which features an axis offers; PolyMX's sled offers positioning only (2026-12-28)
 - [x] PolyMX's lights offer moves only too (2026-12-28)
 - [ ] Open: a followed speed or torque is held to no limit of the file where a machine's axis offers it
-- [ ] Being built (approved 2026-12-28): the whole cycle's time, the wake-up lateness and the exchange's time as targets, and a log line for a missed deadline that does not flood
+- [x] The whole cycle's time, the wake-up lateness and the exchange's time as targets, and a log line for missed deadlines, at most one a second (2026-12-28)
 - [ ] `server-architecture.md` lacks what was built on 2026-12-28: debug panel, display groups, `made_of` and the light lift, `collision_protection`, `features`, a safety block's states, the feature `simulated-ring`
 - [x] A machine's drawing is a file of its release, beside the machine file; not handed out through the gRPC interface (you, 2026-12-28)
 - [x] PolyMX's drawing moved to `polymx-machine/polymx-schematic.svg` (2026-12-28)
 - [ ] Where in a machine's release its drawing lies is not laid down
+- [ ] Your decisions on `open-points.proposals.md` (14 points, checked by the explanation session) and `first-step-call-map.proposal.md` (being written, not yet checked)

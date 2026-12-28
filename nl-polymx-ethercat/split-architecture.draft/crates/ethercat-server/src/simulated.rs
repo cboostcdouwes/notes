@@ -29,6 +29,11 @@ impl<'a> SimulatedRing<'a> {
         SimulatedRing(Source::TheMachine(devices))
     }
 
+    /// Whether this build can run on simulated devices: it can.
+    pub(crate) fn in_this_build() -> Result<(), RunError> {
+        Ok(())
+    }
+
     /// Starts the realtime part on the simulated ring.
     pub(crate) fn start(
         self,

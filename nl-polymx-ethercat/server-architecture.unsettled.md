@@ -16,6 +16,9 @@ Status words:
 
 Paths without a folder in front are relative to `split-architecture.draft/crates/`.
 
+Proposals for the open points that need no hardware: `open-points.proposals.md` and
+`first-step-call-map.proposal.md` (2026-12-28, not decided).
+
 **Not yet in `server-architecture.md`**, though built in the trial: the debug panel, display groups, what an
 abstraction is made of and PolyMX's light lift, the function block type `collision_protection`, an axis's
 `features` in the machine file, a safety block's states as a list, the feature `simulated-ring`.
@@ -55,7 +58,9 @@ abstraction is made of and PolyMX's light lift, the function block type `collisi
   - the top lights are the same bar lights, about a metre above the lift and aimed at the middle of the plate;
   - the sled's carriage is about 70 cm long, and the lowered flipper lies straight on the middle of the
     carriage when the sled is at the end of its travel;
-  - the barcode laser is slightly behind the flipper's joint.
+  - the barcode laser is slightly behind the flipper's joint;
+  - the operator panel and the electrical cabinet are at one side of the sled's rail; the drawing is seen
+    from that side, with the start of the travel at the right.
 
 ## 2. The device interface
 
@@ -85,6 +90,9 @@ abstraction is made of and PolyMX's light lift, the function block type `collisi
 
 ### For your review
 
+- An axis's move settings start at the highest the machine states, so a first move from the debug panel runs
+  at the maximum (PolyMX's sled: 0.0.5's `speed_max_uu` and `accel_max_uu`). Proposal 14 of
+  `open-points.proposals.md`.
 - The names of an axis's parts, 0 for no fault code, and the torque's unit text.
 - The names `MoveRates`, `Config::limit_as` and `move_profile`'s signal names.
 - A function block that reads a part right after another gave a move still sees the old value; reading the
@@ -245,9 +253,10 @@ The design run's log is `frontend.md`.
 
 ## 8. The realtime part
 
-- **Decided, being built** (you, 2026-12-28: "Yes, but make sure the log isn't spammed. Make the simple
-  version if that turns out to be too much code."): the whole cycle's time, how late the cycle woke and the
-  exchange's time among the cycle's own targets, and a log line for a missed deadline.
+- **For your review**, the cycle's times (built 2026-12-28): the names `bus.cycle_time`, `bus.cycle_longest`,
+  `bus.wake_late_longest` and `bus.exchange_longest`; the whole cycle's time is told one period late, since a
+  period ends after its state is published; the log line for missed deadlines carries the last second's
+  longest times, not the one period's own, and no timestamp.
 - **To know**, the feature `simulated-ring`: it is not additive. With it on, every family and every sensor
   model must offer a simulated device or the build fails, and a machine's crate has to pass the feature on to
   its device crates. **Found, low**: `run` binds the address before it refuses `--sim`, so a taken address

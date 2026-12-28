@@ -7,13 +7,14 @@
 //! | `GET /api/readings` | Server-sent events: `page` (the page's number and the machine's boot id), `readings` (what changed), `fresh` (every reading with its freshness, at an interval), `standing_in` (a toggled level's commands start or stop being applied), `ended` (the machine's server ended the stream). |
 //! | `POST /api/commands` | One group of commands; answered at its outcome. |
 //! | `POST /api/stand_in` | Toggle a level at an interval for a page, or stop. |
+//! | `POST /api/rate` | How often a page takes a target's reading, from now on. |
 //! | `POST /api/object/read`, `/api/object/write` | An object of a device's dictionary. |
 //! | `GET /api/schematic` | The machine's drawing, where the program was given one. |
 
 use crate::json::{self, GivenCommand};
 use crate::machine::Machine;
 use crate::schematic::Schematic;
-use crate::standing_in::{NoSuchPage, Pages, Told};
+use crate::pages::{NoSuchPage, Opened, Pages, Told};
 use axum::extract::State;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -46,7 +47,8 @@ const READINGS_PER_EVENT: usize = 512;
 /// What a machine's panel is started with.
 #[derive(Debug, Clone)]
 pub struct PanelOptions {
-    /// The least time between two readings of one target that a page is sent.
+    /// The least time between two readings of one target that a page is sent, until the page
+    /// asks for another.
     pub at_most_every: Duration,
     /// How often a page gets every reading with its freshness. The stream of changes does not
     /// say when a reading stops being fresh.
@@ -58,7 +60,7 @@ pub struct PanelOptions {
 impl Default for PanelOptions {
     fn default() -> Self {
         PanelOptions {
-            at_most_every: Duration::from_millis(100),
+            at_most_every: Duration::from_millis(20),
             freshness_every: Duration::from_secs(1),
             schematic: None,
         }
@@ -85,6 +87,7 @@ pub fn panel(machine: Machine, options: PanelOptions) -> Router {
         .route("/api/readings", get(readings))
         .route("/api/commands", post(commands))
         .route("/api/stand_in", post(stand_in))
+        .route("/api/rate", post(rate))
         .route("/api/object/read", post(read_object))
         .route("/api/object/write", post(write_object))
         .route("/api/schematic", get(schematic))
@@ -140,6 +143,7 @@ async fn description(State(panel): State<Arc<Panel>>) -> Response {
     };
     described["schematic_lacks"] = json!(lacking);
     described["at_most_every_ms"] = json!(panel.options.at_most_every.as_millis() as u64);
+    described["at_most_every_ms_highest"] = json!(panel.options.freshness_every.as_millis() as u64);
     Json(described).into_response()
 }
 
@@ -153,7 +157,7 @@ fn standing_in(told: &Told) -> Value {
 
 /// One page's stream, until the page leaves or the machine's server ends it.
 async fn stream(panel: Arc<Panel>, to_page: mpsc::Sender<Event>) {
-    let (number, mut tells) = panel.pages.open();
+    let Opened { number, mut tells, mut at_most_every } = panel.pages.open(panel.options.at_most_every);
     let ended = |why: Value| event("ended", why);
     let result: Result<(), Event> = async {
         let sent = |event: Event| {
@@ -163,8 +167,16 @@ async fn stream(panel: Arc<Panel>, to_page: mpsc::Sender<Event>) {
         let described = panel.machine.describe().await.map_err(|status| ended(json::failed(&status)))?;
         sent(event("page", json!({ "page": number, "boot_id": described.boot_id.to_string() }))).await?;
         let names: Vec<String> = described.targets.iter().map(|target| target.name.clone()).collect();
-        let follow = panel.machine.follow(names.clone(), panel.options.at_most_every).await;
-        let mut changes = follow.map_err(|status| ended(json::failed(&status)))?.ready_chunks(READINGS_PER_EVENT);
+        let machine = &panel.machine;
+        let followed = |at_most_every: Duration| {
+            let names = names.clone();
+            async move {
+                let follow = machine.follow(names, at_most_every).await;
+                Ok(follow.map_err(|status| ended(json::failed(&status)))?.ready_chunks(READINGS_PER_EVENT))
+            }
+        };
+        let asked = *at_most_every.borrow_and_update();
+        let mut changes = followed(asked).await?;
         let mut freshness = tokio::time::interval(panel.options.freshness_every);
         loop {
             tokio::select! {
@@ -185,6 +197,11 @@ async fn stream(panel: Arc<Panel>, to_page: mpsc::Sender<Event>) {
                     sent(event("fresh", Value::Array(readings))).await?;
                 }
                 Some(told) = tells.recv() => sent(event("standing_in", standing_in(&told))).await?,
+                // The page asked for its readings at another rate: they are followed anew.
+                Ok(()) = at_most_every.changed() => {
+                    let asked = *at_most_every.borrow_and_update();
+                    changes = followed(asked).await?;
+                }
             }
         }
     }
@@ -231,10 +248,41 @@ async fn stand_in(State(panel): State<Arc<Panel>>, Json(asked): Json<StandIn>) -
     let every = asked.every_ms.filter(|every| *every > 0).map(Duration::from_millis);
     match panel.pages.stand_in(asked.page, &panel.machine, &asked.target, every) {
         Ok(()) => Json(json!({ "standing_in": every.is_some() })).into_response(),
-        Err(NoSuchPage) => {
-            let gone = json!({ "outcome": "failed", "why": "this page's stream of readings is not open" });
-            (StatusCode::NOT_FOUND, Json(gone)).into_response()
-        }
+        Err(NoSuchPage) => page_gone(),
+    }
+}
+
+/// The answer to a page whose stream of readings is not open.
+fn page_gone() -> Response {
+    let gone = json!({ "outcome": "failed", "why": "this page's stream of readings is not open" });
+    (StatusCode::NOT_FOUND, Json(gone)).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rate {
+    page: u64,
+    /// The least time between two readings of one target.
+    at_most_every_ms: u64,
+}
+
+/// The shortest time between two readings of one target a page can ask for. The longest is
+/// `PanelOptions::freshness_every`: a page gets every reading at that interval anyway.
+const SHORTEST_BETWEEN_READINGS: Duration = Duration::from_millis(1);
+
+async fn rate(State(panel): State<Arc<Panel>>, Json(asked): Json<Rate>) -> Response {
+    let at_most_every = Duration::from_millis(asked.at_most_every_ms);
+    if !(SHORTEST_BETWEEN_READINGS..=panel.options.freshness_every).contains(&at_most_every) {
+        let why = format!(
+            "at_most_every_ms is from {} to {}",
+            SHORTEST_BETWEEN_READINGS.as_millis(),
+            panel.options.freshness_every.as_millis()
+        );
+        return (StatusCode::BAD_REQUEST, Json(json!({ "outcome": "failed", "why": why }))).into_response();
+    }
+    match panel.pages.read_at_most_every(asked.page, at_most_every) {
+        Ok(()) => Json(json!({ "at_most_every_ms": asked.at_most_every_ms })).into_response(),
+        Err(NoSuchPage) => page_gone(),
     }
 }
 

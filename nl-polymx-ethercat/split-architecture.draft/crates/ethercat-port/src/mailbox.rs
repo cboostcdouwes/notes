@@ -1,5 +1,6 @@
-//! SDO access outside the cycle. Neither end runs on the cycle thread, so plain std channels
-//! serve: a bounded request queue, and a reply channel per request.
+//! SDO access outside the cycle. Neither end runs on the cycle thread, so a plain std channel
+//! serves as the bounded request queue. A request carries what its reply is handed to: a
+//! channel of the requester's, or whatever lets it wait without a thread.
 
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, OnceLock};
@@ -23,6 +24,9 @@ pub enum MailboxError {
     Bus(String),
 }
 
+/// What a transfer's reply is handed to, on the mailbox thread. It must not block.
+pub type Answered = Box<dyn FnOnce(SdoReply) + Send>;
+
 /// One SDO transfer with a device: a read of an object, or a write of `write` to it.
 pub struct MailboxRequest {
     pub device: u16,
@@ -30,7 +34,8 @@ pub struct MailboxRequest {
     pub sub: u8,
     /// The bytes to write to the object; `None` reads it.
     pub write: Option<Vec<u8>>,
-    pub reply: SyncSender<SdoReply>,
+    /// Called with the reply. Dropped uncalled when the mailbox thread ends first.
+    pub answered: Answered,
 }
 
 /// Wakes the mailbox thread, which sleeps while nothing asks it for a transfer. Whoever queues
@@ -76,7 +81,7 @@ impl Mailbox {
         index: u16,
         sub: u8,
     ) -> Result<Receiver<SdoReply>, MailboxError> {
-        self.request(device, index, sub, None)
+        self.waited_for(device, index, sub, None)
     }
 
     /// Queues a write of `data` to an object without blocking, answered as a read is; the reply
@@ -88,10 +93,11 @@ impl Mailbox {
         sub: u8,
         data: Vec<u8>,
     ) -> Result<Receiver<SdoReply>, MailboxError> {
-        self.request(device, index, sub, Some(data))
+        self.waited_for(device, index, sub, Some(data))
     }
 
-    fn request(
+    /// A transfer whose reply the requester waits for on a channel of its own.
+    fn waited_for(
         &self,
         device: u16,
         index: u16,
@@ -99,16 +105,28 @@ impl Mailbox {
         write: Option<Vec<u8>>,
     ) -> Result<Receiver<SdoReply>, MailboxError> {
         let (reply, receiver) = mpsc::sync_channel(1);
-        match self.requests.try_send(MailboxRequest {
-            device,
-            index,
-            sub,
-            write,
-            reply,
-        }) {
+        // The requester may have given up waiting; its reply then has no reader.
+        let answered = move |answer| drop(reply.send(answer));
+        self.transfer(device, index, sub, write, Box::new(answered))?;
+        Ok(receiver)
+    }
+
+    /// Queues a read of an object, or a write of `write` to it, without blocking, and hands the
+    /// reply to `answered` on the mailbox thread: for a requester that waits without a thread of
+    /// its own. Each accepted request is answered exactly once, or `answered` is dropped
+    /// uncalled because the thread ended.
+    pub fn transfer(
+        &self,
+        device: u16,
+        index: u16,
+        sub: u8,
+        write: Option<Vec<u8>>,
+        answered: Answered,
+    ) -> Result<(), MailboxError> {
+        match self.requests.try_send(MailboxRequest { device, index, sub, write, answered }) {
             Ok(()) => {
                 self.wake.wake();
-                Ok(receiver)
+                Ok(())
             }
             Err(TrySendError::Full(_)) => Err(MailboxError::Full),
             Err(TrySendError::Disconnected(_)) => Err(MailboxError::Closed),

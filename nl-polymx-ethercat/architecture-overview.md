@@ -202,8 +202,10 @@ from the state. One target can have several changes in one period, in order.
 `<whole>.<part>`. An axis is the main case (section 7). Others are a sensor's further signals, such as
 `Distance0.quality`, and a safety block's copy latched at the last stop, `<block>.at_stop`.
 
-**The cycle's own targets.** Failed exchanges, overruns and the time the function blocks take are targets named
-`bus.<name>` on every machine, read and followed like any other.
+**The cycle's own targets.** Failed exchanges, overruns and the cycle's times are targets named `bus.<name>` on
+every machine, read and followed like any other (`bus_target` in `ethercat-port/src/types.rs`). The times tell how
+long the function blocks, the exchange and the whole cycle took, and how late the cycle woke. Missed deadlines are
+also logged, at most once a second and never by the cycle thread.
 
 **Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
 new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
@@ -266,7 +268,8 @@ lights' curve. In the split design that is code of the machine's crate above the
 - How clients are supervised in the end. The `fallback` block has one heartbeat for all its clients.
 
 **Draft**: a debug panel for every machine (`ethercat-debug-panel`) is a program of its own and a normal gRPC
-client. It serves one web page built from the description.
+client. It serves one web page built from the description, and a drawing of the machine from a file of the
+machine's release. PolyMX's lies in its crate.
 
 ## 6. Machine logic in the cycle: function blocks
 
@@ -355,8 +358,9 @@ so a drive is exchanged for another by editing the machine file.
   position at a rate of its own. A driver still reports one whole reading, and a function block still reads the
   whole axis in one call.
 - **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold
-  and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a speed. An axis has its
-  driver's features, or of those the ones its machine states. A command of a feature it lacks is rejected with
+  and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a
+  speed. An axis has its driver's features, or of those the ones its machine states with `features` in the
+  machine file. PolyMX's axes offer moves only, because nothing holds a followed axis within its travel. A command of a feature it lacks is rejected with
   the same reason on every drive, and the start refuses a drive that lacks a feature the machine states.
 - **A move carries no speed of its own.** Speed and acceleration are two parts a client writes
   (`Sled.move_speed`, `Sled.move_acceleration`). They start at the machine's highest. A client
@@ -499,9 +503,9 @@ them above:
 | Area | Where |
 |---|---|
 | What a full event queue triggers | unsettled, *The port* |
-| Where 0.0.5's gRPC calls go; how clients are supervised | unsettled, *Front end and clients* |
+| Where 0.0.5's gRPC calls go; how clients are supervised; who may connect and command | unsettled, *Front end and clients* |
 | The Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
-| Failures and who notices them; a stop path from machine protection to the hardware | unsettled, *Failures* |
+| Failures and who notices them; a stop path from machine protection to the hardware | *TODO* in the settled document |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
@@ -513,4 +517,5 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-28, after the call-in about abstractions, the collision protection and the simulated devices.
+on 2026-12-28, after the call-in about the proposals for open points (`open-points.proposals.md`,
+not decided and not in this guide).

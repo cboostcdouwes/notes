@@ -548,6 +548,27 @@ async fn a_server_started_for_debugging_says_so_and_reads_what_a_caller_wrote_to
     stop(cycle);
 }
 
+#[test]
+fn an_object_read_under_way_holds_no_thread_of_the_runtime() {
+    // One thread for everything that blocks: a read that held it would keep the job below
+    // waiting until the device has answered.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().max_blocking_threads(1).build().unwrap();
+    runtime.block_on(async {
+        let device_answers_after = Duration::from_secs(1);
+        let (mut client, cycle, sim) = lights(for_debugging()).await;
+        sim.set_mailbox_delay(device_answers_after);
+        let read = tokio::spawn(async move { client.read_object(KEPT).await });
+        // Long enough for the call to reach the mailbox thread, short against the device's answer.
+        tokio::time::sleep(device_answers_after / 10).await;
+        let begun = Instant::now();
+        tokio::task::spawn_blocking(|| ()).await.unwrap();
+        assert!(begun.elapsed() < device_answers_after / 2, "{:?}", begun.elapsed());
+        let read = read.await.unwrap().unwrap().into_inner();
+        assert!(matches!(read.is, Some(proto::object_reply::Is::Data(_))), "{read:?}");
+        stop(cycle);
+    });
+}
+
 #[tokio::test]
 async fn an_object_the_device_lacks_is_answered_with_the_devices_abort_code() {
     use proto::object_reply::Is;

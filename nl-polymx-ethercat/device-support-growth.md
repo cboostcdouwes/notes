@@ -990,30 +990,31 @@ rebuild (D14), D10, D9, the scope (the server), what the research delivers (a fr
 
 ## Round checklist
 
-Round 2 (2026-12-14).
+Walk-through of the open points (2026-12-28). Not a round of the research on the device interface: the user
+asked to be led through every open question of the split server by the question tool.
 
 Checklist:
-- [x] Log (first round): its path in the report; new or resumed, and what was outdated — n/a: round 2
-- [x] Problem (first round): confirmed by the user (the line in *Problem*) — n/a: round 2; the line stands
-- [x] Scope: split, widened or unchanged — unchanged (the server); its edge is question 9
-- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — D13, D9, D10, D1's cost verified; D14 added; D15 a won't for now
-- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — D8 to D8b; old row in the rounds file; cells re-checked
-- [x] Written requirements: evidence found for each (commit, decision log) — n/a: none new this round
-- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — asked: questions 7, 8, 9; D7 stays a known gap after "Can't say yet"
-- [x] Options: added, by the categories of Phase 3 — A1, P1 added; K8 and K3-as-library moved to add-ons
-- [x] Searches: recorded in the round's entry; or "no web search", said in the report — in the rounds file; the researcher ran no web search
-- [x] Deciding claims: cross-checked against a second source, or marked unverified — in *Sources*; the catalogue and EtherCrab claims are marked unverified
-- [x] Matrix: updated — re-scored twice, the second time with even rules after the checks
-- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared) — F3, K3, K4, F8, K6
-- [x] Harms: scenarios for the leading option — O1/O3 and every other scored design
-- [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report — table; the one-way designs are named, stress test is question 1
-- [x] Draft and stress test: of the leading option; the draft's path in the report — two drafts in `device-support-growth.draft/`, both run
-- [x] Bias check: findings in the log and the report; or "not independent" — *Independent checks (round 2)*
-- [x] Rejection check: findings in the log and the report; verdicts corrected — *Independent checks (round 2)*; verdicts corrected
-- [x] Ranking change: recorded — 9 to 7 on the frontier; in *Rounds*
-- [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings — frontier overview in three versions, no recommendation by the user's choice of deliverable
-- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — 7, 8, 9 and the spike's go-ahead
-- [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked
+- [x] Log (first round): its path in the report; new or resumed, and what was outdated — n/a: resumed log, no first round
+- [x] Problem (first round): confirmed by the user (the line in *Problem*) — n/a: the line stands
+- [x] Scope: split, widened or unchanged — widened by the user on 2026-12-28 to every open point of the split server (`server-architecture.unsettled.md`)
+- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — n/a: none new; the user's answers are recorded in the rounds file as they come
+- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — n/a: none replaced
+- [x] Written requirements: evidence found for each (commit, decision log) — n/a: none new
+- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — asked: the walk-through's questions are the open points themselves
+- [x] Options: added, by the categories of Phase 3 — n/a: no research round; the options and their weighing are in `open-points.proposals.md` and `first-step-call-map.proposal.md`
+- [x] Searches: recorded in the round's entry; or "no web search", said in the report — no web search
+- [x] Deciding claims: cross-checked against a second source, or marked unverified — both proposal documents were checked against the code by the session "EtherCAT architecture explanation"; what it could not confirm is marked in them
+- [x] Matrix: updated — n/a: the matrix is of the device interface, which is not asked about
+- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared) — n/a: no research round; the options and their weighing are in `open-points.proposals.md` and `first-step-call-map.proposal.md`
+- [x] Harms: scenarios for the leading option — in the proposal documents, per point ("To know", "What changes for today's application")
+- [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report — n/a: nothing is built from an answer before the user's final review of the draft
+- [x] Draft and stress test: of the leading option; the draft's path in the report — `split-architecture.draft/`, 902 tests on 2026-12-28
+- [x] Bias check: findings in the log and the report; or "not independent" — not independent: the explanation session's check stands in for it, and it knew the proposals
+- [x] Rejection check: findings in the log and the report; verdicts corrected — as the line above; its corrections are worked into both documents
+- [x] Ranking change: recorded — n/a: no ranking
+- [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings — given in the chat with each proposal document
+- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last — about 40, in rounds of three with remarks last, on the user's "Use the question tool to walk me through all questions including the review items"
+- [x] Pushback: if the user picked a worse option, asked what makes it better — done per answer where it applies
 
 ## Decision
 
@@ -1084,6 +1085,12 @@ Decision checklist:
 - [ ] Review: in open chat; nothing implemented before it
 
 ## Rounds
+
+- Walk-through (2026-12-28): the user asked to be led through all open questions of the split server and the
+  review items by the question tool, "however many questions that takes". The questions come from
+  `server-architecture.unsettled.md`, `open-points.proposals.md` and `first-step-call-map.proposal.md`; the
+  answers are recorded in `device-support-growth.rounds.md`. No requirement, cell or verdict of this log
+  changed.
 
 - After the redraft (2026-12-14): the spike rebuilt with A4 and U1 (one binder), S1, S2 and U2 on the user's
   "redraft the spike with all four" (*The redraft*). No requirement, cell or verdict changed; scoring it is open

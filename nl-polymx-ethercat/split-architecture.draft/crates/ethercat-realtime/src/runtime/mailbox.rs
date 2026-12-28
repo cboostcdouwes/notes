@@ -71,8 +71,7 @@ impl<M: BusMailbox> MailboxServer<M> {
                         }
                         None => self.bus.sdo_read(device, index, sub),
                     };
-                    // The requester may have given up waiting; its reply then has no reader.
-                    let _ = request.reply.send(reply);
+                    (request.answered)(reply);
                     served = Served::Something;
                 }
                 Err(TryRecvError::Empty) => return served,

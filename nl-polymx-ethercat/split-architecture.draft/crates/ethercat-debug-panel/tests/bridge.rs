@@ -347,6 +347,80 @@ async fn a_level_is_not_toggled_for_a_page_whose_stream_is_not_open() {
     bench.end().await;
 }
 
+/// How many readings of `target` a page's stream tells within `window`.
+async fn told_within(events: &mut Events, target: &str, window: Duration) -> usize {
+    let mut told = 0;
+    let counting = async {
+        loop {
+            if let (name, readings) = events.next().await
+                && name == "readings"
+            {
+                told += readings.as_array().unwrap().iter().filter(|one| one["target"] == target).count();
+            }
+        }
+    };
+    let _ = timeout(window, counting).await;
+    told
+}
+
+#[tokio::test]
+async fn a_page_is_told_a_target_no_more_often_than_it_asked() {
+    let bench = Bench::lamps(PanelOptions::default());
+    let mut events = bench.events().await;
+    let page = events.next_named("page").await["page"].clone();
+    // A lamp that changes far more often than the page will ask to be told.
+    let toggle = json!({ "page": page, "target": LONE, "every_ms": 10 });
+    assert_eq!(bench.post("/api/stand_in", toggle).await.0, StatusCode::OK);
+    events.until("readings", LONE, |value| value["digital"] == true).await;
+
+    let (window, at_most_every) = (Duration::from_millis(900), Duration::from_millis(400));
+    let asked = json!({ "page": page, "at_most_every_ms": at_most_every.as_millis() as u64 });
+    assert_eq!(bench.post("/api/rate", asked.clone()).await, (StatusCode::OK, json!({ "at_most_every_ms": asked["at_most_every_ms"] })));
+    // What was under way at the old rate is told first.
+    told_within(&mut events, LONE, Duration::from_millis(100)).await;
+    let told = told_within(&mut events, LONE, window).await;
+    // One reading at once where the readings are followed anew, and one per interval after it.
+    let at_most = 2 + (window.as_millis() / at_most_every.as_millis()) as usize;
+    assert!((1..=at_most).contains(&told), "{told} readings in {window:?}");
+    bench.end().await;
+}
+
+#[tokio::test]
+async fn a_rate_outside_what_a_page_may_ask_for_is_refused() {
+    let options = PanelOptions::default();
+    let slowest = options.freshness_every.as_millis() as u64;
+    let bench = Bench::lamps(options);
+    let mut events = bench.events().await;
+    let page = events.next_named("page").await["page"].clone();
+    for at_most_every_ms in [0, slowest + 1] {
+        let (status, answer) = bench.post("/api/rate", json!({ "page": page, "at_most_every_ms": at_most_every_ms })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{at_most_every_ms}");
+        assert_eq!(answer["outcome"], "failed");
+    }
+    assert_eq!(bench.post("/api/rate", json!({ "page": page, "at_most_every_ms": slowest })).await.0, StatusCode::OK);
+    bench.end().await;
+}
+
+#[tokio::test]
+async fn a_rate_is_not_set_for_a_page_whose_stream_is_not_open() {
+    let bench = Bench::lamps(PanelOptions::default());
+    let (status, answer) = bench.post("/api/rate", json!({ "page": 4711, "at_most_every_ms": 50 })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(answer["outcome"], "failed");
+    bench.end().await;
+}
+
+#[tokio::test]
+async fn the_description_states_the_rate_a_page_starts_at_and_the_slowest_it_may_ask_for() {
+    let options = PanelOptions { at_most_every: Duration::from_millis(35), ..PanelOptions::default() };
+    let (starts_at, slowest) = (options.at_most_every, options.freshness_every);
+    let bench = Bench::lamps(options);
+    let description = bench.description().await;
+    assert_eq!(description["at_most_every_ms"], starts_at.as_millis() as u64);
+    assert_eq!(description["at_most_every_ms_highest"], slowest.as_millis() as u64);
+    bench.end().await;
+}
+
 fn kept_object(data: &[u8]) -> Value {
     json!({ "device": LIGHTS_DRIVE, "index": KEPT_OBJECT.0, "subindex": KEPT_OBJECT.1, "data": data })
 }

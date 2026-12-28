@@ -1,6 +1,6 @@
 mod common;
 
-use common::{clamp, clamp_ring};
+use common::{EL2008, clamp, clamp_ring};
 use ethercat_port::MailboxError;
 use ethercat_realtime::*;
 use std::time::{Duration, Instant};
@@ -71,6 +71,79 @@ fn the_mailbox_reads_sdos_outside_the_cycle() {
         .recv()
         .unwrap();
     assert_eq!(nowhere, Err(MailboxError::NoSuchDevice));
+    cycle.stop();
+    cycle.join();
+}
+
+/// An object the device under [`KeepsAnObject`] does not have.
+const KEPT: (u16, u8) = (0x2000, 1);
+
+/// A simulated device that keeps what is written to [`KEPT`] and gives it back on a read.
+struct KeepsAnObject {
+    device: Box<dyn SimDevice>,
+    kept: Vec<u8>,
+}
+
+impl SimDevice for KeepsAnObject {
+    fn identity(&self) -> Identity {
+        self.device.identity()
+    }
+
+    fn image_sizes(&self) -> (usize, usize) {
+        self.device.image_sizes()
+    }
+
+    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
+        match (index, sub) == KEPT {
+            true => Ok(self.kept.clone()),
+            false => self.device.sdo_read(index, sub),
+        }
+    }
+
+    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
+        match (index, sub) == KEPT {
+            true => Ok(self.kept = data.to_vec()),
+            false => self.device.sdo_write(index, sub, data),
+        }
+    }
+
+    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
+        self.device.exchange(outputs, inputs, period);
+    }
+}
+
+/// The clamp running, with a device at [`EL2008`] that keeps an object.
+fn started_with_a_kept_object() -> (ethercat_port::Port, CycleThread) {
+    let config = clamp();
+    let mut ring = clamp_ring();
+    let device = ring.remove(usize::from(EL2008));
+    ring.insert(usize::from(EL2008), Box::new(KeepsAnObject { device, kept: Vec::new() }));
+    let (bus, _sim) = SimBus::with_ring(ring, config.period());
+    start(config, bus, RealtimeConfig::default()).unwrap()
+}
+
+#[test]
+fn the_mailbox_writes_an_object_outside_the_cycle_and_answers_with_no_bytes() {
+    let (port, cycle) = started_with_a_kept_object();
+    let data = vec![7, 9];
+    let written = port.mailbox.sdo_write(EL2008, KEPT.0, KEPT.1, data.clone()).unwrap().recv().unwrap();
+    assert_eq!(written, Ok(Vec::new()));
+    let read_back = port.mailbox.sdo_read(EL2008, KEPT.0, KEPT.1).unwrap().recv().unwrap();
+    assert_eq!(read_back, Ok(data));
+    cycle.stop();
+    cycle.join();
+}
+
+#[test]
+fn a_write_the_device_refuses_or_that_has_no_device_is_answered_with_why() {
+    let (port, cycle) = started_with_a_kept_object();
+    // The device's identity is not written.
+    let refused = port.mailbox.sdo_write(EL2008, 0x1018, 2, vec![0]).unwrap().recv().unwrap();
+    assert_eq!(refused, Err(MailboxError::Abort(ABORT_READ_ONLY)));
+    let nowhere = port.mailbox.sdo_write(42, KEPT.0, KEPT.1, vec![0]).unwrap().recv().unwrap();
+    assert_eq!(nowhere, Err(MailboxError::NoSuchDevice));
+    let kept = port.mailbox.sdo_read(EL2008, KEPT.0, KEPT.1).unwrap().recv().unwrap();
+    assert_eq!(kept, Ok(Vec::new()));
     cycle.stop();
     cycle.join();
 }

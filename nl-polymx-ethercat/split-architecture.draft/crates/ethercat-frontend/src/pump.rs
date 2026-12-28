@@ -189,7 +189,8 @@ fn described(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<
     }
 }
 
-/// Starts the pump thread, which runs until the realtime part ends. `targets` are the
+/// Starts the pump thread, which runs until the realtime part ends: the front end has no stop
+/// of its own, and its clients' messages end when the pump does. `targets` are the
 /// machine's abstractions; they follow the machine's own targets in the description clients
 /// get, which shows what each is made of as its parts.
 pub fn start(

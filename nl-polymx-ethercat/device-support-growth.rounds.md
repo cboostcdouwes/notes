@@ -2810,3 +2810,89 @@ edits is run by the fork that builds the time measurements, before its own chang
 rate in the debug panel?" Answered: the rate is the panel's start argument `--at-most-every-ms` (default 100),
 with no control in the page. The open points sorted by Claude into: finished without the user, a proposal
 for the user to decide, and only the user or the hardware.
+
+**The cycle's times built (2026-12-28).** By a fork. Before its change it ran the suite on Claude's edits
+(drawing moved, lights limited): they did not compile as tests, from an ambiguous comparison the new
+dev-dependency caused and an unused import in `polymx-machine/tests/machine.rs`; fixed by the fork, then 895
+passed. After its build, run again by Claude: 902 passed, 0 failed, 1 ignored. Built: `bus.cycle_time`,
+`bus.cycle_longest`, `bus.wake_late_longest`, `bus.exchange_longest`; a task in `ethercat-server` that logs
+missed deadlines at most once a second with their count and the cycle's times (58 lines, no new thread, the
+cycle thread logs nothing); the panel's header shows `bus.cycle_longest` as its one time. The cycle's own
+targets are nine, so every other id moved up by four. Claude shortened the lift's carriage in PolyMX's
+drawing, which lay over the sled's box at height 0. The simulated server the user tests with is the build
+from before the times.
+
+**The user (2026-12-28):** "Make the default update rate 20ms." On the points Claude can finish alone: "Go
+ahead." On the points Claude can work out as proposals: "Go ahead, keep a focus on simplicity and elegance."
+On restarting the simulated server on the new build: "yes". On an update-rate control in the page: "yes,
+that would probably be nice".
+
+**The user (2026-12-28):** "How was the sled acceleration and speed determined?" Answered: both are 0.0.5's
+`axis.toml` values (`speed_max_uu`, `accel_max_uu`), converted by `polymx-translate` into the sled's limits;
+the axis's move settings start at those maxima, where in 0.0.5 a move carried its own. Recorded as a review
+point and as proposal 15.
+
+**Proposals written (2026-12-28):** `open-points.proposals.md`, fifteen points, by Claude; the first step's
+call map is being written by a fork into `first-step-call-map.proposal.md`. Sent to the session "EtherCAT
+architecture explanation" for its check. None is decided.
+
+**The explanation session's check of the proposals (2026-12-28).** Fine as written: condition marker, boot id
+and unit, fault code table, out-of-range direction. Corrected: the front end already tells a follower what
+differs from what it was told last at every update, so a full events queue needs only a log line (Claude had
+told the user a follower "can miss a change without knowing"; wrong for a value, true only for a change and
+its return); the answer to a group does not say which command was rejected; `--describe` needs the
+description put together without a ring; a move-settings change alters a settled rule and leaves the light
+lift without settings; 0.0.5 listens on every address by default, so "local and SSH" changes how it is used.
+All findings are worked into `open-points.proposals.md`, now fourteen points (group rejection and unknown
+target became one). The session will take proposals into its overview only once decided.
+
+
+**The first step's call map written (2026-12-28).** By a fork: `first-step-call-map.proposal.md`. 0.0.5's
+proto files hold 9 services and 47 calls: 34 a rename onto the handle, 5 need code in the PolyMX layer, 8
+dropped. Twelve gaps and five questions for the user are in the document. Not read in full: the handlers of
+`Safety`, `Diagnostics` and `Faults`. Found inconsistent: the decision of 2026-12-23 (no block for a quiet
+client in the first step) against the translation, which always writes `Supervision`. Sent to the
+explanation session for its check.
+
+**The user (2026-12-28):** "The operator interface and electrical cabinet are at the other side of the sled
+than what the schematic depicts, it should probably be flipped." Done by Claude: the rail part of PolyMX's
+drawing is mirrored, so the view is from the side of the operator panel and the cabinet, with the start at
+the right and the load end and the flipper at the left; the sled travels to the left. The boxes under the
+rail are unchanged. Checked by rendering the drawing alone; the panel the user tests with is restarted with it.
+
+**The explanation session's check of the call map (2026-12-28).** The sorting holds. Five things would change
+what PolyMX's application does today and were missing or stated too lightly: 0.0.5 lowers a speed above the
+maximum where the draft rejects it, and production asks for 1239 mm/s against a maximum of 1000; a receipt
+without owned outputs silences the client's loss detection, which three nodes fault on; a Stop during the
+wait in `Home`; gRPC status codes that make the client block all later commands; closing a session changing
+outputs once the fallback block is there. Several rows need correcting (`LightLift.Disable` in motion, the
+safety blocks on a dead ring, the stop record before any stop, `Diagnostics.Read`). Passed to the fork that
+wrote the map, to verify against the code and revise.
+
+**The call map revised (2026-12-28).** By its fork, after checking the explanation session's findings against
+the code: confirmed are the lowered speeds, the empty receipt silencing loss detection, the status codes, the
+fallback block's effects, a disable in motion, the safety blocks on a dead ring, the stop record before a
+stop. Not confirmed: a Stop during the wait in `Home` (it follows from the proposed wait, there is no code),
+the slide node's 5 s timeout, what each node does on loss. Nothing was found wrong. The document has a list
+"What changes for today's application" before its table and seven questions for the user.
+
+**The user (2026-12-28):** on the call map's "the port's mailbox reads dictionary objects only": "I meant it
+to have full control over the machine, is that currently not the case?" And: "Use the question tool to walk
+me through all questions including the review items, split it up into questions that have fairly simple
+answers, however many questions that takes." Answered: the mailbox reads and writes any object of a device's
+dictionary, on a server started for debugging, and nothing else of a device: no registers of its EtherCAT
+controller (what 0.0.5's `Diagnostics.Read` returns), no change of its state, no EEPROM or firmware. The
+answers to the questions follow below as they come.
+
+### The walk-through's answers (2026-12-28, by the question tool)
+
+1. Display groups for PolyMX's targets without one: "Rule plus device key" (a function block's name is its
+   signals' group; `group` also on a device).
+2. A refusal names its function block: "Name over gRPC".
+3. Which command of a group was rejected, and an unknown name: "Only which command" (an unknown name keeps
+   failing the call).
+4. The torque's unit text: "It should probably be a percent with decimals."
+5. Access to a production machine: "Every address during development (0.0.0.0:port), local only + SSH
+   during production (127.0.0.1:port). It will be handled during the release process with docker, keep the
+   general command line for now."
+6. A watch-only start argument for the debug panel: "No".

@@ -6,14 +6,13 @@ use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
 use derive_setters::Setters;
 use ethercat_frontend::{Clients, Message, NotGiven};
-use ethercat_port::{MailboxError, SdoReply, TargetId};
+use ethercat_port::{Mailbox, MailboxError, TargetId};
 use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
 use std::pin::{Pin, pin};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tonic::{Request, Response, Status};
 
 /// The call metadata that carries the version of the interface a client was written for.
@@ -95,17 +94,24 @@ fn failure(error: MailboxError) -> proto::object_reply::Is {
     }
 }
 
-/// The reply of a transfer the mailbox thread was asked for, waited for off the async threads.
-async fn transferred(asked: Result<Receiver<SdoReply>, MailboxError>) -> Response<proto::ObjectReply> {
-    let reply = match asked {
-        Ok(reply) => tokio::task::spawn_blocking(move || reply.recv()).await,
-        Err(not_queued) => Ok(Ok(Err(not_queued))),
-    };
-    let is = match reply {
-        Ok(Ok(Ok(data))) => proto::object_reply::Is::Data(data),
-        Ok(Ok(Err(error))) => failure(error),
-        // No reply will come: the mailbox thread ended, or this server is shutting down.
-        Ok(Err(_)) | Err(_) => failure(MailboxError::Closed),
+/// One transfer by the mailbox thread, waited for without a thread: the call is woken by the
+/// reply.
+async fn transferred(
+    mailbox: &Mailbox,
+    (device, index, subindex): (u16, u16, u8),
+    write: Option<Vec<u8>>,
+) -> Response<proto::ObjectReply> {
+    let (answered, answer) = oneshot::channel();
+    // A call that was cancelled meanwhile has no reader for the reply.
+    let answered = move |reply| drop(answered.send(reply));
+    let is = match mailbox.transfer(device, index, subindex, write, Box::new(answered)) {
+        Err(not_queued) => failure(not_queued),
+        Ok(()) => match answer.await {
+            Ok(Ok(data)) => proto::object_reply::Is::Data(data),
+            Ok(Err(error)) => failure(error),
+            // No reply will come: the mailbox thread ended.
+            Err(_) => failure(MailboxError::Closed),
+        },
     };
     Response::new(proto::ObjectReply { is: Some(is) })
 }
@@ -271,14 +277,14 @@ impl Machine for MachineService {
 
     async fn read_object(&self, request: Request<proto::ObjectRequest>) -> Result<Response<proto::ObjectReply>, Status> {
         let of = request.into_inner();
-        let (device, index, subindex) = self.object(of.device, of.index, of.subindex)?;
-        Ok(transferred(self.clients.mailbox().sdo_read(device, index, subindex)).await)
+        let object = self.object(of.device, of.index, of.subindex)?;
+        Ok(transferred(self.clients.mailbox(), object, None).await)
     }
 
     async fn write_object(&self, request: Request<proto::ObjectWrite>) -> Result<Response<proto::ObjectReply>, Status> {
         commanding(&request)?;
         let of = request.into_inner();
-        let (device, index, subindex) = self.object(of.device, of.index, of.subindex)?;
-        Ok(transferred(self.clients.mailbox().sdo_write(device, index, subindex, of.data)).await)
+        let object = self.object(of.device, of.index, of.subindex)?;
+        Ok(transferred(self.clients.mailbox(), object, Some(of.data)).await)
     }
 }

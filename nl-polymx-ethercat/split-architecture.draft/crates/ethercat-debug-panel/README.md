@@ -20,6 +20,8 @@ On the simulated PolyMX nothing confirms the flipper up, so the sled takes no mo
 - `--listen IP:PORT`: what the page is served on. The default reaches this computer only.
   **The page has no login**: whoever reaches the address can command the machine.
 - `--schematic FILE`: a drawing of the machine, see below.
+- `--at-most-every-ms MS`: the least time between two readings of one target that a page starts
+  with; the page can pick another.
 
 The page and everything it loads are inside the program. It fetches nothing from another
 computer, and the page's content policy lets only its own script run.
@@ -54,6 +56,10 @@ level with its switch and a ⟳ that starts and stops its toggling. The page kee
 per machine name, what is pinned and which groups the person shut; the view is kept in the
 address, so a reload or a link opens the same one.
 
+The list beside the filter sets how often this page takes a target's reading: from the cycle's
+period, below which nothing changes, to the interval at which the program sends every reading
+anyway. It holds for this page only and is kept in the browser per machine name.
+
 An axis with travel limits moves by its travel bar: a click on the bar, or a press released
 elsewhere on it, gives a move to that place, which is shown at the pointer while it is held;
 `Esc` gives it up. The limit at each end of the bar is a button that moves the axis to that end.
@@ -81,8 +87,9 @@ An SVG file, drawn in any editor. An element shows a target by naming it:
 | `data-unit="none"` | a `<text>` with `data-target` | Show the value without its unit. |
 
 The whole of a named element takes the click, also where the drawing leaves it unfilled. A group
-(`<g>`) names a target as any element does: everything drawn in it then takes the click, and the
-fill or stroke the page sets reaches what in the group has none of its own. So a symbol and its
+(`<g>`) names a target as any element does: the whole box around what is drawn in it then takes
+the click, also between its shapes, and the fill or stroke the page sets reaches what in the group
+has none of its own. So a symbol and its
 label go in one group that names the target, and a click on the label is a click on the symbol.
 
 What the page does with a named element, by the target's kind:
@@ -126,6 +133,7 @@ without its enum's prefix.
 - `POST /api/commands`: `{"commands":[{"target":"Lamp","value":{"digital":true}}]}`, answered at
   the group's outcome: `applied`, `rejected`, `not_given` or `failed`, with `by`, `reason` and `why`.
 - `POST /api/stand_in`: `{"page":1,"target":"Heartbeat","every_ms":100}`; 0 stops.
+- `POST /api/rate`: `{"page":1,"at_most_every_ms":50}`; the page's readings are followed anew.
 - `POST /api/object/read`, `/api/object/write`: `{"device":0,"index":24701,"subindex":2,"data":[1,0]}`.
 - `GET /api/schematic`: the drawing.
 
