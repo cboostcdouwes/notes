@@ -7,8 +7,10 @@ publish.workspace = true
 
 [features]
 default = ["ethercrab"]
-# The real ring, for `--interface`. Off, a server runs on a simulated ring only.
+# The real ring, for `--interface`.
 ethercrab = ["ethercat-realtime/ethercrab"]
+# The machine's ring simulated, for `--sim`. Off, a server refuses `--sim`.
+simulated-ring = ["ethercat-realtime/simulated-ring", "ethercat-machine-file/simulated-ring"]
 
 [dependencies]
 ethercat-port.workspace = true
@@ -22,3 +24,7 @@ thiserror.workspace = true
 # The runtime the gRPC interface is served on, with the timer `serve` bounds its end with, and
 # the signals that end it.
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "time"] }
+
+[dev-dependencies]
+# The tests' machine: terminals, and their simulated devices for a ring a machine supplies.
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }

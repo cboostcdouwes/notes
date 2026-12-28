@@ -6,7 +6,7 @@
 //! carries the quality in bits 2-3 and is set by the test as a whole.
 
 use crate::ilr1040::{SETTINGS, STATUS_OCTET};
-use crate::{SimIoLinkSensor, pd_octets};
+use crate::{Ilr1040, SimIoLinkSensor, SimulatedSensor, pd_octets};
 use std::time::Duration;
 
 pub struct SimIlr1040 {
@@ -44,5 +44,11 @@ impl SimIoLinkSensor for SimIlr1040 {
         process_data.fill(0);
         process_data[..4].copy_from_slice(&self.distance.to_be_bytes());
         process_data[STATUS_OCTET] = self.status;
+    }
+}
+
+impl SimulatedSensor for Ilr1040 {
+    fn simulated(&self) -> Box<dyn SimIoLinkSensor> {
+        Box::new(SimIlr1040::new())
     }
 }

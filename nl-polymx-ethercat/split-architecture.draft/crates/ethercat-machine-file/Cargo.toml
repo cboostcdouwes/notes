@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[features]
+# A machine file's simulated ring, from the simulated devices its device families offer.
+simulated-ring = ["ethercat-realtime/simulated-ring"]
+
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime = { workspace = true, features = ["machine-file"] }
@@ -15,4 +19,6 @@ thiserror.workspace = true
 
 
 [dev-dependencies]
-ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+# The tests run machine files on their simulated rings.
+ethercat-machine-file = { path = ".", features = ["simulated-ring"] }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }

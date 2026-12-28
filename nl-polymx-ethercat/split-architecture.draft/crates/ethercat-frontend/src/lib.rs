@@ -18,4 +18,4 @@ mod pump;
 pub mod targets;
 
 pub use client::{Client, ClientLimits, Clients, Message, NotGiven};
-pub use pump::start;
+pub use pump::{StartError, start};

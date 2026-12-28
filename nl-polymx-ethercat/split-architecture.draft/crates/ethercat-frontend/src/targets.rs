@@ -9,6 +9,14 @@ pub trait FrontTarget: Send + Sync {
     /// How clients see it: its name, kind, limits and unit.
     fn info(&self) -> TargetInfo;
 
+    /// The targets it is made of, such as the two axes of a lift. The description clients get
+    /// shows each as a part of this target, so a display can fold them under it; they stay
+    /// targets a client reads and commands as before. A target can be a part of one target
+    /// only.
+    fn made_of(&self) -> Vec<TargetId> {
+        Vec::new()
+    }
+
     /// The machine's commands that carry out a command to this target, taken by one cycle
     /// together, or why it is refused before anything is sent. Runs on the caller's thread,
     /// with the readings of the latest published state, which can be one period old.

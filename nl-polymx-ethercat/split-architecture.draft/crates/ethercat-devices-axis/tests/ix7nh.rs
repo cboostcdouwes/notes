@@ -11,14 +11,15 @@ use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, CommandId, Direction, Limits, Outcome, Quantity, Reading,
     Reason, TargetInfo, TargetKind, Value, axis_condition,
 };
-use ethercat_machine_file::{Families, LoadError, Machine};
-use ethercat_realtime::functions::utility::{fallback, move_profile};
+use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
+use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
 use ethercat_realtime::{
     AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Scale, Side,
     SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::num::{NonZeroI32, NonZeroU32};
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 #[global_allocator]
@@ -2683,3 +2684,190 @@ fn after_a_toggle_an_axis_the_block_stopped_takes_a_move_again() {
     });
 }
 
+
+// -- an axis under an actuator that lowers into its path --
+
+const PROTECTION: &str = "SlideUnderPress";
+const BYPASS: &str = "SlideUnderPress.bypass";
+/// The press above the slide's path: the input that is on while it is up, on the slide's input
+/// terminal, and the level that lowers it.
+const PRESS_UP: &str = "PressUp";
+const PRESS_UP_CHANNEL: u8 = 1;
+const PRESS_DOWN: &str = "PressDown";
+/// Where the slide is partly under the press, in millimetres.
+const PARTLY_UNDER_MM: RangeInclusive<i32> = 200..=300;
+
+/// The keys of the protection's block in a machine file.
+fn protection_keys(partly_under: RangeInclusive<i32>, confirms_clear: &str) -> String {
+    let (from, to) = (partly_under.start(), partly_under.end());
+    format!(
+        "axis = \"Slide\"\npartly_under = {{ from = {from}, to = {to} }}\nlowers = \"{PRESS_DOWN}\"\nconfirms_clear = \"{confirms_clear}\"\n"
+    )
+}
+
+/// The slide's configuration with the press, and the protection of the two against each other
+/// as a function block of the machine file, with these keys.
+fn under_a_press_with(keys: &str) -> Config {
+    let wired = format!("{SLIDE}\n[signal.{PRESS_UP}]\ndevice = {DOOR}\nchannel = {PRESS_UP_CHANNEL}\n");
+    let mut config = config(&wired);
+    let _lowers = config.virtual_signal(PRESS_DOWN, false).client_writable();
+    let with_the_block = format!("{wired}\n[function.{PROTECTION}]\ntype = \"collision_protection\"\n{keys}");
+    let file = Machine::parse(&with_the_block).expect("the file reads");
+    file.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
+    config
+}
+
+fn under_a_press(partly_under: RangeInclusive<i32>, confirms_clear: &str) -> Config {
+    under_a_press_with(&protection_keys(partly_under, confirms_clear))
+}
+
+fn set_press_up(rig: &mut Rig, up: bool) {
+    rig.sim.with_device::<SimTerminal, _>(DOOR, |terminal| terminal.set_input(PRESS_UP_CHANNEL, up));
+    rig.steps(2);
+}
+
+/// Powered and not homed, under the press, which is not confirmed up.
+fn under_the_press() -> Rig {
+    started_with(under_a_press(PARTLY_UNDER_MM, PRESS_UP), |_| ())
+}
+
+/// Homed, with the press confirmed up.
+fn homed_under_the_press() -> Rig {
+    let mut rig = under_the_press();
+    set_press_up(&mut rig, true);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    rig
+}
+
+/// Sends the slide to a position and waits until it stands there.
+fn stand_at(rig: &mut Rig, position_mm: i32) {
+    assert_eq!(command(rig, move_to(position_mm, 100)), Some(Outcome::Applied));
+    rig.step_until("the slide stands there", 2000, |rig| {
+        axis(rig).state == AxisState::Idle && axis(rig).position == position_mm
+    });
+}
+
+fn lower_the_press(rig: &mut Rig) -> Option<Outcome> {
+    rig.command(PRESS_DOWN, Value::Digital(true))
+}
+
+fn refused_by_the_protection(rig: &Rig, outcome: Option<Outcome>) -> bool {
+    let block = rig.function(PROTECTION);
+    matches!(outcome, Some(Outcome::Rejected(Reason::Refused { function, .. })) if function == block)
+}
+
+#[test]
+fn an_actuator_is_lowered_while_the_axis_stands_clear_of_it() {
+    let mut rig = homed_under_the_press();
+    stand_at(&mut rig, PARTLY_UNDER_MM.start() - 1);
+    assert_eq!(lower_the_press(&mut rig), Some(Outcome::Applied));
+}
+
+#[test]
+fn an_actuator_is_not_lowered_while_the_axis_stands_partly_under_it() {
+    for partly_under in [*PARTLY_UNDER_MM.start(), *PARTLY_UNDER_MM.end()] {
+        let mut rig = homed_under_the_press();
+        stand_at(&mut rig, partly_under);
+        let lowered = lower_the_press(&mut rig);
+        assert!(refused_by_the_protection(&rig, lowered), "at {partly_under}: {lowered:?}");
+        assert_eq!(rig.reading(PRESS_DOWN).value, Value::Digital(false));
+    }
+}
+
+#[test]
+fn an_actuator_is_not_lowered_while_the_axis_moves() {
+    let mut rig = homed_under_the_press();
+    // A move that ends before the slide is under the press.
+    assert_eq!(command(&mut rig, move_to(PARTLY_UNDER_MM.start() - 1, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    let lowered = lower_the_press(&mut rig);
+    assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+#[test]
+fn an_actuator_is_not_lowered_while_the_position_of_the_axis_is_not_known() {
+    let mut rig = under_the_press();
+    assert_eq!(axis(&rig).state, AxisState::NotHomed);
+    let lowered = lower_the_press(&mut rig);
+    assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+#[test]
+fn a_command_that_makes_the_axis_move_is_refused_while_the_actuator_is_not_confirmed_clear() {
+    let mut rig = homed_under_the_press();
+    set_press_up(&mut rig, false);
+    for moving in [move_to(100, 100), AxisCommand::Home.into()] {
+        let moved = command(&mut rig, moving);
+        assert!(refused_by_the_protection(&rig, moved), "{moving:?}: {moved:?}");
+    }
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+}
+
+#[test]
+fn an_axis_that_moves_is_stopped_when_the_actuator_is_no_longer_confirmed_clear() {
+    let mut rig = homed_under_the_press();
+    let far = PARTLY_UNDER_MM.start() - 1;
+    assert_eq!(command(&mut rig, move_to(far, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    set_press_up(&mut rig, false);
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert!(axis(&rig).position < far, "{}", axis(&rig).position);
+    assert_eq!(axis(&rig).target, None);
+}
+
+#[test]
+fn while_the_bypass_is_on_the_axis_moves_and_the_actuator_is_lowered_whatever_the_two_read() {
+    let mut rig = under_the_press();
+    assert_eq!(rig.command(BYPASS, Value::Digital(true)), Some(Outcome::Applied));
+    // The press is not confirmed up: the slide is homed and moved all the same.
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    stand_at(&mut rig, *PARTLY_UNDER_MM.start());
+    assert_eq!(lower_the_press(&mut rig), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_bypass_that_is_on_shows_as_a_condition_of_the_axis() {
+    let mut rig = under_the_press();
+    let condition = format!("Slide.{PROTECTION_BYPASSED}");
+    let description = &rig.port.description;
+    let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
+    let described = &description.targets[usize::from(description.target(&condition).unwrap())];
+    // As a condition the slide's own driver declares.
+    let of_the_driver = format!("Slide.{}", axis_condition::DRIVE_FAULT);
+    let of_the_driver = &description.targets[usize::from(description.target(&of_the_driver).unwrap())];
+    let tied = |target: &TargetInfo| (target.kind, target.origin, target.device, target.part_of);
+    assert_eq!(tied(described), tied(of_the_driver));
+    assert_eq!(described.device, slide.device);
+
+    assert_eq!(rig.reading(&condition).value, Value::Digital(false));
+    assert_eq!(rig.command(BYPASS, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.reading(&condition).value, Value::Digital(true));
+    assert_eq!(rig.command(BYPASS, Value::Digital(false)), Some(Outcome::Applied));
+    assert_eq!(rig.reading(&condition).value, Value::Digital(false));
+}
+
+#[test]
+fn a_protection_whose_stretch_ends_before_it_starts_stops_the_start() {
+    #[allow(clippy::reversed_empty_ranges)]
+    let backwards = *PARTLY_UNDER_MM.end()..=*PARTLY_UNDER_MM.start();
+    let error = start_on(under_a_press(backwards, PRESS_UP), |_| ()).err().expect("the start refuses");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn a_protection_without_its_stretch_stops_the_start() {
+    let keys = protection_keys(PARTLY_UNDER_MM, PRESS_UP);
+    let without: String = keys.lines().filter(|key| !key.starts_with("partly_under")).map(|key| format!("{key}\n")).collect();
+    assert_ne!(without, keys);
+    let error = start_on(under_a_press_with(&without), |_| ()).err().expect("the start refuses");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}
+
+#[test]
+fn a_protection_that_names_an_input_the_machine_lacks_stops_the_start() {
+    let unwired = under_a_press(PARTLY_UNDER_MM, "PressUpp");
+    let error = start_on(unwired, |_| ()).err().expect("the start refuses");
+    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+}

@@ -90,13 +90,15 @@ pub(crate) struct AxisParts {
 pub(crate) const EXCHANGE_FAILED: usize = 0;
 pub(crate) const FAILED_EXCHANGES: usize = 1;
 pub(crate) const OVERRUNS: usize = 2;
-pub(crate) const FUNCTIONS_MAX: usize = 3;
+pub(crate) const FUNCTIONS_TIME: usize = 3;
+pub(crate) const FUNCTIONS_LONGEST: usize = 4;
 /// In the order of the indexes above: name, kind, first value, unit.
-const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); 4] = [
+const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); 5] = [
     (bus_target::EXCHANGE_FAILED, TargetKind::DigitalIn, Value::Digital(false), None),
     (bus_target::FAILED_EXCHANGES, TargetKind::NumberIn, Value::Number(0), None),
     (bus_target::OVERRUNS, TargetKind::NumberIn, Value::Number(0), None),
-    (bus_target::FUNCTIONS_MAX, TargetKind::NumberIn, Value::Number(0), Some("us")),
+    (bus_target::FUNCTIONS_TIME, TargetKind::Measurement, Value::Measurement(Some(0.0)), Some("us")),
+    (bus_target::FUNCTIONS_LONGEST, TargetKind::Measurement, Value::Measurement(Some(0.0)), Some("us")),
 ];
 
 pub struct Config {

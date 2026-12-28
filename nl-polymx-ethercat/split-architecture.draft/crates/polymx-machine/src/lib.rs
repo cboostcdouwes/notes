@@ -1,6 +1,6 @@
 //! What a machine brings to the generic server: which device models it composes
 //! ([`families`]), which function block types its file may name ([`function_block_types`]),
-//! and its machine file. The machine file here is not written by hand: [`translate`] builds it
+//! its abstractions ([`light_lift`]), and its machine file. The machine file here is not written by hand: [`translate`] builds it
 //! from the 0.0.5 server's three files, so the machine is described once. The file states the
 //! axes' units, scales, limits and setup, and the machine's function blocks; nothing of them
 //! is in this code.
@@ -9,14 +9,16 @@
 
 #![forbid(unsafe_code)]
 
-use ethercat_devices_beckhoff::{
-    Ek1960Factory, El6224Factory, SimEk1960, SimEl6224, SimTerminal, Terminals,
-};
-use ethercat_devices_iolink::{Ilr1040, SimIlr1040, SimIoLinkSensor};
-use ethercat_devices_axis::ecomodul::{self, EcomodulFactory, SimEcomodul};
-use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory, SimIx7nh};
-use ethercat_machine_file::{Families, FunctionBlockTypes, Machine};
-use ethercat_realtime::{Homing, SimDevice};
+mod light_lift;
+
+pub use light_lift::{LIGHT_LIFT, light_lift};
+
+use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
+use ethercat_devices_iolink::Ilr1040;
+use ethercat_devices_axis::ecomodul::{self, EcomodulFactory};
+use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory};
+use ethercat_machine_file::{Families, FunctionBlockTypes};
+use ethercat_realtime::Homing;
 use toml::{Table, Value};
 
 /// Every device model the machine's file may name.
@@ -40,44 +42,6 @@ pub const PERIOD_US: u64 = 10_000;
 /// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
 /// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
 const QUIET_MS: i64 = 200;
-
-/// The machine's hardware, simulated: one device per ring position the machine file declares.
-pub fn simulated_ring(machine: &Machine) -> Result<Vec<Box<dyn SimDevice>>, String> {
-    machine
-        .devices
-        .iter()
-        .map(|device| -> Result<Box<dyn SimDevice>, String> {
-            Ok(match device.model.as_str() {
-                // As on the machine: the drive already holds the encoder output the file states.
-                "iX7NH" => {
-                    let mut drive = SimIx7nh::new();
-                    if let Some(pulses) = device.config.get("encoder_output_pulses") {
-                        let pulses = pulses.as_integer().ok_or("encoder_output_pulses is no number")?;
-                        drive.store_encoder_output(pulses as u32);
-                    }
-                    Box::new(drive)
-                }
-                "ECOMODUL" => Box::new(SimEcomodul::new()),
-                "EK1960-0000" => Box::new(SimEk1960::new()),
-                "EL6224" => {
-                    let fitted = device
-                        .config
-                        .get("sensors")
-                        .and_then(Value::as_array)
-                        .ok_or("no sensors")?;
-                    let mut sensors = Vec::new();
-                    for fitted in fitted {
-                        let fitted = fitted.as_table().ok_or("a sensor is not a table")?;
-                        let sensor = Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>;
-                        sensors.push((integer(fitted, "port")? as usize, sensor));
-                    }
-                    Box::new(SimEl6224::on_ports(sensors))
-                }
-                terminal => Box::new(SimTerminal::new(terminal)),
-            })
-        })
-        .collect()
-}
 
 /// The names this translation gives to what 0.0.5 reaches through a service of its own.
 pub const SLED: &str = "Sled";
@@ -284,6 +248,29 @@ fn sled_vacuum_interlock() -> Table {
     let mut block = Table::new();
     block.insert("type".into(), "mutually_exclusive".into());
     block.insert("members".into(), Value::Array(SLED_VACUUM_VALVES.map(Value::from).into()));
+    block
+}
+
+/// The protection of the sled and the flipper against each other: the flipper is not lowered
+/// onto a sled that is partly under it, and the sled does not move unless the flipper is
+/// confirmed up. 0.0.5 has no such rule.
+pub const SLED_FLIPPER_PROTECTION: &str = "SledFlipperProtection";
+/// The sled's positions at which its carriage is partly under the lowered flipper, in
+/// micrometres. Provisional, from sizes given by eye and not confirmed on the machine: a
+/// carriage taken as 800 mm long, and the lowered flipper 600 mm along the rail.
+const SLED_PARTLY_UNDER_FLIPPER_UM: [i64; 2] = [506_000, 1_204_000];
+
+fn sled_flipper_protection() -> Table {
+    let [from, to] = SLED_PARTLY_UNDER_FLIPPER_UM;
+    let mut partly_under = Table::new();
+    partly_under.insert("from".into(), from.into());
+    partly_under.insert("to".into(), to.into());
+    let mut block = Table::new();
+    block.insert("type".into(), "collision_protection".into());
+    block.insert("axis".into(), SLED.into());
+    block.insert("partly_under".into(), partly_under.into());
+    block.insert("lowers".into(), "FlipperDown".into());
+    block.insert("confirms_clear".into(), "FlipperAtUp".into());
     block
 }
 
@@ -536,6 +523,8 @@ pub fn translate(
     }
     functions.insert(SLED_VACUUM_INTERLOCK.into(), sled_vacuum_interlock().into());
     functions.insert(SLED_PROFILE.into(), sled_profile().into());
+    // After the profile, which gives the sled moves: the protection's stop of a period holds.
+    functions.insert(SLED_FLIPPER_PROTECTION.into(), sled_flipper_protection().into());
     functions.insert(SUPERVISION.into(), supervision(&machine)?.into());
 
     let mut out = Table::new();

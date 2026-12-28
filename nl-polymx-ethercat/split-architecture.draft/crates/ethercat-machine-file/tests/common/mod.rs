@@ -38,18 +38,16 @@ pub fn clamp() -> Config {
     config
 }
 
-/// The clamp's ring, simulated.
-pub fn clamp_ring() -> Vec<Box<dyn SimDevice>> {
-    terminals(&Machine::parse(CLAMP).unwrap())
+/// The clamp's file without its coupler, so ring position 0 is declared by nothing.
+pub fn clamp_without_its_coupler() -> String {
+    let coupler = "[[device]]\nposition = 0\nmodel = \"EK1100\"\n";
+    assert!(CLAMP.contains(coupler));
+    CLAMP.replace(coupler, "")
 }
 
-/// A simulated terminal for every device the machine file declares.
-pub fn terminals(machine: &Machine) -> Vec<Box<dyn SimDevice>> {
-    machine
-        .devices
-        .iter()
-        .map(|device| Box::new(SimTerminal::new(&device.model)) as Box<dyn SimDevice>)
-        .collect()
+/// The clamp's ring, simulated.
+pub fn clamp_ring() -> Vec<Box<dyn SimDevice>> {
+    families().simulated_ring(&Machine::parse(CLAMP).unwrap()).unwrap()
 }
 
 pub const EL2008: u16 = 2;

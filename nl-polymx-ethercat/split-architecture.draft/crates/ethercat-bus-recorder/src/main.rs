@@ -5,7 +5,7 @@
 
 use ethercat_bus_recorder::{Recording, Trace, Until, compare, polymx};
 use ethercat_realtime::{Bus, Config, RealtimeConfig, SimBus, start};
-use polymx_machine::simulated_ring;
+use polymx_machine::families;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -94,7 +94,11 @@ fn record(arguments: &[String]) -> Result<ExitCode, String> {
     let (config, machine) = polymx::load(machine, axis, light_lift)?;
     let (trace, ended) = match &options.ring {
         Ring::Simulated => {
-            let (bus, _sim) = SimBus::with_ring(simulated_ring(&machine)?, config.period());
+            let ring = families().simulated_ring(&machine).map_err(|missing| {
+                let missing: Vec<String> = missing.iter().map(ToString::to_string).collect();
+                missing.join("; ")
+            })?;
+            let (bus, _sim) = SimBus::with_ring(ring, config.period());
             run(config, bus, &options)
         }
         Ring::Interface(interface) => on_interface(interface, config, &options)?,

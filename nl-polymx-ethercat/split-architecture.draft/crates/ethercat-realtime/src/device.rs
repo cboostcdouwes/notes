@@ -131,7 +131,7 @@ pub enum SwitchReference {
 
 /// What an axis takes as its reference when it homes: the same name on every drive, whatever
 /// number the drive has for it. A drive that has no such method stops the start.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 pub enum HomingMethod {
@@ -170,6 +170,11 @@ pub enum HomingMethod {
     },
     /// A method only this drive has, by the drive's own number.
     DriveSpecific(i8),
+}
+
+impl HomingMethod {
+    /// How many kinds of method there are, for a test that has to see every one.
+    pub const KINDS: usize = <HomingMethod as strum::EnumCount>::COUNT;
 }
 
 /// How an axis finds its reference, as its machine states it: the same for every drive. The
@@ -272,6 +277,12 @@ pub struct AxisReading {
 }
 
 impl AxisReading {
+    /// Where a move by a distance starts from: where the axis's last move ends, or its
+    /// position where it has no such end.
+    pub fn move_by_starts_at(&self) -> i32 {
+        self.target.unwrap_or(self.position)
+    }
+
     pub const INITIAL: AxisReading = AxisReading {
         state: AxisState::NotHomed,
         position: 0,

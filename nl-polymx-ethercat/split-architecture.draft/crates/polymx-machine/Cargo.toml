@@ -9,6 +9,14 @@ publish.workspace = true
 default = ["ethercrab"]
 # The real ring, for the server's `--interface`. Off, it runs on the simulated ring only.
 ethercrab = ["ethercat-server/ethercrab"]
+# The machine's ring simulated, for the server's `--sim`: the simulated bus and the simulated
+# device of every device model the machine composes. Off, the server refuses `--sim`.
+simulated-ring = [
+    "ethercat-server/simulated-ring",
+    "ethercat-devices-beckhoff/simulated-ring",
+    "ethercat-devices-iolink/simulated-ring",
+    "ethercat-devices-axis/simulated-ring",
+]
 
 [[bin]]
 name = "polymx-server"
@@ -22,6 +30,8 @@ path = "src/bin/translate.rs"
 ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
+# The light lift is a target of the front end.
+ethercat-frontend.workspace = true
 ethercat-server = { path = "../ethercat-server", default-features = false }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
@@ -29,6 +39,8 @@ ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machin
 toml.workspace = true
 
 [dev-dependencies]
+# The tests run the machine on its simulated ring.
+polymx-machine = { path = ".", features = ["simulated-ring"] }
 ethercat-testkit = { path = "../ethercat-testkit" }
 # The server's tests call the running server as a client does.
 ethercat-grpc = { path = "../ethercat-grpc" }

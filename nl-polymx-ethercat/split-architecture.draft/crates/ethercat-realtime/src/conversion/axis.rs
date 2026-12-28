@@ -166,9 +166,8 @@ impl AxisScale {
                     to(from + distance)
                 }
             },
-            // From where the axis's last move ends, or from its position.
             AxisCommand::MoveBy { distance } => {
-                to(counted(now.target.unwrap_or(now.position)) + i64::from(distance))
+                to(counted(now.move_by_starts_at()) + i64::from(distance))
             }
             AxisCommand::Speed { speed } => Ok(AxisCommand::Speed {
                 speed: self.position(speed.into())?,

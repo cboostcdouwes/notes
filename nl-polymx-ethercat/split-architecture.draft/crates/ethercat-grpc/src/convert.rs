@@ -274,24 +274,34 @@ mod tests {
 
     #[test]
     fn every_axis_command_comes_back_from_its_message_as_it_was() {
-        let commands = [
-            port::AxisCommand::Enable,
-            port::AxisCommand::Disable,
-            port::AxisCommand::Home,
-            port::AxisCommand::MoveTo {
-                position: -5,
-                direction: Some(port::Direction::Negative),
-            },
-            port::AxisCommand::MoveBy { distance: 9 },
-            port::AxisCommand::Speed { speed: -8 },
-            port::AxisCommand::Torque { torque: 120 },
-            port::AxisCommand::Stop,
-            port::AxisCommand::Hold,
-            port::AxisCommand::Resume,
-            port::AxisCommand::ResetFault,
-        ];
-        for command in commands {
+        for command in port::AxisCommand::ONE_OF_EACH {
             assert_eq!(through_the_interface(command), Ok(port::Value::AxisCommand(command)));
+        }
+    }
+
+    #[test]
+    fn every_value_of_the_ports_lists_has_a_counterpart_of_its_own_in_the_interface() {
+        for of in port::TargetKind::ALL {
+            assert_ne!(kind(*of), proto::Kind::Unspecified, "{of:?}");
+        }
+        for of in port::AxisFeature::ALL {
+            assert_ne!(axis_feature(*of), proto::AxisFeature::Unspecified, "{of:?}");
+        }
+        for of in port::Quantity::ALL {
+            assert_ne!(quantity(*of), proto::Quantity::Unspecified, "{of:?}");
+        }
+        for of in port::AxisState::ALL {
+            assert_ne!(axis_state(*of), proto::AxisState::Unspecified, "{of:?}");
+        }
+        for of in port::AxisRefusal::ALL {
+            assert_ne!(axis_refusal(*of), proto::AxisRefusal::Unspecified, "{of:?}");
+        }
+        for of in port::Value::ONE_OF_EACH {
+            assert!(value(of).is.is_some(), "{of:?}");
+        }
+        let unspecified = proto::rejection::Why::Reason(proto::Reason::Unspecified.into());
+        for of in port::Reason::ONE_OF_EACH {
+            assert_ne!(rejection(of).why, Some(unspecified.clone()), "{of:?}");
         }
     }
 

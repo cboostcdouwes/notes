@@ -12,11 +12,11 @@ ethercrab = ["ethercat-realtime/ethercrab"]
 
 [dependencies]
 ethercat-port.workspace = true
-ethercat-realtime.workspace = true
+ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
 ethercat-machine-file.workspace = true
 ethercat-frontend.workspace = true
 ethercat-grpc = { path = "../ethercat-grpc" }
-ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file"] }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
 log.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros"] }
 tonic = "0.12"

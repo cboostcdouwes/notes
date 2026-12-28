@@ -5,19 +5,24 @@ use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
-use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
+use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven};
+use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::{
-    AxisCommand, AxisState, BlockStatus, Limits, Outcome, Quantity, Reason, TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, BlockStatus, Limits, Outcome, Quantity, Reason, TargetId,
+    TargetInfo, TargetKind, Value,
 };
 use ethercat_machine_file::Machine;
+use ethercat_realtime::functions::utility::PROTECTION_BYPASSED;
 use ethercat_realtime::{
-    AxisReading, Config, Refusal, Scale, SequenceIo, SimDevice, StartError,
+    AxisReading, Config, CycleThread, RealtimeConfig, Refusal, Scale, SequenceIo, SimBus, SimDevice,
+    SimHandle, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig};
 use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
-    LIGHTS, PERIOD_US, SLED, SLED_PROFILE, SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop,
-    distance, distance_quality, function_block_types, simulated_ring, translate,
+    LIGHT_LIFT, LIGHTS, PERIOD_US, SLED, SLED_FLIPPER_PROTECTION, SLED_PROFILE, SLED_VACUUM_INTERLOCK,
+    SUPERVISION, Translated, at_stop,
+    distance, distance_quality, families, function_block_types, light_lift, translate,
 };
 
 #[global_allocator]
@@ -27,7 +32,7 @@ const CONFIG: &str = "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/config";
 
 /// The simulated ring of a machine file.
 fn ring(machine: &str) -> Vec<Box<dyn SimDevice>> {
-    simulated_ring(&Machine::parse(machine).unwrap()).unwrap()
+    families().simulated_ring(&Machine::parse(machine).unwrap()).unwrap()
 }
 
 /// The name of the safety controller's stop condition.
@@ -188,11 +193,24 @@ fn position(rig: &Rig, signal: &str) -> u16 {
         .unwrap()
 }
 
+/// Sets the input that confirms the flipper is up, on its simulated terminal. Nothing in the
+/// simulated ring ties it to the flipper's valves.
+fn set_flipper_up(rig: &Rig, up: bool) {
+    let block = &blocks_of_type("collision_protection")[0].1;
+    let confirms = block["confirms_clear"].as_str().unwrap();
+    let file: toml::Table = machine_file().parse().unwrap();
+    let channel = u8::try_from(file["signal"][confirms]["channel"].as_integer().unwrap()).unwrap();
+    rig.sim
+        .with_device::<SimTerminal, _>(position(rig, confirms), |terminal| terminal.set_input(channel, up));
+}
+
+/// Started, with the safety controller's run input on and the flipper confirmed up.
 fn started(config: Config) -> Rig {
     let mut rig = Rig::new(config, ring(&machine_file()));
     let safety = position(&rig, "SafetyActive");
     rig.sim
         .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
+    set_flipper_up(&rig, true);
     rig.steps(3);
     rig
 }
@@ -526,7 +544,7 @@ fn a_signal_moved_to_another_channel_needs_only_the_machine_file() {
 fn a_device_table_its_model_refuses_stops_the_start_before_the_bus_is_touched() {
     let broken = machine_file().replace("sensor = \"ILR1040\"", "sensor = \"ILR9999\"");
     assert_ne!(broken, machine_file());
-    let error = Rig::start(config(&broken), ring(&broken)).err();
+    let error = Rig::start(config(&broken), ring(&machine_file())).err();
     assert!(matches!(error, Some(StartError::Config(_))), "{error:?}");
 }
 
@@ -791,6 +809,53 @@ fn the_sleds_move_profile_is_a_function_block_of_the_file_under_the_name_the_cod
     assert_eq!(profiles[0].1["axis"].as_str(), Some(SLED));
 }
 
+// -- the sled and the flipper --
+
+/// The file's block that protects the sled and the flipper against each other.
+fn protection() -> toml::Table {
+    let file: toml::Table = machine_file().parse().unwrap();
+    file["function"][SLED_FLIPPER_PROTECTION].as_table().unwrap().clone()
+}
+
+fn refused_by_the_protection(rig: &Rig, outcome: Option<Outcome>) -> bool {
+    let block = rig.function(SLED_FLIPPER_PROTECTION);
+    matches!(outcome, Some(Outcome::Rejected(Reason::Refused { function, .. })) if function == block)
+}
+
+#[test]
+fn the_flipper_is_not_lowered_while_the_sled_stands_partly_under_it() {
+    let block = protection();
+    let from_um = i32::try_from(block["partly_under"]["from"].as_integer().unwrap()).unwrap();
+    let mut rig = started(machine());
+    home_sled(&mut rig);
+    assert_eq!(command(&mut rig, SLED, light_to(from_um)), Some(Outcome::Applied));
+    rig.step_until("the sled stands partly under the flipper", 2000, |rig| {
+        axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == from_um
+    });
+    let lowered = rig.command(block["lowers"].as_str().unwrap(), Value::Digital(true));
+    assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+#[test]
+fn the_sled_does_not_move_while_the_flipper_is_not_confirmed_up() {
+    let mut rig = started(machine());
+    set_flipper_up(&rig, false);
+    assert_eq!(command(&mut rig, SLED, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the sled is powered", 50, |rig| axis(rig, SLED).state != AxisState::Disabled);
+    let homed = command(&mut rig, SLED, AxisCommand::Home);
+    assert!(refused_by_the_protection(&rig, homed), "{homed:?}");
+}
+
+#[test]
+fn with_the_protections_bypass_on_the_sled_moves_without_the_flipper_confirmed_up() {
+    let mut rig = started(machine());
+    set_flipper_up(&rig, false);
+    let bypass = format!("{SLED_FLIPPER_PROTECTION}.bypass");
+    assert_eq!(rig.command(&bypass, Value::Digital(true)), Some(Outcome::Applied));
+    home_sled(&mut rig);
+    assert_eq!(rig.reading(&format!("{SLED}.{PROTECTION_BYPASSED}")).value, Value::Digital(true));
+}
+
 // -- clients that go quiet --
 
 /// The machine file's function block for clients that go quiet.
@@ -919,4 +984,217 @@ fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
     rig.step_until("the sled stands", 10 * quiet_periods(), |rig| axis(rig, SLED).state == AxisState::Idle);
     assert_eq!(rig.reading(&alive()).value, Value::Digital(false));
     assert!(axis(&rig, SLED).position < far_mm * 1000, "{}", axis(&rig, SLED).position);
+}
+
+/// The machine running in its own thread on its simulated ring, with the light lift above the
+/// port and a client of the front end.
+struct WithTheLift {
+    clients: Clients,
+    client: Client,
+    cycle: CycleThread,
+    sim: SimHandle,
+}
+
+fn with_the_lift() -> WithTheLift {
+    let mut config = machine();
+    let lift = light_lift(&mut config, &Machine::parse(&machine_file()).unwrap());
+    let (bus, sim) = SimBus::with_ring(ring(&machine_file()), config.period());
+    let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    let clients = ethercat_frontend::start(port, lift, ClientLimits::default()).unwrap();
+    let client = clients.client();
+    WithTheLift { clients, client, cycle, sim }
+}
+
+impl WithTheLift {
+    fn target(&self, name: &str) -> TargetId {
+        self.clients.description().target(name).unwrap_or_else(|| panic!("no target named {name}"))
+    }
+
+    fn described(&self, name: &str) -> &TargetInfo {
+        &self.clients.description().targets[usize::from(self.target(name))]
+    }
+
+    /// The outcome of a command, also where the lift's own check refuses it at once.
+    async fn outcome(&mut self, name: &str, command: AxisCommand) -> Outcome {
+        let of = match self.client.command(self.target(name), Value::AxisCommand(command)).await {
+            Ok(id) => id,
+            Err(NotGiven::Rejected(reason)) => return Outcome::Rejected(reason),
+            Err(other) => panic!("{other}"),
+        };
+        loop {
+            let message = self.client.next().await.expect("the client is connected");
+            if let Message::Outcome { id, outcome, .. } = message
+                && id == of
+            {
+                return outcome;
+            }
+        }
+    }
+
+    fn state(&self, axis: &str) -> AxisState {
+        match self.client.read(self.target(axis)).map(|reading| reading.value) {
+            Some(Value::Axis(state)) => state,
+            other => panic!("{axis} reads {other:?}"),
+        }
+    }
+
+    /// What a light's position part reads, or the lift's height.
+    fn height(&self, of: &str) -> Option<f64> {
+        match self.client.read(self.target(&format!("{of}.{POSITION}"))).map(|reading| reading.value) {
+            Some(Value::Measurement(height)) => height,
+            other => panic!("the height of {of} reads {other:?}"),
+        }
+    }
+
+    /// The heights the lift can be sent to.
+    fn travel(&self) -> Limits {
+        self.described(LIGHT_LIFT).limits_of(Quantity::Position).expect("the lift states its travel")
+    }
+
+    /// Waits until `done`, looking once per period.
+    fn until(&self, what: &str, done: impl Fn(&WithTheLift) -> bool) {
+        let period = self.clients.description().period;
+        for _ in 0..1000 {
+            if done(self) {
+                return;
+            }
+            std::thread::sleep(period);
+        }
+        panic!("{what}: not within 1000 periods");
+    }
+
+    /// Enables and homes both lights through the lift.
+    async fn homed(mut self) -> WithTheLift {
+        assert_eq!(self.outcome(LIGHT_LIFT, AxisCommand::Enable).await, Outcome::Applied);
+        self.until("the lift is powered", |machine| machine.state(LIGHT_LIFT) == AxisState::NotHomed);
+        assert_eq!(self.outcome(LIGHT_LIFT, AxisCommand::Home).await, Outcome::Applied);
+        self.until("the lift is homed", |machine| machine.state(LIGHT_LIFT) == AxisState::Idle);
+        self
+    }
+
+    fn stands_at(&self, height: f64) -> bool {
+        let stands = self.state(LIGHT_LIFT) == AxisState::Idle;
+        stands && LIGHTS.iter().all(|light| self.height(light) == Some(height))
+    }
+
+    fn stop(self) {
+        self.cycle.stop();
+        self.cycle.join();
+    }
+}
+
+#[tokio::test]
+async fn the_light_lift_is_described_as_an_axis_with_the_two_lights_and_its_height_as_its_parts() {
+    let machine = with_the_lift();
+    let lift = machine.target(LIGHT_LIFT);
+    assert_eq!(machine.described(LIGHT_LIFT).kind, TargetKind::Axis);
+    for light in LIGHTS {
+        assert_eq!(machine.described(light).part_of, Some(lift), "{light}");
+    }
+    assert_eq!(machine.described(&format!("{LIGHT_LIFT}.{POSITION}")).part_of, Some(lift));
+    machine.stop();
+}
+
+#[tokio::test]
+async fn the_light_lifts_travel_and_unit_are_what_the_machine_states_for_the_lights() {
+    let machine = with_the_lift();
+    let stated = LIGHTS.map(|light| machine.described(light).limits_of(Quantity::Position).unwrap());
+    assert_eq!(machine.travel(), stated[0].within(stated[1]));
+    assert!(machine.travel().max.is_some());
+    assert_eq!(machine.described(LIGHT_LIFT).unit, machine.described(LIGHTS[0]).unit);
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_light_takes_a_command_of_its_own_while_the_lift_exists() {
+    let mut machine = with_the_lift();
+    assert_eq!(machine.outcome(LIGHTS[0], AxisCommand::Enable).await, Outcome::Applied);
+    machine.until("the first light is powered", |machine| machine.state(LIGHTS[0]) != AxisState::Disabled);
+    assert_eq!(machine.state(LIGHTS[1]), AxisState::Disabled);
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_move_of_the_light_lift_ends_with_both_lights_and_the_lifts_height_at_that_height() {
+    let mut machine = with_the_lift().homed().await;
+    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
+    let height = f64::from(LIGHT_HEIGHT_UM);
+    machine.until("both lights stand at the height", |machine| machine.stands_at(height));
+    assert_eq!(machine.height(LIGHT_LIFT), Some(height));
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_move_of_the_light_lift_by_a_distance_ends_with_both_lights_at_one_height() {
+    let mut machine = with_the_lift().homed().await;
+    // The second light stands elsewhere, sent there by itself.
+    assert_eq!(machine.outcome(LIGHTS[1], light_to(LIGHT_HEIGHT_UM / 2)).await, Outcome::Applied);
+    machine.until("the second light stands", |machine| {
+        machine.height(LIGHTS[1]) == Some(f64::from(LIGHT_HEIGHT_UM / 2)) && machine.state(LIGHT_LIFT) == AxisState::Idle
+    });
+    let from = machine.height(LIGHTS[0]).expect("the first light's height is known");
+    let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM };
+    assert_eq!(machine.outcome(LIGHT_LIFT, by).await, Outcome::Applied);
+    let height = from + f64::from(LIGHT_HEIGHT_UM);
+    machine.until("both lights stand at one height", |machine| machine.stands_at(height));
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_height_outside_the_light_lifts_travel_is_refused_and_no_light_moves() {
+    let mut machine = with_the_lift().homed().await;
+    let stood_at = LIGHTS.map(|light| machine.height(light));
+    let above = i32::try_from(machine.travel().max.unwrap()).unwrap() + 1;
+    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(above)).await, Outcome::Rejected(Reason::OutOfRange));
+    std::thread::sleep(5 * machine.clients.description().period);
+    assert_eq!(machine.state(LIGHT_LIFT), AxisState::Idle);
+    assert_eq!(LIGHTS.map(|light| machine.height(light)), stood_at);
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_fault_reset_of_the_light_lift_while_no_light_is_faulted_is_refused() {
+    let mut machine = with_the_lift();
+    let none_faulted = Outcome::Rejected(Reason::Axis(AxisRefusal::NotFaulted));
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::ResetFault).await, none_faulted);
+    machine.stop();
+}
+
+#[tokio::test]
+async fn the_light_lift_takes_no_speed_or_torque_to_follow() {
+    let mut machine = with_the_lift();
+    let no_such = Outcome::Rejected(Reason::NoSuchCommand);
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Speed { speed: 1 }).await, no_such);
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Torque { torque: 1 }).await, no_such);
+    machine.stop();
+}
+
+#[tokio::test]
+async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped() {
+    let mut machine = with_the_lift().homed().await;
+    assert_eq!(machine.outcome(LIGHTS[1], AxisCommand::Disable).await, Outcome::Applied);
+    machine.until("the second light is off", |machine| machine.state(LIGHTS[1]) == AxisState::Disabled);
+    let top = i32::try_from(machine.travel().max.unwrap()).unwrap();
+    let stood_at = machine.height(LIGHTS[0]);
+    let not_enabled = Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled));
+    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(top)).await, not_enabled);
+    machine.until("the first light started and stands again", |machine| {
+        machine.state(LIGHTS[0]) == AxisState::Idle && machine.height(LIGHTS[0]) != stood_at
+    });
+    let stopped_at = machine.height(LIGHTS[0]).expect("the first light's height is known");
+    assert!(stopped_at < f64::from(top), "the first light went on to {stopped_at}");
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_fault_reset_of_the_light_lift_goes_to_the_faulted_light_only() {
+    let mut machine = with_the_lift().homed().await;
+    let drive = machine.described(LIGHTS[1]).device.expect("a light is on a drive");
+    machine.sim.with_device::<SimEcomodul, _>(drive, |drive| drive.inject_fault(2, 0x7500));
+    machine.until("the lift shows the fault", |machine| machine.state(LIGHT_LIFT) == AxisState::Error);
+    // The first light would refuse the reset, and the lift with it.
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::ResetFault).await, Outcome::Applied);
+    machine.until("the fault is gone", |machine| machine.state(LIGHT_LIFT) != AxisState::Error);
+    assert_eq!(machine.state(LIGHTS[0]), AxisState::Idle);
+    machine.stop();
 }

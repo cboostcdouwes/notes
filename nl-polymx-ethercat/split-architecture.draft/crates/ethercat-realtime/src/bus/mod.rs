@@ -1,9 +1,11 @@
 //! Everything the realtime part uses from the ring. Devices and the cycle see only this, never an
 //! EtherCrab type, so a simulated ring can stand in for the real one below the real device code.
-//! The two rings are the modules below this one; they use nothing of the crate but this file.
+//! The two rings are the modules below this one, each behind a feature; they use nothing of
+//! the crate but this file.
 
 #[cfg(feature = "ethercrab")]
 pub(crate) mod ethercrab;
+#[cfg(feature = "simulated-ring")]
 pub(crate) mod sim;
 
 pub use ethercat_port::MailboxError;
@@ -11,10 +13,12 @@ pub use ethercat_port::MailboxError;
 /// Bytes of process data the two rings below carry. The real ring's is fixed at build time; the
 /// simulated ring carries as much, and as many devices as the real one does by default, unless
 /// a test says otherwise, so that a ring too large for the real one fails in a test.
+#[cfg(any(feature = "ethercrab", feature = "simulated-ring"))]
 pub(crate) const PDI_LEN: usize = 1024;
 /// The devices a ring carries where its machine does not say. The real ring reserves a record per
 /// possible device, part of it on the stack of the thread that starts the ring, so a machine with
 /// a longer ring states its own number: `EthercrabBus::<64>::with_max_devices(..)`.
+#[cfg(any(feature = "ethercrab", feature = "simulated-ring"))]
 pub(crate) const DEFAULT_MAX_DEVICES: usize = 16;
 
 pub use ethercat_port::Identity;

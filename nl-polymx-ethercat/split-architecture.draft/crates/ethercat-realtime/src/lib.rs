@@ -12,6 +12,9 @@
 //!   the two, thread priorities.
 //! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
 //! - `device`: what a device's driver implements and is given, at the start and in a period.
+//! - `device_sim`: what a device family offers its simulated devices through. Like the
+//!   simulated ring it is behind the feature `simulated-ring`: a build without it holds
+//!   nothing of simulation.
 //! - `functions`: sequences and ready-made function blocks, written against what this crate
 //!   exports. The one public module: a caller names `functions::utility`, and so sees that such
 //!   a block is no part of the core.
@@ -22,13 +25,18 @@ mod bus;
 mod conversion;
 mod cycle;
 mod device;
+#[cfg(feature = "simulated-ring")]
+mod device_sim;
 pub mod functions;
 mod runtime;
 mod start;
 
 #[cfg(feature = "ethercrab")]
 pub use bus::ethercrab::EthercrabBus;
+#[cfg(feature = "simulated-ring")]
 pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};
+#[cfg(feature = "simulated-ring")]
+pub use device_sim::SimulatedFamily;
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 pub use cycle::Cycle;
 pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};

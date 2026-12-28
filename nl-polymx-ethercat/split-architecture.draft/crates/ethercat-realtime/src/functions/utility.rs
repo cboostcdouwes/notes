@@ -4,9 +4,10 @@ use crate::{
     Axis, AxisReading, Config, Input, Io, NumberOutput, Output, Refusal, Virtual, VirtualNumber,
 };
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
     TargetKind, Value, axis_part,
 };
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
@@ -92,6 +93,103 @@ pub fn held_guard(
         Ok(())
     });
     guard
+}
+
+/// The code of the condition a [`collision_protection`] block reports of its axis while its
+/// bypass is on: the level named `<axis>.protection_bypassed`.
+pub const PROTECTION_BYPASSED: &str = "protection_bypassed";
+
+/// Whether a command to an axis makes it move.
+fn moves(command: AxisCommand) -> bool {
+    match command {
+        AxisCommand::Home
+        | AxisCommand::MoveTo { .. }
+        | AxisCommand::MoveBy { .. }
+        | AxisCommand::Speed { .. }
+        | AxisCommand::Torque { .. }
+        | AxisCommand::Resume => true,
+        AxisCommand::Enable
+        | AxisCommand::Disable
+        | AxisCommand::Stop
+        | AxisCommand::Hold
+        | AxisCommand::ResetFault => false,
+    }
+}
+
+/// Keeps an axis and an actuator that lowers into the axis's path from hitting each other.
+/// `partly_under` are the positions, in the axis's unit, at which the axis is partly under the
+/// actuator; `lowers` is the output that lowers the actuator, and `confirms_clear` the input
+/// that is on while the actuator is out of the axis's path.
+///
+/// - A client's command that switches `lowers` on is refused while the axis stands in
+///   `partly_under`, while it moves, and while its position is not known. The position counts
+///   as known only while the axis stands homed with its power stage on: an axis that is
+///   switched off or in a fault may never have been homed.
+/// - A client's command that makes the axis move is refused unless `confirms_clear` is on.
+/// - In every period an axis that moves while `confirms_clear` is not on is stopped, whoever
+///   made it move. Add the block after every block that gives the axis a move, so that its
+///   stop is the last word of the period.
+///
+/// The block never switches `lowers`.
+///
+/// It makes two levels:
+/// - `name.bypass`, which a client writes: while it is on, none of the three holds. For a
+///   machine on which the input cannot confirm, such as a simulated one. It is returned.
+/// - `<axis>.protection_bypassed` ([`PROTECTION_BYPASSED`]), read-only: a condition of the
+///   axis, on for as long as the bypass is, so that whoever shows the axis's conditions shows
+///   that it is not protected. One axis takes one such block.
+pub fn collision_protection(
+    config: &mut Config,
+    name: &str,
+    axis: &str,
+    partly_under: RangeInclusive<i32>,
+    lowers: &str,
+    confirms_clear: &str,
+) -> Virtual {
+    if partly_under.is_empty() {
+        config.problem(format_args!(
+            "{name}: partly under the actuator from {} to {}: it ends before it starts",
+            partly_under.start(),
+            partly_under.end()
+        ));
+    }
+    let axis = config.axis(axis);
+    let (lowers, confirms_clear) = (config.output(lowers), config.input(confirms_clear));
+    let bypass = config.virtual_signal(&format!("{name}.bypass"), false).client_writable();
+    let bypassed = config.condition_of(axis.id(), PROTECTION_BYPASSED);
+
+    config.on_command(name, move |io, command| {
+        if io.read(bypass) {
+            return Ok(());
+        }
+        if command.target == lowers.id() && command.value == Value::Digital(true) {
+            return match io.read(axis).map(|axis| (axis.state, axis.position)) {
+                Some((AxisState::Idle, at)) if partly_under.contains(&at) => {
+                    Err(Refusal("the axis is partly under the actuator"))
+                }
+                Some((AxisState::Idle, _)) => Ok(()),
+                Some((AxisState::Moving | AxisState::Homing, _)) => Err(Refusal("the axis moves")),
+                _ => Err(Refusal("the position of the axis is not known")),
+            };
+        }
+        let makes_the_axis_move = command.target == axis.id()
+            && matches!(command.value, Value::AxisCommand(command) if moves(command));
+        if makes_the_axis_move && io.read(confirms_clear) != Some(true) {
+            return Err(Refusal("the actuator is not confirmed clear"));
+        }
+        Ok(())
+    });
+
+    config.on_cycle(name, move |io| {
+        let is_bypassed = io.read(bypass);
+        io.set(bypassed, is_bypassed);
+        let state = io.read(axis).map(|axis| axis.state);
+        let axis_moves = matches!(state, Some(AxisState::Moving | AxisState::Homing));
+        if !is_bypassed && axis_moves && io.read(confirms_clear) != Some(true) {
+            io.stop(axis);
+        }
+    });
+    bypass
 }
 
 /// The most speed changes one move can have with [`move_profile`].
@@ -361,28 +459,21 @@ impl MoveProfileSignals {
         if target != self.moved.id() {
             return Ok(());
         }
-        let moves = matches!(
-            command,
-            AxisCommand::MoveTo { .. }
-                | AxisCommand::MoveBy { .. }
-                | AxisCommand::Speed { .. }
-                | AxisCommand::Torque { .. }
-        );
         if io.read(self.failed) {
             if command == AxisCommand::Home {
                 io.set(self.failed, false);
-            } else if moves {
+            } else if command.feature().is_some() {
                 return Err(Refusal("a speed change could not be made; home the axis"));
             }
         }
         let end = match (command, reading) {
             (AxisCommand::MoveTo { position, .. }, Some(_)) => Some(position),
             (AxisCommand::MoveBy { distance }, Some(axis)) => {
-                axis.target.unwrap_or(axis.position).checked_add(distance)
+                axis.move_by_starts_at().checked_add(distance)
             }
             _ => None,
         };
-        if armed == 0 || !matches!(command, AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. }) {
+        if armed == 0 || command.feature() != Some(AxisFeature::Positioning) {
             return Ok(());
         }
         if moving {

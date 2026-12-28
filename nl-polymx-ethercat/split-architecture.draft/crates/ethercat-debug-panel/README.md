@@ -13,7 +13,8 @@ ethercat-debug-panel --server 127.0.0.1:50051
 ```
 
 Then open `http://127.0.0.1:8080`. `--help` lists the options. The first line is any machine's
-server; `--debug-objects` on it adds the panel's Objects view.
+server, here PolyMX's built with the feature `simulated-ring`, which `--sim` needs; `--debug-objects` on it adds the panel's Objects view.
+On the simulated PolyMX nothing confirms the flipper up, so the sled takes no move until `SledFlipperProtection.bypass` is switched on in the page, which then shows `Sled.protection_bypassed` as raised.
 
 - `--server HOST:PORT`: the machine's gRPC interface. It may be on another computer.
 - `--listen IP:PORT`: what the page is served on. The default reaches this computer only.
@@ -84,35 +85,27 @@ at all. The page drops the same elements and attributes again when it takes the 
 
 ### The example: the PolyMX machine
 
-`examples/polymx-schematic.svg` shows the sled's rail from the side with the flipper and the
-light lift, to one scale along the rail and upwards, and under it boxes of symbols for the
-signals no source places on the machine. The file's header gives each length's source.
+`examples/polymx-schematic.svg` shows the sled's rail from the side: the lights at the start of the
+travel, the scan window along it, and the flipper with the barcode laser towards the load end. What
+a symbol controls or reports sits where that thing is on the machine: the lights' enables and
+brightness at the lights, the flipper's valves and vacuum beside the flipper, the sled's vacuum on
+the sled. A circle is an output, a square an input. Under the rail are boxes for the signals that
+have no place in this view.
 
-From a source:
+It is a schematic: the relative places are the machine's, the sizes are not. Where things are comes
+from the machine's owner (2026-12-28), and the file's header lists it:
 
-- the sled's travel: the 0.0.5 `config/axis.toml`;
-- the sled's length as drawn: the plate it carries (`nl-polymx-gazebo-spike/layout.py`); the
-  carriage's own length is only assumed there and is not drawn;
-- the flipper at the load end of the travel: its hinge's place along the rail and above the
-  carriage, and its paddle's length, raised and lowered (`layout.py`). The raised outline shows
-  `FlipperAtUp`, the lowered one `FlipperAtDown`;
-- the lights' travel: `config/light-lift.toml`;
-- the scan window along the travel: the QC application's release settings
-  (`flexcompose.release.yaml`).
+- the two light lifts stand at the sides of the sled at the start of its travel, each moving a bar
+  light beside the plate up and down; from the side the two coincide, so `Light1` and `Light2` are
+  drawn end to end, each moved by its own axis;
+- the top lights are the same bar lights, above the lift and aimed at the middle of the plate
+  across the lane, which a side view does not show; they show `VisionLightTopEnable`;
+- the flipper is at the end of the travel; the raised outline shows `FlipperAtUp`, the lowered one
+  `FlipperAtDown`;
+- the barcode laser is slightly behind the flipper's joint; it shows `BarcodeLaser`.
 
-From the machine's owner (stated 2026-12-28), not from a file: the two light lifts stand at the
-sides of the sled at the start of its travel, and each moves a bar light beside the plate up
-and down. From the side the two coincide, so `Light1` and `Light2` are drawn end to end on one
-lift, each moved by its own axis.
-
-Assumed, as `layout.py` marks it: that the flipper turns about an axis across the lane.
-
-Not to scale and not from a source: the sled's height, the bar lights' length and their height
-over the sled, the symbols' sizes.
-
-Not placed on the machine, because no source says where they are: the distance sensors, the
-flipper's valves and vacuum, the robot gripper's signals, the vision lights, the pallet
-sensors, the operator panel and the safety signals. They are the boxes under the rail.
+The file is kept by hand. It was first written by a script that read lengths from 0.0.5's
+configuration and other sources; that script is not part of this crate.
 
 ```
 ethercat-debug-panel --server 127.0.0.1:50051 --schematic crates/ethercat-debug-panel/examples/polymx-schematic.svg

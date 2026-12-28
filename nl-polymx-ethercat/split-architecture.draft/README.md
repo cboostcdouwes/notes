@@ -21,6 +21,16 @@ In a workspace run every device crate has its `machine-file` feature on, because
     cargo test --offline -p ethercat-devices-beckhoff --no-default-features
     cargo tree --offline -p ethercat-realtime --no-default-features
 
+The simulated bus and every simulated device are behind the feature `simulated-ring`, which each
+crate's tests turn on for themselves. A machine's server has `--sim` only when built with it:
+
+    cargo build --offline -p polymx-machine --bin polymx-server                            # refuses --sim
+    cargo build --offline -p polymx-machine --bin polymx-server --features simulated-ring
+    cargo test --offline -p ethercat-server --no-default-features    # the server without the feature
+
+A workspace build has the feature on, because `ethercat-bus-recorder` and `polymx-demos` ask
+for it.
+
 A machine's `main`, on the simulated ring:
 
     cargo run --offline -p ethercat-machine-file --example clamp

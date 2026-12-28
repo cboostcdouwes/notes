@@ -1,5 +1,6 @@
-//! The device on a simulated master's port.
+//! The device on a simulated master's port, and what a sensor model offers it through.
 
+use crate::IoLinkSensor;
 use std::any::Any;
 use std::time::Duration;
 
@@ -17,3 +18,15 @@ pub trait SimIoLinkSensor: Send + Any {
     /// Must not allocate.
     fn exchange(&mut self, period: Duration, outputs: &[u8], process_data: &mut [u8]);
 }
+
+/// A sensor model's simulated device, beside the model: what a simulated master has on a port
+/// the model is fitted to.
+pub trait SimulatedSensor: IoLinkSensor {
+    fn simulated(&self) -> Box<dyn SimIoLinkSensor>;
+}
+
+/// A sensor model a master's driver can be given. Simulated rings are built in, so the model
+/// brings its simulated device.
+pub trait Fittable: SimulatedSensor {}
+
+impl<S: SimulatedSensor> Fittable for S {}

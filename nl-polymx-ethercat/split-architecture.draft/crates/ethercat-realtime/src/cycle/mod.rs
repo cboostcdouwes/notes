@@ -9,7 +9,8 @@ pub(crate) mod virtual_signal;
 use crate::bus::Bus;
 use crate::device::{DeviceIo, SdoAccess};
 use crate::start::config::{
-    CommandFunction, CycleFunction, EXCHANGE_FAILED, FAILED_EXCHANGES, FUNCTIONS_MAX, OVERRUNS, Refusal,
+    CommandFunction, CycleFunction, EXCHANGE_FAILED, FAILED_EXCHANGES, FUNCTIONS_LONGEST,
+    FUNCTIONS_TIME, OVERRUNS, Refusal,
 };
 use ethercat_port::{
     BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, Taken, TargetId,
@@ -17,8 +18,9 @@ use ethercat_port::{
 };
 use io::{Binding, Core, Io, Owner};
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Stays on the thread that built it: a sequence's future is not required to be `Send`.
 pub struct Cycle<B: Bus> {
@@ -36,6 +38,41 @@ pub struct Cycle<B: Bus> {
     period: u64,
     ring_matches: bool,
     bus_state: BusState,
+    functions_longest: LongestOfASecond,
+}
+
+/// The longest of the times noted in the periods of the last second.
+struct LongestOfASecond {
+    /// How many periods a second has.
+    periods: u64,
+    /// The periods of the last second that can still be the longest, with their times: each
+    /// time is longer than every one after it, so the first is the longest.
+    candidates: VecDeque<(u64, Duration)>,
+}
+
+impl LongestOfASecond {
+    /// Room for every period of a second, so that noting a time never allocates.
+    fn with_a_cycle_every(period: Duration) -> LongestOfASecond {
+        let periods = Duration::from_secs(1).as_nanos().div_ceil(period.as_nanos().max(1));
+        let periods = usize::try_from(periods).unwrap_or(usize::MAX).max(1);
+        LongestOfASecond {
+            periods: periods as u64,
+            candidates: VecDeque::with_capacity(periods),
+        }
+    }
+
+    /// Notes what `period` took, and gives the longest of the last second.
+    fn note(&mut self, period: u64, took: Duration) -> Duration {
+        // A time that is not longer than this one, and older, can no longer be the longest.
+        while self.candidates.back().is_some_and(|(_, time)| *time <= took) {
+            self.candidates.pop_back();
+        }
+        if self.candidates.front().is_some_and(|(at, _)| at + self.periods <= period) {
+            self.candidates.pop_front();
+        }
+        self.candidates.push_back((period, took));
+        self.candidates.front().map_or(took, |(_, time)| *time)
+    }
 }
 
 struct Pending {
@@ -54,6 +91,7 @@ impl<B: Bus> Cycle<B> {
         every_command: Vec<(FunctionId, CommandFunction)>,
         ring_matches: bool,
         outcomes: usize,
+        every: Duration,
     ) -> Cycle<B> {
         let core = Rc::new(RefCell::new(core));
         let started = every_cycle.into_iter();
@@ -71,6 +109,7 @@ impl<B: Bus> Cycle<B> {
             period: 0,
             ring_matches,
             bus_state: BusState::default(),
+            functions_longest: LongestOfASecond::with_a_cycle_every(every),
         }
     }
 
@@ -238,7 +277,9 @@ impl<B: Bus> Cycle<B> {
         for (_, on_cycle) in &mut self.every_cycle {
             on_cycle(&self.io);
         }
-        self.bus_state.functions_max = self.bus_state.functions_max.max(started.elapsed());
+        let took = started.elapsed();
+        self.bus_state.functions_took = took;
+        self.bus_state.functions_longest = self.functions_longest.note(self.period, took);
     }
 
     /// Step 5: the outputs for the next exchange.
@@ -259,13 +300,13 @@ impl<B: Bus> Cycle<B> {
         // What this period's commands and functions did to an axis, such as a new move's end.
         core.split_axes();
         let bus = self.bus_state;
-        for (target, count) in [
-            (FAILED_EXCHANGES, u128::from(bus.failed_exchanges)),
-            (OVERRUNS, u128::from(bus.overruns)),
-            (FUNCTIONS_MAX, bus.functions_max.as_micros()),
-        ] {
+        for (target, count) in [(FAILED_EXCHANGES, bus.failed_exchanges), (OVERRUNS, bus.overruns)] {
             let shown = i32::try_from(count).unwrap_or(i32::MAX);
             core.targets[target].reading.value = Value::Number(shown);
+        }
+        for (target, time) in [(FUNCTIONS_TIME, bus.functions_took), (FUNCTIONS_LONGEST, bus.functions_longest)] {
+            let microseconds = time.as_micros() as f64;
+            core.targets[target].reading.value = Value::Measurement(Some(microseconds));
         }
         for target in 0..core.targets.len() {
             let shown = core.shown(target as TargetId);

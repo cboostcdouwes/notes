@@ -1,15 +1,13 @@
 //! The start of a machine's server and its end: the ring, the realtime part, the front end and
 //! the gRPC interface.
 
-use crate::Arguments;
+use crate::{Arguments, SimulatedRing};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::{ServeError, ServiceOptions, serve};
 use ethercat_machine_file::Machine;
 use ethercat_port::Port;
-use ethercat_realtime::{
-    Config, CycleThread, RealtimeConfig, SimBus, SimDevice, StartError, check, start,
-};
+use ethercat_realtime::{Config, CycleThread, RealtimeConfig, StartError, check};
 use std::net::TcpListener;
 
 /// Why a server did not run, or ended.
@@ -18,11 +16,15 @@ use std::net::TcpListener;
 pub enum RunError {
     #[error("{0}")]
     Start(#[from] StartError),
+    #[error("{0}")]
+    FrontEnd(#[from] ethercat_frontend::StartError),
     #[error("the ring is not the machine's: {}", .0.join("; "))]
     RingMismatch(Vec<String>),
-    #[error("the arguments ask for the simulated ring, and the machine gave no simulated devices")]
-    NoSimulatedDevices,
-    #[error("built without the `ethercrab` feature: only the simulated ring is available")]
+    #[error("built without the `simulated-ring` feature: `--sim` is not available")]
+    NoSimulatedRing,
+    #[error("the machine's simulated ring: {}", .0.join("; "))]
+    SimulatedRing(Vec<String>),
+    #[error("built without the `ethercrab` feature: `--interface` is not available")]
     NoRealRing,
     #[error("{what}: {error}")]
     Io {
@@ -69,7 +71,7 @@ fn start_on_interface(
 ) -> Result<(Port, CycleThread), RunError> {
     let bus = ethercat_realtime::EthercrabBus::open(interface, realtime.priority)
         .map_err(|error| StartError::Bus(error.to_string()))?;
-    Ok(start(config, bus, realtime)?)
+    Ok(ethercat_realtime::start(config, bus, realtime)?)
 }
 
 #[cfg(not(feature = "ethercrab"))]
@@ -88,7 +90,7 @@ fn start_on_interface(
 /// - `file`: its machine file, for what the file states beside the configuration: the sizes of
 ///   the realtime part's queues, the clients' limits, the groups its signals are shown in.
 /// - `abstractions`: the front end's own targets of this machine.
-/// - `simulated`: the machine's devices simulated, which `--sim` runs on in place of a ring.
+/// - `simulated`: what `--sim` runs on in place of a ring.
 ///
 /// With `--check` it reports what the start refuses before it touches a ring and returns:
 /// nothing is opened and nothing runs. Otherwise it binds the address first, so that one that
@@ -98,7 +100,7 @@ pub fn run(
     file: &Machine,
     arguments: &Arguments,
     abstractions: Vec<Box<dyn FrontTarget>>,
-    simulated: Option<Vec<Box<dyn SimDevice>>>,
+    simulated: SimulatedRing,
 ) -> Result<(), RunError> {
     // Fails only when a logger is installed already, which then prints instead.
     if log::set_logger(&PrintedLog).is_ok() {
@@ -115,17 +117,15 @@ pub fn run(
         ..RealtimeConfig::default()
     });
     // The handle of a simulated ring is kept until the end.
-    let (port, cycle, _simulated_ring) = match (&arguments.interface, simulated) {
-        (Some(interface), _) => {
+    let (port, cycle, _simulated_ring) = match &arguments.interface {
+        Some(interface) => {
             let (port, cycle) = start_on_interface(interface, config, realtime)?;
             (port, cycle, None)
         }
-        (None, Some(devices)) => {
-            let (bus, ring) = SimBus::with_ring(devices, config.period());
-            let (port, cycle) = start(config, bus, realtime)?;
+        None => {
+            let (port, cycle, ring) = simulated.start(config, file, realtime)?;
             (port, cycle, Some(ring))
         }
-        (None, None) => return Err(RunError::NoSimulatedDevices),
     };
     let mismatches = port.description.ring_mismatches.clone();
     let served = match mismatches.is_empty() {
@@ -151,7 +151,7 @@ fn clients(
     if let Some(queue_wait) = file.client_limits.queue_wait {
         limits = limits.queue_wait(queue_wait);
     }
-    let clients = ethercat_frontend::start(port, abstractions, limits).map_err(io("starting the front end"))?;
+    let clients = ethercat_frontend::start(port, abstractions, limits)?;
     Ok(clients.with_display_groups(&file.display_groups()))
 }
 

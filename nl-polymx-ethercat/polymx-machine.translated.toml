@@ -579,6 +579,16 @@ members = ["SledVacuum", "SledRelease"]
 type = "move_profile"
 axis = "Sled"
 
+[function.SledFlipperProtection]
+type = "collision_protection"
+axis = "Sled"
+lowers = "FlipperDown"
+confirms_clear = "FlipperAtUp"
+
+[function.SledFlipperProtection.partly_under]
+from = 506000
+to = 1204000
+
 [function.Supervision]
 type = "fallback"
 quiet_ms = 200
@@ -603,4 +613,4 @@ Light1 = "stop"
 Light2 = "stop"
 
 # Made by `polymx-translate` (split-architecture.draft/crates/polymx-machine) from the 0.0.5 server's three files.
-# Not carried over: light-lift.offset_um. Added to what 0.0.5 states: SledVacuumInterlock.
+# Not carried over: light-lift.offset_um. Added to what 0.0.5 states: SledVacuumInterlock, SledFlipperProtection.

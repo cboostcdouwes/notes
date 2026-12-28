@@ -2351,3 +2351,57 @@ useful for the layout." Passed to the fork for the schematic, and kept with the 
 schematic. The fork's eleven points on what the gRPC interface made hard are in
 `server-architecture.unsettled.md`, section 6, for your decision. Started after it: the duplication fixes with
 the homing methods and the functions' time.
+
+**The duplication fixes and the functions' time built (2026-12-28).** By a fork: 837 passed, 0 failed, 1
+ignored by its run; the next build runs the suite again before it changes anything. One dependency was added,
+`strum`, to hold the port's lists complete. The demos' closing summary prints the longest within the last
+second now, where it printed the longest of the whole run; the other session is told.
+
+**The protection rule decided; the schematic; the panel's bus line; the interface points (2026-12-28).** You:
+"The carriage is about 70cm, assume 80cm for the protection rule. The flipper is straight on the middle of the
+carriage when it is at the end and the flipper is down. The notes 2 and 3 sound good on a real machine, but
+testing would be harder as mentioned. Make the protection rule a block type with a bypass. The top lights are
+the same lights as the ones on the light lift, positioned about 1m above the lift and pointed towards the
+middle of the plate. They could maybe be represented in the schematic drawing. I'd like the debug panel to
+have less text, the explanation lines ("The sled's rail from (...)", "LIGHT LIFT a bar light (...)") are not
+needed. The scan window probably is a duplicated value that has to be manually updated, but it could be fine
+since the laser sensor doesn't move. Does the debug panel ask for a live view of the cycle function time?
+Remind me on the gRPC debug interface points." Done by Claude in the drawing's script and the example file:
+the two explanation texts are out, the top lights are in. Queued: the protection rule as a block type with a
+bypass. Answered: the panel follows every target with one follow at 100 ms, the two bus times included; the
+scan window is read from the application's release settings by the drawing's script, so it is a generated
+copy, not a typed one.
+
+**The schematic without exact sizes; the barcode laser (2026-12-28).** You, after the tilted top lights: "That's
+wrong, the tilt isn't visible from the side." Then: "The lights don't have to be that far up in the drawing,
+give them the height so that it doesn't take up extra vertical space." Then: "I think I'll give up on the idea
+of exact sizes, as long as the relative positions are correct. It's more important that the interface is
+easily usable. The barcode scanner laser is slightly behind the joint of the flipper, find a good way to
+represent it schematically. The scan windows script will not be included in the final refactor, just like most
+of the other scripts." Done in the example drawing: the top lights level and at the height of the raised
+flipper's top; the lengths gone from its texts; the barcode laser as a housing with a beam down to the sled's
+lane, just before the flipper, bound to `BarcodeLaser`. The file is kept by hand from here; the script that
+first wrote it stays in the notes as a record.
+
+**Simulated devices behind a feature (2026-12-28).** By a fork: 837 confirmed before its changes, 843 passed, 0
+failed, 1 ignored after, from a full build; a server built without the feature refuses `--sim`. Started after
+it: an abstraction stating what it is made of with PolyMX's light lift, and the flipper and sled protection
+rule as a block type with a bypass.
+
+**The interface points decided; the schematic rearranged (2026-12-28).** You, on telling a stale reading: "This
+seems subjective, but a lot of code to write for little gain." On a marker for conditions: "Is that necessary?
+Isn't the name self explanatory?" On a safety block's states: "Could do, if it's not too much extra code." On a
+function block's targets: "I don't quite understand this one." On display groups: "Do it." Then: "The barcode
+laser line doesn't have to be shown. Can the barcode laser get the toggle button/indication, like the operator
+lamps? If possible I'd like the light and flipper controls to also be at their positions in the image.
+Rearrange the drawing for usability, use your own judgement on good design as my input is only ideas at this
+stage." Done by Claude in the example drawing, by hand: the barcode laser is a lamp without a beam; the lights'
+enables and brightness sit at the lights, the flipper's valves, vacuum and sensor beside the flipper, the
+sled's vacuum on the sled; a circle is an output and a square an input throughout, with a small key; the two
+button lights and the supply's battery signal are in. Checked as a drawing in a browser, not yet in the panel.
+
+**The light lift and the protection rule built (2026-12-28).** By a fork: 843 confirmed before its changes;
+Claude ran the workspace after it: 871 passed, 0 failed, 1 ignored. `polymx-machine.translated.toml` is
+regenerated with the block `SledFlipperProtection`. The rearranged drawing was then looked at inside the
+running panel against `polymx-server --sim`; three screenshots are added, and one text that did not fill in
+(the sled's state) is out of the drawing, since the sled's outline shows the state by its colour.

@@ -468,7 +468,13 @@ mod tests {
 
     #[test]
     fn every_bus_target_named_by_the_port_starts_with_the_bus_prefix() {
-        for name in [bus_target::FAILED_EXCHANGES, bus_target::OVERRUNS] {
+        let named = [
+            bus_target::FAILED_EXCHANGES,
+            bus_target::OVERRUNS,
+            bus_target::FUNCTIONS_TIME,
+            bus_target::FUNCTIONS_LONGEST,
+        ];
+        for name in named {
             assert!(name.starts_with(bus_prefix()), "{name}");
         }
         assert!(bus_prefix().ends_with('.'));

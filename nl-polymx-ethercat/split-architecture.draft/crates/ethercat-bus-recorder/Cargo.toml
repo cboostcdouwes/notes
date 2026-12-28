@@ -11,11 +11,12 @@ default = ["ethercrab"]
 ethercrab = ["ethercat-realtime/ethercrab"]
 
 [dependencies]
-ethercat-realtime.workspace = true
-ethercat-machine-file.workspace = true
-polymx-machine = { path = "../polymx-machine" }
+# `record --sim` records the machine's simulated ring.
+ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
+ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
+polymx-machine = { path = "../polymx-machine", features = ["simulated-ring"] }
 
 [dev-dependencies]
 ethercat-port.workspace = true
-ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff" }
+ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["simulated-ring"] }
 ethercat-testkit = { path = "../ethercat-testkit" }

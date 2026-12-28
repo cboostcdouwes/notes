@@ -4,13 +4,13 @@ use ethercat_bus_recorder::{
     Call, Difference, Kind, Recording, Step, Trace, TraceHandle, Until, compare, polymx,
 };
 use ethercat_devices_beckhoff::SimEk1960;
-use ethercat_port::bus_target::FUNCTIONS_MAX;
+use ethercat_port::bus_target::{FUNCTIONS_LONGEST, FUNCTIONS_TIME};
 use ethercat_port::{AxisCommand, Command, Event, Port, Reading, Value};
 use ethercat_realtime::{
     Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, build,
 };
 use ethercat_testkit::{CountingAllocator, count_allocations};
-use polymx_machine::{SLED, simulated_ring};
+use polymx_machine::{SLED, families};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -33,7 +33,7 @@ fn built<B: Bus>(
 ) -> (Result<Started<B>, StartError>, SimHandle) {
     let [machine, axis, light_lift] = files();
     let (config, machine) = polymx::load(&machine, &axis, &light_lift).unwrap();
-    let mut ring = simulated_ring(&machine).unwrap();
+    let mut ring = families().simulated_ring(&machine).unwrap();
     alter(&mut ring);
     let (bus, sim) = SimBus::with_ring(ring, config.period());
     (build(config, wrap(bus), &RealtimeConfig::default()), sim)
@@ -255,7 +255,8 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         .target(SLED)
         .expect("the machine has the sled");
     // How long the functions took depends on the clock.
-    let timed = port.description.target(FUNCTIONS_MAX).expect("every machine has it");
+    let timed = [FUNCTIONS_TIME, FUNCTIONS_LONGEST]
+        .map(|name| port.description.target(name).expect("every machine has it"));
     let mut published = Vec::new();
     for period in 0..400 {
         match period {
@@ -274,9 +275,9 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         }
         cycle.step(0);
         let update = port.updates.wait().expect("the cycle is running");
-        let mut readings = update.state.readings.to_vec();
-        readings.remove(usize::from(timed));
-        let of_the_clock = |event: &Event| matches!(event, Event::Changed { target, .. } if *target == timed);
+        let all = update.state.readings.iter().zip(0..);
+        let readings = all.filter(|(_, target)| !timed.contains(target)).map(|(reading, _)| *reading).collect();
+        let of_the_clock = |event: &Event| matches!(event, Event::Changed { target, .. } if timed.contains(target));
         published.push(Published {
             readings,
             exchanging: update.state.bus.exchanging,

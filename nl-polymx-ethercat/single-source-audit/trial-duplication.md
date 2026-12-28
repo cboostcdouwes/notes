@@ -59,6 +59,13 @@ distance worked out three times; `move_profile`'s own list of moving commands. N
 parts listed in five places with the compiler guarding one; the homing methods' numbers in several lists; the
 names of a function block's signals without constants.
 
+Fixed on 2026-12-28, in the trial: the three in generic code and the two rows on homing methods. The port's
+lists are held complete by a derive (the crate `strum`) and one array per enum whose values carry data, which
+does not compile until a new kind is in it; a test walks them and fails when a value reaches the interface as
+"unspecified". The end of a move by a distance is one function. `move_profile` asks the command. A driver
+states only its own homing methods and which standard ones its drive has; what a method needs is decided from
+the method.
+
 ### How much of the rest is in tests
 
 Asked on 2026-12-28, for what is left of the 32 once the three in generic code and the two rows on homing

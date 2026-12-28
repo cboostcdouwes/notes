@@ -30,8 +30,10 @@
 //! - the software position limits (0x607D) are stored but not enforced;
 //! - a write the module accepts is kept unless a test says otherwise ([`SimEcomodul::forget`]).
 
-use super::BUS_NAME;
-use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
+use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
+use ethercat_realtime::{
+    ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -808,5 +810,11 @@ impl SimDevice for SimEcomodul {
             inputs[at..at + bytes].copy_from_slice(&raw.to_le_bytes()[..bytes]);
             at += bytes;
         }
+    }
+}
+
+impl SimulatedFamily for EcomodulFactory {
+    fn simulated(&self, _model: &str, _config: &EcomodulConfig) -> Result<Box<dyn SimDevice>, String> {
+        Ok(Box::new(SimEcomodul::new()))
     }
 }

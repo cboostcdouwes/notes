@@ -10,9 +10,10 @@
 //! manager's image is every assigned PDO's bits, padding included, rounded up to whole bytes.
 
 use crate::ek1960::{
-    RX_PDO_ASSIGNMENT, STANDARD_INPUTS, STANDARD_OUTPUTS, TX_PDO_ASSIGNMENT, BUS_NAME,
+    BUS_NAME, Ek1960Config, Ek1960Factory, RX_PDO_ASSIGNMENT, STANDARD_INPUTS, STANDARD_OUTPUTS,
+    TX_PDO_ASSIGNMENT,
 };
-use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
+use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::time::Duration;
 
 /// Subindex does not exist (ETG.1000.6).
@@ -216,5 +217,11 @@ impl SimDevice for SimEk1960 {
             }
             offset += bits;
         }
+    }
+}
+
+impl SimulatedFamily for Ek1960Factory {
+    fn simulated(&self, _model: &str, _config: &Ek1960Config) -> Result<Box<dyn SimDevice>, String> {
+        Ok(Box::new(SimEk1960::new()))
     }
 }

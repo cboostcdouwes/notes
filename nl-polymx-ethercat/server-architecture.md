@@ -223,7 +223,8 @@ pub struct BusState {
     pub exchanging: bool,               // false on a ring mismatch or after a failed exchange
     pub failed_exchanges: u64,
     pub overruns: u64,
-    pub functions_max: Duration,        // longest time the cycle functions took in one cycle
+    pub functions_took: Duration,       // the time the cycle functions took in the last cycle
+    pub functions_longest: Duration,    // the longest they took within the last second
 }
 
 pub struct Reading {
@@ -256,7 +257,8 @@ pub enum Reason {
 ```
 
 The bus's counts are also targets of the cycle's own, which every machine has: `bus.exchange_failed`,
-`bus.failed_exchanges`, `bus.overruns` and `bus.functions_max` (in microseconds). A client and a function
+`bus.failed_exchanges`, `bus.overruns`, and two measurements in microseconds: `bus.functions_time`, what the
+functions took in the last cycle, and `bus.functions_longest`, the longest within the last second. A client and a function
 block read and follow them like any target.
 
 A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on

@@ -50,7 +50,8 @@ pub struct TargetInfo {
     pub kind: TargetKind,
     pub origin: Origin,
     /// Ring position of the device that declared it; `None` for a virtual signal of the
-    /// configuration and for the cycle's own.
+    /// configuration and for the cycle's own. A condition a function block reports of a
+    /// device's target has that target's device.
     pub device: Option<u16>,
     /// What an axis can be used for beyond what every axis takes; a command of another feature
     /// is rejected. Empty for a target of another kind.
@@ -65,7 +66,8 @@ pub struct TargetInfo {
     /// [`axis_part::FAULT_CODE`], its drive's fault codes. Empty where there is no such table.
     pub fault_codes: &'static [(u32, &'static str)],
     /// The target this one belongs to, which its name starts with: an axis for its parts and
-    /// its conditions, a sensor's first signal for the sensor's other signals.
+    /// its conditions, a sensor's first signal for the sensor's other signals. A target an
+    /// abstraction of the front end is made of belongs to the abstraction and keeps its name.
     pub part_of: Option<TargetId>,
 }
 
@@ -83,7 +85,7 @@ impl TargetInfo {
 }
 
 /// What of a target's value a limit bounds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
 #[non_exhaustive]
 pub enum Quantity {
     /// The value itself, where a target has one number: an analog output's counts, the range
@@ -157,7 +159,7 @@ pub enum Origin {
 }
 
 /// The closed set of capabilities a target can have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
 #[non_exhaustive]
 pub enum TargetKind {
     DigitalIn,
@@ -216,7 +218,7 @@ pub struct FunctionInfo {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, strum::EnumCount)]
 #[non_exhaustive]
 pub enum Value {
     Digital(bool),
@@ -298,7 +300,7 @@ impl Value {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 #[non_exhaustive]
 pub enum AxisState {
     /// The power stage is off and stays off until it is enabled.
@@ -319,7 +321,7 @@ pub enum Direction {
     Negative,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
 pub enum AxisCommand {
     /// Switch the power stage on. It is off from the start, and after a `Disable`, a fault or a
     /// loss of power, until this. While it is off the axis reads as disabled and takes nothing
@@ -362,7 +364,7 @@ pub enum AxisCommand {
 /// What an axis can be used for beyond what every axis takes: an enable, a disable, a home, a
 /// stop, a fault reset, and the hold and resume of a move.
 // Provisional name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
@@ -421,8 +423,10 @@ pub struct BusState {
     pub failed_exchanges: u64,
     /// Periods whose deadline passed before the cycle got to them.
     pub overruns: u64,
-    /// Longest time the cycle functions took in one period, since start.
-    pub functions_max: Duration,
+    /// How long the cycle's functions took in the last period.
+    pub functions_took: Duration,
+    /// The longest they took in one period within the last second.
+    pub functions_longest: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -463,7 +467,7 @@ pub enum Outcome {
     Rejected(Reason),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
 #[non_exhaustive]
 pub enum Reason {
     /// A command of the same group, given before this one, was rejected: this one did not reach
@@ -491,7 +495,7 @@ pub enum Reason {
 
 /// Why an axis does not take a command now. The same on every drive: a driver gives a reason
 /// of its own ([`Reason::Device`]) only for what no other drive has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 #[non_exhaustive]
 pub enum AxisRefusal {
     /// The power stage is off or still coming on.
@@ -521,6 +525,71 @@ pub enum AxisRefusal {
     /// The driver could not verify at the start how the drive is set up, so nothing that
     /// moves the axis is taken.
     SetupUnverified,
+}
+
+/// Every value of each list a front end passes on, for a test that has to see them all: one
+/// that checks that no value is left without a counterpart in an interface. The compiler
+/// keeps each complete: a list of plain values is derived from its enum, and a list of
+/// examples has as many places as its enum has kinds of value.
+macro_rules! every_value {
+    ($($of:ident),*) => {$(
+        impl $of {
+            pub const ALL: &'static [$of] = <$of as strum::VariantArray>::VARIANTS;
+        }
+    )*};
+}
+every_value!(Quantity, TargetKind, AxisState, AxisFeature, AxisRefusal);
+
+impl Value {
+    /// One value of every kind.
+    pub const ONE_OF_EACH: [Value; <Value as strum::EnumCount>::COUNT] = [
+        Value::Digital(true),
+        Value::Axis(AxisState::Idle),
+        Value::AxisCommand(AxisCommand::Stop),
+        Value::Measurement(Some(1.5)),
+        Value::SafetyBlock(BlockStatus { state: 1, diag: 2 }),
+        Value::Number(-3),
+    ];
+}
+
+impl AxisCommand {
+    /// One command of every kind, with amounts that are told apart.
+    pub const ONE_OF_EACH: [AxisCommand; <AxisCommand as strum::EnumCount>::COUNT] = [
+        AxisCommand::Enable,
+        AxisCommand::Disable,
+        AxisCommand::Home,
+        AxisCommand::MoveTo {
+            position: -5,
+            direction: Some(Direction::Negative),
+        },
+        AxisCommand::MoveBy { distance: 9 },
+        AxisCommand::Speed { speed: -8 },
+        AxisCommand::Torque { torque: 120 },
+        AxisCommand::Stop,
+        AxisCommand::Hold,
+        AxisCommand::Resume,
+        AxisCommand::ResetFault,
+    ];
+}
+
+impl Reason {
+    /// One reason of every kind.
+    pub const ONE_OF_EACH: [Reason; <Reason as strum::EnumCount>::COUNT] = [
+        Reason::EarlierOfGroupRejected,
+        Reason::Refused {
+            function: 1,
+            why: "refused",
+        },
+        Reason::RingMismatch,
+        Reason::NotExchanging,
+        Reason::UnknownTarget,
+        Reason::ReadOnly,
+        Reason::WrongValueKind,
+        Reason::OutOfRange,
+        Reason::NoSuchCommand,
+        Reason::Axis(AxisRefusal::Busy),
+        Reason::Device("refused by the device"),
+    ];
 }
 
 /// The parts every axis has beside its conditions, the same on every drive: each the signal
@@ -571,9 +640,12 @@ pub mod bus_target {
     /// How many periods' deadlines passed before the cycle got to them, since the start. A
     /// number, as `FAILED_EXCHANGES`.
     pub const OVERRUNS: &str = "bus.overruns";
-    /// The longest the cycle's functions took in one period since the start, in microseconds.
-    /// A number.
-    pub const FUNCTIONS_MAX: &str = "bus.functions_max";
+    /// How long the cycle's functions took in the last period, in microseconds. A measurement:
+    /// it moves in every period, so it is read from the state and makes no events.
+    pub const FUNCTIONS_TIME: &str = "bus.functions_time";
+    /// The longest the cycle's functions took in one period within the last second, in
+    /// microseconds. A measurement. It shows a slow period for a second and then lets go.
+    pub const FUNCTIONS_LONGEST: &str = "bus.functions_longest";
 }
 
 /// The codes of the conditions an axis can have, the same on every drive: an axis's condition
@@ -595,6 +667,22 @@ pub mod axis_condition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_of_examples_holds_every_kind_of_value_once() {
+        fn kinds<T>(of: &[T]) -> usize {
+            let mut seen = Vec::new();
+            for value in of {
+                let kind = std::mem::discriminant(value);
+                assert!(!seen.contains(&kind), "a kind is listed twice");
+                seen.push(kind);
+            }
+            seen.len()
+        }
+        assert_eq!(kinds(&Value::ONE_OF_EACH), <Value as strum::EnumCount>::COUNT);
+        assert_eq!(kinds(&AxisCommand::ONE_OF_EACH), <AxisCommand as strum::EnumCount>::COUNT);
+        assert_eq!(kinds(&Reason::ONE_OF_EACH), <Reason as strum::EnumCount>::COUNT);
+    }
 
     #[test]
     fn limits_within_others_hold_what_both_hold_and_an_open_side_takes_the_others_bound() {

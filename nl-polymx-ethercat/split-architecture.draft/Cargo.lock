@@ -636,6 +636,7 @@ dependencies = [
 name = "ethercat-devices-axis"
 version = "0.1.0"
 dependencies = [
+ "ethercat-devices-axis",
  "ethercat-devices-beckhoff",
  "ethercat-machine-file",
  "ethercat-port",
@@ -651,6 +652,7 @@ dependencies = [
 name = "ethercat-devices-beckhoff"
 version = "0.1.0"
 dependencies = [
+ "ethercat-devices-beckhoff",
  "ethercat-devices-iolink",
  "ethercat-machine-file",
  "ethercat-port",
@@ -664,6 +666,7 @@ dependencies = [
 name = "ethercat-devices-iolink"
 version = "0.1.0"
 dependencies = [
+ "ethercat-devices-iolink",
  "ethercat-port",
 ]
 
@@ -712,6 +715,7 @@ name = "ethercat-machine-file"
 version = "0.1.0"
 dependencies = [
  "ethercat-devices-beckhoff",
+ "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
  "indexmap 2.14.2",
@@ -746,6 +750,7 @@ dependencies = [
  "proptest",
  "rtrb",
  "serde",
+ "strum",
  "thiserror",
  "thread-priority",
 ]
@@ -755,6 +760,7 @@ name = "ethercat-server"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "ethercat-devices-beckhoff",
  "ethercat-frontend",
  "ethercat-grpc",
  "ethercat-machine-file",
@@ -1479,12 +1485,14 @@ dependencies = [
  "ethercat-devices-axis",
  "ethercat-devices-beckhoff",
  "ethercat-devices-iolink",
+ "ethercat-frontend",
  "ethercat-grpc",
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-server",
  "ethercat-testkit",
+ "polymx-machine",
  "tokio",
  "toml",
  "tonic",

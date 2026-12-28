@@ -3,10 +3,12 @@
 //! (startup, readings, commands, conditions) are the device interface's.
 
 mod faults;
+#[cfg(feature = "simulated-ring")]
 mod sim;
 mod startup;
 
 pub use faults::ALARMS;
+#[cfg(feature = "simulated-ring")]
 pub use sim::SimIx7nh;
 
 use crate::cia402::{
@@ -27,6 +29,7 @@ use ethercat_realtime::{
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
+use std::ops::RangeInclusive;
 use std::time::Duration;
 
 /// The name the drive reports on the ring.
@@ -82,12 +85,14 @@ impl LimitSwitch {
     }
 }
 
-/// The homing methods (0x6098) the drive has (manual 5.6.1).
-const HOMING_METHODS: [i8; 21] = [
-    1, 2, 7, 8, 9, 10, 11, 12, 13, 14, 24, 28, 33, 34, 35, -1, -2, -3, -4, -5, -6,
-];
+/// The homing methods of CiA 402 that the drive has, by their numbers there (manual 5.6.1).
+const STANDARD_HOMING_METHODS: [i8; 15] = [1, 2, 7, 8, 9, 10, 11, 12, 13, 14, 24, 28, 33, 34, 35];
+/// The numbers of the homing methods that are the drive's own (manual 5.6.1).
+const OWN_HOMING_METHODS: RangeInclusive<i8> = -6..=-1;
 
-/// The drive's number (0x6098) for a homing method, where it has the method (manual 5.6.1).
+/// The drive's number (0x6098) for a homing method, where it has the method (manual 5.6.1):
+/// CiA 402's number for a method of the standard, and the drive's own for driving into a
+/// stopper, which the standard has no method for.
 fn homing_number(method: HomingMethod) -> Result<i8, String> {
     let number = match method {
         HomingMethod::Stop { at, at_index_pulse } => Some(match (at, at_index_pulse) {
@@ -96,25 +101,20 @@ fn homing_number(method: HomingMethod) -> Result<i8, String> {
             (Side::Negative, false) => -3,
             (Side::Positive, false) => -4,
         }),
-        HomingMethod::DriveSpecific(number) => Some(number).filter(|number| *number < 0),
-        standard => cia402::homing_number(standard),
+        HomingMethod::DriveSpecific(number) => {
+            Some(number).filter(|number| OWN_HOMING_METHODS.contains(number))
+        }
+        standard => {
+            let number = cia402::homing_number(standard);
+            number.filter(|number| STANDARD_HOMING_METHODS.contains(number))
+        }
     };
-    number
-        .filter(|number| HOMING_METHODS.contains(number))
-        .ok_or_else(|| format!("{method:?} is no homing method the iX7NH has"))
+    number.ok_or_else(|| format!("{method:?} is no homing method the iX7NH has"))
 }
 
 /// The name of the drive's homing method `number`.
 pub fn homing_method(number: i8) -> HomingMethod {
-    let mut named = cia402::named_homing_methods().into_iter();
-    named
-        .find(|method| homing_number(*method) == Ok(number))
-        .unwrap_or(HomingMethod::DriveSpecific(number))
-}
-
-/// Whether a homing method drives into a stopper: it then holds per torque and time.
-fn homes_on_stopper(method: i8) -> bool {
-    (-4..=-1).contains(&method)
+    cia402::method_numbered(number, |method| homing_number(method).ok())
 }
 
 /// When a stopper homing method counts the stopper as found.
@@ -410,7 +410,9 @@ impl Reference {
         if homing.switch_speed == 0 || zero_speed == 0 {
             return Err("homing speeds must be positive".into());
         }
-        match (homes_on_stopper(method), stopper) {
+        // Driving into a stopper, the drive holds against it per torque and time.
+        let named = cia402::by_its_name(homing.method, |method| homing_number(method).ok());
+        match (cia402::drives_into_a_stop(named), stopper) {
             (true, None) => return Err(format!("homing method {method} needs a stopper")),
             (false, Some(_)) => return Err(format!("homing method {method} uses no stopper")),
             _ => {}
@@ -1529,7 +1531,7 @@ pub struct Ix7nhFactory;
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisWiring {
     /// When a homing method that drives into a stopper counts the stopper as found. Required
-    /// by those methods, refused by the others; see [`homes_on_stopper`].
+    /// by those methods, refused by the others.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub stopper: Option<Stopper>,
 }

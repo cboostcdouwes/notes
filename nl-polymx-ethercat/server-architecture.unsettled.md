@@ -81,7 +81,10 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
   lands. Hardware facts you gave, to go into that file when it exists: the laser scanner is wired to the sled
   drive's encoder output; the flipper is at the end of the sled's travel; the two light lifts are at the sides
   of the sled at the start of its travel and move the bar lights beside the plate up and down, to rake the
-  light across the plate's face and to adjust for the plate's thickness (2026-12-28).
+  light across the plate's face and to adjust for the plate's thickness; the top lights are the same bar
+  lights, about a metre above the lift and aimed at the middle of the plate; the sled's carriage is about
+  70 cm long, and the lowered flipper lies straight on the middle of the carriage when the sled is at the end
+  of its travel; the barcode laser is slightly behind the flipper's joint (2026-12-28).
 - **Built in the trial** (2026-12-24, on "Spike it, if it seems to work then build it"; spiked in a copy by a
   fork, `axis-split.spike/RESULTS.md`, then carried over by Claude, who ran the trial again: 675 passed, 0
   failed, 1 ignored; real-bus check clean): an axis is a target with parts. The target reads as its state;
@@ -316,6 +319,11 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
   the screenshots. **Not built**: login or encryption, trends over time, several commands in one group from
   the page, a direction for a rotary move. **Not verified**: any browser but Chromium; the display of a single
   stale reading.
+- **Your decisions on that list** (2026-12-28): point 1, telling a stale reading, is not built ("a lot of code
+  to write for little gain"); point 2, a marker for conditions, is doubted ("Isn't the name self
+  explanatory?") and waits for what the protection rule's bypass needs; point 3, a safety block's states as a
+  list, "could do, if it's not too much extra code"; point 6, display groups, "Do it": a part takes its whole's
+  group and the cycle's own targets get one. Point 4 was explained again and is not decided.
 - **What the debug interface found hard in the gRPC interface** (the fork's list, for your decision):
   1. `Follow` tells value changes only, so a reading that goes stale is never told; the panel reads everything
      once a second beside it.
@@ -333,7 +341,7 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Built in the trial** (2026-12-24; the gap was reported by the session "Ethercat server higher-level
   abstractions", and you: "Add bus state for clients as number targets"): the cycle's own targets, which every
   machine has, are `bus.exchange_failed` (as before), `bus.failed_exchanges`, `bus.overruns` and
-  `bus.functions_max` (in microseconds). They are numbers a client reads and follows like any target, and a
+  `bus.functions_max` (in microseconds; replaced on 2026-12-28, see section 8). They are numbers a client reads and follows like any target, and a
   function block too. A count stops at the largest a number holds. Whether the ring exchanges at all while it
   mismatches the configuration is in the description's `ring_mismatches`, not in a target.
 - **Measured by that session** (2026-12-24, bench, 1 ms cycle, virtual signals only): from a gRPC client's
@@ -358,30 +366,23 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 - **Postponed** (you, 2026-12-23): behaviours in the front end, as an optional module, until a machine has
   behaviour that computes; a client giving data of a kind the port does not have; a machine's own calls beside
   the generic interface; a second front end such as ROS 2.
-- **Decided, not built** (you, 2026-12-28, taking it out of the postponed items): an abstraction is shown in the
-  debug interface with what it is made of folded under it. The mechanism is `part_of`: an abstraction states
-  which targets of the machine it is made of, and the front end describes those as its parts in the
-  description clients get. PolyMX's light lift, which exists only in a test of the front end, is added to its
-  server.
-
-## 7. Failures
-
-**Carried over** from the proposal's *Failure handling*, held guards and holders removed.
-
-| Failure | Realtime part | Front end and client |
-|---|---|---|
-| The front end stalls | Keeps cycling; function blocks keep running; state is overwritten, changes are dropped and counted; while the events queue has no room for every outcome no command is taken | Catches up on the outcomes, none of which was lost |
-| The front end ends | Keeps cycling until `main` stops it | `main` decides whether the process exits |
-| More commands than the queue holds | Unaffected | The caller waits for room up to a configured time; then the command is not given and the client is told |
-| An exchange fails | Function blocks still run; the affected readings are not known | Reads show the age; commands to those devices are rejected |
-| A cycle overruns its period | Counted in the target `bus.overruns` | A client reads or follows it |
-| A panic on the cycle thread | The process exits; the devices' own watchdogs take their outputs to their fallback | The connection drops; a new boot id after the restart |
-| The server restarts | Every virtual signal is back at its initial value | A new boot id tells clients so |
-
-**Open**: a stop path from machine protection to the hardware.
-
-## 8. The realtime crate
-
+- **Built in the trial** (2026-12-28, taken out of the postponed items by you; by a fork, the workspace run
+  again by Claude: 871 passed, 0 failed, 1 ignored): an abstraction states which targets of the machine it is
+  made of (`FrontTarget::made_of`), and the front end describes those as its parts in the description clients
+  get. A target that is already a part, or that the machine lacks, stops the front end's start. PolyMX's light
+  lift is in its server (`polymx-machine/src/light_lift.rs`): an axis made of `Light1` and `Light2`, with its
+  height as a part; the lights stay reachable. The debug interface shows it with the two lights folded under
+  it, without a change. **Not built**: move settings on the lift itself; a display group for the lift.
+- **Built in the trial** (2026-12-28, on "Make the protection rule a block type with a bypass"): the function
+  block type `collision_protection`. It refuses lowering the actuator while the axis stands in a stated
+  stretch, moves or is not known; refuses a move of the axis unless an input confirms the actuator is clear;
+  and stops an axis that moves without that confirmation. A client-held `<block>.bypass` lifts all three and
+  shows as the condition `<axis>.protection_bypassed`, which a function block can now give a target
+  (`Config::condition_of`). PolyMX's block `SledFlipperProtection` has the stretch 506 000 to 1 204 000 um,
+  **provisional, not confirmed by you**. **To know**: a disabled sled counts as "position not known", so the
+  flipper cannot be lowered while the sled's power stage is off; the bypass is not in the fallback block, so
+  it stays on when clients go quiet; a person at `polymx-server --sim` needs the bypass before the sled
+  moves, since nothing in the simulated ring connects the flipper's valve to its sensor.
 - **Not verified**: a start of the real ring with more devices than the default of 16, on the bench. The
   number is the machine's to state (`EthercrabBus::<64>::with_max_devices(..)`): the real ring reserves
   about 232 bytes per possible device and group, part of it on the stack of the thread that starts the ring.
@@ -389,14 +390,22 @@ Decided on 2026-12-23 and in the settled document (*The front end*); the design 
 **Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
 thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.
 
-**Decided, not built** (you, 2026-12-28: "Yes to all three"):
-- The functions' longest time since the start (`bus.functions_max`) says nothing about now once it has grown.
-  In its place: the functions' time in the last period, and the longest within the last second, both as
-  measurements.
-- Simulated devices go behind a feature and into files of their own, so that a reviewer of the core can leave
-  them aside ("I want to keep the draft core small"). `--sim` gets its ring from the file for every machine:
-  a device family offers its simulated devices in a list beside the one of its drivers; the device interface
-  is not touched.
+**Decided** (you, 2026-12-28: "Yes to all three"); the first two are built:
+- **Built on 2026-12-28** (837 passed, 0 failed, 1 ignored): the functions' longest time since the start said
+  nothing about now once it had grown. In its place are two measurements in microseconds,
+  `bus.functions_time` (the last period) and `bus.functions_longest` (the longest within the last second).
+  Neither is an event. The cycle's own targets are five now, so every other target's id moved up by one.
+- **Built on 2026-12-28** (843 passed, 0 failed, 1 ignored; the run before it confirmed the previous build's
+  837): simulated devices are behind the feature `simulated-ring` and each in a file of its own, so that a
+  reviewer of the core can leave them aside ("I want to keep the draft core small"). A server built without
+  the feature holds no simulated device and refuses `--sim` with a message. `--sim` gets its ring from the
+  file for every machine: a device family says how to simulate each of its models, beside the device
+  interface, which is not touched; PolyMX's own ring is gone. A machine can still give `run` a ring of its
+  own. Measured: the core is 14612 source lines, with 2931 behind the feature; before, about 200 lines of
+  simulated devices sat in core files and nothing was behind a feature. **To know**: the feature is not
+  additive: with it on, every family and every sensor model must offer a simulated device or the build fails,
+  and a machine's crate has to pass the feature on to its device crates. **Found, low**: `run` binds the
+  address before it refuses `--sim`, so a taken address hides the real reason.
 - **Planned for the Gazebo work**: a simulated device has a second face, for what is wired to it (pins, a
   measured distance, a drive's shaft). A model of the whole machine connects to those faces and replaces no
   device ("Could the simulated devices supply a hardware interface instead so that it wouldn't have to be

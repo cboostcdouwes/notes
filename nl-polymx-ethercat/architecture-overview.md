@@ -40,8 +40,9 @@ makes one more party to the locks.
   on the port waits for the front end.
 
 **Generic server, machine crate.** The generic server knows no machine. A machine has a small crate of its
-own. That crate holds its `main`, its function blocks (Rust closures that run in the cycle) and its machine
-file. `main` builds the server from the generic crates and starts it.
+own. That crate holds its `main`, its machine file, its abstractions, and the function blocks (Rust closures
+that run in the cycle) that the generic server does not have. `main` builds the server from the generic crates
+and starts it.
 
 **How fast a behaviour has to be decides where it goes** (*What belongs where*). The example is a plotter on a
 linkage:
@@ -113,9 +114,9 @@ blocks. A full queue returns `Full`: the front end has more commands than one cy
 caller then waits for room, for at most a time the machine configures. After that the command is not given and the
 client is told. No command goes ahead of another, a stop included.
 
-**Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them
-all, in order. Each still has its own outcome: one can be rejected while the others are applied. **Open**, and
-it matters for a move given with its speed: when the speed is rejected, the move still runs, at the old speed.
+**Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them in
+order. The cycle stops at the first it rejects: the later ones do not reach their targets, and the earlier ones
+stay applied. A move given after its speed therefore never runs at the old speed.
 
 **Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, up to one period. That
 cycle takes every command queued at that moment. The exception is a front end that is too far behind on
@@ -201,6 +202,9 @@ from the state. One target can have several changes in one period, in order.
 `<whole>.<part>`. An axis is the main case (section 7). Others are a sensor's further signals, such as
 `Distance0.quality`, and a safety block's copy latched at the last stop, `<block>.at_stop`.
 
+**The cycle's own targets.** Failed exchanges, overruns and the time the function blocks take are targets named
+`bus.<name>` on every machine, read and followed like any other.
+
 **Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
 new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
 driver that lacks a new command.
@@ -208,8 +212,8 @@ driver that lacks a new command.
 ## 5. The front end
 
 The front end serves clients through one pump thread and a client handle. Each client gets the answers and values
-it asked for and nothing else (*The front end*; the reasons and measurements are in `frontend.md`). The draft has the generic part in `ethercat-frontend` and the new gRPC interface in
-`ethercat-grpc`. The switch from 0.0.5 is not built.
+it asked for and nothing else (*The front end*; the reasons and measurements are in `frontend.md`). The draft has
+the generic part in `ethercat-frontend` and the new gRPC interface in `ethercat-grpc`. The switch from 0.0.5 is not built.
 
 - **A server has one front end**, because the port has one owner per side. `main` gives it the port, and it serves
   until shutdown. It never touches a driver: all it knows of the machine is the description, the state and the
@@ -235,16 +239,19 @@ may command. The fallback that 0.0.5's sessions gave is gone in this step.
 **Draft**: the new gRPC interface (`grpc-interface.draft/`; accepted by the user, with a thorough review to
 come) is one service of plain calls for every machine: describe, command, read, follow. Targets go by name. A
 command's call returns at its outcome. The client's version travels as call metadata, and commanding needs a
-compatible one. A machine's `main` binds an address and calls `ethercat_grpc::serve`.
+compatible one.
 
 **Clients that go quiet.** The generic server does nothing when a client disconnects or stalls: outputs keep
-their values. A machine that wants supervision adds it as a function block with a heartbeat signal (*A client that
-goes quiet* shows the whole block), which covers a stalled front end too.
+their values. A machine that wants supervision adds a `fallback` function block with a heartbeat signal, which
+covers a stalled front end too (*A client that goes quiet* shows how such a block is made).
 
 **Abstractions.** 0.0.5's gRPC handlers do machine logic: the light lift's two axes as one, the lift offset, the
-lights' curve. In the split design that is code of the machine's crate above the port, as is sending the `Enable`
-that the drivers now wait for (*Axes*).
+lights' curve. In the split design that is code of the machine's crate above the port. An abstraction implements
+`FrontTarget`, and clients see it as a target like any other. The example is PolyMX's `LightLift`
+(`polymx-machine/src/light_lift.rs`), an axis for clients:
 
+- It states which of the machine's targets it is made of (`made_of`), here `Light1` and `Light2`. Clients get
+  those described as its parts, and can still command each on its own.
 - One command to an abstraction becomes several to the machine. It checks what it can from limits and readings
   before it sends anything, and stops what started when another part was rejected.
 - Its readings are a period or more old, and it does nothing while it stalls. **Nothing in it may protect the
@@ -253,13 +260,13 @@ that the drivers now wait for (*Axes*).
 
 **Open** for the front end (unsettled, *Front end and clients*):
 
-- How it is stopped, and what `main` does when it ends.
 - Where each of 0.0.5's gRPC calls goes in the first step. Its fault and stop histories have no counterpart below
   the port.
-- The Python client, and how abstractions are described to clients.
-- How it gets what it needs of the machine file (proposed, not decided: `machine-configuration.proposal.md`).
-  **Leaning**: `main` reads the file and hands each part a
-  typed configuration of its own.
+- The Python client.
+- How clients are supervised in the end. The `fallback` block has one heartbeat for all its clients.
+
+**Draft**: a debug panel for every machine (`ethercat-debug-panel`) is a program of its own and a normal gRPC
+client. It serves one web page built from the description.
 
 ## 6. Machine logic in the cycle: function blocks
 
@@ -267,7 +274,10 @@ A function block is a machine's code that runs in the cycle (*Function blocks*).
 `[[interlock]]` rules and any logic a client is too slow for. It can do everything a client can, on every
 kind of target, axes included, and set what a client cannot.
 
-There is no trait to implement. A machine adds closures to the configuration in `main`:
+A function block of a type that exists already is named in the machine file, with the signals it works on. The
+generic server has the types in `functions/utility.rs`, and a machine can add its own. All of PolyMX's present
+blocks are of such types. Any other block is code. There is no trait to implement: closures are added to the
+configuration in `main`:
 
 | Call | Runs | May |
 |---|---|---|
@@ -298,6 +308,18 @@ move, all in one group. The block reacts as early as the driver did, no driver c
 without such a move does not add the block. A change the axis cannot follow stops it, and the block refuses
 moves until it is homed.
 
+**A second case: the sled and the flipper.** They can hit each other, and 0.0.5 has no rule against it. A
+`collision_protection` block keeps an axis and an actuator that lowers into its path apart:
+
+- A guard refuses to lower the actuator while the axis stands in a stated stretch, moves, or has no known
+  position. An axis whose power stage is off counts as not known.
+- The guard refuses to move the axis unless an input confirms that the actuator is clear.
+- A cycle function stops the axis when it moves without that confirmation, whoever started the move.
+
+A client can lift all three with `<block>.bypass`, for a machine whose input cannot confirm. While it is on, the
+axis shows the condition `protection_bypassed`. In PolyMX's file it stays on when clients go quiet, and the
+stretch is provisional.
+
 **Virtual signals** connect clients and function blocks (*Virtual signals*). A virtual signal is a value no
 terminal backs. It is read-only for clients, or client-writable, in which case a client's write is a command
 that passes the guards. A client switches a function block on through one, and two function blocks share
@@ -305,6 +327,7 @@ state through one. After a restart every virtual signal is back at its initial v
 track who wrote one.
 
 **Conditions**, such as a device's fault, are read like a digital input that is true while the condition lasts.
+A driver reports them, and a function block can give a target one too.
 
 **An axis's travel is not a guard.** It is a limit the machine states on the axis, with the drive's own limit as
 the backstop. A guard is for a limit that depends
@@ -313,9 +336,9 @@ on something else, such as no travel past a position while the flipper is up.
 ## 7. Values and their meaning
 
 **Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
-function to a signal: `Inverted` or one of its own for a level, a scale for an axis. Function blocks and clients
-see the converted value under the signal's one name, so a guard and a client never disagree. A stop or a home
-reaches the drive as given. An axis behind a linkage is not a conversion but function blocks with virtual
+function to a signal: inverted for a level, a scale for a number, a measurement or an axis. Function blocks and
+clients see the converted value under the signal's one name, so a guard and a client never disagree. A scale can
+also turn the direction round. An axis behind a linkage is not a conversion but function blocks with virtual
 signals.
 
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
@@ -342,9 +365,8 @@ so a drive is exchanged for another by editing the machine file.
 - **A move given during a move replaces it**, at the settings of that moment. One given before the drive took the
   move before it is rejected as busy.
 - **The machine states what depends on its mechanics**, once and in the axis's unit: travel, highest speed and
-  acceleration, homing, position window. All but the limits can also be in the machine file, in the table of the
-  axis's signal. They reach the driver in the drive's units. Values are whole
-  numbers, so the unit is also the resolution.
+  acceleration, homing, position window. They are keys of the axis's signal in the machine file and reach the
+  driver in the drive's units. Commanded values are whole numbers, so the unit is also their resolution.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
 - **The power stage waits for `Enable`**: after the start, a `Disable`, a fault or a loss of power.
@@ -402,42 +424,49 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 
 ## 9. A machine's crate and its `main`
 
-*The parts* lists the crates. A machine's crate takes these from the generic server: the machine-file utility,
-the device families, the realtime part, a front end, and the test kit. It writes its own `main`, its function
-blocks, its machine file and their tests.
+*The parts* lists the crates. `main` shows how the machine is built, step by step; nothing calls back into it
+(*A machine's server: `main`*):
 
-`main` builds everything as local values; nothing calls back into it (*A machine's server: `main`*):
+1. Read the arguments, which are the same for every machine: what differs per computer, such as the network
+   interface.
+2. Load the machine file and make a configuration from it, given the device families the file may name.
+3. Add the machine's own function blocks, in code. PolyMX has none yet.
+4. Add the function blocks the file names. They come last, so that a `fallback` block has the last word.
+5. Make the machine's abstractions (**Draft**).
+6. Call `run`, the same for every machine. It opens the real or the simulated ring, starts the realtime part and
+   the front end, serves gRPC, and stops all of it when the process is asked to end or the cycle thread ends.
 
-1. Read the arguments.
-2. The machine-file utility turns the file into a configuration, given the device families the file may
-   name. The bus is not touched, so a machine file can be checked without hardware.
-3. Attach conversions and limits, and add function blocks, in code.
-4. Open a bus: the real ring, or a simulated one.
-5. Start the realtime part. This returns the port and a handle on the cycle thread, also when the ring does
-   not match the configuration (below).
-6. Hand the port to the front end, which serves until shutdown.
-7. Stop the cycle thread.
+Steps 1 to 4 do not touch the bus, so a machine file can be checked without hardware (`--check`).
 
-**The machine file** stays, so rewiring needs no rebuild: which signal is on which channel, and its name, are
-in the file. What changes is who reads it. The realtime part depends on no file format and only sees a
-configuration built by code. Each device family's configuration is a plain Rust type, and the file's keys for
-a device are that type's field names (*The machine file*). Function blocks, limits and supervision are
-the machine crate's own, not the file's.
+**The machine file** stays, so rewiring needs no rebuild. It states everything about the machine that is data;
+code states what is behaviour (*The machine file* has the format):
 
-A machine lists its ring's devices in the file or builds them in code. **Open**: the file's format (*TODO* in
-the settled document).
+| Table | States |
+|---|---|
+| `[[device]]` | One device of the ring: position, model, and what its driver needs to know |
+| `[signal.<name>]` | One signal: its device and wiring, and its mechanics: unit, scale, limits, an axis's setup |
+| `[function.<name>]` | One function block of an existing type, with the signals it works on |
+| `[realtime]`, `[clients]` | Queue sizes and client limits, where the defaults do not suit |
+
+The realtime part depends on no file format and only sees the configuration, so a test can build one in code. The
+file's keys for a device are the field names of its driver's configuration type. An unknown key is refused.
 
 **A ring that does not match.** When a declared device is missing or is another model, the ring stays in PRE-OP
 and drives no output. The port still opens, its description lists the mismatches, and every command is
-rejected. A device nothing declares has the same effect, unless `main` allowed it; it then stays in PRE-OP
+rejected. A device nothing declares has the same effect, unless the machine allowed it; it then stays in PRE-OP
 while the rest runs. `main` decides whether to exit or keep serving so that a client can show the mismatches.
+**Draft**: a `main` that uses `run` has no such choice: the server reports the mismatches and exits.
 
 ## 10. Testing without hardware
 
 *Testing without hardware*: the whole stack runs on the real driver code, with a simulated device per model
 below each driver and a simulated ring as the bus. A test builds a configuration, steps the cycle one period
 at a time, sets simulated inputs, and checks readings, outcomes and the bytes the drivers wrote. The generic
-server and a machine's function blocks are each tested on their own. 0.0.5's `Simulated` driver goes away. On hardware, the draft's real bus has run on a bench with only a coupler.
+server and a machine's function blocks are each tested on their own. 0.0.5's `Simulated` driver goes away. On
+hardware, the draft's real bus has run on a bench with only a coupler.
+
+**Draft**: every simulated device is behind the cargo feature `simulated-ring`. A server built with it can run
+without hardware (`--sim`), on a ring made from its machine file; one built without it contains no simulation.
 
 ## 11. From 0.0.5
 
@@ -452,8 +481,9 @@ likely to surprise someone who knows 0.0.5:
 
 - A handler no longer gets a driver's answer at once. It gets an outcome event up to about two
   periods later.
-- `[[interlock]]` becomes a guard in code. Sessions, leases, heartbeats and fallbacks leave the generic
-  server: no output falls back when a client goes quiet, unless the machine adds a function block for it.
+- `[[interlock]]` becomes a function block, named in the machine file, that can span several terminals.
+- Sessions and leases go. No output falls back when a client goes quiet, unless the machine has a `fallback`
+  block.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
 - A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
 - `Sled.MoveProfile` leaves the driver and becomes a function block.
@@ -468,14 +498,11 @@ them above:
 
 | Area | Where |
 |---|---|
-| Whether a rejected command stops the others of its group | unsettled, *The machine file* |
 | What a full event queue triggers | unsettled, *The port* |
-| Where 0.0.5's gRPC calls go; how a front end stops; what it gets from the machine file | unsettled, *Front end and clients* |
+| Where 0.0.5's gRPC calls go; how clients are supervised | unsettled, *Front end and clients* |
 | The Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
-| What else the machine file holds: limits, conversions, predefined function blocks | unsettled, *The machine file*; `machine-configuration.proposal.md` |
 | Failures and who notices them; a stop path from machine protection to the hardware | unsettled, *Failures* |
 | Whether the description carries a drive's fault code table | unsettled, *The device interface* |
-| The machine file's format | *TODO* in the settled document |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
 
@@ -486,4 +513,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-24, after the call-in about the diagram of 0.0.5's PolyMX parts.
+on 2026-12-28, after the call-in about abstractions, the collision protection and the simulated devices.

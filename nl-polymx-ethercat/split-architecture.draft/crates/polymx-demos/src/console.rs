@@ -323,8 +323,8 @@ pub fn run(
     cycle.join();
     if let Some((period, bus)) = last {
         println!(
-            "{period} cycles; {} failed exchanges; {} cycles overrun; the cycle functions took at most {:?}",
-            bus.failed_exchanges, bus.overruns, bus.functions_max
+            "{period} cycles; {} failed exchanges; {} cycles overrun; the cycle functions took at most {:?} in the last second",
+            bus.failed_exchanges, bus.overruns, bus.functions_longest
         );
     }
     if let Some(mean) = timing.mean() {

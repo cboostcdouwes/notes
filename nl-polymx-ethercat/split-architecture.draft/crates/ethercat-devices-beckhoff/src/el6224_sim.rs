@@ -28,9 +28,9 @@
 //! - A port out of operation keeps its last process data bytes in the image.
 //! - A device gets its port's output process data from the first exchange in operation.
 
-use crate::el6224::{BUS_NAME, IO_LINK_MODE, PORTS};
+use crate::el6224::{BUS_NAME, El6224Config, El6224Factory, IO_LINK_MODE, PORTS};
 use ethercat_devices_iolink::{SimIoLinkSensor, pd_octets};
-use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice};
+use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -527,5 +527,18 @@ impl SimDevice for SimEl6224 {
                 }
             }
         }
+    }
+}
+
+/// The master with the simulated device of each sensor model fitted to its ports.
+impl SimulatedFamily for El6224Factory {
+    fn simulated(&self, _model: &str, config: &El6224Config) -> Result<Box<dyn SimDevice>, String> {
+        let mut on_ports = Vec::new();
+        for fitted in &config.sensors {
+            let sensor = self.sensor(&fitted.sensor);
+            let sensor = sensor.ok_or_else(|| format!("unknown sensor model {}", fitted.sensor))?;
+            on_ports.push((usize::from(fitted.port), sensor.simulated()));
+        }
+        Ok(Box::new(SimEl6224::on_ports(on_ports)))
     }
 }

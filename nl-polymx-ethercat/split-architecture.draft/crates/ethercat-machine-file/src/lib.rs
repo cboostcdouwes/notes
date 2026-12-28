@@ -20,8 +20,16 @@
 //! What is the machine's and not the computer's beside that: `[realtime]`, the sizes of the
 //! realtime part's queues, and `[clients]`, how long clients may keep things waiting. A key
 //! left out keeps the value the code has.
+//!
+//! With the feature `simulated-ring`, [`Families`] also makes a file's simulated ring
+//! (`simulated_ring.rs`). A build without the feature holds nothing of that.
 
 #![forbid(unsafe_code)]
+
+#[cfg_attr(not(feature = "simulated-ring"), path = "no_simulated_ring.rs")]
+mod simulated_ring;
+
+pub use simulated_ring::*;
 
 use ethercat_port::{Limits, Quantity, TargetKind};
 use ethercat_realtime::functions::utility::{self, FallbackTo};
@@ -148,7 +156,7 @@ impl Signal {
 pub struct LoadError(pub Vec<String>);
 
 /// A device family as the file's tables reach it.
-trait Family: Send + Sync {
+trait Family: Send + Sync + Simulated {
     fn models(&self) -> Vec<&'static str>;
 
     /// Reads the device's table and its signals' tables into the family's own types and adds
@@ -164,7 +172,7 @@ fn read<C: DeserializeOwned>(table: &toml::Table) -> Result<C, String> {
 
 impl<F> Family for F
 where
-    F: Factory + Clone,
+    F: Factory + Clone + Simulated,
     F::Config: DeserializeOwned,
     F::Wiring: DeserializeOwned,
 {
@@ -217,7 +225,7 @@ impl Families {
     /// `machine-file` feature.
     pub fn family<F>(mut self, factory: F) -> Families
     where
-        F: Factory + Clone,
+        F: Factory + Clone + Simulated,
         F::Config: DeserializeOwned,
         F::Wiring: DeserializeOwned,
     {
@@ -260,8 +268,9 @@ impl FunctionBlockTypes {
     }
 
     /// The types the realtime crate's `functions::utility` has: `mutually_exclusive`
-    /// ([`MutuallyExclusiveKeys`]), `held_guard` ([`HeldGuardKeys`]), `move_profile`
-    /// ([`MoveProfileKeys`]) and `fallback` ([`FallbackKeys`]).
+    /// ([`MutuallyExclusiveKeys`]), `held_guard` ([`HeldGuardKeys`]), `collision_protection`
+    /// ([`CollisionProtectionKeys`]), `move_profile` ([`MoveProfileKeys`]) and `fallback`
+    /// ([`FallbackKeys`]).
     pub fn every_machines() -> FunctionBlockTypes {
         FunctionBlockTypes::new()
             .block_type("mutually_exclusive", |config, name, keys: MutuallyExclusiveKeys| {
@@ -273,6 +282,10 @@ impl FunctionBlockTypes {
                     keys.require.iter().map(|(signal, level)| (signal.as_str(), *level)).collect();
                 let refuse: Vec<&str> = keys.refuse.iter().map(String::as_str).collect();
                 utility::held_guard(config, name, &require, &refuse);
+            })
+            .block_type("collision_protection", |config, name, keys: CollisionProtectionKeys| {
+                let partly_under = keys.partly_under.from..=keys.partly_under.to;
+                utility::collision_protection(config, name, &keys.axis, partly_under, &keys.lowers, &keys.confirms_clear);
             })
             .block_type("move_profile", |config, name, keys: MoveProfileKeys| {
                 utility::move_profile(config, name, &keys.axis);
@@ -332,6 +345,27 @@ pub struct HeldGuardKeys {
     #[serde(default)]
     pub require: IndexMap<String, bool>,
     pub refuse: Vec<String>,
+}
+
+/// The keys of a `collision_protection` block: `axis`, the axis that passes under an actuator;
+/// `partly_under = { from = 500, to = 1200 }`, where the axis is partly under it; `lowers`,
+/// the output that lowers the actuator; `confirms_clear`, the input that is on while the
+/// actuator is out of the axis's path.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CollisionProtectionKeys {
+    pub axis: String,
+    pub partly_under: Stretch,
+    pub lowers: String,
+    pub confirms_clear: String,
+}
+
+/// A stretch of an axis's travel, in the axis's unit, both positions included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stretch {
+    pub from: i32,
+    pub to: i32,
 }
 
 /// The keys of a `move_profile` block: its axis. The speed changes are a client's to give.
@@ -811,6 +845,21 @@ fn take_string(
         Some(_) => {
             errors.push(format!("{name}: `{key}` must be a string"));
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_quantity_the_port_has_can_be_limited_in_a_signals_table() {
+        let every_key = "position = {}\nspeed = {}\nacceleration = {}\ntorque = {}\nvalue = {}\n";
+        let keys: LimitKeys = toml::from_str(every_key).unwrap();
+        let limited: Vec<Quantity> = keys.stated().into_iter().map(|(quantity, _)| quantity).collect();
+        for quantity in Quantity::ALL {
+            assert!(limited.contains(quantity), "{quantity:?} has no key");
         }
     }
 }

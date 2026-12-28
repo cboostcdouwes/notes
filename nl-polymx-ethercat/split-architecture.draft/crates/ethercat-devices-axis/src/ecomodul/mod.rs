@@ -6,9 +6,11 @@
 //! drive's increments. An axis without a signal is mapped and read but never powered.
 
 mod faults;
+#[cfg(feature = "simulated-ring")]
 mod sim;
 
 pub use faults::ERRORS;
+#[cfg(feature = "simulated-ring")]
 pub use sim::SimEcomodul;
 
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
@@ -182,23 +184,21 @@ fn homing_number(method: HomingMethod) -> Result<i8, String> {
 
 /// The name of the drive's homing method `number`.
 pub fn homing_method(number: i8) -> HomingMethod {
-    let mut named = cia402::named_homing_methods().into_iter();
-    named
-        .find(|method| homing_number(*method) == Ok(number))
-        .unwrap_or(HomingMethod::DriveSpecific(number))
+    cia402::method_numbered(number, |method| homing_number(method).ok())
 }
 
-/// Whether homing `method` moves at the reference point search speed (0x6099:02). Every
-/// method does except homing on the end stop without index pulse (-17, -18) and on the
-/// actual position (34) (manual 5.14.1). The manual names no speed for the index-pulse-only
-/// methods 32 and 33; they count as using it, so the speed is never left to chance.
-fn uses_zero_speed(method: i8) -> bool {
-    !matches!(method, -18 | -17 | 34)
+/// A homing method under its name, also where it is stated by the drive's number.
+fn by_its_name(method: HomingMethod) -> HomingMethod {
+    cia402::by_its_name(method, |method| homing_number(method).ok())
 }
 
-/// Whether homing `method` finds a mechanical end stop by motor current (manual 5.14.5).
-fn uses_end_stop(method: i8) -> bool {
-    matches!(method, -18 | -17 | -2 | -1)
+/// Whether a homing method moves at the reference point search speed (0x6099:02). Every
+/// method does except homing on the end stop without index pulse and on the actual position
+/// (manual 5.14.1). The manual names no speed for the methods on the index pulse alone; they
+/// count as using it, so the speed is never left to chance.
+fn uses_zero_speed(method: HomingMethod) -> bool {
+    let on_the_stop_itself = matches!(method, HomingMethod::Stop { at_index_pulse: false, .. });
+    !(on_the_stop_itself || method == HomingMethod::Here)
 }
 
 /// The digital inputs 0x2169 assigns functions to: one nibble each in its 32 bits.
@@ -277,20 +277,24 @@ impl InputSwitches {
         Ok(())
     }
 
-    /// A switch homing `method` uses that is not configured, by name (manual 5.14.1; 17..=30
-    /// are 1..=14 without the index pulse): 1 homes on the negative limit switch, 2 on the
-    /// positive, 3..=6 on the reference switch, 7..=10 on the reference switch and the
-    /// positive limit switch, 11..=14 on the reference switch and the negative one.
-    fn missing_for(&self, method: i8) -> Option<&'static str> {
+    /// A switch a homing method uses that is not configured, by name (manual 5.14.1): a
+    /// method on a limit switch uses that switch, one on a home switch the reference switch,
+    /// and one that searches a home switch in the travel also the limit switch it turns
+    /// around at.
+    fn missing_for(&self, method: HomingMethod) -> Option<&'static str> {
         let reference = ("reference", self.reference);
         let positive_limit = ("positive_limit", self.positive_limit);
         let negative_limit = ("negative_limit", self.negative_limit);
+        let limit_at = |side: Side| match side {
+            Side::Negative => negative_limit,
+            Side::Positive => positive_limit,
+        };
         let used = match method {
-            1 | 17 => vec![negative_limit],
-            2 | 18 => vec![positive_limit],
-            3..=6 | 19..=22 => vec![reference],
-            7..=10 | 23..=26 => vec![reference, positive_limit],
-            11..=14 | 27..=30 => vec![reference, negative_limit],
+            HomingMethod::LimitSwitch { at, .. } => vec![limit_at(at)],
+            HomingMethod::HomeSwitchToEnd { .. } => vec![reference],
+            HomingMethod::HomeSwitchInTravel { search_towards, .. } => {
+                vec![reference, limit_at(search_towards)]
+            }
             _ => vec![],
         };
         used.into_iter()
@@ -385,8 +389,9 @@ impl Reference {
         let homing = homing.ok_or("the machine states no homing for the axis")?;
         let method = homing_number(homing.method)?;
         cia402::refuse_unverified(homing.method)?;
+        let named = by_its_name(homing.method);
         velocity("homing switch_speed", homing.switch_speed)?;
-        match (uses_zero_speed(method), homing.zero_speed) {
+        match (uses_zero_speed(named), homing.zero_speed) {
             (true, Some(speed)) => velocity("homing zero_speed", speed)?,
             (true, None) => return Err(format!("homing method {method} needs zero_speed")),
             (false, Some(_)) => {
@@ -396,7 +401,8 @@ impl Reference {
         }
         let stated = homing.acceleration.ok_or("the homing needs an acceleration")?;
         acceleration("homing acceleration", stated)?;
-        match (uses_end_stop(method), end_stop) {
+        // An end stop is found by the motor's current (manual 5.14.5).
+        match (cia402::drives_into_a_stop(named), end_stop) {
             (true, None) => {
                 return Err(format!("homing method {method} needs an end stop current"));
             }
@@ -405,7 +411,7 @@ impl Reference {
             }
             _ => {}
         }
-        if let Some(switch) = config.inputs.missing_for(method) {
+        if let Some(switch) = config.inputs.missing_for(named) {
             return Err(format!("homing method {method} needs a {switch} input"));
         }
         Ok(Reference {
@@ -1695,7 +1701,7 @@ pub struct EcomodulConfig {
 pub struct AxisWiring {
     pub axis: usize,
     /// When a homing method that drives into an end stop counts it as found. Required by those
-    /// methods, refused by the others; see [`uses_end_stop`].
+    /// methods, refused by the others.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub end_stop: Option<EndStopCurrent>,
 }
@@ -2021,7 +2027,7 @@ mod tests {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
             stated.homing.method = homing_method(method);
             stated.homing.zero_speed = Some(1000);
-            if !uses_end_stop(method) {
+            if !cia402::drives_into_a_stop(homing_method(method)) {
                 stated.end_stop = None;
             }
             stated.validate().is_ok()
@@ -2042,7 +2048,7 @@ mod tests {
         let with_end_stop = |method, end_stop| {
             let mut stated = with_inputs(stated(), EVERY_SWITCH);
             stated.homing.method = homing_method(method);
-            stated.homing.zero_speed = uses_zero_speed(method).then_some(1000);
+            stated.homing.zero_speed = uses_zero_speed(homing_method(method)).then_some(1000);
             stated.end_stop = end_stop;
             stated.validate().is_ok()
         };

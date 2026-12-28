@@ -81,7 +81,8 @@ message Target {
   // What the codes the target reports mean: of an axis's part `fault_code`, its drive's.
   repeated FaultCode fault_codes = 8;
   // The name of the target this one belongs to, which its own name starts with: an axis for
-  // its parts and its conditions, a sensor for its further signals.
+  // its parts and its conditions, a sensor for its further signals. A target an abstraction is
+  // made of, such as an axis of a lift, belongs to the abstraction and keeps its own name.
   optional string part_of = 9;
   // The group a display shows the target in, where the machine gives one. A part without a
   // group of its own has that of the target it belongs to. It means nothing to the machine.

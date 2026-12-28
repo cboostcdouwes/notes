@@ -11,8 +11,8 @@
 //! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
 //! latched Profile Position setpoint outlasts a stay in another mode.
 
-use super::BUS_NAME;
-use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice};
+use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
+use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice, SimulatedFamily};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -650,5 +650,16 @@ impl SimDevice for SimIx7nh {
             inputs[at..at + bytes].copy_from_slice(&value.to_le_bytes()[..bytes]);
             at += bytes;
         }
+    }
+}
+
+/// As on a machine that ran before: the drive holds the encoder output its table states.
+impl SimulatedFamily for Ix7nhFactory {
+    fn simulated(&self, _model: &str, config: &AxisConfig) -> Result<Box<dyn SimDevice>, String> {
+        let mut drive = SimIx7nh::new();
+        if let Some(pulses) = config.encoder_output_pulses {
+            drive.store_encoder_output(pulses);
+        }
+        Ok(Box::new(drive))
     }
 }

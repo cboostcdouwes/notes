@@ -142,18 +142,64 @@ impl Shared {
     }
 }
 
+/// Why the front end did not start.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    /// What the abstractions say they are made of does not fit the machine's targets.
+    #[error("the abstractions do not fit the machine: {}", .0.join("; "))]
+    MadeOf(Vec<String>),
+    #[error("the pump thread did not start: {0}")]
+    Thread(#[from] io::Error),
+}
+
+/// The description clients get: the machine's targets, then the abstractions, with every
+/// target an abstraction is made of described as a part of it.
+fn described(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<Description, StartError> {
+    let mut described = machine.clone();
+    described.targets.extend(targets.iter().map(|target| target.info()));
+    let mut problems = Vec::new();
+    for (index, target) in targets.iter().enumerate() {
+        let whole = machine.targets.len() + index;
+        let name = described.targets[whole].name.clone();
+        for part in target.made_of() {
+            let already_of = match described.targets.get(usize::from(part)) {
+                None => {
+                    problems.push(format!("{name} is made of a target the machine lacks"));
+                    continue;
+                }
+                Some(_) if usize::from(part) == whole => {
+                    problems.push(format!("{name} is made of itself"));
+                    continue;
+                }
+                Some(of) => of.part_of.map(|other| described.targets[usize::from(other)].name.clone()),
+            };
+            let of = &mut described.targets[usize::from(part)];
+            match already_of {
+                Some(other) => {
+                    problems.push(format!("{name} is made of {}, which is a part of {other}", of.name));
+                }
+                None => of.part_of = Some(whole as TargetId),
+            }
+        }
+    }
+    match problems.is_empty() {
+        true => Ok(described),
+        false => Err(StartError::MadeOf(problems)),
+    }
+}
+
 /// Starts the pump thread, which runs until the realtime part ends. `targets` are the
 /// machine's abstractions; they follow the machine's own targets in the description clients
-/// get. An error is that the thread did not start.
+/// get, which shows what each is made of as its parts.
 pub fn start(
     port: Port,
     targets: Vec<Box<dyn FrontTarget>>,
     limits: ClientLimits,
-) -> io::Result<Clients> {
+) -> Result<Clients, StartError> {
     let Port { description, commands, updates, mailbox } = port;
     let machine_targets = description.targets.len();
-    let mut with_front = (*description).clone();
-    with_front.targets.extend(targets.iter().map(|target| target.info()));
+    let with_front = described(&description, &targets)?;
     let shared = Arc::new(Shared {
         description: Arc::new(with_front),
         machine_targets,

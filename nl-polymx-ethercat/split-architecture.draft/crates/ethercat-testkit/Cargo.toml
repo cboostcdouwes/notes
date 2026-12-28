@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ethercat-port.workspace = true
-ethercat-realtime.workspace = true
+# The kit steps a cycle on a simulated ring.
+ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
 # The property every axis driver's tests run ([`axis_rules`]).
 proptest.workspace = true

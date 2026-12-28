@@ -37,30 +37,26 @@ raised = (at(BACK_X), at(CUP_FACE_X))
 hinge = (X(at(HINGE_X)), UP(HINGE_Z))
 lift_px = r(MM * LIFT)
 BAR = 100                   # a bar light's length as drawn; no source gives it
+TOP_LIGHTS_ABOVE = 1000     # the top lights above the lift, as the machine's owner stated ("about 1m")
+top_lights_y = UP(FACE_Z[1])     # drawn at the raised flipper's top, lower than they are, to save height
 
 out = f'''<?xml version="1.0" encoding="UTF-8"?>
-<!-- The PolyMX machine for the debug panel's schematic view: the sled's rail from the side,
-     with the flipper and the light lift, {MM} units to the millimetre along the rail and upwards.
+<!-- The PolyMX machine for the debug panel's schematic view: the sled's rail from the side, with
+     the lights at the start of its travel, the scan window along it, and the flipper at the load
+     end. A schematic: the relative places are the machine's, the sizes are not (the machine's
+     owner, 2026-12-28: "as long as the relative positions are correct").
 
-     Lengths from a source:
-     - the sled's travel, {TRAVEL} mm: nl-polymx-ethercat config/axis.toml (max_travel_mm);
-     - the sled's length as drawn, {PLATE_LENGTH} mm: the plate it carries (nl-polymx-gazebo-spike
-       layout.py, SFH-08);
-     - the flipper: its hinge {r(at(DROP_X) - at(HINGE_X))} mm before the load end and {r(HINGE_Z - CARRIAGE_TOP_Z)} mm above the carriage's top,
-       its face from {r(paddle[0])} to {r(paddle[1])} mm from the hinge, raised and lowered (layout.py, SFH-01,
-       SFH-03, SFH-05; the load end is sled position {LOAD_POSITION} mm);
-     - the lights' travel, {LIFT:g} mm: config/light-lift.toml;
-     - the scan window, {SCAN[0]:g} to {SCAN[1]:g} mm of the sled's travel: nl-polymx-automated-qc
-       flexcompose.release.yaml (slide_scan_window_*).
+     Where things are, as the owner stated them:
+     - the two light lifts stand at the sides of the sled at the start of its travel, each moving
+       a bar light beside the plate up and down; from the side the two coincide, so they are drawn
+       end to end;
+     - the top lights are the same bar lights, above the lift and aimed at the middle of the plate
+       across the lane, which this view does not show;
+     - the flipper is at the end of the sled's travel; lowered, it lies on the middle of the
+       carriage when the sled is at the end;
+     - the barcode laser is slightly behind the flipper's joint.
 
-     Stated by the machine's owner (2026-12-28): the two light lifts stand at the sides of the
-     sled at the start of its travel, each moving a bar light beside the plate up and down.
-     From the side the two coincide; they are drawn end to end to show both.
-
-     Assumed, as layout.py marks it: that the flipper turns about an axis across the lane.
-
-     Not to scale: the sled's height, the bar lights' length and their height over the sled,
-     the symbols, and the boxes under the rail, whose signals no source places on the machine. -->
+     The boxes under the rail hold the signals that have no place in this view. -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 716" font-family="system-ui, sans-serif" font-size="12"
      fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
   <style>
@@ -75,29 +71,30 @@ out = f'''<?xml version="1.0" encoding="UTF-8"?>
     .paddle[data-level="off"] {{ fill: none; }}
   </style>
 
-  <text class="label small" x="20" y="24">The sled's rail from the side, with the flipper and the light lift, to one scale. The boxes below are not placed on the machine.</text>
-
   <!-- The sled's travel: position 0 at the left, the load end at the right. -->
   <line x1="{X(0)}" y1="{RAIL}" x2="{X(TRAVEL)}" y2="{RAIL}" stroke-width="3"/>
   <line x1="{X(0)}" y1="{RAIL - 8}" x2="{X(0)}" y2="{RAIL + 10}"/>
   <line x1="{X(TRAVEL)}" y1="{RAIL - 8}" x2="{X(TRAVEL)}" y2="{RAIL + 10}"/>
-  <text class="label small" x="{X(0)}" y="{RAIL + 24}" text-anchor="middle">0</text>
-  <text class="label small" x="{X(TRAVEL)}" y="{RAIL + 24}" text-anchor="middle">{TRAVEL} mm, load end</text>
+  <text class="label small" x="{X(0)}" y="{RAIL + 24}" text-anchor="middle">start</text>
+  <text class="label small" x="{X(TRAVEL)}" y="{RAIL + 24}" text-anchor="middle">load end</text>
   <rect class="zone" x="{X(SCAN[0])}" y="{RAIL + 32}" width="{r(MM * (SCAN[1] - SCAN[0]))}" height="8"/>
-  <text class="label small" x="{X(SCAN[0]) - 6}" y="{RAIL + 40}" text-anchor="end">scan window {SCAN[0]:g}–{SCAN[1]:g} mm</text>
+  <text class="label small" x="{X(SCAN[0]) - 6}" y="{RAIL + 40}" text-anchor="end">scan window</text>
 
   <!-- The flipper at the load end: its paddle lowered onto the sled, and raised. -->
   <rect class="paddle" data-target="FlipperAtDown" x="{X(lowered[0])}" y="{r(hinge[1] - 5)}" width="{r(X(lowered[1]) - X(lowered[0]))}" height="10" stroke-dasharray="5 4"/>
   <rect class="paddle" data-target="FlipperAtUp" x="{X(raised[0])}" y="{UP(FACE_Z[1])}" width="{r(X(raised[1]) - X(raised[0]))}" height="{r(MM * (FACE_Z[1] - FACE_Z[0]))}"/>
   <circle cx="{hinge[0]}" cy="{hinge[1]}" r="4" fill="currentColor"/>
+  <!-- The barcode laser, slightly behind the flipper's joint: its housing, and its beam down to
+       the sled's lane. -->
+  <rect class="lamp" data-target="BarcodeLaser" x="{r(X(raised[0]) - 40)}" y="{r(hinge[1] - 44)}" width="20" height="12" rx="2"/>
+  <rect class="lamp" data-target="BarcodeLaser" x="{r(X(raised[0]) - 31)}" y="{r(hinge[1] - 30)}" width="2" height="{r(RAIL - hinge[1] + 24)}" stroke-width=".6"/>
+  <text class="label small" x="{r(X(raised[0]) - 46)}" y="{r(hinge[1] - 34)}" text-anchor="end">barcode laser</text>
   <text class="label head" x="{r(X(raised[1]) + 12)}" y="64">FLIPPER</text>
   <text class="label small" x="{r(X(raised[1]) + 12)}" y="80">raised (at up)</text>
   <text class="label small" x="{X(lowered[1])}" y="{r(hinge[1] - 12)}" text-anchor="end">lowered (at down)</text>
 
   <!-- The light lift at the start of the travel: a bar light at each side of the sled, moved
        up and down beside the plate. -->
-  <text class="label head" x="20" y="{TOP - 124}">LIGHT LIFT</text>
-  <text class="label small" x="20" y="{TOP - 108}">a bar light at each side of the sled</text>
   <line class="frame" x1="{X0}" y1="{r(TOP - lift_px - 16)}" x2="{X0}" y2="{TOP - 2}" stroke-width="3"/>
   <rect data-target="Light1" data-travel="0 -{lift_px}" x="{X0 - BAR - 3}" y="{TOP - 10}" width="{BAR}" height="7" rx="2" stroke-width="2.5"/>
   <rect data-target="Light2" data-travel="0 -{lift_px}" x="{X0 + 3}" y="{TOP - 10}" width="{BAR}" height="7" rx="2" stroke-width="2.5"/>
@@ -105,6 +102,13 @@ out = f'''<?xml version="1.0" encoding="UTF-8"?>
   <text class="value" x="{X0 - 10}" y="{r(TOP - lift_px - 26)}" text-anchor="end" data-target="Light1.position">—</text>
   <text class="label" x="{X0 + 10}" y="{r(TOP - lift_px - 44)}">Light2</text>
   <text class="value" x="{X0 + 10}" y="{r(TOP - lift_px - 26)}" data-target="Light2.position">—</text>
+
+  <!-- The top lights: bar lights as on the lift, about {TOP_LIGHTS_ABOVE} mm above it; drawn lower,
+       so that the drawing stays as high as it was. They are aimed at the middle of the plate across
+       the lane, which a view from the side does not show. -->
+  <rect data-target="VisionLightTopEnable" x="{X0 - BAR - 3}" y="{top_lights_y}" width="{BAR}" height="7" rx="2" stroke-width="2.5"/>
+  <rect data-target="VisionLightTopEnable" x="{X0 + 3}" y="{top_lights_y}" width="{BAR}" height="7" rx="2" stroke-width="2.5"/>
+  <text class="label small" x="{X0 + BAR + 14}" y="{top_lights_y + 8}">top lights</text>
 
   <!-- The sled, as long as the plate it carries. Drawn at position 0. -->
   <g data-target="Sled" data-travel="{r(MM * TRAVEL)} 0" stroke-width="2.5">

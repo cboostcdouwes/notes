@@ -124,13 +124,12 @@ pub(crate) struct Core {
     pub mail: DeviceMail,
 }
 
-/// A move by a distance as the move to the position it ends at: from where the axis's last move
-/// ends, or from its position. Every other value as it is.
+/// A move by a distance as the move to the position it ends at. Every other value as it is.
 fn absolute(value: Value, now: Option<AxisReading>) -> Result<Value, Reason> {
     let (Value::AxisCommand(AxisCommand::MoveBy { distance }), Some(now)) = (value, now) else {
         return Ok(value);
     };
-    let from = now.target.unwrap_or(now.position);
+    let from = now.move_by_starts_at();
     Ok(Value::AxisCommand(AxisCommand::MoveTo {
         position: from.checked_add(distance).ok_or(Reason::OutOfRange)?,
         direction: None,

@@ -7,7 +7,7 @@
 //! written into those objects and the meaning of a port's process data are the device's,
 //! supplied through [`IoLinkSensor`] by a crate that knows the device.
 
-use ethercat_devices_iolink::{IoLinkSensor, Signal, SignalKind, pd_octets};
+use ethercat_devices_iolink::{Fittable, IoLinkSensor, Signal, SignalKind, pd_octets};
 use ethercat_port::{Reason, Value};
 use ethercat_realtime::{Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup};
 use std::fmt::Debug;
@@ -85,7 +85,7 @@ pub struct Port {
 /// The model `EL6224`, with the sensor models it can be given.
 #[derive(Default, Clone)]
 pub struct El6224Factory {
-    sensors: Vec<Arc<dyn IoLinkSensor>>,
+    sensors: Vec<Arc<dyn Fittable>>,
 }
 
 impl El6224Factory {
@@ -94,7 +94,7 @@ impl El6224Factory {
     }
 
     /// Lets a configuration fit this sensor model to the master's ports.
-    pub fn with_sensor(mut self, sensor: impl IoLinkSensor) -> El6224Factory {
+    pub fn with_sensor(mut self, sensor: impl Fittable) -> El6224Factory {
         assert!(
             self.sensor(sensor.model()).is_none(),
             "sensor model {} is registered twice",
@@ -104,7 +104,7 @@ impl El6224Factory {
         self
     }
 
-    fn sensor(&self, model: &str) -> Option<&Arc<dyn IoLinkSensor>> {
+    pub(crate) fn sensor(&self, model: &str) -> Option<&Arc<dyn Fittable>> {
         self.sensors.iter().find(|sensor| sensor.model() == model)
     }
 

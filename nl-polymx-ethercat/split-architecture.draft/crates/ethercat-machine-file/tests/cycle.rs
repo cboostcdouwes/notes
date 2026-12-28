@@ -1,10 +1,11 @@
 mod common;
 
 use common::{
-    CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring, devices,
+    CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring,
+    clamp_without_its_coupler, devices,
 };
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_port::bus_target::{FAILED_EXCHANGES, FUNCTIONS_MAX, OVERRUNS};
+use ethercat_port::bus_target::{FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS};
 use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_realtime::*;
@@ -73,13 +74,6 @@ fn an_unknown_field_in_the_machine_file_is_refused() {
     assert!(binding_problems(&text).iter().any(|p| p.contains("Lamp")));
     let text = CLAMP.replace("period_us = 1000", "period_us = 1000\nfallback = false");
     assert!(Machine::parse(&text).is_err());
-}
-
-/// The clamp's file without its coupler, so ring position 0 is declared by nothing.
-fn clamp_without_its_coupler() -> String {
-    let coupler = "[[device]]\nposition = 0\nmodel = \"EK1100\"\n";
-    assert!(CLAMP.contains(coupler));
-    CLAMP.replace(coupler, "")
 }
 
 #[test]
@@ -439,32 +433,68 @@ fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
     assert_eq!(rig.reading(OVERRUNS).value, Value::Number(3));
 }
 
-#[test]
-fn the_longest_the_functions_took_in_a_period_is_a_number_in_microseconds() {
-    const TAKES: Duration = Duration::from_millis(2);
+/// How long the functions of [`slow_in_its_first_period`] take in that period.
+const SLOW: Duration = Duration::from_millis(2);
+
+/// The clamp with a function that takes [`SLOW`] in the first period and next to nothing in
+/// every later one.
+fn slow_in_its_first_period() -> Rig {
     let mut config = clamp();
     let mut first = true;
     config.on_cycle("Slow", move |_| {
         if std::mem::take(&mut first) {
-            std::thread::sleep(TAKES);
+            std::thread::sleep(SLOW);
         }
     });
-    let mut rig = Rig::new(config);
-    rig.steps(3);
-    let Value::Number(longest) = rig.reading(FUNCTIONS_MAX).value else {
-        panic!("not a number");
-    };
-    assert!(u128::try_from(longest).unwrap() >= TAKES.as_micros(), "{longest}");
+    Rig::new(config)
+}
+
+/// One of the cycle's own times, in microseconds.
+fn microseconds(rig: &Rig, name: &str) -> f64 {
+    match rig.reading(name).value {
+        Value::Measurement(Some(time)) => time,
+        other => panic!("{name} reads {other:?}"),
+    }
+}
+
+#[test]
+fn the_time_the_functions_took_is_that_of_the_last_period_in_microseconds() {
+    let slow = SLOW.as_micros() as f64;
+    let mut rig = slow_in_its_first_period();
+    rig.step();
+    assert!(microseconds(&rig, FUNCTIONS_TIME) >= slow);
+    rig.step();
+    assert!(microseconds(&rig, FUNCTIONS_TIME) < slow);
     let described = &rig.port.description;
-    let target = described.target(FUNCTIONS_MAX).unwrap();
+    let target = described.target(FUNCTIONS_TIME).unwrap();
     assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
 }
 
 #[test]
-fn a_command_to_one_of_the_cycles_own_numbers_is_rejected_as_read_only() {
+fn the_longest_the_functions_took_is_kept_for_a_second_and_then_let_go() {
+    let slow = SLOW.as_micros() as f64;
+    let mut rig = slow_in_its_first_period();
+    let period = rig.port.description.period;
+    let periods_of_a_second = (Duration::from_secs(1).as_micros() / period.as_micros()) as usize;
+    rig.steps(periods_of_a_second);
+    assert!(microseconds(&rig, FUNCTIONS_LONGEST) >= slow);
+    rig.step();
+    assert!(microseconds(&rig, FUNCTIONS_LONGEST) < slow);
+}
+
+#[test]
+fn a_new_time_of_the_functions_is_no_event() {
+    let mut rig = slow_in_its_first_period();
+    rig.steps(5);
+    assert!(rig.changes(FUNCTIONS_TIME).is_empty());
+    assert!(rig.changes(FUNCTIONS_LONGEST).is_empty());
+}
+
+#[test]
+fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
     let mut rig = Rig::new(clamp());
     rig.step();
-    for name in [FAILED_EXCHANGES, OVERRUNS, FUNCTIONS_MAX] {
+    for name in [FAILED_EXCHANGES, OVERRUNS, FUNCTIONS_TIME, FUNCTIONS_LONGEST] {
         let id = rig.send(name, Value::Number(0));
         rig.step();
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");

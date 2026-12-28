@@ -37,6 +37,19 @@ impl Config {
             handle: T::handle(id as TargetId),
         }
     }
+
+    /// Makes a condition of one of the machine's targets that a function block reports:
+    /// something going on about the target, as its own driver reports a fault. A read-only
+    /// level named `<target>.<code>`, on while it lasts, described as a part of the target and
+    /// with the target's device, so that whoever shows the target's conditions shows this one.
+    pub fn condition_of(&mut self, target: TargetId, code: &str) -> Virtual {
+        let of = &self.targets[usize::from(target)];
+        let (name, device) = (format!("{}.{code}", of.name), of.device);
+        let condition = self.virtual_signal(&name, false);
+        condition.info.device = device;
+        condition.info.part_of = Some(target);
+        condition.read_only()
+    }
 }
 
 /// A virtual signal just made. Say who writes it to get its handle.

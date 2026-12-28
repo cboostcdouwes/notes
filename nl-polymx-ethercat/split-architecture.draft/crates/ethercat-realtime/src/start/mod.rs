@@ -12,16 +12,16 @@ use crate::cycle::io::{Core, Owner, Target};
 use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
-use config::Config;
+use config::{CommandFunction, Config, CycleFunction};
 use ethercat_port::{
-    AxisFeature, BusState, Description, Limits, Origin, Port, Quantity, Reading, State,
-    TargetId, TargetInfo, TargetKind, Value, port,
+    AxisFeature, BusState, Description, FunctionId, FunctionInfo, Limits, Origin, Port, Quantity,
+    Reading, State, TargetId, TargetInfo, TargetKind, Value, port,
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::num::{NonZeroI32, NonZeroU32};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -54,11 +54,25 @@ fn axis_features(
 }
 
 /// Everything [`build`] reports before it touches a bus: the configuration's problems, as
-/// [`StartError::Config`]. It builds the configuration against a ring without devices and
-/// starts nothing, so no network interface is opened.
+/// [`StartError::Config`]. Nothing is started and no bus is needed.
 pub fn check(config: Config) -> Result<(), StartError> {
-    let (no_ring, _) = crate::SimBus::with_ring(Vec::new(), config.period());
-    build(config, no_ring, &RealtimeConfig::default()).map(drop)
+    checked(config).map(drop)
+}
+
+/// A configuration without problems, as far as the start has worked it out before it touches
+/// the bus.
+struct Checked {
+    name: String,
+    period: Duration,
+    devices: Vec<DeviceSlot>,
+    /// As the description will show them.
+    targets: Vec<TargetInfo>,
+    /// What the cycle keeps per target.
+    kept: Vec<Target>,
+    functions: Vec<FunctionInfo>,
+    every_cycle: Vec<(FunctionId, CycleFunction)>,
+    every_command: Vec<(FunctionId, CommandFunction)>,
+    allow_undeclared: bool,
 }
 
 /// Builds the cycle without starting a thread, on the thread that will step it: reports the
@@ -70,6 +84,100 @@ pub fn build<B: Bus>(
     mut bus: B,
     realtime: &RealtimeConfig,
 ) -> Result<Started<B>, StartError> {
+    let Checked {
+        name,
+        period,
+        mut devices,
+        targets,
+        kept,
+        functions,
+        every_cycle,
+        every_command,
+        allow_undeclared,
+    } = checked(config)?;
+
+    let declared: Vec<u16> = devices.iter().map(|device| device.position).collect();
+    let discovered = bus
+        .discover(&declared)
+        .map_err(|error| StartError::Bus(format!("discovering the ring: {error}")))?;
+    if discovered.len() > bus.max_devices() {
+        return Err(StartError::Bus(format!(
+            "the ring has {} devices, the bus carries {}",
+            discovered.len(),
+            bus.max_devices()
+        )));
+    }
+    let mut ring_mismatches = ring_mismatches(&devices, &discovered);
+    let undeclared = undeclared(&devices, &discovered);
+    if allow_undeclared {
+        for device in &undeclared {
+            log::warn!("{device}; it stays in PRE-OP");
+        }
+    } else {
+        ring_mismatches.extend(undeclared);
+    }
+    let ring_matches = ring_mismatches.is_empty();
+    if ring_matches {
+        bring_up(&mut bus, &mut devices, &discovered)?;
+    }
+
+    let reporting = targets.len();
+    let description = Description {
+        machine: name,
+        boot_id: std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish(),
+        fingerprint: fingerprint(&targets),
+        period,
+        targets,
+        devices: discovered,
+        functions,
+        ring_mismatches,
+    };
+    let (mail, device_mail_end) = device_mail(devices.len());
+    let mut core = Core {
+        period: 0,
+        targets: kept,
+        devices,
+        mail,
+    };
+    core.split_axes();
+    for target in 0..core.targets.len() {
+        core.targets[target].reported = core.shown(target as TargetId);
+    }
+    let shown = core.targets.iter().map(|target| Reading {
+        value: target.reported,
+        fresh_at: target.reading.fresh_at,
+    });
+    let first = State {
+        period: 0,
+        at: Instant::now(),
+        bus: BusState::default(),
+        readings: shown.collect(),
+    };
+    let capacities = realtime.capacities(reporting);
+    let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
+    let mailbox = MailboxServer::new(bus.mailbox(), mailbox_end, device_mail_end);
+    let cycle = Cycle::new(
+        bus,
+        cycle_end,
+        core,
+        every_cycle,
+        every_command,
+        ring_matches,
+        capacities.events,
+        period,
+    );
+    Ok(Started {
+        cycle,
+        port,
+        mailbox,
+    })
+}
+
+/// The part of the start that needs no bus: every problem of the configuration, or the
+/// configuration worked out as far as it goes without a ring.
+fn checked(config: Config) -> Result<Checked, StartError> {
     let Config {
         name,
         period,
@@ -399,82 +507,16 @@ pub fn build<B: Bus>(
     if !errors.is_empty() {
         return Err(StartError::Config(errors));
     }
-
-    let declared: Vec<u16> = devices.iter().map(|device| device.position).collect();
-    let discovered = bus
-        .discover(&declared)
-        .map_err(|error| StartError::Bus(format!("discovering the ring: {error}")))?;
-    if discovered.len() > bus.max_devices() {
-        return Err(StartError::Bus(format!(
-            "the ring has {} devices, the bus carries {}",
-            discovered.len(),
-            bus.max_devices()
-        )));
-    }
-    let mut ring_mismatches = ring_mismatches(&devices, &discovered);
-    let undeclared = undeclared(&devices, &discovered);
-    if allow_undeclared {
-        for device in &undeclared {
-            log::warn!("{device}; it stays in PRE-OP");
-        }
-    } else {
-        ring_mismatches.extend(undeclared);
-    }
-    let ring_matches = ring_mismatches.is_empty();
-    if ring_matches {
-        bring_up(&mut bus, &mut devices, &discovered)?;
-    }
-
-    let reporting = targets.len();
-    let description = Description {
-        machine: name,
-        boot_id: std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish(),
-        fingerprint: fingerprint(&targets),
+    Ok(Checked {
+        name,
         period,
-        targets,
-        devices: discovered,
-        functions,
-        ring_mismatches,
-    };
-    let (mail, device_mail_end) = device_mail(devices.len());
-    let mut core = Core {
-        period: 0,
-        targets: kept,
         devices,
-        mail,
-    };
-    core.split_axes();
-    for target in 0..core.targets.len() {
-        core.targets[target].reported = core.shown(target as TargetId);
-    }
-    let shown = core.targets.iter().map(|target| Reading {
-        value: target.reported,
-        fresh_at: target.reading.fresh_at,
-    });
-    let first = State {
-        period: 0,
-        at: Instant::now(),
-        bus: BusState::default(),
-        readings: shown.collect(),
-    };
-    let capacities = realtime.capacities(reporting);
-    let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
-    let mailbox = MailboxServer::new(bus.mailbox(), mailbox_end, device_mail_end);
-    let cycle = Cycle::new(
-        bus,
-        cycle_end,
-        core,
+        targets,
+        kept,
+        functions,
         every_cycle,
         every_command,
-        ring_matches,
-        capacities.events,
-    );
-    Ok(Started {
-        cycle,
-        port,
-        mailbox,
+        allow_undeclared,
     })
 }
 

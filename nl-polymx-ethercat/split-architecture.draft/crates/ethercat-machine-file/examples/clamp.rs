@@ -11,9 +11,7 @@
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::{Command, Value};
-use ethercat_realtime::{
-    RealtimeConfig, Refusal, SimBus, SimDevice, functions, start,
-};
+use ethercat_realtime::{RealtimeConfig, Refusal, SimBus, functions, start};
 use std::error::Error;
 use std::path::PathBuf;
 
@@ -44,12 +42,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         Ok(())
     });
 
-    // The bus.
-    let ring = machine
-        .devices
-        .iter()
-        .map(|device| Box::new(SimTerminal::new(&device.model)) as Box<dyn SimDevice>)
-        .collect();
+    // The bus: on the simulated devices the families offer for the file's devices.
+    let ring = families.simulated_ring(&machine).map_err(|missing| format!("{missing:?}"))?;
     let (bus, sim) = SimBus::with_ring(ring, config.period());
 
     let (mut port, cycle) = start(config, bus, RealtimeConfig::default())?;

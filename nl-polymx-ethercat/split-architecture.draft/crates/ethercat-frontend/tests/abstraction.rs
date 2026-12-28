@@ -3,10 +3,10 @@
 
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_frontend::targets::FrontTarget;
-use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, start};
+use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, StartError, start};
 use ethercat_machine_file::Families;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, Origin, Outcome, Quantity, Reading, Reason,
+    AxisCommand, AxisRefusal, AxisState, Limits, Origin, Outcome, Port, Quantity, Reading, Reason,
     TargetId, TargetInfo, TargetKind, Value, axis_part,
 };
 use ethercat_realtime::{
@@ -48,6 +48,10 @@ impl FrontTarget for Lift {
             fault_codes: &[],
             part_of: None,
         }
+    }
+
+    fn made_of(&self) -> Vec<TargetId> {
+        self.lights.into()
     }
 
     fn commands(&self, value: Value, readings: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason> {
@@ -190,8 +194,8 @@ fn move_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo { position, direction: None }
 }
 
-/// The two lights on their simulated drive, with the lift above the port, followed by a client.
-fn started() -> (Clients, Operator, CycleThread, SimHandle) {
+/// The two lights on their simulated drive, below the port.
+fn lights() -> (Port, CycleThread, SimHandle) {
     let families = Families::new().family(EcomodulFactory);
     let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
     let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
@@ -205,7 +209,17 @@ fn started() -> (Clients, Operator, CycleThread, SimHandle) {
     }
     let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
-    let light = ["Light1", "Light2"].map(|name| port.description.target(name).unwrap());
+    (port, cycle, sim)
+}
+
+fn lights_of(port: &Port) -> [TargetId; 2] {
+    ["Light1", "Light2"].map(|name| port.description.target(name).unwrap())
+}
+
+/// The lights with the lift above the port, followed by a client.
+fn started() -> (Clients, Operator, CycleThread, SimHandle) {
+    let (port, cycle, sim) = lights();
+    let light = lights_of(&port);
     let lift = Lift { lights: light, travel: TRAVEL };
     let height = LiftHeight {
         // The front end's targets follow the machine's, in the order given.
@@ -252,6 +266,46 @@ async fn an_abstraction_is_described_after_the_machines_targets_as_it_describes_
     assert_eq!(lift.limits_of(Quantity::Position), Some(TRAVEL));
     assert!(operator.light.iter().all(|light| *light < operator.lift));
     stop(cycle);
+}
+
+#[tokio::test]
+async fn the_targets_an_abstraction_is_made_of_are_described_as_its_parts() {
+    let (clients, operator, cycle, _sim) = started();
+    let description = clients.description();
+    for light in operator.light {
+        assert_eq!(description.targets[usize::from(light)].part_of, Some(operator.lift));
+    }
+    stop(cycle);
+}
+
+/// Whether the front end starts with lifts made of these targets, one lift each.
+fn starts_with_lifts_made_of(lifts: impl Fn(&Port) -> Vec<[TargetId; 2]>) -> Result<(), StartError> {
+    let (port, cycle, _sim) = lights();
+    let lifts = lifts(&port).into_iter().map(|lights| Box::new(Lift { lights, travel: TRAVEL }) as _);
+    let started = start(port, lifts.collect(), ClientLimits::default());
+    stop(cycle);
+    started.map(|_| ())
+}
+
+#[test]
+fn a_target_two_abstractions_are_made_of_is_reported_at_the_start() {
+    let both_of_the_same = |port: &Port| vec![lights_of(port), lights_of(port)];
+    assert!(matches!(starts_with_lifts_made_of(both_of_the_same), Err(StartError::MadeOf(_))));
+}
+
+#[test]
+fn an_abstraction_made_of_a_part_of_another_target_is_reported_at_the_start() {
+    let of_a_lights_part = |port: &Port| {
+        let position = port.description.target(&first_light_position()).unwrap();
+        vec![[position, lights_of(port)[1]]]
+    };
+    assert!(matches!(starts_with_lifts_made_of(of_a_lights_part), Err(StartError::MadeOf(_))));
+}
+
+#[test]
+fn an_abstraction_made_of_a_target_nobody_has_is_reported_at_the_start() {
+    let of_nothing = |port: &Port| vec![[TargetId::MAX, lights_of(port)[1]]];
+    assert!(matches!(starts_with_lifts_made_of(of_nothing), Err(StartError::MadeOf(_))));
 }
 
 #[tokio::test]

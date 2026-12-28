@@ -105,6 +105,30 @@ pub(crate) fn refuse_unverified(method: HomingMethod) -> Result<(), String> {
     }
 }
 
+/// Whether a homing method drives the axis into a mechanical stop, which a drive then has to
+/// be told how to notice.
+pub(crate) fn drives_into_a_stop(method: HomingMethod) -> bool {
+    matches!(method, HomingMethod::Stop { .. })
+}
+
+/// The method a drive has under `number`: the named method that `number_of` gives this number,
+/// or the number as a method of the drive's own where no named one has it.
+pub(crate) fn method_numbered(number: i8, number_of: impl Fn(HomingMethod) -> Option<i8>) -> HomingMethod {
+    let mut named = named_homing_methods().into_iter();
+    named
+        .find(|method| number_of(*method) == Some(number))
+        .unwrap_or(HomingMethod::DriveSpecific(number))
+}
+
+/// A method under its name: one stated by a number of the drive that a named method has is
+/// that method. What a method needs is decided from this.
+pub(crate) fn by_its_name(method: HomingMethod, number_of: impl Fn(HomingMethod) -> Option<i8>) -> HomingMethod {
+    match method {
+        HomingMethod::DriveSpecific(number) => method_numbered(number, number_of),
+        named => named,
+    }
+}
+
 /// Every homing method that has a name.
 pub(crate) fn named_homing_methods() -> Vec<HomingMethod> {
     const SIDES: [Side; 2] = [Side::Negative, Side::Positive];
@@ -203,6 +227,33 @@ mod tests {
         let mut numbers: Vec<i8> = methods.filter_map(homing_number).collect();
         numbers.sort();
         assert_eq!(numbers, [8, 9, 12, 13, 24, 25, 28, 29]);
+    }
+
+    #[test]
+    fn every_kind_of_homing_method_but_a_drives_own_is_among_the_named_ones() {
+        let mut kinds = Vec::new();
+        for method in named_homing_methods() {
+            let kind = std::mem::discriminant(&method);
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
+        let a_drives_own = std::mem::discriminant(&HomingMethod::DriveSpecific(0));
+        assert!(!kinds.contains(&a_drives_own));
+        assert_eq!(kinds.len() + 1, HomingMethod::KINDS);
+    }
+
+    #[test]
+    fn a_number_that_a_named_method_has_reads_back_as_that_method() {
+        let standard = |method| homing_number(method);
+        let on_a_limit_switch = HomingMethod::LimitSwitch {
+            at: Side::Negative,
+            at_index_pulse: true,
+        };
+        let number = homing_number(on_a_limit_switch).unwrap();
+        assert_eq!(method_numbered(number, standard), on_a_limit_switch);
+        assert_eq!(by_its_name(HomingMethod::DriveSpecific(number), standard), on_a_limit_switch);
+        assert_eq!(method_numbered(-99, standard), HomingMethod::DriveSpecific(-99));
     }
 
     #[test]

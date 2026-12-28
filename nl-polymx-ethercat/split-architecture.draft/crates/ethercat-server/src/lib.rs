@@ -10,8 +10,11 @@
 
 mod arguments;
 mod running;
+#[cfg_attr(not(feature = "simulated-ring"), path = "no_simulated.rs")]
+mod simulated;
 
 pub use arguments::Arguments;
 /// What gives [`Arguments`] its `parse`.
 pub use clap::Parser;
 pub use running::{RunError, run};
+pub use simulated::SimulatedRing;

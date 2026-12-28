@@ -5,10 +5,10 @@
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::{
     Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimIlr1040, SimIoLinkSensor,
-    pd_octets,
+    SimulatedSensor, pd_octets,
 };
 use ethercat_port::{Origin, Value};
-use ethercat_machine_file::Families;
+use ethercat_machine_file::{Families, Machine};
 use ethercat_realtime::{
     Config, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build,
 };
@@ -452,6 +452,18 @@ impl SimIoLinkSensor for SimProbe {
     }
 }
 
+/// A simulated probe that sends the process data this model declares.
+impl SimulatedSensor for Probe {
+    fn simulated(&self) -> Box<dyn SimIoLinkSensor> {
+        Box::new(SimProbe {
+            identity: PROBE_IDENTITY,
+            octets: pd_octets(self.pd_in_length),
+            value: 0,
+            good: false,
+        })
+    }
+}
+
 fn probe_families(probe: Probe) -> Families {
     Families::new()
         .family(Terminals)
@@ -465,18 +477,7 @@ fn probes() -> SimEl6224 {
 
 /// The same, with probes that send the process data this model declares.
 fn probes_sending(probe: &Probe) -> SimEl6224 {
-    SimEl6224::new(
-        (0..SIGNALS.len())
-            .map(|_| {
-                Box::new(SimProbe {
-                    identity: PROBE_IDENTITY,
-                    octets: pd_octets(probe.pd_in_length),
-                    value: 0,
-                    good: false,
-                }) as Box<dyn SimIoLinkSensor>
-            })
-            .collect(),
-    )
+    SimEl6224::new((0..SIGNALS.len()).map(|_| probe.simulated()).collect())
 }
 
 /// The machine file with probes for its sensors.
@@ -496,6 +497,16 @@ fn a_sensor_model_defined_outside_every_crate_reads_on_the_master() {
     assert_eq!(measurement(&rig, "DistanceC"), Some(123_456.0));
     assert!(level(&rig, "DistanceC.good"));
     assert!(!level(&rig, "DistanceA.good"));
+}
+
+#[test]
+fn the_simulated_master_of_a_machine_file_holds_the_simulated_sensor_each_port_is_fitted_with() {
+    let families = probe_families(PROBE);
+    let machine = Machine::parse(&probe_machine()).unwrap();
+    let mut rig = Rig::new(machine.config(&families), families.simulated_ring(&machine).unwrap());
+    master(&rig, |master| master.sensor::<SimProbe>(1).value = 4_321);
+    rig.step();
+    assert_eq!(measurement(&rig, "DistanceB"), Some(4_321.0));
 }
 
 #[test]
