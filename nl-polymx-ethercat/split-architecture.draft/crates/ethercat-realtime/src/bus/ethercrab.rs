@@ -2,13 +2,20 @@
 //!
 //! EtherCrab is async. Its futures run on the calling thread with `async_io::block_on`, which
 //! also drives the timers EtherCrab uses for its timeouts; frames go through a TX/RX thread of
-//! their own. The declared devices and their process image live in one group. Every other
-//! device is put in a second group that is never taken out of PRE-OP. Both groups hold as many
-//! devices as the bus's type says.
+//! their own, which runs EtherCrab's loop on a raw socket the same way. The declared devices and
+//! their process image live in one group. Every other device is put in a second group that is
+//! never taken out of PRE-OP. Both groups hold as many devices as the bus's type says.
+//!
+//! async-io has a thread of its own beside the threads that block on it, and whichever of them
+//! holds its reactor is the one that sees a frame arrive and wakes the TX/RX thread. async-io's
+//! thread therefore needs the cycle's priority: see [`async_io_thread_at`].
 
 use super::{
     Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
 };
+#[cfg(target_os = "linux")]
+use crate::runtime::priority::runs_realtime;
+use crate::runtime::priority::spawn_realtime;
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
@@ -83,6 +90,37 @@ macro_rules! with_device {
     }};
 }
 
+/// The name async-io gives its own thread (`unparker` in its `driver.rs`).
+#[cfg(target_os = "linux")]
+const ASYNC_IO_THREAD: &str = "async-io";
+
+/// Starts async-io's own thread under `SCHED_FIFO` at `priority`, the cycle's, and checks that
+/// it runs there.
+///
+/// async-io spawns that thread at its first use in a process, and a thread starts with the
+/// scheduling of the thread that spawns it. So a thread at the priority uses async-io once,
+/// before anything else here does. Without it that thread runs under the default scheduler,
+/// and whenever it is the one that sees a frame arrive, the TX/RX thread waits until the rest
+/// of the computer lets it run.
+///
+/// The check is what catches a process that used async-io before the ring was opened: its
+/// thread then exists already, at whatever scheduling it was started with.
+#[cfg(target_os = "linux")]
+fn async_io_thread_at(priority: i32) -> Result<(), String> {
+    let first_use = spawn_realtime("async-io-start", Some(priority), || {
+        block_on(async_io::Timer::after(Duration::from_millis(1)));
+    })?;
+    first_use
+        .join()
+        .map_err(|_| "the first use of async-io panicked".to_owned())?;
+    runs_realtime(ASYNC_IO_THREAD, priority).map_err(|error| {
+        format!(
+            "{error}: async-io's thread has to be started at the cycle's priority, which only \
+             works when nothing in the process used async-io before the ring was opened"
+        )
+    })
+}
+
 /// Takes the group out of its `Arc` for a state change. The mailbox is handed out only in OP.
 fn sole<T>(group: Arc<T>) -> T {
     Arc::into_inner(group).unwrap_or_else(|| panic!("the group is shared before the ring is in OP"))
@@ -111,7 +149,8 @@ impl EthercrabBus {
 impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
     /// Opens the network interface and starts the TX/RX thread. Once per process: the PDU
     /// storage is static. `priority` is the cycle thread's `SCHED_FIFO` priority; the TX/RX
-    /// thread runs at it too, since every exchange waits for that thread.
+    /// thread and async-io's own thread run at it too, since every exchange waits for them.
+    /// With a priority, a process that used async-io before this call is refused.
     pub fn with_max_devices(
         interface: &str,
         priority: Option<i32>,
@@ -131,9 +170,19 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
         )));
 
         let interface = interface.to_owned();
-        crate::runtime::priority::spawn_realtime("ethercat-txrx", priority, move || {
-            #[cfg(target_os = "linux")]
-            let result = ethercrab::std::tx_rx_task_io_uring(&interface, tx, rx).map(drop);
+        #[cfg(target_os = "linux")]
+        if let Some(priority) = priority {
+            async_io_thread_at(priority).map_err(BusError)?;
+        }
+        spawn_realtime("ethercat-txrx", priority, move || {
+            // EtherCrab's loop for a raw socket: it sends what is queued and takes what comes
+            // back, and a frame that never comes back leaves it waiting for the next one, so
+            // the ring exchanges again once frames return.
+            #[cfg(unix)]
+            let result = match ethercrab::std::tx_rx_task(&interface, tx, rx) {
+                Ok(task) => block_on(task).map(drop).map_err(|error| error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
             #[cfg(target_os = "windows")]
             let result = ethercrab::std::tx_rx_task_blocking(
                 &interface,
@@ -141,7 +190,8 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
                 rx,
                 ethercrab::std::TxRxTaskConfig { spinloop: false },
             )
-            .map(drop);
+            .map(drop)
+            .map_err(|error| error.to_string());
             // Ending this thread stops frames; the cycle sees failed exchanges and reports them.
             if let Err(error) = result {
                 log::error!("EtherCAT TX/RX on {interface} ended: {error}");
@@ -429,5 +479,28 @@ mod tests {
     #[test]
     fn an_undeclared_device_has_no_group_index() {
         assert_eq!(group_index(&[3, 8], 5), None);
+    }
+
+    /// A priority low enough to leave the computer's own realtime threads alone.
+    #[cfg(target_os = "linux")]
+    const PRIORITY: i32 = 10;
+
+    // async-io's thread is one per process and is never ended, so each of the two tests below
+    // needs a process in which the other has not run: name one of them to the test binary.
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "needs CAP_SYS_NICE and a process of its own: run the test binary through ethercat-launch with this test's name"]
+    fn async_io_s_thread_started_at_a_priority_runs_under_a_realtime_policy_at_it() {
+        assert_eq!(super::async_io_thread_at(PRIORITY), Ok(()));
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[ignore = "needs CAP_SYS_NICE and a process of its own: run the test binary through ethercat-launch with this test's name"]
+    fn a_process_that_used_async_io_before_is_refused() {
+        super::block_on(async {});
+        let error = super::async_io_thread_at(PRIORITY).expect_err("refused");
+        assert!(error.contains(super::ASYNC_IO_THREAD), "{error}");
     }
 }

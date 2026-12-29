@@ -20,7 +20,8 @@ ethercat-port.workspace = true
 derive_setters.workspace = true
 log.workspace = true
 rtrb.workspace = true
-ethercrab = { version = "0.7.1", optional = true }
+# Without its default feature `io-uring`: the TX/RX thread runs its loop for a raw socket.
+ethercrab = { version = "0.7.1", optional = true, default-features = false, features = ["std"] }
 heapless = { version = "0.8", optional = true }
 async-io = { version = "2", optional = true }
 thiserror.workspace = true

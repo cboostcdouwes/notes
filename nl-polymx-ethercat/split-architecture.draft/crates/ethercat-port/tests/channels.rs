@@ -162,6 +162,34 @@ fn a_dropped_change_is_counted() {
 }
 
 #[test]
+fn an_event_reported_while_an_updates_events_are_read_comes_with_the_next_update() {
+    let (mut port, mut cycle, _mailbox) = small(1, 4);
+    cycle.changed(0, Value::Digital(true), 1);
+    cycle.state_mut().period = 1;
+    cycle.publish();
+
+    let update = port.updates.wait().unwrap();
+    // The cycle goes on while the reader still holds the update.
+    cycle.changed(0, Value::Digital(false), 2);
+    cycle.state_mut().period = 2;
+    cycle.publish();
+    let periods = |events: Events| -> Vec<u64> {
+        events
+            .map(|event| match event {
+                Event::Changed { period, .. } => period,
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    assert_eq!(update.state.period, 1);
+    assert_eq!(periods(update.events), [1]);
+
+    let next = port.updates.wait().unwrap();
+    assert_eq!(next.state.period, 2);
+    assert_eq!(periods(next.events), [2]);
+}
+
+#[test]
 fn the_outcome_of_a_taken_command_is_never_dropped() {
     let (mut port, mut cycle, _mailbox) = small(2, 2);
     for id in 0..2 {

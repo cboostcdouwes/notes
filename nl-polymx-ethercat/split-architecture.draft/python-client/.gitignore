@@ -1,0 +1,9 @@
+# Made by the build from crates/ethercat-grpc/proto.
+src/ethercat_machine/machine_pb2.py
+src/ethercat_machine/machine_pb2.pyi
+src/ethercat_machine/machine_pb2_grpc.py
+src/ethercat_machine/INTERFACE_VERSION
+build/
+*.egg-info/
+__pycache__/
+.pytest_cache/

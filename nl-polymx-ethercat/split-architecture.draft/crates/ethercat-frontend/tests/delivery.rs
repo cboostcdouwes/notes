@@ -1,10 +1,14 @@
 //! What the pump gives a client, on the real cycle thread with a simulated ring.
 
+mod common;
+
+use common::pump_reads;
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, start};
 use ethercat_port::{CommandId, Outcome, Reason, TargetId, Value};
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus, SimHandle};
 use ethercat_testkit::ring;
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 const PERIOD: Duration = Duration::from_millis(5);
@@ -175,7 +179,7 @@ async fn with_a_time_between_readings_a_follower_gets_the_latest_value_when_the_
     assert_eq!((told[0].0, told[1].0), (OFF, ON));
     assert!(told[1].1 - told[0].1 >= apart as u64, "{told:?}");
     // A value that stands is not told again.
-    std::thread::sleep(2 * apart * PERIOD);
+    pump_reads(&clients, 2 * u64::from(apart));
     stop(cycle);
     assert_eq!(watches.next().await, None);
 }
@@ -235,9 +239,10 @@ async fn more_commands_together_than_the_queue_holds_are_refused_at_once() {
     let (clients, cycle, _sim) = started(ClientLimits::default(), 2);
     let client = clients.client();
     let too_many = [(lamp(&clients, 0), ON), (lamp(&clients, 1), ON), (lamp(&clients, 2), ON)];
-    let began = Instant::now();
-    assert_eq!(client.command_all(&too_many).await, Err(NotGiven::QueueFull));
-    assert!(began.elapsed() < ClientLimits::default().queue_wait);
+    // At once: the answer is there when the call is first asked for it, before any wait.
+    let call = std::pin::pin!(client.command_all(&too_many));
+    let answered = call.poll(&mut Context::from_waker(Waker::noop()));
+    assert_eq!(answered, Poll::Ready(Err(NotGiven::QueueFull)));
     stop(cycle);
 }
 

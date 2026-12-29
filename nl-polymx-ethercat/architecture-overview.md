@@ -16,7 +16,6 @@ Marks used here:
 |---|---|
 | (none) | Settled in `server-architecture.md`. What is built counts as settled until the user's final review. |
 | **Draft** | What the draft code does where the settled document says nothing, or says something else |
-| **Leaning** | The user's stated preference, not decided |
 | **Open** | Not decided. Where it is discussed is named. |
 
 Names in code are provisional unless the settled document lists them as settled.
@@ -68,7 +67,7 @@ later, as an optional module.
 4. A driver speaks its device's values only. What a value means (inverted, in micrometres) is a
    conversion the machine attaches, applied by the cycle.
 5. Tests run the real drivers against simulated devices, through the same bus interface as the real ring.
-6. The machine's own abstractions (the light lift as one axis, the lights' curve) are code of the machine's
+6. The machine's own abstractions (the light lift as one axis) are code of the machine's
    crate above the port, never in the cycle.
 
 What it costs: the answer to a write to a device comes up to about two periods later than in 0.0.5, a handler can no
@@ -115,8 +114,9 @@ caller then waits for room, for at most a time the machine configures. After tha
 client is told. No command goes ahead of another, a stop included.
 
 **Several commands at once.** `submit_all` queues a group of commands all or none, and one cycle takes them in
-order. The cycle stops at the first it rejects: the later ones do not reach their targets, and the earlier ones
-stay applied. A move given after its speed therefore never runs at the old speed.
+order. The cycle stops at the first it rejects: the later ones are rejected too, and the earlier ones stay
+applied. The client is told which command it was. A move given after its speed therefore never runs at the old
+speed.
 
 **Waiting.** The command sits in a bounded queue until the next cycle reaches step 3, up to one period. That
 cycle takes every command queued at that moment. The exception is a front end that is too far behind on
@@ -176,7 +176,7 @@ crate. It has five channels. How the threads use them, with the front end still 
 | Commands | down | Bounded queue, one writer, one reader; submitting never blocks; a cycle takes everything queued |
 | State | up, every period | Latest value: the reader gets one whole period and may skip periods |
 | Events | up | Bounded queue: outcomes and changes, in order. An outcome always has a reserved slot; a dropped change is counted |
-| Mailbox | both | SDO requests, served off the cycle by a separate thread |
+| Mailbox | both | Reads and writes of a device's objects or registers, served off the cycle by a separate thread |
 
 The rules that make it safe:
 
@@ -187,8 +187,8 @@ The rules that make it safe:
 - Targets are numbers. Names are resolved once against the description.
 - Values are a closed set (`Value`), and a target's kind fixes which it takes and reports.
 - The two full queues mean different things. A full command queue makes the front end wait a cycle. A full
-  event queue is an error: the front end fell further behind than the machine allows. **Open**: what that
-  error triggers beyond a dropped change being counted (unsettled, *The port*).
+  event queue is an error: the front end fell further behind than the machine allows. Dropped changes are counted
+  and logged. **Open**: what else that error triggers (unsettled, *The port*).
 
 **What a command is.** One write of one value to one target, with one outcome. For an axis, that value is one of
 the axis's commands. What holds for every drive is done in the realtime crate, so that no driver implements it
@@ -214,8 +214,8 @@ driver that lacks a new command.
 ## 5. The front end
 
 The front end serves clients through one pump thread and a client handle. Each client gets the answers and values
-it asked for and nothing else (*The front end*; the reasons and measurements are in `frontend.md`). The draft has
-the generic part in `ethercat-frontend` and the new gRPC interface in `ethercat-grpc`. The switch from 0.0.5 is not built.
+it asked for and nothing else (*The front end*; the reasons and measurements are in `frontend.md`). The generic
+part is the crate `ethercat-frontend`, the new gRPC interface `ethercat-grpc`.
 
 - **A server has one front end**, because the port has one owner per side. `main` gives it the port, and it serves
   until shutdown. It never touches a driver: all it knows of the machine is the description, the state and the
@@ -233,24 +233,28 @@ the generic part in `ethercat-frontend` and the new gRPC interface in `ethercat-
 - **gRPC is the one transport.** A round trip on one PC measured about 0.1 ms, so a faster one is not needed.
   Something else later, such as ROS 2 nodes, is another user of the handle.
 
-**The switch from 0.0.5 takes two steps.** First the new back end behind 0.0.5's gRPC interface, so that today's
-clients keep working: PolyMX's services are then code on the handle. Then the new gRPC interface, to which clients
-move. In the first step 0.0.5's session calls are answered without effect: nobody owns an output, and every client
-may command. The fallback that 0.0.5's sessions gave is gone in this step.
+**The gRPC interface** (*The gRPC interface*) is one service for every machine: describe, read, command, follow.
+Targets go by name, and the description says what the machine has. A command's call returns at its outcome, and a
+guard's refusal names its function block. There are no sessions and no login: the address the server listens on
+decides who reaches it. Commanding needs a client version that is compatible with the server's.
 
-**Draft**: the new gRPC interface (`grpc-interface.draft/`; accepted by the user, with a thorough review to
-come) is one service of plain calls for every machine: describe, command, read, follow. Targets go by name. A
-command's call returns at its outcome. The client's version travels as call metadata, and commanding needs a
-compatible one.
+**Two clients come with the server** (*Clients that come with the server*), the same for every machine:
+
+- **The debug panel** (`ethercat-debug-panel`) is a program of its own that serves a web page built from the
+  description. A machine can add display groups, and a drawing of itself. Whoever reaches the page can command the
+  machine.
+- **The Python client** (`python-client/`) takes targets by name, so nothing is generated per machine. A name the
+  machine lacks fails when the program connects.
 
 **Clients that go quiet.** The generic server does nothing when a client disconnects or stalls: outputs keep
 their values. A machine that wants supervision adds a `fallback` function block with a heartbeat signal, which
-covers a stalled front end too (*A client that goes quiet* shows how such a block is made).
+covers a stalled front end too (*A client that goes quiet* shows how such a block is made). The heartbeat system
+as a whole is to be discussed with colleagues before more is built on it.
 
-**Abstractions.** 0.0.5's gRPC handlers do machine logic: the light lift's two axes as one, the lift offset, the
-lights' curve. In the split design that is code of the machine's crate above the port. An abstraction implements
-`FrontTarget`, and clients see it as a target like any other. The example is PolyMX's `LightLift`
-(`polymx-machine/src/light_lift.rs`), an axis for clients:
+**Abstractions.** 0.0.5's gRPC handlers do machine logic, such as the light lift's two axes as one. In the split
+design that is code of the machine's crate above the port. An abstraction implements `FrontTarget`, and clients
+see it as a target like any other. The example is PolyMX's `LightLift` (`polymx-machine/src/light_lift.rs`), an
+axis for clients:
 
 - It states which of the machine's targets it is made of (`made_of`), here `Light1` and `Light2`. Clients get
   those described as its parts, and can still command each on its own.
@@ -258,18 +262,20 @@ lights' curve. In the split design that is code of the machine's crate above the
   before it sends anything, and stops what started when another part was rejected.
 - Its readings are a period or more old, and it does nothing while it stalls. **Nothing in it may protect the
   machine**: that is a guard's or a cycle function's job.
+- What it needs from the machine file is a table of its own, `[abstraction.<name>]`: for the lift, how much higher
+  the second light goes than the first.
 - A function block cannot use an abstraction.
 
-**Open** for the front end (unsettled, *Front end and clients*):
+**The switch from 0.0.5 takes two steps**, and has not begun. First the new back end behind 0.0.5's gRPC interface, so
+that today's clients keep working: PolyMX's services are then a layer on the handle. Then clients move to the new
+interface. `first-step-call-map.proposal.md` places every call of 0.0.5 and has the user's answers. What today's
+application notices in the first step:
 
-- Where each of 0.0.5's gRPC calls goes in the first step. Its fault and stop histories have no counterpart below
-  the port.
-- The Python client.
-- How clients are supervised in the end. The `fallback` block has one heartbeat for all its clients.
-
-**Draft**: a debug panel for every machine (`ethercat-debug-panel`) is a program of its own and a normal gRPC
-client. It serves one web page built from the description, and a drawing of the machine from a file of the
-machine's release. PolyMX's lies in its crate.
+- No client owns an output, and nothing falls back when a client goes quiet. The layer still keeps sessions, so
+  that a client is told of a server restart or a dead connection.
+- A speed above the maximum is rejected. The production release file asks for one and has to be corrected first.
+- `SledVacuum` and `SledRelease` switch each other off, which 0.0.5 does not do.
+- Setting the lift's offset and reading the fault history are refused. The diagnostics stay.
 
 ## 6. Machine logic in the cycle: function blocks
 
@@ -315,13 +321,16 @@ moves until it is homed.
 `collision_protection` block keeps an axis and an actuator that lowers into its path apart:
 
 - A guard refuses to lower the actuator while the axis stands in a stated stretch, moves, or has no known
-  position. An axis whose power stage is off counts as not known.
+  position. With its power stage off, the position is known only on an axis that keeps its reference then.
 - The guard refuses to move the axis unless an input confirms that the actuator is clear.
 - A cycle function stops the axis when it moves without that confirmation, whoever started the move.
 
 A client can lift all three with `<block>.bypass`, for a machine whose input cannot confirm. While it is on, the
-axis shows the condition `protection_bypassed`. In PolyMX's file it stays on when clients go quiet, and the
-stretch is provisional.
+axis shows the condition `protection_bypassed`. It stays on when clients go quiet. PolyMX's stretch is
+provisional.
+
+**Before the start** a block can state what it needs, such as a feature of an axis or a number it will set, so
+that a mistake stops the start and not a move (*What a function block states before the start*).
 
 **Virtual signals** connect clients and function blocks (*Virtual signals*). A virtual signal is a value no
 terminal backs. It is read-only for clients, or client-writable, in which case a client's write is a command
@@ -341,7 +350,7 @@ on something else, such as no travel past a position while the flipper is up.
 **Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
 function to a signal: inverted for a level, a scale for a number, a measurement or an axis. Function blocks and
 clients see the converted value under the signal's one name, so a guard and a client never disagree. A scale can
-also turn the direction round. An axis behind a linkage is not a conversion but function blocks with virtual
+also turn the direction round. Torque is in percent of rated torque on every axis. An axis behind a linkage is not a conversion but function blocks with virtual
 signals.
 
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
@@ -354,14 +363,16 @@ so a drive is exchanged for another by editing the machine file.
 
 - **An axis is a target with parts.** The target takes the commands and reads as the state, such as
   `Idle`, `Moving` or `Error`. The rest are parts that the cycle makes for every drive, such as
-  `Sled.position` and `Sled.fault_code` (*Axes* has the table). A client follows the state at every change and the
+  `Sled.position` and `Sled.referenced` (*Axes* has the table). A client follows the state at every change and the
   position at a rate of its own. A driver still reports one whole reading, and a function block still reads the
   whole axis in one call.
 - **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold
   and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a
   speed. An axis has its driver's features, or of those the ones its machine states with `features` in the
-  machine file. PolyMX's axes offer moves only, because nothing holds a followed axis within its travel. A command of a feature it lacks is rejected with
-  the same reason on every drive, and the start refuses a drive that lacks a feature the machine states.
+  machine file. A command of a feature it lacks is rejected with the same reason on every drive, and the start
+  refuses a drive that lacks a feature the machine states.
+- **A followed speed or torque is held to no travel**; only a move is. A machine whose axis has ends has to leave
+  following out of `features` itself, as PolyMX does for its three axes.
 - **A move carries no speed of its own.** Speed and acceleration are two parts a client writes
   (`Sled.move_speed`, `Sled.move_acceleration`). They start at the machine's highest. A client
   that wants another speed writes the setting and gives the move in one group. A setting written during a move
@@ -374,6 +385,8 @@ so a drive is exchanged for another by editing the machine file.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
 - **The power stage waits for `Enable`**: after the start, a `Disable`, a fault or a loss of power.
+- **A `Disable` during a move** does what the machine states (`disable_while_moving`): stop first, which is the
+  default, refuse, or switch off at once. PolyMX's lights state refuse, as in 0.0.5. The cycle carries it out.
 - **A command can fail after it was `Applied`.** When a drive does not take it in time, the axis gives it up and
   raises a condition that says so. After a homing, a move
   or a followed setpoint the axis reads `Error` until it is homed; after an `Enable` it stays off until the next
@@ -423,8 +436,12 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
   the cycle thread.
 - Distributed clocks are postponed. Adding them changes only the bus and the cycle's wait.
 
-**SDO for clients**: only on a server started with a debug flag. In production clients have none (decided
-2026-12-21; in the draft an option of the gRPC service).
+**A device's objects and registers, for clients**: read and written only on a server started with a debug flag, so
+not in production. A write to the registers of a device's EEPROM interface is always refused, because it could
+change the device for good.
+
+**Open, found on the bench**: after a cable was out and back in, the ring does not exchange again until the server is
+restarted (unsettled, *The realtime part*).
 
 ## 9. A machine's crate and its `main`
 
@@ -436,11 +453,12 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 2. Load the machine file and make a configuration from it, given the device families the file may name.
 3. Add the machine's own function blocks, in code. PolyMX has none yet.
 4. Add the function blocks the file names. They come last, so that a `fallback` block has the last word.
-5. Make the machine's abstractions (**Draft**).
+5. Make the machine's abstractions.
 6. Call `run`, the same for every machine. It opens the real or the simulated ring, starts the realtime part and
    the front end, serves gRPC, and stops all of it when the process is asked to end or the cycle thread ends.
 
-Steps 1 to 4 do not touch the bus, so a machine file can be checked without hardware (`--check`).
+Steps 1 to 5 do not touch the bus, so without hardware a machine file can be checked (`--check`) and the
+description clients get can be written as a document (`--describe`, a cargo feature).
 
 **The machine file** stays, so rewiring needs no rebuild. It states everything about the machine that is data;
 code states what is behaviour (*The machine file* has the format):
@@ -450,6 +468,7 @@ code states what is behaviour (*The machine file* has the format):
 | `[[device]]` | One device of the ring: position, model, and what its driver needs to know |
 | `[signal.<name>]` | One signal: its device and wiring, and its mechanics: unit, scale, limits, an axis's setup |
 | `[function.<name>]` | One function block of an existing type, with the signals it works on |
+| `[abstraction.<name>]` | What one of the machine's abstractions needs to know; only the machine's code reads it |
 | `[realtime]`, `[clients]` | Queue sizes and client limits, where the defaults do not suit |
 
 The realtime part depends on no file format and only sees the configuration, so a test can build one in code. The
@@ -467,9 +486,9 @@ while the rest runs. `main` decides whether to exit or keep serving so that a cl
 below each driver and a simulated ring as the bus. A test builds a configuration, steps the cycle one period
 at a time, sets simulated inputs, and checks readings, outcomes and the bytes the drivers wrote. The generic
 server and a machine's function blocks are each tested on their own. 0.0.5's `Simulated` driver goes away. On
-hardware, the draft's real bus has run on a bench with only a coupler.
+hardware, the real bus has run on a bench with a coupler and one output terminal, and no drive.
 
-**Draft**: every simulated device is behind the cargo feature `simulated-ring`. A server built with it can run
+Every simulated device is behind the cargo feature `simulated-ring`. A server built with it can run
 without hardware (`--sim`), on a ring made from its machine file; one built without it contains no simulation.
 
 ## 11. From 0.0.5
@@ -486,8 +505,8 @@ likely to surprise someone who knows 0.0.5:
 - A handler no longer gets a driver's answer at once. It gets an outcome event up to about two
   periods later.
 - `[[interlock]]` becomes a function block, named in the machine file, that can span several terminals.
-- Sessions and leases go. No output falls back when a client goes quiet, unless the machine has a `fallback`
-  block.
+- Sessions and leases go from the server; the first step's layer keeps sessions for today's clients only. No output
+  falls back when a client goes quiet, unless the machine has a `fallback` block.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
 - A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
 - `Sled.MoveProfile` leaves the driver and becomes a function block.
@@ -503,10 +522,11 @@ them above:
 | Area | Where |
 |---|---|
 | What a full event queue triggers | unsettled, *The port* |
-| Where 0.0.5's gRPC calls go; how clients are supervised; who may connect and command | unsettled, *Front end and clients* |
-| The Python client | unsettled, *Front end and clients*; *TODO* in the settled document |
-| Failures and who notices them; a stop path from machine protection to the hardware | *TODO* in the settled document |
-| Whether the description carries a drive's fault code table | unsettled, *The device interface* |
+| Logging of conditions such as a drive fault; the heartbeat system | unsettled, *Front end and clients* |
+| What is left of the first step: the inputs at a stop, reuse of 0.0.5's session code, small proposals | `first-step-call-map.proposal.md`, *Still open* |
+| Recovery after a cable was out; an output watchdog that expires unnoticed | unsettled, *The realtime part* |
+| Whether the sled keeps its reference; torque in mNm | unsettled, *The machine file* |
+| Failures and who notices them; the stop record; diagnostics; a stop path from machine protection to the hardware | *TODO* in the settled document |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
 | Converting 0.0.5 step by step | *TODO* in the settled document |
 
@@ -517,5 +537,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-28, after the call-in about the proposals for open points (`open-points.proposals.md`,
-not decided and not in this guide).
+on 2026-12-29, after the call-in about the decided proposals. The draft's code was not read again for it.

@@ -311,6 +311,9 @@ impl Pump {
                      read them, up to period {now}"
                 );
             }
+            // Read after the update was taken and before its events: a client asks to be
+            // connected before it gives a command, so whoever an outcome among these events is
+            // for is known by now.
             for request in requested.try_iter() {
                 self.request(request, readings, now);
             }

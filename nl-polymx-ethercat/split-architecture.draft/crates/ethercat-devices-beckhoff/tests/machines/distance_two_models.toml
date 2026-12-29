@@ -1,0 +1,25 @@
+# A test machine: one ILR1040 on each of an EL6224's first two ports, the first read by the
+# model ported from 0.0.5 and the second as the Smart Sensor Profile describes a sensor.
+
+machine = "distance, two models"
+period_us = 10000
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL6224"
+sensors = [
+    { port = 0, sensor = "ILR1040" },
+    { port = 1, sensor = "ILR1040-smart-sensor-profile" },
+]
+
+[signal.DistanceA]
+device = 1
+port = 0
+
+[signal.DistanceB]
+device = 1
+port = 1

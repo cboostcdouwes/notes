@@ -365,3 +365,67 @@ second. "Busy" is 12 busy loops beside it, one per core. Times in µs, per run i
   overwritten by the repeat.
 - The client's latency does not tell the loops apart: means of 0.64 to 0.79 ms for the virtual signal on the PC as it was.
 - The plain loop's recovery from a pulled cable was seen once (above) and not repeated.
+
+## 2026-12-29, the same bench, a TX/RX loop without either fault
+
+As the comparison of 2026-12-28. "Poll" is a trial loop of about 70 lines on EtherCrab's own `PduTx`
+and `PduRx` (`tx-rx-loop.spike/poll_loop.rs` in the notes): one thread waits with `poll()` for the
+socket or for a frame to send, and a frame that does not come back is waited for by nobody but the
+exchange, which has a time limit. "Plain, helper raised" is the plain loop with `async-io`'s thread set to
+`SCHED_FIFO` 80 from outside after the start.
+
+| Loop | PC | Cycles | Exchange, 99.9% / 99.99% / most (µs), per run | Overruns |
+|---|---|---|---|---|
+| `io_uring` | busy | 65341 | 194 / 352 / 458, 186 / 204 / 237 | 0 |
+| plain | busy | 62994 | 221 / 2214 / 4161, 195 / 411 / 832 | 7 |
+| plain, helper raised | busy | 63180 | 187 / 279 / 370, 193 / 345 / 1052 | 0 |
+| poll | busy | 69337 | 186 / 208 / 432, 194 / 257 / 337 | 0 |
+| `io_uring` | builds running at times | 230861 | 413 / 801 / 1705, 461 / 511 / 701, 240 / 394 / 432, 452 / 511 / 714, 228 / 466 / 567 | 0 |
+| poll | builds running at times | 169383 | 249 / 464 / 2708, 206 / 422 / 484, 204 / 452 / 511, 223 / 321 / 431 | 2 |
+
+- The poll loop's times are like `io_uring`'s, but for one stall of 2.7 ms with the 2 overruns. It came while
+  builds loaded the PC; `io_uring`'s longest, 1.7 ms, came in the run right after it.
+  One stall does not tell whether the loop or the load caused it.
+- The plain loop had no overrun once `async-io`'s thread had the priority. That fits that thread as the cause
+  of its stalls; two runs do not prove it.
+- **Cable out for 3 to 5 s, three times, poll loop:** commands were rejected while it was out and applied
+  again within 0.1 s of the link coming back, each time; the LED came back on each time.
+- Bus starts still fail at times with `timeout: EEPROM`, with `io_uring` and with the poll loop alike.
+
+## 2026-12-29, a command's outcome that never comes
+
+One run ended with the client waiting more than 5 s for an answer while the ring exchanged normally.
+
+- The cause is in the front end's pump (`ethercat-frontend/src/pump.rs`, `run`): it takes the new clients in,
+  then reads the events, and `Events` gives also those that arrive while it is read. A client that connects and gives
+  a command after the first step can have its outcome read in the second, before the pump knows the client. The
+  outcome is dropped, and the client waits for good. Each gRPC `Command` call is such a new client.
+- Shown on the simulated ring with a wait of 0.6 and of 1.5 ms between the two steps: a run fails at once.
+  With the requests also taken in before each event, both runs passed.
+- Two attempts before that run ended without a message; their cause is not known.
+
+**The same after the fix** (`Updates::wait` bounds an update's events; the draft as of 09:49):
+
+- With the wait of 0.6 and of 1.5 ms put back in, simulated ring: 3000 commands each, every outcome came. The version
+  before the fix failed again at 1.5 ms, and this time passed at 0.6 ms.
+- On the bench with 24 busy loops on the 12 cores: 6000 commands, every outcome came, no failed exchange, no overrun.
+- Two more bench runs failed at the start: another program was on the ring at the same time.
+- Repeated twice with the bench free and 12 busy loops: 6000 commands each, every outcome came, no failed exchange, no
+  overrun.
+
+## 2026-12-29, the same bench, the plain loop with its helper thread at the priority from the start
+
+`async-io` starts its thread at its first use, and a thread takes over the priority of the one that starts it. In
+this scratch version a short-lived thread at the cycle's priority uses `async-io` first, before the bus is opened. No
+`unsafe` is needed. Three runs with 12 busy loops, `async-io`'s thread seen at `SCHED_FIFO` 80 in each:
+
+| Cycles | Started late, 99.9% / most (µs) | Exchange, median / 99.9% / 99.99% / most (µs) | Overruns |
+|---|---|---|---|
+| 34401 | 25 / 126 | 48 / 184 / 244 / 295 | 0 |
+| 33040 | 20 / 111 | 48 / 169 / 213 / 299 | 0 |
+| 33036 | 20 / 134 | 47 / 190 / 223 / 239 | 0 |
+
+- The plain loop without this had 14 overruns in 123816 cycles with a busy PC, and exchanges of up to 4.2 ms.
+- **Cable out three times** (3.3, 2.2 and 1.6 s without a link), same scratch version, no extra load: commands were
+  rejected while it was out and applied again within 0.1 s of the link coming back, each time; the LED came back on
+  each time. No error from the loop.

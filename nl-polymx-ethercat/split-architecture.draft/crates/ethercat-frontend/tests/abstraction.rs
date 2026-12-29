@@ -1,6 +1,9 @@
 //! An abstraction of the machine's crate: the light lift, two axes of a simulated drive as one,
 //! with the lift's height as a part of it.
 
+mod common;
+
+use common::pump_reads;
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, StartError, start};
@@ -422,7 +425,8 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     watches.follow(first_light, apart * clients.description().period);
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
-    std::thread::sleep(20 * clients.description().period);
+    // Longer than the time between two readings, so that where the light stands is told.
+    pump_reads(&clients, 4 * u64::from(apart));
     stop(cycle);
     let mut told = Vec::new();
     while let Some(Message::Reading { reading: Reading { value: Value::Measurement(at), .. }, period, .. }) =

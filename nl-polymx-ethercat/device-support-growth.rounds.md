@@ -3075,3 +3075,138 @@ its candidate is that `async_io::block_on` shares its reactor with a thread of a
 realtime priority. The recovery after a pulled cable was seen once with the plain loop; the bench is powered
 down until tomorrow. That session also passes on that the user told it outputs go back to the commanded
 value after a recovery; to be confirmed with the user here.
+
+**The interface builds of the walk-through (finished 2026-12-29).** By a fork: 951 before its change, 995
+passed, 0 failed, 1 ignored at the end; Claude's own run started after it. Built: display groups (a function
+block's name, `group` on a device; all 163 of PolyMX's targets have one); a refusal by its block's name over
+gRPC; `rejected_command` in an answer; a log line for dropped changes; `[abstraction.<name>]` tables in the
+machine file, with the lift's `second_light_higher_by` carried over from 0.0.5's `offset_um`; the lift's own
+move settings; per-mille for the two analog lights; register reads and writes through the mailbox and gRPC,
+refused for 0x0500 to 0x050F, compiled only for the real bus; `--describe` behind the server's feature
+`describe`; in the panel, `Esc` one thing per press, a fullscreen drawing, an axis's flags by rule. Not
+built: registers in the panel's Objects view; the lift's disable was left as it is on the user's word.
+The proto's `Refusal.function_block` changed from a number to a name on the same field number, which breaks
+the wire format for a refusal; `INTERFACE_VERSION` is still 0.1.0. A clock-dependent test failed once under
+load (`ethercat-machine-file/tests/cycle.rs`, the longest cycle time kept for a second).
+
+**The user (2026-12-29)**, on outputs going back to their commanded value after a recovery of the ring: "Yes,
+it seems to be the most sensible behavior to me."
+`server-architecture.unsettled.md` is rewritten to what is still open after the walk-through and the builds.
+
+
+**From the session "Ethercat server higher-level abstractions" (2026-12-29, bench), not the user's words:**
+(1) A race in the front end's pump: requests are drained before the events, which pop the live queue, so a
+client that connects and submits between the two can have its outcome read before its connect, the outcome
+is dropped and a gRPC `Command` never returns. Seen once on the bench under load, reproduced on the
+simulated ring with a sleep between the two steps. Passed by Claude to the running build as a bug fix,
+failing test first. (2) A third TX/RX loop of about 70 lines on EtherCrab's public `PduTx`/`PduRx` with
+`poll()` on the raw socket and no async-io (`tx-rx-loop.spike/poll_loop.rs`): commands applied again within
+0.1 s after a cable was out, three times; with every core busy its longest exchange was 432 and 337 us
+(io_uring 458 and 237, plain 4161 and 832) and 0 overruns (0, 7); with builds running at times 2 overruns in
+169 383 cycles from one 2.7 ms stall (io_uring 0 in 230 861). The plain loop with async-io's own thread
+raised to priority 80 had 0 overruns in 63 180 busy cycles, which fits that thread as the cause of its
+stalls. The poll loop needs `libc` with `unsafe`, and `ethercat-realtime` forbids unsafe code, so it needs
+a crate of its own.
+
+**The Python client, the second ILR1040 model and the pump's race (2026-12-29).** By a fork: 1004 passed,
+1 failed, 1 ignored in two full runs; the failure is the clock-dependent test of the longest cycle time
+(`ethercat-machine-file/tests/cycle.rs`), which follows the PC's load (about 20, from another session's
+runs). Built: `python-client/` (package `ethercat_machine`, stubs generated at build time, names checked at
+connect, nine tests against a simulated server it starts itself; environment made offline from the `uv`
+cache); the model `ILR1040-smart-sensor-profile` with the ILR1040's port settings and the profile's
+one-channel 32-bit shape; the race fixed in the port, not as the reporter tried it: an update yields only
+the events present when it was taken (`ethercat-port/src/channels.rs`), with failing tests first in the port
+and the front end. The same order problem had made a follower of every change miss a pulse; that has a test
+too.
+Claude's own run after it, at a load of about 15: 1005 passed, 0 failed, 1 ignored.
+
+**The pump fix checked by the session "Ethercat server higher-level abstractions" (2026-12-29), not the
+user's words:** with the gap between taking requests and reading events widened to 1500 us on the simulated
+ring, the version before the fix lost an outcome in its first run and the draft as it is gave 3000 commands
+without losing one, also at 600 us. On the bench with 24 busy loops at 1 ms: 6000 commands all answered, 0
+failed exchanges, 0 overruns, longest exchange 376 us, slowest answer 11 ms; one run in place of three,
+since another session was on the ring.
+
+**The clock-dependent tests fixed (2026-12-29).** By a fork: the cycle asks a clock for its own times
+(`Cycle::time_by`, the computer's clock by default), and the six tests of the cycle's times use a clock that
+stands still until told, with exact assertions; one test added that an untold cycle uses the real clock.
+Three pump tests no longer depend on real sleeps. 1006 passed, 0 failed, 1 ignored at a load of about 20;
+the fixed test 30 of 30 at a load of about 30. Found, not fixed: `ethercat-frontend/tests/abstraction.rs`
+(`when_one_part_is_rejected_...`, depends on the pump's speed on a real cycle thread) and two tests in
+`ethercat-machine-file/tests/runtime.rs` with upper bounds on real time.
+Claude's own run after it: 1006 passed, 0 failed, 1 ignored.
+
+**`server-architecture.md` brought up to date (2026-12-29).** By a fork, checked against the code: 1483 to
+1755 lines; the document as it was is `old/server-architecture.2026-12-28.md`. New unnumbered sections "The
+gRPC interface" and "Clients that come with the server" (the debug panel and the Python client); two new
+subsections on function blocks. Corrected sentences that were wrong before the 28th: a group's commands
+"while the others are applied" (a group stops at its first rejection), and `features` "empty: all its driver
+has" (an empty list stops the start). Where the code differed from the records: a table for an abstraction
+the machine lacks is caught by PolyMX's own code, not the generic loader; the ECOMODUL driver does not go
+through the motion-bits rule (it sends none of those bits outside its own handling).
+
+
+**From the session "Issue #114 fix review" (2026-12-29), a machine test, not the user's words:** the
+assumption that Halt blocks enabling is disproved. Measured on the iX7NH (home, Stop, safety circuit open,
+closed, home): with the circuit open, Halt (bit 8) keeps the drive in its current state, also in Operation
+Enabled under 0x010F and 0x0106, where without Halt it goes to Switch On Disabled; if the circuit closes
+while the drive is still in Operation Enabled, the next homing start drops it to Switched On, where it stays
+also with 0x000F and Halt clear. Sending Halt only in Operation Enabled did not fix it. What worked: while
+0x60FD bit 31 is set and there is no fault, send 0x0006 without motion bits; motion bits only in Operation
+Enabled with the circuit closed. The 0.0.5 change is uncommitted on `fix/sled-halt-enable` and not reviewed
+by the user. The draft's simulated drive and `with_motion` are being corrected to the measurement.
+
+**From the session "Ethercat server higher-level abstractions" (2026-12-29, bench), not the user's words to
+this session:** the plain loop's stalls are gone when async-io's own thread runs at the cycle's priority
+from the start, which needs no unsafe code: async-io starts its thread at its first use and that thread
+inherits the priority of the thread causing it, so a short-lived realtime thread uses async-io once before
+the TX/RX thread starts. It only works if nothing in the process used async-io before. Bench, every core
+busy, 3 runs, 100 477 cycles: 0 overruns, longest exchange 299 us; the plain loop without it: 14 overruns in
+123 816 busy cycles, up to 4.2 ms. The cable was not pulled with exactly this version. It passes on the
+user's words on the poll loop, said to it: "I don't think it would be the default because of the unsafe,
+maybe as an option in a separate crate." It asked the user about the default and has no answer. The pump
+fix's two missing bench runs are done: 6000 commands each, all answered, 0 overruns.
+With this the condition of the user's instruction to this session ("Switch to the plain loop if the timing
+is comparable") is met; Claude switches the draft after the running build.
+
+**For the switch of the loop (2026-12-29, from the abstractions session):** async-io's thread is named
+`async-io` in 2.6.0, the draft's version; its name appears only once the thread first runs, so the start's
+check has to look again for a short time; on a mismatch the start should stop, as `spawn_realtime` does. Its
+scratch lines are in `tx-rx-loop.spike/plain_loop_scratch.txt`. Also passed on, from a review session's
+measurement under load: 10 of 189 starts failed with EtherCrab's default EEPROM time limit and 0 of 181 with
+200 ms; that session's report should have it.
+
+**The Halt fix corrected to the machine test (2026-12-29).** By a fork, after reading the record
+(`docs/knowledge/drive-sto-and-homing.md` of 0.0.5, DSH-03, DSH-04, DSH-19, uncommitted on
+`fix/sled-halt-enable`), which matches the peer's summary: 1015 passed, 0 failed, 1 ignored; Claude's own
+run pending. The simulated drive models the measurement (an open circuit with Halt holds the power state,
+without Halt it falls to Switch on Disabled, a circuit closed on an enabled drive leads to Switched On at
+the next homing start); six new tests failed against the old driver. The driver sends Shutdown while the
+safe-torque-off input is open and no fault stands, `with_motion` also takes that input, and an `Enable` or
+a motion command with the circuit open is refused with `SafeTorqueOff`. In the draft the power stage stays
+off after the circuit closes until an `Enable`, where 0.0.5 enables again by itself.
+`server-architecture.md`, section 14, has the rule as it now is.
+
+
+**From the session "Issue #114 fix review" (2026-12-29), an addition from the machine:** with the circuit
+closed, a drive stuck in Switched On stayed there under 0x000F for 3 s; Shutdown (0x0006) took it to Ready
+to Switch On, after which it was enabled and homing moved the sled. The 0.0.5 fix also held when the circuit
+opened during a 200 mm/s move and during homing. The draft's simulated drive already left that state on a
+command below Switched On; its header now names Shutdown as measured.
+
+**The cable test of the plain loop with the priority set-up (2026-12-29, by the abstractions session, in its
+scratch copy):** three pulls of 3.3, 2.2 and 1.6 s without a link, 1 ms, priority 80, the `async-io` thread
+seen at SCHED_FIFO 80: commands rejected while out, applied again within 0.1 s of the link coming back each
+time, no error from the loop. It passes on the user's words to it: "Yes, switch to the plain loop, set up
+the cable test". It will run the draft's version busy once it is in, and asks for another pull only if the
+loop or its error handling differs from its copy.
+
+**The ring's loop switched (2026-12-29).** By a fork: 1015 before, 1023 passed, 0 failed, 4 ignored after;
+Claude's own run started after it. The TX/RX thread runs EtherCrab's plain loop; when a priority is asked
+for, async-io's thread is started from a short-lived realtime thread and the start checks its scheduling
+from `/proc` (up to one second of looks) and stops otherwise (`ethercat-realtime/src/runtime/priority.rs`,
+`runs_realtime`). io_uring is out of the dependency tree. Three ignored tests need the right to set a
+realtime priority and passed through `ethercat-launch`, 30 of 30 for the two that involve async-io. The
+loop's body runs only on a real ring and is compiled here; the abstractions session is told and runs it on
+the bench.
+Claude's own run after the loop switch: 1023 passed, 0 failed, 4 ignored.

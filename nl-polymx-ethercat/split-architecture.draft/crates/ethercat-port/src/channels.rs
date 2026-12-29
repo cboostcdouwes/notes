@@ -152,30 +152,43 @@ impl Updates {
             // A publish between `update` and `park` leaves the unpark token set, so this returns.
             thread::park();
         }
+        // Counted after the state was taken: every event of the state's period is among them.
+        let reported = self.events.slots();
         Some(Update {
             state: self.state.output_buffer(),
-            events: Events(&mut self.events),
+            events: Events { queue: &mut self.events, left: reported },
             events_lost: self.lost.swap(0, Ordering::Relaxed),
         })
     }
 }
 
+/// The port at one moment: what the cycle had published and reported when
+/// [`Updates::wait`] returned.
 pub struct Update<'a> {
     /// The latest period; earlier ones may have been skipped.
     pub state: &'a State,
-    /// Every event since the previous call, in order.
+    /// Every event the cycle had reported by then and that no earlier update gave, in order.
+    /// One it reports later comes with the next update, also while these are still read. So a
+    /// reader that looks at something else after `wait` returned and before it reads the
+    /// events, such as who has asked to be told, has seen everything that came before any of
+    /// these events did.
     pub events: Events<'a>,
     /// Changes dropped since the previous call because this side fell behind. Outcomes are
     /// never dropped.
     pub events_lost: u64,
 }
 
-pub struct Events<'a>(&'a mut rtrb::Consumer<Event>);
+pub struct Events<'a> {
+    queue: &'a mut rtrb::Consumer<Event>,
+    /// How many of the update's events are not read yet.
+    left: usize,
+}
 
 impl Iterator for Events<'_> {
     type Item = Event;
     fn next(&mut self) -> Option<Event> {
-        self.0.pop().ok()
+        self.left = self.left.checked_sub(1)?;
+        self.queue.pop().ok()
     }
 }
 

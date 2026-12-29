@@ -1,0 +1,45 @@
+132-
+133-        let interface = interface.to_owned();
+134:        if std::env::var("LOOP").unwrap() == "plaininherit" {
+135-            // async-io starts its thread at its first use; the thread takes over this one's priority.
+136-            let (done, wait) = std::sync::mpsc::channel();
+137-            let _first = crate::runtime::priority::spawn_realtime("async-io-start", priority, move || {
+138-                async_io::block_on(async_io::Timer::after(Duration::from_millis(1)));
+139-                let _ = done.send(());
+140-            }).map_err(BusError)?;
+141-            let _ = wait.recv();
+142-        }
+143-        crate::runtime::priority::spawn_realtime("ethercat-txrx", priority, move || {
+144-            #[cfg(target_os = "linux")]
+145-            let result = if std::env::var("LOOP").unwrap() == "own" {
+146-                super::own_loop::run(&interface, tx, rx).map_err(|error| error.to_string())
+147-            } else if std::env::var("LOOP").unwrap().starts_with("plain") {
+148-                match ethercrab::std::tx_rx_task(&interface, tx, rx) {
+149-                    Ok(task) => async_io::block_on(task).map(drop).map_err(|error| error.to_string()),
+150-                    Err(error) => Err(error.to_string()),
+151-                }
+152-            } else {
+153-                ethercrab::std::tx_rx_task_io_uring(&interface, tx, rx).map(drop).map_err(|error| error.to_string())
+154-            };
+155-            #[cfg(target_os = "windows")]
+156-            let result = ethercrab::std::tx_rx_task_blocking(
+157-                &interface,
+158-                tx,
+159-                rx,
+160-                ethercrab::std::TxRxTaskConfig { spinloop: false },
+161-            )
+162-            .map(drop);
+163-            // Ending this thread stops frames; the cycle sees failed exchanges and reports them.
+164-            if let Err(error) = result {
+165-                log::error!("EtherCAT TX/RX on {interface} ended: {error}");
+166-            }
+167-        })
+168-        .map_err(BusError)?;
+169-        Ok(EthercrabBus {
+170-            main,
+171-            group: Group::Undiscovered,
+172-            indexes: Vec::new(),
+173-        })
+174-    }
+175-
+176-    /// The index in the group of a device the cycle exchanges with.

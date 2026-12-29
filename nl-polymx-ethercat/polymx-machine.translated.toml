@@ -32,6 +32,7 @@ model = "EL4002"
 [[device]]
 position = 7
 model = "EL6224"
+group = "Distance sensors"
 
 [[device.sensors]]
 port = 0
@@ -54,6 +55,7 @@ position = 9
 inputs = 40
 outputs = 8
 model = "EK1960-0000"
+group = "Safety"
 
 [[device]]
 position = 10
@@ -68,6 +70,7 @@ increments_per_revolution = 8000
 [[device]]
 position = 11
 model = "iX7NH"
+group = "Sled"
 encoder_output_pulses = 1024
 
 [signal.Distance0]
@@ -558,11 +561,21 @@ output = true
 device = 6
 channel = 0
 group = "Vision"
+unit = "‰"
+
+[signal.VisionLightTop.scale]
+device = 32767
+units = 1000
 
 [signal.VisionLightSide]
 device = 6
 channel = 1
 group = "Vision"
+unit = "‰"
+
+[signal.VisionLightSide.scale]
+device = 32767
+units = 1000
 
 [function.Interlock1]
 type = "mutually_exclusive"
@@ -617,5 +630,9 @@ Sled = "stop"
 Light1 = "stop"
 Light2 = "stop"
 
-# Made by `polymx-translate` (split-architecture.draft/crates/polymx-machine) from the 0.0.5 server's three files.
-# Not carried over: light-lift.offset_um. Added to what 0.0.5 states: SledVacuumInterlock, SledFlipperProtection.
+[abstraction.LightLift]
+second_light_higher_by = 2000
+
+# Made by `polymx-translate` (split-architecture.draft/crates/polymx-machine) from the pinned copy of the 0.0.5
+# server's three files (`polymx-machine/config-0.0.5/`). Added to what 0.0.5 states: SledVacuumInterlock,
+# SledFlipperProtection.

@@ -80,6 +80,7 @@
 - [ ] Demo binaries print their usage line after any failure
 - [ ] Decide: capability launcher into the repository ([README](capability-launcher.draft/README.md))
 - [ ] Draft: one lost frame stops the bus for good (EtherCrab's `io_uring` loop, [results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
+- [ ] Draft: the pump can drop a new client's outcome, the client then waits for good (same results)
 - [ ] Draft: an expired output watchdog goes unnoticed while the terminal stays in OP (same results)
 - [ ] Bench: what to do about idle-state wake-ups (`/dev/cpu_dma_latency` needs root) and cross-core
       wake-ups (pinning); the last 0.3 ms needs kernel tracing; fault paths, a CoE device ([results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
@@ -165,7 +166,14 @@
 - [ ] Open, from the bench (2026-12-28): the ring never recovers after a lost frame (EtherCrab's io_uring loop waits without a time limit); an expired output watchdog goes unnoticed; whether outputs retake their last level after a recovery
 - [ ] Walk-through of 2026-12-28 answered (51 answers in `device-support-growth.rounds.md`); builds queued from it: pinned 0.0.5 config, disable during a move as a key, software limits switched on, `keeps_reference` on the iX7NH, out-of-range direction, last-period wake and exchange times, protection's refusal text; then display groups, refusal by name, which command was rejected, lost-events log line, `--describe` as a feature, register access, the lift's offset and settings, per-mille lights, panel Esc and fullscreen; then the Python client
 - [x] The *Decision* of `device-support-growth.md` is reviewed (you, 2026-12-28)
-- [ ] Switch the ring's loop to EtherCrab's plain one if its timing is comparable (you, 2026-12-28); the abstractions session is asked for the comparison on the bench
+- [x] The ring's loop is EtherCrab's plain one, with async-io's thread at the cycle's priority and a check at start (2026-12-29)
+- [ ] The abstractions session's busy run of the draft's loop on the bench
 - [ ] Proper logging for the refactor (you, 2026-12-28); both servers use the `log` crate today
-- [ ] A second ILR1040 model that decodes by the smart sensor profile, to try on the rig beside the present decoder (you, 2026-12-28)
+- [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
+- [ ] At the rig: try `ILR1040-smart-sensor-profile` on one port beside the present decoder
 - [ ] First step: a temporary stub for `Supervision` in the 0.0.5 layer; PolyMX's machine file kept by hand
+- [x] The walk-through's three builds are in: 1005 passed, 0 failed, 1 ignored (2026-12-29)
+- [ ] Waiting for you (2026-12-29): the poll loop as a crate of its own; a rated-torque key for mNm; whether PolyMX's sled states `keeps_reference`; a restart of the simulated server on the current build
+- [x] The tests of the cycle's times take a clock they control (2026-12-29)
+- [ ] Three tests still depend on real time or a thread's speed: `ethercat-frontend/tests/abstraction.rs`, two in `ethercat-machine-file/tests/runtime.rs`
+- [x] `server-architecture.md` is up to date with the builds of 2026-12-28 and 29 (its state before is `old/server-architecture.2026-12-28.md`)

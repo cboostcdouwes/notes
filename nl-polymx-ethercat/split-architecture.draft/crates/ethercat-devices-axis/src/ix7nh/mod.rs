@@ -527,14 +527,23 @@ impl Ix7nh {
             command,
             AxisCommand::Enable | AxisCommand::Disable | AxisCommand::Stop | AxisCommand::ResetFault
         );
+        // With the safety circuit open the stage is off, and the circuit is what says why: "not
+        // enabled" sends an operator to a command that is not missing.
+        let circuit_open = self.status.safe_torque_off == Some(true);
         if !self.inner.power.enabled && !switches {
-            let why = match self.drive_fault {
-                true => AxisRefusal::Faulted,
-                false => AxisRefusal::NotEnabled,
+            let why = match (self.drive_fault, circuit_open) {
+                (true, _) => AxisRefusal::Faulted,
+                (false, true) => AxisRefusal::SafeTorqueOff,
+                (false, false) => AxisRefusal::NotEnabled,
             };
             return Err(why.into());
         }
         match command {
+            // The drive takes no power command while the circuit is open, so an enable would
+            // only run into its deadline.
+            AxisCommand::Enable if circuit_open && !self.drive_fault => {
+                return Err(AxisRefusal::SafeTorqueOff.into());
+            }
             AxisCommand::Enable => self.inner.power.enable(self.drive_fault)?,
             AxisCommand::Disable => self.disable(),
             AxisCommand::Home => self.home()?,
@@ -1327,11 +1336,9 @@ impl Device for Ix7nh {
         inner.position_actual = position_actual;
         state(io, POWER_LOST, inner.power.power_lost);
 
-        // Losing the torque does not immediately leave Operation Enabled: for as long as the
-        // drive stays there, an interrupted move keeps its latched setpoint and would run to
-        // target the moment the circuit is made again. Latching Halt discards the trajectory
-        // instead, and it holds until a replacement command, which motion refuses to accept
-        // while the circuit is open.
+        // An open circuit ends whatever ran, as a stop does: the latch is what halts the axis
+        // again once its stage is back on, until a home or a move replaces what was stopped.
+        // `encode` takes the stage off for as long as the circuit is open.
         if sto_open == Some(true) && enabled {
             inner.held_move = None;
             request_halt(inner);
@@ -1497,12 +1504,18 @@ impl Device for Ix7nh {
             return;
         }
         let inner = &mut self.inner;
+        let circuit_open = self.status.safe_torque_off == Some(true);
         // Walk the CiA-402 state machine, or hold the drive off it.
         let mut controlword = match inner.power.enabled {
             false => DISABLE_VOLTAGE,
             // A drive fault stays latched: only an asked-for reset below sends Fault Reset.
             true => match self.state {
                 Some(state) if state.is_fault() => DISABLE_VOLTAGE,
+                // The stage must be off when the safety circuit closes: a drive that still
+                // shows Operation Enabled then falls to Switched On at its next homing start
+                // and takes no Enable Operation there. Measured on one drive; `sim` names the
+                // record.
+                Some(_) if circuit_open => SHUTDOWN,
                 Some(state) => towards_operation(state).unwrap_or(SHUTDOWN),
                 None => SHUTDOWN,
             },
@@ -1521,12 +1534,13 @@ impl Device for Ix7nh {
             _ => 0,
         };
         // The latch outlasts a stay outside Operation Enabled: Halt is back once the stage is
-        // on again, and stays until a home or a move replaces what was stopped.
+        // on again with the safety circuit closed, and stays until a home or a move replaces
+        // what was stopped.
         if inner.halt_latched {
             motion |= HALT;
         }
         if inner.power.enabled {
-            controlword = with_motion(controlword, motion, self.state);
+            controlword = with_motion(controlword, motion, self.state, self.status.safe_torque_off);
         }
 
         // Mode byte in the PDO: homing while homing, the mode of a followed setpoint, and

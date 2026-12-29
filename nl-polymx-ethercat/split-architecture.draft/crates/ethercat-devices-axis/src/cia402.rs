@@ -220,15 +220,23 @@ pub(crate) fn towards_operation(state: DriveState) -> Option<u16> {
 const MOTION: u16 = START | CHANGE_IMMEDIATELY | HALT;
 
 /// `command`, a word that walks or holds the power states, with the `motion` bits where the
-/// drive shows Operation Enabled and with none of them in any other state.
+/// drive shows Operation Enabled and its safe-torque-off input is not known to be open, and
+/// with none of them otherwise. A driver that cannot read the input gives `None` for it.
 ///
-/// They mean something only there, and the drives' manuals define the power commands without
-/// them. Sent earlier, one of them may keep a drive from getting there: an iX7NH given Enable
-/// Operation with Halt stayed in Switched On. That Halt held it there is not confirmed; its
-/// manual does not state it, and another cause is not ruled out.
-pub(crate) fn with_motion(command: u16, motion: u16, state: Option<DriveState>) -> u16 {
+/// The bits mean something only in Operation Enabled, and the drives' manuals define the power
+/// commands without them. With its safe-torque-off input open an iX7NH does act on one outside
+/// its meaning: Halt keeps the drive in the power state it is in, against Shutdown too. That is
+/// measured on one drive and not in its manual; `ix7nh::sim` names the record.
+pub(crate) fn with_motion(
+    command: u16,
+    motion: u16,
+    state: Option<DriveState>,
+    safe_torque_off: Option<bool>,
+) -> u16 {
     match state {
-        Some(DriveState::OperationEnabled) => command | (motion & MOTION),
+        Some(DriveState::OperationEnabled) if safe_torque_off != Some(true) => {
+            command | (motion & MOTION)
+        }
         _ => command & !MOTION,
     }
 }
@@ -248,26 +256,42 @@ mod tests {
         DriveState::Fault,
     ];
 
+    /// A safe-torque-off input that is closed, and one the driver cannot read.
+    const NOT_OPEN: [Option<bool>; 2] = [Some(false), None];
+    const EVERY_MOTION: [u16; 3] = [START, START | CHANGE_IMMEDIATELY, HALT];
+
     #[test]
     fn the_bits_that_command_motion_are_sent_only_in_operation_enabled() {
-        for motion in [START, START | CHANGE_IMMEDIATELY, HALT] {
+        for (motion, safe_torque_off) in EVERY_MOTION.into_iter().flat_map(|motion| NOT_OPEN.map(|input| (motion, input))) {
             for state in EVERY_STATE.map(Some).into_iter().chain([None]) {
                 let walk = state.and_then(towards_operation).unwrap_or(SHUTDOWN);
-                let sent = with_motion(walk, motion, state);
+                let sent = with_motion(walk, motion, state, safe_torque_off);
                 let expected = match state {
                     Some(DriveState::OperationEnabled) => walk | motion,
                     _ => walk,
                 };
-                assert_eq!(sent, expected, "{motion:#06x} in {state:?}");
+                assert_eq!(sent, expected, "{motion:#06x} in {state:?}, {safe_torque_off:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_bit_that_commands_motion_is_sent_while_the_safe_torque_off_input_is_open() {
+        for motion in EVERY_MOTION {
+            for state in EVERY_STATE.map(Some).into_iter().chain([None]) {
+                for command in [SHUTDOWN, ENABLE_OPERATION] {
+                    let sent = with_motion(command | motion, motion, state, Some(true));
+                    assert_eq!(sent, command, "{motion:#06x} in {state:?}");
+                }
             }
         }
     }
 
     #[test]
     fn a_fault_reset_is_sent_in_any_state_beside_the_motion_bits() {
-        for state in EVERY_STATE {
-            let sent = with_motion(DISABLE_VOLTAGE | FAULT_RESET, HALT, Some(state));
-            assert_eq!(sent & FAULT_RESET, FAULT_RESET, "{state:?}");
+        for (state, safe_torque_off) in EVERY_STATE.into_iter().flat_map(|state| [Some(true), Some(false), None].map(|input| (state, input))) {
+            let sent = with_motion(DISABLE_VOLTAGE | FAULT_RESET, HALT, Some(state), safe_torque_off);
+            assert_eq!(sent & FAULT_RESET, FAULT_RESET, "{state:?}, {safe_torque_off:?}");
         }
     }
 

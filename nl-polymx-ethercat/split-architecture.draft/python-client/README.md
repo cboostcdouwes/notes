@@ -1,0 +1,77 @@
+# Python client for a machine on the generic EtherCAT server
+
+One package, `ethercat_machine`, for every machine. A target is its name, and what a machine has
+comes from its description at run time, so nothing here is generated per machine. What every call
+and value means is in the interface itself: `../crates/ethercat-grpc/proto/machine.proto`.
+
+## Install
+
+From a checkout of this repository, since the build generates the messages and the stub from the
+interface's proto file and takes the package's version from `INTERFACE_VERSION` beside it:
+
+```
+pip install ./python-client
+```
+
+Nothing generated is kept in the repository. An editable install (`pip install -e`) writes the
+generated modules into `src/ethercat_machine/`, where git ignores them.
+
+## Example
+
+```python
+from ethercat_machine import Rejected, axis, connect
+
+with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.position"]) as machine:
+    print(machine.read("Sled")["Sled"].value)          # an axis reads as its state, a word
+
+    try:
+        # One group: one cycle takes both, in this order.
+        machine.command([("Sled.move_speed", 200_000), ("Sled", axis("move_to", position=600_000))])
+    except Rejected as rejected:
+        # Which command, and what the server said about it.
+        print(rejected.target, rejected.function_block, rejected.why, rejected.reason, rejected.axis)
+
+    with machine.follow("Sled.position", at_most_every_ms=100) as positions:
+        for told in positions:
+            print(told.value, machine.targets[told.target].unit)
+            if machine.read("Sled")["Sled"].value != "moving":
+                break
+```
+
+## Rules
+
+- **Names are checked at the connect.** `connect` reads the description, and a name in `targets`
+  that the machine does not have raises `UnknownTarget` there. State every name the program
+  uses, so that a misspelt one fails at its start and not at its first use. A name given to a
+  later call is checked the same way before anything is sent.
+- **Values are plain.** A level is a `bool`, a number an `int`, a measurement a `float` or `None`,
+  an axis its state as a word, a safety block a `SafetyBlock`. The words are the interface's own
+  names without their prefix, in lower case. An axis command is made by `axis(...)` with its name
+  in the interface.
+- **A reading that never was read** has `fresh_at` `None` and must not be shown as a reading.
+- **A group stops at its first rejection.** `command` gives several commands to one cycle;
+  `Rejected.command` and `.target` say which one was rejected, the ones before it stay applied,
+  and `.given` is false where nothing of the call reached the machine. `set` is a group of one.
+- **Errors keep what the server said.** `Rejected.rejection` is the interface's message; its
+  function block, reason, axis refusal and device reason are also attributes. Any other failure
+  of a call is the `grpc.RpcError` it came as.
+- **The version decides who may command.** The package states the version of the interface it was
+  built from with every call. A server that finds it incompatible still answers reads and
+  follows; `Machine.may_command` is then false and a command raises `MayNotCommand`.
+- **A follow runs until it is closed.** Leave its `with` block or call `close`. A program that
+  does not read what it follows has the follow ended by the server.
+- **Objects and registers** of a device are read and written only on a server started for
+  debugging; otherwise those calls raise `NoDebugAccess`.
+- **No heartbeat.** A machine whose function blocks expect a signal to keep toggling gets it from
+  the program, with `set`.
+
+## Tests
+
+The tests run against the PolyMX machine's server on its simulated ring, which they start on a
+free local port and stop again. Build it first, then install the package with its test extra:
+
+```
+cargo build -p polymx-machine --features simulated-ring
+pip install "./python-client[test]"
+pytest python-client
+```

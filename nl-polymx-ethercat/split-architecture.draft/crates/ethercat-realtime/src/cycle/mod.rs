@@ -43,6 +43,8 @@ pub struct Cycle<B: Bus> {
     cycle_longest: LongestOfASecond,
     wake_late_longest: LongestOfASecond,
     exchange_longest: LongestOfASecond,
+    /// Asked for the time wherever the cycle takes one of its own times.
+    clock: Box<dyn FnMut() -> Instant>,
 }
 
 /// How the cycle thread came to a period.
@@ -131,14 +133,23 @@ impl<B: Bus> Cycle<B> {
             cycle_longest: LongestOfASecond::with_a_cycle_every(every),
             wake_late_longest: LongestOfASecond::with_a_cycle_every(every),
             exchange_longest: LongestOfASecond::with_a_cycle_every(every),
+            clock: Box::new(Instant::now),
         }
+    }
+
+    /// Has the cycle ask `clock` for the time wherever it takes one of its own times: at a
+    /// period's start, after the exchange, around the functions and at the period's end. For
+    /// whoever steps the cycle by hand and states how long its steps take; a cycle that is not
+    /// told reads the computer's clock.
+    pub fn time_by(&mut self, clock: impl FnMut() -> Instant + 'static) {
+        self.clock = Box::new(clock);
     }
 
     /// Runs one period.
     pub fn step(&mut self, woke: WakeUp) {
         self.period += 1;
         let period = self.period;
-        let at = Instant::now();
+        let at = (self.clock)();
         self.bus_state.overruns += woke.missed;
         self.bus_state.woke_late = woke.late;
         self.bus_state.wake_late_longest = self.wake_late_longest.note(period, woke.late);
@@ -156,7 +167,7 @@ impl<B: Bus> Cycle<B> {
         }
         self.publish(period, at);
         // Known only now, so the next period's state tells it.
-        let took = at.elapsed();
+        let took = (self.clock)().saturating_duration_since(at);
         self.bus_state.cycle_took = took;
         self.bus_state.cycle_longest = self.cycle_longest.note(period, took);
     }
@@ -166,7 +177,7 @@ impl<B: Bus> Cycle<B> {
     fn exchange(&mut self, period: u64, started: Instant) {
         let core = &mut *self.core.borrow_mut();
         let failed = self.bus.exchange().is_err();
-        let took = started.elapsed();
+        let took = (self.clock)().saturating_duration_since(started);
         self.bus_state.exchange_took = took;
         self.bus_state.exchange_longest = self.exchange_longest.note(period, took);
         core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
@@ -304,11 +315,11 @@ impl<B: Bus> Cycle<B> {
     /// function sets stands over a command applied in this period; the command's outcome is
     /// not changed by it.
     fn run_cycle_functions(&mut self) {
-        let started = Instant::now();
+        let started = (self.clock)();
         for (_, on_cycle) in &mut self.every_cycle {
             on_cycle(&self.io);
         }
-        let took = started.elapsed();
+        let took = (self.clock)().saturating_duration_since(started);
         self.bus_state.functions_took = took;
         self.bus_state.functions_longest = self.functions_longest.note(self.period, took);
     }

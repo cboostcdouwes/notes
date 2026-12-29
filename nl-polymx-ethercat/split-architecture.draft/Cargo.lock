@@ -797,7 +797,6 @@ dependencies = [
  "ethercrab-wire",
  "futures-lite",
  "heapless",
- "io-uring",
  "libc",
  "lock_api",
  "log",
@@ -1139,17 +1138,6 @@ dependencies = [
  "hashbrown 0.17.1",
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "io-uring"
-version = "0.7.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "878c26bc5e45fe089ce2ca25689260c152a87ce1d7de2ca86101efeea6973932"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "libc",
 ]
 
 [[package]]

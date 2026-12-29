@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools==84.1.0", "grpcio-tools==1.83.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ethercat-machine-client"
+description = "A client of a machine on the generic EtherCAT server's gRPC interface"
+readme = "README.md"
+requires-python = ">=3.10"
+# What the generated messages and stub need at least: the versions of the tools above.
+dependencies = ["grpcio>=1.83.0", "protobuf>=7.35.1,<8"]
+# The interface's version, which setup.py reads from the interface's folder.
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest>=9"]
+
+# Under `src`, so that a program started in this folder imports the installed package, which
+# has the generated modules, and not this source.
+[tool.setuptools]
+package-dir = { "" = "src" }
+packages = ["ethercat_machine"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,56 +1,42 @@
 # Server architecture: the parts that are not settled
 
 What `server-architecture.md` leaves out because it is not final. What is built is in the code and is reviewed
-with the final design; how it came about is in `device-support-growth.rounds.md` (the records that stood here
-until 2026-12-28 are there under "Moved from `server-architecture.unsettled.md`") and in `design-history.md`.
+with the final design; how it came about, and every answer you gave, is in `device-support-growth.rounds.md`
+(the records that stood here until 2026-12-28 are there under "Moved from `server-architecture.unsettled.md`",
+your answers of the question walk-through under "The walk-through's answers") and in `design-history.md`.
 Versions of this file before 2026-12-22 are `old/server-architecture.unsettled.2026-12-22.md` and
 `old/server-architecture.unsettled.2026-12-22b.md`.
 
 Status words:
 
 - **Open**: needs your decision.
-- **For your review**: chosen while building, or a provisional name or value.
 - **Decided, not built.**
 - **Not verified**: taken from a manual or the simulated device, never seen on hardware.
 - **Postponed**: by you, until something needs it.
 
 Paths without a folder in front are relative to `split-architecture.draft/crates/`.
 
-Proposals for the open points that need no hardware: `open-points.proposals.md` and
-`first-step-call-map.proposal.md` (2026-12-28, not decided).
-
-**Not yet in `server-architecture.md`**, though built in the trial: the debug panel, display groups, what an
-abstraction is made of and PolyMX's light lift, the function block type `collision_protection`, an axis's
-`features` in the machine file, a safety block's states as a list, the feature `simulated-ring`.
+**Names** stay provisional until the final review (you, 2026-12-28: "Yes, all names at the end"): an axis's
+parts, the move settings, the cycle's time targets, the display groups, the gRPC crate's public names, the
+keys added on 2026-12-28 (`disable_while_moving`, `second_light_higher_by`, `[abstraction.<name>]`), and the
+interface version's value.
 
 ## 1. The machine file
 
-- **For your review**: a number is rounded and a measurement is not, so an axis's position, speed and move end
-  read as decimals. A reversed scale does not turn a homing method's sides, which stay the drive's.
-- **For your review**: a fallback block's `axes` takes only `"stop"`, and one toggle of its heartbeat revives
-  it at once. One heartbeat per fallback block "will be discussed when the design is presented" (you,
-  2026-12-24).
-- **For your review**: `move_profile`'s change signals start at 0, and a change whose speed is still 0 fits no
-  move.
-- **Open**: PolyMX's stretch for `SledFlipperProtection`, the sled partly under the flipper from 506 000 to
-  1 204 000 um, is provisional (`polymx-machine/src/lib.rs`, `SLED_PARTLY_UNDER_FLIPPER_UM`).
-- **Open**: 49 of PolyMX's 152 targets have no display group, since its file states none for them: `Sled`,
-  the distance sensors, the safety blocks, the signals of function blocks.
-- **Open**: the ECOMODUL's per-axis tables still hold the increments per revolution, the inputs and the rated
-  current. They could be keys of the axis's signal, as the stop-detection keys are.
-- **Open**: where in a machine's release its drawing lies. Decided (you, 2026-12-28): it is a file of the
-  release, beside the machine file, and the gRPC interface gets no call for it. PolyMX's is
-  `polymx-machine/polymx-schematic.svg`.
-- **Not built**: a scale on a virtual signal; a conversion other than a scale, such as a calibration table.
-- **Not verified**: all of it on a drive or the real bus, the lights under a reversed scale included;
-  `--interface` is only compiled.
-- **Idea, not worked out** (you, 2026-12-23): a description of the machine generated into a file, by a git
-  hook, so that a client's author knows the whole machine without connecting to it; behaviour that the
-  interface does not show would be in the same place, and so would the general hardware setup: "sometimes
-  clients need to know about the hardware to know how to implement a function". Decided on 2026-12-24: such
-  facts are not keys of the machine file, which ships to the customer; they go in a documentation file in the
-  directory where the generated interface specification lands. Hardware facts you gave, to go into that file
-  when it exists:
+- **Open**: whether PolyMX's sled states `keeps_reference`. The driver can keep the reference through a
+  disable; 0.0.5 homes again. For: no homing after every disable, and the protection knows where a disabled
+  sled is. Against: a wrong reference is silent, and the laser scanner is wired to the drive's encoder
+  output. Advice given: leave it off until the machine has shown that the drive keeps counting.
+- **Open**: a key for the motor's rated torque on an axis's signal, so that torque reads in mNm instead of
+  percent. Asked on 2026-12-28, not answered. Power in watts would be a signal a function block computes.
+- **Open**: PolyMX's stretch for `SledFlipperProtection` (506 000 to 1 204 000 um) stays provisional until
+  it is measured on the machine ("Good enough for now").
+- **Open**: where in a machine's release its drawing lies. It is a file of the release, beside the machine
+  file (you, 2026-12-28); PolyMX's is `polymx-machine/polymx-schematic.svg`.
+- **Decided, not built**: PolyMX's machine file is kept by hand (you, 2026-12-28). The first step's file has
+  no `Supervision` and no `SledFlipperProtection`, and keeps `SledVacuumInterlock`.
+- **Decided, not built**: the hand-written file beside the output of `--describe`, for what the description
+  cannot hold. Hardware facts you gave, to go into it:
   - the laser scanner is wired to the sled drive's encoder output;
   - the flipper is at the end of the sled's travel;
   - the two light lifts are at the sides of the sled at the start of its travel and move the bar lights beside
@@ -58,46 +44,38 @@ abstraction is made of and PolyMX's light lift, the function block type `collisi
   - the top lights are the same bar lights, about a metre above the lift and aimed at the middle of the plate;
   - the sled's carriage is about 70 cm long, and the lowered flipper lies straight on the middle of the
     carriage when the sled is at the end of its travel;
-  - the barcode laser is slightly behind the flipper's joint;
+  - the barcode laser is slightly behind the flipper's joint, on the side of the start of the travel;
   - the operator panel and the electrical cabinet are at one side of the sled's rail; the drawing is seen
     from that side, with the start of the travel at the right.
+- **Not built**: a scale on a virtual signal; a conversion other than a scale, such as a calibration table.
+- **Not verified**: all of it on a drive or the real bus, the lights under a reversed scale included;
+  `--interface` is only compiled.
 
 ## 2. The device interface
 
-- **Open**: whether a target's description should carry its driver's table of what a fault code means
-  (`Binder::fault_codes`). It does today; 0.0.5's severity per row is not taken over.
+Nothing open.
 
 ## 3. Axes
 
 ### Open
 
 - Nothing holds a followed axis within its travel, and a followed speed or torque is checked against no limit
-  of the machine file. PolyMX's three axes offer moves only (`features`), so it has no such axis; the gap is
-  there for a machine that offers the feature. The one backstop is the drive's software position limits, and
-  whether a drive keeps to them in its torque mode is not known.
+  of the machine file. PolyMX's three axes offer moves only. You kept the rule that `features` left out means
+  all the driver has ("otherwise it would add special cases"), so a machine with a stated travel has to
+  leave following out itself.
 - An axis follows the last speed for good when nothing gives a next one. A fallback block stops it when the
   clients go quiet; nothing else supervises the giver.
-- No torque limit is declared by the iX7NH driver, and none reaches the drive as a backstop.
-- An axis whose travel is not stated gets no software limit written. Whether the drive's stored one has to
-  be switched off is not looked up.
+- The iX7NH's declared torque limit is written to 0x6072, which the manual states as the limit where the
+  drive's torque limit select (0x2110) is 0 or 1. The drive's default is 2, for which the manual does not
+  say that 0x6072 applies; the driver leaves the select as stored.
+- The ECOMODUL declares no torque limit and writes no maximum current.
+- The iX7NH's `stopper.torque` is still in steps of 0.1 % beside a torque in percent; its limit switches
+  are keys of the drive's table where the ECOMODUL's are on the axis's signal.
 - A drive that picks the way round by an object of its own (CiA 402's positioning option code 0x60F2, from
   the standard, seen on no drive) needs the direction itself. Today the cycle makes the way round into the
   position the drive counts to, and no driver can ask for the direction.
-- A move that replaces a move on a rotary axis has no direction.
 - Turning at a speed on a rotary axis: the manual says the iX7NH's modulo holds in profile position mode
-  only.
-- A guard that limits positions has to know `MoveBy` too, or get the position a move ends at from the cycle.
-
-### For your review
-
-- An axis's move settings start at the highest the machine states, so a first move from the debug panel runs
-  at the maximum (PolyMX's sled: 0.0.5's `speed_max_uu` and `accel_max_uu`). Proposal 14 of
-  `open-points.proposals.md`.
-- The names of an axis's parts, 0 for no fault code, and the torque's unit text.
-- The names `MoveRates`, `Config::limit_as` and `move_profile`'s signal names.
-- A function block that reads a part right after another gave a move still sees the old value; reading the
-  axis itself shows the new one.
-- A speed change the axis cannot follow leaves it idle with the block's `failed` raised, not in a fault.
+  only. `move_profile` on a rotary axis stops the start.
 
 ### Where the two drivers differ through the interface
 
@@ -118,15 +96,26 @@ declares.
 ### Not verified
 
 - Everything about axes built since 2026-12-23, on any drive: an axis's parts, the move settings kept by the
-  cycle, a move replacing a move (on the lights' drive 0.0.5 never used it), `features`.
+  cycle, a move replacing a move (on the lights' drive 0.0.5 never used it), `features`, the stop before a
+  disable, torque in percent.
+- The rule for the iX7NH's safety circuit (GitHub issue #114): Shutdown and no motion bits while its
+  safe-torque-off input is open. It follows a measurement on the machine with 0.0.5 on 2026-12-29; the
+  draft's driver has not run on a drive. Not measured at all: that the Disable Voltage the draft sends once
+  the stage is off is as harmless with the circuit open as Shutdown, and that an `Enable` after the circuit
+  closed brings the real drive up. New for a client: an `Enable` while the circuit is open is refused.
+- The iX7NH's software limits switched on (0x2400 = 3) with the limits exactly on the stoppers: that the
+  sled, standing on a limit after homing into the stopper, takes a move away from it, and that the drive
+  raises no warning.
+- That either drive keeps counting through a disable and through safe torque off (`keeps_reference`).
 - The sled drive's encoder output, to which the laser scanner is wired ("it is very important", you,
   2026-12-23): that the software reset makes a saved value active, and what the drive's side of the ring does
   meanwhile. A changed modulo setting goes the same way.
 - ECOMODUL: the process data mapping with the speed and the ramps of a move; a new setpoint with Change Set
   Immediately during a move; the ramps in mode 3; the status bits and quick stop in mode 4; a change of mode
-  at standstill; an unpowered axis given speed 0 in the process data.
-- iX7NH: what it does on a disable in motion; the modulo function; a homing acceleration written to 0x609A;
-  the simulated drive's behaviour in the cyclic velocity and torque modes.
+  at standstill; an unpowered axis given speed 0 in the process data; its software limits act in
+  positioning mode only, by its manual.
+- iX7NH: the modulo function; a homing acceleration written to 0x609A; the simulated drive's behaviour in
+  the cyclic velocity and torque modes.
 - Which names belong to the home switch methods 8, 9, 12 and 13, and to 24, 25, 28 and 29 without the index
   pulse. Neither drive manual tells them apart; the draft places them by the pattern of 7, 10, 11 and 14. The
   start refuses them (`refuse_unverified` in `ethercat-devices-axis/src/cia402.rs`) until a drive has shown
@@ -141,7 +130,6 @@ declares.
 ### Not built
 
 - The PolyMX front end sending `Enable`.
-- Move settings on PolyMX's light lift itself.
 
 ### Postponed
 
@@ -168,10 +156,14 @@ Listed for you on 2026-12-17, none asked for:
 
 ## 4. IO-Link and measurements
 
-- **Open**: whether an out-of-range reading keeps its direction. Today it reads as no measurement.
 - **Open**: which IO-Link devices are expected beyond the ILR1040.
+- **To try on the rig** (you, 2026-12-28): the model `ILR1040-smart-sensor-profile` on one port beside the
+  present decoder on the others; its doc comment says what to compare. The present decoder, carried over
+  from 0.0.5, reads every value as a distance, so the range conditions built for profile sensors add nothing
+  on PolyMX until the profile is confirmed.
 - **Not verified**: anything but the six-octet input mapping on a master; that the ILR1040's process data has
-  the shape of the smart sensor profile's 48-bit layout (its description file was not found).
+  the shape of the smart sensor profile's 48-bit layout (its description file was not found); the profile's
+  substitute values on any real sensor.
 - **Not built**: a device's parameters and events on the EL6224.
   - Parameters go by ADS over EtherCAT only, which is out for now (you, 2026-12-18).
   - Events: the master sets Device Diag (0xF101:0D) when a new message is in its diagnosis history (0x10F3).
@@ -183,12 +175,10 @@ Listed for you on 2026-12-17, none asked for:
 
 ## 5. The port
 
-- **Open**: what a full events queue triggers beyond a dropped change being counted. You, 2026-12-23: the
-  fallback "will have to be designed later"; the front end's design assumes the realtime part handles a full
-  events queue on its own.
-- **Not tested**: the mailbox's SDO write below the gRPC crate.
+- **Open, for later**: what a full events queue triggers beyond the log line that is built. You, 2026-12-23:
+  the fallback "will have to be designed later".
 - **Postponed** (2026-12-22): a virtual signal that holds a measurement. A measurement that clients write
-  also needs a new kind of target.
+  also needs a new kind of target, which is what an analog output with decimals would take.
 - **Postponed with the distributed clocks**: terminals that stamp several edges per period (EL1258, EL1259,
   EL2258). `Event`'s values can take a field for an edge's time later. For when it is built: a driver must be
   able to report an edge itself (a pulse within one period leaves the compared value unchanged), and
@@ -198,52 +188,44 @@ Listed for you on 2026-12-17, none asked for:
 
 The design run's log is `frontend.md`.
 
-- **Decided, not built**: the two steps of the switch. The first stays minimal, as it is replaced later; no
-  function block for a client that goes quiet is added there (you, 2026-12-23).
-- **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
-  dropped. Its fault and stop histories have no counterpart below the port.
-- **Open**: the Python client for the new gRPC interface.
+- **Decided, not built**: the two steps of the switch. The first step's calls are placed in
+  `first-step-call-map.proposal.md`, with your answers of 2026-12-28; what it still leaves open is its
+  section 7. Before the switch `nl-polymx-automated-qc/flexcompose.release.yaml` has to ask for a slide speed
+  within the sled's maximum, since the new server rejects what 0.0.5 lowers.
+- **Not verified**: the generic Python client (`python-client/`) on a real ring and on any Python but 3.14.
+- **Decided** (you, 2026-12-28): the heartbeat system as a whole, and whether another one replaces it, is
+  discussed with colleagues when the design is presented; little effort goes into it until then.
 - **Decided** (you, 2026-12-28): access to a production machine is settled by the address the server
   listens on, every address in development and the local one with SSH in production, set by the release
   process; the interface gets no login and the panel no watch-only mode.
-- **Open**: how clients are supervised in the end (heartbeats). The fallback block and the settled document's
-  section 6 work with what exists (you, 2026-12-23).
-- **Open**: how a front end is stopped, and what `main` does when it ends.
-- **Open**: an SDO read for a client that does not block a thread.
+- **Open**: logging for the refactor (you, 2026-12-28: "Proper logging will have to be added"). Both servers
+  use the `log` crate; the trial logs missed deadlines, dropped changes and device-mailbox warnings, and no
+  condition such as a drive fault, a failed exchange or a lost power stage.
+- **Open**: nothing takes the ring out of OP at a clean stop of the server. The exchange stops and the
+  devices' watchdogs take their outputs to the safe state.
+- **Open**: a client built on tonic that stops reading a follow while the machine is at rest has its whole
+  connection closed by its own HTTP/2 library after about 150 s. The debug panel's pages share one
+  connection, so by the code one page that stops reading would take the others with it; not tested.
+- **Open**: the interface version's value. A refusal's block went from a number to a name on the same field,
+  which breaks that message; the value is still 0.1.0.
 - **Open**: three things the port lacks for a layer with a port on both sides (the chat "Ethercat server
   higher-level abstractions", 2026-12-23). Not needed by what was decided; kept in case such a layer returns.
-- **Decided, being built** (you, 2026-12-28): a function block's name is the display group of its signals and
-  `group` is also a key of a device; a refusal carries its block's name over gRPC; a rejection says which
-  command of a group it is for; a line in the log when the port dropped changes; `--describe` as a separate
-  feature of the server; register reads and writes through the mailbox for debug access, without the
-  EEPROM's registers; the generic Python client, without a heartbeat helper.
-- **Decided** (you, 2026-12-28): the heartbeat system as a whole, and whether another one replaces it, is
-  discussed with colleagues when the design is presented; little effort goes into it until then.
-- **For your review**: the interface version's value (`ethercat-grpc/proto/INTERFACE_VERSION`), the gRPC
-  crate's public names, the display group names "Light lift" and "Ring and cycle", and the proto's zero value
-  for a safety block's state being the safety logic's own "undefined".
-- **For your review**, `collision_protection`: a disabled axis counts as "position not known", so PolyMX's
-  flipper cannot be lowered while the sled's power stage is off; the bypass is not in the fallback block, so
-  it stays on when clients go quiet; a refusal names neither the confirming input nor the bypass.
 - **Limits of `serve`'s end**: a peer that stopped answering keeps its connection until the keepalive closes
   it; a call that needs longer than two seconds gets no answer.
-- **Not measured**: a follower that does not read is ended only after the connection's own buffer is full, a
-  few thousand small readings with default window sizes, and gRPC's buffering hides it from the pump until
-  then; a client over a network through a switch, also with the network congested.
+- **Not measured**: a client over a network through a switch, also with the network congested.
 - **Postponed** (you, 2026-12-23): behaviours in the front end, as an optional module, until a machine has
   behaviour that computes; a client giving data of a kind the port does not have; a machine's own calls beside
   the generic interface; a second front end such as ROS 2.
 
 ## 7. The debug interface
 
-- **Open**: a watch-only lock. A click on a travel bar or on an output in the drawing acts at once, so a
-  stray click on a real machine switches a valve or starts a move. Offered, not answered.
-- **Open**: `Esc` both clears the filter and closes the widget beside the view; on a narrow screen that widget
-  sits under the whole view.
 - **Open**: the rest of your usability points ("some more I forgot right now", 2026-12-28).
+- **Open, small**: a letter typed in the Schematic view switches to the list and `Esc` does not go back; in a
+  real browser the browser's own `Esc` leaves fullscreen before the page sees the key.
 - **Not built**: login or encryption, trends over time, several commands in one group from the page, a
-  direction for a rotary move, telling a single stale reading (you: "a lot of code to write for little gain").
-- **Not verified**: any browser but Chromium. The page's behaviour has no automated test.
+  direction for a rotary move, registers in the Objects view.
+- **Not verified**: the page's behaviour has no automated test; Firefox was checked before the last page
+  changes (fullscreen, `Esc`, flags) and not after.
 - **To know**: someone at `polymx-server --sim` needs `SledFlipperProtection.bypass` on before the sled
   moves, since nothing in the simulated ring connects the flipper's valve to its sensor.
 
@@ -251,20 +233,30 @@ The design run's log is `frontend.md`.
 
 - **Open, found on the bench** (2026-12-28, by the session "Ethercat server higher-level abstractions", EK1100
   and EL2008): after a cable was out and back in, the ring never exchanges again until the server is
-  restarted. The draft runs EtherCrab's io_uring loop, which waits for a frame without a time limit, so one
-  lost frame is enough by the code. Its plain loop recovered within half a second in that session's copy;
-  the two loops' timing is not compared. **For your decision with it**: after a recovery an output takes
-  its last commanded level again without a new command.
+  restarted. The draft runs EtherCrab's io_uring loop, which waits for a frame without a time limit. You:
+  "Switch to the plain loop if the timing is comparable." Measured at 1 ms: the two are alike up to the
+  99.9 % value, but the plain loop had 10 overruns in 281 000 cycles from stalls of about 3 ms, the io_uring
+  loop none. Put to you on 2026-12-28: a loop of the draft's own with a time limit on its wait, the plain
+  loop as it is (no deadline missed at PolyMX's 10 ms), or the plain loop without the shared reactor.
+  Tried on the bench on 2026-12-29 by that session: a loop of about 70 lines with `poll()` on the raw socket
+  (`tx-rx-loop.spike/poll_loop.rs`) recovers within 0.1 s and times close to io_uring; it needs `unsafe`
+  through `libc`, so a crate of its own beside `ethercat-realtime`, which forbids unsafe code.
+  Measured later that day: the plain loop has no stalls when async-io's own thread gets the cycle's priority
+  from the start (0 overruns in 100 477 busy cycles, longest exchange 299 us), with no unsafe code. On your
+  instruction the draft is being switched to that; the cable was pulled three times
+  with that set-up in the bench session's copy and the ring recovered within 0.1 s each time; the draft's
+  own version is still to run on the bench.
+- **Decided** (you, 2026-12-29): after a recovery an output takes its last commanded level again without a
+  new command ("it seems to be the most sensible behavior to me"). It is what the draft does.
 - **Open, found on the bench** (same session): a device whose output watchdog expired, after the server was
   paused for 300 ms, stays in OP, so nothing but the overruns shows that its outputs were off for a while.
-- **For your review**, the cycle's times (built 2026-12-28): the names `bus.cycle_time`, `bus.cycle_longest`,
-  `bus.wake_late_longest` and `bus.exchange_longest`; the whole cycle's time is told one period late, since a
-  period ends after its state is published; the log line for missed deadlines carries the last second's
-  longest times, not the one period's own, and no timestamp.
+- **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
+  `ethercat-frontend/tests/abstraction.rs` (`when_one_part_is_rejected_...`) and two in
+  `ethercat-machine-file/tests/runtime.rs` with upper bounds on real time. The tests of the cycle's times no
+  longer do.
 - **To know**, the feature `simulated-ring`: it is not additive. With it on, every family and every sensor
   model must offer a simulated device or the build fails, and a machine's crate has to pass the feature on to
-  its device crates. **Found, low**: `run` binds the address before it refuses `--sim`, so a taken address
-  hides the real reason.
+  its device crates.
 - **Planned for the Gazebo work**: a simulated device has a second face, for what is wired to it (pins, a
   measured distance, a drive's shaft). A model of the whole machine connects to those faces and replaces no
   device ("Could the simulated devices supply a hardware interface instead so that it wouldn't have to be
@@ -272,6 +264,7 @@ The design run's log is `frontend.md`.
 - **Not verified**: a start of the real ring with more devices than the default of 16, on the bench. The
   number is the machine's to state (`EthercrabBus::<64>::with_max_devices(..)`): the real ring reserves
   about 232 bytes per possible device and group, part of it on the stack of the thread that starts the ring.
+  Register access on the real bus is compiled only.
 - **Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
   thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.
 

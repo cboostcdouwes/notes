@@ -4,9 +4,23 @@
 //! handshake, Halt, the two cyclic synchronous modes for a speed and a torque, safe torque off
 //! and alarms.
 //!
-//! Assumed, not confirmed: Enable Operation with Halt set leaves the drive in Switched On. A drive
-//! stayed there once with that word; its manual defines Enable Operation without bit 8, and what
-//! else may have held it is not ruled out.
+//! Measured on one drive (firmware 1.25) on 2026-12-29 and not in the manual, whose command
+//! table covers bits 0 to 3 and 7 of the controlword; the record is DSH-03 and DSH-19 of the
+//! 0.0.5 server's `docs/knowledge/drive-sto-and-homing.md`:
+//! - While the safe-torque-off input is open, Halt (bit 8) keeps the drive in the power state it
+//!   is in, whatever the rest of the word commands: Operation Enabled held under Enable
+//!   Operation and under Shutdown, Switched On under Enable Operation. Without Halt the drive
+//!   goes to Switch on Disabled.
+//! - A drive that still shows Operation Enabled when the input closes falls to Switched On at
+//!   its next homing start, and stays there under Enable Operation. Shutdown takes it to Ready
+//!   to Switch On, from where it is enabled as usual.
+//!
+//! Not measured, and modelled as CiA-402 states it: what a command other than Shutdown does to
+//! a drive that stays in Switched On that way (here any command that takes it below Switched On
+//! ends it), a Profile Position start after the input closed on an enabled drive, and Halt with the input
+//! open in the states below Switched On (held here like the two that were measured). The drive
+//! does not always leave Operation Enabled in the same exchange in which the input opens; here
+//! it does.
 //!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
@@ -90,6 +104,12 @@ pub struct SimIx7nh {
     fail_homing: bool,
     alarm: u16,
     sto_open: bool,
+    /// The safe-torque-off input closed while the drive showed Operation Enabled, which it has
+    /// not left since: its next homing start takes it to Switched On.
+    circuit_closed_while_enabled: bool,
+    /// The drive fell to Switched On at a homing start and was not taken below it since: it
+    /// does not take Enable Operation.
+    held_in_switched_on: bool,
     /// How many exchanges a homing run takes.
     pub homing_periods: u32,
     /// The torque the motor makes, in 0.1% of rated torque.
@@ -203,6 +223,8 @@ impl SimIx7nh {
             fail_homing: false,
             alarm: 0,
             sto_open: false,
+            circuit_closed_while_enabled: false,
+            held_in_switched_on: false,
             homing_periods: 20,
             torque: 0,
             acceleration_per_torque: 1000.0,
@@ -250,6 +272,9 @@ impl SimIx7nh {
 
     /// Opens or closes the safe-torque-off input.
     pub fn set_sto_open(&mut self, open: bool) {
+        if self.sto_open && !open && self.power == Power::OperationEnabled {
+            self.circuit_closed_while_enabled = true;
+        }
         self.sto_open = open;
     }
 
@@ -398,6 +423,7 @@ impl SimIx7nh {
 
     fn power_transition(&mut self, controlword: u16, rising: u16) {
         let command = controlword & 0x0F;
+        let halt = controlword & (1 << 8) != 0;
         self.power = match self.power {
             Power::Fault if rising & (1 << 7) != 0 => {
                 self.alarm = 0;
@@ -405,12 +431,14 @@ impl SimIx7nh {
             }
             Power::FaultReaction => Power::FaultReaction,
             Power::Fault => Power::Fault,
+            // With the safe-torque-off input open, Halt holds the state against every command,
+            // and without Halt the drive goes to Switch on Disabled.
+            power if self.sto_open && halt => power,
+            _ if self.sto_open => Power::SwitchOnDisabled,
             _ if command & 0x02 == 0 => Power::SwitchOnDisabled,
             Power::SwitchOnDisabled if command == 0x06 => Power::ReadyToSwitchOn,
             Power::ReadyToSwitchOn if command == 0x07 => Power::SwitchedOn,
-            // With Halt (bit 8) in the word the drive stays in Switched On: assumed from one
-            // drive that stayed there, not stated in the manual.
-            Power::SwitchedOn if command == 0x0F && controlword & (1 << 8) == 0 => {
+            Power::SwitchedOn if command == 0x0F && !self.held_in_switched_on => {
                 Power::OperationEnabled
             }
             Power::SwitchedOn | Power::OperationEnabled if command == 0x06 => {
@@ -421,10 +449,20 @@ impl SimIx7nh {
         };
         if self.power != Power::OperationEnabled {
             self.stop_dead();
+            self.circuit_closed_while_enabled = false;
+        }
+        if self.power != Power::SwitchedOn {
+            self.held_in_switched_on = false;
         }
     }
 
     fn homing(&mut self, controlword: u16, rising: u16) {
+        if rising & (1 << 4) != 0 && std::mem::take(&mut self.circuit_closed_while_enabled) {
+            self.power = Power::SwitchedOn;
+            self.held_in_switched_on = true;
+            self.stop_dead();
+            return;
+        }
         if rising & (1 << 4) != 0 {
             self.homing_attained = false;
             self.homing_error = false;

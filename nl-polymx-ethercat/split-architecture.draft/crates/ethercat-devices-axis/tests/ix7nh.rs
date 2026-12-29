@@ -2588,6 +2588,143 @@ fn an_enable_after_a_fault_and_its_reset_switches_the_power_stage_on() {
     rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
 }
 
+// -- the safety circuit and the power stage --
+
+const SHUTDOWN: u16 = 0x0006;
+const DISABLE_VOLTAGE: u16 = 0x0000;
+
+/// Opens the safety circuit for a few periods and closes it again.
+fn open_and_close_the_safety_circuit(rig: &mut Rig) {
+    drive(rig, |drive| drive.set_sto_open(true));
+    rig.steps(5);
+    drive(rig, |drive| drive.set_sto_open(false));
+    rig.steps(5);
+}
+
+/// Switches the power stage on and homes the axis, as a client does after the safety circuit
+/// was open.
+fn enable_and_home(rig: &mut Rig) {
+    assert_eq!(command(rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    assert_eq!(command(rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+}
+
+/// The controlwords the drive is sent in the next periods of an open safety circuit, from the
+/// first one the driver made knowing of it.
+fn sent_while_the_safety_circuit_is_open(rig: &mut Rig) -> Vec<u16> {
+    drive(rig, |drive| drive.set_sto_open(true));
+    // The driver learns of the open circuit from this exchange's inputs.
+    rig.step();
+    rig.sim.record();
+    rig.steps(10);
+    let images = rig.sim.recorded();
+    images.iter().map(|images| controlword(&images[usize::from(DRIVE)])).collect()
+}
+
+#[test]
+fn while_the_safety_circuit_is_open_the_drive_gets_no_enable_operation_and_no_motion_bit() {
+    for mut rig in [homed(), stopped_on_its_way()] {
+        let sent = sent_while_the_safety_circuit_is_open(&mut rig);
+        assert!(sent.iter().all(|word| [SHUTDOWN, DISABLE_VOLTAGE].contains(word)), "{sent:#06x?}");
+        assert!(!drive(&rig, |drive| drive.powered()));
+    }
+}
+
+#[test]
+fn a_drive_that_halt_holds_enabled_through_an_open_safety_circuit_is_sent_shutdown() {
+    // Halted, so the word the circuit opens under carries Halt and the drive stays enabled.
+    let mut rig = stopped_on_its_way();
+    assert!(drive(&rig, |drive| drive.halt_asked()));
+    let sent = sent_while_the_safety_circuit_is_open(&mut rig);
+    assert_eq!(sent[0], SHUTDOWN, "{sent:#06x?}");
+}
+
+#[test]
+fn a_fault_is_still_reset_while_the_safety_circuit_is_open() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.set_sto_open(true));
+    rig.steps(5);
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(5);
+    assert_eq!(axis(&rig).state, AxisState::Error);
+    rig.sim.record();
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(10);
+    let images = rig.sim.recorded();
+    let pulses = images.iter().filter(|images| controlword(&images[usize::from(DRIVE)]) & FAULT_RESET != 0);
+    assert_eq!(pulses.count(), 1);
+    assert_ne!(axis(&rig).state, AxisState::Error);
+}
+
+#[test]
+fn after_a_stop_in_homing_and_an_opened_and_closed_safety_circuit_the_axis_is_enabled_and_homed() {
+    let mut rig = started(|_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the homing run moves", 50, |rig| axis(rig).speed != 0);
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 500, |rig| axis(rig).state == AxisState::NotHomed);
+
+    open_and_close_the_safety_circuit(&mut rig);
+    enable_and_home(&mut rig);
+}
+
+#[test]
+fn an_enable_after_the_safety_circuit_was_open_over_a_latched_stop_switches_the_power_stage_on() {
+    let mut rig = stopped_on_its_way();
+    drive(&rig, |drive| drive.set_sto_open(true));
+    rig.steps(5);
+    // The stage is off before the circuit closes.
+    assert!(!drive(&rig, |drive| drive.powered()));
+    drive(&rig, |drive| drive.set_sto_open(false));
+    rig.steps(5);
+
+    enable_and_home(&mut rig);
+}
+
+#[test]
+fn an_enable_after_the_safety_circuit_was_open_over_a_reset_fault_switches_the_power_stage_on() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(10);
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(20);
+    // Enabled again after the reset, the drive is under the Halt the reset latched.
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    rig.steps(2);
+    assert!(drive(&rig, |drive| drive.halt_asked()));
+
+    open_and_close_the_safety_circuit(&mut rig);
+    enable_and_home(&mut rig);
+}
+
+#[test]
+fn a_stop_latched_before_the_safety_circuit_opened_halts_the_axis_again_once_it_is_enabled() {
+    let mut rig = stopped_on_its_way();
+    open_and_close_the_safety_circuit(&mut rig);
+    assert!(!drive(&rig, |drive| drive.halt_asked()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    rig.steps(2);
+    assert!(drive(&rig, |drive| drive.halt_asked()));
+}
+
+#[test]
+fn an_enable_is_refused_naming_the_safety_circuit_while_it_is_open() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.set_sto_open(true));
+    rig.steps(5);
+    assert_eq!(
+        command(&mut rig, AxisCommand::Enable),
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SafeTorqueOff)))
+    );
+    drive(&rig, |drive| drive.set_sto_open(false));
+    rig.steps(5);
+    assert!(!drive(&rig, |drive| drive.powered()));
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+}
+
 /// The slide's drive with its inputs arriving one exchange after it made them.
 struct AnsweringLate {
     drive: SimIx7nh,

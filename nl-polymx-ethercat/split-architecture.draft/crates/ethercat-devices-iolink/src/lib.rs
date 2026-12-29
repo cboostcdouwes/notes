@@ -12,6 +12,9 @@
 #![forbid(unsafe_code)]
 
 mod ilr1040;
+mod ilr1040_profile;
+#[cfg(feature = "simulated-ring")]
+mod ilr1040_profile_sim;
 #[cfg(feature = "simulated-ring")]
 mod ilr1040_sim;
 mod sensor;
@@ -20,6 +23,7 @@ mod sim;
 pub mod smart_sensor;
 
 pub use ilr1040::Ilr1040;
+pub use ilr1040_profile::Ilr1040ByProfile;
 #[cfg(feature = "simulated-ring")]
 pub use ilr1040_sim::SimIlr1040;
 pub use sensor::{IoLinkSensor, PortSettings, Signal, SignalKind, pd_octets};

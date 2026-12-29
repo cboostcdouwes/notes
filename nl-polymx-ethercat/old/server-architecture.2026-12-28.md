@@ -1,0 +1,1483 @@
+# The split EtherCAT server
+
+The design of the next EtherCAT server, for readers who know the 0.0.5 server.
+
+This document holds only what is settled. A heading that starts with **TODO** stands for a part that is not
+settled yet; the working notes on those parts are in `server-architecture.unsettled.md`.
+
+The design runs in tests on a simulated ring. It has not run on the machine.
+
+Every name in the code is provisional, except the names a code block lists as settled. The blocks that
+define an interface carry a comment saying so; the examples use those names.
+
+## 1. In one page
+
+**Today.** In 0.0.5 the gRPC handlers call driver methods directly, while the cycle thread calls `update()` on
+the same drivers. Every driver therefore locks its own state, the sessions are a second locked store, and a
+task coordinates sessions, faults and health between them.
+
+![](server-today.svg)
+
+**The split.** Still one server process, now cut into parts that share nothing but one narrow interface.
+
+![](server-runtime.svg)
+
+- **The realtime part** runs one cycle thread. That thread owns the bus, every driver and the machine's
+  realtime logic, and takes no lock.
+- **The front end** serves the clients and never touches a driver. There is one per server. Clients reach it
+  through a transport; gRPC over a socket is the one transport for now, and another, such as ROS 2 nodes, can be
+  added beside it.
+- **The port** is the only thing between the two: commands go down, the machine's state and events come up.
+- **A generic server and a machine's server crate.** The generic server knows no machine. A machine adds one
+  small crate with its `main`, its realtime logic and its machine file.
+
+| | 0.0.5 | The split server |
+|---|---|---|
+| A slow or stuck client call | Can hold a driver lock the cycle thread waits for | Cannot reach the cycle thread |
+| Machine logic that must react within a cycle | `[[interlock]]` in the machine file | Function blocks: plain code that runs in the cycle |
+| A test without hardware | Runs the `Simulated` driver in place of the real drivers | Runs the real drivers against simulated devices |
+| Another machine | Changes the server | Writes its own server crate on the generic server |
+| Another protocol than gRPC | A second set of handlers on the drivers' locks | Another transport in the same front end |
+
+What it costs:
+
+- The answer to a write comes later: up to about one cycle for a rejection or a virtual signal, and up to about
+  two for a device, whose answer waits for the exchange that carries the value. See *One cycle*.
+- A handler can no longer ask a driver something directly. What a client can know is what the cycle publishes.
+- There is a boundary between the generic server and the machine's crate to keep, with versions on both sides.
+
+## 2. Why
+
+- **Realtime logic has no place in 0.0.5.** A rule that reads inputs and forces outputs in the same cycle would
+  be one more party to the drivers' locking. A client cannot do it either: measured against the 10 ms cycle,
+  a client's replies come 12 to 20 ms apart, with a worst scheduling gap of 560 ms (`decisions.md`,
+  2026-11-03).
+- **A handler that holds a driver lock delays the cycle thread.**
+- **A test does not run the real drivers.** The `Simulated` driver stands in for them.
+- **PolyMX knowledge is spread through the server**, so another machine cannot reuse it.
+
+The reasons for cutting the server in a realtime and a non-realtime part: timing isolation, testing, other
+protocols, and separation of concerns.
+
+### What belongs where
+
+Three places hold a machine's behaviour. Two questions decide the place: how fast the behaviour has to be, and
+whether it only commands and waits or also computes for long.
+
+| Place | What belongs there | Timing | A plotter on a linkage |
+|---|---|---|---|
+| Clients | The system's general behaviour. Their commands describe broad movements or behaviours | Latency can be large | Send nodes of a Bézier path, in batches |
+| Front end | Abstractions of the machine, such as two axes as one; and, as a module that is not built yet, behaviour that is fast but not realtime and computes | Fast enough to keep the realtime part supplied; a late step costs time, not correctness | Takes the nodes, makes linear moves of them, and submits those to the port quickly enough (with the module that is not built yet) |
+| Realtime part | Hard realtime behaviour: without it the machine fails to function or takes a wrong action | Every cycle | Carries out the linear moves: interpolates, and works out the linkage's joint positions |
+
+A step that only commands an output and waits for a signal gains from every period saved, and is written as a
+function block although it is not hard realtime: measured on a simulated machine, a hand-over of four such
+steps took 7 periods as a function block and 10 from above the port. Behaviour that computes for long or allocates, as
+the plotter's making of moves does, cannot be a function block; it gets a place in the front end later, as an
+optional module (*The front end*).
+
+## 3. Terms
+
+| Term | Meaning |
+|---|---|
+| Cycle, period | A cycle is one pass of the realtime loop. The period is its duration. |
+| Signal | A named input or output of the machine, as in 0.0.5's machine file. |
+| Target | What a command or a read names: a signal, an axis, a sensor. |
+| Function block | Code that runs in the cycle. It can do anything a client can, and more. A machine writes its own, or names in its machine file a block of a type that exists already, such as an interlock. |
+| Guard | A function block that can reject commands. Mostly for machine protection. |
+| Virtual signal | A signal that no terminal backs. It exists only in the server, and holds a value like any sensor or output does. |
+| Conversion | A pure function the machine attaches to a device's signal. Function blocks and clients see the converted value; the driver keeps the device's own. |
+| Port | The interface between the realtime part and the front end. |
+| Front end | The part above the port: it serves the clients, and holds the machine's abstractions and, later, its behaviour that is fast but not realtime. One per server. |
+| Abstraction | Code of the machine above the port that turns one command into several: two axes as one. It does nothing by itself, where a behaviour does. |
+| Transport | The part of the front end that carries clients' requests and answers over one protocol or medium: gRPC over a socket; later perhaps ROS 2 nodes. |
+| Machine protection | What the server does to protect the machine and the process. Personnel safety is the wiring and the EK1960's program; no part of this design claims it. |
+
+## 4. One cycle
+
+![](server-cycle.svg)
+
+1. Exchange with the ring.
+2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known. Then each
+   driver gets the answer to its SDO transfer, where one came.
+3. Commands: each goes through the guards, then to its target.
+4. Cycle functions and sequences, in the order added, also when the exchange failed.
+5. Encode the outputs for the next exchange.
+6. Publish the state and the cycle's events to the port.
+
+A function block sees an input one exchange after it changed, and what it sets leaves with the next exchange.
+
+A conversion is no step of its own: it runs wherever a converted signal is read or written in steps 3, 4 and 6.
+
+**Between a client and a driver.** What a write passes on its way down to a device's driver, and a reading on
+its way up, as the draft has it:
+
+![](server-driver.svg)
+
+**A write and its answer.** In 0.0.5 the handler stores the written value in the driver and answers at once;
+the cycle sends the value with its next exchange, up to 10 ms later. Here the answer waits for the cycle:
+
+![](server-write.svg)
+
+- The command waits in the port until the next cycle starts: up to one period.
+- That cycle takes it in step 3. A rejection is published in step 6 of the same cycle, and so is a write to
+  a virtual signal.
+- A value for a device leaves with the exchange of the next cycle. When the devices acknowledged that
+  exchange, that cycle publishes the outcome: applied. While exchanges fail the outcome waits.
+- The front end answers its client from the outcome.
+
+**Applied** means that the device on the ring received the value, or that the virtual signal holds it.
+
+The cycle answers, and not the front end, for two reasons:
+
+- Whether a command is applied is decided in the cycle. A guard decides on the machine's state in that cycle,
+  and the limits or the device can reject it too.
+- A front end never touches a driver. That is what keeps a client from delaying the cycle.
+
+## 5. The port
+
+The port is the one interface between the realtime part and a front end. It has one owner on each side: the
+cycle thread, and the front end that `main` handed it to. Fanning the state out to many clients, and routing an
+outcome to the client that sent the command, are that front end's work.
+
+How the threads communicate. The front end's parts are in *The front end*.
+
+![](server-communication.svg)
+
+A driver's SDO while the cycle runs: the driver asks without waiting, the mailbox thread carries the transfer
+out, and the driver gets the answer in a later cycle. Nothing on that path blocks or allocates on the cycle
+thread.
+
+![](server-driver-sdo.svg)
+
+What crosses:
+
+| Part of the port | Direction | Content |
+|---|---|---|
+| Description | out, fixed after the start | The machine's name, the period, a boot id that is new on every start, a fingerprint of the interface, every target with its name, kind, limits, unit, the features of an axis, the device it belongs to and whether it is wired or virtual, every device found on the ring, the function blocks by name, and every difference between the ring and the configuration |
+| Commands | in | A command: an id the sender chose, a target by number, a value |
+| State | out, every cycle | One complete cycle: its number, its time, the bus's state, one reading per target |
+| Events | out | A command's outcome with its cycle; a change of a target's value with its cycle |
+| Mailbox | in and out | A request to read an object of a device; one reply per accepted request |
+
+```rust
+// Provisional names.
+/// The front end's end of the port. Exactly one exists; it is not `Clone`.
+pub struct Port {
+    pub description: Arc<Description>,
+    pub commands: Commands,
+    pub updates: Updates,
+    pub mailbox: Mailbox,
+}
+
+pub struct Description {
+    pub machine: String,
+    pub boot_id: u64,                   // new on every start
+    pub fingerprint: u64,               // hash of target names, kinds and units
+    pub period: Duration,
+    pub targets: Vec<TargetInfo>,
+    pub devices: Vec<Identity>,         // name, vendor, product, revision; by ring position
+    pub functions: Vec<FunctionInfo>,   // the function blocks, in the order added
+    pub ring_mismatches: Vec<String>,   // not empty: the bus stays in PRE-OP, every command is rejected
+}
+
+pub struct TargetInfo {
+    pub name: String,
+    pub kind: TargetKind,
+    pub origin: Origin,                 // Wired or Virtual
+    pub device: Option<u16>,            // ring position; None for a virtual signal
+    pub features: Vec<AxisFeature>,     // of an axis: what it can be used for
+    pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
+    pub unit: Option<String>,           // of the target's values, where its kind does not fix one
+    pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
+    pub part_of: Option<TargetId>,      // the target it belongs to: an axis for its condition, a sensor for its further signals
+}
+
+pub enum TargetKind {
+    DigitalIn, DigitalOut, Axis, Measurement, SafetyBlock, NumberIn, NumberOut,
+}
+
+pub enum Value {
+    Digital(bool),
+    Axis(AxisState),                    // an axis's state; its other readings are parts of the axis
+    AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
+    Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
+    SafetyBlock(BlockStatus),
+    Number(i32),                        // a terminal's counts, a number a device reports or a virtual signal holds
+}
+
+pub struct Command {
+    pub id: CommandId,                  // chosen by the sender, echoed in the outcome
+    pub target: TargetId,               // index into Description::targets
+    pub value: Value,
+}
+
+pub struct State {
+    pub period: u64,                    // counts cycles since the start
+    pub at: Instant,
+    pub bus: BusState,
+    pub readings: Box<[Reading]>,       // one per target, in Description::targets order
+}
+
+pub struct BusState {
+    pub exchanging: bool,               // false on a ring mismatch or after a failed exchange
+    pub failed_exchanges: u64,
+    pub overruns: u64,
+    pub functions_took: Duration,       // the time the cycle functions took in the last cycle
+    pub functions_longest: Duration,    // the longest they took within the last second
+}
+
+pub struct Reading {
+    pub value: Value,
+    pub fresh_at: Option<u64>,          // cycle of the last valid exchange that carried it; None: never
+}
+
+pub enum Event {
+    Outcome { id: CommandId, outcome: Outcome, period: u64 },
+    Changed { target: TargetId, value: Value, period: u64 },
+}
+
+pub enum Outcome {
+    Applied,
+    Rejected(Reason),
+}
+
+pub enum Reason {
+    Refused { function: FunctionId, why: &'static str },   // by a guard
+    RingMismatch,
+    NotExchanging,
+    UnknownTarget,
+    ReadOnly,
+    WrongValueKind,
+    OutOfRange,
+    NoSuchCommand,                                         // the axis does not have this command
+    Axis(AxisRefusal),                                     // the axis has it and does not take it now
+    Device(&'static str),                                  // a reason of this device alone
+}
+```
+
+The bus's counts are also targets of the cycle's own, which every machine has: `bus.exchange_failed`,
+`bus.failed_exchanges`, `bus.overruns`, and two measurements in microseconds: `bus.functions_time`, what the
+functions took in the last cycle, and `bus.functions_longest`, the longest within the last second. A client and a function
+block read and follow them like any target.
+
+A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on
+every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
+workaround of its own where its drive has no function for it.
+
+The enums a front end reads, such as `Event`, `Reason`, `TargetKind` and `Value`, are `#[non_exhaustive]`: a new value
+does not stop a front end from compiling, and each front end says what it does with a value it does not know.
+What a driver has to handle, `AxisCommand`, is not marked, so the compiler names every driver that lacks a new
+command. Nor are `Outcome`, `Origin` and `MailboxError`. The two values of `Event` are marked themselves as
+well, so that one can get a field later, such as the time of an edge, and a front end names the fields it
+reads. One target can have several `Changed` events in one period, in the order they happened; today's cycle
+sends at most one.
+
+The channels:
+
+```rust
+// Provisional names.
+impl Commands {
+    /// Never blocks. `Full`: the command was not queued and will not take effect.
+    pub fn submit(&mut self, command: Command) -> Result<(), Full>;
+
+    /// Queues every one of the commands or none of them. One cycle takes them all, in this order.
+    /// Each has an outcome of its own: one can be rejected while the others are applied.
+    pub fn submit_all(&mut self, commands: &[Command]) -> Result<(), Full>;
+}
+
+impl Updates {
+    /// Blocks until a newer cycle is published. `None` once the cycle has ended.
+    /// Always called from the same thread.
+    pub fn wait(&mut self) -> Option<Update<'_>>;
+}
+
+pub struct Update<'a> {
+    pub state: &'a State,       // the latest cycle; earlier ones may have been skipped
+    pub events: Events<'a>,     // an iterator: every event since the previous call, in order
+    pub events_lost: u64,       // changes dropped since the previous call; outcomes never are
+}
+
+impl Mailbox {
+    /// Queues an SDO read without blocking. One reply per accepted request.
+    pub fn sdo_read(&self, device: u16, index: u16, sub: u8)
+        -> Result<Receiver<SdoReply>, MailboxError>;
+}
+```
+
+What the smallest front end does with it:
+
+```rust
+// Provisional names.
+let lamp = port.description.target("Lamp").ok_or("no target Lamp")?;
+let close = port.description.target("Close").ok_or("no target Close")?;
+
+port.commands.submit(Command { id: 1, target: close, value: Value::Digital(true) })?;
+
+while let Some(update) = port.updates.wait() {
+    let lamp = update.state.readings[usize::from(lamp)].value;
+    println!("period {}: Lamp = {lamp:?}", update.state.period);
+    for event in update.events {
+        println!("  {event:?}");   // the outcome of command 1 arrives here, once
+    }
+}
+```
+
+Limits are one type for every kind of value:
+
+```rust
+// Provisional names.
+/// What of a target's value a limit bounds.
+pub enum Quantity {
+    Value,          // the value itself, where a target has one number
+    Position,       // of an axis, in the target's unit
+    Speed,          // of an axis, in that unit per second
+    Acceleration,   // of an axis, in that unit per second squared
+    Torque,         // of an axis, in 0.1 % of rated torque
+}
+
+/// The bounds of one quantity, both included. A side that is `None` is not bounded.
+pub struct Limits {
+    pub min: Option<i64>,
+    pub max: Option<i64>,
+}
+```
+
+| Kind of target | Limited quantities | Meaning |
+|---|---|---|
+| Digital input or output | None | |
+| Number of a device, read (an analog input's counts) | Its value | What the terminal can measure |
+| Number of a device, written (an analog output's counts) | Its value | What may be commanded |
+| Axis | Position, speed, acceleration, each on its own | What may be commanded |
+| Measurement | The measured value | What the sensor can measure |
+
+- Limits have two sources. A driver declares what its device fixes, in the device's values: such as
+  an analog terminal's range. The machine states what its mechanics fix, on the signal
+  and in the unit the signal is shown in: an axis's travel, its highest speed and its highest acceleration.
+  No driver's table holds those.
+
+  ```rust
+  // Provisional name.
+  config.limit(sled, Quantity::Position, Limits::between(0, 1_200_000));
+  config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400_000) });
+  ```
+
+- The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
+  configuration, reported before the bus is touched.
+- A driver is told the limits of its targets before the start, in the device's values. A drive's own travel
+  limit, its backstop, is written from them.
+- An axis whose travel the machine does not state has none, a rotary table for instance: no position limits,
+  no move rejected for its position, and no backstop in its drive.
+- A virtual signal gets its limits where it is created.
+- The cycle checks them, in one place: a command, or a function block's `set`, outside the limits of its target
+  is rejected as out of range before it reaches the device. A driver does not repeat the check.
+- A value outside a limit is rejected, never lowered to it. 0.0.5 lowers a move's speed and acceleration to the
+  axis's maxima; here such a move is rejected.
+- A quantity without limits is not checked: an axis that turns without end has none on its position.
+- On a sensor the limits describe its measuring range. Nothing rejects a reading.
+- A client learns the limits from the description, through its front end.
+
+What each channel does when the other side is slow or gone:
+
+| Channel | Mechanism | When the other side is slow or gone |
+|---|---|---|
+| Commands | Bounded queue, one writer, one reader. A cycle takes every command that is queued when its command step starts, so the queue's size is the most commands one cycle handles, and commands submitted together are taken together | A full queue: the front end has more than one cycle takes. Submitting returns "full" to the front end, which still has the command and submits it for the next cycle |
+| State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
+| Events | Bounded queue, its size calculated: what a period can bring, times the periods the machine allows the front end to leave unprocessed; a slot is reserved for the outcome of every command taken | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. While there is no room for an outcome of every queued command, no command is taken |
+| Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected |
+
+For the port as a whole:
+
+- Every operation on the cycle's end neither waits nor allocates.
+- Every command the cycle takes gets exactly one outcome. Nothing is retried on its own.
+- Loss is always visible: a full queue, a skipped cycle and a dropped change each have a signal.
+- Only owned, plain data crosses. The two sides share no lock, reference or callback.
+- Targets are numbers. The front end resolves a name once against the description.
+- No command goes ahead of another, a stop included. The server is not a safety system: what must stop a
+  machine does not depend on a command arriving.
+- A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
+  moves every cycle is not reported as changes; a client reads it from the state. A position and a measured
+  value are such values. Every change of a number is an event, an analog input's counts included: they have
+  no kind of their own.
+- A target can be a part of another, which the description states (`part_of`) and its name shows: a part is
+  named `<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the
+  sensor's first signal carries that name, and its further signals and its condition are parts of it, such
+  as `Distance0.quality` and `Distance0.out_of_operation`. A safety block's copy from the moment of the last
+  stop is a part of the block, `<block>.at_stop`, on a safety controller that has a stop trigger.
+
+## The front end
+
+Decided on 2026-12-23 (`frontend.md` has the options, the measurements and the reasons). The generic part is
+built in the trial (`ethercat-frontend`), and so is the gRPC part (`ethercat-grpc`). The communication diagram
+in *The port* shows its threads.
+
+```rust
+// Provisional names.
+let client = clients.client();                        // one client's connection to the pump
+client.follow(flipper_at_down, Duration::ZERO);       // its reading now, and every change
+client.follow(sled, Duration::from_millis(50));       // its reading, no more often than that
+let id = client.command(flipper_down, Value::Digital(true)).await?;
+while let Some(message) = client.next().await { /* the outcome of `id`, and the readings */ }
+```
+
+- **One pump thread** is the port's one reader. It keeps what each client asked for and gives each only that:
+  the outcomes of its own commands and the readings of the targets it follows. Following starts with the
+  present reading; after that a reading comes whenever it differs from the last one sent, but no more often
+  than the client asked. With no time between readings every change comes, a position in every cycle it moves;
+  with a time, the latest value comes when the time is over. A client that stops reading is disconnected.
+- **A client handle** is one client's connection to the pump: it gives commands and receives what it asked for.
+  A transport holds one per connection, a machine's own services hold one, a test holds one.
+- **A command is submitted by its caller**, behind a lock that only threads above the port take, held for the
+  submit alone. Several commands given together are a group: one cycle takes them together, in the order given, and stops at the first it rejects, so that no later one of the group reaches its target; the ones before it stay applied. Commands that are to be taken whatever becomes of the others are given one by one. When the port's queue is full
+  the caller waits, woken by the pump at each published state, up to a time the machine configures; then the
+  command is not given and the client is told. Each client's own commands keep their order; between clients
+  that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
+  leaves cancels no command it gave.
+- **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
+  instance. That code turns one command into the machine's commands, checks what it can from limits and
+  readings before anything is sent, and stops what started when one part was rejected and another applied.
+  Abstractions are not realtime code: they can become complex, and nothing in them needs the cycle. A function
+  block cannot use one.
+- **Nothing above the port may protect the machine.** The stop after a rejection comes a moment later and is a
+  command like any other: it can end a newer move another client gave the same axis. A fault of one light
+  during a move of both, unlike a rejection, stops nothing. What has to hold is a function block's to keep.
+- **Behaviours in the front end** are an optional module of their own, for behaviour that computes for long. A
+  machine that uses none pays nothing. Not built now. An abstraction turns one command into several; a
+  behaviour acts by itself. Both are above the port.
+- **One transport: gRPC.** A round trip between two containers on one PC was measured at about 0.1 ms, so a
+  second, faster transport is not needed. Another transport, such as ROS 2 nodes, stays possible later as
+  another user of the handle.
+
+**The switch from 0.0.5 in two steps.** First the new back end with 0.0.5's gRPC interface: PolyMX's services,
+the light lift among them, as code on the handle, so that today's clients keep working. Its session calls are
+answered without effect: the split design has no ownership of outputs. With the sessions goes what 0.0.5 does
+when a client goes quiet: a client that relies on it gets a normal answer and no fallback, unless the machine
+adds the function block of *A client that goes quiet*. Then the new gRPC interface, to which
+clients move.
+
+Why a client gets only what it asked for: anything else is wasted work and can add latency. Why not one thread
+per layer with a port on both sides: with the port as it is, each such layer costs a period.
+
+## TODO: section about the new gRPC interface and the Python client
+
+## 6. A client that goes quiet: an example
+
+An example of what function blocks can do, not a settled design: how clients are supervised in the end is open.
+What follows works with what exists and may be replaced.
+
+Since 2026-12-24 the generic server has this as a function block type, `fallback`, that a machine file names
+with its outputs, their fallback levels and its axes (`functions/utility.rs`); the code below shows how such a
+block is made from what function blocks have.
+
+The generic server does nothing when a client goes quiet: outputs and virtual signals keep their values.
+Whether anything is supervised, and what its fallback is, is the machine's choice, and a machine that wants it
+adds it as a function block. It needs nothing that *Function blocks* and *Virtual signals* do not have.
+
+A client toggles a heartbeat signal. Once the signal kept one level for a number of cycles, the listed outputs
+are set to their fallback in every cycle and a command to one of them is rejected, until the heartbeat toggles
+again:
+
+```rust
+// Provisional names, as in the sections on function blocks and virtual signals.
+fn supervision(config: &mut Config, fallbacks: &[(&str, bool)]) {
+    let heartbeat = config.virtual_signal("Heartbeat", false).client_writable();
+    let alive = config.virtual_signal("ClientAlive", true).read_only();
+    let outputs: Vec<_> = fallbacks
+        .iter()
+        .map(|(name, level)| (config.output(name), *level))
+        .collect();
+
+    // The guard: a client is told why its command has no effect.
+    let supervised: Vec<_> = outputs.iter().map(|(output, _)| output.id()).collect();
+    config.on_command("Supervision", move |io, command| {
+        match !io.read(alive) && supervised.contains(&command.target) {
+            true => Err(Refusal("no heartbeat from a client")),
+            false => Ok(()),
+        }
+    });
+
+    let (mut last, mut quiet) = (false, 0_u32);
+    config.on_cycle("Supervision", move |io| {
+        let beat = io.read(heartbeat);
+        quiet = if beat == last { quiet.saturating_add(1) } else { 0 };
+        last = beat;
+        io.set(alive, quiet < QUIET);
+        if quiet >= QUIET {
+            for (output, level) in &outputs {
+                io.set(*output, *level);
+            }
+        }
+    });
+}
+
+supervision(&mut config, &[("FlipperVacuum", false)]);
+```
+
+- It is added last, so it has the last word over every other function block.
+- While the heartbeat is missing, a command to a supervised output is rejected by the guard, with the name of
+  this function block. `ClientAlive` shows every client whether that is the case.
+- A front end that stalls is covered as well: no heartbeat arrives then either.
+- 0.0.5's `supervised` and `fallback` keys become the arguments of this function block.
+
+## TODO: section about a stop path from machine protection to the hardware
+
+## TODO: section about failures and who notices them
+
+## TODO: section about the stop record
+
+## TODO: section about diagnostics and SDO access beyond a read
+
+## 7. The parts
+
+![](server-crates.svg)
+
+The crate names are provisional.
+
+| Part | What it is | Knows | Does not know |
+|---|---|---|---|
+| Machine's server crate | `main`, the machine's function blocks, its machine file | Its device families, its function blocks, which front end it uses | How a file is parsed, how the cycle runs |
+| Machine-file utility | Turns a machine file into a configuration | The file's format | What any machine is; the cycle |
+| Realtime part | The configuration, the start, the cycle thread, the mailbox thread | Devices at ring positions, named signals, function blocks, the bus as an interface | Files, clients, protocols, any device model |
+| Device family | A crate per vendor or device class: the drivers and their simulated devices | Its hardware | Signal names, the machine, the file |
+| Bus | The ring behind one interface, with a real and a simulated implementation | Frames and device states | What a device means |
+| Port | The one interface between the realtime part and a front end | Targets, values, commands | Clients |
+| Front end | One per server; serves clients over one or more transports | Clients and the protocols | The bus, the drivers, the cycle's internals |
+
+What a machine's server crate takes from the generic server:
+
+| Crate | Used for |
+|---|---|
+| `ethercat-machine-file` (provisional name) | Turning its machine file into a configuration |
+| Device family crates | The families its machine file may name; in tests, their simulated devices |
+| `ethercat-realtime` (provisional name) | Adding function blocks to the configuration, opening the bus, starting the cycle |
+| A front end crate | Serving clients from the port |
+| `ethercat-testkit` (provisional name; tests only) | Running its configuration and function blocks on a simulated ring |
+
+What it writes itself: `main`, the list of its device families, its function blocks, its machine file, and the
+tests of those.
+
+## 8. A machine's server: `main`
+
+The machine's `main` shows how the machine is built, step by step, and starts it. Nothing calls `main`'s
+code back.
+
+1. Reads its arguments: what differs per computer.
+2. Loads the machine file and makes the configuration from it, giving the device families the file may name:
+   the devices and signals, with their limits, scales and setups. The bus is not touched.
+3. Adds the machine's own function blocks, in code.
+4. Adds the function blocks the file names, giving the types the file may use. Last, so that a block from the
+   file that must have the last word, the fallback for clients that go quiet, has it.
+5. Calls `run`, which is the same for every machine: it opens the real or the simulated bus, starts the
+   realtime part and the front end, serves the gRPC interface, and stops all of it when the process is asked
+   to end.
+
+PolyMX's `main`, as it is in the trial (`polymx-machine/src/main.rs`):
+
+```rust
+// Provisional names: everything the generic server provides here.
+fn main() -> Result<(), Box<dyn Error>> {
+    // What differs per computer.
+    let arguments = Arguments::parse();
+
+    // The machine file: the devices and signals, with their limits, scales and setups.
+    let file = Machine::load(&arguments.machine)?;
+    let mut config = file.config(&families());
+
+    // The machine's own function blocks are written here, with `config.on_cycle`,
+    // `config.on_command` and `config.sequence`. PolyMX has none yet.
+
+    // The function blocks the file names, of these types. Last, so that the fallback has the
+    // last word over every block above.
+    file.function_blocks(&mut config, &function_block_types());
+
+    // The machine's devices simulated, where the arguments ask for them in place of the ring.
+    let simulated = arguments.sim.then(|| simulated_ring(&file)).transpose()?;
+
+    // The ring, the realtime part, the front end and the gRPC interface, until the process is
+    // asked to end.
+    Ok(run(config, &file, &arguments, Vec::new(), simulated)?)
+}
+```
+
+The arguments, parsed with `clap`, the same for every machine: the machine file's path; `--interface <name>`
+or `--sim`; `--address`; `--priority` and `--core` for the cycle thread; `--debug-objects` for SDO access;
+`--check`, which reports everything the start would report before it touches the bus, and exits.
+
+- A machine file is checked without a bus: steps 2 to 4 need none, and `--check` stops there.
+- A test does the same with a simulated ring and no front end, or runs the whole of it with `--sim`.
+- A wrong signal name is reported at the start, with every other problem of the configuration, and not at
+  the call that asks for its handle.
+
+### A ring that does not match the configuration
+
+The start compares the ring with the devices the configuration declares.
+
+- **A declared position holds another device, or none.** The ring stays in PRE-OP: no process data, no output
+  driven. The start still returns the port. The description lists every mismatch, and every command is
+  rejected.
+- **The ring holds a device nothing declares.** The same, unless `main` allowed it with
+  `allow_undeclared_devices`. Such a device then stays in PRE-OP and the declared ones run.
+- **What follows is the machine's choice.** Its `main` reads the mismatches from the description and exits, or
+  keeps serving so that a client can show them. Whether undeclared devices are allowed is likewise passed by
+  `main`, from a command line flag or a machine file option as the machine wants.
+
+## 9. Function blocks
+
+A function block is behaviour of the machine that has to run in the cycle, protective or not. It is code: the
+machine's own in its server crate, or of a type the generic server has, which the machine file then names with
+the signals it works on (*The machine file*). It takes the place of 0.0.5's interlocks and of logic that a
+client is too slow for.
+
+A function block can do anything: whatever a client's command can do, on every kind of target, axes included,
+and it can set what a client cannot.
+
+A function block that can reject commands is a **guard**. Guards are mostly for machine protection.
+
+There are three ways to add one, and no trait to implement:
+
+| Call | Runs | May |
+|---|---|---|
+| `on_cycle` | Every cycle after the clients' commands, also when the exchange failed | Read and set any target |
+| `on_command` (a guard) | For every command of a client, before it reaches its target | Read and set any target; reject the command |
+| `sequence` | An `async` function, resumed once per cycle | The same as `on_cycle`, and wait for cycles or for a condition |
+
+```rust
+// Settled names: on_cycle, on_command, sequence, read, set, wait_cycles, until. The rest is provisional.
+impl Config {
+    pub fn on_cycle(&mut self, name: &str, function: impl FnMut(&Io) + Send + 'static);
+
+    pub fn on_command(
+        &mut self,
+        name: &str,
+        function: impl FnMut(&Io, &Command) -> Result<(), Refusal> + Send + 'static,
+    );
+
+    pub fn sequence<F, S>(&mut self, name: &str, start: F)
+    where
+        F: FnOnce(SequenceIo) -> S + Send + 'static,
+        S: Future<Output = ()> + 'static;
+
+    // Handles by name, for the functions.
+    pub fn input(&mut self, name: &str) -> Input;
+    pub fn output(&mut self, name: &str) -> Output;
+    pub fn axis(&mut self, name: &str) -> Axis;
+    pub fn measurement(&mut self, name: &str) -> Measured;
+    pub fn number_input(&mut self, name: &str) -> NumberInput;      // also an analog input's counts
+    pub fn number_output(&mut self, name: &str) -> NumberOutput;    // an analog output's counts
+    pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
+}
+
+impl Io {
+    pub fn read<H: Read>(&self, handle: H) -> H::Reading;
+    pub fn set<H: Set>(&self, handle: H, value: H::Value) -> H::Done;
+}
+
+/// The `Io` of a sequence: every call of `Io`, and the waits.
+impl SequenceIo {
+    pub async fn wait_cycles(&self, count: u32);
+    pub async fn until(&self, condition: impl Fn(&Io) -> bool);
+}
+```
+
+| Target | `io.read` gives | `io.set` takes |
+|---|---|---|
+| Digital input | `Option<bool>` | |
+| Digital output | `bool` | `bool` |
+| Number of a device, read | `Option<i32>` | |
+| Number of a device, written | `i32` | `i32` |
+| Axis | `Option<AxisReading>`: the whole axis in one read | `AxisCommand` |
+| Measurement | `Option<f64>` | |
+| Virtual signal | its value | a value of its kind |
+
+**Every cycle:** the green lamp is on while a pallet is at input A.
+
+```rust
+let (pallet, green) = (config.input("PalletAtA"), config.output("Green"));
+config.on_cycle("GreenFollowsPallet", move |io| {
+    io.set(green, io.read(pallet) == Some(true));
+});
+```
+
+**Every command, a guard:** the clamp is not opened while the machine is in service.
+
+```rust
+let service = config.virtual_signal("Service", false).client_writable();
+let open = config.target("Open");
+config.on_command("NoOpeningInService", move |io, command| {
+    if command.target == open && io.read(service) {
+        return Err(Refusal("the machine is in service"));
+    }
+    Ok(())
+});
+```
+
+**A sequence:** an ejector on a sorter. A client sets `Eject` when the next item is to be rejected. The server
+waits until that item has passed the sensor, opens the air valve some cycles later, closes it again and clears
+the request. Its guard rejects a second request while one is pending.
+
+```rust
+fn ejector(config: &mut Config) {
+    let sensor = config.measurement("Distance0");
+    let valve = config.output("AirValve");
+    let request = config.virtual_signal("Eject", false).client_writable();
+
+    config.on_command("Ejector", move |io, command| {
+        let requests = command.target == request.id() && command.value == Value::Digital(true);
+        match requests && io.read(request) {
+            true => Err(Refusal("an eject is pending")),
+            false => Ok(()),
+        }
+    });
+
+    config.sequence("Ejector", async move |io: SequenceIo| {
+        loop {
+            // An item in front of the sensor, then gone. A distance that is not known is neither.
+            io.until(|io| io.read(sensor).is_some_and(|item| item < NEAR)).await;
+            io.until(|io| io.read(sensor).is_some_and(|item| item >= NEAR)).await;
+            if !io.read(request) {
+                continue;
+            }
+            io.wait_cycles(DELAY).await;
+            io.set(valve, true);
+            io.wait_cycles(BLAST).await;
+            io.set(valve, false);
+            io.set(request, false);
+        }
+    });
+}
+```
+
+**0.0.5's interlocks** become a function that adds such a guard:
+
+```rust
+// Provisional name.
+ethercat_realtime::functions::mutually_exclusive(&mut config, "ClampValves", &["Close", "Open"]);
+```
+
+The rules:
+
+- **Order.** Within a cycle the clients' commands are handled first, each through the `on_command` functions
+  in the order they were added. Then the cycle functions and sequences run in the order they were added. The
+  last `set` in a cycle wins, so a function that must have the last word is added last. The configuration code
+  reads in the order it runs.
+- **Rejection.** A guard that rejects a command ends that command. The client gets the guard's name and its
+  reason as the command's outcome. Nothing else of a machine's code rejects a command. The cycle itself and
+  the device can: see `Reason` in *The port*.
+- **A cycle function does not change a command's outcome.** What it sets after the command stands, and the
+  command is still answered as applied. A function block that overrules clients on a target therefore adds a
+  guard for that target, so that the client is told.
+- **A function's own `set` is not a command.** It passes no guard. Code that runs in the cycle is trusted.
+- **A read of a wired input gives nothing while the input is not known**, for instance after a failed exchange.
+  Each function decides what that means for it. An output and a virtual signal are always known.
+- **State** is kept in the variables a closure captures. Two functions share state through a virtual signal.
+- **Realtime rules.** A function runs on the cycle thread: it must not block, must not allocate, and does a
+  bounded amount of work per cycle. Nothing enforces this but review and tests.
+
+Function blocks are written with great care and kept few. Most work belongs above the port: in the front end
+or in clients (*What belongs where*). The named exception is a sequence of steps that only command and wait,
+such as a hand-over: it is a function block for the periods it saves.
+
+**An axis's travel limit is not a guard.** The machine states the travel on the axis, and the drive's own limit
+is the backstop: the driver gets the stated travel before the start and writes it to the drive. A guard is
+written only for a limit that depends on something else, such as no travel past a position while the flipper
+is up.
+
+The same limits are in the axis's entry of the port's description (see *The port*), so the cycle rejects a
+move beyond them with a clear reason and a front end can tell its clients. An axis without a limit, a rotary
+table for instance, has none there.
+
+## 10. Virtual signals
+
+A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
+other, and how two function blocks do. It is on or off, or holds a whole number. Its kind follows from its initial value.
+
+```rust
+// Settled names: virtual_signal, client_writable. The rest is provisional.
+impl Config {
+    pub fn virtual_signal<T: VirtualValue>(&mut self, name: &str, initial: T)
+        -> NewVirtual<'_, T::Handle>;             // T: bool or i32
+}
+
+impl<H> NewVirtual<'_, H> {
+    pub fn read_only(self) -> H;                  // functions set it; a client's write is rejected
+    pub fn client_writable(self) -> H;            // a client's write is a command
+}
+
+let service = config.virtual_signal("Service", false).client_writable();
+let near = config.virtual_signal("NearThreshold", 50).client_writable();
+let ejected = config.virtual_signal("Ejected", 0).read_only();
+```
+
+- A function reads and sets every virtual signal.
+- A client reads and watches every virtual signal. It can write one only when it was made client-writable; that
+  write is a command like any other and passes the guards.
+- To a client, a client-writable virtual signal looks like an output and a read-only one like an input, each
+  marked as virtual.
+- After a restart of the server every virtual signal is back at its initial value.
+
+A guard that a client switches on and off, here to keep every client from moving the flipper, is a
+client-writable virtual signal plus a guard that reads it:
+
+```rust
+fn flipper_hold(config: &mut Config) {
+    let moves = [config.target("FlipperUp"), config.target("FlipperDown")];
+    let hold = config.virtual_signal("FlipperHold", false).client_writable();
+    config.on_command("FlipperHold", move |io, command| {
+        match io.read(hold) && moves.contains(&command.target) {
+            true => Err(Refusal("the flipper is held")),
+            false => Ok(()),
+        }
+    });
+}
+```
+
+The server does not track who set such a signal. Any client may write it, the panel included; that one client
+writes a given signal is arranged between the clients.
+
+## 11. Conversions
+
+A driver works in its device's values only: the level on the wire, the drive's own units. What a value means is
+a fact of the machine, of its wiring and its mechanics, so the machine states it: as a conversion attached to
+the signal, before the start. In the machine file, on the signal:
+
+```toml
+[signal.RobotGripperPressed]
+device = 2
+channel = 5
+active_low = true                              # the level's conversion: Inverted
+
+[signal.Sled]
+device = 11
+unit = "um"
+scale = { device = 40330, units = 1000 }       # 40330 of the drive's units per 1000 um
+limits.position = { min = 0, max = 1207000 }   # its travel, in the scale's unit
+
+[signal.Light1]
+device = 10
+axis = 1
+unit = "um"
+scale = { device = -8000, units = 1000 }       # negative: the drive counts down where the light goes up
+```
+
+The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))`,
+`config.limit(..)`). A conversion or a limit stated in both places stops the start.
+
+There are two conversions. A level takes `Inverted`, or one the machine writes itself. Every numeric value
+takes a **scale**: a number, a measurement, and each amount of an axis (its position, speed, the end of its
+last move, its two move settings). The scale's rules exist once: so many of the device's units per so many
+units, a unit text, a direction (the sign of the device's count), rounding, and limits carried both ways. A machine does not write a numeric
+conversion of its own. Conversions are a module of their own in the realtime crate; a machine that attaches
+none runs none of it.
+
+A level's conversion a machine may write:
+
+```rust
+// Provisional names.
+pub trait DigitalConversion: Send + 'static {
+    /// The level on the wire, to what function blocks and clients see.
+    fn from_device(&self, level: bool) -> bool;
+    /// What a function block or a client sets, to the level on the wire.
+    fn to_device(&self, level: bool) -> bool;
+}
+```
+
+- **One value above the driver.** Function blocks and clients read and set a converted signal converted, under
+  its one name. Nothing above the driver sees the device's value, so a guard and a client cannot disagree about
+  a signal.
+- **A conversion is a pure function.** It runs on the cycle thread, at every read of the signal and every write
+  to it, and keeps no state. The realtime rules of a function block hold for it.
+- **An axis's scale applies to each quantity on its own:** to the position, the speed and the end of the last
+  move that are read, to a move's position or distance, to a speed to follow and to the two settings of a
+  move. Every other command, a stop or a home for instance, reaches the drive as given. A rotary axis has its
+  mode beside the scale.
+- **A number is rounded, a measurement is not.** A scaled sensor reads 123.4. An axis's position, speed and
+  move end are measurements, so they read as decimals; a function block that reads the whole axis gets whole
+  numbers.
+- **A scale with a negative `device` turns** positions, the speed that is read, a speed to follow and the torque. It does not
+  turn what has no direction: the two move settings, the homing speeds, the position window. A homing method's
+  sides stay the drive's own.
+- **Limits go both ways.** What the machine states for the axis is in the conversion's unit and reaches the
+  driver in the drive's values. What the driver declares is in the drive's values and reaches the description
+  in the conversion's unit. A move is checked against the described limits before it is converted and against
+  the drive's after. See the limits in *The port*.
+- **A converted output starts at what its wire's start level means.** An output that is true when its wire is
+  low reads true at the start.
+- **Not a conversion:** an axis whose position is not proportional to its drive's, such as one behind a
+  linkage, and anything that needs more than one command or more than one signal. That is function blocks,
+  with virtual signals for what clients read and write.
+
+## 12. The machine file
+
+The machine file stays, and with it rewiring without a rebuild: which signal sits on which channel, and the
+signal's name, come from the file.
+
+A machine lists its ring's devices in the machine file or builds them in code. Both work; the machines will
+probably use the file.
+
+What changes is who reads it. A utility of the generic server turns the file into a configuration, and the
+realtime part only ever sees that configuration:
+
+```rust
+// Provisional names.
+/// The families a machine file may name. A machine lists its own.
+impl Families {
+    pub fn new() -> Families;
+    pub fn family<F>(self, factory: F) -> Families;
+}
+
+impl Machine {
+    pub fn load(path: &Path) -> Result<Machine, LoadError>;
+    /// The devices and signals, with their limits, scales and setups.
+    pub fn config(&self, families: &Families) -> Config;
+    /// Adds the function blocks the file names, where `main` calls this.
+    pub fn function_blocks(&self, config: &mut Config, types: &FunctionBlockTypes);
+}
+```
+
+- The realtime part depends on no file format.
+- The configuration is built by code. The utility is one caller; `main` goes on to add to what it returns, and a
+  test can build a configuration without any file.
+- A device family has plain typed configuration types. Reading them from a machine file is a derive on those
+  types, behind a feature of the device crate, so the file's keys for a device are that type's field names:
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
+#[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
+pub struct Ek1960Config {
+    /// Standard signals this server reads from the safety logic.
+    pub inputs: usize,
+    /// Standard signals this server writes to the safety logic.
+    pub outputs: usize,
+}
+```
+
+- A function block of a type that exists already is named in the file, with the signals it works on: `[function.<name>]` with `type` and the type's keys. The types come from a list `main` builds, as the device families do; the generic server gives `mutually_exclusive`, `held_guard`, `move_profile` and `fallback`. A block the machine writes itself is code.
+- Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes, `[clients]` for the client limits. A signal's `group` is its display group, which the front end passes on to clients.
+
+### The machine file's format
+
+Accepted on 2026-12-28 (`machine-configuration.proposal.md` has how it came to be). The file states everything
+about the machine that is data; the machine's code states what is behaviour; the command line states what is
+about the computer. The loader (`ethercat-machine-file/src/lib.rs`) and the types it reads into are the source
+for every key; this section says what kinds of table there are and who defines their keys.
+
+| Table | States | Its keys are defined by |
+|---|---|---|
+| Top level | The machine's name, the cycle's period, whether devices nothing declares are allowed | The loader |
+| `[[device]]` | One device of the ring: its position, its model, and what that model needs to know | Position and model: the loader. The rest: the model's driver, as the fields of its configuration type |
+| `[signal.<name>]` | One signal: its device, how it is wired to it, and what the machine's mechanics make of it | The device and the display group: the loader. The wiring: the device's driver. The mechanics: the generic server, the same for every device |
+| `[function.<name>]` | One function block of a type that exists already, with the signals it works on | `type`: the loader. The rest: the function block type |
+| `[realtime]`, `[clients]` | The queue sizes and the client limits, where the machine wants others than the defaults | The generic server |
+
+**A signal's mechanics** are the keys every device's signals share:
+
+- `active_low` on a level.
+- `unit` with `scale = { device = .., units = .. }` on a number, a measurement or an axis: so many of the
+  device's units per so many units. A negative `device` counts the other way.
+- `limits.<quantity> = { min = .., max = .. }`, in the signal's unit.
+- On an axis its setup: the mode, whether it keeps its reference, what it is used for, how it finds its
+  reference, and its position window (*Axes*).
+- `group`: the display group, which the front end passes on to clients.
+
+**Rules.**
+
+- An unknown key is refused, at every level, naming the table.
+- What is stated in the file and also in code stops the start.
+- A function block of the file runs where `main` adds the file's blocks, in file order.
+- What differs per computer is not in the file: the network interface or the simulated ring, the listen
+  address, the cycle thread's priority and core, and debug access (*A machine's server: `main`*).
+- No notes: the file ships to the customer. What a reader has to know about the hardware goes in a
+  documentation file, beside the generated interface specification (neither exists yet).
+
+## 13. The device interface
+
+A driver is the code for one device model. In 0.0.5 the handlers and the cycle both call a driver, so each
+driver locks its own state. Here only the cycle thread calls it, and the cycle knows nothing about what it
+drives: it names no model.
+
+A device family is a crate with a factory for its models:
+
+```rust
+// Provisional names.
+pub trait Factory: Send + Sync + 'static {
+    type Config;   // what a device of these models is configured with: its table in the machine file
+    type Wiring;   // what wires one signal to such a device: a channel, a port, an axis
+
+    fn models(&self) -> Vec<&'static str>;
+
+    /// Whether what the ring reports at the device's position is this model.
+    fn is(&self, model: &str, found: &Identity) -> bool;
+
+    /// Once, before the bus is touched: checks the configuration and declares the device's targets,
+    /// one per signal wired to it, and its conditions.
+    fn bind(
+        &self,
+        model: &str,
+        config: Self::Config,
+        binder: &mut Binder<Self::Wiring>,
+    ) -> Result<Box<dyn Device>, String>;
+}
+```
+
+- `Binder` gives the driver the signals wired to its device and lets it declare the targets.
+- `Local` is the device's own number for one of its targets: the order it declared them in.
+
+The device it binds is what the cycle calls:
+
+```rust
+pub trait Device: Send + 'static {
+    /// Once per target, before the bus is touched: what the machine states about the target, in
+    /// the device's values. The answer is what the device can do itself.
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String>;
+
+    /// At three moments of the ring's start: in PRE-OP, with the process image laid out, and in OP
+    /// before the first cycle. May block. `bus` reads and writes the device's own objects.
+    fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String>;
+
+    /// Every cycle after a good exchange: input bytes to readings and conditions, which it sets
+    /// through `io`. `io` also asks for an SDO transfer.
+    fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo);
+
+    /// The answer to an SDO transfer the device asked for in an earlier cycle.
+    fn sdo_done(&mut self, index: u16, sub: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo);
+
+    /// A command, or a function block's set, for one of its targets: taken, or refused with a reason.
+    fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason>;
+
+    /// Whether this command is taken although the last exchange failed.
+    fn accepts_without_exchange(&self, target: Local, value: &Value) -> bool;
+
+    /// Every cycle: its state to output bytes for the next exchange.
+    fn encode(&mut self, outputs: &mut [u8]);
+}
+
+/// What the machine states about one target, in the device's values.
+pub struct TargetSetup<'a> {
+    pub limits: &'a [(Quantity, Limits)],
+    pub turn: Option<NonZeroU32>,          // a rotary axis: one turn
+    pub keeps_reference: bool,             // an axis: its reference holds while its power stage is off
+    pub homing: Option<Homing>,            // an axis: how it finds its reference
+    pub position_window: Option<u32>,      // an axis: how close to its target counts as there
+}
+
+/// What a device can do itself of what the machine states.
+pub struct Capabilities {
+    pub wraps: bool,                               // the drive starts its position over after every turn
+    pub keeps_reference: bool,
+    pub features: &'static [AxisFeature],          // what an axis can be used for
+}
+```
+
+Every method but `decode` has a default, so an input terminal writes `decode` and nothing else.
+
+- **One thread.** A driver is one object on the cycle thread. `decode`, `sdo_done`, `apply` and `encode` must
+  not allocate or block.
+- **Its device's values only.** A driver reads and writes the level on the wire and the drive's own units.
+  What a value means is the machine's, as a conversion. See *Conversions*.
+- **Names are not the driver's.** A device declares one target per signal wired to it, and the conditions it
+  can report, such as a fault. A condition is a target that is read like a digital input and is true while it
+  lasts. What a target is called comes from the machine. Only a part's own name is the driver's: what a
+  signal brings with it beyond its own target is named `<signal>.<part>` and described as a part of it.
+- **A device refuses the start itself.** A configuration it cannot take is refused before the bus is
+  touched. A process image it cannot work with is refused during start-up.
+- **What the machine states meets what the drive can do.** The machine states a rotary axis, a kept
+  reference or what it uses the axis for; the driver answers its capabilities. Where they do not meet, the start
+  reports it. A command an axis lacks is rejected with the same reason on every drive.
+- **SDO while the cycle runs.** A driver asks without waiting and gets the answer in a later cycle; the
+  mailbox thread carries the transfer out. One transfer per device at a time. A driver has no part that runs
+  on the mailbox thread. See the picture in *The port*.
+- **What that SDO path does not do**, accepted as it is: devices that ask again as soon as they are answered
+  keep a front end's requests waiting; a device that does not answer delays the other transfers by the bus's
+  mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told.
+- **An IO-Link sensor's driver runs in the realtime part too**, behind the driver of its master. A sensor
+  states its signals; a measurement is a floating point number or none. A machine wires one signal to the
+  sensor's port and so names the sensor: the sensor's first signal is that target, and each further one, such
+  as a sensor's own grade of its reading, is a part of it under the sensor's name for it. A machine cannot
+  leave one of a sensor's signals out or give it another name.
+- **A simulated device per model**, written from the device's manual and not from its driver, refuses what
+  the real device refuses. See *Testing without hardware*.
+- **Adding a driver changes no code of the generic server.**
+
+## 14. Axes
+
+In 0.0.5 the sled and the light lift each have a service of their own, shaped by their drive. Here an axis is
+one kind of target with the same commands and the same reading on every drive. A client or a function block
+does not know which drive moves an axis, and a drive is exchanged for another by editing the machine file.
+
+```rust
+// Provisional names.
+pub enum AxisCommand {
+    Enable,                                // the power stage is off from the start, until this
+    Disable,
+    Home,
+    MoveTo { position: i32, direction: Option<Direction> },   // at the axis's set speed and acceleration
+    MoveBy { distance: i32 },
+    Speed { speed: i32 },                  // followed until the next one, or a stop
+    Torque { torque: i32 },                // in 0.1 % of rated torque, likewise
+    Stop,
+    Hold,                                  // brake, and keep the move for a resume
+    Resume,
+    ResetFault,
+}
+
+pub enum AxisState { Disabled, NotHomed, Idle, Homing, Moving, Error }
+```
+
+**An axis is a target with parts.** The target itself takes the commands and reads as the state. Everything
+else it reports is a read-only part, named `<axis>.<part>` and tied to it in the description:
+
+| Part | Kind | Holds |
+|---|---|---|
+| `position` | Measurement | Where the axis is, in its unit |
+| `speed` | Measurement | How fast it goes, in its unit per second |
+| `torque` | Measurement | In 0.1 % of rated torque; none where the drive does not report it |
+| `move_end` | Measurement | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
+| `held` | Level | A hold was asked for |
+| `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
+| `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
+| `move_speed`, `move_acceleration` | Number, written | The two settings of its moves |
+
+- A client reads or follows what it needs: the state at every change, the position at a rate of its own.
+- A moving axis sends no event per cycle: a measurement's value is read from the state.
+- The cycle makes the parts, so every drive has them. A driver still reports one whole reading, and a
+  function block still reads the whole axis in one call (`io.read(axis)`).
+
+What holds for an axis because of how the machine is built, its machine states once: its scale, its limits
+and its setup, in the machine file or in code. In code:
+
+```rust
+// Provisional names.
+config.convert(sled, Scale::ratio(uu_per_mm, um_per_mm, "um"));
+config.limit(sled, Quantity::Position, travel);
+config.limit(sled, Quantity::Speed, highest_speed);
+config.limit(sled, Quantity::Acceleration, highest_acceleration);
+config.configure(sled, AxisSetup::default()
+    .mode(AxisMode::Linear)                // or Rotary { turn }
+    .keeps_reference(false)                // its reference holds while its power stage is off
+    .features([Positioning])               // what it is used for; empty: all its driver has
+    .homing(Homing::new(method, switch_speed).zero_speed(zero_speed))
+    .position_window(250));                // how close to its target counts as there
+```
+
+A machine calls only the setters it needs. Another crate cannot build an `AxisSetup` in any other way than from
+its defaults, so a setting added later breaks no machine. A `Homing` is built the same way, from the two values every homing has. The same setup can be in the machine
+file, in the table of the axis's signal, and code can change what was read before it makes the configuration:
+
+```toml
+[signal.Sled]
+device = 3
+position_window = 250
+
+[signal.Sled.homing]
+method = { stop = { at = "negative", at_index_pulse = true } }
+switch_speed = 50000
+zero_speed = 10000
+```
+
+```rust
+let mut machine = Machine::load(path)?;
+if let Some(sled) = machine.signals.iter_mut().find(|signal| signal.name == "Sled") {
+    sled.setup = Some(sled.setup.take().unwrap_or_default().keeps_reference(true));
+}
+let mut config = machine.config(&families);   // configures every axis that has a setup
+```
+
+An axis that has a setup in the file is not configured in code as well: the start refuses an axis configured twice.
+
+- **One unit per axis.** Positions are in the conversion's unit, speeds in that per second, accelerations in
+  that per second squared, all whole numbers. The unit is therefore also the resolution: an axis with a value
+  below one unit takes a finer unit. The PolyMX sled is in micrometres for that reason.
+- **Without a conversion an axis is in its drive's own units.** A machine that wants a device's values as
+  they are attaches none. The same holds for every other signal.
+- **The power stage waits for `Enable`.** It is off from the start, and after a `Disable`, a fault or a loss
+  of power. While it is off the axis reads `Disabled`, or `Error` while the drive is in a fault, and takes
+  nothing that would move it.
+- **Limits are the machine's.** It states the travel, the highest speed and the highest acceleration. A move
+  outside them is rejected.
+- **A move carries no speed of its own.** The speed and the acceleration of an axis's moves are two settings,
+  parts of the axis that a client or a function block writes: `<axis>.move_speed` and
+  `<axis>.move_acceleration`. The cycle keeps them, so every drive has them. They start at the machine's
+  highest and are held to the axis's limits. A client that wants a move at its own speed writes them and gives
+  the move in one group of commands, which one cycle takes together. A setting written during a move is for
+  the next move.
+- **A move given during a move replaces it**, at the settings of that moment, to the same end or another. One
+  given before the drive took the move before it is rejected as busy. Every axis driver passes one test of
+  this rule, with arbitrary moves at arbitrary moments. An axis whose
+  travel is not stated has none, and the start refuses a travel whose upper limit is not above its lower. No driver brings a highest speed of its own.
+- **A move by a distance** starts from where the axis's last move ends. The cycle works out its position, so
+  every drive does it the same way.
+- **A rotary axis** starts its position over after every turn. A move to a position names the way round, or
+  goes the shorter way; a move by a distance turns that far. Only a drive that starts its own position over
+  has one.
+- **The reference** is the position the axis counts from. It is found by homing; without it an axis
+  whose power stage is on reads `NotHomed`. A kept reference still holds after the power stage was off.
+- **Homing is stated by the machine** in the axis's unit and reaches the driver in the drive's units, as the
+  position window does. The method has a name that is the same on every drive (`HomingMethod`), and each
+  driver knows its drive's number for it: `Here`, `IndexPulse`, `LimitSwitch`, `Stop`, `HomeSwitchToEnd`,
+  `HomeSwitchInTravel`. Their fields are explained in `ethercat-realtime/src/device.rs`. The start refuses a method the drive lacks. A method only one
+  drive has is stated by that drive's number. When a mechanical stop counts as found stays in the drive's
+  table.
+- **Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold and resume a
+  move.** A hold brakes the axis and keeps its `MoveTo` or `MoveBy`; a resume goes on to the same
+  target. A homing and a followed speed or torque cannot be held: a hold is refused there, as where nothing
+  is under way. The other commands belong to a feature, which a drive may lack:
+  `Positioning` (`MoveTo`, `MoveBy`), `Speed` and `Torque`. An axis has the features its driver has, or of those the ones its machine states. The
+  start refuses a machine that uses an axis for a feature its driver lacks, and a command of a feature an axis
+  lacks is rejected the same way on every drive.
+- **A move that changes its speed on the way is a function block, not a command.** `move_profile`
+  (`functions/utility.rs`) reads the axis every cycle and, when its position passes a point, gives the move
+  again to the same end at another speed. The points and speeds are signals a client writes
+  (`<name>.at_1`, `.speed_1`, `.at_2`, `.speed_2`, `.count`), held to the axis's limits, and they belong to the
+  next move only. A change the axis cannot follow stops it and raises `<name>.failed` until it is homed.
+  0.0.5 had this as a command inside the sled's driver; PolyMX adds the block for its sled. It is not made
+  for a rotary axis.
+- **Two kinds of `Error`.** A fault of the drive ends with `ResetFault`. A command the axis gave up ends with
+  `Home`; `ResetFault` is refused there, as the drive has no fault.
+- **A command the drive does not take in time is given up**, with the condition `command_not_taken`. Its outcome
+  was already applied: the drive received it and did not act on it. A client sees it in the axis's state and in
+  this condition. The drive
+  gets 1 s to answer a step of a homing, a move or a followed setpoint; the axis then stops and reads `Error`
+  until it is homed. It gets 10 s to switch its power stage on, because a drive that was just powered, or that
+  searches its commutation, takes seconds. After that the stage stays off until the next `Enable`, so it does not
+  come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
+  has no deadline.
+- **While exchanges fail, an axis takes only `Stop` and `Disable`.** Nothing reaches the drive then. The first
+  exchange that works carries the stop or the disable, and not the interrupted move.
+- **A fault takes the reference**, also one the machine states as kept.
+- **A fault reset sent while the drive still reacts to the fault** waits until the drive is in the fault state.
+- **A kept reference is the machine's to state**, and a driver that cannot keep one stops the start: a drive
+  that loses its position by itself is not overruled.
+- **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as
+  going on, such as a fault or lost power, have the same names on every drive. A drive adds a name of its own
+  only for what it alone has.
+- **A function block commands an axis** as a client does, held to the same limits, and seen by no guard.
+
+Where the two drives of the PolyMX machine still differ through this interface is not settled.
+
+## 15. The bus
+
+The realtime part reaches the ring through one interface with two implementations: the real ring through
+EtherCrab, and a simulated ring. Nothing outside the real implementation names an EtherCrab type.
+
+```rust
+// Provisional names.
+pub trait Bus: Send + 'static {
+    type Mailbox: BusMailbox;
+
+    /// What is on the ring, in ring order. Leaves the ring in PRE-OP. Only the devices at the
+    /// `declared` positions take part in anything after it.
+    fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError>;
+
+    // Start only, blocking.
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
+        -> Result<(), MailboxError>;
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError>;
+
+    /// Lays out the process image from the mappings the devices declare now. Still PRE-OP.
+    fn map_process_data(&mut self) -> Result<(), BusError>;
+    fn go_safe_op(&mut self) -> Result<(), BusError>;
+    fn go_op(&mut self) -> Result<(), BusError>;
+
+    /// Process data bytes (inputs, outputs) of the device at `position`.
+    fn image_sizes(&self, position: u16) -> (usize, usize);
+
+    /// Bytes of process data one exchange carries at most, for every declared device together.
+    /// The start refuses a ring that needs more.
+    fn pdi_len(&self) -> usize;
+
+    /// Devices the bus carries at most. The start refuses a longer ring.
+    fn max_devices(&self) -> usize;
+
+    /// One process data exchange with the whole ring. Must not allocate.
+    fn exchange(&mut self) -> Result<(), ExchangeError>;
+    fn read_inputs(&mut self, position: u16, into: &mut [u8]);     // of the last exchange
+    fn write_outputs(&mut self, position: u16, from: &[u8]);       // for the next exchange
+
+    /// SDO access for the mailbox thread, usable while the cycle runs.
+    fn mailbox(&self) -> Self::Mailbox;
+}
+
+pub trait BusMailbox: Send + 'static {
+    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
+
+    /// For a device's own driver only: a front end has no way to write.
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
+        -> Result<(), MailboxError>;
+}
+```
+
+- The start is a fixed order: discover (the ring is in PRE-OP and the mailbox usable), lay out the process
+  image from what the devices then declare, SAFE-OP, OP.
+- SDO and register access through the bus is for the start only and may block.
+- One exchange per cycle moves the whole ring's process data. An exchange that not every device acknowledged is
+  an error. It must not allocate.
+- SDO access while the cycle runs goes through a separate handle, used by the mailbox thread and never by the
+  cycle thread.
+
+The two implementations, as `main` or a test opens them:
+
+```rust
+// Provisional names.
+let bus = EthercrabBus::open(interface, priority)?;
+// A machine whose ring can hold more devices than the default states how many.
+let bus = EthercrabBus::<64>::with_max_devices(interface, priority)?;
+
+// `sim` stays with the test: it reaches the simulated devices while the cycle runs.
+let (bus, sim) = SimBus::with_ring(simulated_devices, config.period());
+```
+
+The real implementation has run on a bench with a coupler only: no terminal and no drive.
+
+**Distributed clocks are postponed.** The bus runs without them and the cycle thread keeps its own time.
+Adding them later changes only the bus and the cycle thread's wait: the bus sets up SYNC0 during the start and
+tells the cycle thread when the next cycle starts, by the reference clock. That stays cheap as long as `Bus`
+has only its two implementations and no code depends on the cycle thread keeping its own time.
+
+## 16. Where each piece of 0.0.5 goes
+
+| In 0.0.5 | In the split server |
+|---|---|
+| A handler calls a driver method and gets its answer at once | The front end puts a command in the port; the cycle thread handles it and sends its outcome back |
+| Drivers lock their state: spin mutexes, atomics, watch channels | The cycle thread owns all driver state; the locks go |
+| Handlers read driver state through watch channels | The cycle thread publishes the machine's whole state every cycle; a read is answered from the latest one |
+| The cycle in `ethercat.rs` and the coordinating task | The cycle thread with its fixed steps; no coordinating task |
+| `[[interlock]]` in the machine file | Function blocks. One of a type that exists already, such as the mutually exclusive interlock, is named in the machine file; any other rule is code in the machine's server crate |
+| Drivers written against EtherCrab's types | Drivers reach the ring through the bus interface: EtherCrab, or a simulated ring |
+| The `Simulated` driver and `machine-simulated.toml` | A simulated device per model below the real driver, so the real driver is what runs in a test |
+| One gRPC service per device: `Io`, `Sled`, `LightLift`, ... | Named targets of a fixed set of kinds. The kinds are in the protocol; the names come from the machine |
+| `active_low` applied in a driver; the sled's driver working in mm with `uu_per_mm` | A driver works in its device's values only. The machine attaches a conversion to the signal |
+| A profile file per device model, embedded in the binary (`server/lib/profiles/`) | Code in the model's driver, what its fault codes mean included: a model's facts change with a build only, so no file is read for them |
+| The server reads the machine file | A utility reads it and gives the realtime part a configuration. Signal names and wiring stay in the file |
+| `server/lib` and `server/src` | Generic crates, and one server crate per machine |
+| Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
+| The `Diagnostics` handlers that hold the EtherCrab main device | Client SDO reads and writes only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle. The rest: TODO, diagnostics and SDO access |
+| Machine logic in the handlers: the light lift as one axis, the lights' curve | Abstractions above the port, in PolyMX's crate (*The front end*); the lift's offset is no longer needed |
+| The gRPC services and the Python client | First kept as they are, on the new back end; then the new gRPC interface (*The front end*; TODO) |
+
+## 17. Testing without hardware
+
+The whole stack runs without hardware, on the real driver code. Per device model there is a simulated device
+below the driver, and the bus is an interface with the real ring and a simulated ring behind it.
+
+The generic server and a machine's function blocks are each tested alone. A test steps the cycle itself:
+
+```rust
+// Provisional names.
+let mut rig = Rig::new(config, ring![
+    SimTerminal::new("EK1100"),
+    SimTerminal::new("EL1008"),
+    SimTerminal::new("EL2008"),
+]);
+let lamp_bit = |rig: &Rig| rig.sim.outputs(LAMPS)[0] & (1 << GREEN) != 0;
+
+rig.sim.with_device::<SimTerminal, _>(INPUTS, |terminal| terminal.set_input(PALLET, true));
+rig.step();
+assert_eq!(rig.reading("Green").value, Value::Digital(true));
+assert!(!lamp_bit(&rig), "set in this cycle, exchanged in the next");
+rig.step();
+assert!(lamp_bit(&rig));
+```
+
+A command and its outcome, in a test:
+
+```rust
+// Provisional names.
+assert_eq!(rig.command("FlipperHold", Value::Digital(true)), Some(Outcome::Applied));
+let function = rig.function("FlipperHold");
+assert!(matches!(
+    rig.command("FlipperUp", Value::Digital(true)),
+    Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+));
+```
+
+## TODO: section about converting 0.0.5, step by step
+
+## 18. Q&A
+
+Each answer is short and names the section that holds the rule.
+
+### The split
+
+**Is it still one process?** Yes. The parts are threads of one server process that share nothing but the port.
+See *In one page*.
+
+**Can a slow or stuck client delay the cycle?** No. Nothing the cycle thread does on the port waits for the
+other side. See the table of channels in *The port*.
+
+**Why does the answer to a write come later than in 0.0.5?** The cycle that takes the command gives it, because
+only there is it known whether a guard rejects it. In 0.0.5 the handler answers at once. See *One cycle*.
+
+**Can a reader get half of a cycle's state?** No. A reader gets one whole cycle or skips cycles. See *The port*.
+
+**Can a client read or write an SDO while the cycle runs?** Only on a server started with the debug flag; in
+production clients have no SDO access. With the flag a front end queues the request on the port and the mailbox
+thread serves it, off the cycle thread. See *The bus* and *The port*.
+
+**Does this design cover personnel safety?** No. That stays with the wiring and the EK1960's program. See
+*Terms*, machine protection.
+
+### The machine's server crate
+
+**Can a machine be built in code, without a machine file?** Yes. The configuration is built by code, and the
+machine-file utility is one caller of it. See *The machine file*.
+
+**Why does the realtime part not read the machine file itself?** So that it depends on no file format. See
+*The machine file*.
+
+**Does rewiring still work without a rebuild?** Yes. Which signal sits on which channel, and its name, stay in
+the file. See *The machine file*.
+
+### Function blocks, guards and signals
+
+**What is the difference between a function block and a guard?** A guard is a function block that can reject
+commands. See *Terms*.
+
+**What belongs in a function block, and what in a client?** In a function block only what has to react within
+a cycle. Everything else belongs in a client. See *Function blocks*.
+
+**What keeps a function block from blocking the cycle?** Nothing but review and tests. See the realtime rules
+in *Function blocks*.
+
+**Can a function block overrule a client's command?** Yes: the last `set` in a cycle wins. It adds a guard for
+that target so that the client is told. See the rules in *Function blocks*.
+
+**How does a client talk to a function block?** Through a virtual signal that the client may write. See
+*Virtual signals*.
+
+**Does the server know which client set a signal?** No. See *Virtual signals*.
+
+**Why does a function block not see the level on the wire?** So that a guard and a client cannot disagree
+about a signal. The machine attaches a conversion and both see the converted value. See *Conversions*.
+
+**Who keeps an axis inside its travel?** The cycle rejects a move beyond the limits in the description, and
+the drive's own limit is the backstop. A guard is only for a limit that depends on something else. See
+*Function blocks* and the limits in *The port*.
+
+**Is a speed above the maximum lowered, as in 0.0.5?** No, the move is rejected. See the limits in *The port*.
+
+### Clients
+
+**What happens when a client disconnects or goes quiet?** In the generic server, nothing: outputs keep their
+values. A machine that wants supervision adds it as a function block. See *A client that goes quiet*.
+
+**Where did sessions, leases and the heartbeat go?** Out of the generic server, for the same reason. See
+*A client that goes quiet*.
+
+### Testing and hardware
+
+**Does a test run the real drivers?** Yes, against a simulated device per model. See *Testing without
+hardware*.
+
+**Does the simulated ring answer SDO requests?** Yes. It is behind the same interface as the real ring. See
+*The bus*.
+
+**Does the server use distributed clocks?** Not yet; they are postponed. See *The bus*.
+
+**Can a machine leave an axis's speed or acceleration out of the process data to keep it short?** Not yet. A
+drive's driver has one mapping, with both in it. A short mapping waits until a machine runs into a limit: what
+one Ethernet frame carries, or how many objects a drive lets one PDO hold.
+
+**Has the design run on the machine?** No. It runs in tests on a simulated ring. See the note at the top and
+*The bus*.

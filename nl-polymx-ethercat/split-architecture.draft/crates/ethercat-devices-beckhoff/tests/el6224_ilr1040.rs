@@ -3,9 +3,10 @@
 //! a failed exchange, and a sensor model defined here rather than in any crate.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
+use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
 use ethercat_devices_iolink::{
-    Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimIlr1040, SimIoLinkSensor,
-    SimulatedSensor, pd_octets,
+    Ilr1040, Ilr1040ByProfile, IoLinkSensor, PortSettings, Signal, SignalKind, SimIlr1040,
+    SimIoLinkSensor, SimulatedSensor, pd_octets,
 };
 use ethercat_port::{Origin, Value};
 use ethercat_machine_file::{Families, Machine};
@@ -19,6 +20,7 @@ use std::time::Duration;
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 const DISTANCE: &str = include_str!("machines/distance.toml");
+const TWO_MODELS: &str = include_str!("machines/distance_two_models.toml");
 const MASTER: u16 = 1;
 /// The machine file's signals, by port.
 const SIGNALS: [&str; 3] = ["DistanceA", "DistanceB", "DistanceC"];
@@ -131,6 +133,31 @@ fn each_populated_port_reads_its_own_sensors_distance_and_quality() {
         assert_eq!(number(&rig, QUALITIES[port]), port as i32 + 1, "{name}");
         assert_eq!(rig.reading(name).fresh_at, rig.state.as_ref().map(|s| s.period));
     }
+}
+
+#[test]
+fn one_master_takes_an_ilr1040_by_either_model_and_both_read_one_distance_alike() {
+    let families = Families::new()
+        .family(Terminals)
+        .family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(Ilr1040ByProfile));
+    let sensors = vec![Ilr1040.simulated(), Ilr1040ByProfile.simulated()];
+    let mut rig = Rig::new(config(TWO_MODELS, &families), ring_with(SimEl6224::new(sensors)));
+    rig.step();
+
+    // The same count from both sensors, with a scale octet of 0 from the profile's.
+    let distance = 1234;
+    master(&rig, |master| {
+        master.sensor::<SimIlr1040>(0).distance = distance;
+        master.sensor::<SimProfileSensor>(1).channels[0].measured = Measured::Value(distance.into());
+    });
+    rig.step();
+    for name in ["DistanceA", "DistanceB"] {
+        assert_eq!(measurement(&rig, name), Some(distance.into()), "{name}");
+        assert!(!level(&rig, &format!("{name}.out_of_operation")), "{name}");
+    }
+    // What only the profile's model tells.
+    assert!(rig.port.description.target("DistanceA.below_range").is_none());
+    assert!(!level(&rig, "DistanceB.below_range"));
 }
 
 #[test]
