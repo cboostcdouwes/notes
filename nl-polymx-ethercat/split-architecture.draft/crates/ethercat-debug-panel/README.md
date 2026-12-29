@@ -67,7 +67,9 @@ anyway. It holds for this page only and is kept in the browser per machine name.
 An axis with travel limits moves by its travel bar: a click on the bar, or a press released
 elsewhere on it, gives a move to that place, which is shown at the pointer while it is held;
 `Esc` gives it up. The limit at each end of the bar is a button that moves the axis to that end.
-A move given during a move takes its place, as the machine has it for any move.
+A move given during a move takes its place, as the machine has it for any move. A step is a move
+to a position the page works out, since an axis need not take a move by a distance: that far from
+where the axis's move ends, or from where it stands where it has no such end.
 
 A value no exchange ever carried reads "never read", not zero. A reading that stopped being
 fresh is dimmed and marked "stale". Without the machine's server the page says so, keeps what

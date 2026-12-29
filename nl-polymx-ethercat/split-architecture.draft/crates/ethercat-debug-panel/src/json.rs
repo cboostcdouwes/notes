@@ -247,7 +247,6 @@ pub enum GivenAxisCommand {
     Resume,
     ResetFault,
     MoveTo { position: i32, direction: Option<GivenDirection> },
-    MoveBy { distance: i32 },
     Speed(i32),
     Torque(i32),
 }
@@ -286,7 +285,6 @@ impl GivenAxisCommand {
                 });
                 Is::MoveTo(proto::MoveTo { position, direction: direction.map(i32::from) })
             }
-            GivenAxisCommand::MoveBy { distance } => Is::MoveBy(proto::MoveBy { distance }),
             GivenAxisCommand::Speed(speed) => Is::Speed(speed),
             GivenAxisCommand::Torque(torque) => Is::Torque(torque),
         };
@@ -456,7 +454,6 @@ mod tests {
         };
         assert_eq!(command(r#""enable""#), Is::Enable(Nothing {}));
         assert_eq!(command(r#""reset_fault""#), Is::ResetFault(Nothing {}));
-        assert_eq!(command(r#"{"move_by":{"distance":-5}}"#), Is::MoveBy(proto::MoveBy { distance: -5 }));
         assert_eq!(command(r#"{"speed":7}"#), Is::Speed(7));
         let to = proto::MoveTo { position: 9, direction: Some(Direction::Negative.into()) };
         assert_eq!(command(r#"{"move_to":{"position":9,"direction":"negative"}}"#), Is::MoveTo(to));

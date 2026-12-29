@@ -448,7 +448,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
     // other axis they are read-only and hold none.
     for settings in &move_settings {
         let axis = usize::from(settings.axis);
-        let takes_moves = kept[axis].features.contains(&AxisFeature::Positioning);
+        let of_a_move = [AxisFeature::Positioning, AxisFeature::RelativePositioning];
+        let takes_moves = kept[axis].features.iter().any(|feature| of_a_move.contains(feature));
         let parts = [
             (settings.speed, Quantity::Speed),
             (settings.acceleration, Quantity::Acceleration),

@@ -24,6 +24,6 @@ Not covered:
 - A drive fault while the circuit is open is only covered by a unit test.
 - A drive that does not report the circuit state (`0x60FD` not mapped) can still get stuck. The drive on this machine does report it.
 
-The ECOMODUL (light lift) does not have this bug. Its driver stops with Quick Stop and never sends Halt, and its axes go to Fault when the circuit opens, also when it opens while they brake for a stop (tested). After that test, fault resets up to 60 seconds after the circuit closed did not clear the fault (`0x5442`). After a server restart and opening and closing the circuit once more, one fault reset did. Which of the two is needed is not known; this is separate from this PR.
+The ECOMODUL (light lift) does not have this bug. Its driver stops with Quick Stop and never sends Halt, and its axes go to Fault when the circuit opens, also when it opens while they brake for a stop (tested). The test did show a separate problem: the lift's fault reset (`0x80` for one 10 ms cycle) usually does not clear the resulting fault (`0x5442`). Held for 200 ms, it cleared the fault both times. That needs its own fix in the ECOMODUL driver.
 
 After the circuit opens, the sled always has to be homed again, also after a stopped move.

@@ -209,9 +209,10 @@ impl Core {
     }
 
     /// A value written to a target, as the target's owner takes it. A command its axis does not
-    /// have is rejected, and so is a move with a direction on an axis that is not rotary. A value outside the target's limits is rejected; so is one its conversion refuses, and one that is outside
-    /// the limits of the target's driver once converted. A move by a distance comes out as the
-    /// move to the position it ends at, and that position is held to the same limits.
+    /// have is rejected, and so is a move with a direction on an axis that is not rotary. A
+    /// value outside the target's limits is rejected; so is one its conversion refuses, and one
+    /// that is outside the limits of the target's driver once converted. A move by a distance
+    /// is held to the positions a move to where it ends is held to.
     pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
         let of = &self.targets[usize::from(target)];
         if let Value::AxisCommand(command) = &value
@@ -226,6 +227,11 @@ impl Core {
             return Err(Reason::Axis(AxisRefusal::NotRotary));
         }
         within(&of.limits, &value)?;
+        if let Value::AxisCommand(by @ AxisCommand::MoveBy { .. }) = value {
+            let position = self.move_end(target, by).ok_or(Reason::OutOfRange)?;
+            let to_its_end = AxisCommand::MoveTo { position, direction: None };
+            within(&of.limits, &Value::AxisCommand(to_its_end))?;
+        }
         let Some((conversion, device_limits)) = &of.conversion else {
             return Ok(value);
         };
@@ -236,9 +242,10 @@ impl Core {
 
     /// Where a command would have an axis's move end, in the axis's unit: the position of a
     /// move to one, and for a move by a distance that far from where the axis's last move
-    /// ends, or from where the axis stands where it has no such end. On a rotary axis it is a
-    /// place of the turn. `None` for a command that is no such move, and for an end beyond
-    /// what a position holds.
+    /// ends, or from where the axis stands where it has no such end, which is where the port
+    /// says such a move starts whichever drive makes it. On a rotary axis it is a place of
+    /// the turn. `None` for a command that is no such move, and for an end beyond what a
+    /// position holds.
     pub fn move_end(&self, axis: TargetId, command: AxisCommand) -> Option<i32> {
         let end = match command {
             AxisCommand::MoveTo { position, .. } => position,
@@ -348,9 +355,13 @@ impl Core {
             other => other,
         };
         let move_rates = match value {
-            Value::AxisCommand(AxisCommand::MoveTo { .. }) => Some(self.move_rates(target)?),
+            Value::AxisCommand(AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. }) => {
+                Some(self.move_rates(target)?)
+            }
             _ => None,
         };
+        // In the device's values, as the command is by now.
+        let by_starts_at = self.axis_of_device(target).map(|axis| axis.move_by_starts_at());
         let Binding { owner, local } = self.targets[usize::from(target)].binding;
         match owner {
             Owner::Device(device) => {
@@ -373,10 +384,14 @@ impl Core {
                     let of = &mut self.targets[usize::from(target)];
                     // A drive that starts over after every turn ends within the turn.
                     let turn = of.turn;
+                    let within_turn = |position: i32| {
+                        turn.map_or(position, |turn| position.rem_euclid(turn))
+                    };
                     of.end = match command {
-                        AxisCommand::MoveTo { position, .. } => {
-                            Some(turn.map_or(position, |turn| position.rem_euclid(turn)))
-                        }
+                        AxisCommand::MoveTo { position, .. } => Some(within_turn(position)),
+                        AxisCommand::MoveBy { distance } => by_starts_at
+                            .and_then(|from| from.checked_add(distance))
+                            .map(within_turn),
                         // A held move still ends where it was going.
                         AxisCommand::Hold | AxisCommand::Resume => of.end,
                         _ => None,
@@ -425,7 +440,8 @@ impl Io {
     /// of a move to one; for a move by a distance, that far from where the axis's last move
     /// ends, or from where the axis stands where it has no such end; a place of the turn on a
     /// rotary axis. `None` for a command that is no such move, and for an end beyond what a
-    /// position holds, which the cycle rejects.
+    /// position holds, which the cycle rejects. An `on_command` function is asked before the
+    /// cycle looks whether the axis takes a move by a distance at all.
     pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<i32> {
         self.core.borrow().move_end(axis.0, command)
     }

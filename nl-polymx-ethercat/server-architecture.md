@@ -1411,8 +1411,12 @@ An axis that has a setup in the file is not configured in code as well: the star
   given before the drive took the move before it is rejected as busy. Every axis driver passes one test of
   this rule, with arbitrary moves at arbitrary moments. An axis whose
   travel is not stated has none, and the start refuses a travel whose upper limit is not above its lower. No driver brings a highest speed of its own.
-- **A move by a distance** starts from where the axis's last move ends. The cycle works out its position, so
-  every drive does it the same way.
+- **A move by a distance** (`MoveBy`) starts from where the axis's last move ends, or from where the axis
+  stands where it has no such end. Only an axis that states `RelativePositioning` takes it: one whose drive
+  makes such a move itself. Neither driver of the draft states it, so both PolyMX drives and the light lift
+  reject one, and a client reads `move_end` or `position` and gives a `MoveTo`. Nothing works out a position
+  for a drive that cannot. For a driver that states it, the cycle scales the distance, holds the move's end
+  to the axis's positions, gives it the axis's two settings and keeps where it ends.
 - **A rotary axis** starts its position over after every turn. A move to a position names the way round, or
   goes the shorter way; a move by a distance turns that far. Only a drive that starts its own position over
   has one.
@@ -1428,10 +1432,10 @@ An axis that has a setup in the file is not configured in code as well: the star
   signal that its drive's driver defines, as are the switches an axis is wired to on the lights' drive;
   the drive's table refuses them.
 - **Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold and resume a
-  move.** A hold brakes the axis and keeps its `MoveTo` or `MoveBy`; a resume goes on to the same
+  move.** A hold brakes the axis and keeps its move; a resume goes on to the same
   target. A homing and a followed speed or torque cannot be held: a hold is refused there, as where nothing
   is under way. The other commands belong to a feature, which a drive may lack:
-  `Positioning` (`MoveTo`, `MoveBy`), `Speed` and `Torque`. An axis offers the features its driver has, or of
+  `Positioning` (`MoveTo`), `RelativePositioning` (`MoveBy`), `Speed` and `Torque`. An axis offers the features its driver has, or of
   those the ones its machine states (`features`). The start refuses a stated feature the driver lacks, a list
   that names none, and a function block that needs a feature its axis does not offer. A command of a feature
   an axis does not offer is rejected by the cycle before the driver sees it, the same way on every drive.

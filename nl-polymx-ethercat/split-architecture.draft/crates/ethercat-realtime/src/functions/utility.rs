@@ -482,16 +482,11 @@ impl MoveProfileSignals {
                 return Err(Refusal("a speed change could not be made; home the axis"));
             }
         }
-        let end = match (command, reading) {
-            (AxisCommand::MoveTo { position, .. }, Some(_)) => Some(position),
-            (AxisCommand::MoveBy { distance }, Some(axis)) => {
-                axis.move_by_starts_at().checked_add(distance)
-            }
-            _ => None,
-        };
-        if armed == 0 || command.feature() != Some(AxisFeature::Positioning) {
+        let a_move = matches!(command, AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. });
+        if armed == 0 || !a_move {
             return Ok(());
         }
+        let end = io.move_end(self.moved, command);
         if moving {
             return Err(under_way);
         }

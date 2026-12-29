@@ -889,11 +889,7 @@ fn each_axis_is_described_with_the_travel_and_the_highest_speeds_the_machine_sta
     }
 }
 
-// -- moves by a distance --
-
-fn move_by(distance: i32) -> AxisCommand {
-    AxisCommand::MoveBy { distance }
-}
+// -- where a move ends --
 
 /// Commands axis `number` and steps until the move has ended.
 fn moved(rig: &mut Rig, number: usize, to: AxisCommand) {
@@ -902,25 +898,25 @@ fn moved(rig: &mut Rig, number: usize, to: AxisCommand) {
 }
 
 #[test]
-fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended() {
+fn a_move_by_a_distance_is_rejected_as_no_command_of_the_axis_and_the_axis_stays_where_it_is() {
     let mut rig = homed();
     moved(&mut rig, 1, move_to(30_000));
+    let by = AxisCommand::MoveBy { distance: 20_000 };
+    let description = &rig.port.description;
+    let light = &description.targets[usize::from(description.target(LIGHT[0]).unwrap())];
+    assert!(!light.features.contains(&by.feature().unwrap()));
+    assert_eq!(command(&mut rig, 1, by), Some(Outcome::Rejected(Reason::NoSuchCommand)));
+    rig.steps(20);
+    assert_eq!(module(&rig, |m| m.position(1)), 30_000);
     assert_eq!(axis(&rig, 1).target, Some(30_000));
-    moved(&mut rig, 1, move_by(20_000));
-    assert_eq!(module(&rig, |m| m.position(1)), 50_000);
-    assert_eq!(axis(&rig, 1).target, Some(50_000));
-    assert_eq!(axis(&rig, 2).target, None, "the other axis took no move");
 }
 
 #[test]
-fn after_a_stop_a_move_by_a_distance_starts_from_where_the_axis_stands() {
+fn a_stop_forgets_where_the_move_it_ended_was_going() {
     let mut rig = moving();
     assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
     rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
     assert_eq!(axis(&rig, 1).target, None);
-    let stopped_at = module(&rig, |m| m.position(1));
-    moved(&mut rig, 1, move_by(10_000));
-    assert_eq!(module(&rig, |m| m.position(1)), stopped_at + 10_000);
 }
 
 #[test]
@@ -930,18 +926,6 @@ fn switching_the_power_stage_off_forgets_where_the_last_move_ended() {
     assert_eq!(command(&mut rig, 1, AxisCommand::Disable), Some(Outcome::Applied));
     rig.step();
     assert_eq!(axis(&rig, 1).target, None);
-}
-
-#[test]
-fn a_move_by_a_distance_that_ends_outside_the_travel_is_rejected_as_out_of_range() {
-    let mut rig = homed();
-    moved(&mut rig, 1, move_to(30_000));
-    let left = i32::try_from(TRAVEL.max.unwrap()).unwrap() - 30_000;
-    assert_eq!(
-        command(&mut rig, 1, move_by(left + 1)),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
-    assert_eq!(command(&mut rig, 1, move_by(left)), Some(Outcome::Applied));
 }
 
 // -- a speed and a torque to follow --

@@ -738,11 +738,17 @@ function axisWidget(scoped, axis) {
     }));
   }
   const step = el('input', { class: 'num narrow', type: 'number', min: 1, step: 1, value: Math.max(1, 10 ** Math.floor(Math.log10(span / 20))), 'aria-label': `The size of a step of ${axis.name}` });
+  // A step is a move to a position the page works out, since an axis need not take a move by
+  // a distance: that far from where the axis's move ends, or from where the axis stands where
+  // it has no such end.
+  const measuredNow = (target) => (target && known(target.name) ? valueOf(target.name).measurement : null);
   const by = (sign) => el('button', {
     class: 'btn', type: 'button', text: sign > 0 ? '+ step' : '− step', disabled: !may,
     onclick: () => {
       const distance = sign * Math.max(1, Math.round(Number(step.value) || 1));
-      give([{ target: axis.name, value: { axis_command: { move_by: { distance } } } }], feedback, `${axis.name} ← move by ${whole(distance)}`);
+      const from = measuredNow(the('move_end')) ?? measuredNow(position);
+      if (from === null) show(feedback, 'failed', '✗ where the axis is is not known');
+      else moveTo(axis, Math.round(from) + distance, feedback);
     },
   });
   const setting = (key, label) => {

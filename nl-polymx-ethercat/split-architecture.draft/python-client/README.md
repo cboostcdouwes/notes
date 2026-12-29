@@ -48,6 +48,9 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
   an axis its state as a word, a safety block a `SafetyBlock`. The words are the interface's own
   names without their prefix, in lower case. An axis command is made by `axis(...)` with its name
   in the interface.
+- **A move by a distance** (`axis("move_by", distance=...)`) is taken only by an axis whose
+  description lists the feature for it. For any other axis the program reads the axis's
+  `move_end` part, or its `position` where that holds none, and gives a `move_to`.
 - **A reading that never was read** has `fresh_at` `None` and must not be shown as a reading.
 - **A group stops at its first rejection.** `command` gives several commands to one cycle;
   `Rejected.command` and `.target` say which one was rejected, the ones before it stay applied,

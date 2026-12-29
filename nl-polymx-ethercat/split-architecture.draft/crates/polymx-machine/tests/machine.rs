@@ -1347,18 +1347,15 @@ async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height
 }
 
 #[tokio::test]
-async fn a_move_of_the_light_lift_by_a_distance_ends_with_both_lights_at_the_lifts_height() {
+async fn a_move_by_a_distance_is_no_command_of_the_light_lift_and_no_light_moves() {
     let mut machine = with_the_lift().homed().await;
-    // The second light stands elsewhere, sent there by itself.
-    assert_eq!(machine.outcome(LIGHTS[1], light_to(LIGHT_HEIGHT_UM / 2)).await, Outcome::Applied);
-    machine.until("the second light stands", |machine| {
-        machine.height(LIGHTS[1]) == Some(f64::from(LIGHT_HEIGHT_UM / 2)) && machine.state(LIGHT_LIFT) == AxisState::Idle
-    });
-    let from = machine.height(LIGHTS[0]).expect("the first light's height is known");
+    let stood_at = LIGHTS.map(|light| machine.height(light));
     let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM };
-    assert_eq!(machine.outcome(LIGHT_LIFT, by).await, Outcome::Applied);
-    let height = from + f64::from(LIGHT_HEIGHT_UM);
-    machine.until("both lights stand at the lift's height", |machine| machine.stands_at(height));
+    assert!(!machine.described(LIGHT_LIFT).features.contains(&by.feature().unwrap()));
+    assert_eq!(machine.outcome(LIGHT_LIFT, by).await, Outcome::Rejected(Reason::NoSuchCommand));
+    std::thread::sleep(5 * machine.clients.description().period);
+    assert_eq!(machine.state(LIGHT_LIFT), AxisState::Idle);
+    assert_eq!(LIGHTS.map(|light| machine.height(light)), stood_at);
     machine.stop();
 }
 

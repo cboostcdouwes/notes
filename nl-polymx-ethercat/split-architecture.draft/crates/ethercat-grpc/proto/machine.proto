@@ -116,6 +116,8 @@ enum AxisFeature {
   AXIS_FEATURE_POSITIONING = 1;
   AXIS_FEATURE_SPEED = 2;
   AXIS_FEATURE_TORQUE = 3;
+  // The axis takes a move by a distance (`MoveBy`): its drive makes such a move itself.
+  AXIS_FEATURE_RELATIVE_POSITIONING = 4;
 }
 
 // The bounds of one quantity, both included. A side that is absent is not bounded.
@@ -230,6 +232,10 @@ enum Direction {
   DIRECTION_NEGATIVE = 3;
 }
 
+// A move by a distance, from where the axis's last move ends (`<axis>.move_end`), or from its
+// position where it has no such end. Only an axis that lists
+// `AXIS_FEATURE_RELATIVE_POSITIONING` takes it; a client of any other axis reads those two
+// parts and gives a `MoveTo`.
 message MoveBy {
   sint32 distance = 1;
 }

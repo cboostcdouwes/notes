@@ -41,9 +41,6 @@ impl Factory for Having {
     }
 }
 
-/// What the driver answers to a move by a distance that reaches it.
-const UNRESOLVED: Reason = Reason::Device("unresolved");
-
 impl Device for Having {
     fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
@@ -53,11 +50,8 @@ impl Device for Having {
 
     fn decode(&mut self, _inputs: &[u8], _io: &mut DeviceIo) {}
 
-    fn apply(&mut self, _target: Local, value: Value, _io: &mut DeviceIo) -> Result<(), Reason> {
-        match value {
-            Value::AxisCommand(AxisCommand::MoveBy { .. }) => Err(UNRESOLVED),
-            _ => Ok(()),
-        }
+    fn apply(&mut self, _target: Local, _value: Value, _io: &mut DeviceIo) -> Result<(), Reason> {
+        Ok(())
     }
 }
 
@@ -268,9 +262,10 @@ fn every_axis_can_be_switched_on_and_off_homed_stopped_held_and_reset_whatever_i
 }
 
 #[test]
-fn a_move_by_a_distance_reaches_the_driver_as_a_move_to_a_position() {
+fn a_move_by_a_distance_is_rejected_on_an_axis_whose_driver_only_moves_to_positions() {
     let mut rig = start(&[Positioning], &[]).unwrap();
-    assert_eq!(outcome(&mut rig, MOVE_BY), Some(Outcome::Applied));
+    assert_eq!(outcome(&mut rig, MOVE_BY), LACKED);
+    assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
 }
 
 #[test]
@@ -301,7 +296,6 @@ fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written()
         let mut rig = start_stating(&[Positioning], &[], &[(stated, 100)]).unwrap();
         let refused = Some(Outcome::Rejected(Reason::Axis(refusal)));
         assert_eq!(outcome(&mut rig, MOVE_TO), refused, "{unset}");
-        assert_eq!(outcome(&mut rig, MOVE_BY), refused, "{unset}");
         assert_eq!(rig.command(&setting(unset), Value::Number(5)), Some(Outcome::Applied));
         assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied), "{unset}");
     }

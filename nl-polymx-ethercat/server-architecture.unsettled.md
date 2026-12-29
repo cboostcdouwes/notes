@@ -68,6 +68,11 @@ Nothing open.
 - The iX7NH's declared torque limit is written to 0x6072, which the manual states as the limit where the
   drive's torque limit select (0x2110) is 0 or 1. The drive's default is 2, for which the manual does not
   say that 0x6072 applies; the driver leaves the select as stored.
+- A fault reset is sent for one period. Measured on the machine with 0.0.5 on 2026-12-29: on the ECOMODUL a
+  reset held for one 10 ms period cleared the fault in 2 of 14 tries, and held for 200 ms in 2 of 2. The
+  draft has the same one-period pulse for both drives (`ethercat-devices-axis/src/power.rs`), and its
+  simulated ECOMODUL clears on any rising edge, so no test catches it. Proposed, not decided: hold the reset
+  until the drive leaves the fault, up to a time limit.
 - The ECOMODUL declares no torque limit and writes no maximum current.
 - The iX7NH's `stopper.torque` is still in steps of 0.1 % beside a torque in percent; its limit switches
   are keys of the drive's table where the ECOMODUL's are on the axis's signal.
@@ -79,6 +84,7 @@ Nothing open.
 
 ### Decided, not built
 
+- A move by a distance is such a feature already (`RelativePositioning`, 2026-12-29), stated by no driver.
 - **Hold as a stated feature** (you, 2026-12-29: a drive is not described as offering what its hardware does
   not; "Wait for the test"). The ECOMODUL has no hold of its own, since each of its Halt options switches
   the power stage off; the draft's driver brakes with Quick Stop and gives the remembered move again. After

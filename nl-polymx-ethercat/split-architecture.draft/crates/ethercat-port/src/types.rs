@@ -304,8 +304,8 @@ impl Value {
 
     /// Calls `each` for every quantity this value commands: a number, the position of an
     /// axis's move, and the speed or torque an axis is to follow. A move by a distance commands
-    /// no position until the cycle has worked it out. A speed the axis is to follow counts by
-    /// its size, either way round.
+    /// no position by itself: where it ends depends on where the axis is. A speed the axis is
+    /// to follow counts by its size, either way round.
     pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
         match *self {
             Value::AxisCommand(AxisCommand::MoveTo { position, .. }) => {
@@ -388,7 +388,9 @@ pub enum AxisCommand {
     },
     /// A move by a distance in the target's unit, from where the axis's last move ends
     /// ([`axis_part::MOVE_END`]), or from its position where it has no such end. Made as
-    /// `MoveTo` is. The cycle works out the position; a drive's driver gets a `MoveTo`.
+    /// `MoveTo` is, and held to the same positions. Only an axis whose drive moves by a
+    /// distance itself takes it ([`AxisFeature::RelativePositioning`]): nothing works out a
+    /// position for a drive that does not, so a client of such an axis gives a `MoveTo`.
     MoveBy { distance: i32 },
     /// Go at a speed, in the target's unit per second, its sign the direction, until another
     /// command. Made to be given anew in any period: the axis follows the last one given, and
@@ -414,12 +416,14 @@ pub enum AxisCommand {
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 #[non_exhaustive]
 pub enum AxisFeature {
-    /// A move to a position or by a distance.
+    /// A move to a position.
     Positioning,
     /// Following a speed.
     Speed,
     /// Following a torque.
     Torque,
+    /// A move by a distance, which the drive makes itself.
+    RelativePositioning,
 }
 
 impl AxisCommand {
@@ -433,9 +437,8 @@ impl AxisCommand {
             | AxisCommand::Hold
             | AxisCommand::Resume
             | AxisCommand::ResetFault => None,
-            AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. } => {
-                Some(AxisFeature::Positioning)
-            }
+            AxisCommand::MoveTo { .. } => Some(AxisFeature::Positioning),
+            AxisCommand::MoveBy { .. } => Some(AxisFeature::RelativePositioning),
             AxisCommand::Speed { .. } => Some(AxisFeature::Speed),
             AxisCommand::Torque { .. } => Some(AxisFeature::Torque),
         }
@@ -836,5 +839,16 @@ mod tests {
         assert_eq!(quantities(to), [(Quantity::Position, 20)]);
         assert_eq!(quantities(AxisCommand::MoveBy { distance: 20 }), []);
         assert_eq!(quantities(AxisCommand::Stop), []);
+    }
+
+    #[test]
+    fn a_move_by_a_distance_needs_a_feature_of_its_own_and_not_that_of_a_move_to_a_position() {
+        let to = AxisCommand::MoveTo {
+            position: 20,
+            direction: None,
+        };
+        assert_eq!(to.feature(), Some(AxisFeature::Positioning));
+        let by = AxisCommand::MoveBy { distance: 20 };
+        assert_eq!(by.feature(), Some(AxisFeature::RelativePositioning));
     }
 }

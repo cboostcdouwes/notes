@@ -45,11 +45,10 @@ pub fn light_lift(config: &mut Config, file: &Machine) -> Vec<Box<dyn FrontTarge
     let lights = LIGHTS.map(|light| config.axis(light).id());
     let part = |config: &mut Config, light: usize, part: &str| config.target(&format!("{}.{part}", LIGHTS[light]));
     let first_position = part(config, 0, axis_part::POSITION);
-    let first_move_end = part(config, 0, axis_part::MOVE_END);
     let lift = config.targets().len() as TargetId;
     let second_higher_by = keys.second_light_higher_by;
     let mut targets: Vec<Box<dyn FrontTarget>> = vec![
-        Box::new(LightLift { lights, first_position, first_move_end, second_higher_by }),
+        Box::new(LightLift { lights, second_higher_by }),
         Box::new(LightLiftHeight { lift, first_position, lights, second_higher_by }),
     ];
     for setting in [axis_part::MOVE_SPEED, axis_part::MOVE_ACCELERATION] {
@@ -76,17 +75,7 @@ fn travel(lights: [TargetId; 2], second_higher_by: i32, machine: &Description) -
 /// light's; the second light stands `second_higher_by` above that.
 struct LightLift {
     lights: [TargetId; 2],
-    /// The first light's position and the end of its move: where a move by a distance starts.
-    first_position: TargetId,
-    first_move_end: TargetId,
     second_higher_by: i32,
-}
-
-fn measured(readings: &[Reading], target: TargetId) -> Option<f64> {
-    match readings.get(usize::from(target))?.value {
-        Value::Measurement(measured) => measured,
-        _ => None,
-    }
 }
 
 impl LightLift {
@@ -145,15 +134,6 @@ impl FrontTarget for LightLift {
         let both = || Ok(self.lights.map(|light| (light, value)).into());
         match value.axis_command()? {
             AxisCommand::MoveTo { position, direction: None } => self.to(position, machine),
-            // Both lights end at the lift's one height: the distance counts from where the
-            // first light's move ends, or from where it stands.
-            AxisCommand::MoveBy { distance } => {
-                let from = measured(readings, self.first_move_end)
-                    .or_else(|| measured(readings, self.first_position))
-                    .ok_or(Reason::NotExchanging)?;
-                let position = (from.round() as i64).checked_add(distance.into());
-                self.to(position.and_then(|to| i32::try_from(to).ok()).ok_or(Reason::OutOfRange)?, machine)
-            }
             // Only a light in a fault takes a reset: the other would refuse it, and the lift
             // with it.
             AxisCommand::ResetFault => {
@@ -170,10 +150,12 @@ impl FrontTarget for LightLift {
             | AxisCommand::Stop
             | AxisCommand::Hold
             | AxisCommand::Resume => both(),
-            // A way round is for a rotary axis; a speed or a torque to follow is not a lift's.
-            AxisCommand::MoveTo { .. } | AxisCommand::Speed { .. } | AxisCommand::Torque { .. } => {
-                Err(Reason::NoSuchCommand)
-            }
+            // A way round is for a rotary axis; a speed or a torque to follow is not a lift's,
+            // and neither light's drive moves by a distance.
+            AxisCommand::MoveTo { .. }
+            | AxisCommand::MoveBy { .. }
+            | AxisCommand::Speed { .. }
+            | AxisCommand::Torque { .. } => Err(Reason::NoSuchCommand),
         }
     }
 

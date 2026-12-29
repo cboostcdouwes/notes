@@ -1651,7 +1651,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_by_a_distance_the_cycle_did_not_work_out_is_refused() {
+    fn a_move_by_a_distance_is_no_command_of_this_drive() {
         let config = AxisConfig {
             positive_limit: None,
             negative_limit: None,

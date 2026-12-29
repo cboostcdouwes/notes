@@ -685,6 +685,13 @@ fn a_feature_in_a_machine_file_that_is_none_is_refused_with_the_signals_name_and
 }
 
 #[test]
+fn a_move_by_a_distance_stated_in_a_machine_file_for_this_drive_stops_the_start() {
+    let by = AxisCommand::MoveBy { distance: 1 }.feature().unwrap();
+    let word = toml::Value::try_from(by).unwrap().to_string();
+    refused_before_the_bus(with_the_files_setup(&offering(&format!("[{word}]"))));
+}
+
+#[test]
 fn features_in_a_machine_file_that_name_none_stop_the_start() {
     refused_before_the_bus(with_the_files_setup(&offering("[]")));
 }
@@ -1200,6 +1207,16 @@ fn a_move_with_a_speed_change_changes_speed_at_its_position_and_reaches_the_targ
     assert!(before <= 50, "{before}");
     assert!(after > 150, "{after}");
     assert_eq!(rig.reading(&of_the_changes("failed")).value, Value::Digital(false));
+}
+
+#[test]
+fn a_move_by_a_distance_with_speed_changes_is_judged_by_where_it_would_end() {
+    let mut rig = with_speed_changes();
+    let short = move_with_changes(&mut rig, move_by(50, 50), &[(100, 200)]);
+    assert!(matches!(short, Some(Outcome::Rejected(Reason::Refused { .. }))), "{short:?}");
+    // With its changes on the way the block lets it through to the axis, which has no such
+    // command.
+    assert_eq!(move_with_changes(&mut rig, move_by(300, 50), &[(100, 200)]), LACKED);
 }
 
 #[test]
@@ -1838,7 +1855,7 @@ fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_s
     assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
 }
 
-// -- moves by a distance --
+// -- where a move ends --
 
 /// The slide homed, commanded in the drive's units.
 fn homed_in_device_values() -> Rig {
@@ -1863,10 +1880,6 @@ fn to_uu(position: i32) -> Given {
         position,
         direction: None,
     })
-}
-
-fn by_uu(distance: i32) -> Given {
-    in_uu(AxisCommand::MoveBy { distance })
 }
 
 fn move_by(distance: i32, speed: u32) -> Given {
@@ -1906,37 +1919,21 @@ fn a_guard_that_holds_the_axis_to_positions_sees_where_a_move_ends_however_it_is
     let refused = |outcome| matches!(outcome, Some(Outcome::Rejected(Reason::Refused { .. })));
     assert!(refused(command(&mut rig, move_to(REACH_MM + 1, 100))));
     assert!(refused(command(&mut rig, move_by(REACH_MM - STANDS_AT_MM + 1, 100))));
-    assert_eq!(
-        command(&mut rig, move_by(REACH_MM - STANDS_AT_MM, 100)),
-        Some(Outcome::Applied)
-    );
+    // Within the reach the guard lets it through to the axis, which has no such command.
+    assert_eq!(command(&mut rig, move_by(REACH_MM - STANDS_AT_MM, 100)), LACKED);
 }
 
-#[test]
-fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended() {
-    let mut rig = homed_in_device_values();
-    let first = 120 * UU_PER_MM;
-    moved(&mut rig, to_uu(first));
-    assert_eq!(axis(&rig).target, Some(first));
-    let distance = 30 * UU_PER_MM;
-    moved(&mut rig, by_uu(distance));
-    assert_eq!(drive(&rig, |drive| drive.position_uu()), first + distance);
-    assert_eq!(axis(&rig).target, Some(first + distance));
-}
+const LACKED: Option<Outcome> = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
 #[test]
-fn after_a_stop_a_move_by_a_distance_starts_from_where_the_axis_stands() {
-    let mut rig = homed_in_device_values();
-    assert_eq!(command(&mut rig, to_uu(300 * UU_PER_MM)), Some(Outcome::Applied));
-    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed > 0);
-    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
-    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
-    assert_eq!(axis(&rig).target, None);
-
-    let stopped_at = drive(&rig, |drive| drive.position_uu());
-    let distance = 20 * UU_PER_MM;
-    moved(&mut rig, by_uu(distance));
-    assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at + distance);
+fn a_move_by_a_distance_is_rejected_as_no_command_of_the_axis_and_the_axis_stays_where_it_is() {
+    let mut rig = homed();
+    moved(&mut rig, move_to(120, 100));
+    assert!(!features(&rig).contains(&move_by(30, 100).command.feature().unwrap()));
+    assert_eq!(command(&mut rig, move_by(30, 100)), LACKED);
+    rig.steps(20);
+    assert_eq!(drive(&rig, |drive| drive.position_uu()), 120 * UU_PER_MM);
+    assert_eq!((axis(&rig).state, axis(&rig).target), (AxisState::Idle, Some(120)));
 }
 
 #[test]
@@ -1946,43 +1943,6 @@ fn a_fault_forgets_where_the_last_move_ended() {
     drive(&rig, |drive| drive.inject_fault(0x21));
     rig.step();
     assert_eq!(axis(&rig).target, None);
-}
-
-#[test]
-fn a_move_by_a_distance_is_taken_in_the_conversions_unit() {
-    let mut rig = homed();
-    moved(&mut rig, move_to(120, 100));
-    moved(&mut rig, move_by(30, 100));
-    assert_eq!(drive(&rig, |drive| drive.position_uu()), 150 * UU_PER_MM);
-    assert_eq!((axis(&rig).position, axis(&rig).target), (150, Some(150)));
-}
-
-#[test]
-fn a_move_by_a_distance_that_ends_outside_the_travel_is_rejected_as_out_of_range() {
-    let travel = TRAVEL_MM.max.unwrap() - TRAVEL_MM.min.unwrap();
-    let beyond_mm = i32::try_from(travel).unwrap() + 1;
-    let mut in_mm = homed();
-    moved(&mut in_mm, move_to(TRAVEL_MM.min.unwrap().try_into().unwrap(), 100));
-    let mut in_uu = homed_in_device_values();
-    moved(&mut in_uu, to_uu(travel_uu().min.unwrap().try_into().unwrap()));
-    let cases = [
-        (&mut in_mm, move_by(beyond_mm, 100), move_by(beyond_mm - 1, 100)),
-        (&mut in_uu, by_uu(beyond_mm * UU_PER_MM), by_uu((beyond_mm - 1) * UU_PER_MM)),
-    ];
-    for (rig, beyond, within) in cases {
-        assert_eq!(command(rig, beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
-        assert_eq!(command(rig, within), Some(Outcome::Applied));
-    }
-}
-
-#[test]
-fn a_move_by_a_distance_above_the_speed_limit_is_rejected_as_out_of_range() {
-    let mut rig = homed();
-    let speed = u32::try_from(limits(&rig, Quantity::Speed).max.unwrap()).unwrap();
-    assert_eq!(
-        command(&mut rig, move_by(30, speed + 1)),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
 }
 
 // -- a rotary axis --
@@ -2107,9 +2067,11 @@ fn on_a_rotary_axis_a_guard_sees_a_move_by_a_distance_end_at_a_place_of_the_turn
     });
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    moved(&mut rig, move_by(360 + 30, 300));
+    // The guard is asked before the axis, which takes no move by a distance.
+    assert_eq!(command(&mut rig, move_by(360 + 30, 300)), LACKED);
     assert_eq!(*seen.lock().unwrap(), Some(30));
-    moved(&mut rig, move_by(-40, 300));
+    moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
+    assert_eq!(command(&mut rig, move_by(-40, 300)), LACKED);
     assert_eq!(*seen.lock().unwrap(), Some(350));
 }
 
@@ -2126,29 +2088,20 @@ fn a_move_with_speed_changes_on_a_rotary_axis_stops_the_start() {
 }
 
 #[test]
-fn on_a_rotary_axis_a_move_by_more_than_a_turn_turns_that_far_and_the_shorter_way_back_crosses_zero()
-{
+fn on_a_rotary_axis_the_shorter_way_back_crosses_zero_after_more_than_a_turn() {
     let mut rig = rotary();
-    assert_eq!(turned(&mut rig, move_by(360 + 30, 300)), 360 + 30);
+    let on = |to| round(Direction::Positive, move_to(to, 300));
+    assert_eq!(turned(&mut rig, on(300)) + turned(&mut rig, on(30)), 360 + 30);
     assert_eq!(axis(&rig).position, 30);
     assert_eq!(turned(&mut rig, move_to(350, 300)), -40);
     assert_eq!(axis(&rig).position, 350);
 }
 
 #[test]
-fn after_a_move_past_zero_a_move_by_a_distance_starts_from_within_the_turn() {
-    let mut rig = rotary();
-    moved(&mut rig, round(Direction::Positive, move_to(300, 300)));
-    moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
-    assert_eq!(turned(&mut rig, move_by(20, 300)), 20);
-    assert_eq!(axis(&rig).position, 50);
-}
-
-#[test]
 fn the_position_of_a_drive_that_starts_over_stays_within_one_turn_however_far_the_axis_turns() {
     let mut rig = rotary();
-    for _ in 0..8 {
-        moved(&mut rig, move_by(100, 300));
+    for step in 1..=8 {
+        moved(&mut rig, round(Direction::Positive, move_to(step * 100 % 360, 300)));
         let position = drive(&rig, |drive| drive.position_uu());
         assert!((0..(TURN * UU) as i32).contains(&position), "{position}");
     }
@@ -2187,9 +2140,11 @@ fn a_move_is_refused_once_a_rotary_axis_reads_a_position_outside_one_turn() {
     let mut rig = started_with(table(), store_modulo);
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    moved(&mut rig, move_by(360 + 30, 300));
+    // Without its modulo the drive counts on past one turn.
+    moved(&mut rig, round(Direction::Positive, move_to(300, 300)));
+    moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
     assert_eq!(
-        command(&mut rig, move_by(10, 300)),
+        command(&mut rig, move_to(40, 300)),
         Some(Outcome::Rejected(Reason::Device("modulo_inactive")))
     );
 }

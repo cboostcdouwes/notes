@@ -179,3 +179,5 @@
 - [ ] Three tests still depend on real time or a thread's speed: `ethercat-frontend/tests/abstraction.rs`, two in `ethercat-machine-file/tests/runtime.rs`
 - [x] `server-architecture.md` is up to date with the builds of 2026-12-28 and 29 (its state before is `old/server-architecture.2026-12-28.md`)
 - [ ] After the rig test of the ECOMODUL's Quick Stop: hold as a stated feature of an axis, left out by the lights' driver (you, 2026-12-29)
+- [ ] Decide: the fault reset is a one-period pulse in the draft, which the ECOMODUL clears on only 2 of 14 times on the machine; proposal: hold it until the drive leaves the fault, up to a time limit
+- [ ] iX7NH on the rig: how long its fault reset must be held (0.0.5 sends one 10 ms cycle; the ECOMODUL needed 40 ms, fix/lift-fault-reset). Untried method, needs approval: safety circuit open, set bit 14 of 0x2034 over SDO (an open circuit then raises AL-17), restore the original value, time the reset; no motion, never send "save" (0x1010), about 100 trials (each alarm is an EEPROM write)

@@ -83,6 +83,7 @@ fn axis_feature(of: port::AxisFeature) -> proto::AxisFeature {
         port::AxisFeature::Positioning => proto::AxisFeature::Positioning,
         port::AxisFeature::Speed => proto::AxisFeature::Speed,
         port::AxisFeature::Torque => proto::AxisFeature::Torque,
+        port::AxisFeature::RelativePositioning => proto::AxisFeature::RelativePositioning,
         _ => proto::AxisFeature::Unspecified,
     }
 }

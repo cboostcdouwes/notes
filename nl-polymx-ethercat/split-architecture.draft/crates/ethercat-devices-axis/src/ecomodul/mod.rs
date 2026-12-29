@@ -2743,7 +2743,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_by_a_distance_the_cycle_did_not_work_out_is_refused() {
+    fn a_move_by_a_distance_is_no_command_of_this_drive() {
         let by = AxisCommand::MoveBy { distance: 10 };
         assert_eq!(homed().command(by), Err(Reason::NoSuchCommand));
     }

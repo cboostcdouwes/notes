@@ -247,8 +247,11 @@ pub struct Capabilities {
     pub keeps_reference: bool,
     /// What the driver can do with an axis beyond what every axis takes. The cycle rejects every
     /// command of another feature before it reaches the driver, and the start reports a problem
-    /// of the configuration where the machine uses the axis for one that is missing. A driver
-    /// with [`AxisFeature::Positioning`] gets a move by a distance as a move to a position.
+    /// of the configuration where the machine states one for the axis that is missing. A
+    /// driver states [`AxisFeature::RelativePositioning`] only where its drive moves by a
+    /// distance itself, from where its last move ends or from where it stands: it then gets
+    /// the distance in the drive's units, and the cycle has held the move's end to the
+    /// axis's positions.
     pub features: &'static [AxisFeature],
 }
 
@@ -370,8 +373,8 @@ impl DeviceIo<'_> {
         }
     }
 
-    /// In [`Device::apply`] of an axis's `MoveTo`: the speed and the acceleration to make the
-    /// move with. `None` in every other call.
+    /// In [`Device::apply`] of an axis's move, to a position or by a distance: the speed and
+    /// the acceleration to make the move with. `None` in every other call.
     pub fn move_rates(&self) -> Option<MoveRates> {
         self.move_rates
     }

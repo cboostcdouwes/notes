@@ -22,8 +22,8 @@ pub enum AxisMode {
     Linear,
     /// The axis's position starts over after every turn, so a position is one place of the
     /// turn: a rotary table. Its position reads from zero up to the turn; a move to a position goes there the
-    /// way round the move says ([`AxisCommand::MoveTo`]), and a move by a distance goes that far,
-    /// however many turns that is. `turn` is one turn in the unit the axis is shown in: 360
+    /// way round the move says ([`AxisCommand::MoveTo`]), and a move by a distance, where the
+    /// axis takes one, goes that far, however many turns that is. `turn` is one turn in the unit the axis is shown in: 360
     /// where that is a degree.
     ///
     /// Only a drive that starts its own position over after every turn has one: its driver
@@ -104,7 +104,7 @@ impl AxisScale {
         }
     }
 
-    /// A position in units, as the drive takes it.
+    /// A position, a distance or a speed in units, as the drive takes it.
     fn position(&self, position: i64) -> Result<i32, Reason> {
         i32::try_from(self.scale.to_device(position)).map_err(|_| Reason::OutOfRange)
     }
@@ -146,8 +146,8 @@ impl AxisScale {
     }
 
     /// A command with an amount in it, as the drive takes it; every other command as it is.
-    /// `now` is the drive's last reading, in the drive's values: a move by a distance and a
-    /// rotary move start from there.
+    /// `now` is the drive's last reading, in the drive's values: a rotary move starts from
+    /// there.
     pub fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason> {
         let to = |position: i64| -> Result<AxisCommand, Reason> {
             Ok(AxisCommand::MoveTo {
@@ -178,9 +178,9 @@ impl AxisScale {
                     to(from + distance)
                 }
             },
-            AxisCommand::MoveBy { distance } => {
-                to(counted(now.move_by_starts_at()) + i64::from(distance))
-            }
+            AxisCommand::MoveBy { distance } => Ok(AxisCommand::MoveBy {
+                distance: self.position(distance.into())?,
+            }),
             AxisCommand::Speed { speed } => Ok(AxisCommand::Speed {
                 speed: self.position(speed.into())?,
             }),
@@ -321,18 +321,14 @@ mod tests {
     }
 
     #[test]
-    fn a_move_by_a_distance_ends_that_far_from_where_the_last_move_ended_not_from_where_the_axis_stands()
-    {
+    fn a_distance_to_move_by_reaches_the_drive_scaled_with_its_sign_and_no_position_is_made_of_it() {
+        let by = |distance| AxisCommand::MoveBy { distance };
         let now = standing_at(1040, Some(1000));
-        let by = AxisScale::in_the_drives_units().command(AxisCommand::MoveBy { distance: -300 }, &now);
-        assert_eq!(by, Ok(move_to(700)));
-    }
-
-    #[test]
-    fn a_move_by_a_distance_that_ends_beyond_what_a_position_holds_is_out_of_range() {
-        let far = standing_at(i32::MAX - 1, None);
-        let by = AxisScale::in_the_drives_units().command(AxisCommand::MoveBy { distance: 2 }, &far);
-        assert_eq!(by, Err(Reason::OutOfRange));
+        assert_eq!(counting(1000).command(by(-3), &now), Ok(by(-3000)));
+        assert_eq!(AxisScale::counting(per_unit(-8)).command(by(5), &now), Ok(by(-40)));
+        assert_eq!(rotary().command(by(725), &now), Ok(by(725_000)));
+        let beyond = counting(1000).command(by(i32::MAX / 1000 + 1), &now);
+        assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
     #[test]
@@ -402,14 +398,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_move_by_a_distance_starts_from_the_position_where_no_move_ended() {
-        let now = standing_at(2500, None);
-        let by = counting(1000).command(AxisCommand::MoveBy { distance: 4 }, &now);
-        // 2500 of the drive's units read as 3.
-        assert_eq!(position_of(by), 7000);
-    }
-
     fn rotary() -> AxisScale {
         AxisScale::rotary(per_unit(1000), NonZeroU32::new(360).unwrap())
     }
@@ -438,20 +426,6 @@ mod tests {
         ) {
             let device = position_of(scale.command(move_to(set), &ANYWHERE));
             prop_assert_eq!(scale.reading(standing_at(device, None)).position, set);
-        }
-
-        #[test]
-        fn moves_by_a_distance_through_a_ratio_end_where_their_sum_does(
-            scale in ratios(),
-            distances in prop::collection::vec(-1000i32..=1000, 1..40),
-        ) {
-            let mut end = None;
-            for distance in &distances {
-                let now = standing_at(end.unwrap_or(0), end);
-                end = Some(position_of(scale.command(AxisCommand::MoveBy { distance: *distance }, &now)));
-            }
-            let at_once = scale.command(move_to(distances.iter().sum()), &ANYWHERE);
-            prop_assert_eq!(end, Some(position_of(at_once)));
         }
 
         #[test]
@@ -505,21 +479,11 @@ mod tests {
     }
 
     #[test]
-    fn a_rotary_move_by_a_distance_turns_that_far() {
-        let now = standing_at(390_000, Some(390_000));
-        let by = |distance| position_of(rotary().command(AxisCommand::MoveBy { distance }, &now));
-        assert_eq!(by(-400), -10_000);
-        assert_eq!(by(725), 1_115_000);
-    }
-
-    #[test]
     fn a_rotary_move_the_drives_position_cannot_hold_any_more_is_out_of_range() {
         let turns = i32::MAX / 360_000;
         let now = standing_at(turns * 360_000, None);
         let on = round(Some(Direction::Positive), 359);
         assert_eq!(rotary().command(on, &now), Err(Reason::OutOfRange));
-        let by = rotary().command(AxisCommand::MoveBy { distance: 360 }, &now);
-        assert_eq!(by, Err(Reason::OutOfRange));
     }
 
     #[test]

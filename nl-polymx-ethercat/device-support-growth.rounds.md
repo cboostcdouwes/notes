@@ -3230,3 +3230,30 @@ reported capabilities, so I'd go for the explicit stated feature. Are there any 
 supported in software but not in hardware?" Read by Claude as: a drive is not to be described as offering
 what its hardware does not; hold becomes a stated feature that the lights' driver leaves out; built after
 the test on the rig.
+
+**The user (2026-12-29)**, on `MoveBy`, which neither driver takes and the cycle turns into a move to a
+position: "Treat it the same as a hold, if the client then still wants relative moves the behavior can be
+implemented on the client side." Being built now, since it waits for no test: a move by a distance is a
+feature an axis states, no driver states it, and the cycle's own conversion goes; the debug panel's step
+buttons compute the position themselves.
+
+**From the session "Issue #114 fix review" (2026-12-29), a machine test, not the user's words:** on the
+ECOMODUL a fault reset held for one 10 ms cycle usually does not clear the fault (0x5442 after the safety
+circuit opened with the axes powered, circuit closed again): one cycle of 0x80 cleared 2 of 14 tries; 0x80
+held for 20 cycles cleared 2 of 2, the fault going away about 11 and 8 cycles after the reset started.
+Likely, not proven: the drive reads the bit about every 100 ms. The draft has the same one-cycle pulse
+(`ethercat-devices-axis/src/power.rs`, `reset_requested`; `ecomodul/mod.rs`), and its simulated ECOMODUL
+clears on any rising edge, so no test can catch it. Not measured: whether the iX7NH needs a longer pulse;
+it shares `power.rs`. Its proposal for 0.0.5, not decided by the user: hold bit 7 until the drive leaves
+Fault, with a limit that is a time, still one reset per request.
+
+**A move by a distance as a stated feature (2026-12-29).** By a fork: 1023 passed, 0 failed, 4 ignored (13
+tests of the emulation removed, 13 added); Claude's own run started after it. `AxisFeature::RelativePositioning`
+(`relative_positioning` in a machine file) is what `MoveBy` needs; no driver states it. The cycle's
+conversion of `MoveBy` into `MoveTo` is gone, and so is the light lift's own handling; the panel's step
+buttons give a `MoveTo` to the move's end or the position plus the step. Kept in the cycle, each exercised
+by a test with a test driver that states the feature: the distance's scale, the end held to the axis's
+positions, the two settings, the end kept for the next move. `server-architecture.md`, section 14, is
+corrected.
+
+Claude's own run after it: 1023 passed, 0 failed, 4 ignored.
