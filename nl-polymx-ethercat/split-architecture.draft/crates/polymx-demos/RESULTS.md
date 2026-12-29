@@ -448,3 +448,68 @@ the PC too.
   thread is left. Without one all run under the default policy.
 - From starting the program to a running ring, five starts each: 0.84 to 0.97 s with a priority and the start's check,
   0.73 to 1.25 s without.
+
+## 2026-12-29, a terminal that drops off the ring
+
+EK1100, EL9410 (undeclared), EL2008. The EL2008 gets its bus power from the EL9410; the EL9410's 24 V was pulled twice,
+for about 10 s each, while `blinker` ran on the draft as above and an output was commanded every 0.25 s. A listener on
+the same interface read the frames that came back.
+
+| | Before the pull | From the first pull to the end (about 67 s) |
+|---|---|---|
+| Working counter of the process data | 2 | 0 |
+| EL2008's status read | OP, answered | 0, not answered |
+| The draft: failed exchanges, overruns | 0, 0 | 0, 0 |
+| The draft: commands of the output | applied | applied, 262 of 262 from cycle 35500 on |
+
+- **The draft reports a lost terminal's commands as applied.** `exchange` checks only `all_op`, and EtherCrab 0.7.1
+  puts an unanswered status read in as state 0, which `all_op` does not see beside a device in OP.
+- **The terminal did not come back by itself** with its power. A new start found all three devices again. The likely cause is
+  that it starts in INIT without the station address the start gave it (from how EtherCAT works, not read out).
+- 0.0.5 compares the working counter with the one it learned (`exchange_integrity.rs`); it was not run in this test.
+
+## 2026-12-29, an output wired to an input
+
+EK1100, EL2008, EL9410; the EL2008's channel 2 feeds the EL9410's power contact input (Up), whose undervoltage bit is
+then a real input. Not the draft: a small EtherCrab program that exchanges back to back (43 µs each, 345985
+exchanges, none failed), 50 changes each way. From setting the output to seeing the bit change:
+
+| Change | Shortest (ms) | Median (ms) | Longest (ms) |
+|---|---|---|---|
+| on | 4.86 | 4.88 | 13.59 |
+| off | 4.38 | 4.40 | 9.66 |
+
+- Nearly all of it is most likely the EL9410's own detection of the voltage, so this setup shows that an output's effect comes
+  back, not how fast the server is. That needs the EL1008.
+- The longest times were not looked into.
+
+## 2026-12-29, the draft with the working counter check, healthy ring
+
+EK1100 and EL2008 declared, an EL9410 behind them undeclared; `blinker`, 1 ms, `--priority 80`, 12 busy loops for 34 s
+of the run. The start logs working counter 2, which a listener also saw on the returned frames. 47276 cycles, no failed exchange, no
+overrun, all 178 commands of the output applied. A terminal that drops off has not been tried with it yet.
+
+## 2026-12-29, `client_latency` over a wire from an output to an input
+
+The wiring of "an output wired to an input" above. A scratch copy of the draft with the EL9410 as an input terminal and
+a third signal pair in `client_latency`; 1 ms, `--priority 80`, 1500 commands each, over gRPC on the same PC. No failed
+exchange, no overrun. The working counter was 3, as the draft's rule gives for these three devices.
+
+| From giving the command to | Least (ms) | Mean (ms) | 99% (ms) | Most (ms) |
+|---|---|---|---|---|
+| the outcome of the wired output | 0.834 | 1.709 | 2.225 | 2.545 |
+| the client seeing the wired input change | 4.954 | 5.710 | 6.241 | 7.234 |
+| for comparison: the client seeing the virtual signal follow | 0.104 | 0.661 | 1.197 | 1.473 |
+
+The input changed 4 or 5 cycles after the outcome. Most of that is the EL9410, which took 4.4 to 4.9 ms by itself.
+
+## 2026-12-29, a terminal that drops off the ring, with the working counter check
+
+The setup of "a terminal that drops off the ring" above, on the draft with the check; the 24 V was pulled once for about
+10 s and put back about 10 s before the end.
+
+- The working counter went from 2 to 0 after 16499 exchanges. The draft counted 19867 failed exchanges of 36365 cycles: every one from the
+  loss to the end. No overrun.
+- All 79 commands of the output from then on were rejected with `NotExchanging`; none was reported applied.
+- It stayed failed after the power was back, as decided. A new start found all three devices.
+- Not read: the target `bus.exchange_failed` itself.

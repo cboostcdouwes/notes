@@ -432,6 +432,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         let limits = limits.into_iter().fold(Limits::UNBOUNDED, Limits::within);
         let first_is_within = match record.reading.value {
             Value::Number(first) => first_within.contains(first.into()),
+            Value::Decimal(first) => first_within.contains(first),
             _ => true,
         };
         if limits.is_empty() {
@@ -445,7 +446,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
     }
     // An axis that takes moves: its two settings start at the highest the machine states for
     // the axis and are held to the axis's limits, in the unit the axis is shown in. On any
-    // other axis they are read-only and hold none.
+    // other axis they are read-only and hold none. A setting is a value with decimals; it holds
+    // the drive's whole number, as any target holds its device's value.
     for settings in &move_settings {
         let axis = usize::from(settings.axis);
         let of_a_move = [AxisFeature::Positioning, AxisFeature::RelativePositioning];
@@ -456,9 +458,18 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         ];
         for (part, quantity) in parts {
             let part = usize::from(part);
+            let setting = match &kept[axis].conversion {
+                Some((Conversion::Axis(scale), _)) => scale.of_parts().move_setting,
+                _ => unreachable!("every axis of a device has its conversion"),
+            };
             if !takes_moves {
-                kept[part].kind = TargetKind::NumberIn;
-                targets[part].kind = TargetKind::NumberIn;
+                kept[part].kind = TargetKind::Measurement;
+                targets[part].kind = TargetKind::Measurement;
+                let read_only = match setting {
+                    Conversion::Counts { scale, .. } => Conversion::Counts { scale, written: false },
+                    other => other,
+                };
+                kept[part].conversion = Some((read_only, Box::default()));
                 continue;
             }
             let of_axis = kept[axis].limits.iter().filter(|(of, _)| *of == quantity);
@@ -474,21 +485,19 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 _ => 0,
             };
             let limits = vec![(Quantity::Value, limits)];
-            // A setting holds the drive's value, as any target does: under the axis's scale
-            // it takes the scale without its direction.
-            let mut of_device = first;
-            if let Some((Conversion::Axis(scale), _)) = &kept[axis].conversion {
-                let setting = scale.of_parts().move_setting;
-                let device_limits = setting.device_limits(&limits);
-                match setting.to_device(Value::Number(first), None) {
-                    Ok(Value::Number(device)) => of_device = device,
-                    _ => errors.push(format!(
+            // Under the axis's scale a setting takes the scale without its direction.
+            let device_limits = setting.device_limits(&limits);
+            let of_device = match setting.to_device(Value::Decimal(first.into()), None) {
+                Ok(Value::Number(device)) => device,
+                _ => {
+                    errors.push(format!(
                         "{}: its first value is beyond what the drive's numbers hold",
                         targets[part].name
-                    )),
+                    ));
+                    0
                 }
-                kept[part].conversion = Some((setting, device_limits.into()));
-            }
+            };
+            kept[part].conversion = Some((setting, device_limits.into()));
             kept[part].limits = limits.clone().into();
             targets[part].limits = limits;
             kept[part].reading.value = Value::Number(of_device);
@@ -501,7 +510,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
     for (output, number, problem) in set_later {
         let limits = kept[usize::from(output)].limits.iter();
         let mut of_its_value = limits.filter(|(quantity, _)| *quantity == Quantity::Value);
-        if of_its_value.any(|(_, limits)| !limits.contains(number.into())) {
+        if of_its_value.any(|(_, limits)| !limits.contains(number)) {
             errors.push(problem);
         }
     }
@@ -573,7 +582,8 @@ fn converted(conversion: Option<&AxisScale>, amount: u32) -> Option<u32> {
     let Some(conversion) = conversion else {
         return Some(amount);
     };
-    u32::try_from(conversion.scale().magnitude().to_device(amount.into())).ok()
+    let device = conversion.scale().magnitude().decimal_to_device(amount.into());
+    (0.0..=f64::from(u32::MAX)).contains(&device).then_some(device as u32)
 }
 
 /// A homing as its machine states it, in the drive's units.

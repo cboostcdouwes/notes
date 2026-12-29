@@ -167,7 +167,13 @@ function buildRate() {
 }
 
 const isCondition = (target) => target.kind === 'digital_in' && target.virtual && target.device !== null;
-const isWritten = (target) => ['digital_out', 'number_out', 'axis'].includes(target.kind);
+const isWritten = (target) => ['digital_out', 'number_out', 'decimal_out', 'axis'].includes(target.kind);
+/** A target a number is written to: a whole one, or a value with decimals. */
+const takesANumber = (target) => ['number_out', 'decimal_out'].includes(target.kind);
+/** A number as the target takes it over the interface. */
+const numberFor = (target, number) => (target.kind === 'decimal_out' ? { decimal: number } : { number });
+/** A number as it is said of the target: a value with decimals with as many as the page shows of a reading. */
+const saidOf = (target, number) => (target.kind === 'decimal_out' ? measured(number) : whole(number));
 const raised = (target) => isCondition(target) && levelOf(target.name) === true;
 
 // ---- giving commands ----
@@ -235,7 +241,17 @@ function logged(what, state, came) {
   const last = byId('log-last');
   last.textContent = `${what}   ${came}`;
   last.dataset.state = state;
+  // While the drawing has the window the log is not on the screen.
+  if (document.body.dataset.full && state !== 'applied') {
+    notCarriedOut.textContent = last.textContent;
+    notCarriedOut.hidden = false;
+    clearTimeout(notCarriedOut.away);
+    notCarriedOut.away = setTimeout(() => { notCarriedOut.hidden = true; }, 6000);
+  }
 }
+
+/** What was not carried out, over the drawing while it has the window, for a few seconds. */
+const notCarriedOut = el('div', { class: 'not-carried-out', role: 'status', hidden: true });
 
 // ---- moving an axis by pointing at where it is to go ----
 
@@ -324,6 +340,8 @@ function valueText(target) {
     return [whole(value.number), meaning ? null : unitWords(target.unit), meaning?.text];
   }
   if ('measurement' in value) return value.measurement === null ? ['none', null] : [measured(value.measurement), unitWords(target.unit)];
+  // What was set comes back as close as the device resolves it; it is shown as a measurement is.
+  if ('decimal' in value) return [measured(value.decimal), unitWords(target.unit)];
   if ('axis' in value) return [words(value.axis), null];
   if ('safety_block' in value) return [blockState(value.safety_block), null];
   return null;
@@ -414,9 +432,10 @@ function limitsHint(limits) {
   return `${low} … ${high}`;
 }
 
-function numberField(limits, label) {
+/** A field for a number: a whole one, or with `decimals` a value with decimals. */
+function numberField(limits, label, decimals = false) {
   return el('input', {
-    class: 'num', type: 'number', step: 1, inputmode: 'numeric', 'aria-label': label,
+    class: 'num', type: 'number', step: decimals ? 'any' : 1, inputmode: decimals ? 'decimal' : 'numeric', 'aria-label': label,
     min: limits?.min ?? undefined, max: limits?.max ?? undefined, disabled: !panel.description.may_command,
   });
 }
@@ -425,11 +444,12 @@ function numberField(limits, label) {
 function notSendable(field) {
   if (field.value === '') return field.validity.badInput ? 'that is not a number' : 'type a number first';
   const number = Number(field.value);
-  if (!Number.isInteger(number)) return 'a whole number is needed';
+  if (!Number.isFinite(number)) return 'that is not a number';
+  if (field.step !== 'any' && !Number.isInteger(number)) return 'a whole number is needed';
   const low = field.min === '' ? null : Number(field.min);
   const high = field.max === '' ? null : Number(field.max);
   if ((low !== null && number < low) || (high !== null && number > high)) {
-    return `${whole(number)} is outside ${limitsHint({ min: low, max: high })}`;
+    return `${measured(number)} is outside ${limitsHint({ min: low, max: high })}`;
   }
   return null;
 }
@@ -615,11 +635,11 @@ function controlFor(scoped, target, feedback, under = []) {
     under.push(standing.row);
     return [levelSwitch(scoped, target, feedback), name, spacer, standing.opener, liveValue(scoped, target)];
   }
-  if (target.kind === 'number_out') {
+  if (takesANumber(target)) {
     const limits = target.limits.value;
-    const field = numberField(limits, `A value for ${target.name}`);
+    const field = numberField(limits, `A value for ${target.name}`, target.kind === 'decimal_out');
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    giving(field, set, feedback, (number) => give([{ target: target.name, value: { number } }], feedback, `${target.name} ← ${whole(number)}`));
+    giving(field, set, feedback, (number) => give([{ target: target.name, value: numberFor(target, number) }], feedback, `${target.name} ← ${saidOf(target, number)}`));
     field.placeholder = 'a new value';
     const range = limitsHint(limits);
     under.push(el('div', { class: 'w-sub' }, field, set, range && el('span', { class: 'hint', text: `within ${range}${target.unit ? ` ${target.unit}` : ''}` })));
@@ -754,12 +774,12 @@ function axisWidget(scoped, axis) {
   const setting = (key, label) => {
     const target = the(key);
     if (!target) return null;
-    const field = numberField(target.limits.value, `${label} of ${axis.name}`);
+    const field = numberField(target.limits.value, `${label} of ${axis.name}`, target.kind === 'decimal_out');
     field.classList.add('narrow');
     field.placeholder = 'new';
     field.title = limitsHint(target.limits.value) ? `within ${limitsHint(target.limits.value)}` : '';
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    giving(field, set, feedback, (number) => give([{ target: target.name, value: { number } }], feedback, `${target.name} ← ${whole(number)}`));
+    giving(field, set, feedback, (number) => give([{ target: target.name, value: numberFor(target, number) }], feedback, `${target.name} ← ${saidOf(target, number)}`));
     return el('div', { class: 'row setting' }, el('label', { text: label }), liveValue(scoped, target), field, set);
   };
   const following = (key, label, limits) => {
@@ -995,7 +1015,7 @@ function buildTop() {
       }
       const text = known(target.name) ? valueText(target) : null;
       value.textContent = text ? [text[0], text[1]].filter(Boolean).join(' ') : '—';
-      const number = valueOf(target.name)?.number ?? valueOf(target.name)?.measurement ?? 0;
+      const number = valueOf(target.name)?.number ?? valueOf(target.name)?.measurement ?? valueOf(target.name)?.decimal ?? 0;
       const marked = target.unit === 'us' ? number > description.period_us / 2 : !target.unit && number !== 0;
       made.dataset.level = text && marked ? 'attention' : '';
     });
@@ -1064,22 +1084,23 @@ function buildViews() {
   showView(shownViews().includes(panel.view) ? panel.view : shownViews()[0]);
 }
 
-/** Puts the drawing over the whole window, and over the whole screen where the browser lets
- *  the page have it: what is raised, what is pinned, the drawing and what is picked beside it
- *  stay. Or takes it back. */
+/** Gives the drawing the whole window and nothing else, or takes it back. While it has the
+ *  window a pick shows nothing beside it: an output is still switched by its click, and what
+ *  was not carried out is said in a note over the drawing. */
 function fullDrawing(on) {
-  if (on) {
-    document.body.dataset.full = 'schematic';
-    document.documentElement.requestFullscreen?.()?.catch(() => {});
-  } else {
-    delete document.body.dataset.full;
-    if (document.fullscreenElement) document.exitFullscreen();
-  }
+  if (on) document.body.dataset.full = 'schematic';
+  else delete document.body.dataset.full;
+  beside([]);
   for (const button of document.querySelectorAll('.schematic-full')) {
     button.setAttribute('aria-pressed', String(on));
-    button.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+    button.title = on ? FULL_LEAVE : FULL_TAKE;
+    button.setAttribute('aria-label', button.title);
   }
 }
+const FULL_TAKE = 'Give the drawing the whole window';
+const FULL_LEAVE = 'Back to the page (Esc)';
+/** Four corners pointing outwards. */
+const FULL_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>';
 
 function showView(view) {
   if (view !== 'schematic' && document.body.dataset.full) fullDrawing(false);
@@ -1213,9 +1234,10 @@ async function buildSchematic() {
     view.append(el('div', { class: 'notice' }, el('b', { text: 'The drawing names targets this machine does not have: ' }), lacks.join(', ')));
   }
   const full = Boolean(document.body.dataset.full);
-  const toFull = el('button', { class: 'toggle schematic-full', type: 'button', 'aria-pressed': String(full), text: full ? 'Exit fullscreen' : 'Fullscreen' });
+  const toFull = el('button', { class: 'schematic-full', type: 'button', 'aria-pressed': String(full), title: full ? FULL_LEAVE : FULL_TAKE, 'aria-label': full ? FULL_LEAVE : FULL_TAKE });
+  toFull.innerHTML = FULL_ICON;
   toFull.addEventListener('click', () => fullDrawing(!document.body.dataset.full));
-  view.append(el('div', { class: 'schematic-tools' }, toFull), frame);
+  view.append(toFull, frame);
   // The whole box around a named group takes the pointer, also between its shapes: a shape of
   // that box, which paints nothing, is laid under the group's own. The boxes are measured once
   // the drawing is on the screen; one that is not shown has no sizes.
@@ -1237,7 +1259,9 @@ function bindShape(shape, target) {
   shape.setAttribute('tabindex', '0');
   shape.setAttribute('role', 'button');
   // A written level is switched by the click, at its switch beside the drawing, where what came of it is said.
+  // While the drawing has the window that switch is made and not shown, and nothing else is picked.
   const pick = () => {
+    if (document.body.dataset.full && target.kind !== 'digital_out') return;
     inspect(target.name);
     if (target.kind === 'digital_out') byId('inspector').querySelector(`[data-switches="${CSS.escape(target.name)}"]`)?.click();
   };
@@ -1258,7 +1282,7 @@ function bindShape(shape, target) {
   const base = shape.getAttribute('transform') ?? '';
   const where = () => {
     const read = mover && known(mover.name) ? valueOf(mover.name) : null;
-    return read?.measurement ?? read?.number ?? null;
+    return read?.measurement ?? read?.decimal ?? read?.number ?? null;
   };
   const placedAt = (at) => {
     const along = Math.min(1, Math.max(0, (at - range.min) / (range.max - range.min)));
@@ -1501,17 +1525,14 @@ function wire() {
   // What sticks under the top of the page starts below it, and what lies over a view's foot ends
   // above the log, whatever their heights.
   document.body.append(aimedAt);
-  // The browser's own way out of fullscreen takes the drawing back to its place in the page.
-  document.addEventListener('fullscreenchange', () => {
-    if (!document.fullscreenElement && document.body.dataset.full) fullDrawing(false);
-  });
+  document.body.append(notCarriedOut);
   new ResizeObserver(() => document.documentElement.style.setProperty('--top-height', `${byId('top').offsetHeight}px`)).observe(byId('top'));
   new ResizeObserver(() => document.documentElement.style.setProperty('--log-height', `${byId('log').offsetHeight}px`)).observe(byId('log'));
 
   document.addEventListener('keydown', (event) => {
     const typing = event.target.closest?.('input, select, textarea');
     // One thing per press, the nearest first: leave the field being typed in, clear the
-    // filter, close what is beside the view, leave the drawing's fullscreen.
+    // filter, give the window back to the page, close what is beside the view.
     if (event.key === 'Escape') {
       if (typing && typing !== filter) {
         typing.blur();
@@ -1522,10 +1543,10 @@ function wire() {
         filter.blur();
       } else if (typing) {
         typing.blur();
-      } else if (panel.inspected) {
-        beside([]);
       } else if (document.body.dataset.full) {
         fullDrawing(false);
+      } else if (panel.inspected) {
+        beside([]);
       }
       return;
     }
@@ -1534,7 +1555,7 @@ function wire() {
     const views = shownViews();
     if (/^[1-9]$/.test(event.key) && views[Number(event.key) - 1]) return selectView(views[Number(event.key) - 1]);
     if (event.target.closest?.('button, summary, [role="button"]') && (event.key === ' ' || event.key === 'Enter')) return;
-    // With the drawing in fullscreen the filter is not on the screen: a letter does nothing.
+    // While the drawing has the window the filter is not on the screen: a letter does nothing.
     if (document.body.dataset.full) return;
     if (event.key === '/' || /^[\p{L}_.]$/u.test(event.key)) {
       selectView('targets');

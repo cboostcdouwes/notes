@@ -145,3 +145,10 @@ Records: `decisions.md`; `device-support-growth.rounds.md` (below: *rounds*, wit
 | The machine file states which of its driver's features an axis offers (`features`); left out, all | A followed speed or torque is held to no limit of the file, and PolyMX's sled could be run into the end of its rail | `ethercat-realtime/src/start/config.rs`, `AxisSetup.features`; `ethercat-realtime/src/cycle/io.rs`, `to_device` |
 | The cycle's own targets also tell the whole cycle's time, how late it woke and the exchange's time, each as the longest of the last second; missed deadlines are logged at most once a second by a task outside the cycle thread | The user: the functions' time was told and the whole cycle's was not; the log must not flood | `ethercat-port/src/types.rs`, `bus_target`; `ethercat-server/src/missed_deadlines.rs` |
 | PolyMX's drawing lies with the PolyMX machine, with a test that it names only targets the machine describes | The panel is generic and not shipped; the drawing belongs to the machine's release | `polymx-machine/polymx-schematic.svg`; `polymx-machine/tests/machine.rs` |
+
+## 2026-12-29
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| A terminal that drops off the ring and returns is not set up again while the server runs: the loss is reported and a restart brings the terminal back | The user, after a bench test in which a lost terminal went unnoticed and did not come back with its power; the alternative was setting it up again while running | `polymx-demos/RESULTS.md`, "a terminal that drops off the ring" |
+| The cycle raises an error when it missed more than a certain number of periods in a row; the number and the handling are open | The user, on the bench result that a stalled server lets a terminal's outputs switch off and only the count of overruns tells | `server-architecture.unsettled.md`, section 8 |

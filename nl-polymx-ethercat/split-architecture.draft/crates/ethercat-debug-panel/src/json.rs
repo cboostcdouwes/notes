@@ -211,6 +211,7 @@ fn value(value: &proto::Value) -> Value {
             json!({ "safety_block": { "state": block_state(block.state), "diag": block.diag } })
         }
         Some(value::Is::Number(number)) => json!({ "number": number }),
+        Some(value::Is::Decimal(decimal)) => json!({ "decimal": decimal }),
         // A command is never a reading.
         Some(value::Is::AxisCommand(_)) | None => Value::Null,
     }
@@ -233,6 +234,7 @@ pub fn told(told: &Told) -> Value {
 pub enum Given {
     Digital(bool),
     Number(i32),
+    Decimal(f64),
     AxisCommand(GivenAxisCommand),
 }
 
@@ -246,9 +248,9 @@ pub enum GivenAxisCommand {
     Hold,
     Resume,
     ResetFault,
-    MoveTo { position: i32, direction: Option<GivenDirection> },
-    Speed(i32),
-    Torque(i32),
+    MoveTo { position: f64, direction: Option<GivenDirection> },
+    Speed(f64),
+    Torque(f64),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -297,6 +299,7 @@ impl GivenCommand {
         let is = match self.value {
             Given::Digital(level) => value::Is::Digital(level),
             Given::Number(number) => value::Is::Number(number),
+            Given::Decimal(decimal) => value::Is::Decimal(decimal),
             Given::AxisCommand(command) => value::Is::AxisCommand(command.message()),
         };
         TargetValue { target: self.target.clone(), value: Some(proto::Value { is: Some(is) }) }
@@ -454,8 +457,9 @@ mod tests {
         };
         assert_eq!(command(r#""enable""#), Is::Enable(Nothing {}));
         assert_eq!(command(r#""reset_fault""#), Is::ResetFault(Nothing {}));
-        assert_eq!(command(r#"{"speed":7}"#), Is::Speed(7));
-        let to = proto::MoveTo { position: 9, direction: Some(Direction::Negative.into()) };
+        assert_eq!(command(r#"{"speed":7}"#), Is::Speed(7.0));
+        assert_eq!(command(r#"{"torque":12.5}"#), Is::Torque(12.5));
+        let to = proto::MoveTo { position: 9.0, direction: Some(Direction::Negative.into()) };
         assert_eq!(command(r#"{"move_to":{"position":9,"direction":"negative"}}"#), Is::MoveTo(to));
     }
 

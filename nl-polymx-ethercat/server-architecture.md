@@ -1491,6 +1491,13 @@ An axis that has a setup in the file is not configured in code as well: the star
   closes falls to Switched On at its next homing start. The record is 0.0.5's
   `docs/knowledge/drive-sto-and-homing.md`; the simulated drive's header says what it models from it and what
   it assumes beyond it.
+- **A fault reset is held until the drive has left its fault.** It is sent from the period the drive shows
+  its fault state, since a drive may look at the bit only now and then: the lights' drive cleared its fault
+  on 2 of 14 resets of one period, and on every reset held for 200 ms. A drive that stays in its fault for
+  as long as a step of a command may take has not taken the reset: the bit is cleared and the axis's
+  condition `command_not_taken` is raised until the next reset or `Enable`. A second reset given while one
+  is under way is refused as busy. The rule is in the code both drivers share
+  (`ethercat-devices-axis/src/power.rs`); how long the sled's drive needs the bit is not measured.
 - **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as
   going on, such as a fault or lost power, have the same names on every drive. A drive adds a name of its own
   only for what it alone has.
@@ -1585,6 +1592,14 @@ The real implementation has run on a bench with a coupler and one output termina
 Adding them later changes only the bus and the cycle thread's wait: the bus sets up SYNC0 during the start and
 tells the cycle thread when the next cycle starts, by the reference clock. That stays cheap as long as `Bus`
 has only its two implementations and no code depends on the cycle thread keeping its own time.
+
+**An exchange is whole only when every device took part.** Each device raises the frame's working counter
+as it handles its part of the process data, and the value a whole exchange gives follows from which devices
+have inputs and which have outputs (`expected_working_counter` in `ethercat-realtime/src/bus/mod.rs`, worked
+out once when the process image is laid out). An exchange that comes back with another value, or in which a
+device answers from another state than operational, is a failed exchange: it is counted, the cycle's own
+target for it is raised, and commands are rejected as while the ring does not exchange. A device that lost
+its supply and returns is not set up again while the server runs; the ring stays failed until a restart.
 
 **The thread that sends and receives.** On a real ring one thread of its own sends the frames and takes them
 back, with EtherCrab's loop for a raw socket (`ethercat-realtime/src/bus/ethercrab.rs`). That loop waits on a

@@ -5,6 +5,9 @@
 //! with its error bit, Profile Position with its setpoint handshake, whose speed and ramps count
 //! from the start edge on, the velocity mode, the current mode, and faults.
 //!
+//! Measured on one module on 2026-12-29 and not in the manual: a fault is cleared only by a Fault
+//! Reset bit that stays set for a time, [`FAULT_RESET_HELD_FOR`].
+//!
 //! Assumed, not read from a document:
 //! - mapping entries are writable only while the mapping's count is 0 (ETG.1000.6), assignment
 //!   entries only while the assignment's count is 0, and a PDO of axis n maps only axis n's
@@ -28,6 +31,8 @@
 //! - a homing run takes [`SimEcomodul::homing_periods`] exchanges at the switch speed and ends
 //!   at position 0; a failing run ends with the homing error bit after the same time;
 //! - the software position limits (0x607D) are stored but not enforced;
+//! - a fault whose cause is still there ([`SimEcomodul::keep_fault`]) outlasts every reset, and
+//!   the Fault Reset bit counts from when it is set in the fault state, not from before;
 //! - a write the module accepts is kept unless a test says otherwise ([`SimEcomodul::forget`]).
 
 use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
@@ -95,6 +100,14 @@ enum Power {
     Fault,
 }
 
+/// How long the Fault Reset bit (controlword bit 7) has to stay set before the module clears a
+/// fault. Measured on one module, with fault 0x5442 after its safety circuit had opened and
+/// closed, at a 10 ms period: the bit set for one period cleared the fault in 2 of 14 tries; set
+/// for 20 periods it cleared it in 2 of 2, about 110 ms and 80 ms after the bit was set. This is
+/// the longer of the two. Likely, and not proven: the module looks at the bit about every
+/// 100 ms.
+pub const FAULT_RESET_HELD_FOR: Duration = Duration::from_millis(110);
+
 /// A Profile Position setpoint as the start edge latched it, in increments, increments per
 /// second and per second squared.
 #[derive(Debug, Clone, Copy)]
@@ -130,6 +143,11 @@ struct SimAxis {
     homing_error: bool,
     fail_homing: bool,
     error_code: u16,
+    /// How long the Fault Reset bit has stayed set since it was set in the fault state; `None`
+    /// while it is clear, and while it was set before the fault.
+    reset_held: Option<Duration>,
+    /// What caused the fault is still there: no reset clears it.
+    fault_lasts: bool,
 }
 
 impl SimAxis {
@@ -152,6 +170,8 @@ impl SimAxis {
             homing_error: false,
             fail_homing: false,
             error_code: 0,
+            reset_held: None,
+            fault_lasts: false,
         }
     }
 
@@ -372,6 +392,11 @@ impl SimEcomodul {
         axis.stop_dead();
     }
 
+    /// Whether what caused axis `axis`'s fault is still there, so that no reset clears it.
+    pub fn keep_fault(&mut self, axis: usize, lasts: bool) {
+        self.axes[axis - 1].fault_lasts = lasts;
+    }
+
     /// Axis `axis`'s next homing run ends in the homing error.
     pub fn fail_next_homing(&mut self, axis: usize) {
         self.axes[axis - 1].fail_homing = true;
@@ -521,7 +546,8 @@ impl SimEcomodul {
     }
 
     /// One axis's period: the power state machine, then the mode's motion.
-    fn advance(&mut self, number: usize, seconds: f64) {
+    fn advance(&mut self, number: usize, period: Duration) {
+        let seconds = period.as_secs_f64();
         let ramp = self.ramp(number);
         let homing_periods = self.homing_periods;
         let per_current = self.acceleration_per_current;
@@ -533,7 +559,7 @@ impl SimEcomodul {
             axis.mode = axis.requested_mode;
             axis.trajectory = None;
         }
-        power_transition(axis, controlword, rising, ramp);
+        power_transition(axis, controlword, rising, ramp, period);
         match axis.power {
             Power::OperationEnabled if axis.mode == 6 => {
                 axis.trajectory = None;
@@ -559,16 +585,27 @@ impl SimEcomodul {
     }
 }
 
-/// CiA-402 power state transitions on the controlword's command bits.
-fn power_transition(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp) {
+/// CiA-402 power state transitions on the controlword's command bits, in an exchange that
+/// stands for `period`. A fault is left once the Fault Reset bit has stayed set for
+/// [`FAULT_RESET_HELD_FOR`].
+fn power_transition(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, period: Duration) {
+    axis.reset_held = match (axis.power, controlword & 0x80 != 0) {
+        (Power::Fault, true) if rising & 0x80 != 0 => Some(period),
+        (Power::Fault, true) => axis.reset_held.map(|held| held + period),
+        _ => None,
+    };
     let shutdown = controlword & 0x87 == 0x06;
     let switch_on = controlword & 0x8F == 0x07;
     let enable_operation = controlword & 0x8F == 0x0F;
     let disable_voltage = controlword & 0x82 == 0x00;
     let quick_stop = controlword & 0x86 == 0x02;
     axis.power = match axis.power {
-        Power::Fault if rising & 0x80 != 0 => {
+        Power::Fault
+            if !axis.fault_lasts
+                && axis.reset_held.is_some_and(|held| held >= FAULT_RESET_HELD_FOR) =>
+        {
             axis.error_code = 0;
+            axis.reset_held = None;
             Power::SwitchOnDisabled
         }
         Power::Fault => Power::Fault,
@@ -789,7 +826,7 @@ impl SimDevice for SimEcomodul {
             at += bytes;
         }
         for number in 0..AXES {
-            self.advance(number, period.as_secs_f64());
+            self.advance(number, period);
         }
         let mut at = 0;
         for &(index, bytes) in &self.layout.1 {

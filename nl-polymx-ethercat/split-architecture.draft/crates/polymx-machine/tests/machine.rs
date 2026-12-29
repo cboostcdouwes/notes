@@ -251,7 +251,7 @@ const LIGHT_HEIGHT_UM: i32 = 10_000;
 /// A move of a light to a height in micrometres above its homing reference.
 fn light_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo {
-        position,
+        position: position.into(),
         direction: None,
     }
 }
@@ -313,7 +313,7 @@ fn the_sled_and_the_lights_offer_moves_and_take_no_speed_or_torque_to_follow() {
         let described = &description.targets[usize::from(description.target(axis).unwrap())];
         assert_eq!(described.features, MOVES_ONLY, "{axis}");
 
-        let followed = [AxisCommand::Speed { speed: 1 }, AxisCommand::Torque { torque: 1 }];
+        let followed = [AxisCommand::Speed { speed: 1.0 }, AxisCommand::Torque { torque: 1.0 }];
         for follow in followed {
             assert!(!MOVES_ONLY.contains(&follow.feature().unwrap()), "{follow:?}");
             let refused = Some(Outcome::Rejected(Reason::NoSuchCommand));
@@ -323,6 +323,17 @@ fn the_sled_and_the_lights_offer_moves_and_take_no_speed_or_torque_to_follow() {
         let moved = command(&mut rig, axis, light_to(LIGHT_HEIGHT_UM));
         assert_ne!(moved, Some(Outcome::Rejected(Reason::NoSuchCommand)), "{axis}");
     }
+}
+
+/// The working counter the 0.0.5 server learned on the machine's ring as that of a whole
+/// exchange (its log of 2026-12-29: "process-data working counter 21 learned as the complete
+/// value").
+const WORKING_COUNTER_ON_THE_MACHINE: u16 = 21;
+
+#[test]
+fn the_rings_expected_working_counter_is_the_one_seen_on_the_machine() {
+    let rig = started(machine());
+    assert_eq!(rig.sim.expected_working_counter(), WORKING_COUNTER_ON_THE_MACHINE);
 }
 
 #[test]
@@ -1038,12 +1049,11 @@ struct WithTheLift {
     sim: SimHandle,
 }
 
-/// The whole range of an analog output in the unit 0.0.5 commands it in, per-mille
-/// (`FULL_SCALE` in its `server/lib/src/curve.rs`).
-const FULL_SCALE_PER_MILLE: i32 = 1000;
+/// The whole range of an analog output, in percent.
+const FULL_SCALE_PERCENT: i32 = 100;
 
 #[test]
-fn an_analog_output_is_commanded_in_per_mille_of_its_terminals_whole_range_of_counts() {
+fn an_analog_output_is_commanded_in_percent_of_its_terminals_whole_range_of_counts_with_decimals() {
     let source: toml::Table = read("machine.toml").parse().unwrap();
     let model_at = |position: i64| {
         let devices = source["subdevice"].as_array().unwrap();
@@ -1060,15 +1070,29 @@ fn an_analog_output_is_commanded_in_per_mille_of_its_terminals_whole_range_of_co
             i16::from_le_bytes([image[2 * channel], image[2 * channel + 1]])
         };
         let described = &rig.port.description.targets[usize::from(rig.port.description.target(name).unwrap())];
-        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(0, FULL_SCALE_PER_MILLE.into())), "{name}");
+        assert_eq!(described.kind, TargetKind::DecimalOut, "{name}");
+        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(0, FULL_SCALE_PERCENT.into())), "{name}");
         assert!(described.unit.is_some(), "{name}");
 
-        assert_eq!(rig.command(name, Value::Number(FULL_SCALE_PER_MILLE)), Some(Outcome::Applied), "{name}");
+        let full = f64::from(FULL_SCALE_PERCENT);
+        assert_eq!(rig.command(name, Value::Decimal(full)), Some(Outcome::Applied), "{name}");
         rig.steps(2);
         assert_eq!(counts(&rig), highest, "{name}");
-        let beyond = rig.command(name, Value::Number(FULL_SCALE_PER_MILLE + 1));
+        // A share with decimals reaches the terminal as the nearest of its counts, and reads
+        // back within half a count of what was set.
+        let share = 37.5;
+        assert_eq!(rig.command(name, Value::Decimal(share)), Some(Outcome::Applied), "{name}");
+        rig.steps(2);
+        let nearest = (share / full * f64::from(highest)).round();
+        assert_eq!(f64::from(counts(&rig)), nearest, "{name}");
+        let Value::Decimal(read_back) = rig.reading(name).value else {
+            panic!("{name} does not read as a value with decimals");
+        };
+        assert!((read_back - share).abs() <= full / f64::from(highest) / 2.0, "{name} reads back {read_back}");
+        let beyond = rig.command(name, Value::Decimal(full + 0.4));
         assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)), "{name}");
-        assert_eq!(rig.command(name, Value::Number(0)), Some(Outcome::Applied), "{name}");
+        assert_eq!(rig.command(name, Value::Number(0)), Some(Outcome::Rejected(Reason::WrongValueKind)), "{name}");
+        assert_eq!(rig.command(name, Value::Decimal(0.0)), Some(Outcome::Applied), "{name}");
         rig.steps(2);
         assert_eq!(counts(&rig), 0, "{name}");
     }
@@ -1350,7 +1374,7 @@ async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height
 async fn a_move_by_a_distance_is_no_command_of_the_light_lift_and_no_light_moves() {
     let mut machine = with_the_lift().homed().await;
     let stood_at = LIGHTS.map(|light| machine.height(light));
-    let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM };
+    let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM.into() };
     assert!(!machine.described(LIGHT_LIFT).features.contains(&by.feature().unwrap()));
     assert_eq!(machine.outcome(LIGHT_LIFT, by).await, Outcome::Rejected(Reason::NoSuchCommand));
     std::thread::sleep(5 * machine.clients.description().period);
@@ -1383,8 +1407,8 @@ async fn a_fault_reset_of_the_light_lift_while_no_light_is_faulted_is_refused() 
 async fn the_light_lift_takes_no_speed_or_torque_to_follow() {
     let mut machine = with_the_lift();
     let no_such = Outcome::Rejected(Reason::NoSuchCommand);
-    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Speed { speed: 1 }).await, no_such);
-    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Torque { torque: 1 }).await, no_such);
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Speed { speed: 1.0 }).await, no_such);
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Torque { torque: 1.0 }).await, no_such);
     machine.stop();
 }
 

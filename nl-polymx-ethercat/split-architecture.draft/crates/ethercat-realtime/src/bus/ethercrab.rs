@@ -12,6 +12,7 @@
 
 use super::{
     Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
+    expected_working_counter,
 };
 #[cfg(target_os = "linux")]
 use crate::runtime::priority::runs_realtime;
@@ -26,9 +27,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 const MAX_FRAMES: usize = 16;
-const MAX_PDU_DATA: usize = PduStorage::element_size(1100);
+/// Bytes of data one datagram carries at most.
+const DATAGRAM_DATA: usize = 1100;
+const MAX_PDU_DATA: usize = PduStorage::element_size(DATAGRAM_DATA);
+// The whole process image goes round in one datagram. EtherCrab splits a longer image over
+// several and adds their working counters up, and a device whose bytes lie in two of them
+// counts in both, so [`expected_working_counter`] holds for one datagram only.
+const _: () = assert!(PDI_LEN <= DATAGRAM_DATA);
 /// Bytes one mailbox read returns at most.
 const MAX_SDO_LEN: usize = 64;
+/// How long the ring's set-up waits for a device's EEPROM to finish one operation. EtherCrab's
+/// own limit (`Timeouts::default`) is far shorter and fails a start on a busy computer: of 189
+/// starts under load 10 failed on it, and of 181 with this limit none (measured in a review of
+/// this crate on 2026-12-29).
+const EEPROM_TIME_LIMIT: Duration = Duration::from_millis(200);
 
 static PDU_STORAGE: PduStorage<MAX_FRAMES, MAX_PDU_DATA> = PduStorage::new();
 
@@ -131,6 +143,9 @@ pub struct EthercrabBus<const MAX_DEVICES: usize = DEFAULT_MAX_DEVICES> {
     main: &'static MainDevice<'static>,
     group: Group<MAX_DEVICES>,
     indexes: Indexes,
+    /// The working counter of an exchange every declared device took part in. Known once the
+    /// process image is laid out.
+    expected_working_counter: u16,
 }
 
 pub struct EthercrabMailbox<const MAX_DEVICES: usize> {
@@ -161,6 +176,7 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
         let timeouts = Timeouts {
             wait_loop_delay: Duration::from_millis(2),
             mailbox_response: Duration::from_millis(1000),
+            eeprom: EEPROM_TIME_LIMIT,
             ..Default::default()
         };
         let main: &'static MainDevice<'static> = Box::leak(Box::new(MainDevice::new(
@@ -202,6 +218,7 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
             main,
             group: Group::Undiscovered,
             indexes: Vec::new(),
+            expected_working_counter: 0,
         })
     }
 
@@ -304,6 +321,10 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
             return Err(BusError("laying out the process image before discovery".into()));
         };
         let group = block_on(sole(group).into_pre_op_pdi(self.main)).map_err(error)?;
+        let image_sizes = group
+            .iter(self.main)
+            .map(|device| (device.inputs_raw().len(), device.outputs_raw().len()));
+        self.expected_working_counter = expected_working_counter(image_sizes);
         self.group = Group::Mapped(Arc::new(group));
         Ok(())
     }
@@ -322,12 +343,26 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
             return Err(BusError("going to OP before SAFE-OP".into()));
         };
         let group = sole(group);
-        let group = block_on(async {
+        let (group, first) = block_on(async {
             // Feeds the SyncManager watchdogs before the switch to OP.
             group.tx_rx(self.main).await?;
-            group.into_op(self.main).await
+            let group = group.into_op(self.main).await?;
+            let first = group.tx_rx(self.main).await.ok();
+            Ok((group, first.map(|response| response.working_counter)))
         })
         .map_err(error)?;
+        // Said once at the start, where logging is allowed: the cycle counts an exchange with
+        // another working counter as failed and cannot say what it got.
+        let whole = self.expected_working_counter;
+        match first {
+            Some(counter) if counter == whole => {
+                log::info!("an exchange every device takes part in has working counter {whole}");
+            }
+            got => log::warn!(
+                "the first exchange in OP came back with working counter {got:?}, where one \
+                 every device takes part in has {whole}"
+            ),
+        }
         self.group = Group::Op(Arc::new(group));
         Ok(())
     }
@@ -363,10 +398,15 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
             ethercrab::error::Error::Timeout(_) => ExchangeError::NoResponse,
             _ => ExchangeError::Bus,
         })?;
-        // TODO before the rig: also check the working counter against its expected value, as
-        // the 0.0.5 server's exchange integrity check does; `all_op` alone misses a device that
-        // stays in OP but didn't process the frame.
-        if !response.all_op() {
+        // The working counter is what tells that every device took part: one that is off the
+        // ring, or that did not process the datagram, leaves it short. The states EtherCrab
+        // reads along cannot tell that. It takes each device's state from the datagram that
+        // asked for it without looking at that datagram's own counter, so a device that did not
+        // answer reads as no state at all, and `all_op` puts the states together in a way in
+        // which no state adds nothing. What `all_op` does tell is a device that answers from
+        // another state than OP.
+        let whole = response.working_counter == self.expected_working_counter;
+        if !whole || !response.all_op() {
             return Err(ExchangeError::Incomplete);
         }
         Ok(())

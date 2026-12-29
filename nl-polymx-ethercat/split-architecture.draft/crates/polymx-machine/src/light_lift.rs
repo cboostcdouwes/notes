@@ -91,11 +91,11 @@ impl LightLift {
     }
 
     /// The move to a height, given to both lights, where both can reach it.
-    fn to(&self, height: i32, machine: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
-        if !self.travel(machine).contains(height.into()) {
+    fn to(&self, height: f64, machine: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
+        if !self.travel(machine).contains(height) {
             return Err(Reason::OutOfRange);
         }
-        let second = height.checked_add(self.second_higher_by).ok_or(Reason::OutOfRange)?;
+        let second = height + f64::from(self.second_higher_by);
         let to = |position| Value::AxisCommand(AxisCommand::MoveTo { position, direction: None });
         Ok(vec![(self.lights[0], to(height)), (self.lights[1], to(second))])
     }
@@ -255,14 +255,14 @@ impl FrontTarget for LightLiftMoveSetting {
 
     /// Both lights get the value, or neither where one would not take it.
     fn commands(&self, value: Value, _: &[Reading], machine: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
-        match self.limits(machine).contains(value.number()?.into()) {
+        match self.limits(machine).contains(value.decimal()?) {
             true => Ok(self.of_lights.map(|setting| (setting, value)).into()),
             false => Err(Reason::OutOfRange),
         }
     }
 
     fn reading(&self, readings: &[Reading]) -> Reading {
-        let never = Reading { value: Value::Number(0), fresh_at: None };
+        let never = Reading { value: Value::Decimal(0.0), fresh_at: None };
         readings.get(usize::from(self.of_lights[0])).copied().unwrap_or(never)
     }
 }

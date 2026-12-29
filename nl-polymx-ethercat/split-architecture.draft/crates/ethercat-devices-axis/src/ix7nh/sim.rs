@@ -22,6 +22,10 @@
 //! does not always leave Operation Enabled in the same exchange in which the input opens; here
 //! it does.
 //!
+//! Not measured: how long this drive needs the Fault Reset bit. It clears a fault here in the
+//! exchange in which the bit rises, as CiA-402 states the transition; the ECOMODUL needed the bit
+//! for about 100 ms.
+//!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
 //! and ends at position 0, the software position limits (0x607D), their function select

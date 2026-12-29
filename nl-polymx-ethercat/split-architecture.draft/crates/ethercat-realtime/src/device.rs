@@ -10,7 +10,7 @@ use crate::bus::{BusError, Identity, MailboxError};
 use crate::cycle::io::Target;
 use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
 use ethercat_port::{
-    AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value,
+    AxisCommand, AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value,
 };
 use std::num::NonZeroU32;
 
@@ -255,22 +255,38 @@ pub struct Capabilities {
     pub features: &'static [AxisFeature],
 }
 
-/// What an axis's driver reports of its axis in one exchange, in the drive's values. The cycle
-/// keeps it whole for the function blocks, which read it in the axis's unit, and publishes it
+/// What an axis's driver is told: an axis command whose amounts are whole numbers of the
+/// drive's units. The cycle makes it of the command a client or a function block gave in the
+/// axis's unit.
+pub type DriveCommand = AxisCommand<i32>;
+
+/// The command in a value the cycle hands an axis's driver ([`Device::apply`]), in the drive's
+/// units. The cycle rounded its amount to a whole one of them that a drive's number holds.
+pub fn drive_command(value: Value) -> Result<DriveCommand, Reason> {
+    let whole = |counts: f64| {
+        let holds = counts.fract() == 0.0 && (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&counts);
+        holds.then_some(counts as i32).ok_or(Reason::OutOfRange)
+    };
+    value.axis_command()?.try_map(whole)
+}
+
+/// What an axis reports in one exchange. From its driver it is in the drive's values, each
+/// amount a whole number (`Amount` is `i32`). The cycle keeps that whole for the function
+/// blocks, which read it in the axis's unit with decimals (`Amount` is `f64`), and publishes it
 /// as the axis's state and its parts ([`ethercat_port::axis_part`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AxisReading {
+pub struct AxisReading<Amount = i32> {
     pub state: AxisState,
-    pub position: i32,
+    pub position: Amount,
     /// Per second.
-    pub speed: i32,
+    pub speed: Amount,
     /// Where the last move the axis took ends, while the axis moves there or stands there.
     /// `None` once the axis was stopped, homed, switched off or in a fault, and before its
     /// first move. The cycle keeps it, not the drive's driver.
-    pub target: Option<i32>,
+    pub target: Option<Amount>,
     /// From a driver in 0.1% of rated torque, `None` when the drive doesn't report it; to a
-    /// function block in whole percent.
-    pub torque: Option<i32>,
+    /// function block in percent, with the drive's decimals.
+    pub torque: Option<Amount>,
     /// A hold was asked for; true while decelerating and while standing held.
     pub held: bool,
     /// The drive's alarm code while it reports a fault; `None` without a fault, or when the
@@ -284,12 +300,15 @@ pub struct AxisReading {
     pub referenced: bool,
 }
 
-impl AxisReading {
+impl<Amount: Copy> AxisReading<Amount> {
     /// Where a move by a distance starts from: where the axis's last move ends, or its
     /// position where it has no such end.
-    pub fn move_by_starts_at(&self) -> i32 {
+    pub fn move_by_starts_at(&self) -> Amount {
         self.target.unwrap_or(self.position)
     }
+}
+
+impl AxisReading {
 
     pub const INITIAL: AxisReading = AxisReading {
         state: AxisState::NotHomed,

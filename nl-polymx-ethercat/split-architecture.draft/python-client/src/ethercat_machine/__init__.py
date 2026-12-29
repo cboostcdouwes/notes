@@ -21,8 +21,8 @@ from .machine_pb2_grpc import MachineStub
 
 __all__ = [
     "INTERFACE_VERSION", "Following", "Machine", "MachineError", "MayNotCommand", "NoDebugAccess",
-    "ObjectFailed", "QueueFull", "Reading", "Rejected", "SafetyBlock", "UnknownTarget", "axis",
-    "connect", "pb",
+    "NotWhole", "ObjectFailed", "QueueFull", "Reading", "Rejected", "SafetyBlock", "UnknownTarget",
+    "axis", "connect", "pb",
 ]
 
 #: The version of the interface this package was built from.
@@ -43,6 +43,10 @@ class UnknownTarget(MachineError):
     def __init__(self, names: list[str]):
         super().__init__(f"the machine has no target named {', '.join(names)}")
         self.names = names
+
+
+class NotWhole(MachineError, ValueError):
+    """A number with decimals was given to a target that takes whole numbers."""
 
 
 class MayNotCommand(MachineError):
@@ -105,8 +109,9 @@ class SafetyBlock:
 @dataclass(frozen=True)
 class Reading:
     target: str
-    #: A level is a bool, a number an int, a measurement a float or None while the sensor has
-    #: none, an axis its state as a word, a safety block a `SafetyBlock`.
+    #: A level is a bool, a whole number an int, a value with decimals a float, a measurement a
+    #: float or None while the sensor has none, an axis its state as a word, a safety block a
+    #: `SafetyBlock`.
     value: object
     #: The cycle of the last valid exchange that carried the value. None: it never was read,
     #: and the value must not be shown as a reading.
@@ -148,15 +153,22 @@ def _plain(value: pb.Value) -> object:
     return held
 
 
-def _value(value: object) -> pb.Value:
+def _value(value: object, target: pb.Target) -> pb.Value:
+    """What a program gives `target`, as the interface carries it. A number goes in the field of
+    the target's kind: a value with decimals takes an int as well, a whole number takes a float
+    only where it is whole."""
     if isinstance(value, pb.Value):
         return value
     if isinstance(value, pb.AxisCommand):
         return pb.Value(axis_command=value)
     if isinstance(value, bool):
         return pb.Value(digital=value)
-    if isinstance(value, int):
-        return pb.Value(number=value)
+    if isinstance(value, (int, float)):
+        if target.kind == pb.KIND_DECIMAL_OUT:
+            return pb.Value(decimal=float(value))
+        if isinstance(value, float) and not value.is_integer():
+            raise NotWhole(f"{target.name} takes whole numbers, and {value!r} is none")
+        return pb.Value(number=int(value))
     raise TypeError(f"{value!r} is no level, number or axis command")
 
 
@@ -237,7 +249,7 @@ class Machine:
         return {reading.target: _reading(reading) for reading in told}
 
     def set(self, name: str, value: object) -> int:
-        """Gives one target a level (bool), a number (int) or an axis command (`axis`). Returns
+        """Gives one target a level (bool), a number (int or float) or an axis command (`axis`). Returns
         the cycle that applied it; raises `Rejected` where it was not applied."""
         return self.command([(name, value)])
 
@@ -247,7 +259,7 @@ class Machine:
         says which command it is for."""
         commands = list(commands)
         self.check(name for name, _ in commands)
-        given = [pb.TargetValue(target=name, value=_value(value)) for name, value in commands]
+        given = [pb.TargetValue(target=name, value=_value(value, self.targets[name])) for name, value in commands]
         try:
             outcomes = self._call(self._stub.Command, pb.Commands(commands=given))
         except grpc.RpcError as error:

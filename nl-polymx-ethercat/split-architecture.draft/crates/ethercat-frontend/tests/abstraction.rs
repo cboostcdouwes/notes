@@ -80,7 +80,7 @@ impl FrontTarget for Lift {
                 }
             }
             // Checked before anything is sent: a position only one light could reach.
-            AxisCommand::MoveTo { position, .. } if !self.travel(machine).contains(position.into()) => {
+            AxisCommand::MoveTo { position, .. } if !self.travel(machine).contains(position) => {
                 Err(Reason::OutOfRange)
             }
             AxisCommand::MoveTo { .. }
@@ -204,7 +204,7 @@ fn first_light_position() -> String {
 }
 
 fn move_to(position: i32) -> AxisCommand {
-    AxisCommand::MoveTo { position, direction: None }
+    AxisCommand::MoveTo { position: position.into(), direction: None }
 }
 
 /// The two lights on their simulated drive, below the port.

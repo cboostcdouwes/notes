@@ -1,7 +1,8 @@
 //! Function blocks every machine can use, as plain functions that add to a configuration.
 
 use crate::{
-    Axis, AxisReading, Config, Input, Io, NumberOutput, Output, Refusal, Virtual, VirtualNumber,
+    Axis, AxisReading, Config, DecimalOutput, Input, Io, NumberOutput, Output, Refusal, Virtual,
+    VirtualDecimal, VirtualNumber,
 };
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
@@ -149,6 +150,7 @@ pub fn collision_protection(
     lowers: &str,
     confirms_clear: &str,
 ) -> Virtual {
+    let in_the_stretch = f64::from(*partly_under.start())..=f64::from(*partly_under.end());
     if partly_under.is_empty() {
         config.problem(format_args!(
             "{name}: partly under the actuator from {} to {}: it ends before it starts",
@@ -177,11 +179,11 @@ pub fn collision_protection(
                 return Err(position_not_known);
             };
             let stands_referenced = axis.state == AxisState::Idle
-                || (axis.referenced && axis.speed == 0);
+                || (axis.referenced && axis.speed == 0.0);
             return match axis.state {
                 AxisState::Moving | AxisState::Homing => Err(axis_moves),
                 _ if !stands_referenced => Err(position_not_known),
-                _ if partly_under.contains(&axis.position) => Err(partly_under_it),
+                _ if in_the_stretch.contains(&axis.position) => Err(partly_under_it),
                 _ => Ok(()),
             };
         }
@@ -213,22 +215,22 @@ pub const MOVE_PROFILE_CHANGES: usize = 2;
 struct MoveProfileSignals {
     moved: Axis,
     /// The axis's [`axis_part::MOVE_SPEED`].
-    move_speed: NumberOutput,
+    move_speed: DecimalOutput,
     count: VirtualNumber,
-    at: [VirtualNumber; MOVE_PROFILE_CHANGES],
-    speed: [VirtualNumber; MOVE_PROFILE_CHANGES],
+    at: [VirtualDecimal; MOVE_PROFILE_CHANGES],
+    speed: [VirtualDecimal; MOVE_PROFILE_CHANGES],
     failed: Virtual,
 }
 
 /// The move with speed changes that is under way.
 #[derive(Clone, Copy)]
 struct ProfiledMove {
-    end: i32,
+    end: f64,
     /// How many of its changes are made.
     made: usize,
     increasing: bool,
     /// What the axis's speed setting held when the move was given: written back when it ends.
-    speed_before: i32,
+    speed_before: f64,
     /// The axis was held in the period before.
     held: bool,
     /// The move was resumed, and the drive has yet to take it: a change the axis braked past
@@ -271,22 +273,21 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     let moved = config.axis(axis);
     config.will_use(moved, AxisFeature::Positioning, name);
     config.will_go_by_travel_order(moved, name);
-    let mut number = |part: String, quantity: Option<Quantity>| {
-        let signal = config.virtual_signal(&format!("{name}.{part}"), 0).client_writable();
-        if let Some(quantity) = quantity {
-            config.limit_as(signal, moved, quantity);
-        }
+    // In the axis's unit, with decimals, as the axis's own positions and speeds are.
+    let mut of_the_axis = |part: String, quantity: Quantity| {
+        let signal = config.virtual_signal(&format!("{name}.{part}"), 0.0).client_writable();
+        config.limit_as(signal, moved, quantity);
         signal
     };
-    let count = number("count".to_owned(), None);
     let at: [_; MOVE_PROFILE_CHANGES] =
-        std::array::from_fn(|change| number(format!("at_{}", change + 1), Some(Quantity::Position)));
+        std::array::from_fn(|change| of_the_axis(format!("at_{}", change + 1), Quantity::Position));
     let speed: [_; MOVE_PROFILE_CHANGES] =
-        std::array::from_fn(|change| number(format!("speed_{}", change + 1), Some(Quantity::Speed)));
+        std::array::from_fn(|change| of_the_axis(format!("speed_{}", change + 1), Quantity::Speed));
+    let count = config.virtual_signal(&format!("{name}.count"), 0).client_writable();
     config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as i64));
     let signals = MoveProfileSignals {
         moved,
-        move_speed: config.number_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
+        move_speed: config.decimal_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
         count,
         at,
         speed,
@@ -347,7 +348,7 @@ impl MoveProfileSignals {
 
     /// Whether the armed changes fit a move from `start` to `end`: they lie strictly between
     /// the two in the order the axis passes them, and each has a speed.
-    fn fit(&self, io: &Io, start: i32, end: i32) -> bool {
+    fn fit(&self, io: &Io, start: f64, end: f64) -> bool {
         let increasing = end > start;
         let mut previous = start;
         (0..self.armed(io)).all(|change| {
@@ -357,7 +358,7 @@ impl MoveProfileSignals {
                 false => previous > at && at > end,
             };
             previous = at;
-            ahead && io.read(self.speed[change]) > 0
+            ahead && io.read(self.speed[change]) > 0.0
         }) && start != end
     }
 
@@ -382,13 +383,13 @@ impl MoveProfileSignals {
         io: &Io,
         mut run: ProfiledMove,
         armed: usize,
-        axis: &AxisReading,
+        axis: &AxisReading<f64>,
     ) -> Result<ProfiledMove, ()> {
         if axis.held {
             run.held = true;
             return Ok(run);
         }
-        let passed = |position: i32| match run.increasing {
+        let passed = |position: f64| match run.increasing {
             true => axis.position >= position,
             false => axis.position <= position,
         };
@@ -436,7 +437,7 @@ impl MoveProfileSignals {
         io: &Io,
         target: TargetId,
         value: Value,
-        written: &mut [[Option<i32>; 2]; MOVE_PROFILE_CHANGES],
+        written: &mut [[Option<f64>; 2]; MOVE_PROFILE_CHANGES],
     ) -> Result<(), Refusal> {
         let armed = self.armed(io);
         let reading = io.read(self.moved);
@@ -449,8 +450,8 @@ impl MoveProfileSignals {
                     if armed > 0 && moving {
                         return Err(under_way);
                     }
-                    if let Value::Number(number) = value {
-                        *written = Some(number);
+                    if let Value::Decimal(given) = value {
+                        *written = Some(given);
                     }
                     return Ok(());
                 }
@@ -515,15 +516,18 @@ impl MoveProfileSignals {
 }
 
 /// What an output is set to while the clients of a [`fallback`] block are quiet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FallbackTo {
     /// It keeps what it has. A client's command to it is still refused while the clients are
     /// quiet.
     Hold,
     /// For a digital output.
     Level(bool),
-    /// For an output that takes a number, such as an analog output's counts.
+    /// For an output that takes a whole number, such as an analog output's counts, and for one
+    /// that takes a value with decimals.
     Number(i32),
+    /// For an output that takes a value with decimals, such as a brightness in percent.
+    Decimal(f64),
 }
 
 /// What happens to outputs and axes when the clients that command them go quiet.
@@ -555,6 +559,7 @@ pub fn fallback(
     enum Held {
         Level(Output, Option<bool>),
         Number(NumberOutput, Option<i32>),
+        Decimal(DecimalOutput, Option<f64>),
     }
     let mut held = Vec::new();
     let mut supervised = Vec::new();
@@ -583,6 +588,24 @@ pub fn fallback(
                 }
                 supervised.push(output.id());
                 held.push(Held::Number(output, number));
+            }
+            (
+                Some(TargetKind::DecimalOut),
+                FallbackTo::Decimal(_) | FallbackTo::Number(_) | FallbackTo::Hold,
+            ) => {
+                let value = match *to {
+                    FallbackTo::Decimal(value) => Some(value),
+                    FallbackTo::Number(whole) => Some(whole.into()),
+                    _ => None,
+                };
+                let named = *output;
+                let output = config.decimal_output(named);
+                if let Some(value) = value {
+                    let outside = format!("{name}: the fallback of {named}, {value}, is outside its limits");
+                    config.will_set(output, value, outside);
+                }
+                supervised.push(output.id());
+                held.push(Held::Decimal(output, value));
             }
             (Some(kind), _) => config.problem(format_args!(
                 "{name}: {output} is a {} and cannot fall back to {to:?}",
@@ -626,7 +649,8 @@ pub fn fallback(
                     // The start checked the number against the output's limits; what is left
                     // to refuse it is the device, which then keeps what it has.
                     Held::Number(output, Some(number)) => drop(io.set(output, number)),
-                    Held::Level(_, None) | Held::Number(_, None) => {}
+                    Held::Decimal(output, Some(value)) => drop(io.set(output, value)),
+                    Held::Level(_, None) | Held::Number(_, None) | Held::Decimal(_, None) => {}
                 }
             }
             if was_alive {

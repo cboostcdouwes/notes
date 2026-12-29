@@ -9,9 +9,10 @@ use std::num::{NonZeroI32, NonZeroU32};
 /// positive is the unit's negative. An amount without a direction, such as the speed of a move,
 /// is not turned.
 ///
-/// A whole number is rounded to the nearest, both ways, so that with at least one of the
-/// device's units per unit a value reads back as it was set. A measurement is a decimal and is
-/// not rounded. A limit is rounded to the inside, so that every value within the converted
+/// What the device holds is a whole number of its units; what function blocks and clients see
+/// is a value with decimals. A value that is set is rounded to the nearest of the device's
+/// units, so it reads back within half of one of them of what was set. A limit is a whole
+/// number on both sides and rounded to the inside, so that every value within the converted
 /// limits is within the device's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scale {
@@ -75,29 +76,22 @@ impl Scale {
         }
     }
 
-    fn turned(&self, amount: i64) -> i64 {
-        match self.reversed {
-            true => amount.saturating_neg(),
-            false => amount,
-        }
-    }
-
     /// One turn of `turn` units in the device's units, where that is a whole number of them.
     pub(crate) fn whole_in_device(&self, turn: i64) -> Option<i64> {
         (turn * self.device % self.units == 0).then(|| turn * self.device / self.units)
     }
 
-    /// A whole number of units, in the device's.
-    pub(crate) fn to_device(&self, amount: i64) -> i64 {
-        self.turned(scaled(amount, self.device, self.units))
+    /// A value with decimals, in the device's units: rounded to the nearest whole one, away
+    /// from zero at a half. The caller holds it to what the device's number takes.
+    pub(crate) fn decimal_to_device(&self, amount: f64) -> f64 {
+        let device = (amount * self.device as f64 / self.units as f64).round();
+        match self.reversed {
+            true => -device,
+            false => device,
+        }
     }
 
-    /// A whole number of the device's units, in units.
-    pub(crate) fn from_device(&self, device: i64) -> i64 {
-        self.turned(scaled(device, self.units, self.device))
-    }
-
-    /// A measured amount of the device's units, in units.
+    /// An amount of the device's units, in units, with its decimals.
     pub(crate) fn measured_from_device(&self, device: f64) -> f64 {
         let shown = device * self.units as f64 / self.device as f64;
         match self.reversed {
@@ -169,32 +163,32 @@ mod tests {
     }
 
     #[test]
-    fn a_whole_number_is_rounded_to_the_nearest_both_ways() {
-        assert_eq!(geared().to_device(-30), -70);
-        assert_eq!(per_unit(1000).from_device(-1499), -1);
-        assert_eq!(per_unit(1000).from_device(1500), 2);
-    }
-
-    #[test]
     fn a_measurement_is_not_rounded() {
         assert_eq!(per_unit(10).measured_from_device(1234.0), 123.4);
     }
 
     #[test]
+    fn a_value_with_decimals_reaches_the_device_as_the_nearest_whole_number() {
+        assert_eq!(per_unit(10).decimal_to_device(12.34), 123.0);
+        assert_eq!(per_unit(10).decimal_to_device(-12.35), -124.0);
+        assert_eq!(per_unit(-10).decimal_to_device(12.34), -123.0);
+        assert_eq!(geared().decimal_to_device(1.5), 4.0);
+    }
+
+    #[test]
     fn a_reversed_scale_turns_a_value_round_and_its_magnitude_does_not() {
         let reversed = per_unit(-8);
-        assert_eq!(reversed.to_device(5), -40);
-        assert_eq!(reversed.from_device(-40), 5);
+        assert_eq!(reversed.decimal_to_device(5.0), -40.0);
         assert_eq!(reversed.measured_from_device(-4.0), 0.5);
-        assert_eq!(reversed.magnitude().to_device(5), 40);
+        assert_eq!(reversed.magnitude().decimal_to_device(5.0), 40.0);
     }
 
     #[test]
     fn a_scale_made_the_same_way_round_has_its_own_factor_and_the_others_direction() {
         let ten = NonZeroU32::new(10).unwrap();
-        assert_eq!(per_unit(8).the_same_way_round(ten, "%").to_device(30), 300);
+        assert_eq!(per_unit(8).the_same_way_round(ten, "%").decimal_to_device(30.0), 300.0);
         let reversed = per_unit(-8).the_same_way_round(ten, "%");
-        assert_eq!(reversed.to_device(30), -300);
+        assert_eq!(reversed.decimal_to_device(30.5), -305.0);
         assert_eq!(reversed.unit(), "%");
     }
 
@@ -227,11 +221,13 @@ mod tests {
 
     proptest! {
         #[test]
-        fn a_whole_number_set_through_a_scale_reads_back_as_set(
+        fn a_value_with_decimals_set_through_a_scale_reads_back_within_what_the_device_resolves(
             scale in ratios(),
-            set in -100_000i64..=100_000,
+            set in -100_000.0f64..=100_000.0,
         ) {
-            prop_assert_eq!(scale.from_device(scale.to_device(set)), set);
+            let read_back = scale.measured_from_device(scale.decimal_to_device(set));
+            let half_a_device_unit = scale.measured_from_device(0.5).abs();
+            prop_assert!((read_back - set).abs() <= half_a_device_unit * 1.000_001, "{set} reads back as {read_back}");
         }
 
         #[test]
@@ -244,8 +240,8 @@ mod tests {
             let shown = scale.shown_limits(device);
             let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
             prop_assume!(min <= max);
-            let value = min + ((max - min) as f64 * part) as i64;
-            let sent = scale.to_device(value);
+            let value = min as f64 + (max - min) as f64 * part;
+            let sent = scale.decimal_to_device(value);
             prop_assert!(device.contains(sent), "{value} reaches the device as {sent}");
         }
     }

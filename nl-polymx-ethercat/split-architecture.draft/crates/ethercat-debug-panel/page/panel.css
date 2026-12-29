@@ -331,12 +331,23 @@ button.chip { cursor: pointer; }
 
 /* ---- the schematic ---- */
 .schematic-frame { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: .6rem; overflow: auto; }
-.schematic-tools { display: flex; justify-content: flex-end; margin-bottom: .4rem; }
-/* The drawing in fullscreen: the page's top keeps only what is raised and what is pinned, the
-   other views and the log are away, and what is picked stays beside the drawing. */
-body[data-full] { --under-the-drawing: 4.4rem; }
-body[data-full] :is(.top-row, #standing, #notices, #views, #log, .view:not(#view-schematic)) { display: none; }
-body[data-full] #main { padding: .5rem .7rem; }
+/* The button in the drawing's top left corner that gives the drawing the whole window. */
+#view-schematic { position: relative; }
+.schematic-full {
+  position: absolute; top: .45rem; left: .45rem; z-index: 2; display: grid; place-items: center; width: 2rem; height: 2rem;
+  padding: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); cursor: pointer; opacity: .7;
+}
+.schematic-full:hover, .schematic-full:focus-visible { opacity: 1; color: var(--text); }
+/* The drawing with the whole window: nothing else of the page is on the screen. */
+body[data-full] { --top-height: 0px; --under-the-drawing: 1.2rem; --selected-outline: none; }
+body[data-full] :is(#top, #log, .inspector, .notice, .view:not(#view-schematic)) { display: none; }
+body[data-full] #main { padding: 0; }
+body[data-full] .schematic-frame { position: fixed; inset: 0; z-index: 1; display: grid; align-items: center; border: 0; border-radius: 0; }
+body[data-full] .schematic-full { position: fixed; z-index: 3; }
+.not-carried-out {
+  position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%); z-index: 4; max-width: 90vw; padding: .45rem .8rem;
+  border: 1px solid var(--fault); border-radius: 7px; background: var(--surface); color: var(--text); font-size: .9rem;
+}
 
 .inspector {
   flex: 0 0 23rem; max-width: 100%; position: sticky; top: calc(var(--top-height) + 1rem); background: var(--bg); align-self: flex-start;

@@ -146,9 +146,23 @@ impl Rig {
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
     }
 
+    /// A whole number as the target named `name` takes it: as it is where the target takes
+    /// whole numbers, as a value with decimals where it takes those. For a test that gives a
+    /// whole amount to a target of either sort.
+    pub fn number_for(&self, name: &str, number: i32) -> Value {
+        let description = &self.port.description;
+        let target = description.target(name).unwrap_or_else(|| panic!("no target named {name}"));
+        match description.targets[usize::from(target)].kind {
+            TargetKind::DecimalOut => Value::Decimal(number.into()),
+            _ => Value::Number(number),
+        }
+    }
+
     /// Everything an axis reports, put together from its state and its parts as a client reads
-    /// them: for a test that looks at several of them at once. A measured part that holds none reads as 0 here, the torque and the end of
-    /// the last move as `None`.
+    /// them: for a test that looks at several of them at once. Each amount is rounded to a
+    /// whole number of the axis's unit; a test of the decimals reads the part by its name. A
+    /// measured part that holds none reads as 0 here, the torque and the end of the last move
+    /// as `None`.
     pub fn axis(&self, name: &str) -> AxisReading {
         let Value::Axis(state) = self.reading(name).value else {
             panic!("{name} is no axis");
@@ -256,9 +270,9 @@ pub mod axis_rules {
     /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.
     fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
         let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
-        rig.send(&setting, Value::Number(speed));
+        rig.send(&setting, Value::Decimal(speed.into()));
         let to = AxisCommand::MoveTo {
-            position,
+            position: position.into(),
             direction: None,
         };
         rig.send(axis, Value::AxisCommand(to))

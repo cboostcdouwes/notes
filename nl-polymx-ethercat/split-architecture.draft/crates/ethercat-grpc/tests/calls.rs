@@ -553,17 +553,18 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     shows(&mut follow, proto::AxisState::Homing).await;
     shows(&mut follow, proto::AxisState::Idle).await;
     // A move at the client's own speed: the write to the axis's setting and the move, together.
-    let there = 2_000;
-    let speed = proto::Value { is: Some(value::Is::Number(10_000)) };
+    // Amounts with decimals, in the axis's unit: the drive resolves a finer step than one.
+    let there = 2_000.5;
+    let speed = proto::Value { is: Some(value::Is::Decimal(10_000.0)) };
     let moved = axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None }));
     let at_its_speed = proto::Commands {
         commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],
     };
     assert_eq!(commanded(&mut client, at_its_speed).await, applied());
     shows(&mut follow, proto::AxisState::Moving).await;
-    assert_eq!(measured(&mut client, "Light1", MOVE_END).await, Some(there.into()));
+    assert_eq!(measured(&mut client, "Light1", MOVE_END).await, Some(there));
     shows(&mut follow, proto::AxisState::Idle).await;
-    assert_eq!(measured(&mut client, "Light1", POSITION).await, Some(there.into()));
+    assert_eq!(measured(&mut client, "Light1", POSITION).await, Some(there));
     stop(cycle);
 }
 

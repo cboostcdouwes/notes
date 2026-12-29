@@ -1,7 +1,7 @@
 //! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
 //! moving, stops, faults, machine file errors and a bus failure.
 
-use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
+use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, SimEcomodul};
 use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value,
@@ -13,6 +13,7 @@ use ethercat_realtime::{
 };
 use ethercat_realtime::functions::utility::move_profile;
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
+use std::time::Duration;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -156,7 +157,7 @@ fn command(rig: &mut Rig, axis: usize, command: AxisCommand) -> Option<Outcome> 
 
 fn move_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo {
-        position,
+        position: position.into(),
         direction: None,
     }
 }
@@ -772,16 +773,9 @@ fn a_fault_on_one_axis_leaves_the_other_moving_is_raised_once_with_its_code_and_
         Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted)))
     );
 
-    rig.sim.record();
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
-    rig.steps(10);
-    let pulses = rig
-        .sim
-        .recorded()
-        .iter()
-        .filter(|images| controlword(&images[usize::from(MODULE)], 1) & FAULT_RESET != 0)
-        .count();
-    assert_eq!(pulses, 1);
+    let needed = periods_of(&rig, FAULT_RESET_HELD_FOR);
+    rig.step_until("axis 1's fault is gone", 2 * needed, |rig| axis(rig, 1).state != AxisState::Error);
     assert_eq!(rig.edges(&condition(1, "drive_fault")), (1, 1));
     assert_eq!(axis(&rig, 1).fault_code, None);
     assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
@@ -789,6 +783,68 @@ fn a_fault_on_one_axis_leaves_the_other_moving_is_raised_once_with_its_code_and_
     assert_eq!(axis(&rig, 2).position, 400_000);
     enable(&mut rig, 1);
     assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
+}
+
+/// How many of the machine's periods a time takes, rounded up.
+fn periods_of(rig: &Rig, time: Duration) -> usize {
+    time.as_nanos().div_ceil(rig.port.description.period.as_nanos()) as usize
+}
+
+/// Whether each image the module got since the recording began carries the Fault Reset bit of
+/// this axis.
+fn fault_resets(rig: &Rig, axis: usize) -> Vec<bool> {
+    let images = rig.sim.recorded();
+    let sent = images.iter().map(|images| controlword(&images[usize::from(MODULE)], axis));
+    sent.map(|word| word & FAULT_RESET != 0).collect()
+}
+
+#[test]
+fn a_fault_reset_stays_set_until_the_module_has_left_its_fault_and_is_cleared_then() {
+    let mut rig = homed();
+    module(&rig, |m| m.inject_fault(1, 0x5442));
+    rig.steps(5);
+    rig.sim.record();
+    assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
+    let needed = periods_of(&rig, FAULT_RESET_HELD_FOR);
+    rig.step_until("the fault is gone", 2 * needed, |rig| axis(rig, 1).state != AxisState::Error);
+    rig.steps(5);
+
+    let sent = fault_resets(&rig, 1);
+    let set = sent.iter().filter(|set| **set).count();
+    let rises = sent.windows(2).filter(|pair| !pair[0] && pair[1]).count();
+    assert!(!sent[0], "{sent:?}");
+    assert_eq!(rises, 1, "{sent:?}");
+    assert!(set >= needed, "{sent:?}");
+    assert_eq!(sent.last(), Some(&false), "{sent:?}");
+    assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
+    enable(&mut rig, 1);
+}
+
+#[test]
+fn a_module_that_stays_in_its_fault_did_not_take_the_reset_until_the_next_one_clears_it() {
+    let mut rig = homed();
+    module(&rig, |m| {
+        m.inject_fault(1, 0x5442);
+        m.keep_fault(1, true);
+    });
+    rig.steps(5);
+    let not_taken = condition(1, "command_not_taken");
+    assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
+    assert_eq!(
+        command(&mut rig, 1, AxisCommand::ResetFault),
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)))
+    );
+    let long = periods_of(&rig, Duration::from_secs(10));
+    rig.step_until("the reset is given up", long, |rig| rig.edges(&not_taken) == (1, 0));
+    assert_eq!(axis(&rig, 1).state, AxisState::Error);
+    rig.sim.record();
+    rig.steps(5);
+    assert!(fault_resets(&rig, 1).iter().all(|set| !set));
+
+    module(&rig, |m| m.keep_fault(1, false));
+    assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.step_until("the fault is gone", long, |rig| axis(rig, 1).state != AxisState::Error);
+    assert_eq!(rig.edges(&not_taken), (1, 1));
 }
 
 #[test]
@@ -901,7 +957,7 @@ fn moved(rig: &mut Rig, number: usize, to: AxisCommand) {
 fn a_move_by_a_distance_is_rejected_as_no_command_of_the_axis_and_the_axis_stays_where_it_is() {
     let mut rig = homed();
     moved(&mut rig, 1, move_to(30_000));
-    let by = AxisCommand::MoveBy { distance: 20_000 };
+    let by = AxisCommand::MoveBy { distance: 20_000.0 };
     let description = &rig.port.description;
     let light = &description.targets[usize::from(description.target(LIGHT[0]).unwrap())];
     assert!(!light.features.contains(&by.feature().unwrap()));
@@ -935,7 +991,8 @@ fn a_speed_is_followed_either_way_round_until_a_stop_ends_it() {
     let mut rig = homed();
     moved(&mut rig, 1, move_to(100_000));
     for speed in [5_000, -2_000] {
-        assert_eq!(command(&mut rig, 1, AxisCommand::Speed { speed }), Some(Outcome::Applied));
+        let follow = AxisCommand::Speed { speed: speed.into() };
+        assert_eq!(command(&mut rig, 1, follow), Some(Outcome::Applied));
         rig.step_until("the axis goes at the speed", 200, |rig| axis(rig, 1).speed == speed);
         assert_eq!(axis(&rig, 1).state, AxisState::Moving);
     }
@@ -961,7 +1018,7 @@ fn with_rated_current() -> String {
 fn a_torque_is_a_command_an_axis_lacks_where_its_rated_current_is_not_stated() {
     let mut rig = homed();
     assert_eq!(
-        command(&mut rig, 1, AxisCommand::Torque { torque: 100 }),
+        command(&mut rig, 1, AxisCommand::Torque { torque: 100.0 }),
         Some(Outcome::Rejected(Reason::NoSuchCommand))
     );
 }
@@ -1065,7 +1122,7 @@ const LONGER_THAN_AN_ENABLE: usize = 1_100;
 #[test]
 fn a_command_the_drive_does_not_take_in_time_is_given_up_until_the_axis_is_homed() {
     let raised = condition(1, axis_condition::COMMAND_NOT_TAKEN);
-    let follow = AxisCommand::Speed { speed: 10_000 };
+    let follow = AxisCommand::Speed { speed: 10_000.0 };
     for not_taken in [AxisCommand::Home, move_to(300_000), follow] {
         let mut rig = homed();
         module(&rig, |m| m.set_answering(false));
@@ -1107,7 +1164,7 @@ fn a_torque_accelerates_an_axis_whose_rated_current_is_stated_until_a_stop_brake
     let mut rig = started_on(&with_rated_current(), |_| ());
     enable(&mut rig, 1);
     home(&mut rig, 1);
-    assert_eq!(command(&mut rig, 1, AxisCommand::Torque { torque: 100 }), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, 1, AxisCommand::Torque { torque: 100.0 }), Some(Outcome::Applied));
     rig.step_until("the axis picks up speed", 200, |rig| axis(rig, 1).speed > 1_000);
     let before = axis(&rig, 1).speed;
     rig.step();

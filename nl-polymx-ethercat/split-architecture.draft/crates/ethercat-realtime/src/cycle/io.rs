@@ -2,7 +2,7 @@
 //! through the typed handles the configuration gave out.
 
 use crate::conversion::Conversion;
-use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess};
+use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess, drive_command};
 use crate::runtime::device_mail::DeviceMail;
 use crate::start::config::{AxisParts, DisableWhileMoving};
 use ethercat_port::{
@@ -23,13 +23,18 @@ pub struct Axis(pub(crate) TargetId);
 /// A measured quantity, such as a distance sensor's reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Measured(pub(crate) TargetId);
-/// A number a device reports, or any other read-only number, such as a sensor's own grade of
-/// its measurement or an analog input's counts.
+/// A whole number a device reports, or any other read-only whole number, such as a sensor's own
+/// grade of its measurement or an analog input's counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberInput(pub(crate) TargetId);
-/// A number a device takes, such as an analog output's counts.
+/// A whole number a device takes, such as an analog output's counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberOutput(pub(crate) TargetId);
+/// A value with decimals that is written, in its signal's unit: a device's number through its
+/// scale, such as a brightness in percent, or the speed an axis's moves are made at.
+// Provisional name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DecimalOutput(pub(crate) TargetId);
 macro_rules! handle_id {
     ($($handle:ident),*) => {$(
         impl $handle {
@@ -47,7 +52,8 @@ handle_id!(
     Axis,
     Measured,
     NumberInput,
-    NumberOutput
+    NumberOutput,
+    DecimalOutput
 );
 
 /// A handle of a signal whose quantities a machine can state limits for: what is commanded.
@@ -57,6 +63,12 @@ pub trait Limited: sealed::Handle + Copy {
 }
 
 impl Limited for NumberOutput {
+    fn target(self) -> TargetId {
+        self.0
+    }
+}
+
+impl Limited for DecimalOutput {
     fn target(self) -> TargetId {
         self.0
     }
@@ -161,14 +173,15 @@ impl Core {
         })
     }
 
-    /// An axis's whole reading as function blocks see it: in the axis's unit, each amount a
-    /// whole number.
-    pub fn axis(&self, axis: TargetId) -> Option<AxisReading> {
+    /// An axis's whole reading as function blocks see it: in the axis's unit, each amount
+    /// with its decimals.
+    pub fn axis(&self, axis: TargetId) -> Option<AxisReading<f64>> {
         let reading = self.axis_of_device(axis)?;
-        Some(match &self.targets[usize::from(axis)].conversion {
-            Some((Conversion::Axis(scale), _)) => scale.reading(reading),
-            _ => reading,
-        })
+        match &self.targets[usize::from(axis)].conversion {
+            Some((Conversion::Axis(scale), _)) => Some(scale.reading(reading)),
+            // Every axis of a device has its conversion.
+            _ => None,
+        }
     }
 
     /// Makes every axis's parts of what the axis reads now: its measured amounts, whether it
@@ -208,12 +221,16 @@ impl Core {
         }
     }
 
-    /// A value written to a target, as the target's owner takes it. A command its axis does not
+    /// A value written to a target, as the target's owner takes it. A value that is not a
+    /// finite number is rejected, whoever gives it. A command its axis does not
     /// have is rejected, and so is a move with a direction on an axis that is not rotary. A
     /// value outside the target's limits is rejected; so is one its conversion refuses, and one
     /// that is outside the limits of the target's driver once converted. A move by a distance
     /// is held to the positions a move to where it ends is held to.
     pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
+        if !value.is_finite() {
+            return Err(Reason::OutOfRange);
+        }
         let of = &self.targets[usize::from(target)];
         if let Value::AxisCommand(command) = &value
             && command.feature().is_some_and(|feature| !of.features.contains(&feature))
@@ -244,20 +261,19 @@ impl Core {
     /// move to one, and for a move by a distance that far from where the axis's last move
     /// ends, or from where the axis stands where it has no such end, which is where the port
     /// says such a move starts whichever drive makes it. On a rotary axis it is a place of
-    /// the turn. `None` for a command that is no such move, and for an end beyond what a
-    /// position holds.
-    pub fn move_end(&self, axis: TargetId, command: AxisCommand) -> Option<i32> {
+    /// the turn. `None` for a command that is no such move, and for an end that is no finite
+    /// number.
+    pub fn move_end(&self, axis: TargetId, command: AxisCommand) -> Option<f64> {
         let end = match command {
             AxisCommand::MoveTo { position, .. } => position,
-            AxisCommand::MoveBy { distance } => {
-                self.axis(axis)?.move_by_starts_at().checked_add(distance)?
-            }
+            AxisCommand::MoveBy { distance } => self.axis(axis)?.move_by_starts_at() + distance,
             _ => return None,
         };
-        Some(match &self.targets[usize::from(axis)].conversion {
+        let end = match &self.targets[usize::from(axis)].conversion {
             Some((Conversion::Axis(scale), _)) => scale.within_turn(end),
             _ => end,
-        })
+        };
+        Some(end).filter(|end| end.is_finite())
     }
 
     /// What a move of this axis is made with now: its two settings, which hold the device's
@@ -380,7 +396,8 @@ impl Core {
                     move_rates,
                 };
                 slot.device.apply(local, value, &mut io)?;
-                if let Value::AxisCommand(command) = value {
+                // In the drive's units by now: whole numbers.
+                if let Ok(command) = drive_command(value) {
                     let of = &mut self.targets[usize::from(target)];
                     // A drive that starts over after every turn ends within the turn.
                     let turn = of.turn;
@@ -439,10 +456,10 @@ impl Io {
     /// function that holds an axis to positions, whichever way the move is given. The position
     /// of a move to one; for a move by a distance, that far from where the axis's last move
     /// ends, or from where the axis stands where it has no such end; a place of the turn on a
-    /// rotary axis. `None` for a command that is no such move, and for an end beyond what a
-    /// position holds, which the cycle rejects. An `on_command` function is asked before the
+    /// rotary axis. `None` for a command that is no such move, and for an end that is no
+    /// finite number, which the cycle rejects. An `on_command` function is asked before the
     /// cycle looks whether the axis takes a move by a distance at all.
-    pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<i32> {
+    pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<f64> {
         self.core.borrow().move_end(axis.0, command)
     }
 
@@ -487,6 +504,7 @@ impl sealed::Handle for Axis {}
 impl sealed::Handle for Measured {}
 impl sealed::Handle for NumberInput {}
 impl sealed::Handle for NumberOutput {}
+impl sealed::Handle for DecimalOutput {}
 
 pub(super) fn digital(value: Value) -> bool {
     match value {
@@ -522,10 +540,10 @@ impl Set for Output {
 }
 
 impl Read for Axis {
-    /// The whole of what the axis reports, in the axis's unit. `None` while it is not known:
-    /// no exchange carried it in this period.
-    type Reading = Option<AxisReading>;
-    fn read(self, io: &Io) -> Option<AxisReading> {
+    /// The whole of what the axis reports, in the axis's unit, each amount with its decimals.
+    /// `None` while it is not known: no exchange carried it in this period.
+    type Reading = Option<AxisReading<f64>>;
+    fn read(self, io: &Io) -> Option<AxisReading<f64>> {
         let (_, known) = io.value(self.0);
         let reading = io.core.borrow().axis(self.0);
         reading.filter(|_| known)
@@ -584,5 +602,31 @@ impl Set for NumberOutput {
     type Done = Result<(), Reason>;
     fn set(self, io: &Io, number: i32) -> Result<(), Reason> {
         io.write(self.0, Value::Number(number))
+    }
+}
+
+pub(super) fn decimal(value: Value) -> f64 {
+    match value {
+        Value::Decimal(decimal) => decimal,
+        _ => unreachable!("a handle of a value with decimals on another kind of target"),
+    }
+}
+
+impl Read for DecimalOutput {
+    /// The value the next exchange carries, in the signal's unit: what was set, as close as
+    /// the device resolves it.
+    type Reading = f64;
+    fn read(self, io: &Io) -> f64 {
+        decimal(io.value(self.0).0)
+    }
+}
+
+impl Set for DecimalOutput {
+    type Value = f64;
+    /// The cycle refuses a value that is no finite number and one outside the signal's limits,
+    /// the device one it cannot carry.
+    type Done = Result<(), Reason>;
+    fn set(self, io: &Io, value: f64) -> Result<(), Reason> {
+        io.write(self.0, Value::Decimal(value))
     }
 }

@@ -35,9 +35,10 @@ computer, and the page's content policy lets only its own script run.
   itself, and a log of every command with its outcome and, for a rejection, who rejected it and
   why.
 - **Schematic**: the machine's drawing with the readings laid over it, when one was given. It is
-  then the first view and the one the page opens on. Its "Fullscreen" button gives the drawing
-  the whole window, and the whole screen where the browser lets the page have it: what is
-  raised, what is pinned and what is picked beside the drawing stay.
+  then the first view and the one the page opens on. The button in its top left corner gives the
+  drawing the whole window and takes everything else of the page away. A click on an output
+  still switches it there; no other pick shows anything, and what was not carried out is said in
+  a note over the drawing for a few seconds. The browser's own fullscreen is the browser's key.
 - **Targets**: one widget per target, under the machine's display groups; without one, under its
   device, its function block, or "Virtual signals". A part (`part_of`) is folded under its
   whole, to any depth: a plain part is a line under it, a condition a chip, and a part that is
@@ -49,8 +50,7 @@ computer, and the page's content policy lets only its own script run.
 
 The filter takes what is typed anywhere on the page, a digit picks the view at that place, `?`
 lists the keys. `Esc` does one thing per press, the nearest first: it leaves the field being
-typed in, clears the filter, closes what is beside the view, leaves the drawing's fullscreen.
-Where the browser gave the drawing the whole screen, the browser's own `Esc` leaves that first. "Active" leaves what is raised, moving, toggling or changed in the
+typed in, clears the filter, gives the window back to the page, closes what is beside the view. "Active" leaves what is raised, moving, toggling or changed in the
 last seconds. A click on a target in the Ring or the Schematic, or on a pinned target's name,
 shows that target's widget beside the view, whichever view is shown. Where a function block
 refused a command, its name in the rejection shows the block's signals there.

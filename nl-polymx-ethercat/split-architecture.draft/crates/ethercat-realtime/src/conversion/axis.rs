@@ -1,6 +1,7 @@
 //! What of a conversion is an axis's own. An axis's amounts take the same [`Scale`] as any
-//! number. Two things are not a number's: the amount inside a command, and the position of a
-//! rotary axis, which starts over after every turn.
+//! number: a value with decimals in the axis's unit, a whole number of the drive's units. Two
+//! things are not a number's: the amount inside a command, and the position of a rotary axis,
+//! which starts over after every turn.
 
 use super::Conversion;
 use super::scale::Scale;
@@ -100,26 +101,27 @@ impl AxisScale {
             move_end: position(),
             speed: Conversion::Scale(self.scale.clone()),
             torque: Conversion::Scale(self.torque.clone()),
-            move_setting: Conversion::Scale(self.scale.magnitude()),
+            move_setting: Conversion::Counts { scale: self.scale.magnitude(), written: true },
         }
     }
 
-    /// A position, a distance or a speed in units, as the drive takes it.
-    fn position(&self, position: i64) -> Result<i32, Reason> {
-        i32::try_from(self.scale.to_device(position)).map_err(|_| Reason::OutOfRange)
+    /// An amount in units as the drive takes it through `scale`: the nearest whole number of
+    /// the drive's units, where a drive's number holds it.
+    fn counts(scale: &Scale, amount: f64) -> Result<f64, Reason> {
+        let device = scale.decimal_to_device(amount);
+        let holds = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&device);
+        holds.then_some(device).ok_or(Reason::OutOfRange)
     }
 
-    /// A position or a speed of the drive, in units; beyond what the number holds it stops at
-    /// the end.
-    fn shown(&self, device: i32) -> i32 {
-        let shown = self.scale.from_device(device.into());
-        shown.clamp(i32::MIN.into(), i32::MAX.into()) as i32
+    /// A position or a speed of the drive, in units.
+    fn shown(&self, device: i32) -> f64 {
+        self.scale.measured_from_device(device.into())
     }
 
     /// A position in units as a place of the turn, where the axis is rotary.
-    pub fn within_turn(&self, position: i32) -> i32 {
+    pub fn within_turn(&self, position: f64) -> f64 {
         match self.turn {
-            Some(turn) => i64::from(position).rem_euclid(turn) as i32,
+            Some(turn) => position.rem_euclid(turn as f64),
             None => position,
         }
     }
@@ -133,65 +135,52 @@ impl AxisScale {
         }
     }
 
-    /// The drive's whole reading, as a function block reads it.
-    pub fn reading(&self, device: AxisReading) -> AxisReading {
+    /// The drive's whole reading, as a function block reads it: each amount in the axis's
+    /// unit with its decimals, the torque in percent.
+    pub fn reading(&self, device: AxisReading) -> AxisReading<f64> {
         AxisReading {
+            state: device.state,
             position: self.within_turn(self.shown(device.position)),
             speed: self.shown(device.speed),
             target: device.target.map(|target| self.within_turn(self.shown(target))),
-            // Whatever a drive's number holds, a tenth of it fits.
-            torque: device.torque.map(|torque| self.torque.from_device(torque.into()) as i32),
-            ..device
+            torque: device.torque.map(|torque| self.torque.measured_from_device(torque.into())),
+            held: device.held,
+            fault_code: device.fault_code,
+            safe_torque_off: device.safe_torque_off,
+            referenced: device.referenced,
         }
     }
 
-    /// A command with an amount in it, as the drive takes it; every other command as it is.
-    /// `now` is the drive's last reading, in the drive's values: a rotary move starts from
-    /// there.
+    /// A command with an amount in it, as the drive takes it: the amount rounded to the
+    /// nearest whole number of the drive's units. Every other command as it is. `now` is the
+    /// drive's last reading, in the drive's values: a rotary move starts from there.
     pub fn command(&self, command: AxisCommand, now: &AxisReading) -> Result<AxisCommand, Reason> {
-        let to = |position: i64| -> Result<AxisCommand, Reason> {
-            Ok(AxisCommand::MoveTo {
-                position: self.position(position)?,
-                // A rotary drive gets the way round as the position it is to count to.
-                direction: None,
-            })
+        let AxisCommand::MoveTo { position, direction } = command else {
+            let scale = match command {
+                AxisCommand::Torque { .. } => &self.torque,
+                _ => &self.scale,
+            };
+            return command.try_map(|amount| Self::counts(scale, amount));
+        };
+        let Some(turn) = self.turn else {
+            return command.try_map(|position| Self::counts(&self.scale, position));
         };
         // Where the drive counts to, in units: not within a turn.
-        let counted = |device: i32| i64::from(self.shown(device));
-        match command {
-            AxisCommand::MoveTo { position, direction } => match self.turn {
-                None => Ok(AxisCommand::MoveTo {
-                    position: self.position(position.into())?,
-                    direction,
-                }),
-                Some(turn) => {
-                    let from = counted(now.position);
-                    let ahead = (i64::from(position) - from).rem_euclid(turn);
-                    let back = ahead - turn;
-                    let distance = match direction.unwrap_or(Direction::Shortest) {
-                        _ if ahead == 0 => 0,
-                        Direction::Positive => ahead,
-                        Direction::Negative => back,
-                        Direction::Shortest if ahead <= -back => ahead,
-                        Direction::Shortest => back,
-                    };
-                    to(from + distance)
-                }
-            },
-            AxisCommand::MoveBy { distance } => Ok(AxisCommand::MoveBy {
-                distance: self.position(distance.into())?,
-            }),
-            AxisCommand::Speed { speed } => Ok(AxisCommand::Speed {
-                speed: self.position(speed.into())?,
-            }),
-            AxisCommand::Torque { torque } => {
-                let steps = i32::try_from(self.torque.to_device(torque.into()));
-                Ok(AxisCommand::Torque {
-                    torque: steps.map_err(|_| Reason::OutOfRange)?,
-                })
-            }
-            other => Ok(other),
-        }
+        let (from, turn) = (self.shown(now.position), turn as f64);
+        let ahead = (position - from).rem_euclid(turn);
+        let back = ahead - turn;
+        let distance = match direction.unwrap_or(Direction::Shortest) {
+            _ if ahead == 0.0 => 0.0,
+            Direction::Positive => ahead,
+            Direction::Negative => back,
+            Direction::Shortest if ahead <= -back => ahead,
+            Direction::Shortest => back,
+        };
+        Ok(AxisCommand::MoveTo {
+            position: Self::counts(&self.scale, from + distance)?,
+            // A rotary drive gets the way round as the position it is to count to.
+            direction: None,
+        })
     }
 
     /// The scale a quantity of the axis takes.
@@ -204,7 +193,7 @@ impl AxisScale {
     }
 
     /// The limits the description shows, from the limits the drive's driver declared. A rotary
-    /// axis shows one turn as its positions.
+    /// axis shows one turn as its positions; the whole turn is the same place as 0.
     pub fn shown_limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let mut shown: Vec<(Quantity, Limits)> = device
             .iter()
@@ -212,7 +201,7 @@ impl AxisScale {
             .collect();
         if let Some(turn) = self.turn {
             shown.retain(|(quantity, _)| *quantity != Quantity::Position);
-            shown.push((Quantity::Position, Limits::between(0, turn - 1)));
+            shown.push((Quantity::Position, Limits::between(0, turn)));
         }
         shown
     }
@@ -245,13 +234,14 @@ mod tests {
         AxisScale::counting(per_unit(device_per_unit))
     }
 
-    fn move_to(position: i32) -> AxisCommand {
+    fn move_to(position: f64) -> AxisCommand {
         AxisCommand::MoveTo {
             position,
             direction: None,
         }
     }
 
+    /// What a drive reports, in its own units.
     fn standing_at(position: i32, target: Option<i32>) -> AxisReading {
         AxisReading {
             position,
@@ -262,7 +252,8 @@ mod tests {
 
     const ANYWHERE: AxisReading = AxisReading::INITIAL;
 
-    fn position_of(command: Result<AxisCommand, Reason>) -> i32 {
+    /// The position a move reaches the drive with, in the drive's units.
+    fn position_of(command: Result<AxisCommand, Reason>) -> f64 {
         match command {
             Ok(AxisCommand::MoveTo { position, .. }) => position,
             other => panic!("not a move to a position: {other:?}"),
@@ -270,13 +261,15 @@ mod tests {
     }
 
     #[test]
-    fn a_move_reaches_the_drive_multiplied() {
-        assert_eq!(counting(1000).command(move_to(-3), &ANYWHERE), Ok(move_to(-3000)));
+    fn a_move_reaches_the_drive_multiplied_and_rounded_to_a_whole_number_of_its_units() {
+        assert_eq!(counting(1000).command(move_to(-3.0), &ANYWHERE), Ok(move_to(-3000.0)));
+        assert_eq!(counting(1000).command(move_to(0.0304), &ANYWHERE), Ok(move_to(30.0)));
+        assert_eq!(counting(1000).command(move_to(-0.0305), &ANYWHERE), Ok(move_to(-31.0)));
     }
 
     #[test]
     fn a_move_the_drives_numbers_cannot_hold_is_out_of_range() {
-        let beyond = move_to(i32::MAX / 1000 + 1);
+        let beyond = move_to(f64::from(i32::MAX) / 1000.0 + 1.0);
         assert_eq!(counting(1000).command(beyond, &ANYWHERE), Err(Reason::OutOfRange));
     }
 
@@ -284,8 +277,8 @@ mod tests {
     fn a_speed_to_follow_reaches_the_drive_scaled_with_its_sign() {
         let geared = Scale::ratio(NonZeroI32::new(7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
         let follow = |speed| AxisCommand::Speed { speed };
-        assert_eq!(AxisScale::counting(geared).command(follow(-30), &ANYWHERE), Ok(follow(-70)));
-        let beyond = counting(1000).command(follow(i32::MIN / 1000 - 1), &ANYWHERE);
+        assert_eq!(AxisScale::counting(geared).command(follow(-30.0), &ANYWHERE), Ok(follow(-70.0)));
+        let beyond = counting(1000).command(follow(f64::from(i32::MIN) / 1000.0 - 1.0), &ANYWHERE);
         assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
@@ -296,38 +289,42 @@ mod tests {
         for axis in [counting(1000), AxisScale::in_the_drives_units()] {
             assert_eq!(axis.shown_limits(&steps), percent);
             assert_eq!(axis.device_limits(&percent), steps);
-            let push = axis.command(AxisCommand::Torque { torque: 30 }, &ANYWHERE);
-            assert_eq!(push, Ok(AxisCommand::Torque { torque: 300 }));
+            let push = axis.command(AxisCommand::Torque { torque: 30.0 }, &ANYWHERE);
+            assert_eq!(push, Ok(AxisCommand::Torque { torque: 300.0 }));
+            // As fine as the drive resolves a torque.
+            let push = axis.command(AxisCommand::Torque { torque: 12.34 }, &ANYWHERE);
+            assert_eq!(push, Ok(AxisCommand::Torque { torque: 123.0 }));
             let device = AxisReading { torque: Some(-126), ..AxisReading::INITIAL };
-            assert_eq!(axis.reading(device).torque, Some(-13));
+            assert_eq!(axis.reading(device).torque, Some(-12.6));
         }
     }
 
     #[test]
     fn a_torque_the_drives_number_cannot_hold_is_out_of_range() {
-        let beyond = AxisCommand::Torque { torque: i32::MAX / 10 + 1 };
+        let beyond = AxisCommand::Torque { torque: f64::from(i32::MAX) / 10.0 + 1.0 };
         assert_eq!(counting(1000).command(beyond, &ANYWHERE), Err(Reason::OutOfRange));
     }
 
     #[test]
-    fn an_axis_in_its_drives_units_takes_and_reads_positions_and_speeds_as_they_are() {
+    fn an_axis_in_its_drives_units_takes_whole_positions_and_speeds_and_reads_them_as_they_are() {
         let axis = AxisScale::in_the_drives_units();
-        assert_eq!(axis.command(move_to(-3), &ANYWHERE), Ok(move_to(-3)));
-        let follow = AxisCommand::Speed { speed: 7 };
+        assert_eq!(axis.command(move_to(-3.0), &ANYWHERE), Ok(move_to(-3.0)));
+        assert_eq!(axis.command(move_to(2.4), &ANYWHERE), Ok(move_to(2.0)));
+        let follow = AxisCommand::Speed { speed: 7.0 };
         assert_eq!(axis.command(follow, &ANYWHERE), Ok(follow));
         let device = AxisReading { position: 41, speed: -9, target: Some(5), ..AxisReading::INITIAL };
         let shown = axis.reading(device);
-        assert_eq!((shown.position, shown.speed, shown.target), (41, -9, Some(5)));
+        assert_eq!((shown.position, shown.speed, shown.target), (41.0, -9.0, Some(5.0)));
     }
 
     #[test]
     fn a_distance_to_move_by_reaches_the_drive_scaled_with_its_sign_and_no_position_is_made_of_it() {
         let by = |distance| AxisCommand::MoveBy { distance };
         let now = standing_at(1040, Some(1000));
-        assert_eq!(counting(1000).command(by(-3), &now), Ok(by(-3000)));
-        assert_eq!(AxisScale::counting(per_unit(-8)).command(by(5), &now), Ok(by(-40)));
-        assert_eq!(rotary().command(by(725), &now), Ok(by(725_000)));
-        let beyond = counting(1000).command(by(i32::MAX / 1000 + 1), &now);
+        assert_eq!(counting(1000).command(by(-3.0), &now), Ok(by(-3000.0)));
+        assert_eq!(AxisScale::counting(per_unit(-8)).command(by(5.0), &now), Ok(by(-40.0)));
+        assert_eq!(rotary().command(by(725.0), &now), Ok(by(725_000.0)));
+        let beyond = counting(1000).command(by(f64::from(i32::MAX) / 1000.0 + 1.0), &now);
         assert_eq!(beyond, Err(Reason::OutOfRange));
     }
 
@@ -341,11 +338,11 @@ mod tests {
     #[test]
     fn a_reversed_axis_turns_positions_speeds_and_torques_round_and_no_rate_of_a_move() {
         let reversed = AxisScale::counting(per_unit(-8));
-        assert_eq!(reversed.command(move_to(5), &ANYWHERE), Ok(move_to(-40)));
-        let follow = reversed.command(AxisCommand::Speed { speed: 5 }, &ANYWHERE);
-        assert_eq!(follow, Ok(AxisCommand::Speed { speed: -40 }));
-        let push = reversed.command(AxisCommand::Torque { torque: 30 }, &ANYWHERE);
-        assert_eq!(push, Ok(AxisCommand::Torque { torque: -300 }));
+        assert_eq!(reversed.command(move_to(5.0), &ANYWHERE), Ok(move_to(-40.0)));
+        let follow = reversed.command(AxisCommand::Speed { speed: 5.0 }, &ANYWHERE);
+        assert_eq!(follow, Ok(AxisCommand::Speed { speed: -40.0 }));
+        let push = reversed.command(AxisCommand::Torque { torque: 30.0 }, &ANYWHERE);
+        assert_eq!(push, Ok(AxisCommand::Torque { torque: -300.0 }));
 
         let device = AxisReading {
             position: -40,
@@ -355,7 +352,7 @@ mod tests {
             ..AxisReading::INITIAL
         };
         let shown = reversed.reading(device);
-        assert_eq!((shown.position, shown.speed, shown.target, shown.torque), (5, 2, Some(10), Some(30)));
+        assert_eq!((shown.position, shown.speed, shown.target, shown.torque), (5.0, 2.0, Some(10.0), Some(30.0)));
 
         let stated = [
             (Quantity::Position, Limits::between(0, 78_000)),
@@ -373,14 +370,14 @@ mod tests {
     }
 
     #[test]
-    fn a_reading_is_rounded_to_the_nearest() {
+    fn a_function_block_reads_an_axis_with_the_decimals_of_its_unit() {
         let device = AxisReading {
             position: -1499,
             speed: 1500,
             ..AxisReading::INITIAL
         };
         let shown = counting(1000).reading(device);
-        assert_eq!((shown.position, shown.speed), (-1, 2));
+        assert_eq!((shown.position, shown.speed), (-1.499, 1.5));
     }
 
     #[test]
@@ -402,7 +399,7 @@ mod tests {
         AxisScale::rotary(per_unit(1000), NonZeroU32::new(360).unwrap())
     }
 
-    fn round(direction: Option<Direction>, position: i32) -> AxisCommand {
+    fn round(direction: Option<Direction>, position: f64) -> AxisCommand {
         AxisCommand::MoveTo { position, direction }
     }
 
@@ -410,22 +407,28 @@ mod tests {
         prop::sample::select(vec![Direction::Shortest, Direction::Positive, Direction::Negative])
     }
 
-    /// So many of the drive's units per so many units, at least one per unit.
-    fn ratios() -> impl Strategy<Value = AxisScale> {
+    /// So many of the drive's units per so many units, at least one per unit, with how much of
+    /// a unit half of one of the drive's is.
+    fn ratios() -> impl Strategy<Value = (AxisScale, f64)> {
         (1u32..=1000, 1i32..=1000).prop_map(|(units, more)| {
-            let device = NonZeroI32::new(units as i32 * more / 7 + units as i32).unwrap();
-            AxisScale::counting(Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg"))
+            let device = units as i32 * more / 7 + units as i32;
+            let half_a_device_unit = f64::from(units) / f64::from(device) / 2.0;
+            let device = NonZeroI32::new(device).unwrap();
+            let scale = Scale::ratio(device, NonZeroU32::new(units).unwrap(), "deg");
+            (AxisScale::counting(scale), half_a_device_unit)
         })
     }
 
     proptest! {
         #[test]
-        fn a_position_set_through_a_ratio_reads_back_as_set(
-            scale in ratios(),
-            set in -100_000i32..=100_000,
+        fn a_position_set_through_a_ratio_reads_back_within_what_the_drive_resolves(
+            (scale, half_a_device_unit) in ratios(),
+            set in -100_000.0f64..=100_000.0,
         ) {
             let device = position_of(scale.command(move_to(set), &ANYWHERE));
-            prop_assert_eq!(scale.reading(standing_at(device, None)).position, set);
+            prop_assert_eq!(device.fract(), 0.0);
+            let read_back = scale.reading(standing_at(device as i32, None)).position;
+            prop_assert!((read_back - set).abs() <= half_a_device_unit * 1.000_001, "{set} reads back as {read_back}");
         }
 
         #[test]
@@ -434,8 +437,8 @@ mod tests {
             target in any::<i32>(),
         ) {
             let shown = rotary().reading(standing_at(device, Some(target)));
-            prop_assert!((0..360).contains(&shown.position), "{}", shown.position);
-            prop_assert!((0..360).contains(&shown.target.unwrap()));
+            prop_assert!((0.0..360.0).contains(&shown.position), "{}", shown.position);
+            prop_assert!((0.0..360.0).contains(&shown.target.unwrap()));
             let measured = rotary().measured_within_turn(device.into());
             prop_assert!((0.0..360.0).contains(&measured), "{measured}");
         }
@@ -448,8 +451,8 @@ mod tests {
             direction in directions(),
         ) {
             let now = standing_at(from * 1000, None);
-            let sent = position_of(rotary().command(round(Some(direction), position), &now));
-            prop_assert_eq!(rotary().reading(standing_at(sent, None)).position, position);
+            let sent = position_of(rotary().command(round(Some(direction), position.into()), &now)) as i32;
+            prop_assert_eq!(rotary().reading(standing_at(sent, None)).position, f64::from(position));
             let turned = sent / 1000 - from;
             let allowed = match direction {
                 Direction::Positive => 0..=359,
@@ -466,15 +469,22 @@ mod tests {
             position in 0i32..360,
         ) {
             let now = standing_at(from * 1000, None);
-            let to = |direction| position_of(rotary().command(round(direction, position), &now));
+            let to = |direction| position_of(rotary().command(round(direction, position.into()), &now));
             prop_assert_eq!(to(None), to(Some(Direction::Shortest)));
         }
     }
 
     #[test]
+    fn a_rotary_move_to_a_place_between_two_whole_ones_goes_there_the_shorter_way() {
+        let now = standing_at(0, None);
+        assert_eq!(position_of(rotary().command(round(None, 359.5), &now)), -500.0);
+        assert_eq!(position_of(rotary().command(round(None, 0.25), &now)), 250.0);
+    }
+
+    #[test]
     fn the_drive_gets_a_rotary_move_without_a_direction() {
         let now = standing_at(390_000, None);
-        let command = rotary().command(round(Some(Direction::Negative), 40), &now);
+        let command = rotary().command(round(Some(Direction::Negative), 40.0), &now);
         assert!(matches!(command, Ok(AxisCommand::MoveTo { direction: None, .. })), "{command:?}");
     }
 
@@ -482,7 +492,7 @@ mod tests {
     fn a_rotary_move_the_drives_position_cannot_hold_any_more_is_out_of_range() {
         let turns = i32::MAX / 360_000;
         let now = standing_at(turns * 360_000, None);
-        let on = round(Some(Direction::Positive), 359);
+        let on = round(Some(Direction::Positive), 359.0);
         assert_eq!(rotary().command(on, &now), Err(Reason::OutOfRange));
     }
 
@@ -490,7 +500,8 @@ mod tests {
     fn a_rotary_axis_shows_one_turn_as_its_positions_and_gives_the_drive_no_range_of_them() {
         let speed = (Quantity::Speed, Limits::between(1000, 9000));
         let shown = rotary().shown_limits(&[speed, (Quantity::Position, Limits::between(0, 5))]);
-        assert!(shown.contains(&(Quantity::Position, Limits::between(0, 359))));
+        // The whole turn is the place 0 again, and every place before it has decimals.
+        assert!(shown.contains(&(Quantity::Position, Limits::between(0, 360))));
         assert!(shown.contains(&(Quantity::Speed, Limits::between(1, 9))));
         assert_eq!(shown.len(), 2);
 

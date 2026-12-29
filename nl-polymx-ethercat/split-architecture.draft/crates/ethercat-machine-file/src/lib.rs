@@ -390,7 +390,7 @@ pub struct MoveProfileKeys {
 /// `outputs = { Valve = false, Light = 1000, Vacuum = "hold" }`, what each is set to while
 /// the clients are quiet; `axes = { Sled = "stop" }`, the axes that are stopped when they go
 /// quiet.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FallbackKeys {
     pub quiet_ms: u64,
@@ -400,12 +400,14 @@ pub struct FallbackKeys {
     pub axes: IndexMap<String, WhenQuiet>,
 }
 
-/// An output's fallback as the file writes it: a level, a number, or `"hold"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+/// An output's fallback as the file writes it: a level, a number, whole or with decimals, or
+/// `"hold"`. A whole number is taken by an output of either sort of number.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum FallbackKey {
     Level(bool),
     Number(i32),
+    Decimal(f64),
     Kept(Kept),
 }
 
@@ -428,6 +430,7 @@ impl From<FallbackKey> for FallbackTo {
         match key {
             FallbackKey::Level(level) => FallbackTo::Level(level),
             FallbackKey::Number(number) => FallbackTo::Number(number),
+            FallbackKey::Decimal(value) => FallbackTo::Decimal(value),
             FallbackKey::Kept(Kept::Hold) => FallbackTo::Hold,
         }
     }
@@ -834,25 +837,21 @@ impl Machine {
                         let measurement = config.measurement(name);
                         config.convert(measurement, scale);
                     }
-                    TargetKind::NumberIn => {
-                        let number = config.number_input(name);
-                        config.convert(number, scale);
-                    }
-                    TargetKind::NumberOut => {
-                        let number = config.number_output(name);
-                        config.convert(number, scale);
-                    }
+                    // The scale makes it a value with decimals.
+                    TargetKind::NumberIn | TargetKind::NumberOut => config.scale(name, scale),
                     kind => config.problem(format_args!(
                         "{name}: a scale is for an axis, a measurement or a number, not a {}",
                         kind.name()
                     )),
                 }
             }
+            // As the signal is with its scale.
+            let declared = config.targets().iter().find(|target| target.name == *name);
+            let kind = declared.map_or(kind, |target| target.kind);
             for (quantity, limits) in &signal.limits {
                 match (kind, quantity) {
-                    (TargetKind::NumberOut, Quantity::Value) => {
-                        let number = config.number_output(name);
-                        config.limit(number, *quantity, *limits);
+                    (TargetKind::NumberOut | TargetKind::DecimalOut, Quantity::Value) => {
+                        config.limit_value(name, *limits);
                     }
                     (TargetKind::Axis, quantity) if *quantity != Quantity::Value => {
                         let axis = config.axis(name);

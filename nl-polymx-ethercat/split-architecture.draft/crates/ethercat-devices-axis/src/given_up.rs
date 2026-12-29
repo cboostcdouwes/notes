@@ -5,9 +5,9 @@ use ethercat_port::axis_condition::COMMAND_NOT_TAKEN;
 use ethercat_realtime::{DeviceIo, Local};
 use std::time::Duration;
 
-/// How long the drive may take to answer a step of a command: to show a mode, or to acknowledge
-/// a setpoint or a start.
-const COMMAND_DEADLINE: Duration = Duration::from_secs(1);
+/// How long the drive may take to answer a step of a command: to show a mode, to acknowledge a
+/// setpoint or a start, or to leave its fault under a reset.
+pub(crate) const COMMAND_DEADLINE: Duration = Duration::from_secs(1);
 
 /// How long the drive may take to switch its power stage on. The iX7NH takes it up to 3 s after
 /// its supply came on (V1.7 p. 3-23), and searches its commutation for up to 5 s (0x201C).
@@ -56,17 +56,17 @@ impl Deadline {
 pub(crate) const GIVEN_UP: [&str; 1] = [COMMAND_NOT_TAKEN];
 
 /// States the conditions of [`GIVEN_UP`], declared in that order from `first` on: raised are
-/// the one the axis's last motion was given up for, and `COMMAND_NOT_TAKEN` also where the last
-/// `Enable` was.
+/// the one the axis's last motion was given up for, and `COMMAND_NOT_TAKEN` also where the
+/// power stage says the drive did not take the last `Enable` or fault reset.
 pub(crate) fn state_given_up(
     io: &mut DeviceIo,
     first: Local,
     why: Option<&'static str>,
-    enable_not_taken: bool,
+    power_command_not_taken: bool,
 ) {
     for (condition, code) in (first..).zip(GIVEN_UP) {
-        let enable = enable_not_taken && code == COMMAND_NOT_TAKEN;
-        state(io, condition, why == Some(code) || enable);
+        let power = power_command_not_taken && code == COMMAND_NOT_TAKEN;
+        state(io, condition, why == Some(code) || power);
     }
 }
 

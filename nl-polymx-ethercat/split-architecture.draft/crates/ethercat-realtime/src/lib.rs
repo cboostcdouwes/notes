@@ -41,13 +41,13 @@ pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
 pub use cycle::{Cycle, WakeUp};
 pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
 pub use cycle::io::{
-    Axis, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output, Read, Set,
+    Axis, DecimalOutput, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output, Read, Set,
 };
 pub use functions::sequence::{NextCycle, SequenceIo};
-pub use cycle::virtual_signal::{NewVirtual, Virtual, VirtualNumber, VirtualValue};
+pub use cycle::virtual_signal::{NewVirtual, Virtual, VirtualDecimal, VirtualNumber, VirtualValue};
 pub use device::{
-    AxisReading, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Local, Moment,
-    MoveRates, Side, Startup, SwitchReference, TargetSetup,
+    AxisReading, Capabilities, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod,
+    Local, Moment, MoveRates, Side, Startup, SwitchReference, TargetSetup, drive_command,
 };
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;

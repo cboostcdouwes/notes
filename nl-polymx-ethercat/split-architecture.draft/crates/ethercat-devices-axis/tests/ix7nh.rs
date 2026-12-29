@@ -229,7 +229,7 @@ fn send(rig: &mut Rig, given: impl Into<Given>) -> (Vec<CommandId>, CommandId) {
     let written = rates.into_iter().flatten().map(|(part, rate)| {
         // A rate no setting's number holds is beyond every limit.
         let rate = i32::try_from(rate).unwrap_or(i32::MAX);
-        rig.send(&setting(part), Value::Number(rate))
+        rig.send(&setting(part), Value::Decimal(rate.into()))
     });
     let written = written.collect();
     (written, rig.send("Slide", Value::AxisCommand(given.command)))
@@ -251,7 +251,7 @@ fn command(rig: &mut Rig, given: impl Into<Given>) -> Option<Outcome> {
 
 fn move_to(position_mm: i32, speed_mm_s: u32) -> Given {
     let to = AxisCommand::MoveTo {
-        position: position_mm,
+        position: position_mm.into(),
         direction: None,
     };
     Given {
@@ -664,7 +664,7 @@ fn features(rig: &Rig) -> Vec<AxisFeature> {
 
 #[test]
 fn the_features_a_machine_file_states_for_an_axis_are_the_only_ones_it_offers() {
-    let follows = [AxisCommand::Speed { speed: 1 }, AxisCommand::Torque { torque: 1 }];
+    let follows = [AxisCommand::Speed { speed: 1.0 }, AxisCommand::Torque { torque: 1.0 }];
     let lacked = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
     let mut all = started_with(with_the_files_setup(&with_setup()), |_| ());
@@ -686,7 +686,7 @@ fn a_feature_in_a_machine_file_that_is_none_is_refused_with_the_signals_name_and
 
 #[test]
 fn a_move_by_a_distance_stated_in_a_machine_file_for_this_drive_stops_the_start() {
-    let by = AxisCommand::MoveBy { distance: 1 }.feature().unwrap();
+    let by = AxisCommand::MoveBy { distance: 1.0 }.feature().unwrap();
     let word = toml::Value::try_from(by).unwrap().to_string();
     refused_before_the_bus(with_the_files_setup(&offering(&format!("[{word}]"))));
 }
@@ -722,7 +722,7 @@ fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_takes_a_move_to_any_p
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     let beyond_the_slide = AxisCommand::MoveTo {
-        position: (travel_uu().max.unwrap() * 2).try_into().unwrap(),
+        position: (travel_uu().max.unwrap() * 2) as f64,
         direction: None,
     };
     assert_eq!(command(&mut rig, beyond_the_slide), Some(Outcome::Applied));
@@ -963,9 +963,9 @@ fn a_function_reads_a_part_of_an_axis_as_the_whole_axis_reads_in_the_same_period
     let position = config.measurement(&format!("Slide.{POSITION}"));
     let differed = config.virtual_signal("PartDiffered", false).read_only();
     config.on_cycle("Compare", move |io| {
-        // The whole axis reads in whole millimetres, the part as the decimal it is.
-        let whole = io.read(slide).map(|axis| f64::from(axis.position));
-        if io.read(position).map(f64::round) != whole {
+        // The whole axis reads its position with the decimals the part has.
+        let whole = io.read(slide).map(|axis| axis.position);
+        if io.read(position) != whole {
             io.set(differed, true);
         }
     });
@@ -1082,21 +1082,23 @@ fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy() {
 
 // -- the speed and the acceleration of a move, as parts of the axis --
 
+/// A number a client reads: a whole one, or a value with decimals rounded to one.
 fn number(rig: &Rig, name: &str) -> i32 {
     match rig.reading(name).value {
         Value::Number(number) => number,
+        Value::Decimal(decimal) => decimal.round() as i32,
         other => panic!("{name} reads {other:?}"),
     }
 }
 
 fn set(rig: &mut Rig, name: &str, number: i32) -> Option<Outcome> {
-    rig.command(name, Value::Number(number))
+    rig.command(name, rig.number_for(name, number))
 }
 
 /// A move by itself, made at what the settings hold.
 fn at_the_settings(position_mm: i32) -> AxisCommand {
     AxisCommand::MoveTo {
-        position: position_mm,
+        position: position_mm.into(),
         direction: None,
     }
 }
@@ -1178,8 +1180,8 @@ fn with_speed_changes() -> Rig {
 /// the move, queued together so that one cycle takes them. The outcome of the move.
 fn move_with_changes(rig: &mut Rig, to: Given, changes: &[(i32, i32)]) -> Option<Outcome> {
     for (change, (at, speed)) in changes.iter().enumerate() {
-        rig.send(&of_the_changes(&format!("at_{}", change + 1)), Value::Number(*at));
-        rig.send(&of_the_changes(&format!("speed_{}", change + 1)), Value::Number(*speed));
+        rig.send(&of_the_changes(&format!("at_{}", change + 1)), rig.number_for(&of_the_changes(&format!("at_{}", change + 1)), *at));
+        rig.send(&of_the_changes(&format!("speed_{}", change + 1)), rig.number_for(&of_the_changes(&format!("speed_{}", change + 1)), *speed));
     }
     rig.send(&of_the_changes("count"), Value::Number(changes.len() as i32));
     command(rig, to)
@@ -1347,7 +1349,7 @@ fn a_held_move_goes_on_at_the_speed_of_the_last_change_it_braked_past() {
 #[test]
 fn a_speed_change_no_client_gave_a_speed_fits_no_move() {
     let mut rig = with_speed_changes();
-    rig.send(&of_the_changes("at_1"), Value::Number(100));
+    rig.send(&of_the_changes("at_1"), rig.number_for(&of_the_changes("at_1"), 100));
     rig.send(&of_the_changes("count"), Value::Number(1));
     let outcome = command(&mut rig, move_to(300, 50));
     assert!(matches!(outcome, Some(Outcome::Rejected(Reason::Refused { .. }))), "{outcome:?}");
@@ -1364,7 +1366,7 @@ fn the_speed_changes_start_without_values_also_where_the_travel_does_not_hold_ze
     move_profile(&mut config, CHANGES, "Slide");
     let rig = started_with(config, |_| ());
     for part in ["at_1", "speed_1", "at_2", "speed_2", "count"] {
-        assert_eq!(rig.reading(&of_the_changes(part)).value, Value::Number(0), "{part}");
+        assert_eq!(number(&rig, &of_the_changes(part)), 0, "{part}");
     }
 }
 
@@ -1442,7 +1444,7 @@ fn a_change_beyond_the_axis_limits_is_rejected_and_the_move_it_came_with_is_refu
     let beyond_the_travel = i32::try_from(TRAVEL_MM.max.unwrap()).unwrap() + 1;
     for (signal, beyond) in [("speed_1", beyond_the_speed), ("at_1", beyond_the_travel)] {
         let mut rig = with_speed_changes();
-        let written = rig.send(&of_the_changes(signal), Value::Number(beyond));
+        let written = rig.send(&of_the_changes(signal), rig.number_for(&of_the_changes(signal), beyond));
         rig.send(&of_the_changes("count"), Value::Number(1));
         let moved = command(&mut rig, move_to(300, 50));
         assert_eq!(rig.outcome(written), Some(Outcome::Rejected(Reason::OutOfRange)), "{signal}");
@@ -1496,8 +1498,8 @@ fn moving_with_the_block() -> Rig {
 fn periods_of_a_move_with_two_speed_changes_dont_allocate() {
     let mut rig = with_speed_changes();
     for (change, (at, speed)) in [(100, 50), (200, 300)].into_iter().enumerate() {
-        rig.send(&of_the_changes(&format!("at_{}", change + 1)), Value::Number(at));
-        rig.send(&of_the_changes(&format!("speed_{}", change + 1)), Value::Number(speed));
+        rig.send(&of_the_changes(&format!("at_{}", change + 1)), rig.number_for(&of_the_changes(&format!("at_{}", change + 1)), at));
+        rig.send(&of_the_changes(&format!("speed_{}", change + 1)), rig.number_for(&of_the_changes(&format!("speed_{}", change + 1)), speed));
     }
     rig.send(&of_the_changes("count"), Value::Number(2));
     send(&mut rig, move_to(400, 300));
@@ -1566,7 +1568,7 @@ const LONGER_THAN_AN_ENABLE: usize = 1_100;
 #[test]
 fn a_command_the_drive_does_not_take_in_time_is_given_up_until_the_axis_is_homed() {
     let raised = format!("Slide.{}", axis_condition::COMMAND_NOT_TAKEN);
-    let follow = AxisCommand::Speed { speed: 50 };
+    let follow = AxisCommand::Speed { speed: 50.0 };
     for not_taken in [AxisCommand::Home.into(), move_to(300, 100), follow.into()] {
         let mut rig = homed();
         drive(&rig, |drive| drive.set_answering(false));
@@ -1627,7 +1629,7 @@ fn a_function_stops_the_axis_in_the_period_its_input_arrives_and_keeps_it_stoppe
 // -- faults --
 
 #[test]
-fn a_drive_fault_is_raised_once_and_cleared_by_one_reset_pulse() {
+fn a_drive_fault_is_raised_once_and_its_reset_is_cleared_once_the_drive_has_left_the_fault() {
     let mut rig = moving();
     drive(&rig, |drive| drive.inject_fault(0x51));
     rig.steps(10);
@@ -1644,14 +1646,35 @@ fn a_drive_fault_is_raised_once_and_cleared_by_one_reset_pulse() {
         Some(Outcome::Applied)
     );
     rig.steps(20);
-    let pulses = rig
+    // The simulated drive leaves its fault in the exchange that first carries the reset.
+    let with_the_reset = rig
         .sim
         .recorded()
         .iter()
         .filter(|images| controlword(&images[usize::from(DRIVE)]) & FAULT_RESET != 0)
         .count();
-    assert_eq!(pulses, 1);
+    assert_eq!(with_the_reset, 1);
     assert_eq!(rig.edges("Slide.drive_fault"), (1, 1));
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+}
+
+#[test]
+fn a_fault_reset_under_way_stays_set_over_a_failed_exchange() {
+    let mut rig = homed();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(5);
+    // The reset is taken and goes into the outputs, which the next exchange does not deliver.
+    let reset = rig.send("Slide", Value::AxisCommand(AxisCommand::ResetFault));
+    rig.step();
+    rig.sim.set_failing(true);
+    rig.step();
+    rig.sim.set_failing(false);
+    rig.sim.record();
+    rig.step();
+    let after_the_failure = controlword(&rig.sim.recorded()[0][usize::from(DRIVE)]);
+    assert_ne!(after_the_failure & FAULT_RESET, 0);
+    rig.steps(3);
+    assert_eq!(rig.outcome(reset), Some(Outcome::Applied));
     assert_eq!(axis(&rig).state, AxisState::Disabled);
 }
 
@@ -1846,7 +1869,7 @@ fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_s
     let mut rig = started(|_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    assert_eq!(command(&mut rig, AxisCommand::Speed { speed: 100 }), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, AxisCommand::Speed { speed: 100.0 }), Some(Outcome::Applied));
     rig.step_until("the slide follows", 200, |rig| axis(rig).speed != 0);
     assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
     rig.step();
@@ -1877,14 +1900,14 @@ fn in_uu(command: AxisCommand) -> Given {
 
 fn to_uu(position: i32) -> Given {
     in_uu(AxisCommand::MoveTo {
-        position,
+        position: position.into(),
         direction: None,
     })
 }
 
 fn move_by(distance: i32, speed: u32) -> Given {
     Given {
-        command: AxisCommand::MoveBy { distance },
+        command: AxisCommand::MoveBy { distance: distance.into() },
         rates: Some((speed.into(), 500)),
     }
 }
@@ -1906,7 +1929,7 @@ fn a_guard_that_holds_the_axis_to_positions_sees_where_a_move_ends_however_it_is
             return Ok(());
         };
         match io.move_end(slide, given) {
-            Some(end) if command.target == slide.id() && end > REACH_MM => {
+            Some(end) if command.target == slide.id() && end > REACH_MM.into() => {
                 Err(Refusal("beyond the reach"))
             }
             _ => Ok(()),
@@ -2069,10 +2092,10 @@ fn on_a_rotary_axis_a_guard_sees_a_move_by_a_distance_end_at_a_place_of_the_turn
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     // The guard is asked before the axis, which takes no move by a distance.
     assert_eq!(command(&mut rig, move_by(360 + 30, 300)), LACKED);
-    assert_eq!(*seen.lock().unwrap(), Some(30));
+    assert_eq!(*seen.lock().unwrap(), Some(30.0));
     moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
     assert_eq!(command(&mut rig, move_by(-40, 300)), LACKED);
-    assert_eq!(*seen.lock().unwrap(), Some(350));
+    assert_eq!(*seen.lock().unwrap(), Some(350.0));
 }
 
 #[test]
@@ -2112,10 +2135,11 @@ fn the_position_of_a_drive_that_starts_over_stays_within_one_turn_however_far_th
 fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyond_it_is_rejected()
 {
     let mut rig = rotary();
-    let one_turn = Limits::between(0, i64::from(TURN) - 1);
+    // The whole turn is the place 0 again; every place before it can be named with decimals.
+    let one_turn = Limits::between(0, i64::from(TURN));
     assert_eq!(limits(&rig, Quantity::Position), one_turn);
     assert_eq!(
-        command(&mut rig, move_to(TURN.try_into().unwrap(), 300)),
+        command(&mut rig, move_to(i32::try_from(TURN).unwrap() + 1, 300)),
         Some(Outcome::Rejected(Reason::OutOfRange))
     );
 }
@@ -2152,11 +2176,11 @@ fn a_move_is_refused_once_a_rotary_axis_reads_a_position_outside_one_turn() {
 // -- a speed or a torque to follow --
 
 fn speed(mm_s: i32) -> AxisCommand {
-    AxisCommand::Speed { speed: mm_s }
+    AxisCommand::Speed { speed: mm_s.into() }
 }
 
 fn torque(torque: i32) -> AxisCommand {
-    AxisCommand::Torque { torque }
+    AxisCommand::Torque { torque: torque.into() }
 }
 
 /// Homed, and following 50 mm/s.
@@ -2366,7 +2390,7 @@ fn position_loop() -> Rig {
         let Some(now) = io.read(slide) else {
             return;
         };
-        let speed = ((io.read(wanted) - now.position) * 4).clamp(-100, 100);
+        let speed = ((f64::from(io.read(wanted)) - now.position) * 4.0).clamp(-100.0, 100.0);
         // Refused until the axis is homed.
         let _ = io.set(slide, AxisCommand::Speed { speed });
     });
@@ -2395,7 +2419,7 @@ fn a_function_blocks_command_to_an_axis_is_held_to_the_axis_limits() {
     let slide = config.axis("Slide");
     let refused = config.virtual_signal("Refused", false).read_only();
     config.on_cycle("TooFast", move |io| {
-        let too_fast = AxisCommand::Speed { speed: i32::MAX };
+        let too_fast = AxisCommand::Speed { speed: i32::MAX.into() };
         io.set(refused, io.set(slide, too_fast) == Err(Reason::OutOfRange));
     });
     let mut rig = started_with(config, |_| ());
@@ -2744,7 +2768,7 @@ fn a_disable_is_no_lost_power_on_a_drive_whose_answer_comes_an_exchange_late() {
 #[test]
 fn an_axis_whose_power_stage_is_still_coming_on_answers_not_enabled_before_not_homed() {
     let not_enabled = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)));
-    for moving in [move_to(100, 100), AxisCommand::Speed { speed: 10 }.into()] {
+    for moving in [move_to(100, 100), AxisCommand::Speed { speed: 10.0 }.into()] {
         let mut rig = switched_off(config(SLIDE), |_| ());
         rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
         rig.step();
@@ -2927,8 +2951,8 @@ fn a_disabled_axis_refuses_every_command_that_would_move_it_and_takes_a_stop() {
     let would_move: [Given; 6] = [
         AxisCommand::Home.into(),
         move_to(100, 100),
-        AxisCommand::Speed { speed: 10 }.into(),
-        AxisCommand::Torque { torque: 10 }.into(),
+        AxisCommand::Speed { speed: 10.0 }.into(),
+        AxisCommand::Torque { torque: 10.0 }.into(),
         AxisCommand::Hold.into(),
         AxisCommand::Resume.into(),
     ];
@@ -3058,7 +3082,7 @@ fn an_axis_tells_whether_it_has_its_reference_also_while_it_is_switched_off() {
 fn behind_a_kept_reference_nothing_is_queued_before_the_power_stage_is_back_on() {
     let mut rig = disabled_keeping_its_reference();
     rig.send("Slide", Value::AxisCommand(AxisCommand::Enable));
-    let follow = AxisCommand::Speed { speed: 10 };
+    let follow = AxisCommand::Speed { speed: 10.0 };
     let queued = [AxisCommand::Home.into(), move_to(100, 100), follow.into()]
         .map(|given: Given| send(&mut rig, given).1);
     rig.steps(2);
@@ -3073,7 +3097,7 @@ fn behind_a_kept_reference_nothing_is_queued_before_the_power_stage_is_back_on()
 // -- what the settings hold before anything is written --
 
 const UNNAMED: AxisCommand = AxisCommand::MoveTo {
-    position: 300,
+    position: 300.0,
     direction: None,
 };
 
@@ -3112,7 +3136,7 @@ fn a_move_is_refused_where_the_machine_states_no_highest_speed_and_none_was_writ
     let speed = (100 * UU).try_into().unwrap();
     assert_eq!(set(&mut rig, &setting(MOVE_SPEED), speed), Some(Outcome::Applied));
     let to = AxisCommand::MoveTo {
-        position: 1000,
+        position: 1000.0,
         direction: None,
     };
     moved(&mut rig, to);

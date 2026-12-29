@@ -3257,3 +3257,116 @@ positions, the two settings, the end kept for the next move. `server-architectur
 corrected.
 
 Claude's own run after it: 1023 passed, 0 failed, 4 ignored.
+
+**From the session "Ethercat server higher-level abstractions" (2026-12-29, bench: EK1100, EL9410, EL2008),
+not the user's words:** the draft does not notice a terminal that drops off the ring. With the EL9410's
+24 V pulled, which takes the EL2008 off the bus, the process data's working counter was 0 instead of 2 for
+about 67 s; the draft counted 0 failed exchanges and reported all 262 commands after the loss as applied.
+The cause is the `TODO before the rig` in `bus/ethercrab.rs`, `exchange` (only `all_op()` is checked, which
+by its reading of EtherCrab also misses a device that does not answer). The terminal did not come back when
+its power did; a new start found it. What should happen when a terminal returns is a design question for
+the user. Claude started the fix of the check itself (an exchange whose working counter is not the expected
+one is a failed exchange); no recovery is built.
+
+**Passed on by the abstractions session (2026-12-29), the user's decision given to it:** a lost terminal that
+returns waits for a restart of the server; it is not set up again while the server runs; the loss has to be
+reported clearly. That session wrote the row in `design-history.md`. It matches what the running fix does.
+
+**The working-counter check built (2026-12-29).** By a fork: 1032 passed, 0 failed, 4 ignored; Claude's own
+run started after it. The expected counter is derived from the layout (1 per device with inputs, 2 per
+device with outputs), not learned as 0.0.5 does; an exchange with another value or a device not in OP is
+`Incomplete`. Confirmed by reading EtherCrab 0.7.1: `all_op()` misses a device that does not answer. The
+simulated ring has the rule and a silent device, with two tests at the level of the cycle that failed
+before the rule. The draft's rule gives 21 on PolyMX's simulated ring, the value 0.0.5's log on the rig
+names as complete. `server-architecture.md`, section 15, has the rule.
+
+Claude's own run after it: 1032 passed, 0 failed, 4 ignored.
+
+**The user (2026-12-29)**, on six open points: the fault-reset fix (hold the reset until the drive leaves the
+fault, up to a time limit): "yes". After the safety circuit closes: "wait for enable, as has been decided".
+A rated-torque key: "The conversion would happen as a scale, so I don't think the `rated_torque` key is
+needed." PolyMX's sled: "Leave it without `keeps_reference` for now." The 200 ms EEPROM time limit: "Take
+it." The simulated server: "restart".
+
+**The working-counter check on the bench, first part (2026-12-29, by the abstractions session):** with EK1100
+and EL2008 declared the draft's log says a whole exchange has working counter 2, and a listener sees 2 on
+the returned frames; at 1 ms with 12 busy loops, 47 276 cycles gave 0 failed exchanges and 0 overruns. The
+pull of the EL9410's 24 V is still to come: the terminal sits behind the EL2008 at the moment, and that
+session asks the user to put it back in front.
+The simulated server and panel were restarted by Claude on the current build (server 127.0.0.1:50973,
+panel http://10.72.1.33:8974), with the machine file regenerated from the pinned copy.
+
+**The user (2026-12-29):** "I'd probably do all scalar (percentage) values in decimal percent, including the
+lights." Not built; put back to the user with its cost: a value a client writes is a whole number in the
+port, so a written percent with decimals needs the kind of target that was postponed on 2026-12-22.
+
+**The user (2026-12-29)**, on the drawing's fullscreen: "For the fullscreen button, I meant it to be a
+fullscreen icon embedded at the top left of the schematic, so that the schematic takes up the entire window
+and clicking on anything does not show the side panel. The window does not have to go fullscreen, there is a
+keyboard button for that." Done by Claude in the page's files: a corner button with an icon; the drawing
+then has the whole window and nothing else of the page is shown; an output is still switched by its click,
+no other pick shows anything, and what was not carried out is said in a note over the drawing for a few
+seconds; the browser's fullscreen is no longer asked for; `Esc` gives the window back first. Checked in a
+headless browser against the user's running simulated server. In that check Claude's click on the sled
+landed on the `SledRelease` lamp inside it and switched that output on; Claude switched it off again.
+The user's panel is restarted with it.
+
+**The user (2026-12-29)**, on written values with decimals ("measurement"): "It seems there are integer
+values and floating point values, it would probably be good to have either for both input and output in a
+more general sense."
+Written up as proposal 15 of `open-points.proposals.md` (one more kind: a written value with decimals; a
+signal with a scale is a value with decimals; percent with decimals for the lights, a torque command and the
+stopper torque) and sent to the explanation session for its check. Not built.
+
+**The explanation session's check of proposal 15 (2026-12-29).** The kind is sound. Corrected: the rule "a
+signal with a scale is a value with decimals" would have turned an axis's two move settings into decimals,
+which `move_profile` and the light lift write as whole numbers, so only a device's scaled number becomes
+one; the rounding belongs in the conversion, not the driver; a written decimal does not read back exactly
+(37.5 % reads back as 37.5011); a value that is not finite has to be refused in the cycle; a written decimal
+needs a value of its own in the port or it makes no events; a whole-number handle on a signal that became a
+decimal would stop the cycle; the fallback block and `limits.value` take whole numbers only; the torque
+command's field in the interface would change type; `stopper.torque = 1000` would silently mean 1000 %.
+Worked into the proposal as two steps: the kind and the lights first; the torque command and the stopper
+torque later, with a new key name.
+
+**The fault reset held and the EEPROM time limit (2026-12-29).** By a fork: 1039 passed, 0 failed, 4 ignored;
+Claude's own run started after it. The simulated ECOMODUL clears a fault only after the reset bit stayed set
+for 110 ms, which made three existing tests fail against the one-period pulse. In the shared power code the
+reset is sent from the period the drive shows its fault until it has left it, for at most the time a step
+of a command may take (1 s); after that the bit is cleared and `command_not_taken` is raised. The simulated
+iX7NH still clears at once. `Timeouts::eeprom` is 200 ms (EtherCrab's default is 10 ms).
+`server-architecture.md`, section 14, has the reset's rule.
+
+Claude's own run after it: 1039 passed, 0 failed, 4 ignored.
+
+**The user (2026-12-29)**, on proposal 15 as revised. On "an axis's amounts stay whole": "I don't see any
+reason for this." On a client that waits for equality no longer getting it: "It gets the command applied
+signal, so it should work either way; an equality check would be a bug in the client." On a scale changing
+a signal's type for every client: "I think this is a fine tradeoff." On "there would be no scaled whole
+number, such as pulses counted as pieces": "Elaborate on the example." On a virtual signal holding a value
+with decimals: "Probably yes."
+
+**The user (2026-12-29):** "This is a draft, nothing is in use yet and nothing has been reviewed, so changes
+are cheap now." On the example of pulses scaled to pieces: "This does not seem like a good use of the scale,
+as any errors would propagate in a weird way through the counter, so a virtual signal would be a better fit.
+Is there a better example?" Claude found none: where a scale gives a whole result (a turned sign, a coarse
+device step shown in a finer unit) the decimal type costs nothing real, and the one thing lost, an event per
+change, matters for counts, which are not to be scaled. So the rule gets no way to state "stays whole".
+Being built in one step: a written kind with decimals; a number with a scale is a value with decimals, an
+axis's commands and move settings included; virtual signals with decimals; percent with decimals for the
+lights, the torque and the stopper torque.
+
+**The working-counter check on the bench, the pull (2026-12-29, by the abstractions session):** with the
+EL9410's 24 V pulled for about 10 s, a listener saw the counter go from 2 to 0 and the draft counted every
+exchange from then on as failed (19 867 of 36 365 cycles); all 79 output commands after the loss were
+rejected with `NotExchanging`; it stayed failed with the power back, and a new start found all three
+devices. With the EL9410 declared as an input terminal in its scratch copy, the expected counter was 3 and
+the ring returned 3, which confirms that inputs count 1. It read the count, not the target
+`bus.exchange_failed` itself.
+
+
+**Passed on by the abstractions session (2026-12-29), a requirement the user gave it:** the cycle should raise
+an error when it has missed more than a certain number of cycles in a row; how the error is raised or
+handled is still to be decided, so nothing is built. It came from the bench finding that a stall over
+100 ms lets the EL2008 switch its outputs off while it stays in OP. That session wrote it into
+`server-architecture.unsettled.md` section 8, `TODO.md` and `design-history.md`.

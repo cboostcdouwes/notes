@@ -8,6 +8,7 @@
 
 use super::{
     Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
+    expected_working_counter,
 };
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -77,6 +78,12 @@ struct World {
     exchanges: u64,
     operational: bool,
     failing: bool,
+    /// Per ring position: the device takes no part in the exchanges for now, as one that is
+    /// off the ring.
+    silent: Vec<bool>,
+    /// The working counter of an exchange every declared device took part in. Known once the
+    /// process image is laid out.
+    expected_working_counter: u16,
     recording: Option<Vec<Vec<Vec<u8>>>>,
     mailbox_delay: Duration,
     /// Every startup SDO write: position, index, subindex, data, accepted.
@@ -93,6 +100,8 @@ impl SimBus {
         let outputs: Vec<Vec<u8>> = devices.iter().map(|d| vec![0; d.image_sizes().1]).collect();
         let world = World {
             declared: vec![true; devices.len()],
+            silent: vec![false; devices.len()],
+            expected_working_counter: 0,
             registers: vec![BTreeMap::new(); devices.len()],
             devices,
             inputs,
@@ -187,6 +196,9 @@ impl Bus for SimBus {
             world.outputs[position] = vec![0; outputs];
             world.exchanged[position] = vec![0; outputs];
         }
+        let declared = world.devices.iter().zip(&world.declared);
+        let image_sizes = declared.filter(|(_, declared)| **declared).map(|(d, _)| d.image_sizes());
+        world.expected_working_counter = expected_working_counter(image_sizes);
         Ok(())
     }
 
@@ -231,8 +243,11 @@ impl Bus for SimBus {
         if world.failing {
             return Err(ExchangeError::NoResponse);
         }
+        // The frame passes every device that is on the ring, also when another is not: those
+        // take their outputs and give their inputs, and the counter tells that one did not.
+        let mut working_counter = 0;
         for (position, device) in world.devices.iter_mut().enumerate() {
-            if !world.declared[position] {
+            if !world.declared[position] || world.silent[position] {
                 continue;
             }
             device.exchange(
@@ -241,12 +256,17 @@ impl Bus for SimBus {
                 world.period,
             );
             world.exchanged[position].copy_from_slice(&world.outputs[position]);
+            let image_sizes = (world.inputs[position].len(), world.outputs[position].len());
+            working_counter += expected_working_counter([image_sizes]);
         }
         world.exchanges += 1;
         if let Some(recording) = &mut world.recording {
             recording.push(world.exchanged.clone());
         }
-        Ok(())
+        match working_counter == world.expected_working_counter {
+            true => Ok(()),
+            false => Err(ExchangeError::Incomplete),
+        }
     }
 
     fn read_inputs(&mut self, position: u16, into: &mut [u8]) {
@@ -334,7 +354,6 @@ impl SimHandle {
         lock(&self.world).exchanged[usize::from(position)].clone()
     }
 
-    /// Makes every exchange fail, as a pulled cable would, until set back.
     /// How much process data the ring carries, where a test wants another length than the real
     /// ring's.
     pub fn set_pdi_len(&self, bytes: usize) {
@@ -346,8 +365,23 @@ impl SimHandle {
         lock(&self.world).max_devices = devices;
     }
 
+    /// Makes every exchange fail, as a pulled cable would, until set back.
     pub fn set_failing(&self, failing: bool) {
         lock(&self.world).failing = failing;
+    }
+
+    /// Takes the device at `position` off the ring, as one that lost its supply, until set
+    /// back: the frame still comes back, without that device having taken part. The device
+    /// keeps what it holds and answers as before once it is back; what a real device needs
+    /// after it lost its state is not simulated.
+    pub fn set_silent(&self, position: u16, silent: bool) {
+        lock(&self.world).silent[usize::from(position)] = silent;
+    }
+
+    /// The working counter of an exchange every declared device takes part in, once the ring
+    /// is started.
+    pub fn expected_working_counter(&self) -> u16 {
+        lock(&self.world).expected_working_counter
     }
 
     pub fn exchanges(&self) -> u64 {

@@ -21,12 +21,11 @@ use crate::power::PowerStage;
 use crate::given_up::{Deadline, GIVEN_UP, periods, state_given_up};
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value,
-    axis_condition,
+    AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value, axis_condition,
 };
 use ethercat_realtime::{
-    AxisReading, Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity,
-    Local, Moment, MoveRates, Side, Startup, TargetSetup,
+    AxisReading, Binder, Capabilities, Device, DeviceIo, DriveCommand, Factory, Homing,
+    HomingMethod, Identity, Local, Moment, MoveRates, Side, Startup, TargetSetup, drive_command,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use log::{error, info, warn};
@@ -487,7 +486,7 @@ impl Ix7nh {
             highest_acceleration: 0,
             inner: Inner {
                 phase: Phase::Init,
-                power: PowerStage::default(),
+                power: PowerStage::new(period),
                 halt_latched: false,
                 held_move: None,
                 follow: None,
@@ -522,10 +521,10 @@ impl Ix7nh {
     }
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
-    fn command(&mut self, command: AxisCommand, rates: Option<MoveRates>) -> Result<(), Refused> {
+    fn command(&mut self, command: DriveCommand, rates: Option<MoveRates>) -> Result<(), Refused> {
         let switches = matches!(
             command,
-            AxisCommand::Enable | AxisCommand::Disable | AxisCommand::Stop | AxisCommand::ResetFault
+            DriveCommand::Enable | DriveCommand::Disable | DriveCommand::Stop | DriveCommand::ResetFault
         );
         // With the safety circuit open the stage is off, and the circuit is what says why: "not
         // enabled" sends an operator to a command that is not missing.
@@ -541,26 +540,26 @@ impl Ix7nh {
         match command {
             // The drive takes no power command while the circuit is open, so an enable would
             // only run into its deadline.
-            AxisCommand::Enable if circuit_open && !self.drive_fault => {
+            DriveCommand::Enable if circuit_open && !self.drive_fault => {
                 return Err(AxisRefusal::SafeTorqueOff.into());
             }
-            AxisCommand::Enable => self.inner.power.enable(self.drive_fault)?,
-            AxisCommand::Disable => self.disable(),
-            AxisCommand::Home => self.home()?,
-            AxisCommand::MoveTo { position, .. } => {
+            DriveCommand::Enable => self.inner.power.enable(self.drive_fault)?,
+            DriveCommand::Disable => self.disable(),
+            DriveCommand::Home => self.home()?,
+            DriveCommand::MoveTo { position, .. } => {
                 let rates = rates.ok_or(Reason::NoSuchCommand)?;
                 self.accept_move(position, rates.speed, rates.acceleration)?
             }
-            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
-            AxisCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
-            AxisCommand::Torque { torque } => {
+            DriveCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
+            DriveCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
+            DriveCommand::Torque { torque } => {
                 let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
                 self.follow(Setpoint::Torque(torque))?
             }
-            AxisCommand::Stop => self.stop(),
-            AxisCommand::Hold => self.hold()?,
-            AxisCommand::Resume => self.resume()?,
-            AxisCommand::ResetFault => self.reset_fault()?,
+            DriveCommand::Stop => self.stop(),
+            DriveCommand::Hold => self.hold()?,
+            DriveCommand::Resume => self.resume()?,
+            DriveCommand::ResetFault => self.reset_fault()?,
         }
         Ok(())
     }
@@ -580,10 +579,10 @@ impl Ix7nh {
         }
     }
 
-    /// Request one reset pulse only at standstill; never restore an interrupted move.
+    /// Request one fault reset only at standstill; never restore an interrupted move.
     ///
     /// Only a fault the drive itself reports qualifies. An Error left by a failed continuous
-    /// profile has no drive fault behind it and is recovered by a home, not by a pulse.
+    /// profile has no drive fault behind it and is recovered by a home, not by a reset.
     fn reset_fault(&mut self) -> Result<(), AxisRefusal> {
         let inner = &mut self.inner;
         inner.power.reset_fault(self.drive_fault, self.status.speed)?;
@@ -1468,7 +1467,7 @@ impl Device for Ix7nh {
             matches!(inner.phase, Phase::Halting(0)),
         );
         state(io, HOMING_FAILED, inner.homing_failed);
-        state_given_up(io, FIRST_GIVEN_UP, inner.given_up, inner.power.enable_not_taken);
+        state_given_up(io, FIRST_GIVEN_UP, inner.given_up, inner.power.command_not_taken());
 
         self.status = AxisReading {
             state: reported_state(fault, inner),
@@ -1490,7 +1489,7 @@ impl Device for Ix7nh {
     }
 
     fn apply(&mut self, _target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
-        self.command(value.axis_command()?, io.move_rates())?;
+        self.command(drive_command(value)?, io.move_rates())?;
         io.set_axis(AXIS, self.status);
         Ok(())
     }
@@ -1520,8 +1519,13 @@ impl Device for Ix7nh {
                 None => SHUTDOWN,
             },
         };
-        // The reset pulse goes into an image built on fresh inputs, once.
-        if self.decoded && inner.power.take_reset(self.state) {
+        // A reset is judged on fresh inputs; a period without them repeats the bit as it last
+        // went out.
+        let reset = match self.decoded {
+            true => inner.power.send_reset(self.state),
+            false => inner.power.reset_under_way(),
+        };
+        if reset {
             controlword |= FAULT_RESET;
         }
         self.decoded = false;
@@ -1659,7 +1663,7 @@ mod tests {
         };
         let mut drive = Ix7nh::new(config, None, Duration::from_millis(10));
         drive.inner.power.enabled = true;
-        let by = AxisCommand::MoveBy { distance: 10 };
+        let by = DriveCommand::MoveBy { distance: 10 };
         assert_eq!(drive.command(by, None), Err(Reason::NoSuchCommand.into()));
     }
 }

@@ -286,6 +286,46 @@ fn after_a_failed_exchange_readings_age_and_commands_are_rejected() {
 }
 
 #[test]
+fn a_device_off_the_ring_fails_the_exchange_until_it_takes_part_again() {
+    let mut rig = Rig::new(clamp());
+    rig.steps(2);
+    rig.sim.set_silent(EL2008, true);
+    rig.step();
+    let refused = rig.send("Lamp", ON);
+    rig.steps(2);
+    let bus = rig.state.as_ref().unwrap().bus;
+    assert!(!bus.exchanging);
+    assert_eq!(bus.failed_exchanges, 3);
+    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::NotExchanging)));
+    // No device's inputs count while one did not take part.
+    assert_eq!(rig.reading("Closed").fresh_at, Some(2));
+
+    rig.sim.set_silent(EL2008, false);
+    rig.step();
+    assert!(rig.state.as_ref().unwrap().bus.exchanging);
+    assert_eq!(rig.state.as_ref().unwrap().bus.failed_exchanges, 3);
+    assert_eq!(rig.changes("bus.exchange_failed"), [ON, OFF]);
+    let taken = rig.send("Lamp", ON);
+    rig.steps(2);
+    assert_eq!(rig.outcome(taken), Some(Outcome::Applied));
+    assert_eq!(rig.sim.outputs(EL2008)[0] & LAMP, LAMP);
+}
+
+#[test]
+fn a_device_that_is_on_the_ring_still_gets_its_outputs_while_another_is_off_it() {
+    let mut rig = Rig::new(clamp());
+    let lamp = rig.send("Lamp", ON);
+    rig.steps(2);
+    assert_eq!(rig.outcome(lamp), Some(Outcome::Applied));
+    let exchanges = rig.sim.exchanges();
+    rig.sim.set_silent(EL4002, true);
+    rig.steps(3);
+    assert_eq!(rig.state.as_ref().unwrap().bus.failed_exchanges, 3);
+    assert_eq!(rig.sim.exchanges(), exchanges + 3, "the frames went round");
+    assert_eq!(rig.sim.outputs(EL2008)[0] & LAMP, LAMP);
+}
+
+#[test]
 fn a_command_waits_for_an_acknowledged_exchange_when_the_next_one_fails() {
     let mut rig = Rig::new(clamp());
     rig.step();

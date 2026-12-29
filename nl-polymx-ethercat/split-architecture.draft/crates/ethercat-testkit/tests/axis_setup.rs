@@ -130,10 +130,10 @@ fn outcome(rig: &mut Rig, command: AxisCommand) -> Option<Outcome> {
 }
 
 const MOVE_TO: AxisCommand = AxisCommand::MoveTo {
-    position: 10,
+    position: 10.0,
     direction: None,
 };
-const MOVE_BY: AxisCommand = AxisCommand::MoveBy { distance: 10 };
+const MOVE_BY: AxisCommand = AxisCommand::MoveBy { distance: 10.0 };
 const LACKED: Option<Outcome> = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
 use AxisFeature::{Positioning, Speed, Torque};
@@ -170,7 +170,7 @@ fn a_rotary_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_
 fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
     let mut rig = start(&[Positioning], &[]).unwrap();
     let round = AxisCommand::MoveTo {
-        position: 10,
+        position: 10.0,
         direction: Some(Direction::Positive),
     };
     let not_rotary = Reason::Axis(AxisRefusal::NotRotary);
@@ -199,7 +199,7 @@ fn the_machine_starts_where_the_driver_has_every_feature_it_uses() {
 #[test]
 fn a_command_of_a_feature_the_machine_did_not_state_is_rejected_though_the_driver_has_it() {
     let mut rig = start(&[Positioning, Speed], &[used_for(&[Speed])]).unwrap();
-    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1 }), Some(Outcome::Applied));
+    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1.0 }), Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, MOVE_TO), LACKED);
 }
 
@@ -210,7 +210,7 @@ fn a_function_blocks_command_of_a_feature_the_axis_does_not_offer_is_rejected() 
     let mut config = stating(&[Positioning, Speed], &[used_for(&[Speed])], &HIGHEST);
     let axis = config.axis(AXIS);
     config.on_cycle("Mover", move |io| {
-        let given = [MOVE_TO, AxisCommand::Speed { speed: 1 }].map(|command| io.set(axis, command));
+        let given = [MOVE_TO, AxisCommand::Speed { speed: 1.0 }].map(|command| io.set(axis, command));
         *told.lock().unwrap() = given.to_vec();
     });
     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
@@ -241,7 +241,7 @@ fn a_function_block_that_needs_a_feature_its_axis_does_not_offer_stops_the_start
 fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
     let mut rig = start(&[Positioning], &[]).unwrap();
     assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
-    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1 }), LACKED);
+    assert_eq!(outcome(&mut rig, AxisCommand::Speed { speed: 1.0 }), LACKED);
 }
 
 #[test]

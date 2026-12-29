@@ -11,7 +11,7 @@ mod sim;
 
 pub use faults::ERRORS;
 #[cfg(feature = "simulated-ring")]
-pub use sim::SimEcomodul;
+pub use sim::{FAULT_RESET_HELD_FOR, SimEcomodul};
 
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
@@ -24,12 +24,11 @@ use crate::cia402::{
     HOMING, HOMING_ERROR, PROFILE_POSITION, QUICK_STOP, START, TARGET_REACHED, towards_operation,
 };
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value,
-    axis_condition,
+    AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value, axis_condition,
 };
 use ethercat_realtime::{
-    AxisReading, Binder, Capabilities, Device, DeviceIo, Factory, Homing, HomingMethod, Identity,
-    Local, Moment, MoveRates, Side, Startup, TargetSetup,
+    AxisReading, Binder, Capabilities, Device, DeviceIo, DriveCommand, Factory, Homing,
+    HomingMethod, Identity, Local, Moment, MoveRates, Side, Startup, TargetSetup, drive_command,
 };
 use log::{error, info};
 use std::collections::BTreeMap;
@@ -754,7 +753,7 @@ impl Control {
         Control {
             config,
             setup_verified: false,
-            power: PowerStage::default(),
+            power: PowerStage::new(period),
             homed: false,
             keeps_reference: false,
             homing_failed: false,
@@ -830,29 +829,29 @@ impl Control {
     fn apply(
         &mut self,
         status: Option<AxisStatus>,
-        command: AxisCommand,
+        command: DriveCommand,
         rates: Option<MoveRates>,
     ) -> Result<(), Refused> {
         match command {
-            AxisCommand::Enable => self.enable(status)?,
-            AxisCommand::Disable => self.disable(),
-            AxisCommand::Home => self.home(status)?,
-            AxisCommand::MoveTo { position, .. } => {
+            DriveCommand::Enable => self.enable(status)?,
+            DriveCommand::Disable => self.disable(),
+            DriveCommand::Home => self.home(status)?,
+            DriveCommand::MoveTo { position, .. } => {
                 let moved = a_move(position, rates.ok_or(Reason::NoSuchCommand)?)?;
                 self.move_to(status, moved)?
             }
-            AxisCommand::Speed { speed } => {
+            DriveCommand::Speed { speed } => {
                 self.follow(status, Setpoint::Velocity(target_velocity(speed)?))?
             }
-            AxisCommand::Torque { torque } => {
+            DriveCommand::Torque { torque } => {
                 let current = self.current(torque)?;
                 self.follow(status, Setpoint::Current(current))?
             }
-            AxisCommand::Stop => self.stop(),
-            AxisCommand::Hold => self.hold(status)?,
-            AxisCommand::Resume => self.resume(status)?,
-            AxisCommand::ResetFault => self.reset_fault(status)?,
-            AxisCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
+            DriveCommand::Stop => self.stop(),
+            DriveCommand::Hold => self.hold(status)?,
+            DriveCommand::Resume => self.resume(status)?,
+            DriveCommand::ResetFault => self.reset_fault(status)?,
+            DriveCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
         }
         Ok(())
     }
@@ -965,9 +964,9 @@ impl Control {
         Ok(())
     }
 
-    /// Ask for one Fault Reset pulse at standstill. The axis loses its reference and anything
-    /// queued or interrupted, and is never resumed: enable and home it before it moves again.
-    /// Only a fault the drive itself reports qualifies.
+    /// Ask for one fault reset at standstill. The axis loses its reference and anything queued or
+    /// interrupted, and is never resumed: enable and home it before it moves again. Only a fault
+    /// the drive itself reports qualifies.
     fn reset_fault(&mut self, status: Option<AxisStatus>) -> Result<(), AxisRefusal> {
         let faulted = status.is_some_and(|status| status.is_faulted());
         let velocity = status.map_or(0, |status| status.velocity);
@@ -1060,7 +1059,7 @@ impl Control {
     /// what is queued or running.
     fn controlword(&mut self, status: AxisStatus) -> u16 {
         let state = status.state();
-        let reset = self.power.take_reset(state);
+        let reset = self.power.send_reset(state);
         let powered = matches!(
             state,
             Some(DriveState::OperationEnabled | DriveState::QuickStopActive)
@@ -1629,7 +1628,7 @@ impl Device for Ecomodul {
                     io,
                     conditions.first_given_up,
                     control.given_up,
-                    control.power.enable_not_taken,
+                    control.power.command_not_taken(),
                 );
             }
             if let (Some(fault), Some(status)) = (axis.unwired_fault, status) {
@@ -1653,7 +1652,7 @@ impl Device for Ecomodul {
             .control
             .as_mut()
             .expect("an axis with a target has motion control");
-        control.apply(status, value.axis_command()?, io.move_rates())?;
+        control.apply(status, drive_command(value)?, io.move_rates())?;
         // A queued request shows before the cycle takes it.
         self.publish(number, io);
         Ok(())
@@ -2163,13 +2162,13 @@ mod tests {
         }
 
         /// A command that is no move to a position.
-        fn command(&mut self, command: AxisCommand) -> Result<(), Reason> {
+        fn command(&mut self, command: DriveCommand) -> Result<(), Reason> {
             Ok(self.control.apply(self.status, command, None)?)
         }
 
         /// A move at a speed (increments/s) and an acceleration (increments/s²).
         fn move_at(&mut self, position: i32, speed: u32, acceleration: u32) -> Result<(), Reason> {
-            let to = AxisCommand::MoveTo {
+            let to = DriveCommand::MoveTo {
                 position,
                 direction: None,
             };
@@ -2411,24 +2410,27 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_during_the_fault_reaction_is_sent_once_the_drive_is_in_the_fault_state() {
+    fn a_reset_during_the_fault_reaction_is_sent_from_when_the_drive_is_in_the_fault_state() {
         const FAULT_REACTION_ACTIVE: u16 = 0x000F;
         let mut axis = enabled();
         axis.cycle(FAULT_REACTION_ACTIVE, PROFILE_POSITION, 0);
         axis.reset_fault().unwrap();
         let states = [FAULT_REACTION_ACTIVE, FAULT, FAULT];
         let controlwords = states.map(|state| axis.cycle(state, PROFILE_POSITION, 0).controlword);
-        assert_eq!(controlwords, [DISABLE_VOLTAGE, FAULT_RESET, DISABLE_VOLTAGE]);
+        assert_eq!(controlwords, [DISABLE_VOLTAGE, FAULT_RESET, FAULT_RESET]);
     }
 
     #[test]
-    fn an_explicit_reset_sends_one_pulse_and_discards_the_reference() {
+    fn an_explicit_reset_is_sent_until_the_drive_has_left_its_fault_and_discards_the_reference() {
+        const SWITCH_ON_DISABLED: u16 = 0x0040;
         let mut axis = keeping();
         axis.cycle(FAULT, 0, 0);
         axis.reset_fault().unwrap();
         assert_eq!(axis.reset_fault(), Err(AxisRefusal::Busy));
-        let controlwords: Vec<u16> = (0..3).map(|_| axis.cycle(FAULT, 0, 0).controlword).collect();
-        assert_eq!(controlwords, [FAULT_RESET, DISABLE_VOLTAGE, DISABLE_VOLTAGE]);
+        let states = [FAULT, FAULT, FAULT, SWITCH_ON_DISABLED, SWITCH_ON_DISABLED];
+        let controlwords = states.map(|state| axis.cycle(state, 0, 0).controlword);
+        let held = [FAULT_RESET, FAULT_RESET, FAULT_RESET, DISABLE_VOLTAGE, DISABLE_VOLTAGE];
+        assert_eq!(controlwords, held);
         let motion = axis.motion();
         assert!(!motion.homed, "a reset kept the reference");
         assert_eq!(motion.activity, Activity::Idle);
@@ -2450,7 +2452,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_the_drive_no_longer_needs_sends_no_pulse_later() {
+    fn a_reset_the_drive_no_longer_needs_is_not_sent_later() {
         let mut axis = homed();
         axis.cycle(FAULT, 0, 0);
         axis.reset_fault().unwrap();
@@ -2549,7 +2551,7 @@ mod tests {
 
     #[test]
     fn a_move_the_cycle_gave_no_speed_and_acceleration_for_is_refused() {
-        let to = AxisCommand::MoveTo {
+        let to = DriveCommand::MoveTo {
             position: 5000,
             direction: None,
         };
@@ -2566,7 +2568,7 @@ mod tests {
         assert_eq!(homed().move_at(10, highest, 16), Ok(()));
         let beyond = i32::try_from(highest).unwrap() + 1;
         for speed in [beyond, -beyond] {
-            let refused = homed().command(AxisCommand::Speed { speed });
+            let refused = homed().command(DriveCommand::Speed { speed });
             assert_eq!(refused, Err(Reason::OutOfRange), "{speed}");
         }
     }
@@ -2581,7 +2583,7 @@ mod tests {
     /// Homed and following a speed of 1000 increments/s.
     fn following() -> TestAxis {
         let mut axis = homed();
-        axis.command(AxisCommand::Speed { speed: 1000 }).unwrap();
+        axis.command(DriveCommand::Speed { speed: 1000 }).unwrap();
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         axis.cycle(OPERATION_ENABLED, VELOCITY, 0);
         axis
@@ -2591,7 +2593,7 @@ mod tests {
     fn a_speed_is_sent_once_the_drive_shows_the_velocity_mode_with_the_highest_ramps() {
         let mut axis = moving();
         axis.cycle(OPERATION_ENABLED | TARGET_REACHED, PROFILE_POSITION, 0);
-        axis.command(AxisCommand::Speed { speed: -1000 }).unwrap();
+        axis.command(DriveCommand::Speed { speed: -1000 }).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         assert_eq!((arm.mode, arm.target_velocity), (VELOCITY, 0));
         assert_eq!(arm.ramp, acceleration_value(HIGHEST_ACCELERATION));
@@ -2606,9 +2608,9 @@ mod tests {
     #[test]
     fn a_followed_speed_is_replaced_by_the_next_one_given() {
         let mut axis = following();
-        axis.command(AxisCommand::Speed { speed: 250 }).unwrap();
+        axis.command(DriveCommand::Speed { speed: 250 }).unwrap();
         assert_eq!(axis.cycle(OPERATION_ENABLED, VELOCITY, 64_000).target_velocity, 250 * 64);
-        axis.command(AxisCommand::Speed { speed: 0 }).unwrap();
+        axis.command(DriveCommand::Speed { speed: 0 }).unwrap();
         assert_eq!(axis.cycle(OPERATION_ENABLED, VELOCITY, 16_000).target_velocity, 0);
         assert_eq!(axis.motion().activity, Activity::Moving, "a speed of zero ended it");
     }
@@ -2616,7 +2618,7 @@ mod tests {
     #[test]
     fn a_stop_brakes_a_followed_speed_in_its_mode_at_zero_and_ends_it() {
         let mut axis = following();
-        axis.command(AxisCommand::Stop).unwrap();
+        axis.command(DriveCommand::Stop).unwrap();
         let braking = axis.cycle(OPERATION_ENABLED, VELOCITY, 64_000);
         assert_eq!(
             (braking.controlword, braking.mode, braking.target_velocity),
@@ -2638,7 +2640,7 @@ mod tests {
     #[test]
     fn a_torque_is_sent_as_its_share_of_the_rated_current_once_the_drive_shows_the_current_mode() {
         let mut axis = with_rated_current();
-        axis.command(AxisCommand::Torque { torque: -250 }).unwrap();
+        axis.command(DriveCommand::Torque { torque: -250 }).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         assert_eq!((arm.mode, arm.target_current), (CURRENT, 0));
         let shown = axis.cycle(OPERATION_ENABLED, CURRENT, 0);
@@ -2647,7 +2649,7 @@ mod tests {
 
     #[test]
     fn a_torque_is_refused_where_the_motors_rated_current_is_not_stated() {
-        let refused = homed().command(AxisCommand::Torque { torque: 100 });
+        let refused = homed().command(DriveCommand::Torque { torque: 100 });
         assert_eq!(refused, Err(Reason::NoSuchCommand));
     }
 
@@ -2656,17 +2658,17 @@ mod tests {
         // 16383 is the most the object takes: 8191 thousandths of a rated current of 2000.
         let most = 8191;
         for torque in [most + 1, -most - 1] {
-            let refused = with_rated_current().command(AxisCommand::Torque { torque });
+            let refused = with_rated_current().command(DriveCommand::Torque { torque });
             assert_eq!(refused, Err(Reason::OutOfRange), "{torque}");
         }
-        assert_eq!(with_rated_current().command(AxisCommand::Torque { torque: most }), Ok(()));
+        assert_eq!(with_rated_current().command(DriveCommand::Torque { torque: most }), Ok(()));
     }
 
     #[test]
     fn a_setpoint_of_the_other_kind_is_taken_while_one_is_followed_and_sent_once_its_mode_shows() {
         let mut axis = following();
         axis.control.config.rated_current = Some(2000);
-        axis.command(AxisCommand::Torque { torque: 100 }).unwrap();
+        axis.command(DriveCommand::Torque { torque: 100 }).unwrap();
         let waiting = axis.cycle(OPERATION_ENABLED, VELOCITY, 64_000);
         assert_eq!((waiting.mode, waiting.target_velocity, waiting.target_current), (CURRENT, 0, 0));
         let shown = axis.cycle(OPERATION_ENABLED, CURRENT, 64_000);
@@ -2676,7 +2678,7 @@ mod tests {
 
     #[test]
     fn a_setpoint_is_refused_until_the_axis_is_enabled_and_homed_and_during_a_move() {
-        let speed = AxisCommand::Speed { speed: 100 };
+        let speed = DriveCommand::Speed { speed: 100 };
         assert_eq!(movable().command(speed), Err(Reason::Axis(AxisRefusal::NotEnabled)));
         assert_eq!(enabled().command(speed), Err(Reason::Axis(AxisRefusal::NotHomed)));
         let mut axis = homed();
@@ -2702,11 +2704,11 @@ mod tests {
     #[test]
     fn a_resume_waits_for_the_held_move_to_stand_and_sends_it_with_its_speed_and_ramps() {
         let mut axis = moving();
-        axis.command(AxisCommand::Hold).unwrap();
+        axis.command(DriveCommand::Hold).unwrap();
         assert_eq!(axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 100).controlword, QUICK_STOP);
-        assert_eq!(axis.command(AxisCommand::Resume), Err(Reason::Axis(AxisRefusal::Busy)));
+        assert_eq!(axis.command(DriveCommand::Resume), Err(Reason::Axis(AxisRefusal::Busy)));
         axis.cycle(0x0007, PROFILE_POSITION, 0);
-        axis.command(AxisCommand::Resume).unwrap();
+        axis.command(DriveCommand::Resume).unwrap();
         let arm = axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
         assert_eq!(
             (arm.target, arm.velocity, arm.ramp),
@@ -2718,33 +2720,33 @@ mod tests {
 
     #[test]
     fn a_hold_without_a_move_is_refused() {
-        assert_eq!(homed().command(AxisCommand::Hold), Err(Reason::Axis(AxisRefusal::NoMove)));
-        assert_eq!(following().command(AxisCommand::Hold), Err(Reason::Axis(AxisRefusal::NoMove)));
+        assert_eq!(homed().command(DriveCommand::Hold), Err(Reason::Axis(AxisRefusal::NoMove)));
+        assert_eq!(following().command(DriveCommand::Hold), Err(Reason::Axis(AxisRefusal::NoMove)));
     }
 
     #[test]
     fn a_resume_without_a_held_move_is_refused() {
-        assert_eq!(homed().command(AxisCommand::Resume), Err(Reason::Axis(AxisRefusal::NotHeld)));
+        assert_eq!(homed().command(DriveCommand::Resume), Err(Reason::Axis(AxisRefusal::NotHeld)));
     }
 
     #[test]
     fn a_held_move_keeps_the_axis_from_other_motion_until_a_stop_drops_it() {
         let mut axis = moving();
-        axis.command(AxisCommand::Hold).unwrap();
+        axis.command(DriveCommand::Hold).unwrap();
         axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 100);
         axis.cycle(0x0007, PROFILE_POSITION, 0);
         assert_eq!(axis.move_to(10), Err(Reason::Axis(AxisRefusal::Busy)));
         assert_eq!(axis.home(), Err(AxisRefusal::Busy));
-        let speed = AxisCommand::Speed { speed: 100 };
+        let speed = DriveCommand::Speed { speed: 100 };
         assert_eq!(axis.command(speed), Err(Reason::Axis(AxisRefusal::Busy)));
-        axis.command(AxisCommand::Stop).unwrap();
-        assert_eq!(axis.command(AxisCommand::Resume), Err(Reason::Axis(AxisRefusal::NotHeld)));
+        axis.command(DriveCommand::Stop).unwrap();
+        assert_eq!(axis.command(DriveCommand::Resume), Err(Reason::Axis(AxisRefusal::NotHeld)));
         assert_eq!(axis.move_to(10), Ok(()));
     }
 
     #[test]
     fn a_move_by_a_distance_is_no_command_of_this_drive() {
-        let by = AxisCommand::MoveBy { distance: 10 };
+        let by = DriveCommand::MoveBy { distance: 10 };
         assert_eq!(homed().command(by), Err(Reason::NoSuchCommand));
     }
 }

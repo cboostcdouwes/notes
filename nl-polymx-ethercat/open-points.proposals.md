@@ -218,3 +218,75 @@ The reasons that exist for it are named for an axis whose machine states no high
 
 **Why**: the limit says what the axis may do, not what a move should do. Starting at the lowest the limits
 allow was weighed: a move would take hours.
+
+## 15. Whole values and values with decimals, read and written
+
+Added on 2026-12-29, not decided in its details. You: "I'd probably do all scalar (percentage) values in
+decimal percent, including the lights", and, on the kind that would take: "It seems there are integer values
+and floating point values, it would probably be good to have either for both input and output in a more
+general sense." The explanation session checked a first version against the code on 2026-12-29; this is the
+version with its findings worked in.
+
+**Today**: a whole number can be read or written (`NumberIn`, `NumberOut`). A value with decimals can only be
+read (`Measurement`); it may hold none, and its changes are no events. So the lights' brightness, which a
+client writes, is a whole number, in per-mille.
+
+**Proposal, first step**:
+- One more kind of target: a value with decimals that is written, with a value of its own in the port, so
+  that a change of it is an event and it never holds "none". The four are then whole or with decimals, each
+  read or written. Names are for the final review.
+- Which signal is which: a device's number with a scale is a value with decimals, read or written. An axis's
+  amounts stay whole: its move settings, the positions and speeds it is commanded. Corrected by the check:
+  the first version's rule "a signal with a scale" would have turned an axis's two move settings into
+  decimals, which `move_profile` and the light lift write as whole numbers. A measurement has decimals with
+  or without a scale, as today.
+- The conversion does the rounding, as it does today: it takes the decimal and gives the driver the
+  terminal's counts. No driver and nothing in the device interface changes for the lights.
+- A value that is not a finite number is refused in the cycle, for a client and for a function block alike.
+  Limits stay whole numbers in the signal's unit and are compared with the decimal itself.
+- The kind is stated where a signal gets its scale, and the start refuses a function block that holds a
+  whole-number handle on a signal that became a decimal. Without that, such a block would stop the cycle.
+- The fallback block, a function block's limit on a signal and the machine file's `limits.value` accept the
+  new kind.
+- The lights read and are written in percent with decimals.
+
+**What changes for a client**:
+- A light is written as 37.5 where it was 375.
+- A written decimal does not read back exactly: 37.5 % is 12 287.625 counts, sent as 12 288, read back as
+  37.5011. A client that waits for equality no longer gets it. The first step's layer for 0.0.5 rounds to
+  whole per-mille, so 0.0.5's clients read back what they set.
+- Adding a scale to a signal changes its type for every client, not only its unit.
+- A scaled number that is read no longer tells every change as an event. A follower still gets the present
+  value; a change that is undone between two readings is lost. No such signal exists on PolyMX.
+- Over gRPC a written decimal is a field of its own. The Python client picks the field by the kind the
+  description states, so `40` and `40.0` both work on a light.
+
+**Known limit**: no scaled whole number, such as pulses counted as pieces. No machine needs one today.
+
+**Second step, later**: a torque command with decimals and the sled's stopper torque in percent. No PolyMX
+axis offers torque, the command's field in the interface would change its type, and the stopper key hides a
+factor of ten: `stopper.torque = 1000` means 100 % today and would mean 1000 % under the new unit without
+any error. The key gets a new name when that step is taken. A function block that reads a whole axis gets
+its torque in whole percent until then.
+
+**Cost of the first step**: medium. The port gets a kind and a value, the cycle's write path a second value
+type with its check and conversion, the gRPC interface a kind and a field (additive), the panel a field that
+takes decimals, the Python client the choice of field.
+
+**Alternatives**: written values in whole percent (small; the lights get 100 steps where 0.0.5 gives 1000);
+leave written values whole and the lights in per-mille (nothing). One number type for everything was
+weighed and is not better: it drops the distinction you asked for, and a count would have to refuse 1.5.
+
+**Asked again**: a virtual signal that holds a value with decimals. It was postponed on 2026-12-22 because
+this kind was missing. Once the kind exists it is one more small piece; without it, a function block that
+stands between a client and a light gets the client's value as a whole number, so 100 steps.
+
+**Your answers so far** (2026-12-29): no exception for an axis ("I don't see any reason for this"), so an
+axis's commanded position, distance, speed and torque and its two move settings take decimals as well, which
+makes the torque command part of the one step; a client that waits for equality has a bug, since it gets the
+outcome of its command; a scale changing a signal's type is "a fine tradeoff"; a virtual signal with
+decimals: "Probably yes." Open: whether a scaled signal can be stated to stay whole.
+
+**Decided** (2026-12-29): built in one step, with no exception for an axis and no way to state that a scaled
+signal stays whole. On pulses scaled to pieces you said a virtual signal fits better; no better example of a
+scaled whole number was found.

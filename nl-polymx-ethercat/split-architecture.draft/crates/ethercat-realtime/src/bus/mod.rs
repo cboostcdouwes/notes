@@ -23,6 +23,25 @@ pub(crate) const DEFAULT_MAX_DEVICES: usize = 16;
 
 pub use ethercat_port::Identity;
 
+/// The working counter one process data exchange comes back with when every device took part,
+/// from the process data bytes `(inputs, outputs)` of each device the exchange reaches.
+///
+/// The exchange is one logical read-write datagram over the whole image. It leaves the ring
+/// with a counter of 0, and each device raises it by what the datagram did there: by 1 where it
+/// took the device's inputs, by 2 where it brought the device's outputs, so by 3 where both and
+/// by nothing at a device without process data. A device that is off the ring, or that does not
+/// process the datagram, adds nothing, and the counter comes back short. Seen on real rings: 2
+/// for one output terminal alone, and 21 for the PolyMX machine's ring.
+#[cfg(any(feature = "ethercrab", feature = "simulated-ring"))]
+pub(crate) fn expected_working_counter(
+    image_sizes: impl IntoIterator<Item = (usize, usize)>,
+) -> u16 {
+    let of_a_device = |(inputs, outputs): (usize, usize)| {
+        u16::from(inputs > 0) + 2 * u16::from(outputs > 0)
+    };
+    image_sizes.into_iter().map(of_a_device).sum()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct BusError(pub String);
@@ -85,8 +104,8 @@ pub trait Bus: Send + 'static {
     /// Devices the bus carries at most, declared or not. The start refuses a longer ring.
     fn max_devices(&self) -> usize;
 
-    /// One process data exchange with the whole ring. An exchange that not every device
-    /// acknowledged is an error. Must not allocate.
+    /// One process data exchange with the whole ring. An exchange that not every device took
+    /// part in is an error: [`ExchangeError::Incomplete`]. Must not allocate.
     fn exchange(&mut self) -> Result<(), ExchangeError>;
 
     /// Copies the inputs of the last exchange.
@@ -121,5 +140,49 @@ pub trait BusMailbox: Send + 'static {
     /// Writes `data` to the registers of the device's EtherCAT controller, from `address` on.
     fn register_write(&mut self, _position: u16, _address: u16, _data: &[u8]) -> Result<(), MailboxError> {
         Err(MailboxError::Bus("this bus gives no access to registers".into()))
+    }
+}
+
+#[cfg(all(test, any(feature = "ethercrab", feature = "simulated-ring")))]
+mod tests {
+    use super::expected_working_counter;
+
+    /// Process data bytes `(inputs, outputs)` of four sorts of device.
+    const OUTPUTS_ONLY: (usize, usize) = (0, 1);
+    const INPUTS_ONLY: (usize, usize) = (2, 0);
+    const BOTH: (usize, usize) = (6, 4);
+    const NEITHER: (usize, usize) = (0, 0);
+
+    #[test]
+    fn a_device_with_outputs_only_raises_the_counter_by_two() {
+        // Measured on a bench ring of a coupler and one EL2008 (`polymx-demos/RESULTS.md`).
+        assert_eq!(expected_working_counter([NEITHER, OUTPUTS_ONLY]), 2);
+    }
+
+    #[test]
+    fn a_device_with_inputs_only_raises_the_counter_by_one() {
+        assert_eq!(expected_working_counter([INPUTS_ONLY]), 1);
+    }
+
+    #[test]
+    fn a_device_with_inputs_and_outputs_raises_the_counter_by_three() {
+        assert_eq!(expected_working_counter([BOTH]), 3);
+    }
+
+    #[test]
+    fn a_device_without_process_data_leaves_the_counter() {
+        assert_eq!(expected_working_counter([NEITHER]), 0);
+        assert_eq!(expected_working_counter([]), 0);
+    }
+
+    #[test]
+    fn the_counter_of_a_ring_is_what_its_devices_add_together() {
+        let ring = [NEITHER, INPUTS_ONLY, OUTPUTS_ONLY, BOTH, OUTPUTS_ONLY];
+        assert_eq!(expected_working_counter(ring), 1 + 2 + 3 + 2);
+    }
+
+    #[test]
+    fn how_many_bytes_a_device_exchanges_does_not_change_what_it_adds() {
+        assert_eq!(expected_working_counter([(1, 1)]), expected_working_counter([(64, 200)]));
     }
 }

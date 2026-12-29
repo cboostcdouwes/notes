@@ -89,7 +89,7 @@ fn limits_in_a_signals_table_are_in_the_signals_unit() {
     let mut rig = Rig::new(devices(&with_light(&keys)));
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Number(5)), rig.send("Light", Value::Number(6)));
+    let (at, above) = (rig.send("Light", Value::Decimal(5.0)), rig.send("Light", Value::Decimal(5.01)));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -97,16 +97,15 @@ fn limits_in_a_signals_table_are_in_the_signals_unit() {
 }
 
 #[test]
-fn limits_in_the_file_are_in_the_unit_of_a_scale_attached_in_code_after_the_load() {
+fn limits_in_the_file_are_in_the_unit_of_a_scale_given_in_code_after_the_load() {
     let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
-    let light_output = config.number_output("Light");
     let per_volt = NonZeroI32::new(COUNTS_PER_VOLT).unwrap();
-    config.convert(light_output, Scale::new(per_volt, "V"));
+    config.scale("Light", Scale::new(per_volt, "V"));
     let mut rig = Rig::new(config);
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Number(5)), rig.send("Light", Value::Number(6)));
+    let (at, above) = (rig.send("Light", Value::Decimal(5.0)), rig.send("Light", Value::Decimal(5.01)));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -189,9 +188,8 @@ fn limits_of_a_quantity_the_signal_does_not_have_are_a_configuration_problem() {
 #[test]
 fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
     let mut config = devices(&in_volts());
-    let light = config.number_output("Light");
     let per_volt = NonZeroI32::new(COUNTS_PER_VOLT).unwrap();
-    config.convert(light, Scale::new(per_volt, "V"));
+    config.scale("Light", Scale::new(per_volt, "V"));
     let twice = problems(config);
     assert_eq!(twice.len(), 1, "{twice:?}");
 

@@ -131,10 +131,9 @@ events: while there is no room for an outcome of every queued command, the cycle
    value anyway, and if not the command is rejected with `NotExchanging`.
 2. **The guards**, every `on_command` function in the order added. The first refusal ends the command, with
    the guard's name and reason.
-3. **The core** (`Core::to_device` in `cycle/io.rs`). It applies three checks, then the conversion:
+3. **The core** (`Core::to_device` in `cycle/io.rs`). It applies these checks and the conversion:
    - an axis rejects a command it does not have (`NoSuchCommand`; section 7 says which those are);
    - the value must be within the target's limits;
-   - a move by a distance is turned into a move to a position;
    - the conversion turns the value into the device's value, which is checked against the driver's limits.
 4. **Dispatch.** A binding table maps every target to its owner and its local number on that owner. The
    owner is either a device slot or the cycle itself:
@@ -192,7 +191,7 @@ The rules that make it safe:
 
 **What a command is.** One write of one value to one target, with one outcome. For an axis, that value is one of
 the axis's commands. What holds for every drive is done in the realtime crate, so that no driver implements it
-again: conversions, limits, an axis's features, a move by a distance. A machine cannot add a kind of target
+again: conversions, limits, an axis's features. A machine cannot add a kind of target
 without changing the port.
 
 **Changes.** A changed value is an event, except for a measurement, such as an axis's position, which is read
@@ -391,8 +390,11 @@ so a drive is exchanged for another by editing the machine file.
   raises a condition that says so. After a homing, a move
   or a followed setpoint the axis reads `Error` until it is homed; after an `Enable` it stays off until the next
   one.
+- **While the safety circuit keeps the torque off**, an `Enable` or a move is refused. The iX7NH's power stage then
+  stays off until an `Enable` given after the circuit closed (measured on the machine, issue 114 of 0.0.5).
 - **While exchanges fail** an axis takes only `Stop` and `Disable`.
-- **A move by a distance** is worked out by the cycle and reaches the driver as a move to a position.
+- **A move by a distance** is a feature of its own, only for a drive that makes such a move itself. Neither built
+  driver states it, so a client of PolyMX's axes works out the position and gives a move to it.
 - **A rotary axis** starts its position over after every turn, and only a drive that can do that has one. A move
   to a position may name the way round; without one it goes the shorter way.
 - **Refusals and conditions** have the same names on every drive, except for what one drive alone has.
@@ -430,8 +432,12 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
   out the process image from what they declare, then SAFE-OP and OP. During the start, SDO access may block.
 - The bus states how many devices and how many bytes of process data it carries, and the start refuses a
   ring that needs more.
-- Each period has one exchange for the whole ring. An exchange that not every device acknowledged is an
-  error, and it must not allocate.
+- Each period has one exchange for the whole ring, and it must not allocate. An exchange counts as failed unless
+  every device took part, which the frame's working counter tells.
+- After a cable was out the ring exchanges again by itself, and an output takes its last commanded level without a
+  new command. A device that lost its supply is not set up again: the ring stays failed until the server restarts.
+- The real ring has a thread of its own that sends and receives, with a helper thread of EtherCrab's. Where the
+  machine asks for a realtime priority, the start refuses to run unless the helper has it too.
 - While the cycle runs, SDO goes through a separate mailbox handle, used by the mailbox thread and never by
   the cycle thread.
 - Distributed clocks are postponed. Adding them changes only the bus and the cycle's wait.
@@ -439,9 +445,6 @@ simulated ring. Nothing outside the real implementation names an EtherCrab type.
 **A device's objects and registers, for clients**: read and written only on a server started with a debug flag, so
 not in production. A write to the registers of a device's EEPROM interface is always refused, because it could
 change the device for good.
-
-**Open, found on the bench**: after a cable was out and back in, the ring does not exchange again until the server is
-restarted (unsettled, *The realtime part*).
 
 ## 9. A machine's crate and its `main`
 
@@ -524,7 +527,7 @@ them above:
 | What a full event queue triggers | unsettled, *The port* |
 | Logging of conditions such as a drive fault; the heartbeat system | unsettled, *Front end and clients* |
 | What is left of the first step: the inputs at a stop, reuse of 0.0.5's session code, small proposals | `first-step-call-map.proposal.md`, *Still open* |
-| Recovery after a cable was out; an output watchdog that expires unnoticed | unsettled, *The realtime part* |
+| An output watchdog that expires unnoticed | unsettled, *The realtime part* |
 | Whether the sled keeps its reference; torque in mNm | unsettled, *The machine file* |
 | Failures and who notices them; the stop record; diagnostics; a stop path from machine protection to the hardware | *TODO* in the settled document |
 | Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
@@ -537,4 +540,5 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-29, after the call-in about the decided proposals. The draft's code was not read again for it.
+on 2026-12-29, after the call-in about values with decimals (`open-points.proposals.md`, section 15, not decided and
+not in this guide).

@@ -28,10 +28,11 @@ fn kind(of: TargetKind) -> &'static str {
         TargetKind::DigitalIn => "level, read",
         TargetKind::DigitalOut => "level, written",
         TargetKind::Axis => "axis",
-        TargetKind::Measurement => "measurement",
+        TargetKind::Measurement => "measurement (a value with decimals, read)",
         TargetKind::SafetyBlock => "safety block",
-        TargetKind::NumberIn => "number, read",
-        TargetKind::NumberOut => "number, written",
+        TargetKind::NumberIn => "whole number, read",
+        TargetKind::NumberOut => "whole number, written",
+        TargetKind::DecimalOut => "value with decimals, written",
         _ => "of a kind this document has no word for",
     }
 }

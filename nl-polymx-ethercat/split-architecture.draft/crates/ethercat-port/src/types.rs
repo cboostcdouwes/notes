@@ -77,7 +77,8 @@ pub struct TargetInfo {
     /// position of a rotary axis. An axis's are those of what it is commanded.
     pub limits: Vec<(Quantity, Limits)>,
     /// The unit of the target's values where its kind doesn't fix one: of an axis the unit of
-    /// the positions it is commanded, of a measurement or a number its own.
+    /// the positions it is commanded, of a measurement, a number or a value with decimals its
+    /// own.
     pub unit: Option<String>,
     /// What the codes the target reports mean, by code: of an axis's
     /// [`axis_part::FAULT_CODE`], its drive's fault codes. Empty where there is no such table.
@@ -143,8 +144,12 @@ impl Limits {
         }
     }
 
-    pub fn contains(&self, amount: i64) -> bool {
-        self.min.is_none_or(|min| amount >= min) && self.max.is_none_or(|max| amount <= max)
+    /// Whether an amount is within them. The amount is compared as it is, decimals included:
+    /// 100.4 is above a highest of 100. An amount that is no number is within none.
+    pub fn contains(&self, amount: f64) -> bool {
+        let above_the_lowest = self.min.is_none_or(|min| amount >= min as f64);
+        let below_the_highest = self.max.is_none_or(|max| amount <= max as f64);
+        !amount.is_nan() && above_the_lowest && below_the_highest
     }
 
     /// The limits that hold what both hold.
@@ -189,20 +194,24 @@ pub enum TargetKind {
     Measurement,
     /// One function block of a safety controller's logic. Read-only.
     SafetyBlock,
-    /// A number a function block keeps or a device reports, such as an analog input's counts.
-    /// Read-only.
+    /// A whole number a function block keeps or a device reports, such as an analog input's
+    /// counts. Read-only.
     NumberIn,
-    /// A number a client gives the function blocks or a device, such as an analog output's
-    /// counts.
+    /// A whole number a client gives the function blocks or a device, such as an analog
+    /// output's counts.
     NumberOut,
+    /// A value with decimals a client gives the function blocks or a device, in the target's
+    /// unit: a device's number through its scale, such as a brightness in percent. The read
+    /// counterpart is [`TargetKind::Measurement`].
+    // Provisional name.
+    DecimalOut,
 }
 
 impl TargetKind {
     pub fn writable(self) -> bool {
         matches!(
             self,
-            TargetKind::DigitalOut | TargetKind::Axis
-                | TargetKind::NumberOut
+            TargetKind::DigitalOut | TargetKind::Axis | TargetKind::NumberOut | TargetKind::DecimalOut
         )
     }
 
@@ -213,6 +222,7 @@ impl TargetKind {
             (TargetKind::DigitalOut, Value::Digital(_))
                 | (TargetKind::Axis, Value::AxisCommand(_))
                 | (TargetKind::NumberOut, Value::Number(_))
+                | (TargetKind::DecimalOut, Value::Decimal(_))
         )
     }
 
@@ -225,6 +235,7 @@ impl TargetKind {
             TargetKind::SafetyBlock => "safety_block",
             TargetKind::NumberIn => "number_in",
             TargetKind::NumberOut => "number_out",
+            TargetKind::DecimalOut => "decimal_out",
         }
     }
 }
@@ -247,8 +258,13 @@ pub enum Value {
     /// has no measurement.
     Measurement(Option<f64>),
     SafetyBlock(BlockStatus),
-    /// A number of a function block's or a device's own meaning, such as a terminal's counts.
+    /// A whole number of a function block's or a device's own meaning, such as a terminal's
+    /// counts.
     Number(i32),
+    /// A value with decimals that is written, in the target's unit, always a finite number: it
+    /// is never absent, and every change of it is an [`Event::Changed`].
+    // Provisional name.
+    Decimal(f64),
 }
 
 /// A safety function block as the safety logic reports it.
@@ -290,9 +306,9 @@ impl BlockState {
 
 impl Value {
     /// Whether going from `before` to this value is reported as an [`Event::Changed`]. Levels,
-    /// states, codes and numbers are, and a measurement that starts or stops being there; a
-    /// measured quantity that moves every period (a position, a speed, a distance) is not, and
-    /// is read from the state.
+    /// states, codes, numbers and written values with decimals are, and a measurement that
+    /// starts or stops being there; a measured quantity that moves every period (a position, a
+    /// speed, a distance) is not, and is read from the state.
     pub fn changed(&self, before: &Value) -> bool {
         match (self, before) {
             (Value::Measurement(now), Value::Measurement(before)) => {
@@ -302,24 +318,37 @@ impl Value {
         }
     }
 
-    /// Calls `each` for every quantity this value commands: a number, the position of an
-    /// axis's move, and the speed or torque an axis is to follow. A move by a distance commands
-    /// no position by itself: where it ends depends on where the axis is. A speed the axis is
-    /// to follow counts by its size, either way round.
-    pub fn quantities(&self, mut each: impl FnMut(Quantity, i64)) {
+    /// Calls `each` for every quantity this value commands, with the amount as it is commanded:
+    /// a number, a value with decimals, the position of an axis's move, and the speed or torque
+    /// an axis is to follow. A move by a distance commands no position by itself: where it ends
+    /// depends on where the axis is. A speed the axis is to follow counts by its size, either
+    /// way round.
+    pub fn quantities(&self, mut each: impl FnMut(Quantity, f64)) {
         match *self {
             Value::AxisCommand(AxisCommand::MoveTo { position, .. }) => {
-                each(Quantity::Position, position.into());
+                each(Quantity::Position, position);
             }
             // Standing still is within any limits of a speed.
-            Value::AxisCommand(AxisCommand::Speed { speed }) if speed != 0 => {
-                each(Quantity::Speed, i64::from(speed).abs());
+            Value::AxisCommand(AxisCommand::Speed { speed }) if speed != 0.0 => {
+                each(Quantity::Speed, speed.abs());
             }
             Value::AxisCommand(AxisCommand::Torque { torque }) => {
-                each(Quantity::Torque, torque.into());
+                each(Quantity::Torque, torque);
             }
             Value::Number(number) => each(Quantity::Value, number.into()),
+            Value::Decimal(decimal) => each(Quantity::Value, decimal),
             _ => {}
+        }
+    }
+
+    /// Whether every amount this value carries is a finite number. A value that is not one is
+    /// no command: the cycle rejects it whoever gives it.
+    pub fn is_finite(&self) -> bool {
+        match *self {
+            Value::Decimal(decimal) => decimal.is_finite(),
+            Value::Measurement(Some(measured)) => measured.is_finite(),
+            Value::AxisCommand(command) => command.amount().is_none_or(f64::is_finite),
+            _ => true,
         }
     }
 
@@ -333,6 +362,13 @@ impl Value {
     pub fn number(self) -> Result<i32, Reason> {
         match self {
             Value::Number(number) => Ok(number),
+            _ => Err(Reason::WrongValueKind),
+        }
+    }
+
+    pub fn decimal(self) -> Result<f64, Reason> {
+        match self {
+            Value::Decimal(decimal) => Ok(decimal),
             _ => Err(Reason::WrongValueKind),
         }
     }
@@ -366,8 +402,11 @@ pub enum Direction {
     Negative,
 }
 
+/// What an axis is told to do. `Amount` is what a position, a distance, a speed and a torque
+/// in it are: a value with decimals in the target's unit where a client or a function block
+/// gives the command, and a whole number of the drive's units where the axis's driver gets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
-pub enum AxisCommand {
+pub enum AxisCommand<Amount = f64> {
     /// Switch the power stage on. It is off from the start, and after a `Disable`, a fault or a
     /// loss of power, until this. While it is off the axis reads as disabled and takes nothing
     /// that would move it.
@@ -383,7 +422,7 @@ pub enum AxisCommand {
     /// `direction` is for a rotary axis: which way round it goes there, the shorter way where
     /// none is given. On any other axis a direction is refused.
     MoveTo {
-        position: i32,
+        position: Amount,
         direction: Option<Direction>,
     },
     /// A move by a distance in the target's unit, from where the axis's last move ends
@@ -391,14 +430,14 @@ pub enum AxisCommand {
     /// `MoveTo` is, and held to the same positions. Only an axis whose drive moves by a
     /// distance itself takes it ([`AxisFeature::RelativePositioning`]): nothing works out a
     /// position for a drive that does not, so a client of such an axis gives a `MoveTo`.
-    MoveBy { distance: i32 },
+    MoveBy { distance: Amount },
     /// Go at a speed, in the target's unit per second, its sign the direction, until another
     /// command. Made to be given anew in any period: the axis follows the last one given, and
     /// only a `Stop` ends it. Zero stands still without ending it.
-    Speed { speed: i32 },
+    Speed { speed: Amount },
     /// Push with a torque, in percent of rated torque, its sign the direction, until another
-    /// command. Given and ended as `Speed`.
-    Torque { torque: i32 },
+    /// command. Given and ended as `Speed`. The drive takes it as fine as it resolves a torque.
+    Torque { torque: Amount },
     Stop,
     /// Brake to a standstill and keep the `MoveTo` or `MoveBy` under way for a `Resume`. A
     /// `Stop` drops it.
@@ -426,7 +465,46 @@ pub enum AxisFeature {
     RelativePositioning,
 }
 
-impl AxisCommand {
+impl<Amount> AxisCommand<Amount> {
+    /// The amount in the command: the position of a move to one, the distance of a move by
+    /// one, the speed or the torque to follow. `None` for a command without one.
+    pub fn amount(&self) -> Option<Amount>
+    where
+        Amount: Copy,
+    {
+        match *self {
+            AxisCommand::MoveTo { position: amount, .. }
+            | AxisCommand::MoveBy { distance: amount }
+            | AxisCommand::Speed { speed: amount }
+            | AxisCommand::Torque { torque: amount } => Some(amount),
+            _ => None,
+        }
+    }
+
+    /// The same command with its amount as `amount` makes it: for the crossing between the
+    /// target's unit and the drive's.
+    pub fn try_map<To, Refused>(
+        self,
+        mut amount: impl FnMut(Amount) -> Result<To, Refused>,
+    ) -> Result<AxisCommand<To>, Refused> {
+        Ok(match self {
+            AxisCommand::Enable => AxisCommand::Enable,
+            AxisCommand::Disable => AxisCommand::Disable,
+            AxisCommand::Home => AxisCommand::Home,
+            AxisCommand::MoveTo { position, direction } => AxisCommand::MoveTo {
+                position: amount(position)?,
+                direction,
+            },
+            AxisCommand::MoveBy { distance } => AxisCommand::MoveBy { distance: amount(distance)? },
+            AxisCommand::Speed { speed } => AxisCommand::Speed { speed: amount(speed)? },
+            AxisCommand::Torque { torque } => AxisCommand::Torque { torque: amount(torque)? },
+            AxisCommand::Stop => AxisCommand::Stop,
+            AxisCommand::Hold => AxisCommand::Hold,
+            AxisCommand::Resume => AxisCommand::Resume,
+            AxisCommand::ResetFault => AxisCommand::ResetFault,
+        })
+    }
+
     /// The feature an axis needs for this command, or `None` where every axis takes it.
     pub fn feature(&self) -> Option<AxisFeature> {
         match self {
@@ -610,6 +688,7 @@ impl Value {
         Value::Measurement(Some(1.5)),
         Value::SafetyBlock(BlockStatus { state: BlockState::Run.number(), diag: 2 }),
         Value::Number(-3),
+        Value::Decimal(37.5),
     ];
 }
 
@@ -620,12 +699,12 @@ impl AxisCommand {
         AxisCommand::Disable,
         AxisCommand::Home,
         AxisCommand::MoveTo {
-            position: -5,
+            position: -5.5,
             direction: Some(Direction::Negative),
         },
-        AxisCommand::MoveBy { distance: 9 },
-        AxisCommand::Speed { speed: -8 },
-        AxisCommand::Torque { torque: 120 },
+        AxisCommand::MoveBy { distance: 9.25 },
+        AxisCommand::Speed { speed: -8.5 },
+        AxisCommand::Torque { torque: 12.5 },
         AxisCommand::Stop,
         AxisCommand::Hold,
         AxisCommand::Resume,
@@ -684,8 +763,8 @@ pub mod axis_part {
     /// which also tells it of an axis that is switched off or in a fault, where the axis's state
     /// does not.
     pub const REFERENCED: &str = "referenced";
-    /// The speed the axis's moves are made at, in the axis's unit per second: a number a
-    /// client or a function block writes, on an axis that takes moves. It starts at the
+    /// The speed the axis's moves are made at, in the axis's unit per second: a value with
+    /// decimals a client or a function block writes, on an axis that takes moves. It starts at the
     /// highest speed the machine states for the axis, or at 0, which is none, where it states
     /// no highest. A write is for the moves given after it; a move under way keeps its speed.
     pub const MOVE_SPEED: &str = "move_speed";
@@ -759,7 +838,8 @@ pub mod axis_condition {
     /// The last homing run failed; lasts until the next one starts.
     pub const HOMING_FAILED: &str = "homing_failed";
     /// The drive did not take a command in time, so the axis gave it up: a home, a move or a
-    /// followed setpoint until the axis is homed, an `Enable` until the next one.
+    /// followed setpoint until the axis is homed, an `Enable` until the next one, a fault reset
+    /// until the next one or an `Enable`.
     pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
 }
 
@@ -813,16 +893,59 @@ mod tests {
             min: Some(10),
             max: None,
         };
-        assert!(!at_least.contains(9));
-        assert!(at_least.contains(10));
-        assert!(at_least.contains(i64::MAX));
+        assert!(!at_least.contains(9.0));
+        assert!(at_least.contains(10.0));
+        assert!(at_least.contains(f64::MAX));
     }
 
     #[test]
     fn both_bounds_are_included() {
         let limits = Limits::between(-5, 5);
-        assert!(limits.contains(-5) && limits.contains(5));
-        assert!(!limits.contains(-6) && !limits.contains(6));
+        assert!(limits.contains(-5.0) && limits.contains(5.0));
+        assert!(!limits.contains(-6.0) && !limits.contains(6.0));
+    }
+
+    #[test]
+    fn an_amount_is_held_to_limits_with_its_decimals_and_one_that_is_no_number_to_none() {
+        let limits = Limits::between(0, 100);
+        assert!(limits.contains(99.9));
+        assert!(!limits.contains(100.4));
+        assert!(!limits.contains(-0.1));
+        assert!(!limits.contains(f64::NAN));
+        assert!(!Limits::UNBOUNDED.contains(f64::NAN));
+        assert!(!limits.contains(f64::INFINITY));
+    }
+
+    #[test]
+    fn every_change_of_a_written_value_with_decimals_is_reported_and_a_moving_measurement_is_not() {
+        assert!(Value::Decimal(37.5).changed(&Value::Decimal(37.4)));
+        assert!(!Value::Decimal(37.5).changed(&Value::Decimal(37.5)));
+        assert!(!Value::Measurement(Some(37.5)).changed(&Value::Measurement(Some(37.4))));
+    }
+
+    #[test]
+    fn a_value_that_is_not_a_finite_number_is_told_apart() {
+        for no_number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(!Value::Decimal(no_number).is_finite(), "{no_number}");
+        }
+        assert!(Value::Decimal(0.1).is_finite());
+        assert!(Value::Number(3).is_finite() && Value::Digital(true).is_finite());
+        let follow = |speed| Value::AxisCommand(AxisCommand::Speed { speed });
+        assert!(follow(1.5).is_finite() && !follow(f64::NAN).is_finite());
+        assert!(Value::AxisCommand(AxisCommand::Stop).is_finite());
+    }
+
+    #[test]
+    fn a_command_keeps_what_it_is_when_its_amount_is_turned_into_a_drives_whole_number() {
+        let in_counts = |amount: f64| Ok::<i32, ()>((amount * 10.0).round() as i32);
+        for command in AxisCommand::ONE_OF_EACH {
+            let of_the_drive = command.try_map(in_counts).unwrap();
+            assert_eq!(of_the_drive.feature(), command.feature(), "{command:?}");
+            let amount = command.amount().map(|amount| (amount * 10.0).round() as i32);
+            assert_eq!(of_the_drive.amount(), amount, "{command:?}");
+        }
+        let refused = AxisCommand::Speed { speed: 1.0 }.try_map(|_| Err::<i32, _>("no"));
+        assert_eq!(refused, Err("no"));
     }
 
     #[test]
@@ -833,22 +956,22 @@ mod tests {
             found
         };
         let to = AxisCommand::MoveTo {
-            position: 20,
+            position: 20.5,
             direction: None,
         };
-        assert_eq!(quantities(to), [(Quantity::Position, 20)]);
-        assert_eq!(quantities(AxisCommand::MoveBy { distance: 20 }), []);
+        assert_eq!(quantities(to), [(Quantity::Position, 20.5)]);
+        assert_eq!(quantities(AxisCommand::MoveBy { distance: 20.0 }), []);
         assert_eq!(quantities(AxisCommand::Stop), []);
     }
 
     #[test]
     fn a_move_by_a_distance_needs_a_feature_of_its_own_and_not_that_of_a_move_to_a_position() {
         let to = AxisCommand::MoveTo {
-            position: 20,
+            position: 20.0,
             direction: None,
         };
         assert_eq!(to.feature(), Some(AxisFeature::Positioning));
-        let by = AxisCommand::MoveBy { distance: 20 };
+        let by = AxisCommand::MoveBy { distance: 20.0 };
         assert_eq!(by.feature(), Some(AxisFeature::RelativePositioning));
     }
 }

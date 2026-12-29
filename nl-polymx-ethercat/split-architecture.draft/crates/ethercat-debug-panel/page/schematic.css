@@ -27,4 +27,4 @@ svg {
 [data-state="idle"], [data-state="run"] { stroke: var(--on); }
 [data-state="not_homed"], [data-state="disabled"], [data-state="stop"], [data-state="safe"],
 [data-state="reset"], [data-state="start"] { stroke: var(--attention); }
-[data-selected="true"] { outline: 2px solid var(--accent); outline-offset: 3px; }
+[data-selected="true"] { outline: var(--selected-outline, 2px solid var(--accent)); outline-offset: 3px; }

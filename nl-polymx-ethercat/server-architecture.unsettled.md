@@ -23,12 +23,9 @@ interface version's value.
 
 ## 1. The machine file
 
-- **Open**: whether PolyMX's sled states `keeps_reference`. The driver can keep the reference through a
-  disable; 0.0.5 homes again. For: no homing after every disable, and the protection knows where a disabled
-  sled is. Against: a wrong reference is silent, and the laser scanner is wired to the drive's encoder
-  output. Advice given: leave it off until the machine has shown that the drive keeps counting.
-- **Open**: a key for the motor's rated torque on an axis's signal, so that torque reads in mNm instead of
-  percent. Asked on 2026-12-28, not answered. Power in watts would be a signal a function block computes.
+- **Decided** (you, 2026-12-29): PolyMX's sled is left without `keeps_reference` for now, so it homes again
+  after every time its power stage was off, as in 0.0.5. Torque gets no rated-torque key: reading it in mNm
+  would be a scale.
 - **Open**: PolyMX's stretch for `SledFlipperProtection` (506 000 to 1 204 000 um) stays provisional until
   it is measured on the machine ("Good enough for now").
 - **Open**: where in a machine's release its drawing lies. It is a file of the release, beside the machine
@@ -68,11 +65,8 @@ Nothing open.
 - The iX7NH's declared torque limit is written to 0x6072, which the manual states as the limit where the
   drive's torque limit select (0x2110) is 0 or 1. The drive's default is 2, for which the manual does not
   say that 0x6072 applies; the driver leaves the select as stored.
-- A fault reset is sent for one period. Measured on the machine with 0.0.5 on 2026-12-29: on the ECOMODUL a
-  reset held for one 10 ms period cleared the fault in 2 of 14 tries, and held for 200 ms in 2 of 2. The
-  draft has the same one-period pulse for both drives (`ethercat-devices-axis/src/power.rs`), and its
-  simulated ECOMODUL clears on any rising edge, so no test catches it. Proposed, not decided: hold the reset
-  until the drive leaves the fault, up to a time limit.
+- A test helper in `ethercat-frontend/tests/abstraction.rs` waits without a bound, so a drive that never
+  leaves a state hangs the suite where it should fail.
 - The ECOMODUL declares no torque limit and writes no maximum current.
 - The iX7NH's `stopper.torque` is still in steps of 0.1 % beside a torque in percent; its limit switches
   are keys of the drive's table where the ECOMODUL's are on the axis's signal.
@@ -121,6 +115,8 @@ declares.
   sled, standing on a limit after homing into the stopper, takes a move away from it, and that the drive
   raises no warning.
 - That either drive keeps counting through a disable and through safe torque off (`keeps_reference`).
+- The held fault reset on a drive: that it clears the lights' drive's fault every time (2 of 2 measured with
+  0.0.5), and that the sled's drive is not disturbed by a bit held one period past its fault.
 - The sled drive's encoder output, to which the laser scanner is wired ("it is very important", you,
   2026-12-23): that the software reset makes a saved value active, and what the drive's side of the ring does
   meanwhile. A changed modulo setting goes the same way.
@@ -252,12 +248,22 @@ The design run's log is `frontend.md`.
   the helper's library was used earlier. Not run on the rig.
 - **Open, small**: a cycle that takes longer than its period without missing a whole period is not counted
   as an overrun (seen on the bench: one cycle of 1090 us at 1 ms); `bus.cycle_longest` shows it.
-- **Open**: the EEPROM time limit at the ring's start. A review session measured 10 of 189 failed starts
-  under load with EtherCrab's default and 0 of 181 with 200 ms; its report is to come.
+- **Not verified on the rig**: the EEPROM time limit of 200 ms at the ring's start, taken from a review
+  session's measurement under load (10 of 189 starts failed with EtherCrab's default of 10 ms, 0 of 181
+  with 200 ms).
 - **Decided** (you, 2026-12-29): after a recovery an output takes its last commanded level again without a
   new command ("it seems to be the most sensible behavior to me"). It is what the draft does.
+- **Not verified on the rig**: the working-counter check. On the bench (EK1100, EL9410, EL2008, 2026-12-29)
+  the draft counted every exchange as failed from the moment the EL2008 dropped off, rejected all 79
+  commands after it, and stayed failed with the power back until a new start. A terminal that returns waits
+  for a restart of the server (you, 2026-12-29). A coupler without process data that goes silent adds
+  nothing to the counter; the terminals behind it show it.
 - **Open, found on the bench** (same session): a device whose output watchdog expired, after the server was
   paused for 300 ms, stays in OP, so nothing but the overruns shows that its outputs were off for a while.
+  - **Decided, not built** (you, 2026-12-29): the cycle raises an error when it missed more than a certain
+    number of periods in a row.
+  - **Open**: that number, and how the error is raised and handled. The EL2008's watchdog takes 100 ms, so
+    at 1 ms a number below 100 raises it for every stall that lets the watchdog expire.
 - **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
   `ethercat-frontend/tests/abstraction.rs` (`when_one_part_is_rejected_...`) and two in
   `ethercat-machine-file/tests/runtime.rs` with upper bounds on real time. The tests of the cycle's times no

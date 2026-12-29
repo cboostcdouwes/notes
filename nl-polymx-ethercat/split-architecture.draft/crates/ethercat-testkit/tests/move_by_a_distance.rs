@@ -139,7 +139,7 @@ fn started(config: Config) -> Rig {
 }
 
 fn by(distance: i32) -> AxisCommand {
-    AxisCommand::MoveBy { distance }
+    AxisCommand::MoveBy { distance: distance.into() }
 }
 
 fn outcome(rig: &mut Rig, command: AxisCommand) -> Option<Outcome> {
@@ -238,7 +238,7 @@ fn a_guard_sees_where_the_move_ends_and_the_axis_takes_what_the_guard_lets_throu
             return Ok(());
         };
         match io.move_end(axis, given) {
-            Some(end) if end > REACH => Err(Refusal("beyond the reach")),
+            Some(end) if end > REACH.into() => Err(Refusal("beyond the reach")),
             _ => Ok(()),
         }
     });
@@ -277,7 +277,7 @@ fn an_axis_that_takes_no_other_move_than_by_a_distance_has_its_two_settings_to_w
         let setting = format!("{AXIS}.{part}");
         assert_eq!(rig.command(&setting, Value::Number(5)), Some(Outcome::Applied), "{part}");
     }
-    let to = AxisCommand::MoveTo { position: 1, direction: None };
+    let to = AxisCommand::MoveTo { position: 1.0, direction: None };
     assert_eq!(outcome(&mut rig, to), Some(Outcome::Rejected(Reason::NoSuchCommand)));
     assert_eq!(outcome(&mut rig, by(1)), Some(Outcome::Applied));
 }

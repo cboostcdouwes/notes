@@ -74,6 +74,7 @@ fn kind(of: port::TargetKind) -> proto::Kind {
         port::TargetKind::SafetyBlock => proto::Kind::SafetyBlock,
         port::TargetKind::NumberIn => proto::Kind::NumberIn,
         port::TargetKind::NumberOut => proto::Kind::NumberOut,
+        port::TargetKind::DecimalOut => proto::Kind::DecimalOut,
         _ => proto::Kind::Unspecified,
     }
 }
@@ -118,6 +119,7 @@ fn value(of: port::Value) -> proto::Value {
             diag: block.diag.into(),
         })),
         port::Value::Number(number) => Some(Is::Number(number)),
+        port::Value::Decimal(decimal) => Some(Is::Decimal(decimal)),
         _ => None,
     };
     proto::Value { is }
@@ -251,6 +253,7 @@ pub(crate) fn command_value(of: Option<proto::Value>) -> Result<port::Value, Not
         None => Err(NotACommand::Malformed("value")),
         Some(Is::Digital(level)) => Ok(port::Value::Digital(level)),
         Some(Is::Number(number)) => Ok(port::Value::Number(number)),
+        Some(Is::Decimal(decimal)) => Ok(port::Value::Decimal(decimal)),
         Some(Is::AxisCommand(command)) => Ok(port::Value::AxisCommand(port_axis_command(command)?)),
         // What a target reports is never what it is told.
         Some(Is::Axis(_) | Is::Measurement(_) | Is::SafetyBlock(_)) => {
@@ -404,7 +407,7 @@ mod tests {
     #[test]
     fn a_command_without_a_value_or_with_a_direction_the_interface_lacks_is_malformed() {
         assert!(matches!(command_value(None), Err(NotACommand::Malformed(_))));
-        let to = proto::MoveTo { position: 0, direction: Some(99) };
+        let to = proto::MoveTo { position: 0.0, direction: Some(99) };
         let command = proto::AxisCommand { is: Some(proto::axis_command::Is::MoveTo(to)) };
         let value = proto::Value { is: Some(proto::value::Is::AxisCommand(command)) };
         assert!(matches!(command_value(Some(value)), Err(NotACommand::Malformed(_))));

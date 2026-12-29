@@ -10,10 +10,10 @@ use super::bind::{Binder, Signal};
 use crate::conversion::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Homing, Local};
 use crate::cycle::io::{
-    Axis, Binding, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output,
-    Owner,
+    Axis, Binding, DecimalOutput, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output,
+    Owner, Set,
 };
-use crate::cycle::virtual_signal::VirtualNumber;
+use crate::conversion::{Conversion, Scale};
 use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
@@ -175,9 +175,12 @@ pub struct Config {
     /// Virtual numbers held to the limits of an axis's quantity: the signal, the axis, the
     /// quantity.
     pub(crate) limited_as: Vec<(TargetId, TargetId, Quantity)>,
-    /// Numbers a function block sets on an output later ([`Config::will_set`]): the output, the
-    /// number, and the problem to report where the output's limits do not hold it.
-    pub(crate) set_later: Vec<(TargetId, i32, String)>,
+    /// Values a function block sets on an output later ([`Config::will_set`]): the output, the
+    /// value, and the problem to report where the output's limits do not hold it.
+    pub(crate) set_later: Vec<(TargetId, f64, String)>,
+    /// The targets a whole number's handle was given out for: none of them gets a scale
+    /// afterwards, which would leave that handle on a signal of another kind.
+    whole_number_handles: Vec<TargetId>,
     /// What function blocks need their axes to offer ([`Config::will_use`]): the axis, the
     /// feature, and the function block.
     pub(crate) used_later: Vec<(TargetId, AxisFeature, String)>,
@@ -226,6 +229,7 @@ impl Config {
             axis_parts: Vec::new(),
             limited_as: Vec::new(),
             set_later: Vec::new(),
+            whole_number_handles: Vec::new(),
             used_later: Vec::new(),
             by_travel_order: Vec::new(),
             stated: Vec::new(),
@@ -367,7 +371,7 @@ impl Config {
         let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
         self.targets.push(TargetInfo {
             name,
-            kind: TargetKind::NumberOut,
+            kind: TargetKind::DecimalOut,
             origin: Origin::Virtual,
             device: Some(position),
             features: Vec::new(),
@@ -425,11 +429,21 @@ impl Config {
     }
 
     pub fn number_input(&mut self, name: &str) -> NumberInput {
-        NumberInput(self.resolve(name, Some(TargetKind::NumberIn)))
+        let target = self.resolve(name, Some(TargetKind::NumberIn));
+        self.whole_number_handles.push(target);
+        NumberInput(target)
     }
 
     pub fn number_output(&mut self, name: &str) -> NumberOutput {
-        NumberOutput(self.resolve(name, Some(TargetKind::NumberOut)))
+        let target = self.resolve(name, Some(TargetKind::NumberOut));
+        self.whole_number_handles.push(target);
+        NumberOutput(target)
+    }
+
+    /// A value with decimals that is written: a device's number that has its scale
+    /// ([`Config::scale`]), or the speed or the acceleration of an axis's moves.
+    pub fn decimal_output(&mut self, name: &str) -> DecimalOutput {
+        DecimalOutput(self.resolve(name, Some(TargetKind::DecimalOut)))
     }
 
     /// Any target, to recognise it in a command.
@@ -457,8 +471,55 @@ impl Config {
 
     // -- conversions --
 
+    /// Gives a device's whole number its scale, which makes it a value with decimals in the
+    /// scale's unit: one that is written ([`Config::decimal_output`]) where the number is, a
+    /// measurement ([`Config::measurement`]) where it is only read. The device keeps its whole
+    /// number; what is set is rounded to the nearest of them.
+    ///
+    /// The signal is named, not given by a handle: a whole number's handle of it would be left
+    /// on a signal that is none, so where one was given out before, the start reports it.
+    pub fn scale(&mut self, name: &str, scale: Scale) {
+        let Some(at) = self.targets.iter().position(|target| target.name == name) else {
+            self.errors.push(format!("no target named {name}"));
+            return;
+        };
+        let target = at as TargetId;
+        let written = match self.targets[at].kind {
+            TargetKind::NumberOut => true,
+            TargetKind::NumberIn => false,
+            other => {
+                self.errors.push(format!(
+                    "{name} is a {}: only a whole number gets a scale by its name",
+                    other.name()
+                ));
+                return;
+            }
+        };
+        if !matches!(self.bindings[at].owner, Owner::Device(_)) {
+            self.errors.push(format!("{name}: only a device's signal takes a conversion"));
+            return;
+        }
+        if self.whole_number_handles.contains(&target) {
+            self.errors.push(format!(
+                "{name}: it was taken as a whole number before it got its scale, which makes it a \
+                 value with decimals"
+            ));
+            return;
+        }
+        let info = &mut self.targets[at];
+        info.kind = match written {
+            true => TargetKind::DecimalOut,
+            false => TargetKind::Measurement,
+        };
+        info.unit = Some(scale.unit().to_owned());
+        self.conversions.push(Converted {
+            target,
+            conversion: Conversion::Counts { scale, written },
+        });
+    }
+
     /// Attaches a conversion to a device's signal: to a level one of the machine's own or
-    /// [`Inverted`](crate::Inverted), to a number, a measurement or an axis its
+    /// [`Inverted`](crate::Inverted), to a measurement or an axis its
     /// [`Scale`](crate::Scale). From
     /// then on every function block and every client reads and sets the signal converted, and
     /// its description shows the conversion's unit and limits; the signal's driver keeps the
@@ -508,9 +569,30 @@ impl Config {
     /// the cycle rejects a command or a function's set outside them. For a device's signal
     /// they narrow what its driver declared, and the driver gets them in the device's values,
     /// for a backstop of its own. A virtual signal that holds a number takes limits of its
-    /// value ([`Quantity::Value`]); its first value has to be within them.
+    /// value ([`Quantity::Value`]); its first value has to be within them. Limits are whole
+    /// numbers in the signal's unit, also of a value with decimals, which is compared with
+    /// them as it is.
     pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: Limits) {
-        let target = handle.target();
+        self.state_limits(handle.target(), quantity, limits);
+    }
+
+    /// States the limits of the value of a written number by the signal's name, whole or with
+    /// decimals, as [`limit`](Self::limit) does. It gives out no handle, so a device's whole
+    /// number can still get its scale afterwards; the limits are then in the scale's unit.
+    pub fn limit_value(&mut self, name: &str, limits: Limits) {
+        let target = self.resolve(name, None);
+        let kind = self.targets[usize::from(target)].kind;
+        let named = self.targets[usize::from(target)].name == name;
+        if named && !matches!(kind, TargetKind::NumberOut | TargetKind::DecimalOut) {
+            self.errors.push(format!("{name}: a {} has no limits of its value to state", kind.name()));
+            return;
+        }
+        if named {
+            self.state_limits(target, Quantity::Value, limits);
+        }
+    }
+
+    fn state_limits(&mut self, target: TargetId, quantity: Quantity, limits: Limits) {
         let name = &self.targets[usize::from(target)].name;
         let of_a_device = matches!(self.bindings[usize::from(target)].owner, Owner::Device(_));
         if !of_a_device && quantity != Quantity::Value {
@@ -526,20 +608,25 @@ impl Config {
         self.stated.push((target, quantity, limits));
     }
 
-    /// Holds a virtual number to the limits of one quantity of an axis, as they are when the
-    /// machine starts: for a signal through which a position or a speed of that axis is given.
-    /// What is written to it is held to them; the value it starts with is not, since nobody
-    /// gave it.
-    pub fn limit_as(&mut self, signal: VirtualNumber, axis: Axis, quantity: Quantity) {
-        self.limited_as.push((signal.id(), axis.id(), quantity));
+    /// Holds a virtual signal's value to the limits of one quantity of an axis, as they are
+    /// when the machine starts: for a signal through which a position or a speed of that axis
+    /// is given. What is written to it is held to them; the value it starts with is not, since
+    /// nobody gave it.
+    pub fn limit_as<H: Limited>(&mut self, signal: H, axis: Axis, quantity: Quantity) {
+        self.limited_as.push((signal.target(), axis.id(), quantity));
     }
 
-    /// States a number a function block sets on an output while the machine runs, such as a
-    /// fallback. The start checks it against the limits the description shows for the output,
-    /// which are known only then, and reports `problem` with every other problem of the
-    /// configuration where they do not hold it.
-    pub fn will_set(&mut self, output: NumberOutput, number: i32, problem: impl std::fmt::Display) {
-        self.set_later.push((output.id(), number, problem.to_string()));
+    /// States a value a function block sets on an output while the machine runs, such as a
+    /// fallback: a whole number or a value with decimals, as the output takes. The start checks
+    /// it against the limits the description shows for the output, which are known only then,
+    /// and reports `problem` with every other problem of the configuration where they do not
+    /// hold it.
+    pub fn will_set<H>(&mut self, output: H, value: H::Value, problem: impl std::fmt::Display)
+    where
+        H: Limited + Set,
+        H::Value: Into<f64>,
+    {
+        self.set_later.push((output.target(), value.into(), problem.to_string()));
     }
 
     /// States a feature the function block `by` needs `axis` to offer for what it does while
