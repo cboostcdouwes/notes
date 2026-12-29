@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package LightLift;
+
+// The light lift: two lights lifted by the two axes of one drive, moved together as one axis.
+// A height is light 1's, in µm above its homing reference, increasing upwards; light 2 goes
+// the offset (SetOffset) higher above its own.
+service LightLift {
+  // Switches both power stages on and homes both lights on their sensor. Must complete before Move is accepted. Returns once accepted; poll GetState or GetStateChange for completion.
+  rpc Home (Empty) returns (Empty) {}
+  // Moves both lights to a height at the configured speed and acceleration. Returns once the move is accepted; poll GetState or GetStateChange for completion.
+  rpc Move (MoveRequest) returns (Empty) {}
+  // Sets the offset every later Move applies; moves nothing, so the lights take it on the next Move. Claims the lights for the session, like Move. After every server start the offset is offset_um from light-lift.toml. Refused with INVALID_ARGUMENT for an offset larger than the travel, which no height could give both lights.
+  rpc SetOffset (SetOffsetRequest) returns (Empty) {}
+  // Switches both power stages on, keeping the reference: Disabled lights become Idle once both are powered, and an unhomed pair stays NotHomed. Refused while a drive is faulted.
+  rpc Enable (Empty) returns (Empty) {}
+  // Switches both power stages off, keeping the reference; the lights hold their height unpowered. Refused while either light is homing or moving: Stop first, wait for Idle.
+  rpc Disable (Empty) returns (Empty) {}
+  // Ramps both lights to a stop and keeps them powered. Always succeeds, and does nothing if they are idle. An aborted homing leaves the lights NotHomed; an aborted move does not.
+  rpc Stop (Empty) returns (Empty) {}
+  // Requests one fault-reset pulse for each faulted drive, with both lights standing still. Does not home or resume motion: the lights are NotHomed afterwards. Refused when no drive reports a fault.
+  rpc ResetFault (Empty) returns (Empty) {}
+  // Reads the current state of the lights.
+  rpc GetState (Empty) returns (GetStateResponse) {}
+  // Streams a new response every time the state or position changes.
+  rpc GetStateChange (Empty) returns (stream GetStateResponse) {}
+}
+
+enum State {
+  // Home is needed before Move: a light has no reference.
+  NotHomed = 0;
+  // Both lights are homed, powered and standing still: Move is accepted.
+  Idle = 1;
+  // Either light is homing.
+  Homing = 2;
+  // Either light is moving or braking.
+  Moving = 3;
+  // Either light's drive is in a fault state. The fault stays latched until ResetFault; once it
+  // clears, the lights are NotHomed (Home).
+  Error = 4;
+  // Both lights are homed, but a power stage is off: by Disable, or after a dropped power
+  // stage. Enable before Move.
+  Disabled = 5;
+}
+
+message MoveRequest {
+  int32 position_um = 1;
+}
+
+message SetOffsetRequest {
+  // How much higher above its homing reference light 2 goes than light 1; negative for lower.
+  int32 offset_um = 1;
+}
+
+message GetStateResponse {
+  State state = 1;
+  // The height of light 1. The motors have no encoder, so this is where the drive has
+  // commanded the light to, not a measurement. Absent until both drives have reported.
+  optional int32 position_um = 2;
+  // Active drive alarm (DS402 error code) of the first faulted light; absent when no drive
+  // is faulted or none reports a code.
+  optional uint32 fault_code = 3;
+  // The drive profile's text for fault_code, naming the light; empty when there is no fault.
+  string fault_text = 4;
+  // The offset the next Move applies (SetOffset). The lights stand at it only once a Move has
+  // run since it was set.
+  int32 offset_um = 5;
+}
+
+message Empty {
+
+}

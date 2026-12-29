@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package DistanceSensor;
+
+service DistanceSensor {
+  // Reads the most recent measurement for a sensor
+  rpc GetDistance (GetDistanceRequest) returns (GetDistanceResponse) {}
+  // Streams a new response every time the measurement changes
+  rpc GetDistanceChange (GetDistanceRequest) returns (stream GetDistanceResponse) {}
+}
+
+enum Quality {
+  Unknown = 0;
+  Insufficient = 1;
+  Acceptable = 2;
+  Good = 3;
+  Excellent = 4;
+}
+
+message GetDistanceRequest {
+  uint32 sensor = 1;
+}
+
+message GetDistanceResponse {
+  bool valid = 1;
+  int32 measurement = 2;
+  Quality quality = 3;
+  // Field 4 carried a wall-clock timestamp; it is left unset so that a client which still
+  // reads it gets 0 and refuses the reading as undated.
+  // When the frame carrying this reading returned, in milliseconds of the server's
+  // monotonic clock since server start. Identifies the sample; never a wall-clock time.
+  // Set exactly when valid is true.
+  optional uint64 acquired_mono_ms = 5;
+  // The reading's age when this message was built, from the same monotonic clock. A
+  // consumer dates the reading as its own receipt time minus this age, which needs no
+  // agreement between the server's and the consumer's wall clocks. Set exactly when valid
+  // is true.
+  optional uint64 age_ms = 6;
+}
+
+message Empty {
+
+}

@@ -1493,6 +1493,8 @@ dependencies = [
  "ethercat-realtime",
  "ethercat-server",
  "ethercat-testkit",
+ "futures-util",
+ "log",
  "polymx-machine",
  "prost",
  "serde",

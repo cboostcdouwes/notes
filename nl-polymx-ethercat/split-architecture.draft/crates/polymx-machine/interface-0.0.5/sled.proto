@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package Sled;
+
+service Sled {
+  // Homes the sled. Must complete successfully before Move will be accepted.
+  rpc Home (Empty) returns (Empty) {}
+  // Moves the sled to an absolute distance from home, at the given speed/acceleration. Returns immediately once the move is accepted; poll GetState or GetStateChange for completion.
+  rpc Move (MoveRequest) returns (Empty) {}
+  // One final target, up to two encoder-triggered speed changes without stopping.
+  // Thresholds trigger acceleration/deceleration ramps, not instantaneous velocity.
+  rpc MoveProfile (MoveProfileRequest) returns (Empty) {}
+  // Read-only capability probe; older servers return UNIMPLEMENTED.
+  rpc GetProfileCapabilities (Empty) returns (ProfileCapabilities) {}
+  // Aborts whatever the sled is doing - a homing run or a move - and ramps the axis to a stop. Always succeeds, and does nothing if the sled is already idle. An aborted homing leaves the sled NotHomed; an aborted move does not.
+  rpc Stop (Empty) returns (Empty) {}
+  // Pause a profile move; retain its target and ownership. No automatic resume.
+  rpc Hold (Empty) returns (Empty) {}
+  // Resume the saved target after held standstill. Stop/ownership loss cancels it.
+  rpc Resume (Empty) returns (Empty) {}
+  // Requests one fault-reset pulse at standstill. Does not home or resume motion.
+  rpc ResetFault (Empty) returns (Empty) {}
+  // Reads the current state of the sled
+  rpc GetState (Empty) returns (GetStateResponse) {}
+  // Streams a new response every time the state changes
+  rpc GetStateChange (Empty) returns (stream GetStateResponse) {}
+}
+
+enum State {
+  NotHomed = 0;
+  Idle = 1;
+  Homing = 2;
+  Moving = 3;
+  Error = 4;
+}
+
+message MoveRequest {
+  int32 position_mm = 1;
+  uint32 speed_mm_s = 2;
+  uint32 acceleration_mm_s2 = 3;
+}
+
+message SpeedTransition {
+  int32 position_mm = 1;
+  uint32 speed_mm_s = 2;
+}
+
+message MoveProfileRequest {
+  int32 position_mm = 1;
+  uint32 speed_mm_s = 2;
+  uint32 acceleration_mm_s2 = 3;
+  repeated SpeedTransition transitions = 4;
+}
+
+message ProfileCapabilities {
+  uint32 version = 1;
+  uint32 max_transitions = 2;
+}
+
+message GetStateResponse {
+  State state = 1;
+  int32 position_mm = 2;
+  int32 speed_mm_s = 3;
+  int32 torque = 4;
+  // True from accepted Hold until Resume, Stop, reference loss, fault, or the drive's
+  // safe-torque-off input opening.
+  bool held = 5;
+  // Active drive alarm; absent when not faulted or unavailable.
+  optional uint32 fault_code = 7;
+  string fault_text = 8;
+  // True while the drive's safe-torque-off input is open - on this machine, the E-stop
+  // chain broken. Absent where the drive does not put the object carrying it on the wire,
+  // which is unknown rather than closed: an axis whose torque is removed still reports
+  // Moving, so a consumer that reads an absent field as false cannot tell an E-stopped
+  // machine from a slow one. Home, Move and Resume are refused while it is true.
+  optional bool safe_torque_off = 6;
+}
+
+message Empty {
+
+}

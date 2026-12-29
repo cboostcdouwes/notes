@@ -36,9 +36,9 @@ const MAX_OUTPUT_CHANNELS: usize = u32::BITS as usize;
 /// The device's condition raised while the stop trigger is low, also where it is so from the
 /// first exchange on.
 const STOP: &str = "stop";
-/// The part of a block that holds the block as it was in the period the stop trigger last fell,
-/// named `<block>.at_stop`: what to read to find the cause of a stop. Every block has one on a
-/// device with a stop trigger.
+/// The part of a block or of a standard input that holds it as it was in the period the stop
+/// trigger last fell, named `<signal>.at_stop`: what to read to find the cause of a stop. Every
+/// block and every standard input has one on a device with a stop trigger.
 const AT_STOP: &str = "at_stop";
 
 /// A CoE object entry, written as the server logs it at start-up: `"0xF188:01"`.
@@ -383,7 +383,7 @@ pub struct Ek1960Wiring {
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub output: bool,
     /// Inputs only, at most one per device: the input whose fall marks the period every
-    /// block's `at_stop` part is latched in: the fall of the level as the machine reads it, so
+    /// `at_stop` part is latched in: the fall of the level as the machine reads it, so
     /// of an `active_low` input the rise of its wire. 0.0.5's `[safety] trigger`.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub stop_trigger: bool,
@@ -400,7 +400,10 @@ enum Wired {
     Block { block: usize },
     /// Index into the device's blocks; latched at the stop trigger's fall. The block's
     /// [`AT_STOP`] part.
-    AtStop { block: usize },
+    BlockAtStop { block: usize },
+    /// Likewise the [`AT_STOP`] part of the input on this channel. A part is not inverted for
+    /// the device, so it is here: `inverted` as the input is.
+    InputAtStop { channel: usize, inverted: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -476,13 +479,20 @@ impl Factory for Ek1960Factory {
         }
         if trigger.is_some() {
             for target in 0..wired.len() {
-                let Wired::Block { block } = wired[target] else {
-                    continue;
+                let (part, kind, unknown) = match wired[target] {
+                    Wired::Block { block } => {
+                        let unknown = Value::SafetyBlock(BlockStatus { state: 0, diag: 0 });
+                        (Wired::BlockAtStop { block }, TargetKind::SafetyBlock, unknown)
+                    }
+                    Wired::Input { channel } => {
+                        let part = Wired::InputAtStop { channel, inverted: false };
+                        (part, TargetKind::DigitalIn, Value::Digital(false))
+                    }
+                    _ => continue,
                 };
-                let unknown = Value::SafetyBlock(BlockStatus { state: 0, diag: 0 });
-                let latched = binder.part_of(target as Local, AT_STOP, TargetKind::SafetyBlock, unknown);
+                let latched = binder.part_of(target as Local, AT_STOP, kind, unknown);
                 debug_assert_eq!(usize::from(latched), wired.len());
-                wired.push(Wired::AtStop { block });
+                wired.push(part);
             }
         }
         let stop = trigger.map(|_| binder.condition(STOP));
@@ -654,11 +664,17 @@ impl Ek1960 {
 
 impl Device for Ek1960 {
     fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
-        if let (Some(Wired::Input { channel }), Some(trigger)) =
-            (self.wired.get(usize::from(target)), &mut self.trigger)
-            && *channel == trigger.channel
-        {
-            trigger.inverted = setup.inverted;
+        if let Some(&Wired::Input { channel: of_input }) = self.wired.get(usize::from(target)) {
+            if let Some(trigger) = self.trigger.as_mut().filter(|trigger| trigger.channel == of_input) {
+                trigger.inverted = setup.inverted;
+            }
+            for part in &mut self.wired {
+                if let Wired::InputAtStop { channel, inverted } = part
+                    && *channel == of_input
+                {
+                    *inverted = setup.inverted;
+                }
+            }
         }
         Ok(Capabilities::default())
     }
@@ -707,9 +723,14 @@ impl Device for Ek1960 {
                 }
                 Wired::Output { .. } => io.touch(target),
                 Wired::Block { block } => io.set(target, status(block)),
-                Wired::AtStop { block } => {
+                Wired::BlockAtStop { block } => {
                     if fell {
                         io.set(target, status(block));
+                    }
+                }
+                Wired::InputAtStop { channel, inverted } => {
+                    if fell {
+                        io.set(target, Value::Digital((levels >> channel & 1 != 0) != inverted));
                     }
                 }
             }

@@ -42,7 +42,10 @@ ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machin
 ethercat-grpc = { path = "../ethercat-grpc" }
 tonic = "0.12"
 prost = "0.13"
+futures-util = { version = "0.3", default-features = false }
+tokio = { version = "1", features = ["macros", "sync", "time"] }
 tokio-stream = "0.1"
+log.workspace = true
 toml.workspace = true
 # The light lift's table of the machine file.
 serde.workspace = true

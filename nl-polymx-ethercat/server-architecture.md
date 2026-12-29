@@ -446,7 +446,8 @@ For the port as a whole:
   named `<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the
   sensor's first signal carries that name, and its further signals and its condition are parts of it, such
   as `Distance0.quality` and `Distance0.out_of_operation`. A safety block's copy from the moment of the last
-  stop is a part of the block, `<block>.at_stop`, on a safety controller that has a stop trigger. A function
+  stop is a part of the block, `<block>.at_stop`, on a safety controller that has a stop trigger; so is that of
+  the controller's own inputs. A function
   block can give a target a condition, which is then a part of that target too. A target that an abstraction
   of the front end is made of is described as a part of the abstraction and keeps its own name.
 

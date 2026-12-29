@@ -4,9 +4,9 @@ For the open point in `server-architecture.unsettled.md`, section 6: "where each
 in the first step". Written 2026-12-28. The session "EtherCAT architecture explanation" checked it the same
 day against 0.0.5's handlers, its Python client and the two application repositories; its findings are worked
 in. You answered its questions on 2026-12-28, in a dialog and then in the chat; section 6 has your words, and
-the table, the gaps and the counts follow them. Nothing of the layer is built. Three changes of the draft that this map leans on were being
-built when it was written and are marked **being built**: the lift's offset from the machine file, what an
-axis does with a disable in motion, and register access in the port's mailbox.
+the table, the gaps and the counts follow them. **The layer is built** (2026-12-29, not yet reviewed):
+`polymx-machine/src/interface_of_0_0_5/`, its tests in `polymx-machine/tests/interface_of_0_0_5.rs`. Section 8
+has what the build settled where this map proposed or left something open.
 
 Paths starting with `server/`, `client/` or `config/` are in the 0.0.5 repository; `flip_controller/`,
 `slide_controller/` and `robot_controller/` are in `nl-polymx-aqc-application` under
@@ -167,7 +167,7 @@ For the lift, 0.0.5 reads "not homed" for an unhomed pair even when it is off; t
 "disabled" then, and a disabled axis does not say whether it is homed. Proposed: pass the trial's state on.
 A client that enables such a pair then sees "not homed".
 
-**G5. The lift. Decided, being built.**
+**G5. The lift. Decided, built.**
 
 - **The offset** is a setting of the machine: a table of the lift's own in PolyMX's machine file states it,
   and the lift's move puts light 2 that much higher. No client writes it; a calibration moves the two lights
@@ -244,7 +244,7 @@ and constants. Three things come from elsewhere:
 
 - Two read registers of a device's EtherCAT chip (`ethercat.al`, `ethercat.link`). The port's mailbox reads
   dictionary objects only. Decided: it gets register reads and writes, without the registers of the EEPROM
-  interface ("Writes, but not the EEPROM"); **being built**. 0.0.5's diagnostics only read.
+  interface ("Writes, but not the EEPROM"); built. 0.0.5's diagnostics only read.
 - A list of dictionary objects of the sled's drive (`AXIS_STOP_SDOS`), one section each. The mailbox reads
   those today; a server needs no debug option for it, which gates the new interface's calls only.
 - The drive's start-up notice (`ix7nh.startup-configuration`), which 0.0.5's driver keeps from its start.
@@ -295,14 +295,13 @@ lot of effort". What it takes, from the code:
   version, so a client commands through the one it was built for.
 
 Two signatures change; nothing in the port or the front end. A machine without services of its own passes
-none. **Built 2026-12-29**, not yet reviewed: `ethercat-grpc/src/extra_services.rs`, and `Bus.Hello` in
-`polymx-machine/src/interface_of_0_0_5.rs`; the other calls of `Bus` answer UNIMPLEMENTED. A streaming call
+none. **Built 2026-12-29**, not yet reviewed: `ethercat-grpc/src/extra_services.rs`. A streaming call
 of an extra service is not told that the server is ending; it is cut off after the time `serve` gives the
 calls under way.
 
 ## 5. What this means for the size of the layer
 
-With your answers, and the three changes that are being built:
+With your answers:
 
 | Goes to | Calls |
 |---|---|
@@ -319,12 +318,13 @@ What the map needs outside the layer:
 
 | Where | What | State |
 |---|---|---|
-| `polymx-machine`, the lift and the file | the offset from a table of the lift's own | being built |
-| generic axis code | a disable in motion as a key of the axis's signal | being built |
-| the port's mailbox | register reads and writes, without the EEPROM's | being built |
-| the first step's machine file | kept by hand: without `Supervision` and `SledFlipperProtection`; a scale on the two lights; the lift's table | not written |
+| `polymx-machine`, the lift and the file | the offset from a table of the lift's own | built |
+| generic axis code | a disable in motion as a key of the axis's signal | built |
+| the port's mailbox | register reads and writes, without the EEPROM's | built |
+| the first step's machine file | kept by hand: without `Supervision` and `SledFlipperProtection`; the lift's table | built: `polymx-machine/first-step/machine.toml` |
 | the server's log | conditions, as 0.0.5 logs them | an open item of the refactor |
 | `ethercat-grpc`, `ethercat-server` | extra services in `serve` and `run` | built, to review |
+| the EK1960's driver | its inputs as they were at the stop (G8) | built, to review |
 | the handle's outcome | which command of a group was rejected | not built |
 | `nl-polymx-automated-qc` | the release file's slide speed | to correct before the switch |
 
@@ -378,7 +378,9 @@ Answered afterwards in the chat, on what this document then listed as open:
 - The fault history resting on a log that does not have the information: "Proper logging will have to be
   added to the refactor". (G7)
 
-## 7. Still open
+## 7. What was open before the build
+
+Section 8 answers each point as built.
 
 1. **The inputs at a stop** (G8): latched by the EK1960's driver, or read late by the layer?
 2. **Whether the layer uses 0.0.5's `sessions.rs` as it is** (G1), with the stub in place of the file's
@@ -388,3 +390,43 @@ Answered afterwards in the chat, on what this document then listed as open:
    unsupported (G11); `FAILED_PRECONDITION` for a refusal that has no 0.0.5 code (G12).
 
 Not of this layer, and open in the refactor: a log of conditions (G7).
+
+## 8. As built (2026-12-29)
+
+You approved the inputs kept at a stop, `Home`'s wait, the refused calls and the copies from 0.0.5 (2026-12-29).
+The code is reviewed with the draft.
+
+Checked with the tests, and with 0.0.5's Python client and its debug panel, both unchanged, against
+`polymx-server --sim`. Not run on a
+real ring.
+
+What the build settled:
+
+- **The inputs at a stop** (G8): the EK1960's driver latches them, in the period of the stop. On a controller
+  with a stop trigger every standard input has a part `<input>.at_stop`. This changes the generic driver.
+- **The sessions** (G1) are code of the layer's own (`sessions.rs`), not 0.0.5's file.
+- **`Home`** (G3) waits for the power stage at most as long as `homing.rs` states, then refuses with
+  `FAILED_PRECONDITION`. A `Stop`, or a `Disable` of the lift, through this interface ends the wait with
+  `ABORTED`. A stop given through the new interface does not.
+- **A disabled sled reads as not homed** (G4), **`Describe` lists what a terminal carries** (G10), the start-up
+  notice's section is unsupported (G11), and a refusal without a 0.0.5 code is `FAILED_PRECONDITION` (G12), as
+  proposed. A full command queue is `RESOURCE_EXHAUSTED`.
+- **The lights' per-mille** (G10): the draft's scale is in percent now, so the layer multiplies by ten.
+
+Differences from 0.0.5 that section 4 does not have:
+
+- An input or output number the interface does not know is `INVALID_ARGUMENT`; 0.0.5 reads number 0 for it.
+- Positions and speeds are rounded to the nearest millimetre; 0.0.5 cuts them off.
+- A change of the sled's torque alone sends no message on its stream.
+- `ResetHealth` answers and renews the session.
+- A stop condition that already stands when the server starts is not recorded as a stop.
+- A stream of these services that is open when the server is told to end is cut off after the time `serve`
+  gives the calls under way.
+
+Copied from 0.0.5, and removed with the layer: the protos (`interface-0.0.5/`), the texts of the AL status codes
+(`al_status_texts.rs`), and the names of the supervised outputs (`supervision_stub.rs`).
+
+**Two different `io.proto` files call themselves 0.0.5.** The layer serves the one of commit `6af956d` (branch
+`deploy/test-machine`), so that it can be tested on the machine (you, 2026-12-29). The one of `f12429e` (branch `fix/lift-fault-reset`) gives other numbers to
+some inputs and outputs under the same API version, so a client built from it is accepted and switches or reads
+another signal than it names. The application's pinned client uses only numbers on which both agree.

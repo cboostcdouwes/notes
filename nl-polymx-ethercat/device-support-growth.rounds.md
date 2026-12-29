@@ -3434,3 +3434,9 @@ are in `redesign-fixes.md`. The simulated server and panel run the new build.
 **From the abstractions session (2026-12-29):** `serve` and `run` take a machine's extra gRPC services, built at the
 user's request and to be reviewed by them; PolyMX's crate serves 0.0.5's `Bus.Hello` that way as a start. In its copy:
 1122 passed, 0 failed, 4 ignored.
+
+**From the abstractions session (2026-12-29):** the whole 0.0.5 gRPC layer is in the draft, on the user's request and to
+be reviewed with it (`polymx-machine/src/interface_of_0_0_5/`, machine file `polymx-machine/first-step/machine.toml`).
+Every standard input of a safety controller with a stop trigger has a read-only part `<input>.at_stop`.
+
+Claude's own run with the 0.0.5 layer in (2026-12-29): 1169 passed, 0 failed, 4 ignored. The simulated server and panel run this build.

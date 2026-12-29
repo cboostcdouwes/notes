@@ -30,8 +30,9 @@ interface version's value.
   it is measured on the machine ("Good enough for now").
 - **Open**: where in a machine's release its drawing lies. It is a file of the release, beside the machine
   file (you, 2026-12-28); PolyMX's is `polymx-machine/polymx-schematic.svg`.
-- **Decided, not built**: PolyMX's machine file is kept by hand (you, 2026-12-28). The first step's file has
-  no `Supervision` and no `SledFlipperProtection`, and keeps `SledVacuumInterlock`.
+- **Decided** (you, 2026-12-28): PolyMX's machine file is kept by hand. The first step's is built
+  (`polymx-machine/first-step/machine.toml`), without `Supervision` and `SledFlipperProtection`; the full
+  machine's is still translated.
 - **Decided, not built**: the hand-written file beside the output of `--describe`, for what the description
   cannot hold. Hardware facts you gave, to go into it:
   - the laser scanner is wired to the sled drive's encoder output;
@@ -165,10 +166,8 @@ Listed for you on 2026-12-17, none asked for:
 
 ### From the review's fixes (2026-12-29), for your decision
 
-- `Applied` is also answered for a command that a later one replaced before it went out. Keep it, or add an outcome
-  "replaced", which changes the interface.
-- A light that ignores its stop cannot be switched off: `disable_while_moving = "refuse"` keeps refusing. Allow a
-  disable once the stop was not taken, or keep refusing as 0.0.5 does. The server does not switch it off by itself.
+- **Decided, not built** (you, 2026-12-29): an axis whose stop was not taken accepts a disable, also with
+  `disable_while_moving = "refuse"`. `Applied` for a command that a later one replaced stays.
 - `position_window` on a light stops the start. The alternative is to write it to the drive, which needs a test there.
 - A safety stop that already stands when the server starts raises the condition `stop`; 0.0.5 records none.
 - Moves around zero on a rotary axis can be wrong by up to a turn; not fixed, since no machine has one and it depends
@@ -210,9 +209,8 @@ Listed for you on 2026-12-17, none asked for:
 
 The design run's log is `frontend.md`.
 
-- **Decided, not built**: the two steps of the switch. The first step's calls are placed in
-  `first-step-call-map.proposal.md`, with your answers of 2026-12-28; what it still leaves open is its
-  section 7. Before the switch `nl-polymx-automated-qc/flexcompose.release.yaml` has to ask for a slide speed
+- **Decided**: the two steps of the switch. The first step's layer is built and not reviewed
+  (`first-step-call-map.proposal.md`, section 8). Before the switch `nl-polymx-automated-qc/flexcompose.release.yaml` has to ask for a slide speed
   within the sled's maximum, since the new server rejects what 0.0.5 lowers.
 - **Not verified**: the generic Python client (`python-client/`) on a real ring and on any Python but 3.14.
 - **Decided** (you, 2026-12-28): the heartbeat system as a whole, and whether another one replaces it, is

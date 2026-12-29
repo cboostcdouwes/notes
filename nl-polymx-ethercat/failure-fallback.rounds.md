@@ -45,3 +45,31 @@ the fallback on? A client would then disable the fallback. I suppose that's opti
 
 The bench session's answer on setting the ring up twice in one process: it works (log, open question 11). It names two
 points from EtherCrab's code: finding no device is no error, and every device is reset.
+
+Round 2's answers. A release after every loss: "I would say yes." By the Reset button: "Resetting through a function
+block would be a good utility." Starting in that state: "Probably not, that would complicate startup." And: "Could a
+fallback be stateless, so it does not have to be acknowledged? That may not work for some drivers."
+
+On the draft decision: "PolyMX uses the reset button for a different purpose so it couldn't be used, but the function
+block reset is nice. If the fallback is stateless, is the reset signal needed at all?" The release is out of the draft;
+a function block can still ask for the fallback.
+
+"The heartbeat function block already has a fallback mechanism, what would this design add over it being a function
+block?" Led to the split: the core forgets old commands, the block sets other values. On running the blocks before the
+exchange while control is lost: "This seems error prone." On `when = "control_lost"`: "Is this a new key and way of
+starting function blocks?" The order within a period no longer changes, and the key names an ordinary level.
+
+"If the devices already have their own behavior for a fallback, is the fallback function triggering conceptually in any
+way different than the server starting up?" The draft decision is being reconsidered on it.
+
+"In what situations would a server starting up having different values from the default ones in the devices be
+beneficial? I'm looking for examples to work out the actual requirements." The examples are in the log's *Decision*.
+
+On a machine whose output needs a start value other than the device's own: "I cannot think of one right now, try
+searching for ideas." And: "Could it still be useful to have function blocks that run through a fallback or some similar
+event?"
+
+Searched for examples (PLC start values, EtherCAT outputs before OP, valve fail positions, ros2_control, PX4 and
+ArduPilot, KNX). Found: a loss and a start want different values where a process goes on by itself: a parachute, a
+cooling valve. No machine in view is of that sort. The draft decision is rewritten: a loss is a start, and a function
+block reads a level for anything else.

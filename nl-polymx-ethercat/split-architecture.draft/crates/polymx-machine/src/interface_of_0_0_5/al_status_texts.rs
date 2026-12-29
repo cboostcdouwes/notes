@@ -1,0 +1,63 @@
+//! What an EtherCAT device's AL status code says. A copy of the table 0.0.5 answers its
+//! diagnostics from (`server/lib/src/diagnostics.rs`), which has it from the EtherCAT System
+//! Documentation, section 8.2.1.
+
+/// The text of a code; `None` for one the documentation doesn't list.
+pub(super) fn text_of(code: u16) -> Option<&'static str> {
+    TEXTS.iter().find(|(listed, _)| *listed == code).map(|(_, text)| *text)
+}
+
+const TEXTS: &[(u16, &str)] = &[
+    (0x0000, "No error"),
+    (0x0001, "Unspecified error"),
+    (0x0002, "No Memory"),
+    (0x0004, "Invalid Revision"),
+    (0x0011, "Invalid requested state change"),
+    (0x0012, "Unknown requested state change"),
+    (0x0013, "Boot state not supported"),
+    (0x0014, "No valid firmware"),
+    (0x0015, "Invalid mailbox configuration"),
+    (0x0016, "Invalid mailbox configuration"),
+    (0x0017, "Invalid Sync Manager configuration"),
+    (0x0018, "No valid inputs available"),
+    (0x0019, "No valid outputs available"),
+    (0x001A, "Synchronization error"),
+    (0x001B, "Sync manager watchdog"),
+    (0x001C, "Invalid Sync Manager Types"),
+    (0x001D, "Invalid Output Configuration"),
+    (0x001E, "Invalid Input Configuration"),
+    (0x001F, "Invalid Watchdog Configuration"),
+    (0x0020, "Slave needs cold start"),
+    (0x0021, "Slave needs INIT"),
+    (0x0022, "Slave needs PREOP"),
+    (0x0023, "Slave needs SAFEOP"),
+    (0x0024, "Invalid Input Mapping"),
+    (0x0025, "Invalid Output Mapping"),
+    (0x0026, "Inconsistent Settings"),
+    (0x0027, "Freerun not supported"),
+    (0x0028, "Synchronization not supported"),
+    (0x0029, "Freerun needs 3 Buffer Mode"),
+    (0x002A, "Background Watchdog"),
+    (0x002B, "No Valid Inputs and Outputs"),
+    (0x002C, "Fatal Sync Error"),
+    (0x002D, "No initial Sync0/Sync1 event before SAFEOP to OP timeout"),
+    (0x0030, "Invalid DC SYNC Configuration"),
+    (0x0031, "Invalid DC Latch Configuration"),
+    (0x0032, "PLL Error"),
+    (0x0033, "DC Sync IO Error"),
+    (0x0034, "DC Sync Timeout Error"),
+    (0x0035, "DC Invalid Sync Cycle Time"),
+    (0x0036, "DC Sync0 Cycle Time"),
+    (0x0037, "DC Sync1 Cycle Time"),
+    (0x0041, "MBX_AOE"),
+    (0x0042, "MBX_EOE"),
+    (0x0043, "MBX_COE"),
+    (0x0044, "MBX_FOE"),
+    (0x0045, "MBX_SOE"),
+    (0x004F, "MBX_VOE"),
+    (0x0050, "EEPROM No Access"),
+    (0x0051, "EEPROM Error"),
+    (0x0060, "Slave Requested Locally"),
+    (0x0061, "Device Identification Value updated"),
+    (0x00F0, "Application Controller available"),
+];

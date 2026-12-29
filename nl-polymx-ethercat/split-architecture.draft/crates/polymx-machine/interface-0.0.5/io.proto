@@ -1,0 +1,199 @@
+syntax = "proto3";
+
+package Io;
+
+service Io {
+  // Reads the current state of an input
+  rpc GetInput (GetInputRequest) returns (GetInputResponse) {}
+  // Streams a new response every time the input changes
+  rpc GetInputChange (GetInputRequest) returns (stream GetInputResponse) {}
+  // Sets an output
+  rpc SetOutput (SetOutputRequest) returns (Empty) {}
+  // Reads the current state of an output
+  rpc GetOutput (GetOutputRequest) returns (GetOutputResponse) {}
+  // Sets an analog output, as per-mille of the signal's span
+  rpc SetAnalogOutput (SetAnalogOutputRequest) returns (Empty) {}
+  // Reads the last value commanded for an analog output
+  rpc GetAnalogOutput (GetAnalogOutputRequest) returns (GetAnalogOutputResponse) {}
+}
+
+// Which physical pin each of these is wired to, and whether that pin reads low or
+// high when the condition holds, is defined in io_impl.rs, not here.
+enum Input {
+  Start = 0;
+  Stop = 1;
+  Reset = 2;
+  // Vacuum-present switches. These report what a circuit is actually pulling, which
+  // is not what its RobotVacuum / FlipperVacuum / SledVacuum output was set to: a
+  // valve can be open against an unsealed cup, and vacuum decays only gradually
+  // once the valve shuts.
+  RobotVacuumPresent = 3;
+  FlipperVacuumPresent = 4;
+  SledVacuumPresent = 5;
+  // End-of-stroke detection for the flipper piston. FlipperUp and FlipperDown are
+  // commands; these two are the only report of where the head actually is, and both
+  // read false while the piston is mid-stroke.
+  FlipperAtUp = 6;
+  FlipperAtDown = 7;
+  // Pallet-present sensors at the four pallet positions, A to D. What each position is for
+  // is up to the caller.
+  PalletAtA = 8;
+  PalletAtC = 9;
+  PalletAtD = 10;
+  PalletAtB = 11;
+  // Gripper-pressed sensor on the robot gripper. Normally-closed, so a cut cable reads
+  // pressed.
+  RobotGripperPressed = 12;
+  // Reported by the safety logic: true while the machine is in its safe state.
+  SafetyActive = 13;
+  // Status bits reported by the safety logic. Not safety-rated: display, sequencing and
+  // logging only. All read false while the safety controller is not exchanging.
+  SafetyRestartPossible = 14;
+  SafetyEthercatSafeEcho = 15;
+  SafetyEstop1Ok = 16;
+  SafetyEstop2Ok = 17;
+  SafetyEstop3Ok = 18;
+  SafetyEstop4Ok = 19;
+  SafetyRobotEstopOk = 20;
+  SafetyLightCurtainClear = 21;
+  SafetyDoorClosed = 22;
+  SafetyEdmClosed = 23;
+  SafetyDumpValveSensorE = 24;
+  SafetyDumpValveSensor2 = 25;
+  SafetyReset1Pressed = 26;
+  SafetyReset2Pressed = 27;
+  SafetyEstop1Fault = 28;
+  SafetyEstop2Fault = 29;
+  SafetyEstop3Fault = 30;
+  SafetyEstop4Fault = 31;
+  SafetyRobotEstopFault = 32;
+  SafetyLightCurtainFault = 33;
+  SafetyDoorFault = 34;
+  SafetyDumpValveFault = 35;
+  SafetyResetStep1Done = 36;
+  SafetyResetLightCurtainPassed = 37;
+  SafetyResetWindowExpired = 38;
+  SafetyDumpValveTestRunning = 39;
+  SafetyDumpValveTestPassed = 40;
+  SafetyDumpValveTestFailed = 41;
+  UPSBatteryFail = 42;
+  // Door-lock status reported by the safety logic since safety program v5. Not safety-rated,
+  // like the status bits above. The door unlocks when SafetyDoorUnlockDelayRunning falls, 5 s
+  // after a stop. SafetyDoorLockFault: the lock feedback did not follow the lock command for
+  // more than 1 s; latched until reset step 1 (-S13).
+  SafetyDoorLocked = 43;
+  SafetyDoorLockCommanded = 44;
+  SafetyDoorUnlockDelayRunning = 45;
+  SafetyDoorLockFault = 46;
+}
+
+enum Output {
+  Green = 0;
+  Yellow = 1;
+  Red = 2;
+  FlipperUp = 3;
+  FlipperDown = 4;
+  // Vacuum that holds/assists the flipper piston.
+  FlipperVacuum = 5;
+  // Releases the flipper vacuum; kept high whenever FlipperVacuum is low.
+  FlipperRelease = 6;
+  // Vacuum that holds the plate down onto the sled.
+  SledVacuum = 7;
+  RobotVacuum = 8;
+  RobotRelease = 9;
+  SledRelease = 10;
+  // Digital enables for analog VisionLightTop / VisionLightSide dimming.
+  VisionLightTopEnable = 11;
+  VisionLightSideEnable = 12;
+  // Lamps in the start and reset buttons.
+  StartButtonLight = 13;
+  ResetButtonLight = 14;
+  // Barcode scanner laser on/off.
+  BarcodeLaser = 15;
+  // Commands to the safety logic. Acknowledges a safety fault: a pulse from an operator's
+  // button after the cause is fixed, never sent automatically.
+  SafetyErrorAcknowledge = 16;
+  // Held true while the controlling program runs without fatal error; the safety logic
+  // stops the cell when it reads false.
+  SafetyEthercatSafe = 17;
+  // Requests the dump valve test; clear it once SafetyDumpValveTestRunning reads true, or
+  // the test restarts.
+  SafetyDumpValveTest = 18;
+}
+
+// Machine-vision illumination on the EL4002. Which terminal and channel each is wired to,
+// and the span its per-mille value scales across, is defined in io_impl.rs, not here.
+//
+// Values are per-mille of that span rather than volts or raw counts: a caller asking for
+// 40% brightness should not have to know that 40% happens to be 4 V today, or that the
+// terminal counts to 32767. Swapping the terminal for one with a different range changes
+// the wiring table and nothing a client sends.
+enum AnalogOutput {
+  VisionLightTop = 0;
+  VisionLightSide = 1;
+}
+
+message GetInputRequest {
+  Input input = 1;
+}
+
+message GetInputResponse {
+  bool state = 1;
+}
+
+message SetOutputRequest {
+  Output output = 1;
+  bool state = 2;
+}
+
+message GetOutputRequest {
+  Output output = 1;
+}
+
+message GetOutputResponse {
+  bool state = 1;
+}
+
+message SetAnalogOutputRequest {
+  AnalogOutput output = 1;
+  // 0 to 1000. Outside that is rejected rather than clamped: a request for 120% is a
+  // mistake, not an instruction.
+  int32 per_mille = 2;
+}
+
+message GetAnalogOutputRequest {
+  AnalogOutput output = 1;
+}
+
+// How a per-mille command becomes drive on an analog signal.
+//
+// Reported alongside a value because a stored brightness means whatever curve was in force
+// when it was stored. With the curve named, changing it is visible rather than silently
+// redefining every value ever saved.
+enum AnalogCurve {
+  // Drive proportional to the command, and the only curve a value round-trips through
+  // exactly. What ships until a fixture has been measured.
+  LINEAR = 0;
+  // Drive proportional to the command raised to curve_exponent. Above one approximates
+  // perceptual dimming; below one linearises light output from a fixture that is already
+  // perceptual, which is usually what machine vision wants.
+  GAMMA = 1;
+}
+
+message GetAnalogOutputResponse {
+  // Derived back from the counts the terminal holds, so it is what the hardware was told
+  // rather than what the last caller asked for.
+  int32 per_mille = 1;
+  // The curve this signal is declared with, so a caller knows what per_mille means here.
+  AnalogCurve curve = 2;
+  // The exponent for GAMMA; 1.0 for LINEAR.
+  float curve_exponent = 3;
+  // Whether every command survives the trip out and back. False for a gamma curve, which
+  // compresses the bottom of the range onto few enough counts that distinct commands come
+  // home equal - so a caller must not treat a read-back as confirmation of what it sent.
+  bool reversible = 4;
+}
+
+message Empty {
+
+}

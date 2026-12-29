@@ -3,6 +3,7 @@
 //! Its machine file is in the split's format. Until one is written by hand it comes from the
 //! 0.0.5 server's three files, through `polymx-translate`.
 
+use ethercat_frontend::Clients;
 use ethercat_machine_file::Machine;
 use ethercat_server::{Arguments, Parser, SimulatedRing, run};
 use polymx_machine::{families, function_block_types, light_lift, services_of_0_0_5};
@@ -34,5 +35,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     // beside it, until the process is asked to end. Where the arguments ask for simulated
     // devices in place of the ring, they are the ones the device families offer for the file.
     let simulated = SimulatedRing::of_the_file(&families);
+    let services_of_0_0_5 = |clients: &Clients| services_of_0_0_5(clients, &file);
     Ok(run(config, &file, &arguments, abstractions, services_of_0_0_5, simulated)?)
 }

@@ -1,0 +1,100 @@
+syntax = "proto3";
+package Faults;
+
+// Shared in-memory history. Reading never acknowledges, clears, or controls hardware.
+// A read is a finite snapshot: exactly one header, zero or more bounded batches, and
+// exactly one completion. Cancellation or missing completion is a failed snapshot.
+service Faults {
+  rpc GetFaults (Empty) returns (stream SnapshotPart) {}
+}
+enum Severity {
+  SEVERITY_UNKNOWN = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_DEGRADED = 2;
+  SEVERITY_INOPERABLE = 3;
+  SEVERITY_STOPPED = 4;
+}
+enum Source {
+  SOURCE_UNKNOWN = 0;
+  SOURCE_CYCLE = 1;
+  SOURCE_DEVICE = 2;
+  SOURCE_SIGNAL = 3;
+  SOURCE_SUPERVISION = 4;
+}
+message FaultKey {
+  optional uint32 device = 1;
+  Source source = 2;
+  reserved 3, 4;
+  reserved "condition", "instance";
+  string diagnostic_namespace = 5;
+  string identifier = 6;
+  repeated uint32 peripheral_path = 7;
+  string device_identity = 8;
+}
+enum Lifecycle {
+  LIFECYCLE_UNKNOWN = 0;
+  LIFECYCLE_ACTIVE = 1;
+  LIFECYCLE_CLEARED = 2;
+  LIFECYCLE_EVENT = 3;
+}
+message Fault {
+  FaultKey key = 1;
+  Severity severity = 2;
+  reserved 3, 7, 8, 10, 11, 12;
+  reserved "code", "first_cycle", "last_cycle", "active", "acknowledged_cycle", "last_time_ms";
+  string text = 4;
+  string model = 5;
+  string signal = 6;
+  uint64 count = 9;
+  Lifecycle lifecycle = 13;
+  // Stale evidence does not imply recovery or invalidate a recorded occurrence.
+  bool stale = 14;
+  int64 observed_at_ms = 15;
+  int64 first_observed_at_ms = 16;
+  optional uint32 diagnostic_code = 17;
+  bytes raw_data = 18;
+  uint64 sequence = 19;
+  uint64 source_epoch = 20;
+  bool history_gap = 21;
+}
+message ReportingHealth {
+  // Completeness concerns accepted evidence; inspect Diagnostics inventory for coverage.
+  bool complete = 1;
+  uint64 rejected_observations = 2;
+  uint64 capacity_exhaustions = 3;
+  uint64 collector_failures = 4;
+  uint64 source_history_gaps = 5;
+}
+message SnapshotHeader {
+  string server_boot_id = 1;
+  uint64 snapshot_id = 2;
+  uint64 history_revision = 3;
+  int64 created_at_ms = 4;
+  uint32 record_count = 5;
+  uint32 capacity = 6;
+  // Reserved retained-history budget; each admitted identity reserves its maximum payload.
+  uint64 used_bytes = 7;
+  uint64 byte_capacity = 8;
+  ReportingHealth reporting_health = 9;
+  // Maximum encoded SnapshotPart bytes, including the envelope.
+  uint32 max_batch_bytes = 10;
+}
+message FaultBatch {
+  uint64 snapshot_id = 1;
+  uint32 index = 2;
+  repeated Fault faults = 3;
+}
+message SnapshotComplete {
+  uint64 snapshot_id = 1;
+  uint64 history_revision = 2;
+  uint32 record_count = 3;
+  uint32 batch_count = 4;
+}
+message SnapshotPart {
+  oneof part {
+    SnapshotHeader header = 1;
+    FaultBatch batch = 2;
+    SnapshotComplete complete = 3;
+  }
+}
+message Empty {}

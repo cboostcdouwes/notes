@@ -38,7 +38,7 @@
 - [x] Axis features in place of a list of commands; both drives alike on failed homing, fault code 0, hold, failed exchange, fault and reference (2026-12-22)
 - [x] One deadline for every axis command; the port made ready for a front end; `ethercat-frontend` with the shared port and the guards (2026-12-22)
 - [x] Front end: design run ([log](frontend.md)); decided 2026-12-23, to be reviewed
-- [ ] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
+- [x] Front end, step 1: place 0.0.5's 47 gRPC calls (handle, PolyMX layer, dropped)
 - [x] Front end, generic crate in its final form in the trial: pump, client handle, abstractions ([crate](split-architecture.draft/crates/ethercat-frontend/); 2026-12-23); `SharedPort` is in `old/shared-port.rejected/`
 - [x] A generic grouping of targets: dropped (2026-12-24; [spike](target-groups.spike/RESULTS.md))
 - [x] Analog counts merged into the number kinds; the gRPC draft carries the version as call metadata;
@@ -67,7 +67,7 @@
 - [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
 - [x] The scale as one conversion for every numeric target, in a module of its own; `unit`, `scale`, `limits` in the machine file (2026-12-24)
 - [x] Bus state for clients as number targets: `bus.failed_exchanges`, `bus.overruns`, `bus.functions_max` (2026-12-24)
-- [ ] Front end, step 1: 0.0.5's services on the handle, the light lift among them
+- [x] Front end, step 1: 0.0.5's services on the handle, the light lift among them (2026-12-29)
 - [ ] Front end, step 2: the new gRPC interface, front targets, the Python client (a design of its own)
 - [ ] Rig: how long both drives take from `Enable` to Operation Enabled (the driver allows 10 s)
 - [ ] iX7NH on the rig: a homing acceleration written to 0x609A, where a machine states one
@@ -176,9 +176,11 @@
 - [ ] Proper logging for the refactor (you, 2026-12-28); both servers use the `log` crate today
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
 - [ ] At the rig: try `ILR1040-smart-sensor-profile` on one port beside the present decoder
-- [ ] Review: extra gRPC services beside the interface, with 0.0.5's `Bus.Hello` as the first (`first-step-call-map.proposal.md`, G14)
-- [ ] Next in the 0.0.5 layer: sessions, then signals, distance, sled
-- [ ] First step: a temporary stub for `Supervision` in the 0.0.5 layer; PolyMX's machine file kept by hand
+- [ ] Review: extra gRPC services and the whole 0.0.5 layer, with the draft ([as built](first-step-call-map.proposal.md#8-as-built-2026-12-29))
+- [x] Which `io.proto` the 0.0.5 layer serves: that of `deploy/test-machine` (you, 2026-12-29)
+- [ ] 0.0.5 layer: run with a client on a real ring
+- [x] The 0.0.5 layer: all services (2026-12-29)
+- [x] First step: a temporary stub for `Supervision` in the 0.0.5 layer; its machine file kept by hand (2026-12-29)
 - [x] The walk-through's three builds are in: 1005 passed, 0 failed, 1 ignored (2026-12-29)
 - [x] Answered 2026-12-29: no poll loop; no rated-torque key; the sled without `keeps_reference` for now; the simulated server restarted on the current build
 - [x] The tests of the cycle's times take a clock they control (2026-12-29)
@@ -193,3 +195,4 @@
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
 - [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003)
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
+- [ ] Build with the fallback: an axis whose stop was not taken accepts a disable, also where disables are refused while moving (you, 2026-12-29)

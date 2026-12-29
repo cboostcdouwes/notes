@@ -1,0 +1,72 @@
+syntax = "proto3";
+package Diagnostics;
+
+// Fresh, bounded read-only requests. Reads never claim outputs, renew supervision,
+// clear device counters, acknowledge events or mutate the continuous fault history.
+service Diagnostics {
+  rpc ListDevices (Empty) returns (DeviceList) {}
+  rpc Read (ReadRequest) returns (Snapshot) {}
+}
+message Empty {}
+message Device {
+  uint32 position = 1;
+  string name = 2;
+  uint32 vendor_id = 3;
+  uint32 product_id = 4;
+  uint32 revision = 5;
+  bool simulated = 6;
+  // Implemented acquisition sections, not inferred model capabilities.
+  repeated string sections = 7;
+  // Empty for discovered hardware without a configured application driver.
+  string configured_origin = 8;
+  repeated string capabilities = 9;
+  repeated Collector collectors = 10;
+}
+enum CollectorState {
+  COLLECTOR_UNKNOWN = 0;
+  COLLECTOR_UNSUPPORTED = 1;
+  COLLECTOR_DISABLED = 2;
+  COLLECTOR_RUNNING = 3;
+  COLLECTOR_FAILED = 4;
+}
+message Collector {
+  string name = 1;
+  CollectorState state = 2;
+  int64 last_successful_sample_ms = 3;
+  bool stale = 4;
+  string detail = 5;
+}
+message DeviceList { repeated Device devices = 1; }
+message ReadRequest {
+  uint32 device = 1;
+  // Empty selects all implemented sections. Unknown sections return UNSUPPORTED.
+  repeated string sections = 2;
+  // Whole request budget; 0 uses 250 ms. Maximum 1000 ms; no unbounded queue.
+  uint32 timeout_ms = 3;
+}
+enum Status {
+  STATUS_UNKNOWN = 0;
+  STATUS_OK = 1;
+  STATUS_UNSUPPORTED = 2;
+  STATUS_FAILED = 3;
+}
+message Value {
+  string name = 1;
+  uint32 register = 2;
+  // Unmodified register bytes in EtherCAT wire order (little endian).
+  bytes raw = 3;
+  string text = 4;
+}
+message Section {
+  string name = 1;
+  Status status = 2;
+  repeated Value values = 3;
+  string detail = 4;
+  // Acquisition completion time; zero for unsuccessful or unsupported sections.
+  int64 sampled_at_ms = 5;
+}
+message Snapshot {
+  Device device = 1;
+  // Sections are sampled sequentially, not an atomic hardware snapshot.
+  repeated Section sections = 2;
+}

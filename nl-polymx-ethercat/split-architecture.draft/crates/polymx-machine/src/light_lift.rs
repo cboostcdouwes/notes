@@ -29,6 +29,12 @@ struct LightLiftKeys {
     second_light_higher_by: f64,
 }
 
+/// The file's `second_light_higher_by`, as the lift's moves apply it.
+pub(crate) fn second_light_higher_by(file: &Machine) -> f64 {
+    // A table that cannot be read is a problem of the configuration, which then doesn't start.
+    file.abstraction::<LightLiftKeys>(LIGHT_LIFT).unwrap_or_default().second_light_higher_by
+}
+
 /// The lift, its height and the two settings its moves are made at, as the front end's targets
 /// of this machine, in the order the front end describes them. The configuration is complete
 /// when this is called: the front end's targets follow the machine's in the description, and

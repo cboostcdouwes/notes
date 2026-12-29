@@ -377,6 +377,28 @@ fn a_falling_trigger_latches_the_blocks_into_the_at_stop_targets_and_raises_stop
 }
 
 #[test]
+fn a_falling_trigger_latches_the_inputs_as_the_machine_reads_them_until_the_next_stop() {
+    let door = "[signal.SafetyDoorLocked]\n";
+    let text = SAFETY.replace(door, &format!("{door}active_low = true\n"));
+    let mut rig = started_on(&text, |sim| sim.set_input(TRIGGER, true));
+    rig.step();
+    let latched = |rig: &Rig| ["SafetyActive", "SafetyDoorLocked", "SafetyLockFault"].map(|input| {
+        rig.reading(&format!("{input}.at_stop")).value
+    });
+    assert_eq!(rig.reading("SafetyDoorLocked.at_stop").fresh_at, None);
+
+    ek1960(&rig, |sim| sim.set_input(LOCK_FAULT, true));
+    trip(&mut rig, (SAFE, 0));
+    let at_the_stop = [false, true, true].map(Value::Digital);
+    assert_eq!(latched(&rig), at_the_stop);
+    assert_eq!(rig.reading("SafetyDoorLocked.at_stop").fresh_at, Some(period(&rig)));
+
+    ek1960(&rig, |sim| sim.set_input(LOCK_FAULT, false));
+    rig.steps(2);
+    assert_eq!(latched(&rig), at_the_stop);
+}
+
+#[test]
 fn later_block_changes_do_not_alter_the_latched_values() {
     let mut rig = running();
     trip(&mut rig, (SAFE, 0));
@@ -481,7 +503,7 @@ fn an_output_command_is_carried_by_the_next_exchange() {
 #[test]
 fn a_command_to_an_input_or_a_block_is_refused_as_read_only() {
     let mut rig = running();
-    for name in ["SafetyActive", "FB_EStop_S11", "FB_EStop_S11.at_stop"] {
+    for name in ["SafetyActive", "SafetyActive.at_stop", "FB_EStop_S11", "FB_EStop_S11.at_stop"] {
         assert_eq!(
             rig.command(name, Value::Digital(true)),
             Some(Outcome::Rejected(Reason::ReadOnly)),

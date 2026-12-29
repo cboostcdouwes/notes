@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package Signal;
+
+// Signals addressed by name.
+//
+// The plane that replaces io.proto's enums. Names are the machine file's signal names, which
+// are also the old enum names, so a caller migrating changes how it addresses a signal and
+// not which signal it gets.
+//
+// Two things this can express that the enum plane cannot: a signal that does not exist is
+// NOT_FOUND rather than a cheerful OK that moves nothing, and a client can ask the machine
+// what it has rather than being compiled against a fixed list.
+service Signal {
+  // Reads one signal.
+  rpc Get (Selector) returns (Value) {}
+  // Streams a value every time the signal changes. The first message is the current value.
+  rpc Watch (Selector) returns (stream Value) {}
+  // Sets one signal. Interlocks are applied, so this may move more than the named signal.
+  rpc Set (Value) returns (Empty) {}
+  // Every signal this machine declares. A client that renders this needs no compiled-in list.
+  rpc Describe (Empty) returns (Description) {}
+}
+
+message Selector {
+  string name = 1;
+}
+
+message Value {
+  string name = 1;
+  // Which field is present tells you the signal's kind; setting the wrong one is
+  // INVALID_ARGUMENT rather than a silent coercion.
+  oneof value {
+    bool state = 2;
+    // Per-mille of the signal's span, 0-1000.
+    int32 per_mille = 3;
+  }
+}
+
+enum Direction {
+  Input = 0;
+  Output = 1;
+}
+
+enum Kind {
+  Digital = 0;
+  Analog = 1;
+}
+
+message SignalInfo {
+  string name = 1;
+  Direction direction = 2;
+  Kind kind = 3;
+  // Full scale for an analog signal; 0 for a digital one.
+  int32 full_scale = 4;
+  // Other signals this one is interlocked with. Setting this signal may move them, so a
+  // caller rendering controls can show the coupling rather than being surprised by it.
+  repeated string interlocked_with = 5;
+  // The part of the machine this signal belongs to, if this machine names one - "Flipper",
+  // "Robot gripper". Empty when it does not, and a tool should then fall back to listing
+  // signals by direction rather than inventing a grouping of its own.
+  string group = 6;
+  // The server drives this one, so Set is refused with PERMISSION_DENIED. A tool rendering
+  // controls should show it as a readout, not as a toggle that always fails. True only for
+  // the machine's health output today.
+  bool reserved = 7;
+}
+
+message Description {
+  repeated SignalInfo signals = 1;
+}
+
+message Empty {
+
+}

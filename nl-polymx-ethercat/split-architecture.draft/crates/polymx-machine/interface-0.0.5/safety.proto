@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package Safety;
+
+// The safety controller's function blocks, by the names the machine file's [safety] table
+// gives them. Not safety-rated: display, sequencing and logging only.
+//
+// Every call is FAILED_PRECONDITION on a machine whose file declares no [safety] table.
+service Safety {
+  // Every block's state and diagnosis from the last exchange.
+  rpc Get (Empty) returns (Blocks) {}
+  // A message whenever a block's state or diagnosis changes, or the blocks become undefined
+  // or defined again; the first message is the current table. Changes between two messages
+  // may be merged: a client sees the latest table, not every step.
+  rpc Watch (Empty) returns (stream Blocks) {}
+  // The latest stop record: the blocks as they were in the cycle the trigger fell.
+  rpc GetStop (Empty) returns (StopRecord) {}
+  // A message for every new stop record; the first message is the latest record.
+  rpc WatchStops (Empty) returns (stream StopRecord) {}
+}
+
+message Empty {}
+
+// A function block's state, as the safety logic reports it (INFODATA_FB_3).
+enum State {
+  // No data: the safety controller is not exchanging, or has not been read yet.
+  Undefined = 0;
+  Run = 1;
+  Stop = 2;
+  // Tripped.
+  Safe = 3;
+  // Needs an acknowledgement.
+  Error = 4;
+  // The fault is gone and acknowledged.
+  Reset = 5;
+  // Waiting for the operator's reset.
+  Start = 6;
+}
+
+message Block {
+  string name = 1;
+  State state = 2;
+  // Bit 0: the device's two channels disagree.
+  uint32 diag = 3;
+}
+
+message Blocks {
+  // The cycle the blocks were read in; 0 before the first exchange.
+  uint64 cycle = 1;
+  // When that exchange's frame returned, in milliseconds of the server's monotonic clock
+  // since server start, and the reading's age when this message was built. Set exactly
+  // when the blocks are current, unset while every state is Undefined.
+  optional uint64 acquired_mono_ms = 2;
+  optional uint64 age_ms = 3;
+  // In the machine file's order.
+  repeated Block blocks = 4;
+}
+
+message StopRecord {
+  // 1 for the first stop since server start, 0 before any; a gap means a record was
+  // replaced before this client read it.
+  uint64 sequence = 1;
+  // The blocks in the cycle the trigger fell. Unset when sequence is 0.
+  Blocks at_edge = 2;
+  // That cycle's inputs on the safety controller, by their signal names.
+  map<string, bool> signals = 3;
+}

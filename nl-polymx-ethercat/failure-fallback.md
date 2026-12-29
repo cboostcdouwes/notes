@@ -78,7 +78,8 @@ reached and left has to fit machines other than PolyMX. A client that goes quiet
 | C3 | C1, and the server ends itself when frames come back but the ring stays incomplete, so that its supervisor starts it anew. A silent ring it rides out | after a repair the ring comes back without a person at the server; everything is off then and waits for a command, except what function blocks do | clients are disconnected and the ring starts anew; with a terminal still missing it has to wait at the start instead of starting over and over; changes the user's "a lost terminal waits for a restart" | cheap | runner-up: far less to build |
 | C4 | C3 with G4: the builder's fallback is also written into each device that can keep one (EL4002, EL2014, the ECOMODUL's 0x6007), and the start refuses one the device cannot do | the only one that says what happens while the ring is silent, drives included | a description per device model and a test per drive on the machine | costly | runner-up: C3 first, this added to it |
 | C5 | C3 with F4: signals are grouped, and only the group of a lost device falls back | a large machine goes on | a group map; function blocks that span groups; a drive that left OP still needs the restart of all | costly | trailing (R12); can be added to C3 |
-| C6 | The user's (round 2): C1, and the server sets the ring up again itself, in the same process, with clients connected and the fallback on. When the ring is whole a client releases the fallback; only then are commands taken and function blocks heard again. The release switches nothing by itself, since the old commands are gone | nothing lost for a client; one state with a clear way in and out, the same for all three failures; function blocks cannot surprise either | the start's steps have to run beside a cycle that goes on; every driver has to begin anew (reference, held moves); about 250 lines more than C3, a guess | costly | leading |
+| C6 | The user's (round 2): C1, and the server sets the ring up again itself, in the same process, with clients connected and the fallback on. When the ring is whole a client releases the fallback; only then are commands taken and function blocks heard again. The release switches nothing by itself, since the old commands are gone | nothing lost for a client; one state with a clear way in and out, the same for all three failures; function blocks cannot surprise either | the start's steps have to run beside a cycle that goes on; every driver has to begin anew (reference, held moves); about 250 lines more than C3, a guess | costly | dominated by C7 (R12) |
+| C7 | C6 without a state to leave (from the user's question whether a fallback could be stateless): in every period the fallback applies when the last whole exchange is longer ago than the limit, or when a function block asks for it in that period. Nothing is latched in the core. A machine that wants a release names a function block that goes on asking until it is reset | the core keeps one time and nothing else; a heartbeat, a reset button and a release are all "a function block that asks"; no step for a machine that wants none | without the release block, function blocks go on at once and a command already on its way is taken | costly | leading |
 | O1 | The user's: one general fallback that the deadlines (failing exchanges, a lost terminal, missed periods) feed together. Best form: C1, which joins it with F6, F1, F5 and H2; judged there | as C1 | as C1 | costly | leading (as C1) |
 | F1 | Declared fallback value per output and axis: the server applies it. | the usual choice per channel in I/O systems | detector and return rule are still to choose | costly | part of C1 |
 | F2 | Reaction resident in the devices: the builder's choice is written into terminals and drives at startup. | works with the PC dead and the cable out | EL2008: only off, or hold for the whole terminal; no reaction to a loss of another device | costly | not applicable alone (R3, must); add-on for R10 |
@@ -120,6 +121,7 @@ reached and left has to fit machines other than PolyMX. A client that goes quiet
 | C4 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ~ R1, ~ R2, ✗ R11, ✗ R12 |
 | C5 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | ~ R1, ~ R2, ✗ R10, ✗ R12 |
 | C6 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ R10, ✗ R11, ✗ R12, ~ R1, ~ R2 |
+| C7 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ✓ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12 |
 | O1 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
 | F1 | ~ | ~ | ✓ | ✓ | ~ | ✓ | ? | ✓ | ✓ | ✗ | ✗ | ✓ | ~ | ~ R1, ~ R2, ~ R5, ✗ R10, ✗ R11, ~ R13 |
 | F2 | ✗ | ~ | ✗ | ✓ | ✗ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ | ~ | ~ | ✗ R1, ~ R2, ✗ R3, ✗ R5, ~ R6, ✗ R8, ✗ R9, ✗ R11, ~ R12, ~ R13 |
@@ -258,9 +260,10 @@ C1's key in the machine file and its level are cheap to change while nothing is 
 15. A clean end of the server during a move: stop the axes first and wait, or not? From the review; the same reaction could serve it.
 11. Answered on the bench (2026-12-29, EK1100 and EL2008, a small program, not the draft): yes. 50 of 50 rounds undisturbed and four of four after the cable or the 24 V was out; about 0.7 s for a set-up. Not tried: drives, a device with a mailbox, one terminal lost alone.
 16. A machine's extra gRPC services (0.0.5's interface among them) hold a clone of the front end's `Clients` since 2026-12-29. C6 keeps that handle through a loss; a design that starts the front end anew would have to hand them a new one.
+17. A new reason for a refused command has to be added to the 0.0.5 layer too: `refusal_status` in `polymx-machine/src/interface_of_0_0_5/commands.rs` gives every reason a status code, and six codes make the old client block all later commands (`first-step-call-map.proposal.md`).
 14. A set-up resets every device: drives lose their power stage and every output drops for about 0.7 s, also on devices that were never lost. So it may only run when it is needed (the ring is not whole again by itself) and when every device is there again. The server can count the devices without resetting them; whether the count alone is enough on a real ring is not tried.
-12. Is a release needed after every lasting loss, a stall and a short cable pull included? Who may give it: any client, a function block (a reset button)?
-13. Does the server start in the same state, so that a start and a loss look alike?
+12. Answered in round 2: a release after every loss, "I would say yes"; through a function block, "would be a good utility". Then: "Could a fallback be stateless, so it does not have to be acknowledged? That may not work for some drivers." C7 gives both.
+13. Answered in round 2: the server does not start in that state, "that would complicate startup".
 
 1. Answered 2026-12-29: a new command per output or axis; an acknowledge alone may switch nothing.
 2. Answered 2026-12-29: a client that goes quiet is kept separate.
@@ -292,6 +295,8 @@ C1's key in the machine file and its level are cheap to change while nothing is 
 | Common practice: a value per output, off, hold or substitute; the application switches to it on a wrong working counter | `failure-fallback.discovery/r1-machine-control.md` | 2026-12-29 | partly from search summaries |
 
 | A ring can be set up again in the same process | bench, `polymx-demos/RESULTS.md`; `tx-rx-loop.spike/ring_restart_in_one_process.rs` | 2026-12-29 | seen, without drives |
+| Settings for a loss and for a start are kept apart elsewhere: PX4 has a "disarmed" and a "failsafe" value per output, the failsafe default for a parachute being its highest; KNX actuators have one setting for the bus failing and one for its return | docs.px4.io (parameter reference), manualslib.com/manual/1640450, gewiss.com 70194204.pdf | 2026-12-29 | from search summaries, pages not opened |
+| Cooling valves are normally chosen to fail open, heating valves closed | control.com/textbook, instrumentationtools.com, cncontrolvalve.com | 2026-12-29 | from search summaries |
 | A set-up resets every device, and finding no device is no error | EtherCrab 0.7.1, `src/maindevice.rs`, `init`, `reset_subdevices` | 2026-12-29 | read |
 
 ## Round checklist
@@ -325,3 +330,67 @@ Checklist:
 
 - Round 1 (2026-12-29): 24 options from three searches, 5 more from the checks and the researcher; C1 leads, C2 and H4
   runners-up. C3 (C1 with an end of the process when the ring stays incomplete) then dominates C1. The answers: function blocks may go on, so C2 falls back to trailing; R6 is a could, so H4 comes closer.
+- Round 2 (2026-12-29): C6 from the user, proven on the bench to be possible; C7 from the user's question replaces it as
+  the leader. No new independent checks were run on C6 and C7.
+
+## Decision
+
+Draft (2026-12-29), not reviewed by the user.
+
+**A loss of control puts the machine back where it is after a start: nobody has commanded anything yet.**
+
+**In the cycle**, on every machine, without configuration. At the start of a period the core looks how long ago the
+last whole exchange was. In the period in which that passes 80 ms it does three things once, before the exchange:
+every output goes to the value it starts with, every axis is stopped and then switched off, and commands still waiting
+for their exchange are answered as refused. Until an exchange is whole again, commands are refused with a reason of
+their own. The order within a period never changes, and the function blocks go on.
+
+**The value an output starts with** is what its device does by itself: off, unless the device table states another for
+a model that can store one (a valve centred at 5 V on an EL4002). The driver then writes it into the device and starts
+with it. Stated once, so the server and the silent device cannot disagree. That key comes with step 3 of the plan;
+until then every output starts off.
+
+**For function blocks**: a level among the cycle's own targets, `bus.in_control` (provisional), on while the last whole
+exchange is recent enough. It is off before the first one too, so a start and a return look the same to a block.
+Blocks run in every period anyway, so nothing new starts or stops them. What a machine wants beyond the rule is theirs:
+
+- another value on a loss than at a start, where a process goes on by itself (cooling water open while the process is
+  hot; closed at a cold start);
+- a sequence that begins anew instead of going on halfway;
+- telling another controller that the server is not ready;
+- holding everything back until someone gives a release.
+
+A block reaches only devices that still hear the server. While the ring is silent only the devices' own settings act.
+
+**Choices in it**
+
+- **80 ms** (`control_lost_after_ms` in `[realtime]`; the start refuses 100 or more): a terminal lets go 100 ms after the
+  last frame. The server has to be earlier, or an output drops and comes back within the limit without a command.
+- **An axis is switched off**, as after a start, and waits for `Enable`. It keeps its reference only where its signal
+  states `keeps_reference`. The cost: after a stall of 80 ms PolyMX's sled is homed again.
+- **No release in the core.** Nothing old returns. PolyMX's Reset button has another purpose (the user, 2026-12-29).
+- **The `fallback` block type** stays as it is, for a client that goes quiet.
+
+**The ring is set up again in the same process**, on a thread of its own, when frames come back, every declared device
+answers and the exchange still is not whole. The cycle goes on meanwhile and serves clients. The drivers begin anew, so
+an axis needs its enable, and a home where it lost its reference. This replaces "a lost terminal waits for a restart".
+
+**What clients see**: `bus.in_control`, the reason on every refused command, and log lines when control is lost and
+back, with the cause: no frame back, devices missing, or the server late.
+
+**Why**: one behaviour for every cause, a start included (R1); no old command returns (R3); clients stay connected
+(R14); a builder's exceptions have a place that exists already (R6, R8, R9); the core gets one time and one level (R12).
+
+**Rejected**: a fallback key on every signal, and a trigger key on the `fallback` block (a second statement of what the
+device does by itself; no machine in view needs one); running the blocks before the exchange while control is lost
+("This seems error prone"); a latched state with a release; the whole realtime part started anew (C8: every device is
+reset for a short stall too, and what clients wrote to virtual signals is lost); ending the process; per group or per
+device model (complexity; can be added).
+
+**Known gaps**: while the ring is silent only the devices act, and what the two drives do then is not known; a set-up
+with drives was never tried; a function block that acts by itself goes on at once, and a client's next command is taken as soon as the
+ring is back.
+
+**Plan**: 1. the core's rule and its level, on the simulated ring and the bench. 2. The set-up in the same
+process. 3. After a test on the machine: the devices' own settings, in the device table (C4).
+

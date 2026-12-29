@@ -5,14 +5,13 @@ use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{DescribeRequest, FollowRequest};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
 use polymx_machine::interface_of_0_0_5::api_version;
-use polymx_machine::interface_of_0_0_5::bus::bus_client::BusClient;
-use polymx_machine::interface_of_0_0_5::bus::{Empty, HelloRequest};
-use polymx_machine::{LIGHT_LIFT, PERIOD_US, translate};
+use polymx_machine::interface_of_0_0_5::proto::bus::bus_client::BusClient;
+use polymx_machine::interface_of_0_0_5::proto::bus::HelloRequest;
+use polymx_machine::{LIGHT_LIFT, MACHINE_FILE_OF_THE_FIRST_STEP, PERIOD_US, translate};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
-use tonic::Code;
 use tonic::transport::{Channel, Endpoint};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_polymx-server");
@@ -40,6 +39,12 @@ fn checked(test: &str, text: &str) -> ExitStatus {
 #[test]
 fn a_check_of_the_machines_file_ends_with_success_without_a_ring() {
     assert!(checked("checked", &machine_file()).success());
+}
+
+#[test]
+fn the_machine_file_of_the_first_step_is_one_the_server_accepts() {
+    let status = Command::new(SERVER).args([MACHINE_FILE_OF_THE_FIRST_STEP, "--check"]).status().unwrap();
+    assert!(status.success());
 }
 
 #[test]
@@ -185,14 +190,6 @@ async fn a_client_of_another_version_than_0_0_5_is_told_it_is_incompatible_and_w
     let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
     assert!(!hello.compatible);
     assert_eq!(hello.api_semver, api_version());
-    assert!(served.ended().0.success());
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_call_of_0_0_5_that_is_not_served_yet_is_refused_as_unimplemented() {
-    let mut served = served("not_served_yet").await;
-    let refused = served.client_of_0_0_5.get_status(Empty {}).await.unwrap_err();
-    assert_eq!(refused.code(), Code::Unimplemented);
     assert!(served.ended().0.success());
 }
 

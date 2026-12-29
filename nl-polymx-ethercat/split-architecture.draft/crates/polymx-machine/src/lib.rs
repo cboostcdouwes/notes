@@ -48,6 +48,11 @@ pub const PERIOD_US: u64 = 10_000;
 /// against; its `README.md` says where the copy comes from.
 pub const CONFIG_OF_0_0_5: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config-0.0.5");
 
+/// The machine file of the switch's first step, in which 0.0.5's clients command the new back end:
+/// kept by hand, without the function blocks 0.0.5 has nothing like.
+pub const MACHINE_FILE_OF_THE_FIRST_STEP: &str =
+    concat!(env!("CARGO_MANIFEST_DIR"), "/first-step/machine.toml");
+
 /// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
 /// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
 const QUIET_MS: u32 = 200;
