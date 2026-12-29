@@ -605,9 +605,11 @@ impl Set for NumberOutput {
     }
 }
 
+/// A value with decimals that is always there. It is a measurement where no client writes it: a
+/// virtual signal only functions set, and a move setting of an axis that takes no moves.
 pub(super) fn decimal(value: Value) -> f64 {
     match value {
-        Value::Decimal(decimal) => decimal,
+        Value::Decimal(value) | Value::Measurement(Some(value)) => value,
         _ => unreachable!("a handle of a value with decimals on another kind of target"),
     }
 }

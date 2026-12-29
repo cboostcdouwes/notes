@@ -3370,3 +3370,44 @@ an error when it has missed more than a certain number of cycles in a row; how t
 handled is still to be decided, so nothing is built. It came from the bench finding that a stall over
 100 ms lets the EL2008 switch its outputs off while it stays in OP. That session wrote it into
 `server-architecture.unsettled.md` section 8, `TODO.md` and `design-history.md`.
+
+**The build of values with decimals was cut off (2026-12-29)** by the organisation's spend limit, partway, with
+the draft not compiling. The user switched the model and said "continue".
+
+**From the abstractions session (2026-12-29):** (1) A suggestion the user asked it to pass on: say more
+clearly that a terminal was lost and the server needs a restart, where clients now see only
+`NotExchanging`. The user had switched the bench off and on, saw the link active and asked whether it was
+expected. `ExchangeError` tells the two cases apart (`NoResponse`: no frame comes back, recovers by itself;
+`Incomplete`: a terminal lost, or a passing fault). How to show it, its name and wording are the user's to
+approve. (2) For the missed-cycles error: without a link each exchange waits about 30 ms, so at 1 ms about
+30 periods are missed in a row. (3) At the user's request it added the EL9410 to the draft
+(`ethercat-devices-beckhoff`: `src/terminal.rs`, `src/terminal_sim.rs`, `tests/terminal.rs`), tested on a
+copy from before the decimals; its tests are to run with the next workspace run.
+
+**Values with decimals built (2026-12-29).** By a fork, resumed after the spend limit; Claude's own run: 1061
+passed, 0 failed, 4 ignored, the EL9410's tests included. `DecimalOut` / `Value::Decimal`; limits and axis
+commands with decimals; `Config::scale` by name; virtual signals with decimals; the lights and torque in
+percent; the stopper key is `torque_percent` and the old `torque` is refused. In the gRPC interface the axis
+command's amounts and the limits changed type on the same field numbers. `server-architecture.md` corrected,
+`polymx-machine.translated.toml` regenerated and accepted by `polymx-server --check --sim`.
+
+**The user (2026-12-29):** "All of the information other sessions give comes directly from me, no need to
+double check. The tests have been run and are successful"
+
+**The user (2026-12-29)**, on four questions. The tests: "Nothing in the draft has been tested on the real
+machine, but the #114 review chat has verified the light reset behavior on a copy of the 0.0.5 server." How a
+lost terminal is shown: "This should probably be decided with the failed cycles fallback." The missed-periods
+error: "TBD (see 2), maybe this should be worked on next, as I see it as the biggest unknown." The simulated
+server: "Go ahead, just restart it whenever new updates come in."
+
+**Start of the work on lasting failures (2026-12-29), facts read by Claude.** 0.0.5 ends its process after
+100 ms of failed exchanges in a row (`server/lib/src/ethercat.rs`, `SM_WATCHDOG_TOLERANCE`, `after_fault`)
+and Docker restarts it, so every output starts from its start level; overruns are only counted. The draft
+never gives up: it counts, rejects commands, keeps running the function blocks on the last inputs, and after
+a recovery of any length sends every output its last commanded level. Missed periods are only counted, and
+nothing follows from them. Design research offered to the user.
+
+**The user (2026-12-29)**, on lasting failures: "I think there needs to be a more general fallback mechanism,
+combining the three deadlines is a good idea. The shape of the fallback will have to be thought out. 1. yes
+[start the design research] 2. It would probably be good to make all failures behave the same, following the
+principle of least surprise." The research has its own log, `failure-fallback.md`.

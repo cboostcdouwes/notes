@@ -513,3 +513,10 @@ The setup of "a terminal that drops off the ring" above, on the draft with the c
 - All 79 commands of the output from then on were rejected with `NotExchanging`; none was reported applied.
 - It stayed failed after the power was back, as decided. A new start found all three devices.
 - Not read: the target `bus.exchange_failed` itself.
+
+## 2026-12-29, the EL9410's driver on the ring
+
+EK1100, EL9410, EL2008, all declared; the draft's driver (`Shape::Conditions`) in a scratch copy of the draft; the power contacts'
+input unconnected. `power_contacts_undervoltage` was on and `bus_supply_undervoltage` off from the start, working counter 3. When the
+supply was taken away `bus_supply_undervoltage` came on, and 328 cycles of 1 ms later the exchange failed. A failed
+exchange changes no reading, so the condition stayed on as last read until the restart, which showed it off again.

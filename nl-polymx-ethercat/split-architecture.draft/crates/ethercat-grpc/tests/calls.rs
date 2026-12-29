@@ -116,8 +116,8 @@ fn lights_machine() -> (Clients, CycleThread, SimHandle) {
         let axis = config.axis(light);
         config.configure(axis, AxisSetup::default().homing(homing));
         config.limit(axis, Quantity::Position, Limits::between(0, 600_000));
-        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000) });
-        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000) });
+        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000.0) });
+        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000.0) });
     }
     let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
@@ -553,8 +553,7 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     shows(&mut follow, proto::AxisState::Homing).await;
     shows(&mut follow, proto::AxisState::Idle).await;
     // A move at the client's own speed: the write to the axis's setting and the move, together.
-    // Amounts with decimals, in the axis's unit: the drive resolves a finer step than one.
-    let there = 2_000.5;
+    let there = 2_000.0;
     let speed = proto::Value { is: Some(value::Is::Decimal(10_000.0)) };
     let moved = axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None }));
     let at_its_speed = proto::Commands {

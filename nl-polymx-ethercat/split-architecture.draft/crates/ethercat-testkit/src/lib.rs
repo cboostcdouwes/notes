@@ -4,8 +4,8 @@
 #![deny(unsafe_code)]
 
 use ethercat_port::{
-    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
-    axis_part,
+    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, TargetKind,
+    Value, axis_part,
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{

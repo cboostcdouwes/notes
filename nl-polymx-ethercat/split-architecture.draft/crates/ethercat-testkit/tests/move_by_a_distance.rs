@@ -126,8 +126,8 @@ fn with(driver: &MovingByItself) -> Config {
     let mut config = Config::new("moves by", Duration::from_millis(1));
     config.device(0, MODEL, driver.clone(), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
-    config.limit(axis, Quantity::Speed, Limits::between(1, SPEED.into()));
-    config.limit(axis, Quantity::Acceleration, Limits::between(1, ACCELERATION.into()));
+    config.limit(axis, Quantity::Speed, Limits::between(1, SPEED));
+    config.limit(axis, Quantity::Acceleration, Limits::between(1, ACCELERATION));
     config
 }
 
@@ -167,21 +167,21 @@ fn the_move_is_made_with_the_axis_two_settings_and_refused_while_one_holds_none(
     let mut config = Config::new("moves by", Duration::from_millis(1));
     config.device(0, MODEL, driver.clone(), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
-    config.limit(axis, Quantity::Acceleration, Limits::between(1, ACCELERATION.into()));
+    config.limit(axis, Quantity::Acceleration, Limits::between(1, ACCELERATION));
     let mut rig = started(config);
 
     let unset = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SpeedNotStated)));
     assert_eq!(outcome(&mut rig, by(3)), unset);
     assert!(driver.taken.lock().unwrap().is_none());
 
-    let written = rig.command(&format!("{AXIS}.{MOVE_SPEED}"), Value::Number(7));
+    let written = rig.command(&format!("{AXIS}.{MOVE_SPEED}"), Value::Decimal(7.0));
     assert_eq!(written, Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, by(3)), Some(Outcome::Applied));
     let (_, rates) = driver.taken.lock().unwrap().expect("the driver took a move");
-    let Value::Number(acceleration) = rig.reading(&format!("{AXIS}.{MOVE_ACCELERATION}")).value else {
-        panic!("the acceleration setting holds no number");
+    let Value::Decimal(acceleration) = rig.reading(&format!("{AXIS}.{MOVE_ACCELERATION}")).value else {
+        panic!("the acceleration setting holds no value");
     };
-    assert_eq!(rates.map(|rates| (rates.speed, i64::from(rates.acceleration))), Some((7, acceleration.into())));
+    assert_eq!(rates.map(|rates| (rates.speed, f64::from(rates.acceleration))), Some((7, acceleration)));
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn a_move_that_ends_outside_the_axis_positions_is_rejected_and_does_not_reach_th
     let axis = config.axis(AXIS);
     config.limit(axis, Quantity::Position, travel);
     let mut rig = started(config);
-    let left = i32::try_from(travel.max.unwrap()).unwrap() - STANDS_AT;
+    let left = travel.max.unwrap() as i32 - STANDS_AT;
 
     assert_eq!(outcome(&mut rig, by(left + 1)), OUT_OF_RANGE);
     assert_eq!(outcome(&mut rig, by(-STANDS_AT - 1)), OUT_OF_RANGE);
@@ -275,7 +275,7 @@ fn an_axis_that_takes_no_other_move_than_by_a_distance_has_its_two_settings_to_w
     let mut rig = started(with(&only));
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {
         let setting = format!("{AXIS}.{part}");
-        assert_eq!(rig.command(&setting, Value::Number(5)), Some(Outcome::Applied), "{part}");
+        assert_eq!(rig.command(&setting, Value::Decimal(5.0)), Some(Outcome::Applied), "{part}");
     }
     let to = AxisCommand::MoveTo { position: 1.0, direction: None };
     assert_eq!(outcome(&mut rig, to), Some(Outcome::Rejected(Reason::NoSuchCommand)));

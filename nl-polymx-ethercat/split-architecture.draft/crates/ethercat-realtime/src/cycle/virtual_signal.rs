@@ -1,7 +1,7 @@
 //! Virtual signals: signals no terminal backs, which function blocks and clients talk to each
 //! other through. To the cycle one is a target whose reading is the whole of it.
 
-use super::io::{Binding, Io, Limited, Owner, Read, Set, digital, handle_id, number, sealed};
+use super::io::{Binding, Io, Limited, Owner, Read, Set, decimal, digital, handle_id, number, sealed};
 use crate::start::config::Config;
 use ethercat_port::{Origin, Reason, TargetId, TargetInfo, TargetKind, Value};
 
@@ -214,17 +214,14 @@ impl Limited for VirtualNumber {
 impl Read for VirtualDecimal {
     type Reading = f64;
     fn read(self, io: &Io) -> f64 {
-        match io.value(self.0).0 {
-            Value::Decimal(value) | Value::Measurement(Some(value)) => value,
-            _ => unreachable!("a virtual value with decimals holds one from the start"),
-        }
+        decimal(io.value(self.0).0)
     }
 }
 
 impl Set for VirtualDecimal {
     type Value = f64;
     /// The cycle refuses a value that is no finite number, and one outside the limits the
-    /// machine states for a signal a client writes too.
+    /// machine states for the signal.
     type Done = Result<(), Reason>;
     fn set(self, io: &Io, value: f64) -> Result<(), Reason> {
         io.write(self.0, decimal_value(value, self.1))

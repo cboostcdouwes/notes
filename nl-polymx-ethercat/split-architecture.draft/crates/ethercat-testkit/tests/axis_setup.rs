@@ -79,11 +79,11 @@ impl SimDevice for SimPlain {
 }
 
 /// The highest speed and acceleration the test's machine states for the axis.
-const HIGHEST: [(Quantity, i64); 2] = [(Quantity::Speed, 100), (Quantity::Acceleration, 1000)];
+const HIGHEST: [(Quantity, i32); 2] = [(Quantity::Speed, 100), (Quantity::Acceleration, 1000)];
 
 /// The configuration of the axis on a driver that has `had`, with each of `stated` stated for
 /// it, in that order, and the highest of each of `highest`.
-fn stating(had: &'static [AxisFeature], stated: &[AxisSetup], highest: &[(Quantity, i64)]) -> Config {
+fn stating(had: &'static [AxisFeature], stated: &[AxisSetup], highest: &[(Quantity, i32)]) -> Config {
     let mut config = Config::new("plain", Duration::from_millis(1));
     config.device(0, MODEL, Having(had), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
@@ -100,7 +100,7 @@ fn stating(had: &'static [AxisFeature], stated: &[AxisSetup], highest: &[(Quanti
 fn start_stating(
     had: &'static [AxisFeature],
     stated: &[AxisSetup],
-    highest: &[(Quantity, i64)],
+    highest: &[(Quantity, i32)],
 ) -> Result<Rig, StartError> {
     Rig::start(stating(had, stated, highest), ring![SimPlain])
 }
@@ -296,7 +296,7 @@ fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written()
         let mut rig = start_stating(&[Positioning], &[], &[(stated, 100)]).unwrap();
         let refused = Some(Outcome::Rejected(Reason::Axis(refusal)));
         assert_eq!(outcome(&mut rig, MOVE_TO), refused, "{unset}");
-        assert_eq!(rig.command(&setting(unset), Value::Number(5)), Some(Outcome::Applied));
+        assert_eq!(rig.command(&setting(unset), Value::Decimal(5.0)), Some(Outcome::Applied));
         assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied), "{unset}");
     }
 }
@@ -307,8 +307,8 @@ fn an_axis_that_takes_no_moves_has_its_two_settings_read_only() {
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {
         let description = &rig.port.description;
         let target = description.target(&setting(part)).expect("named after the axis");
-        assert_eq!(description.targets[usize::from(target)].kind, TargetKind::NumberIn, "{part}");
-        let written = rig.command(&setting(part), Value::Number(5));
+        assert_eq!(description.targets[usize::from(target)].kind, TargetKind::Measurement, "{part}");
+        let written = rig.command(&setting(part), Value::Decimal(5.0));
         assert_eq!(written, Some(Outcome::Rejected(Reason::ReadOnly)), "{part}");
     }
 }
@@ -328,4 +328,15 @@ fn a_number_held_to_a_quantity_of_an_axis_has_the_limits_the_axis_has_for_it() {
     let beyond = rig.command("WantedSpeed", Value::Number(101));
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
     assert_eq!(rig.command("WantedSpeed", Value::Number(100)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_function_reads_the_move_settings_of_an_axis_that_takes_no_moves() {
+    let mut config = stating(&[Speed], &[], &HIGHEST);
+    let speed = config.decimal_output(&setting(MOVE_SPEED));
+    let seen = config.virtual_signal("SpeedSeen", -1.0).read_only();
+    config.on_cycle("Reads", move |io| io.set(seen, io.read(speed)).unwrap());
+    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    rig.step();
+    assert_eq!(rig.reading("SpeedSeen").value, Value::Measurement(Some(0.0)));
 }

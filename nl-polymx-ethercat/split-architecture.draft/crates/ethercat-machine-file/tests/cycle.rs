@@ -1200,9 +1200,9 @@ fn light_limits(config: Config) -> Limits {
 #[test]
 fn stated_limits_are_described_narrowed_to_what_the_device_declared() {
     let declared = light_limits(devices(CLAMP));
-    let half = declared.max.unwrap() / 2;
+    let half = declared.max.unwrap() / 2.0;
     let stated = Limits {
-        min: declared.min.map(|min| min - 1),
+        min: declared.min.map(|min| min - 1.0),
         max: Some(half),
     };
     assert_eq!(
@@ -1230,7 +1230,7 @@ fn a_command_outside_the_stated_limits_is_rejected_as_out_of_range() {
 fn stated_limits_that_leave_none_of_the_devices_values_are_a_configuration_problem() {
     let declared = light_limits(devices(CLAMP));
     let above = Limits {
-        min: declared.max.map(|max| max + 1),
+        min: declared.max.map(|max| max + 1.0),
         max: None,
     };
     let problems = problems(light_limited(above));
@@ -1409,6 +1409,73 @@ fn a_number_that_starts_outside_its_limits_and_limits_of_another_quantity_are_re
     let mut config = clamp();
     let number = config.virtual_signal("Number", 0).read_only();
     config.limit(number, Quantity::Speed, Limits::between(0, 10));
+    assert_eq!(problems(config).len(), 1);
+}
+
+#[test]
+fn a_virtual_value_with_decimals_is_a_written_one_to_a_client_that_writes_it_and_a_measurement_otherwise() {
+    let mut config = clamp();
+    let given = config.virtual_signal("Given", 1.5).client_writable();
+    let halved = config.virtual_signal("Halved", 0.0).read_only();
+    config.on_cycle("Halve", move |io| io.set(halved, io.read(given) / 2.0).unwrap());
+    let mut rig = Rig::new(config);
+    let description = &rig.port.description;
+    let kind = |name: &str| description.targets[usize::from(description.target(name).unwrap())].kind;
+    assert_eq!((kind("Given"), kind("Halved")), (TargetKind::DecimalOut, TargetKind::Measurement));
+    rig.step();
+    assert_eq!(rig.reading("Halved").value, Value::Measurement(Some(0.75)));
+    let id = rig.send("Given", Value::Decimal(12.5));
+    let to_read_only = rig.send("Halved", Value::Decimal(1.0));
+    rig.step();
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(to_read_only), Some(Outcome::Rejected(Reason::ReadOnly)));
+    assert_eq!(rig.reading("Halved").value, Value::Measurement(Some(6.25)));
+    assert_eq!(rig.changes("Given"), [Value::Decimal(12.5)]);
+}
+
+#[test]
+fn a_value_that_is_no_finite_number_is_rejected_to_a_client_and_refused_to_a_function() {
+    for no_number in [f64::NAN, f64::INFINITY] {
+        let mut config = clamp();
+        // Without limits, so that nothing but the value itself refuses it.
+        let given = config.virtual_signal("Given", 1.5).client_writable();
+        let measured = config.virtual_signal("Measured", 2.5).read_only();
+        let refused = config.virtual_signal("Refused", false).read_only();
+        config.on_cycle("NoNumber", move |io| {
+            io.set(refused, io.set(given, no_number).is_err() && io.set(measured, no_number).is_err());
+        });
+        let mut rig = Rig::new(config);
+        let id = rig.send("Given", Value::Decimal(no_number));
+        rig.steps(2);
+        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::OutOfRange)), "{no_number}");
+        assert_eq!(rig.reading("Refused").value, ON, "{no_number}");
+        assert_eq!(rig.reading("Given").value, Value::Decimal(1.5));
+        assert_eq!(rig.reading("Measured").value, Value::Measurement(Some(2.5)));
+    }
+}
+
+#[test]
+fn a_virtual_value_with_decimals_is_held_to_limits_with_decimals_whoever_writes_it() {
+    let mut config = clamp();
+    let given = config.virtual_signal("Given", 1.5).client_writable();
+    let measured = config.virtual_signal("Measured", 1.5).read_only();
+    config.limit(given, Quantity::Value, Limits::between(0, 37.5));
+    config.limit(measured, Quantity::Value, Limits::between(0, 37.5));
+    let refused = config.virtual_signal("Refused", false).read_only();
+    config.on_cycle("Beyond", move |io| io.set(refused, io.set(measured, 37.6).is_err()));
+    let mut rig = Rig::new(config);
+    let (at, beyond) = (rig.send("Given", Value::Decimal(37.5)), rig.send("Given", Value::Decimal(37.6)));
+    rig.steps(2);
+    assert_eq!(rig.outcome(at), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(rig.reading("Refused").value, ON);
+}
+
+#[test]
+fn a_limit_that_is_no_finite_number_is_reported_at_start() {
+    let mut config = clamp();
+    let given = config.virtual_signal("Given", 0.0).client_writable();
+    config.limit(given, Quantity::Value, Limits::between(0, f64::NAN));
     assert_eq!(problems(config).len(), 1);
 }
 

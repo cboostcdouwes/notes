@@ -196,7 +196,9 @@ pub struct TargetInfo {
 }
 
 pub enum TargetKind {
-    DigitalIn, DigitalOut, Axis, Measurement, SafetyBlock, NumberIn, NumberOut,
+    DigitalIn, DigitalOut, Axis, SafetyBlock,
+    NumberIn, NumberOut,                // a whole number, read or written
+    Measurement, DecimalOut,            // a value with decimals, read or written
 }
 
 pub enum Value {
@@ -206,6 +208,7 @@ pub enum Value {
     Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
     SafetyBlock(BlockStatus),           // its state as the safety logic numbers it, and its diagnosis word
     Number(i32),                        // a terminal's counts, a number a device reports or a virtual signal holds
+    Decimal(f64),                       // a written value with decimals: always there, every change an event
 }
 
 pub struct Command {
@@ -372,8 +375,8 @@ pub enum Quantity {
 
 /// The bounds of one quantity, both included. A side that is `None` is not bounded.
 pub struct Limits {
-    pub min: Option<i64>,
-    pub max: Option<i64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
 }
 ```
 
@@ -382,6 +385,7 @@ pub struct Limits {
 | Digital input or output | None | |
 | Number of a device, read (an analog input's counts) | Its value | What the terminal can measure |
 | Number of a device, written (an analog output's counts) | Its value | What may be commanded |
+| Value with decimals, written (a brightness in percent) | Its value | What may be commanded |
 | Axis | Position, speed, acceleration and torque, each on its own | What may be commanded |
 | Measurement | The measured value | What the sensor can measure |
 
@@ -392,10 +396,11 @@ pub struct Limits {
 
   ```rust
   // Provisional name.
-  config.limit(sled, Quantity::Position, Limits::between(0, 1_200_000));
-  config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400_000) });
+  config.limit(sled, Quantity::Position, Limits::between(0.0, 1_200_000.0));
+  config.limit(sled, Quantity::Speed, Limits { min: None, max: Some(400_000.0) });
   ```
 
+- A value that is not a finite number is rejected in the cycle, whether a client or a function block gives it.
 - The description shows, per quantity, what both sources hold. Limits that leave no value are a problem of the
   configuration, reported before the bus is touched.
 - A driver is told the limits of its targets before the start, in the device's values. A drive's own travel
@@ -798,6 +803,7 @@ impl Config {
     pub fn measurement(&mut self, name: &str) -> Measured;
     pub fn number_input(&mut self, name: &str) -> NumberInput;      // also an analog input's counts
     pub fn number_output(&mut self, name: &str) -> NumberOutput;    // an analog output's counts
+    pub fn decimal_output(&mut self, name: &str) -> DecimalOutput;  // a scaled analog output, a move setting
     pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
 }
 
@@ -819,6 +825,7 @@ impl SequenceIo {
 | Digital output | `bool` | `bool` |
 | Number of a device, read | `Option<i32>` | |
 | Number of a device, written | `i32` | `i32` |
+| Value with decimals, written | `f64` | `f64` |
 | Axis | `Option<AxisReading>`: the whole axis in one read | `AxisCommand` |
 | Measurement | `Option<f64>` | |
 | Virtual signal | its value | a value of its kind |
@@ -971,13 +978,14 @@ partly_under = { from = 500, to = 1200 }     # where the axis is partly under it
 ## 10. Virtual signals
 
 A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
-other, and how two function blocks do. It is on or off, or holds a whole number. Its kind follows from its initial value.
+other, and how two function blocks do. It is on or off, or holds a whole number or a value with decimals. Its kind follows from its
+initial value. One with decimals that only function blocks set is a measurement to a client.
 
 ```rust
 // Settled names: virtual_signal, client_writable. The rest is provisional.
 impl Config {
     pub fn virtual_signal<T: VirtualValue>(&mut self, name: &str, initial: T)
-        -> NewVirtual<'_, T::Handle>;             // T: bool or i32
+        -> NewVirtual<'_, T::Handle>;             // T: bool, i32 or f64
 }
 
 impl<H> NewVirtual<'_, H> {
@@ -1043,12 +1051,12 @@ scale = { device = -8000, units = 1000 }       # negative: the drive counts down
 [signal.VisionLightTop]
 device = 6
 channel = 0
-unit = "‰"
-scale = { device = 32767, units = 1000 }       # the analog terminal's highest count per 1000: per-mille, as in 0.0.5
+unit = "%"
+scale = { device = 32767, units = 100 }        # the analog terminal's highest count is 100 %
 ```
 
-The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))`,
-`config.limit(..)`). A conversion or a limit stated in both places stops the start.
+The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))` for
+an axis, `config.scale("VisionLightTop", ..)` for a device's number, `config.limit(..)`). A conversion or a limit stated in both places stops the start.
 
 There are two conversions. A level takes `Inverted`, or one the machine writes itself. Every numeric value
 takes a **scale**: a number, a measurement, and each amount of an axis (its position, speed, the end of its
@@ -1079,11 +1087,16 @@ pub trait DigitalConversion: Send + 'static {
   move that are read, to a move's position or distance, to a speed to follow and to the two settings of a
   move. Every other command, a stop or a home for instance, reaches the drive as given. A rotary axis has its
   mode beside the scale.
-- **A torque is in percent of rated torque on every axis**, whatever the axis's scale: read with the decimals
-  the drive reports, commanded and limited in whole percent. A driver reports and takes it in steps of 0.1 %.
-- **A number is rounded, a measurement is not.** A scaled sensor reads 123.4. An axis's position, speed and
-  move end are measurements, so they read as decimals; a function block that reads the whole axis gets whole
-  numbers.
+- **A torque is in percent of rated torque on every axis**, whatever the axis's scale: read, commanded
+  and limited with decimals. A driver reports and takes it in steps of 0.1 %.
+- **A device's whole number with a scale is a value with decimals.** One that is written becomes a written
+  value with decimals, one that is only read a measurement; without a scale it stays a whole number. A scale
+  therefore changes a signal's type for every client. A count in which every change matters gets no scale: a
+  function block counts it into a virtual signal. The start refuses a function block that took the signal as
+  a whole number before it got its scale.
+- **What is set is rounded to the nearest device unit**, so it reads back within half a unit of what was set:
+  37.5 % of the light's terminal reads back as 37.5011. A client waits for its command's outcome, not for the
+  same number.
 - **A scale with a negative `device` turns** positions, the speed that is read, a speed to follow and the torque. It does not
   turn what has no direction: the two move settings, the homing speeds, the position window. A homing method's
   sides stay the drive's own.
@@ -1311,10 +1324,10 @@ pub enum AxisCommand {
     Enable,                                // the power stage is off from the start, until this
     Disable,
     Home,
-    MoveTo { position: i32, direction: Option<Direction> },   // at the axis's set speed and acceleration
-    MoveBy { distance: i32 },
-    Speed { speed: i32 },                  // followed until the next one, or a stop
-    Torque { torque: i32 },                // in percent of rated torque, likewise
+    MoveTo { position: f64, direction: Option<Direction> },   // at the axis's set speed and acceleration
+    MoveBy { distance: f64 },
+    Speed { speed: f64 },                  // followed until the next one, or a stop
+    Torque { torque: f64 },                // in percent of rated torque, likewise
     Stop,
     Hold,                                  // brake, and keep the move for a resume
     Resume,
@@ -1338,7 +1351,7 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 | `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
 | `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
 | `referenced` | Level | The axis has its reference; it tells so also while the axis is switched off or in a fault, where the state does not |
-| `move_speed`, `move_acceleration` | Number, written | The two settings of its moves |
+| `move_speed`, `move_acceleration` | Value with decimals, written | The two settings of its moves |
 
 - A client reads or follows what it needs: the state at every change, the position at a rate of its own.
 - A moving axis sends no event per cycle: a measurement's value is read from the state.
@@ -1391,8 +1404,8 @@ let mut config = machine.config(&families);   // configures every axis that has 
 An axis that has a setup in the file is not configured in code as well: the start refuses an axis configured twice.
 
 - **One unit per axis.** Positions are in the conversion's unit, speeds in that per second, accelerations in
-  that per second squared, all whole numbers. The unit is therefore also the resolution: an axis with a value
-  below one unit takes a finer unit. The PolyMX sled is in micrometres for that reason.
+  that per second squared, all with decimals, read and commanded. The conversion rounds to the drive's units,
+  so a driver gets whole numbers (`DriveCommand`). Homing speeds and the position window are whole numbers.
 - **Without a conversion an axis is in its drive's own units.** A machine that wants a device's values as
   they are attaches none. The same holds for every other signal. An axis's torque alone is in percent of
   rated torque on every axis (*Conversions*).
@@ -1628,7 +1641,7 @@ and an output then takes its last commanded level.
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
 | The `Diagnostics` handlers that hold the EtherCrab main device | A client reads and writes a device's objects and its controller's registers only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle (*The gRPC interface*). 0.0.5's diagnostics as a service: TODO |
-| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is an abstraction above the port, in PolyMX's crate, with its offset in the lift's table of the machine file (*The front end*). The lights' per-mille is a scale on their signals (*Conversions*) |
+| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is an abstraction above the port, in PolyMX's crate, with its offset in the lift's table of the machine file (*The front end*). The lights are in percent with decimals, by a scale on their signals (*Conversions*) |
 | The gRPC services and the Python client | First kept as they are, on the new back end; then the new gRPC interface and its Python client (*The front end*, *The gRPC interface*, *Clients that come with the server*) |
 | The light lift's handler refuses a `Disable` while a light moves | What a disable during a move does is a key of the axis's signal, carried out by the cycle (*Axes*) |
 | The debug panel written for PolyMX's services (`client/debug_panel.py`) | The debug panel, a program of its own that works on any machine from its description (*Clients that come with the server*) |

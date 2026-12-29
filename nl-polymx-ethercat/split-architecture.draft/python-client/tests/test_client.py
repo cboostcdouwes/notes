@@ -6,7 +6,7 @@ from importlib.metadata import version
 
 import pytest
 
-from ethercat_machine import INTERFACE_VERSION, MayNotCommand, Rejected, UnknownTarget, axis, connect, pb
+from ethercat_machine import INTERFACE_VERSION, MayNotCommand, NotWhole, Rejected, UnknownTarget, axis, connect, pb
 
 
 @pytest.fixture()
@@ -21,7 +21,7 @@ def targets(machine, kind, **wanted):
             if target.kind == kind and all(getattr(target, field) == value for field, value in wanted.items())]
 
 
-def highest(target) -> int | None:
+def highest(target) -> float | None:
     """The highest value the description allows the target."""
     limits = [limit.max for limit in target.limits
               if limit.quantity == pb.QUANTITY_VALUE and limit.HasField("max")]
@@ -46,8 +46,25 @@ def test_a_set_is_applied_and_read_back(machine):
         assert reading.period >= applied_in
 
 
+def test_a_value_with_decimals_takes_a_whole_number_and_a_float_alike(machine):
+    written = next(target for target in targets(machine, pb.KIND_DECIMAL_OUT)
+                   if (highest(target) or 0) >= 41 and not target.HasField("part_of"))
+    for value in (40, 40.0, 40.5):
+        machine.set(written.name, value)
+        # As close as the device resolves it, which is far finer than this.
+        assert machine.read(written.name)[written.name].value == pytest.approx(value, abs=0.01)
+
+
+def test_a_target_of_whole_numbers_takes_a_whole_float_and_refuses_decimals_before_sending(machine):
+    count = next(target for target in targets(machine, pb.KIND_NUMBER_OUT) if highest(target))
+    # Applied, not rejected as the wrong kind.
+    machine.set(count.name, 1.0)
+    with pytest.raises(NotWhole):
+        machine.set(count.name, 0.5)
+
+
 def test_a_rejection_in_a_group_names_its_command(machine):
-    setting = next(target for target in targets(machine, pb.KIND_NUMBER_OUT) if highest(target))
+    setting = next(target for target in targets(machine, pb.KIND_DECIMAL_OUT) if highest(target))
     most = highest(setting)
     with pytest.raises(Rejected) as rejected:
         machine.command([(setting.name, most), (setting.name, most + 1), (setting.name, most)])
@@ -55,7 +72,7 @@ def test_a_rejection_in_a_group_names_its_command(machine):
     assert rejected.value.reason == "out_of_range"
     assert rejected.value.given
     # The command before the rejected one stays applied.
-    assert machine.read(setting.name)[setting.name].value == most
+    assert machine.read(setting.name)[setting.name].value == pytest.approx(most)
 
 
 def test_a_followed_target_is_told_no_more_often_than_asked(machine):

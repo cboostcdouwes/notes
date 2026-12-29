@@ -7,7 +7,8 @@ use std::time::Duration;
 /// A simulated terminal of one of [`ROWS`]. The outside world sets its input levels.
 pub struct SimTerminal {
     row: &'static Row,
-    /// What the field wiring presents to the input channels.
+    /// What the field wiring presents to the input channels, or the terminal's conditions by
+    /// the bit that reports each.
     pub field_inputs: u8,
 }
 
@@ -54,9 +55,14 @@ impl SimDevice for SimTerminal {
     }
 
     fn exchange(&mut self, _outputs: &[u8], inputs: &mut [u8], _period: Duration) {
-        if self.row.shape == Shape::DigitalIn {
-            let present = (1u16 << self.row.channels) - 1;
-            inputs[0] = self.field_inputs & present as u8;
+        match self.row.shape {
+            Shape::DigitalIn => {
+                let present = (1u16 << self.row.channels) - 1;
+                inputs[0] = self.field_inputs & present as u8;
+            }
+            // The bits without a meaning read 1, as an EL9410 on the bench had them.
+            Shape::Conditions(names) => inputs[0] = self.field_inputs | !0 << names.len(),
+            _ => {}
         }
     }
 }

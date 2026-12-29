@@ -11,9 +11,8 @@ use std::num::{NonZeroI32, NonZeroU32};
 ///
 /// What the device holds is a whole number of its units; what function blocks and clients see
 /// is a value with decimals. A value that is set is rounded to the nearest of the device's
-/// units, so it reads back within half of one of them of what was set. A limit is a whole
-/// number on both sides and rounded to the inside, so that every value within the converted
-/// limits is within the device's.
+/// units, so it reads back within half of one of them of what was set. A limit is
+/// converted as a value is, so every value within the shown limits is within the device's.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scale {
     /// The size of the ratio's first number.
@@ -22,14 +21,6 @@ pub struct Scale {
     /// The ratio's first number is negative: the device counts the other way round.
     reversed: bool,
     unit: String,
-}
-
-/// `value * by / over`, rounded to the nearest and away from zero at a half.
-fn scaled(value: i64, by: i64, over: i64) -> i64 {
-    let product = i128::from(value) * i128::from(by);
-    let nearest = (product.abs() * 2 + i128::from(over)) / (i128::from(over) * 2);
-    let nearest = nearest * product.signum();
-    nearest.clamp(i64::MIN.into(), i64::MAX.into()) as i64
 }
 
 impl Scale {
@@ -84,56 +75,42 @@ impl Scale {
     /// A value with decimals, in the device's units: rounded to the nearest whole one, away
     /// from zero at a half. The caller holds it to what the device's number takes.
     pub(crate) fn decimal_to_device(&self, amount: f64) -> f64 {
-        let device = (amount * self.device as f64 / self.units as f64).round();
-        match self.reversed {
-            true => -device,
-            false => device,
-        }
+        self.turned((amount * self.device as f64 / self.units as f64).round())
     }
 
     /// An amount of the device's units, in units, with its decimals.
     pub(crate) fn measured_from_device(&self, device: f64) -> f64 {
-        let shown = device * self.units as f64 / self.device as f64;
-        match self.reversed {
-            true => -shown,
-            false => shown,
-        }
+        self.turned(device * self.units as f64 / self.device as f64)
     }
 
-    /// The limits in units, from limits in the device's units: rounded to the inside.
+    /// The limits in units, from limits in the device's units.
     pub(crate) fn shown_limits(&self, device: Limits) -> Limits {
-        let inside = |bound: i64, up: bool| {
-            let product = i128::from(bound) * i128::from(self.units);
-            let over = i128::from(self.device);
-            let inside = match up {
-                true => -(-product).div_euclid(over),
-                false => product.div_euclid(over),
-            };
-            inside.clamp(i64::MIN.into(), i64::MAX.into()) as i64
-        };
-        self.turned_limits(Limits {
-            min: device.min.map(|min| inside(min, true)),
-            max: device.max.map(|max| inside(max, false)),
-        })
+        self.converted_limits(device, Self::measured_from_device)
     }
 
     /// The limits in the device's units, from limits stated in units: rounded as a value is,
     /// so that a value at a stated limit is within it.
     pub(crate) fn device_limits(&self, stated: Limits) -> Limits {
-        self.turned_limits(Limits {
-            min: stated.min.map(|min| scaled(min, self.device, self.units)),
-            max: stated.max.map(|max| scaled(max, self.device, self.units)),
-        })
+        self.converted_limits(stated, Self::decimal_to_device)
     }
 
     /// For a device that counts the other way, the lowest is the highest turned round.
-    fn turned_limits(&self, limits: Limits) -> Limits {
+    fn converted_limits(&self, limits: Limits, bound: fn(&Scale, f64) -> f64) -> Limits {
+        let (min, max) = match self.reversed {
+            true => (limits.max, limits.min),
+            false => (limits.min, limits.max),
+        };
+        Limits {
+            min: min.map(|min| bound(self, min)),
+            max: max.map(|max| bound(self, max)),
+        }
+    }
+
+    /// An amount as the device counts it; 0 stays the 0 without a sign.
+    fn turned(&self, amount: f64) -> f64 {
         match self.reversed {
-            true => Limits {
-                min: limits.max.map(i64::saturating_neg),
-                max: limits.min.map(i64::saturating_neg),
-            },
-            false => limits,
+            true => 0.0 - amount,
+            false => amount,
         }
     }
 }
@@ -194,13 +171,13 @@ mod tests {
 
     #[test]
     fn limits_stated_in_units_reach_the_device_multiplied_and_an_open_side_stays_open() {
-        let stated = Limits { min: Some(-2), max: None };
-        assert_eq!(per_unit(1000).device_limits(stated), Limits { min: Some(-2000), max: None });
+        let stated = Limits { min: Some(-2.0), max: None };
+        assert_eq!(per_unit(1000).device_limits(stated), Limits { min: Some(-2000.0), max: None });
     }
 
     #[test]
-    fn the_devices_limits_are_shown_rounded_to_the_inside() {
-        assert_eq!(per_unit(1000).shown_limits(Limits::between(-1500, 2500)), Limits::between(-1, 2));
+    fn the_devices_limits_are_shown_in_units_with_their_decimals() {
+        assert_eq!(per_unit(1000).shown_limits(Limits::between(-1500, 2500)), Limits::between(-1.5, 2.5));
     }
 
     #[test]
@@ -208,8 +185,8 @@ mod tests {
         let reversed = per_unit(-8);
         assert_eq!(reversed.shown_limits(Limits::between(-624_000, 0)), Limits::between(0, 78_000));
         assert_eq!(reversed.device_limits(Limits::between(0, 78_000)), Limits::between(-624_000, 0));
-        let open = Limits { min: Some(-80), max: None };
-        assert_eq!(reversed.shown_limits(open), Limits { min: None, max: Some(10) });
+        let open = Limits { min: Some(-80.0), max: None };
+        assert_eq!(reversed.shown_limits(open), Limits { min: None, max: Some(10.0) });
     }
 
     #[test]
@@ -233,14 +210,14 @@ mod tests {
         #[test]
         fn every_value_within_the_shown_limits_reaches_the_device_within_the_devices_limits(
             scale in ratios(),
-            (low, high) in (-1_000_000i64..=1_000_000, 0i64..=1_000_000),
+            (low, high) in (-1_000_000i32..=1_000_000, 0i32..=1_000_000),
             part in 0.0f64..=1.0,
         ) {
             let device = Limits::between(low, low + high);
             let shown = scale.shown_limits(device);
             let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
-            prop_assume!(min <= max);
-            let value = min as f64 + (max - min) as f64 * part;
+            // To the highest itself, where the last step of the sum may round past it.
+            let value = (min + (max - min) * part).min(max);
             let sent = scale.decimal_to_device(value);
             prop_assert!(device.contains(sent), "{value} reaches the device as {sent}");
         }

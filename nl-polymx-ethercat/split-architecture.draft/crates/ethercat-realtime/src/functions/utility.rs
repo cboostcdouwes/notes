@@ -146,11 +146,10 @@ pub fn collision_protection(
     config: &mut Config,
     name: &str,
     axis: &str,
-    partly_under: RangeInclusive<i32>,
+    partly_under: RangeInclusive<f64>,
     lowers: &str,
     confirms_clear: &str,
 ) -> Virtual {
-    let in_the_stretch = f64::from(*partly_under.start())..=f64::from(*partly_under.end());
     if partly_under.is_empty() {
         config.problem(format_args!(
             "{name}: partly under the actuator from {} to {}: it ends before it starts",
@@ -183,7 +182,7 @@ pub fn collision_protection(
             return match axis.state {
                 AxisState::Moving | AxisState::Homing => Err(axis_moves),
                 _ if !stands_referenced => Err(position_not_known),
-                _ if in_the_stretch.contains(&axis.position) => Err(partly_under_it),
+                _ if partly_under.contains(&axis.position) => Err(partly_under_it),
                 _ => Ok(()),
             };
         }
@@ -284,7 +283,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     let speed: [_; MOVE_PROFILE_CHANGES] =
         std::array::from_fn(|change| of_the_axis(format!("speed_{}", change + 1), Quantity::Speed));
     let count = config.virtual_signal(&format!("{name}.count"), 0).client_writable();
-    config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as i64));
+    config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as f64));
     let signals = MoveProfileSignals {
         moved,
         move_speed: config.decimal_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),

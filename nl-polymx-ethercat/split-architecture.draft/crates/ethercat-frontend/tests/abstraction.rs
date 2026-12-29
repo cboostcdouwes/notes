@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
-const TRAVEL: Limits = Limits { min: Some(0), max: Some(600_000) };
+const TRAVEL: Limits = Limits { min: Some(0.0), max: Some(600_000.0) };
 
 /// Two lights as one axis.
 struct Lift {
@@ -217,8 +217,8 @@ fn lights() -> (Port, CycleThread, SimHandle) {
         let axis = config.axis(light);
         config.configure(axis, AxisSetup::default().homing(homing));
         config.limit(axis, Quantity::Position, TRAVEL);
-        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000) });
-        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000) });
+        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000.0) });
+        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000.0) });
     }
     let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();

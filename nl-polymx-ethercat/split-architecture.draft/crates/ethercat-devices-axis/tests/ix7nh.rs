@@ -42,13 +42,13 @@ const DOOR_STOPS_SLIDE: &str = "DoorStopsSlide";
 
 /// The travel the test machine states for its slide, in millimetres.
 const TRAVEL_MM: Limits = Limits {
-    min: Some(10),
-    max: Some(500),
+    min: Some(10.0),
+    max: Some(500.0),
 };
 
 /// The slide's travel in the drive's units.
 fn travel_uu() -> Limits {
-    let uu = |mm: Option<i64>| mm.map(|mm| mm * i64::from(UU_PER_MM));
+    let uu = |mm: Option<f64>| mm.map(|mm| mm * f64::from(UU_PER_MM));
     Limits {
         min: uu(TRAVEL_MM.min),
         max: uu(TRAVEL_MM.max),
@@ -91,7 +91,7 @@ fn state_speeds(config: &mut Config, per_unit: i64) {
     let slide = config.axis("Slide");
     let up_to = |max: i64| Limits {
         min: None,
-        max: Some(max * per_unit),
+        max: Some((max * per_unit) as f64),
     };
     config.limit(slide, Quantity::Speed, up_to(SPEED_MAX_MM));
     config.limit(slide, Quantity::Acceleration, up_to(ACCELERATION_MAX_MM));
@@ -483,7 +483,7 @@ fn a_travel_that_starts_below_zero_is_written_to_the_drive_as_its_backstop() {
     let mut config = without_travel(SLIDE);
     let slide = config.axis("Slide");
     let lowest = -5 * UU_PER_MM;
-    let travel = Limits::between(lowest.into(), travel_uu().max.unwrap());
+    let travel = Limits::between(lowest, travel_uu().max.unwrap());
     config.limit(slide, Quantity::Position, travel);
     let rig = started_with(config, |_| ());
     let writes = rig.sim.sdo_writes();
@@ -556,7 +556,7 @@ fn the_stopper_is_a_key_of_the_axis_s_signal_and_the_drives_table_refuses_it() {
 
 #[test]
 fn a_stopper_whose_torque_or_hold_time_is_zero_is_refused_before_the_bus_is_touched() {
-    for zeroed in ["torque = 300", "hold_ms = 100"] {
+    for zeroed in ["torque_percent = 30", "hold_ms = 100"] {
         let (key, _) = zeroed.split_once(" = ").unwrap();
         assert!(SLIDE.contains(zeroed));
         let machine = SLIDE.replace(zeroed, &format!("{key} = 0"));
@@ -705,6 +705,22 @@ fn a_method_without_a_stopper_is_written_to_the_drive_and_no_stopper_setting_is(
 }
 
 #[test]
+fn the_stoppers_torque_reaches_the_drive_in_its_steps_with_the_decimal_it_resolves() {
+    for (percent, steps) in [("30", 300), ("12.5", 125)] {
+        assert!(SLIDE.contains("torque_percent = 30"));
+        let machine = SLIDE.replace("torque_percent = 30", &format!("torque_percent = {percent}"));
+        let rig = started_with(homing_by(&machine, INTO_THE_NEGATIVE_STOP), |_| ());
+        assert_eq!(drive(&rig, |drive| drive.u32_object(STOPPER_OBJECTS[0], 0)), steps, "{percent}");
+    }
+}
+
+#[test]
+fn a_stopper_that_states_its_torque_in_the_drives_steps_is_refused() {
+    let in_steps = SLIDE.replace("torque_percent = 30", "torque = 300");
+    refused_before_the_bus(homing_by(&in_steps, INTO_THE_NEGATIVE_STOP));
+}
+
+#[test]
 fn the_homing_and_the_position_window_reach_the_drive_in_its_own_units() {
     let rig = started_with(devices(SLIDE), |_| ());
     let object = |index, sub| drive(&rig, |drive| drive.u32_object(index, sub));
@@ -722,7 +738,7 @@ fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_takes_a_move_to_any_p
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
     let beyond_the_slide = AxisCommand::MoveTo {
-        position: (travel_uu().max.unwrap() * 2) as f64,
+        position: travel_uu().max.unwrap() * 2.0,
         direction: None,
     };
     assert_eq!(command(&mut rig, beyond_the_slide), Some(Outcome::Applied));
@@ -765,7 +781,7 @@ fn the_travel_the_machine_states_in_mm_is_written_to_the_drive_in_its_units_as_t
         let writes = rig.sim.sdo_writes();
         let write = writes.iter().rev().find(|(_, index, at, ..)| (*index, *at) == (0x607D, sub));
         let bytes = &write.expect("the limit was written").3;
-        i64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
+        f64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
     };
     assert_eq!((Some(written(1)), Some(written(2))), (travel_uu().min, travel_uu().max));
 }
@@ -1112,7 +1128,7 @@ fn an_axis_has_the_speed_and_acceleration_of_its_moves_as_parts_that_start_at_th
         let target = description.target(&setting(part)).expect("named after the axis");
         let info = &description.targets[usize::from(target)];
         assert_eq!(info.part_of, Some(slide), "{part}");
-        assert_eq!(info.limits_of(Quantity::Value).and_then(|limits| limits.max), Some(highest));
+        assert_eq!(info.limits_of(Quantity::Value).and_then(|limits| limits.max), Some(highest as f64));
         assert_eq!(i64::from(number(&rig, &setting(part))), highest, "{part}");
     }
 }
@@ -1252,7 +1268,10 @@ fn a_change_is_latched_by_the_drive_two_periods_after_the_reading_shows_the_axis
     let mut rig = with_speed_changes();
     let outcome = move_with_changes(&mut rig, move_to(300, 50), &[(100, 200)]);
     assert_eq!(outcome, Some(Outcome::Applied));
-    rig.step_until("the axis is past the change", 5000, |rig| axis(rig).position >= 100);
+    let position = format!("Slide.{POSITION}");
+    rig.step_until("the axis is past the change", 5000, |rig| {
+        matches!(rig.reading(&position).value, Value::Measurement(Some(at)) if at >= 100.0)
+    });
     let changed_uu = (200 * UU_PER_MM).unsigned_abs();
     let mut periods = 0;
     while drive(&rig, |drive| drive.setpoint_speed_uu()) != Some(changed_uu) {
@@ -1361,7 +1380,7 @@ fn a_speed_change_no_client_gave_a_speed_fits_no_move() {
 fn the_speed_changes_start_without_values_also_where_the_travel_does_not_hold_zero() {
     let mut config = without_travel(SLIDE);
     let slide = config.axis("Slide");
-    let above_zero = Limits::between((5 * UU_PER_MM).into(), travel_uu().max.unwrap());
+    let above_zero = Limits::between(5 * UU_PER_MM, travel_uu().max.unwrap());
     config.limit(slide, Quantity::Position, above_zero);
     move_profile(&mut config, CHANGES, "Slide");
     let rig = started_with(config, |_| ());
@@ -1441,7 +1460,7 @@ fn an_axis_that_passes_two_changes_in_one_period_is_stopped_and_takes_no_move_un
 #[test]
 fn a_change_beyond_the_axis_limits_is_rejected_and_the_move_it_came_with_is_refused() {
     let beyond_the_speed = i32::try_from(SPEED_MAX_MM).unwrap() + 1;
-    let beyond_the_travel = i32::try_from(TRAVEL_MM.max.unwrap()).unwrap() + 1;
+    let beyond_the_travel = TRAVEL_MM.max.unwrap() as i32 + 1;
     for (signal, beyond) in [("speed_1", beyond_the_speed), ("at_1", beyond_the_travel)] {
         let mut rig = with_speed_changes();
         let written = rig.send(&of_the_changes(signal), rig.number_for(&of_the_changes(signal), beyond));
@@ -1833,8 +1852,8 @@ fn without_a_conversion_the_axis_is_described_commanded_and_read_in_the_drives_u
     assert_eq!(slide.unit, None);
     assert_eq!(limits(&rig, Quantity::Position), travel_uu());
     let per_mm = i64::from(UU_PER_MM);
-    assert_eq!(limits(&rig, Quantity::Speed).max, Some(SPEED_MAX_MM * per_mm));
-    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(ACCELERATION_MAX_MM * per_mm));
+    assert_eq!(limits(&rig, Quantity::Speed).max, Some((SPEED_MAX_MM * per_mm) as f64));
+    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some((ACCELERATION_MAX_MM * per_mm) as f64));
 
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
     rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
@@ -1852,8 +1871,8 @@ fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_limits_as_the_m
     let slide = &description.targets[usize::from(description.target("Slide").unwrap())];
     assert_eq!(slide.unit.as_deref(), Some("mm"));
     assert_eq!(limits(&rig, Quantity::Position), TRAVEL_MM);
-    assert_eq!(limits(&rig, Quantity::Speed).max, Some(SPEED_MAX_MM));
-    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(ACCELERATION_MAX_MM));
+    assert_eq!(limits(&rig, Quantity::Speed).max, Some(SPEED_MAX_MM as f64));
+    assert_eq!(limits(&rig, Quantity::Acceleration).max, Some(ACCELERATION_MAX_MM as f64));
 }
 
 #[test]
@@ -2136,7 +2155,7 @@ fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyo
 {
     let mut rig = rotary();
     // The whole turn is the place 0 again; every place before it can be named with decimals.
-    let one_turn = Limits::between(0, i64::from(TURN));
+    let one_turn = Limits::between(0, TURN);
     assert_eq!(limits(&rig, Quantity::Position), one_turn);
     assert_eq!(
         command(&mut rig, move_to(i32::try_from(TURN).unwrap() + 1, 300)),
@@ -2281,7 +2300,7 @@ fn a_speed_or_a_torque_before_homing_is_refused() {
 #[test]
 fn a_speed_beyond_the_speed_limit_is_rejected_as_out_of_range_either_way_round() {
     let mut rig = homed();
-    let limit = i32::try_from(limits(&rig, Quantity::Speed).max.unwrap()).unwrap();
+    let limit = limits(&rig, Quantity::Speed).max.unwrap() as i32;
     for beyond in [limit + 1, -limit - 1] {
         assert_eq!(
             command(&mut rig, speed(beyond)),
@@ -2321,7 +2340,7 @@ fn without_a_stated_torque_limit_the_axis_has_the_drives_maximum_torque_at_power
     let at_power_on = i64::from(SimIx7nh::new().u32_object(0x6072, 0));
     let mut rig = homed();
     let most = at_power_on / TORQUE_STEPS_PER_PERCENT;
-    assert_eq!(limits(&rig, Quantity::Torque), Limits::between(-most, most));
+    assert_eq!(limits(&rig, Quantity::Torque), Limits::between(-most as f64, most as f64));
     assert_eq!(maximum_torque(&rig), at_power_on);
     let most = i32::try_from(most).unwrap();
     for beyond in [most + 1, -most - 1] {
@@ -2334,10 +2353,11 @@ fn without_a_stated_torque_limit_the_axis_has_the_drives_maximum_torque_at_power
 fn a_stated_torque_limit_reaches_the_drive_as_its_maximum_torque_by_its_larger_side() {
     let mut config = devices(SLIDE);
     let slide = config.axis("Slide");
-    let (push, pull) = (120, -50);
+    // With a decimal, which the drive resolves.
+    let (push, pull) = (120.5, -50.0);
     config.limit(slide, Quantity::Torque, Limits::between(pull, push));
     let rig = started_with(config, |_| ());
-    assert_eq!(maximum_torque(&rig), push * TORQUE_STEPS_PER_PERCENT);
+    assert_eq!(maximum_torque(&rig) as f64, push * TORQUE_STEPS_PER_PERCENT as f64);
 }
 
 #[test]
@@ -3123,7 +3143,7 @@ fn a_move_is_refused_where_the_machine_states_no_highest_speed_and_none_was_writ
     config.configure(slide, slide_setup(UU_PER_MM.unsigned_abs()));
     let highest = Limits {
         min: None,
-        max: Some(ACCELERATION_MAX_MM * i64::from(UU_PER_MM)),
+        max: Some((ACCELERATION_MAX_MM * i64::from(UU_PER_MM)) as f64),
     };
     config.limit(slide, Quantity::Acceleration, highest);
     let mut rig = started_with(config, |_| ());

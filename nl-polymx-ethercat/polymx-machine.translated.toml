@@ -219,7 +219,7 @@ at = "negative"
 at_index_pulse = false
 
 [signal.Sled.stopper]
-torque = 1000
+torque_percent = 100.0
 hold_ms = 1000
 
 [signal.Start]
@@ -561,21 +561,21 @@ output = true
 device = 6
 channel = 0
 group = "Vision"
-unit = "‰"
+unit = "%"
 
 [signal.VisionLightTop.scale]
 device = 32767
-units = 1000
+units = 100
 
 [signal.VisionLightSide]
 device = 6
 channel = 1
 group = "Vision"
-unit = "‰"
+unit = "%"
 
 [signal.VisionLightSide.scale]
 device = 32767
-units = 1000
+units = 100
 
 [function.Interlock1]
 type = "mutually_exclusive"

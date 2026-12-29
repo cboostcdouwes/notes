@@ -130,22 +130,30 @@ pub fn homing_method(number: i8) -> HomingMethod {
 }
 
 /// When a stopper homing method counts the stopper as found.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Stopper {
-    /// Torque limit while driving into the stopper (0x2409), unit 0.1% of rated torque.
-    pub torque: u16,
+    /// Torque limit while driving into the stopper (0x2409), in percent of rated torque like
+    /// every torque of the axis, with the decimal the drive resolves.
+    pub torque_percent: f64,
     /// How long the torque is held (0x240A), in milliseconds.
     pub hold_ms: u16,
 }
 
 impl Stopper {
     fn validate(&self) -> Result<(), String> {
-        match self.torque == 0 || self.hold_ms == 0 {
-            true => Err("the stopper's torque and hold_ms must be positive".into()),
+        match self.torque_steps().is_none() || self.hold_ms == 0 {
+            true => Err("the stopper's torque_percent and hold_ms must be positive numbers its objects hold".into()),
             false => Ok(()),
         }
+    }
+
+    /// The torque limit in the steps of the drive's object, 0.1% of rated torque. `None` for
+    /// one that rounds to none or that the object does not hold.
+    fn torque_steps(&self) -> Option<u16> {
+        let steps = (self.torque_percent * 10.0).round();
+        (1.0..=f64::from(u16::MAX)).contains(&steps).then_some(steps as u16)
     }
 }
 
@@ -1034,7 +1042,8 @@ impl Ix7nh {
         let homing = self.reference.ok_or("the axis was not configured before the start")?;
         sdo(bus, 0x6098, 0, homing.method.to_le_bytes())?;
         if let Some(stopper) = homing.stopper {
-            sdo(bus, 0x2409, 0, stopper.torque.to_le_bytes())?;
+            let torque = stopper.torque_steps().ok_or("the stopper has no torque")?;
+            sdo(bus, 0x2409, 0, torque.to_le_bytes())?;
             sdo(bus, 0x240A, 0, stopper.hold_ms.to_le_bytes())?;
         }
         if let Some(acceleration) = homing.acceleration {
@@ -1583,7 +1592,7 @@ impl Device for Ix7nh {
 pub struct Ix7nhFactory;
 
 /// What the table of the drive's one signal states of the axis, beside what every axis's does.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct AxisWiring {
@@ -1624,7 +1633,7 @@ impl Factory for Ix7nhFactory {
             stopper.validate().map_err(|problem| entry.error(problem))?;
         }
         let axis = declare_axis(binder, entry, 1, &faults::ALARMS)?;
-        let most = i64::from(MAXIMUM_TORQUE_AT_POWER_ON);
+        let most = f64::from(MAXIMUM_TORQUE_AT_POWER_ON);
         binder.limit(axis, Quantity::Torque, Limits::between(-most, most));
         for code in CONDITIONS.into_iter().chain(GIVEN_UP) {
             binder.condition_of(axis, code);

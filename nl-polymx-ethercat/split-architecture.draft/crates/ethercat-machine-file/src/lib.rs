@@ -362,7 +362,7 @@ pub struct HeldGuardKeys {
 /// `partly_under = { from = 500, to = 1200 }`, where the axis is partly under it; `lowers`,
 /// the output that lowers the actuator; `confirms_clear`, the input that is on while the
 /// actuator is out of the axis's path.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CollisionProtectionKeys {
     pub axis: String,
@@ -372,11 +372,11 @@ pub struct CollisionProtectionKeys {
 }
 
 /// A stretch of an axis's travel, in the axis's unit, both positions included.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stretch {
-    pub from: i32,
-    pub to: i32,
+    pub from: f64,
+    pub to: f64,
 }
 
 /// The keys of a `move_profile` block: its axis. The speed changes are a client's to give.
@@ -514,8 +514,8 @@ struct LimitKeys {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bounds {
-    min: Option<i64>,
-    max: Option<i64>,
+    min: Option<f64>,
+    max: Option<f64>,
 }
 
 impl LimitKeys {

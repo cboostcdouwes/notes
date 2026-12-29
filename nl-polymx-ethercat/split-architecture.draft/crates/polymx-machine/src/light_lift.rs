@@ -26,7 +26,7 @@ struct LightLiftKeys {
     /// the two homing sensors being mounted each on its own, and is found by moving the
     /// lights one by one.
     #[serde(default)]
-    second_light_higher_by: i32,
+    second_light_higher_by: f64,
 }
 
 /// The lift, its height and the two settings its moves are made at, as the front end's targets
@@ -60,12 +60,12 @@ pub fn light_lift(config: &mut Config, file: &Machine) -> Vec<Box<dyn FrontTarge
 
 /// The heights of the lift at which each light is within its own travel, as the machine
 /// describes the lights: the second light stands `second_higher_by` above the lift's height.
-fn travel(lights: [TargetId; 2], second_higher_by: i32, machine: &Description) -> Limits {
+fn travel(lights: [TargetId; 2], second_higher_by: f64, machine: &Description) -> Limits {
     let of_light = |light: usize| {
         let described = machine.targets.get(usize::from(lights[light]));
         described.and_then(|light| light.limits_of(Quantity::Position)).unwrap_or(Limits::UNBOUNDED)
     };
-    let lowered = |end: Option<i64>| end.map(|end| end - i64::from(second_higher_by));
+    let lowered = |end: Option<f64>| end.map(|end| end - second_higher_by);
     let of_second = of_light(1);
     of_light(0).within(Limits { min: lowered(of_second.min), max: lowered(of_second.max) })
 }
@@ -75,7 +75,7 @@ fn travel(lights: [TargetId; 2], second_higher_by: i32, machine: &Description) -
 /// light's; the second light stands `second_higher_by` above that.
 struct LightLift {
     lights: [TargetId; 2],
-    second_higher_by: i32,
+    second_higher_by: f64,
 }
 
 impl LightLift {
@@ -95,7 +95,7 @@ impl LightLift {
         if !self.travel(machine).contains(height) {
             return Err(Reason::OutOfRange);
         }
-        let second = height + f64::from(self.second_higher_by);
+        let second = height + self.second_higher_by;
         let to = |position| Value::AxisCommand(AxisCommand::MoveTo { position, direction: None });
         Ok(vec![(self.lights[0], to(height)), (self.lights[1], to(second))])
     }
@@ -189,7 +189,7 @@ struct LightLiftHeight {
     lift: TargetId,
     first_position: TargetId,
     lights: [TargetId; 2],
-    second_higher_by: i32,
+    second_higher_by: f64,
 }
 
 impl FrontTarget for LightLiftHeight {

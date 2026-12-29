@@ -403,44 +403,15 @@ so a drive is exchanged for another by editing the machine file.
 
 ## 8. Drivers and the bus
 
-*The device interface* settles how a driver is written and added. The cycle knows no
-device model: what a device's bytes mean is known only to its driver.
+Who writes a driver reads [drivers-and-bus-overview.md](drivers-and-bus-overview.md) next. What everyone needs:
 
-- A **device family** is a crate with a factory for its models, the drivers and their simulated devices (the
-  draft's `ethercat-devices-*` crates). It knows its hardware and nothing of signal names or the machine.
-- The **factory** checks a device's configuration before the bus is touched. It declares one target per
-  signal wired to the device, and returns the driver.
-- A **driver** implements the `Device` trait. Only the cycle thread calls it, so it holds its state without
-  locks:
-
-  | When | What the driver does |
-  |---|---|
-  | Before the bus is touched | Gets what the machine states about each target, and answers what the device can do itself |
-  | During the ring's start | Sets its device up over SDO. It may block here, and only here |
-  | Every cycle | Decodes input bytes to readings, applies commands, encodes output bytes |
-
-- **What the machine states must meet what the drive can do.** A rotary axis, a reference kept without power,
-  the features in use: where the drive cannot do it, the start reports it.
-- **SDO while the cycle runs.** A driver asks without waiting, the mailbox thread carries the transfer out,
-  and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.
-- **Adding a driver changes no code of the generic server.**
-
-**The bus** (*The bus*) is one interface with two implementations: the real ring through EtherCrab, and a
-simulated ring. Nothing outside the real implementation names an EtherCrab type.
-
-- The start is a fixed order: discover the ring (PRE-OP), let the devices configure themselves over SDO, lay
-  out the process image from what they declare, then SAFE-OP and OP. During the start, SDO access may block.
-- The bus states how many devices and how many bytes of process data it carries, and the start refuses a
-  ring that needs more.
-- Each period has one exchange for the whole ring, and it must not allocate. An exchange counts as failed unless
-  every device took part, which the frame's working counter tells.
-- After a cable was out the ring exchanges again by itself, and an output takes its last commanded level without a
-  new command. A device that lost its supply is not set up again: the ring stays failed until the server restarts.
-- The real ring has a thread of its own that sends and receives, with a helper thread of EtherCrab's. Where the
-  machine asks for a realtime priority, the start refuses to run unless the helper has it too.
-- While the cycle runs, SDO goes through a separate mailbox handle, used by the mailbox thread and never by
-  the cycle thread.
-- Distributed clocks are postponed. Adding them changes only the bus and the cycle's wait.
+- **Only its driver knows what a device's bytes mean.** A driver runs on the cycle thread alone, so it needs no
+  locks. Adding one changes no code of the generic server.
+- **What the machine states must meet what the drive can do.** Where the drive cannot, the start reports it.
+- **The bus is one interface with two implementations**: the real ring through EtherCrab, and a simulated ring.
+- **An exchange counts as failed unless every device took part.** After a cable was out the ring exchanges again by
+  itself, and an output takes its last commanded level without a new command. A device that lost its supply is not
+  set up again: the ring stays failed until the server restarts.
 
 **A device's objects and registers, for clients**: read and written only on a server started with a debug flag, so
 not in production. A write to the registers of a device's EEPROM interface is always refused, because it could

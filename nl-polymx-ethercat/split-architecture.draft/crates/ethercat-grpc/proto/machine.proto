@@ -123,11 +123,11 @@ enum AxisFeature {
   AXIS_FEATURE_RELATIVE_POSITIONING = 4;
 }
 
-// The bounds of one quantity, both included. A side that is absent is not bounded.
+// The bounds of one quantity, both included, in the target's unit. A side that is absent is not bounded.
 message Limit {
   Quantity quantity = 1;
-  optional sint64 min = 2;
-  optional sint64 max = 3;
+  optional double min = 2;
+  optional double max = 3;
 }
 
 enum Quantity {

@@ -90,8 +90,8 @@ impl Bench {
             let axis = config.axis(light);
             config.configure(axis, AxisSetup::default().homing(homing));
             config.limit(axis, Quantity::Position, Limits::between(0, 600_000));
-            config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000) });
-            config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000) });
+            config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(40_000.0) });
+            config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(400_000.0) });
         }
         Bench::new(config, ring![SimEcomodul::new()], service, PanelOptions::default())
     }

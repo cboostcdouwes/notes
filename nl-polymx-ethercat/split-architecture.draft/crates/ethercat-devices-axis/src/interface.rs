@@ -15,12 +15,12 @@ use ethercat_realtime::{AxisReading, Binder, DeviceIo, Entry, Local};
 pub(crate) fn declare_axis<W>(
     binder: &mut Binder<W>,
     entry: Entry<W>,
-    lowest_acceleration: i64,
+    lowest_acceleration: u32,
     fault_codes: &'static [(u32, &'static str)],
 ) -> Result<Local, String> {
     let axis = binder.target(entry, TargetKind::Axis, Value::Axis(AxisReading::INITIAL.state))?;
-    let at_least = |min: i64| Limits {
-        min: Some(min),
+    let at_least = |min: u32| Limits {
+        min: Some(min.into()),
         max: None,
     };
     binder.limit(axis, Quantity::Speed, at_least(1));

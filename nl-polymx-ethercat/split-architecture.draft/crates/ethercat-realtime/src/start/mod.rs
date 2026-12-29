@@ -432,7 +432,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         let limits = limits.into_iter().fold(Limits::UNBOUNDED, Limits::within);
         let first_is_within = match record.reading.value {
             Value::Number(first) => first_within.contains(first.into()),
-            Value::Decimal(first) => first_within.contains(first),
+            Value::Decimal(first) | Value::Measurement(Some(first)) => first_within.contains(first),
             _ => true,
         };
         if limits.is_empty() {
@@ -474,20 +474,23 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             }
             let of_axis = kept[axis].limits.iter().filter(|(of, _)| *of == quantity);
             let of_axis = of_axis.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits));
-            // A setting is a number of 32 bits with a sign, and 0 is none.
-            let held = of_axis.within(Limits::between(1, i32::MAX.into()));
+            // The drive's number of a setting has 32 bits with a sign, and 0 is none: the lowest
+            // a setting takes is one of the drive's units.
+            let of_the_drive = [(Quantity::Value, Limits::between(1, i32::MAX))];
+            let of_the_drive = setting.shown_limits(&of_the_drive);
+            let held = of_the_drive.iter().fold(of_axis, |held, (_, limits)| held.within(*limits));
             let limits = kept[part].limits.iter().fold(held, |held, (_, own)| held.within(*own));
             if limits.is_empty() {
                 errors.push(format!("{}: its limits leave no value", targets[part].name));
             }
             let first = match (of_axis.max, limits.max) {
-                (Some(_), Some(highest)) => highest as i32,
-                _ => 0,
+                (Some(_), Some(highest)) => highest,
+                _ => 0.0,
             };
             let limits = vec![(Quantity::Value, limits)];
             // Under the axis's scale a setting takes the scale without its direction.
             let device_limits = setting.device_limits(&limits);
-            let of_device = match setting.to_device(Value::Decimal(first.into()), None) {
+            let of_device = match setting.to_device(Value::Decimal(first), None) {
                 Ok(Value::Number(device)) => device,
                 _ => {
                     errors.push(format!(

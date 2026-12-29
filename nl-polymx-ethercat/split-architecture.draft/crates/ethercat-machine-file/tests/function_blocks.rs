@@ -268,6 +268,8 @@ fn a_fallback_its_output_cannot_take_stops_the_start() {
         "{ Close = 5 }",
         "{ Light = true }",
         "{ Light = 40000 }",
+        // The light takes whole counts.
+        "{ Light = 0.5 }",
         "{ Closed = false }",
         "{ Clsoe = false }",
     ] {
@@ -310,6 +312,17 @@ fn a_fallback_of_a_scaled_output_is_checked_in_the_outputs_unit() {
     let in_volts = "unit = \"V\"\nscale = { device = 3000 }\n";
     assert!(!refused(&fallback(&format!("{{ Light = {DIMMED} }}"))));
     assert!(refused(&dimmed_with_light(in_volts)));
+}
+
+#[test]
+fn a_scaled_output_falls_back_to_a_value_with_decimals_or_a_whole_one() {
+    let in_volts = "unit = \"V\"\nscale = { device = 3000 }\n";
+    for (written, volts) in [("4.5", 4.5), ("4", 4.0)] {
+        let file = fallback(&format!("{{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
+        let mut rig = started(&file);
+        rig.steps(2 * QUIET_PERIODS as usize);
+        assert_eq!(rig.reading("Light").value, Value::Decimal(volts), "{written}");
+    }
 }
 
 #[test]

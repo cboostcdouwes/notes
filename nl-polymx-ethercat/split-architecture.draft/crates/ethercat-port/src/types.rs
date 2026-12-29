@@ -119,14 +119,15 @@ pub enum Quantity {
     Torque,
 }
 
-/// The bounds of one quantity, both included. A side that is `None` is not bounded.
+/// The bounds of one quantity, both included, in the target's unit, with decimals where that
+/// unit has them. A side that is `None` is not bounded.
 ///
 /// On a target that takes commands they bound what is commanded: the cycle rejects a value
 /// outside them as [`Reason::OutOfRange`] before it reaches the device.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limits {
-    pub min: Option<i64>,
-    pub max: Option<i64>,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
 }
 
 impl Limits {
@@ -137,30 +138,30 @@ impl Limits {
         max: None,
     };
 
-    pub fn between(min: i64, max: i64) -> Limits {
+    pub fn between(min: impl Into<f64>, max: impl Into<f64>) -> Limits {
         Limits {
-            min: Some(min),
-            max: Some(max),
+            min: Some(min.into()),
+            max: Some(max.into()),
         }
     }
 
     /// Whether an amount is within them. The amount is compared as it is, decimals included:
     /// 100.4 is above a highest of 100. An amount that is no number is within none.
     pub fn contains(&self, amount: f64) -> bool {
-        let above_the_lowest = self.min.is_none_or(|min| amount >= min as f64);
-        let below_the_highest = self.max.is_none_or(|max| amount <= max as f64);
+        let above_the_lowest = self.min.is_none_or(|min| amount >= min);
+        let below_the_highest = self.max.is_none_or(|max| amount <= max);
         !amount.is_nan() && above_the_lowest && below_the_highest
     }
 
     /// The limits that hold what both hold.
     pub fn within(self, other: Limits) -> Limits {
-        let narrower = |a: Option<i64>, b: Option<i64>, pick: fn(i64, i64) -> i64| match (a, b) {
+        let narrower = |a: Option<f64>, b: Option<f64>, pick: fn(f64, f64) -> f64| match (a, b) {
             (Some(a), Some(b)) => Some(pick(a, b)),
             (one, other) => one.or(other),
         };
         Limits {
-            min: narrower(self.min, other.min, i64::max),
-            max: narrower(self.max, other.max, i64::min),
+            min: narrower(self.min, other.min, f64::max),
+            max: narrower(self.max, other.max, f64::min),
         }
     }
 
@@ -318,7 +319,7 @@ impl Value {
         }
     }
 
-    /// Calls `each` for every quantity this value commands, with the amount as it is commanded:
+    /// Calls `each` for every quantity this value writes, with the amount as it is written:
     /// a number, a value with decimals, the position of an axis's move, and the speed or torque
     /// an axis is to follow. A move by a distance commands no position by itself: where it ends
     /// depends on where the axis is. A speed the axis is to follow counts by its size, either
@@ -336,7 +337,8 @@ impl Value {
                 each(Quantity::Torque, torque);
             }
             Value::Number(number) => each(Quantity::Value, number.into()),
-            Value::Decimal(decimal) => each(Quantity::Value, decimal),
+            // A measurement is written where a virtual signal holds one.
+            Value::Decimal(value) | Value::Measurement(Some(value)) => each(Quantity::Value, value),
             _ => {}
         }
     }
@@ -874,7 +876,7 @@ mod tests {
 
     #[test]
     fn limits_within_others_hold_what_both_hold_and_an_open_side_takes_the_others_bound() {
-        let stated = Limits { min: Some(0), max: None };
+        let stated = Limits { min: Some(0.0), max: None };
         let declared = Limits::between(-10, 10);
         assert_eq!(stated.within(declared), Limits::between(0, 10));
         assert_eq!(declared.within(stated), Limits::between(0, 10));
@@ -884,13 +886,13 @@ mod tests {
     fn limits_whose_lower_bound_is_above_the_upper_are_empty() {
         assert!(Limits::between(5, 10).within(Limits::between(11, 20)).is_empty());
         assert!(!Limits::between(5, 5).is_empty());
-        assert!(!Limits { min: Some(5), max: None }.is_empty());
+        assert!(!Limits { min: Some(5.0), max: None }.is_empty());
     }
 
     #[test]
     fn a_side_without_a_bound_takes_every_amount() {
         let at_least = Limits {
-            min: Some(10),
+            min: Some(10.0),
             max: None,
         };
         assert!(!at_least.contains(9.0));
@@ -907,6 +909,8 @@ mod tests {
 
     #[test]
     fn an_amount_is_held_to_limits_with_its_decimals_and_one_that_is_no_number_to_none() {
+        assert!(Limits::between(0, 37.5).contains(37.5));
+        assert!(!Limits::between(0, 37.5).contains(37.6));
         let limits = Limits::between(0, 100);
         assert!(limits.contains(99.9));
         assert!(!limits.contains(100.4));

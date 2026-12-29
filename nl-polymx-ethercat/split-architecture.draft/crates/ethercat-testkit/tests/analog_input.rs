@@ -3,16 +3,18 @@
 
 use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Signal, SimDevice,
+    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Scale, Signal,
+    SimDevice,
 };
 use ethercat_testkit::{Rig, ring};
+use std::num::NonZeroI32;
 use std::time::Duration;
 
 const MODEL: &str = "GAUGE";
 /// What the gauge can measure, in counts.
 const RANGE: Limits = Limits {
-    min: Some(0),
-    max: Some(10_000),
+    min: Some(0.0),
+    max: Some(10_000.0),
 };
 
 /// One analog input, as two bytes of process data.
@@ -121,4 +123,21 @@ fn an_analog_input_is_described_with_the_range_its_device_states() {
     let level = &description.targets[usize::from(description.target(LEVEL).unwrap())];
     assert_eq!(level.kind, TargetKind::NumberIn);
     assert_eq!(level.limits_of(Quantity::Value), Some(RANGE));
+}
+
+#[test]
+fn an_analog_input_with_a_scale_is_a_measurement_in_its_unit_for_a_client_and_a_function() {
+    let mut config = Config::new("gauge", Duration::from_millis(1));
+    config.device(0, MODEL, GaugeFactory, (), vec![Signal::new(LEVEL, ())]);
+    config.scale(LEVEL, Scale::new(NonZeroI32::new(1000).unwrap(), "bar"));
+    let level = config.measurement(LEVEL);
+    let seen = config.virtual_signal(SEEN, false).read_only();
+    config.on_cycle(SEEN, move |io| io.set(seen, io.read(level) == Some(1.234)));
+    let mut rig = Rig::new(config, ring![SimGauge { counts: MARK }]);
+    let description = &rig.port.description;
+    let described = &description.targets[usize::from(description.target(LEVEL).unwrap())];
+    assert_eq!((described.kind, described.unit.as_deref()), (TargetKind::Measurement, Some("bar")));
+    rig.step();
+    assert_eq!(rig.reading(LEVEL).value, Value::Measurement(Some(1.234)));
+    assert_eq!(rig.reading(SEEN).value, Value::Digital(true));
 }

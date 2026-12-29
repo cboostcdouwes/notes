@@ -569,9 +569,8 @@ impl Config {
     /// the cycle rejects a command or a function's set outside them. For a device's signal
     /// they narrow what its driver declared, and the driver gets them in the device's values,
     /// for a backstop of its own. A virtual signal that holds a number takes limits of its
-    /// value ([`Quantity::Value`]); its first value has to be within them. Limits are whole
-    /// numbers in the signal's unit, also of a value with decimals, which is compared with
-    /// them as it is.
+    /// value ([`Quantity::Value`]); its first value has to be within them. Limits are
+    /// in the signal's unit and may have decimals; a value is compared with them as it is.
     pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: Limits) {
         self.state_limits(handle.target(), quantity, limits);
     }
@@ -603,6 +602,10 @@ impl Config {
         if self.stated.iter().any(|(of, what, _)| (*of, *what) == (target, quantity)) {
             self.errors
                 .push(format!("{name}: limits of its {quantity:?} are stated twice"));
+            return;
+        }
+        if [limits.min, limits.max].into_iter().flatten().any(|bound| !bound.is_finite()) {
+            self.errors.push(format!("{name}: a limit of its {quantity:?} is no finite number"));
             return;
         }
         self.stated.push((target, quantity, limits));

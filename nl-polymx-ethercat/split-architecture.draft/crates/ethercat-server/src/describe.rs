@@ -37,8 +37,13 @@ fn kind(of: TargetKind) -> &'static str {
     }
 }
 
+/// A bound with as many decimals as it has, three at most.
+fn bound(of: f64) -> f64 {
+    (of * 1000.0).round() / 1000.0
+}
+
 fn bounds(limits: Limits) -> String {
-    match (limits.min, limits.max) {
+    match (limits.min.map(bound), limits.max.map(bound)) {
         (Some(min), Some(max)) => format!("{min} to {max}"),
         (Some(min), None) => format!("from {min}"),
         (None, Some(max)) => format!("up to {max}"),

@@ -22,4 +22,4 @@ channel = 0
 [signal.Slide]
 device = 2
 kind = "axis"
-stopper = { torque = 300, hold_ms = 100 }
+stopper = { torque_percent = 30, hold_ms = 100 }

@@ -234,8 +234,8 @@ fn home_sled(rig: &mut Rig) {
         axis(rig, SLED).state == AxisState::Idle
     });
     // The sled's moves in these tests: 200 mm/s, 1000 mm/s².
-    for (part, rate) in [(MOVE_SPEED, 200_000), (MOVE_ACCELERATION, 1_000_000)] {
-        let written = rig.command(&format!("{SLED}.{part}"), Value::Number(rate));
+    for (part, rate) in [(MOVE_SPEED, 200_000.0), (MOVE_ACCELERATION, 1_000_000.0)] {
+        let written = rig.command(&format!("{SLED}.{part}"), Value::Decimal(rate));
         assert_eq!(written, Some(Outcome::Applied), "{part}");
     }
 }
@@ -297,9 +297,9 @@ fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_t
     assert!(!drive.contains_key("uu_per_mm"));
     assert_eq!(
         sled.limits_of(Quantity::Position),
-        Some(Limits::between(source("safety_margin_mm") * um, source("max_travel_mm") * um))
+        Some(Limits::between((source("safety_margin_mm") * um) as f64, (source("max_travel_mm") * um) as f64))
     );
-    let highest = |key: &str| Limits { min: None, max: Some(source(key) * um / per_mm) };
+    let highest = |key: &str| Limits { min: None, max: Some((source(key) * um / per_mm) as f64) };
     assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
     assert_eq!(sled.limits_of(Quantity::Acceleration), Some(highest("accel_max_uu")));
     assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
@@ -347,7 +347,7 @@ fn a_lights_height_is_stated_in_micrometres_upwards_on_a_drive_that_counts_downw
         let per_revolution = of_device(-source("increments_per_revolution"));
         let scale = Scale::ratio(per_revolution, count(source("um_per_revolution")), "um");
         assert_eq!(light.scale, Some(scale));
-        let heights = Limits::between(source("min_above_home_um"), source("max_above_home_um"));
+        let heights = Limits::between(source("min_above_home_um") as f64, source("max_above_home_um") as f64);
         assert_eq!(light.limits_of(Quantity::Position), Some(heights));
     }
 }
@@ -408,7 +408,7 @@ fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowl
     home_sled(&mut rig);
     // In millimetres and millimetres per second; the sled itself is in micrometres.
     let (fast, slow, slow_from, fast_from, end) = (1000, 480, 120, 950, 1206);
-    let um = |mm: i32| Value::Number(mm * 1000);
+    let um = |mm: i32| Value::Decimal(f64::from(mm) * 1000.0);
     let changes = [("at_1", slow_from), ("speed_1", slow), ("at_2", fast_from), ("speed_2", fast)];
     for (signal, mm) in changes {
         rig.send(&format!("{SLED_PROFILE}.{signal}"), um(mm));
@@ -924,7 +924,15 @@ fn quiet_periods() -> usize {
     quiet_us.div_ceil(PERIOD_US) as usize
 }
 
-/// The outputs 0.0.5 supervises, each with its fallback as 0.0.5's file writes it. Where the
+#[test]
+fn the_sleds_stopper_torque_is_the_percent_that_0_0_5_states_in_tenths() {
+    let axis: toml::Table = read("axis.toml").parse().unwrap();
+    let file: toml::Table = machine_file().parse().unwrap();
+    let percent = file["signal"][SLED]["stopper"]["torque_percent"].as_float().unwrap();
+    assert_eq!(percent * 10.0, axis["homing"]["stopper_torque"].as_integer().unwrap() as f64);
+}
+
+/// The outputs 0.0.5 supervises, each with the fallback 0.0.5's file writes. Where the
 /// file writes none, 0.0.5 switches a level off and takes an analog output to zero
 /// (`server/lib/src/machine.rs`, `de_energised` and `dark`).
 fn supervised_in_0_0_5() -> Vec<(String, toml::Value)> {
@@ -934,6 +942,11 @@ fn supervised_in_0_0_5() -> Vec<(String, toml::Value)> {
         for (name, output) in source[section].as_table().unwrap() {
             if output.get("supervised").and_then(toml::Value::as_bool) == Some(true) {
                 let fallback = output.get("fallback").cloned().unwrap_or(unwritten.clone());
+                // An analog output's is in per-mille there and in percent here.
+                let fallback = match fallback.as_integer() {
+                    Some(per_mille) => toml::Value::Float(per_mille as f64 / 10.0),
+                    None => fallback,
+                };
                 supervised.push((name.clone(), fallback));
             }
         }
@@ -1030,7 +1043,7 @@ fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
     rig.send(SLED, Value::AxisCommand(AxisCommand::Home));
     alive_until(&mut rig, "the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
     // 200 mm/s: the stroke takes far longer than the heartbeat may stay away.
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Number(200_000));
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(200_000.0));
     let far_mm = 1000;
     rig.send(SLED, Value::AxisCommand(sled_to(far_mm)));
     alive_until(&mut rig, "the sled moves", 50, |rig| axis(rig, SLED).state == AxisState::Moving);
@@ -1071,7 +1084,7 @@ fn an_analog_output_is_commanded_in_percent_of_its_terminals_whole_range_of_coun
         };
         let described = &rig.port.description.targets[usize::from(rig.port.description.target(name).unwrap())];
         assert_eq!(described.kind, TargetKind::DecimalOut, "{name}");
-        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(0, FULL_SCALE_PERCENT.into())), "{name}");
+        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(0, FULL_SCALE_PERCENT)), "{name}");
         assert!(described.unit.is_some(), "{name}");
 
         let full = f64::from(FULL_SCALE_PERCENT);
@@ -1189,17 +1202,18 @@ impl WithTheLift {
         stands && LIGHTS.map(|light| self.height(light)) == of_lights.map(Some)
     }
 
-    /// What a number target reads.
-    fn number(&self, name: &str) -> i32 {
+    /// What a written value with decimals reads.
+    fn decimal(&self, name: &str) -> f64 {
         match self.client.read(self.target(name)).map(|reading| reading.value) {
-            Some(Value::Number(number)) => number,
+            Some(Value::Decimal(decimal)) => decimal,
             other => panic!("{name} reads {other:?}"),
         }
     }
 
-    /// What came of writing a number, also where the lift's own check refuses it at once.
-    async fn written(&mut self, name: &str, number: i32) -> Outcome {
-        let of = match self.client.command(self.target(name), Value::Number(number)).await {
+    /// What came of writing a value with decimals, also where the lift's own check refuses it
+    /// at once.
+    async fn written(&mut self, name: &str, value: f64) -> Outcome {
+        let of = match self.client.command(self.target(name), Value::Decimal(value)).await {
             Ok(id) => id,
             Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
             Err(other) => panic!("{other}"),
@@ -1263,8 +1277,8 @@ async fn the_light_lifts_travel_is_the_heights_at_which_each_light_is_within_its
     let machine = with_the_lift();
     let [first, second] = LIGHTS.map(|light| machine.described(light).limits_of(Quantity::Position).unwrap());
     // The second light stands higher than the lift's height by what 0.0.5's file says.
-    let higher_by = i64::from(second_light_higher_by());
-    assert_ne!(higher_by, 0, "0.0.5's file offsets the lights");
+    let higher_by = f64::from(second_light_higher_by());
+    assert_ne!(higher_by, 0.0, "0.0.5's file offsets the lights");
     let of_second = Limits { min: second.min.map(|end| end - higher_by), max: second.max.map(|end| end - higher_by) };
     assert_eq!(machine.travel(), first.within(of_second));
     assert!(machine.travel().max.is_some());
@@ -1325,12 +1339,12 @@ async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
     for setting in MOVE_SETTINGS {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
         let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
-        let wanted = i32::try_from(highest / 2).unwrap();
-        assert_ne!(machine.number(&format!("{}.{setting}", LIGHTS[0])), wanted);
+        let wanted = highest / 2.0;
+        assert_ne!(machine.decimal(&format!("{}.{setting}", LIGHTS[0])), wanted);
         assert_eq!(machine.written(&of_lift, wanted).await, Outcome::Applied, "{setting}");
-        machine.until("the lift reads the setting", |machine| machine.number(&of_lift) == wanted);
+        machine.until("the lift reads the setting", |machine| machine.decimal(&of_lift) == wanted);
         for light in LIGHTS {
-            assert_eq!(machine.number(&format!("{light}.{setting}")), wanted, "{light}.{setting}");
+            assert_eq!(machine.decimal(&format!("{light}.{setting}")), wanted, "{light}.{setting}");
         }
     }
     machine.stop();
@@ -1341,12 +1355,12 @@ async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_writte
     let mut machine = with_the_lift();
     for setting in MOVE_SETTINGS {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
-        let stood = LIGHTS.map(|light| machine.number(&format!("{light}.{setting}")));
+        let stood = LIGHTS.map(|light| machine.decimal(&format!("{light}.{setting}")));
         let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
-        let above = i32::try_from(highest + 1).unwrap();
+        let above = highest + 0.5;
         assert_eq!(machine.written(&of_lift, above).await, Outcome::Rejected(Reason::OutOfRange), "{setting}");
         std::thread::sleep(5 * machine.clients.description().period);
-        assert_eq!(LIGHTS.map(|light| machine.number(&format!("{light}.{setting}"))), stood, "{setting}");
+        assert_eq!(LIGHTS.map(|light| machine.decimal(&format!("{light}.{setting}"))), stood, "{setting}");
     }
     machine.stop();
 }
@@ -1387,7 +1401,7 @@ async fn a_move_by_a_distance_is_no_command_of_the_light_lift_and_no_light_moves
 async fn a_height_outside_the_light_lifts_travel_is_refused_and_no_light_moves() {
     let mut machine = with_the_lift().homed().await;
     let stood_at = LIGHTS.map(|light| machine.height(light));
-    let above = i32::try_from(machine.travel().max.unwrap()).unwrap() + 1;
+    let above = machine.travel().max.unwrap() as i32 + 1;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(above)).await, Outcome::Rejected(Reason::OutOfRange));
     std::thread::sleep(5 * machine.clients.description().period);
     assert_eq!(machine.state(LIGHT_LIFT), AxisState::Idle);
@@ -1417,7 +1431,7 @@ async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped
     let mut machine = with_the_lift().homed().await;
     assert_eq!(machine.outcome(LIGHTS[1], AxisCommand::Disable).await, Outcome::Applied);
     machine.until("the second light is off", |machine| machine.state(LIGHTS[1]) == AxisState::Disabled);
-    let top = i32::try_from(machine.travel().max.unwrap()).unwrap();
+    let top = machine.travel().max.unwrap() as i32;
     let stood_at = machine.height(LIGHTS[0]);
     let not_enabled = Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled));
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(top)).await, not_enabled);

@@ -68,8 +68,7 @@ Nothing open.
 - A test helper in `ethercat-frontend/tests/abstraction.rs` waits without a bound, so a drive that never
   leaves a state hangs the suite where it should fail.
 - The ECOMODUL declares no torque limit and writes no maximum current.
-- The iX7NH's `stopper.torque` is still in steps of 0.1 % beside a torque in percent; its limit switches
-  are keys of the drive's table where the ECOMODUL's are on the axis's signal.
+- The iX7NH's limit switches are keys of the drive's table where the ECOMODUL's are on the axis's signal.
 - A drive that picks the way round by an object of its own (CiA 402's positioning option code 0x60F2, from
   the standard, seen on no drive) needs the direction itself. Today the cycle makes the way round into the
   position the drive counts to, and no driver can ask for the direction.
@@ -115,8 +114,8 @@ declares.
   sled, standing on a limit after homing into the stopper, takes a move away from it, and that the drive
   raises no warning.
 - That either drive keeps counting through a disable and through safe torque off (`keeps_reference`).
-- The held fault reset on a drive: that it clears the lights' drive's fault every time (2 of 2 measured with
-  0.0.5), and that the sled's drive is not disturbed by a bit held one period past its fault.
+- The held fault reset with the draft's driver. On the lights' drive the behaviour is verified on the machine
+  with a copy of the 0.0.5 server (you, 2026-12-29); the sled's drive was not measured.
 - The sled drive's encoder output, to which the laser scanner is wired ("it is very important", you,
   2026-12-23): that the software reset makes a saved value active, and what the drive's side of the ring does
   meanwhile. A changed modulo setting goes the same way.
@@ -187,8 +186,8 @@ Listed for you on 2026-12-17, none asked for:
 
 - **Open, for later**: what a full events queue triggers beyond the log line that is built. You, 2026-12-23:
   the fallback "will have to be designed later".
-- **Postponed** (2026-12-22): a virtual signal that holds a measurement. A measurement that clients write
-  also needs a new kind of target, which is what an analog output with decimals would take.
+- **To know**: there is no scaled whole number; a scale makes a value with decimals (you, 2026-12-29). A light
+  value written for the old per-mille is not caught up to 100: 50 meant 5 % and now means 50 %.
 - **Postponed with the distributed clocks**: terminals that stamp several edges per period (EL1258, EL1259,
   EL2258). `Event`'s values can take a field for an edge's time later. For when it is built: a driver must be
   able to report an edge itself (a pulse within one period leaves the compared value unchanged), and
@@ -251,19 +250,30 @@ The design run's log is `frontend.md`.
 - **Not verified on the rig**: the EEPROM time limit of 200 ms at the ring's start, taken from a review
   session's measurement under load (10 of 189 starts failed with EtherCrab's default of 10 ms, 0 of 181
   with 200 ms).
-- **Decided** (you, 2026-12-29): after a recovery an output takes its last commanded level again without a
-  new command ("it seems to be the most sensible behavior to me"). It is what the draft does.
+- **Being designed**, `failure-fallback.md`: what the machine does after a lasting failure of the ring or the
+  server. Decided for it (you, 2026-12-29): when control returns, nothing switches on or moves until a new
+  command for it. The draft still sends the last commanded levels again.
 - **Not verified on the rig**: the working-counter check. On the bench (EK1100, EL9410, EL2008, 2026-12-29)
   the draft counted every exchange as failed from the moment the EL2008 dropped off, rejected all 79
   commands after it, and stayed failed with the power back until a new start. A terminal that returns waits
   for a restart of the server (you, 2026-12-29). A coupler without process data that goes silent adds
   nothing to the counter; the terminals behind it show it.
+- **Open** (your suggestion, passed on by the bench session on 2026-12-29): say clearly that a terminal was
+  lost and the server needs a restart; clients see only `NotExchanging`, as for a pulled cable. The bus
+  already tells the two apart (`ExchangeError`: no frame comes back, or frames come back incomplete).
+  Proposed, not decided: one more level among the cycle's own targets, `bus.device_lost`, raised once
+  exchanges have come back incomplete for a second without a break and lowered by a whole exchange, and one
+  log line when it is raised that says a restart is needed.
 - **Open, found on the bench** (same session): a device whose output watchdog expired, after the server was
   paused for 300 ms, stays in OP, so nothing but the overruns shows that its outputs were off for a while.
   - **Decided, not built** (you, 2026-12-29): the cycle raises an error when it missed more than a certain
     number of periods in a row.
   - **Open**: that number, and how the error is raised and handled. The EL2008's watchdog takes 100 ms, so
     at 1 ms a number below 100 raises it for every stall that lets the watchdog expire.
+    Without a link each exchange waits about 30 ms for its frame (seen on the bench, 2026-12-29), so at 1 ms
+    a number below about 30 also raises it for a pulled cable, beside the failed exchange.
+- **Open, small**: `what_proc_tells_of_a_thread_...` (`ethercat-realtime/src/runtime/priority.rs`) fails in 2 to 5
+  of 60 runs: it looks through `/proc` once, where the start's own check looks again.
 - **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
   `ethercat-frontend/tests/abstraction.rs` (`when_one_part_is_rejected_...`) and two in
   `ethercat-machine-file/tests/runtime.rs` with upper bounds on real time. The tests of the cycle's times no

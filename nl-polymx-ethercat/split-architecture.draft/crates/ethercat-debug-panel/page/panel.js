@@ -256,12 +256,14 @@ const notCarriedOut = el('div', { class: 'not-carried-out', role: 'status', hidd
 // ---- moving an axis by pointing at where it is to go ----
 
 const moveTo = (axis, position, feedback) =>
-  give([{ target: axis.name, value: { axis_command: { move_to: { position } } } }], feedback, `${axis.name} ← move to ${whole(position)}`);
+  give([{ target: axis.name, value: { axis_command: { move_to: { position } } } }], feedback, `${axis.name} ← move to ${measured(position)}`);
 
 /** A position along a travel as a round number, as fine as one pixel of the travel tells apart, within the limits. */
 function neat(position, perPixel, limits) {
-  const fine = perPixel > 1 && Number.isFinite(perPixel) ? 10 ** Math.floor(Math.log10(perPixel)) : 1;
-  return Math.min(limits.max, Math.max(limits.min, Math.round(position / fine) * fine));
+  const fine = perPixel > 0 && Number.isFinite(perPixel) ? 10 ** Math.floor(Math.log10(perPixel)) : 1;
+  // The digits a product of a power of ten leaves behind are cut off.
+  const round = Number((Math.round(position / fine) * fine).toPrecision(12));
+  return Math.min(limits.max, Math.max(limits.min, round));
 }
 
 /** The position a held pointer aims at, shown at the pointer. */
@@ -287,7 +289,7 @@ function pointsTo(handle, axis, clickWithin, begin) {
       if (!dragged) return null;
       const to = press.place(event);
       aimedAt.hidden = false;
-      aimedAt.textContent = [whole(to), axis.unit].filter(Boolean).join(' ');
+      aimedAt.textContent = [measured(to), axis.unit].filter(Boolean).join(' ');
       aimedAt.style.left = `${event.clientX}px`;
       aimedAt.style.top = `${event.clientY}px`;
       press.show?.(to);
@@ -427,8 +429,8 @@ function widgetOwner(target) {
 
 function limitsHint(limits) {
   if (!limits || (limits.min === null && limits.max === null)) return null;
-  const low = limits.min === null ? '−∞' : whole(limits.min);
-  const high = limits.max === null ? '∞' : whole(limits.max);
+  const low = limits.min === null ? '−∞' : measured(limits.min);
+  const high = limits.max === null ? '∞' : measured(limits.max);
   return `${low} … ${high}`;
 }
 
@@ -707,8 +709,8 @@ function axisWidget(scoped, axis) {
   const moves = axis.features.includes('positioning');
   // An end of the travel, as the limit the machine states: where the axis can be moved, a press moves it there.
   const toEnd = (limit, called) => (moves && may
-    ? el('button', { class: 'btn quiet small', type: 'button', text: limit === 'min' ? `⇤ ${whole(travel.min)}` : `${whole(travel.max)} ⇥`, title: `Move to the ${called} of its travel`, onclick: () => moveTo(axis, travel[limit], feedback) })
-    : el('span', { text: whole(travel[limit]) }));
+    ? el('button', { class: 'btn quiet small', type: 'button', text: limit === 'min' ? `⇤ ${measured(travel.min)}` : `${measured(travel.max)} ⇥`, title: `Move to the ${called} of its travel`, onclick: () => moveTo(axis, travel[limit], feedback) })
+    : el('span', { text: measured(travel[limit]) }));
   const track = el('div', { class: 'travel-bar', role: 'img', 'aria-label': `Where ${axis.name} is in its travel` }, fill, at, end);
   const bar = hasTravel && position ? el('div', { class: 'travel' }, track,
     el('div', { class: 'travel-scale' }, toEnd('min', 'start'), el('span', { text: `travel, ${axis.unit ?? 'in the drive\'s units'}` }), toEnd('max', 'end'))) : null;
@@ -742,7 +744,7 @@ function axisWidget(scoped, axis) {
       position && readout(scoped, 'position', position), the('speed') && readout(scoped, 'speed', the('speed')),
       the('torque') && readout(scoped, 'torque', the('torque'))));
 
-  const to = numberField(travel, `A position for ${axis.name}`);
+  const to = numberField(travel, `A position for ${axis.name}`, true);
   to.placeholder = limitsHint(travel) ?? 'position';
   const go = el('button', { class: 'btn primary', type: 'button', text: 'Move to', disabled: !may });
   giving(to, go, feedback, (number) => moveTo(axis, number, feedback));
@@ -757,7 +759,7 @@ function axisWidget(scoped, axis) {
       feedback: () => feedback,
     }));
   }
-  const step = el('input', { class: 'num narrow', type: 'number', min: 1, step: 1, value: Math.max(1, 10 ** Math.floor(Math.log10(span / 20))), 'aria-label': `The size of a step of ${axis.name}` });
+  const step = el('input', { class: 'num narrow', type: 'number', min: 0, step: 'any', value: Number((10 ** Math.floor(Math.log10(span / 20))).toPrecision(12)), 'aria-label': `The size of a step of ${axis.name}` });
   // A step is a move to a position the page works out, since an axis need not take a move by
   // a distance: that far from where the axis's move ends, or from where the axis stands where
   // it has no such end.
@@ -765,10 +767,11 @@ function axisWidget(scoped, axis) {
   const by = (sign) => el('button', {
     class: 'btn', type: 'button', text: sign > 0 ? '+ step' : '− step', disabled: !may,
     onclick: () => {
-      const distance = sign * Math.max(1, Math.round(Number(step.value) || 1));
+      const distance = sign * Math.abs(Number(step.value));
       const from = measuredNow(the('move_end')) ?? measuredNow(position);
-      if (from === null) show(feedback, 'failed', '✗ where the axis is is not known');
-      else moveTo(axis, Math.round(from) + distance, feedback);
+      if (!distance) show(feedback, 'not_given', '✗ not sent: type the size of a step first');
+      else if (from === null) show(feedback, 'failed', '✗ where the axis is is not known');
+      else moveTo(axis, from + distance, feedback);
     },
   });
   const setting = (key, label) => {
@@ -783,10 +786,10 @@ function axisWidget(scoped, axis) {
     return el('div', { class: 'row setting' }, el('label', { text: label }), liveValue(scoped, target), field, set);
   };
   const following = (key, label, limits) => {
-    const field = numberField(null, `${label} for ${axis.name} to follow`);
-    field.placeholder = limits?.max ? `± ${whole(limits.max)}` : label;
+    const field = numberField(null, `${label} for ${axis.name} to follow`, true);
+    field.placeholder = limits?.max ? `± ${measured(limits.max)}` : label;
     const follow = el('button', { class: 'btn small', type: 'button', text: `Follow ${label}`, disabled: !may });
-    giving(field, follow, feedback, (number) => give([{ target: axis.name, value: { axis_command: { [key]: number } } }], feedback, `${axis.name} ← follow ${label} ${whole(number)}`));
+    giving(field, follow, feedback, (number) => give([{ target: axis.name, value: { axis_command: { [key]: number } } }], feedback, `${axis.name} ← follow ${label} ${measured(number)}`));
     return el('div', { class: 'row' }, field, follow);
   };
 

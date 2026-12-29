@@ -95,7 +95,7 @@
 - [x] The built decisions are in the settled document: sections 13 and 14 (2026-12-22)
 - [ ] Keep [design-history.md](design-history.md) current: a row for every solution designed, changed or dropped
 - [ ] Keep [redesign-fixes.md](redesign-fixes.md) current: a row for every problem of 0.0.5 the split design fixes
-- [ ] Keep [architecture-overview.md](architecture-overview.md) current after each design change; its last check date is at its end
+- [ ] Keep [architecture-overview.md](architecture-overview.md) and [drivers-and-bus-overview.md](drivers-and-bus-overview.md) current after each design change; its last check date is at its end
 
 ## JAT ECOMODUL axis ([HANDOFF.md](ecomodul/HANDOFF.md))
 
@@ -185,4 +185,6 @@
 - [ ] After the rig test of the ECOMODUL's Quick Stop: hold as a stated feature of an axis, left out by the lights' driver (you, 2026-12-29)
 - [x] The fault reset is held until the drive leaves its fault, up to a time limit; the EEPROM time limit is 200 ms (2026-12-29)
 - [ ] iX7NH on the rig: how long its fault reset must be held (0.0.5 sends one 10 ms cycle; the ECOMODUL needed 40 ms, fix/lift-fault-reset). Untried method, needs approval: safety circuit open, set bit 14 of 0x2034 over SDO (an open circuit then raises AL-17), restore the original value, time the reset; no motion, never send "save" (0x1010), about 100 trials (each alarm is an EEPROM write)
-- [ ] Being built (you, 2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
+- [x] Built (2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
+- [ ] **Next** (you, 2026-12-29: "the biggest unknown"): what the server does about lasting failures, one design for failed exchanges, missed periods and a lost terminal; design research offered. Part of it: how a lost terminal is told apart from a pulled cable (proposal: the level `bus.device_lost` and a log line), and the limit and effect of the missed-periods error; both in `server-architecture.unsettled.md` section 8
+- [ ] Review of the draft (`split-architecture.review.md`, 2026-12-29): 13 findings to fix before the machine; finding 11 (EEPROM limit) is done, finding 1 is the topic of `failure-fallback.md`

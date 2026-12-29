@@ -34,8 +34,8 @@ fn families() -> Families {
 
 /// The travel the test machine states for each of its lights, in increments.
 const TRAVEL: Limits = Limits {
-    min: Some(0),
-    max: Some(600_000),
+    min: Some(0.0),
+    max: Some(600_000.0),
 };
 
 /// The speed and the acceleration the test machine states as the highest of each of its lights,
@@ -77,7 +77,7 @@ fn state_speeds(config: &mut Config, axis: &str, per_unit: (i64, i64)) {
     let axis = config.axis(axis);
     let up_to = |max: u32| Limits {
         min: None,
-        max: Some(i64::from(max) * per_unit.0 / per_unit.1),
+        max: Some((i64::from(max) * per_unit.0 / per_unit.1) as f64),
     };
     config.limit(axis, Quantity::Speed, up_to(SPEED));
     config.limit(axis, Quantity::Acceleration, up_to(ACCELERATION));
@@ -165,7 +165,7 @@ fn move_to(position: i32) -> AxisCommand {
 /// Writes one of an axis's two settings.
 fn set(rig: &mut Rig, axis: usize, part: &str, number: u32) -> Option<Outcome> {
     let setting = format!("{}.{part}", LIGHT[axis - 1]);
-    rig.command(&setting, Value::Number(number.try_into().unwrap()))
+    rig.command(&setting, Value::Decimal(number.into()))
 }
 
 fn enable(rig: &mut Rig, number: usize) {
@@ -348,8 +348,8 @@ fn axes_whose_travel_is_not_stated_start_with_both_software_limits_at_zero_which
 fn the_travel_the_machine_states_is_written_to_each_axis_as_its_backstop() {
     let rig = started(|_| {});
     for limits_object in [0x607D, 0x607D + AXIS_OBJECT_OFFSET] {
-        assert_eq!(Some(software_limit_written(&rig, limits_object, 1)), TRAVEL.min);
-        assert_eq!(Some(software_limit_written(&rig, limits_object, 2)), TRAVEL.max);
+        assert_eq!(Some(software_limit_written(&rig, limits_object, 1) as f64), TRAVEL.min);
+        assert_eq!(Some(software_limit_written(&rig, limits_object, 2) as f64), TRAVEL.max);
     }
 }
 
@@ -614,7 +614,7 @@ fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is
     let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
         let axis = config.axis(light);
-        config.limit(axis, Quantity::Speed, Limits::between(1, SPEED.into()));
+        config.limit(axis, Quantity::Speed, Limits::between(1, SPEED));
     }
     let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
@@ -625,7 +625,7 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_once_a_speed_is_wr
     let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
         let axis = config.axis(light);
-        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION.into()));
+        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION));
     }
     let mut rig = Rig::start(config, ring![SimEcomodul::new()]).expect("the machine starts");
     rig.steps(2);
@@ -645,8 +645,8 @@ fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touch
     let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
         let axis = config.axis(light);
-        config.limit(axis, Quantity::Speed, Limits::between(1, i64::from(u32::MAX)));
-        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION.into()));
+        config.limit(axis, Quantity::Speed, Limits::between(1, u32::MAX));
+        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION));
     }
     let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
     assert!(matches!(error, StartError::Config(_)), "{error:?}");
@@ -1065,8 +1065,8 @@ fn with_move_profile() -> Rig {
 /// client does: in one group. Its ramp makes the axis brake over many periods, so a hold
 /// shortly before the change stands past it.
 fn with_one_speed_change(rig: &mut Rig) -> Option<Outcome> {
-    let number = |number: u32| Value::Number(number.try_into().unwrap());
-    rig.send(&format!("{PROFILE}.at_1"), Value::Number(CHANGE_AT));
+    let number = |number: u32| Value::Decimal(number.into());
+    rig.send(&format!("{PROFILE}.at_1"), Value::Decimal(CHANGE_AT.into()));
     rig.send(&format!("{PROFILE}.speed_1"), number(FAST));
     rig.send(&format!("{PROFILE}.count"), Value::Number(1));
     rig.send(&format!("{}.{MOVE_SPEED}", LIGHT[0]), number(SLOW));

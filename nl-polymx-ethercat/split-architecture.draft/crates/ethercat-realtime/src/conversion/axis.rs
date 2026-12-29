@@ -201,7 +201,7 @@ impl AxisScale {
             .collect();
         if let Some(turn) = self.turn {
             shown.retain(|(quantity, _)| *quantity != Quantity::Position);
-            shown.push((Quantity::Position, Limits::between(0, turn)));
+            shown.push((Quantity::Position, Limits::between(0, turn as f64)));
         }
         shown
     }
@@ -356,14 +356,14 @@ mod tests {
 
         let stated = [
             (Quantity::Position, Limits::between(0, 78_000)),
-            (Quantity::Speed, Limits { min: None, max: Some(5000) }),
+            (Quantity::Speed, Limits { min: None, max: Some(5000.0) }),
             (Quantity::Torque, Limits::between(-10, 30)),
         ];
         assert_eq!(
             reversed.device_limits(&stated),
             [
                 (Quantity::Position, Limits::between(-624_000, 0)),
-                (Quantity::Speed, Limits { min: None, max: Some(40_000) }),
+                (Quantity::Speed, Limits { min: None, max: Some(40_000.0) }),
                 (Quantity::Torque, Limits::between(-300, 100)),
             ]
         );
@@ -384,13 +384,13 @@ mod tests {
     fn the_limits_of_an_axis_are_scaled_per_quantity_and_an_open_side_stays_open() {
         let device = [
             (Quantity::Position, Limits::between(-1500, 2500)),
-            (Quantity::Speed, Limits { min: Some(1), max: None }),
+            (Quantity::Speed, Limits { min: Some(1.0), max: None }),
         ];
         assert_eq!(
             counting(1000).shown_limits(&device),
             [
-                (Quantity::Position, Limits::between(-1, 2)),
-                (Quantity::Speed, Limits { min: Some(1), max: None }),
+                (Quantity::Position, Limits::between(-1.5, 2.5)),
+                (Quantity::Speed, Limits { min: Some(0.001), max: None }),
             ]
         );
     }

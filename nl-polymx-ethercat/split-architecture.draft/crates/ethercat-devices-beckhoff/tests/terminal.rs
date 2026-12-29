@@ -1,9 +1,10 @@
-//! The process data encoding of the plain terminals, on a simulated ring.
+//! The plain terminals' process data, on a simulated ring.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_port::Value;
 use ethercat_machine_file::Families;
-use ethercat_testkit::{Rig, ring};
+use ethercat_realtime::{Config, RealtimeConfig, SimBus, build};
+use ethercat_testkit::{Rig, SimDevice, ring};
 
 const MACHINE: &str = r#"
 machine = "terminals"
@@ -93,4 +94,44 @@ fn digital_inputs_decode_one_bit_per_channel() {
         [level("In0"), level("In1"), level("In2")],
         [Value::Digital(true), Value::Digital(false), Value::Digital(true)]
     );
+}
+
+/// A supply terminal, alone on the ring. It takes no signal.
+const SUPPLY: &str = r#"
+machine = "supply"
+period_us = 1000
+
+[[device]]
+position = 0
+model = "EL9410"
+"#;
+/// The EL9410's conditions, by the bit that reports each.
+const UNDERVOLTAGES: [&str; 2] =
+    ["EL9410@0.bus_supply_undervoltage", "EL9410@0.power_contacts_undervoltage"];
+
+fn supply(machine: &str) -> (Config, Vec<Box<dyn SimDevice>>) {
+    let config = ethercat_machine_file::config(machine, &Families::new().family(Terminals))
+        .expect("the machine file loads");
+    (config, ring![SimTerminal::new("EL9410")])
+}
+
+#[test]
+fn a_supply_terminal_raises_the_undervoltage_of_the_supply_that_is_low_while_it_is() {
+    let (config, ring) = supply(SUPPLY);
+    let mut rig = Rig::new(config, ring);
+    for low in [[false, false], [true, false], [false, true], [true, true], [false, false]] {
+        rig.sim.with_device::<SimTerminal, _>(0, |terminal| {
+            (0..).zip(low).for_each(|(bit, low)| terminal.set_input(bit, low));
+        });
+        rig.step();
+        assert_eq!(UNDERVOLTAGES.map(|name| rig.reading(name).value), low.map(Value::Digital));
+    }
+}
+
+#[test]
+fn a_signal_on_a_supply_terminal_is_refused_by_its_name() {
+    let (config, ring) = supply(&format!("{SUPPLY}\n[signal.Supply]\ndevice = 0\nchannel = 0\n"));
+    let (bus, _) = SimBus::with_ring(ring, config.period());
+    let error = build(config, bus, &RealtimeConfig::default()).err().expect("the start fails");
+    assert!(error.to_string().contains("Supply"), "{error}");
 }

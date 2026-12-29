@@ -5,7 +5,7 @@ mod common;
 
 use common::{CLAMP, EL4002, Rig, devices};
 use ethercat_machine_file::Machine;
-use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, Value};
+use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, TargetKind, Value};
 use ethercat_realtime::{Config, Scale, StartError, build, SimBus};
 use std::num::{NonZeroI32, NonZeroU32};
 
@@ -45,14 +45,15 @@ fn problems(config: Config) -> Vec<String> {
 }
 
 #[test]
-fn a_number_with_a_scale_is_commanded_and_read_in_its_unit_and_reaches_the_device_scaled() {
+fn a_number_with_a_scale_is_a_value_with_decimals_in_its_unit_and_reaches_the_device_scaled() {
     let mut rig = Rig::new(devices(&in_volts()));
     rig.step();
-    let id = rig.send("Light", Value::Number(7));
+    let id = rig.send("Light", Value::Decimal(7.5));
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert_eq!(counts(&rig), 7 * COUNTS_PER_VOLT);
-    assert_eq!(rig.reading("Light").value, Value::Number(7));
+    assert_eq!(f64::from(counts(&rig)), 7.5 * f64::from(COUNTS_PER_VOLT));
+    assert_eq!(light(&rig).kind, TargetKind::DecimalOut);
+    assert_eq!(rig.reading("Light").value, Value::Decimal(7.5));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
 }
 
@@ -60,11 +61,11 @@ fn a_number_with_a_scale_is_commanded_and_read_in_its_unit_and_reaches_the_devic
 fn the_devices_range_is_described_in_the_scales_unit_and_a_value_beyond_it_is_rejected() {
     let in_counts = light(&Rig::new(devices(CLAMP))).limits_of(Quantity::Value).unwrap();
     let mut rig = Rig::new(devices(&in_volts()));
-    let highest = in_counts.max.unwrap() / i64::from(COUNTS_PER_VOLT);
+    let highest = in_counts.max.unwrap() / f64::from(COUNTS_PER_VOLT);
     let shown = Limits::between(in_counts.min.unwrap(), highest);
     assert_eq!(light(&rig).limits_of(Quantity::Value), Some(shown));
     rig.step();
-    let beyond = rig.send("Light", Value::Number(highest as i32 + 1));
+    let beyond = rig.send("Light", Value::Decimal(highest + 0.01));
     rig.steps(2);
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
 }
@@ -74,10 +75,10 @@ fn a_scale_with_a_negative_device_turns_a_number_and_its_range_round() {
     let reversed = format!("unit = \"V\"\nscale = {{ device = -{COUNTS_PER_VOLT} }}\n");
     let mut rig = Rig::new(devices(&with_light(&reversed)));
     let range = light(&rig).limits_of(Quantity::Value).unwrap();
-    assert_eq!(range.max, Some(0));
-    assert!(range.min.unwrap() < 0, "{range:?}");
+    assert_eq!(range.max, Some(0.0));
+    assert!(range.min.unwrap() < 0.0, "{range:?}");
     rig.step();
-    let id = rig.send("Light", Value::Number(-7));
+    let id = rig.send("Light", Value::Decimal(-7.0));
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(counts(&rig), 7 * COUNTS_PER_VOLT);
@@ -87,7 +88,7 @@ fn a_scale_with_a_negative_device_turns_a_number_and_its_range_round() {
 fn limits_in_a_signals_table_are_in_the_signals_unit() {
     let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 5 }}\n");
     let mut rig = Rig::new(devices(&with_light(&keys)));
-    assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5));
+    assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     rig.step();
     let (at, above) = (rig.send("Light", Value::Decimal(5.0)), rig.send("Light", Value::Decimal(5.01)));
     rig.steps(2);
@@ -102,7 +103,7 @@ fn limits_in_the_file_are_in_the_unit_of_a_scale_given_in_code_after_the_load() 
     let per_volt = NonZeroI32::new(COUNTS_PER_VOLT).unwrap();
     config.scale("Light", Scale::new(per_volt, "V"));
     let mut rig = Rig::new(config);
-    assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5));
+    assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
     rig.step();
     let (at, above) = (rig.send("Light", Value::Decimal(5.0)), rig.send("Light", Value::Decimal(5.01)));
@@ -198,4 +199,47 @@ fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
     config.limit(light, Quantity::Value, Limits::between(0, 4));
     let twice = problems(config);
     assert_eq!(twice.len(), 1, "{twice:?}");
+}
+
+#[test]
+fn a_signal_taken_as_a_whole_number_before_it_gets_its_scale_stops_the_start() {
+    let mut config = devices(&with_light(""));
+    config.number_output("Light");
+    config.scale("Light", Scale::new(NonZeroI32::new(COUNTS_PER_VOLT).unwrap(), "V"));
+    let problems = problems(config);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("Light"), "{problems:?}");
+}
+
+#[test]
+fn a_signal_with_a_scale_cannot_be_taken_as_a_whole_number() {
+    let mut config = devices(&in_volts());
+    config.number_output("Light");
+    assert_eq!(problems(config).len(), 1);
+}
+
+#[test]
+fn a_scale_by_name_is_for_a_whole_number_of_a_device_only() {
+    let volts = || Scale::new(NonZeroI32::new(COUNTS_PER_VOLT).unwrap(), "V");
+    let mut config = devices(CLAMP);
+    config.virtual_signal("Virtual", 0).client_writable();
+    for name in ["Virtual", "Lamp", "Missing"] {
+        config.scale(name, volts());
+    }
+    let problems = problems(config);
+    assert_eq!(problems.len(), 3, "{problems:?}");
+    for name in ["Virtual", "Lamp", "Missing"] {
+        assert!(problems.iter().any(|problem| problem.contains(name)), "{name}: {problems:?}");
+    }
+}
+
+#[test]
+fn a_limit_in_the_file_may_have_decimals() {
+    let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 4.5 }}\n");
+    let mut rig = Rig::new(devices(&with_light(&keys)));
+    rig.step();
+    let (at, above) = (rig.send("Light", Value::Decimal(4.5)), rig.send("Light", Value::Decimal(4.6)));
+    rig.steps(2);
+    assert_eq!(rig.outcome(at), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
 }

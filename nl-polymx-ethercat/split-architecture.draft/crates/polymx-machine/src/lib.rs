@@ -132,16 +132,16 @@ fn sled_axis(axis: &Table) -> Table {
 }
 
 /// When the sled's drive counts its stopper as found: a key the drive's driver reads from the
-/// sled's signal. 0.0.5 names its two values beside the homing method.
-fn sled_stopper(homing: &Table) -> Value {
+/// sled's signal. 0.0.5 names its two values beside the homing method, the torque in the drive's
+/// steps of a tenth of a percent.
+fn sled_stopper(homing: &Table) -> Result<Value, String> {
     let mut stopper = Table::new();
-    for (key, from) in [("torque", "stopper_torque"), ("hold_ms", "stopper_hold_ms")] {
-        if let Some(value) = homing.get(from) {
-            stopper.insert(key.into(), value.clone());
-        }
-    }
-    stopper.into()
+    let percent = integer(homing, "stopper_torque")? as f64 / STOPPER_TORQUE_STEPS_PER_PERCENT;
+    stopper.insert("torque_percent".into(), percent.into());
+    stopper.insert("hold_ms".into(), integer(homing, "stopper_hold_ms")?.into());
+    Ok(stopper.into())
 }
+const STOPPER_TORQUE_STEPS_PER_PERCENT: f64 = 10.0;
 
 /// The number 0.0.5 gives as a drive's homing method.
 fn homing_number(homing: &Table) -> Result<i8, String> {
@@ -208,7 +208,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         ));
     }
     let homing = table(axis, "homing")?;
-    let stopper = sled_stopper(homing);
+    let stopper = sled_stopper(homing)?;
     let speed = |key: &str| stated(um(integer(homing, key)?), key);
     let method = ix7nh::homing_method(homing_number(homing)?);
     let homing = Homing::new(method, speed("switch_speed_uu")?).zero_speed(speed("zero_speed_uu")?);
