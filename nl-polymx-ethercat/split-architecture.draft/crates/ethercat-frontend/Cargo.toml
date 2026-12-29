@@ -9,6 +9,8 @@ publish.workspace = true
 ethercat-port.workspace = true
 derive_setters.workspace = true
 thiserror.workspace = true
+# The line the pump writes when changes were dropped below it.
+log.workspace = true
 # Its channels and its notification only: they work without its runtime.
 tokio = { version = "1", default-features = false, features = ["sync"] }
 

@@ -12,6 +12,7 @@
 mod light_lift;
 
 pub use light_lift::{LIGHT_LIFT, light_lift};
+use light_lift::LIGHT_LIFT_SECOND_HIGHER_BY;
 
 use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
 use ethercat_devices_iolink::Ilr1040;
@@ -19,7 +20,7 @@ use ethercat_devices_axis::ecomodul::{self, EcomodulFactory};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory};
 use ethercat_machine_file::{Families, FunctionBlockTypes};
 use ethercat_port::AxisFeature;
-use ethercat_realtime::Homing;
+use ethercat_realtime::{DisableWhileMoving, Homing};
 use toml::{Table, Value};
 
 /// Every device model the machine's file may name.
@@ -40,6 +41,10 @@ pub fn function_block_types() -> FunctionBlockTypes {
 /// 0.0.5's bus period, which it keeps in code.
 pub const PERIOD_US: u64 = 10_000;
 
+/// The folder with the copy of the 0.0.5 server's configuration that the translation is tested
+/// against; its `README.md` says where the copy comes from.
+pub const CONFIG_OF_0_0_5: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config-0.0.5");
+
 /// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
 /// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
 const QUIET_MS: i64 = 200;
@@ -59,6 +64,18 @@ pub fn distance_quality(port: usize) -> String {
 pub fn at_stop(block: &str) -> String {
     format!("{block}.at_stop")
 }
+
+/// The groups a display shows in what 0.0.5's file gives no group: the sled's drive with
+/// everything of it, the distance sensors, and what the safety controller has beside the
+/// signals 0.0.5 groups itself. The safety controller's is the group 0.0.5 gives those signals.
+const SLED_GROUP: &str = "Sled";
+const DISTANCE_SENSORS_GROUP: &str = "Distance sensors";
+const SAFETY_GROUP: &str = "Safety";
+
+/// The unit 0.0.5 commands an analog output in, and how many of it the whole range of the
+/// terminal's counts is.
+const PER_MILLE: &str = "‰";
+const PER_MILLE_OF_THE_RANGE: i64 = 1000;
 
 /// The split's machine file, and every key of the 0.0.5 files the split has no place for.
 pub struct Translated {
@@ -89,6 +106,15 @@ const SLED_ENCODER_OUTPUT_PULSES: i64 = 1024;
 /// What the sled and the lights offer of what their drives can do: moves. A speed or a torque a
 /// drive follows is held to no travel, and 0.0.5 gives its axes moves only.
 pub const MOVES_ONLY: [AxisFeature; 1] = [AxisFeature::Positioning];
+
+/// What a `Disable` of a light does while the light moves: 0.0.5 refuses it. The drive cuts
+/// the power at once and nothing brakes the light, and without an encoder the commanded
+/// position is all there is of where it stands.
+pub const LIGHTS_DISABLE_WHILE_MOVING: DisableWhileMoving = DisableWhileMoving::Refuse;
+
+fn lights_disable_while_moving() -> Result<Value, String> {
+    Value::try_from(LIGHTS_DISABLE_WHILE_MOVING).map_err(|error| error.to_string())
+}
 
 /// `MOVES_ONLY` as the machine file's `features`.
 fn moves_only() -> Result<Value, String> {
@@ -239,6 +265,7 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         // A light is driven through a worm screw, which nothing moves while its power stage
         // is off.
         ("keeps_reference", true.into()),
+        ("disable_while_moving", lights_disable_while_moving()?),
         ("homing", homing_keys(run)?),
     ])
 }
@@ -306,12 +333,8 @@ fn supervision(machine: &Table) -> Result<Table, String> {
             }
             // 0.0.5's fallback where none is written: a level off, an analog output at zero.
             let unwritten = if section == "analog" { Value::Integer(0) } else { Value::Boolean(false) };
+            // An analog fallback is in per-mille, as the signal is.
             let fallback = output.get("fallback").cloned().unwrap_or(unwritten);
-            // 0.0.5 gives an analog fallback in per-mille of its curve; only zero is the same
-            // in counts.
-            if fallback.as_integer().is_some_and(|per_mille| per_mille != 0) {
-                return Err(format!("{name}: an analog fallback in per-mille has no translation"));
-            }
             outputs.insert(name.clone(), fallback);
         }
     }
@@ -419,6 +442,7 @@ pub fn translate(
     coupler.insert("model".into(), "EK1100".into());
     let mut devices = vec![Value::Table(coupler)];
     let mut signals = Table::new();
+    let mut abstractions = Table::new();
     let mut safety_position = None;
     let mut stop_trigger = None;
 
@@ -426,10 +450,13 @@ pub fn translate(
         .get("subdevice")
         .and_then(Value::as_array)
         .ok_or("no subdevice array")?;
+    // The model at each ring position, for what a signal's translation needs of its terminal.
+    let mut models = std::collections::HashMap::new();
     for subdevice in subdevices {
         let subdevice = subdevice.as_table().ok_or("a subdevice is not a table")?;
         let position = integer(subdevice, "index")?;
         let model = text(subdevice, "model")?;
+        models.insert(position, model);
         let mut device = Table::new();
         device.insert("position".into(), position.into());
         for (key, value) in subdevice {
@@ -448,6 +475,7 @@ pub fn translate(
         // 0.0.5 names the drive by what it reports on the ring.
         if model.starts_with("iX7NH") {
             device.insert("model".into(), "iX7NH".into());
+            device.insert("group".into(), SLED_GROUP.into());
             device.extend(sled_axis(&axis));
             signals.insert(SLED.into(), on_device(&sled_mechanics(&axis)?));
         } else {
@@ -464,7 +492,9 @@ pub fn translate(
                     keys.extend(light_mechanics(&lift)?);
                     signals.insert((*name).into(), on_device(&keys));
                 }
-                dropped.push("light-lift.offset_um".to_owned());
+                let mut lift_keys = Table::new();
+                lift_keys.insert(LIGHT_LIFT_SECOND_HIGHER_BY.into(), integer(&lift, "offset_um")?.into());
+                abstractions.insert(LIGHT_LIFT.into(), lift_keys.into());
             }
             // 0.0.5 fits the same sensor model to every port, in code.
             "EL6224" => {
@@ -477,12 +507,14 @@ pub fn translate(
                     signals.insert(distance(port as usize), on_device(&[("port", port.into())]));
                 }
                 device.insert("sensors".into(), fitted.into());
+                device.insert("group".into(), DISTANCE_SENSORS_GROUP.into());
             }
             _ => {}
         }
         if safety.is_some_and(|safety| safety.get("device").and_then(Value::as_integer) == Some(position)) {
             let safety = safety.expect("checked");
             safety_position = Some(position);
+            device.insert("group".into(), SAFETY_GROUP.into());
             stop_trigger = safety["trigger"].as_str();
             let blocks = safety.get("block").and_then(Value::as_array).ok_or("no safety blocks")?;
             for block in blocks {
@@ -517,7 +549,22 @@ pub fn translate(
     }
     for (name, analog) in machine.get("analog").and_then(Value::as_table).into_iter().flatten() {
         let analog = analog.as_table().ok_or("an analog output is not a table")?;
-        signals.insert(name.clone(), signal(name, analog, &wiring, &supervised, &mut dropped).into());
+        let mut out = signal(name, analog, &wiring, &supervised, &mut dropped);
+        // 0.0.5 commands an analog output in per-mille of its terminal's range of counts. It
+        // can bend that with a curve, which the split's scale cannot.
+        if let Some(curve) = analog.get("curve").filter(|curve| curve.as_str() != Some("linear")) {
+            return Err(format!("{name}: the curve {curve} has no translation"));
+        }
+        let terminal = integer(&out, "device").ok().and_then(|position| models.get(&position));
+        let (lowest, highest) = terminal
+            .and_then(|model| Terminals::count_range(model))
+            .ok_or_else(|| format!("{name}: not on a terminal with a range of counts"))?;
+        if lowest != 0 {
+            return Err(format!("{name}: a range of counts that starts at {lowest} has no translation"));
+        }
+        out.insert("unit".into(), PER_MILLE.into());
+        out.insert("scale".into(), scale(highest.into(), PER_MILLE_OF_THE_RANGE));
+        signals.insert(name.clone(), out.into());
     }
 
     // In the order they run: the fallback last, so that it has the last word.
@@ -552,6 +599,7 @@ pub fn translate(
     out.insert("device".into(), Value::Array(devices));
     out.insert("signal".into(), signals.into());
     out.insert("function".into(), functions.into());
+    out.insert("abstraction".into(), abstractions.into());
     Ok(Translated {
         machine: toml::to_string(&out).map_err(|error| error.to_string())?,
         dropped,

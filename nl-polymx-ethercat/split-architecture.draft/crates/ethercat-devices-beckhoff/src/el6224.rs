@@ -211,7 +211,10 @@ impl Factory for El6224Factory {
                     port.wired[0] = Some(sensor);
                     for (wired, signal) in port.wired[1..].iter_mut().zip(others) {
                         let part = signal.kind.target();
-                        *wired = Some(binder.part_of(sensor, signal.name, part, signal.kind.initial()));
+                        *wired = Some(match signal.kind {
+                            SignalKind::Condition => binder.condition_of(sensor, signal.name),
+                            _ => binder.part_of(sensor, signal.name, part, signal.kind.initial()),
+                        });
                     }
                     for (target, signal) in port.wired.iter().zip(&port.signals) {
                         if let (Some(target), Some(unit)) = (target, signal.unit) {
@@ -392,6 +395,12 @@ impl Device for El6224 {
                     }
                     SignalKind::DigitalOut if operating => io.touch(target),
                     SignalKind::DigitalIn | SignalKind::Number | SignalKind::DigitalOut => {}
+                    // Out of operation nothing is known of the reading: the port's own
+                    // condition tells that.
+                    SignalKind::Condition if operating && *value == Value::Digital(true) => {
+                        io.raise(target)
+                    }
+                    SignalKind::Condition => io.clear(target),
                 }
             }
         }

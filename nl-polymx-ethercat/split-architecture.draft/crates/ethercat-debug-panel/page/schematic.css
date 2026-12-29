@@ -5,7 +5,7 @@
    than what the page's top and its log leave of the screen, so the whole drawing is in view. */
 svg {
   display: block; width: 100%; min-width: 46rem; height: auto; color: var(--text);
-  max-height: max(24rem, calc(100vh - var(--top-height) - 6.6rem));
+  max-height: max(24rem, calc(100vh - var(--top-height) - var(--under-the-drawing)));
 }
 /* The whole of a named shape takes the pointer, also where the drawing leaves it unfilled. */
 [data-target] { cursor: pointer; pointer-events: all; }

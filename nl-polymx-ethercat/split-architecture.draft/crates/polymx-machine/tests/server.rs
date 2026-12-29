@@ -4,7 +4,7 @@
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{DescribeRequest, FollowRequest};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
-use polymx_machine::{PERIOD_US, translate};
+use polymx_machine::{LIGHT_LIFT, PERIOD_US, translate};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use tonic::transport::{Channel, Endpoint};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_polymx-server");
-const CONFIG: &str = "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/config";
+const CONFIG: &str = polymx_machine::CONFIG_OF_0_0_5;
 
-/// The machine's file, translated from the 0.0.5 server's files as they are now.
+/// The machine's file, translated from the copy of the 0.0.5 server's files.
 fn machine_file() -> String {
     let read = |name: &str| std::fs::read_to_string(format!("{CONFIG}/{name}")).unwrap();
     let translated = translate(&read("machine.toml"), &read("axis.toml"), &read("light-lift.toml"), PERIOD_US);
@@ -114,6 +114,36 @@ async fn on_the_simulated_ring_the_server_answers_a_client_and_ends_with_success
     assert_eq!(Some(description.machine.as_str()), stated["machine"].as_str());
     assert!(description.ring_mismatches.is_empty());
     assert!(served.ended().0.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_target_the_server_describes_is_shown_in_a_group() {
+    let mut served = served("grouped").await;
+    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
+    let without: Vec<&str> = (description.targets.iter())
+        .filter(|target| target.display_group.is_none())
+        .map(|target| target.name.as_str())
+        .collect();
+    assert!(without.is_empty(), "{without:?}");
+    assert!(served.ended().0.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_document_written_without_a_ring_names_every_target_and_function_block_a_client_is_told_of() {
+    let mut served = served("described").await;
+    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
+    assert!(served.ended().0.success());
+
+    let file = written("to_describe", &machine_file());
+    let described = Command::new(SERVER).arg(file).arg("--describe").stderr(Stdio::null()).output().unwrap();
+    assert!(described.status.success());
+    let document = String::from_utf8(described.stdout).unwrap();
+    // The machine's abstraction and its function blocks are among them.
+    assert!(description.targets.iter().any(|target| target.name == LIGHT_LIFT));
+    assert!(!description.function_blocks.is_empty());
+    for name in description.targets.iter().map(|target| &target.name).chain(&description.function_blocks) {
+        assert!(document.contains(&format!("`{name}`")), "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

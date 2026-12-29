@@ -50,8 +50,10 @@ const MAXIMUM_TORQUE: u16 = 0x6072;
 /// saved): the torque limit the drive has where the machine states none.
 const MAXIMUM_TORQUE_AT_POWER_ON: u16 = 3000;
 /// Software Position Limit Function Select (0x2400): which of the two software position limits
-/// (0x607D) the drive uses. 0 is neither (manual, 0x2400).
+/// (0x607D) the drive uses. The drive saves it. 0 is neither and 3 is both (manual, 0x2400).
 const SOFTWARE_LIMIT_SELECT: u16 = 0x2400;
+const NO_SOFTWARE_LIMIT: u16 = 0;
+const BOTH_SOFTWARE_LIMITS: u16 = 3;
 
 /// A setting the drive keeps: saved individually where it changes, and active only after the
 /// drive's next power-on.
@@ -1147,16 +1149,22 @@ impl Ix7nh {
 
         tolerated(bus, 0x6067, 0, &self.position_window.to_le_bytes(), "position window");
 
-        // Software position limits (0x607D), behind the range check on a move command. The
-        // drive uses them where its Software Position Limit Function Select says so, which is
-        // left as the drive has it stored.
+        // Software position limits (0x607D), behind the range check on a move command, and
+        // the select that makes the drive use both. By the manual (0x2400) the drive uses them
+        // only once it is homed, so a homing run is not held to them.
+        //
+        // Not seen on a drive. To be seen on a machine whose travel ends on its stoppers, as
+        // PolyMX's sled's does: that the axis standing on a limit after homing into the stopper
+        // takes a move away from it, and that the drive raises no warning there (the manual
+        // lists SW_POS_LMT for a setting it finds wrong).
         match self.travel {
             Some((min, max)) => {
                 sdo(bus, 0x607D, 1, min.to_le_bytes())?;
                 sdo(bus, 0x607D, 2, max.to_le_bytes())?;
+                sdo(bus, SOFTWARE_LIMIT_SELECT, 0, BOTH_SOFTWARE_LIMITS.to_le_bytes())?;
             }
             // An axis without a travel: limits the drive has stored are another machine's.
-            None => sdo(bus, SOFTWARE_LIMIT_SELECT, 0, 0u16.to_le_bytes())?,
+            None => sdo(bus, SOFTWARE_LIMIT_SELECT, 0, NO_SOFTWARE_LIMIT.to_le_bytes())?,
         }
         // Behind the range check on a torque command. The manual states Maximum Torque as the
         // limit where Torque Limit Function Select (0x2110) is 0 or 1; that select is left as
@@ -1464,6 +1472,7 @@ impl Device for Ix7nh {
             held: inner.held_move.is_some(),
             fault_code: alarm.filter(|code| fault && *code != 0).map(u32::from),
             safe_torque_off: sto_open,
+            referenced: inner.homed,
         };
         io.set_axis(AXIS, self.status);
 

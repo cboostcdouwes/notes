@@ -1,9 +1,12 @@
 # First step of the switch: where each of 0.0.5's gRPC calls goes
 
-A proposal for the open point in `server-architecture.unsettled.md`, section 6: "where each of 0.0.5's 47 gRPC
-calls goes in the first step". Nothing here is built. Written 2026-12-28. The session "EtherCAT architecture
-explanation" checked it the same day against 0.0.5's handlers, its Python client and the two application
-repositories; its findings are worked in, each after a check against the code it cites.
+For the open point in `server-architecture.unsettled.md`, section 6: "where each of 0.0.5's 47 gRPC calls goes
+in the first step". Written 2026-12-28. The session "EtherCAT architecture explanation" checked it the same
+day against 0.0.5's handlers, its Python client and the two application repositories; its findings are worked
+in. You answered its questions on 2026-12-28, in a dialog and then in the chat; section 6 has your words, and
+the table, the gaps and the counts follow them. Nothing of the layer is built. Three changes of the draft that this map leans on were being
+built when it was written and are marked **being built**: the lift's offset from the machine file, what an
+axis does with a disable in motion, and register access in the port's mailbox.
 
 Paths starting with `server/`, `client/` or `config/` are in the 0.0.5 repository; `flip_controller/`,
 `slide_controller/` and `robot_controller/` are in `nl-polymx-aqc-application` under
@@ -15,8 +18,7 @@ Paths starting with `server/`, `client/` or `config/` are in the 0.0.5 repositor
 **The first step** is the new back end behind 0.0.5's gRPC interface, so that today's clients keep working
 (`server-architecture.md`, "The switch from 0.0.5 in two steps"; `frontend.md`, R23 and *Decision*). Your words
 for it: "As a migration step"; "one for the backend with the old interface, one with the new gRPC interface";
-it "will stay minimal, as its plan is to be replaced later either way". Decided with it (2026-12-23): 0.0.5's
-session calls are answered without effect and every client may command.
+it "will stay minimal, as its plan is to be replaced later either way".
 
 All of 0.0.5's services are code of PolyMX's crate that holds the client handle
 (`ethercat-frontend/src/client.rs`: `command`, `command_all` for a group, `read`, `readings`, `follow`,
@@ -24,34 +26,31 @@ All of 0.0.5's services are code of PolyMX's crate that holds the client handle
 it there is:
 
 - **Handle**: a fixed mapping. Each command of the request is one command or one group on the handle. The
-  answer is made from the readings of one state, the description and constants. Names, units and the
-  message's shape change. No wait, no state, and no command that depends on a reading.
+  answer is made from the readings of one state, the description, the machine file and constants. Names,
+  units and the message's shape change. No wait, no state, and no command that depends on a reading.
 - **Layer**: more than that: a wait between two commands, a command that depends on a reading, state the
-  code keeps, or a value nothing below the handle has.
+  code keeps, a read outside the cycle, or a value nothing below the handle has.
 - **Dropped**: the call stays in the interface so that clients still link. It is either *answered without
   effect* (a normal answer, nothing done) or *refused* as not there.
 
 ## 2. What changes for today's application
 
-As the map stands, without the answers of section 6. Each point is worked out in section 4.
+With your answers of section 6. Each point is worked out in section 4.
 
-- **A speed above the maximum is rejected** where 0.0.5 lowers it, and production asks for one: the slide's
-  move to the load position would fail (G13). The layer has to lower it.
-- **Light 2 goes to another height.** The trial's lift moves both lights to one height; 0.0.5 puts light 2
-  the configured offset higher (G5).
-- **A node is no longer told that it lost its outputs.** With a receipt that credits a session with no
-  outputs, a server restart or a dead connection does not reach the callback on which the flip, slide and
-  vacuum nodes go to a fault (G1, question 3).
-- **A quiet client.** Without the fallback block nothing happens when every client is gone. With it, the
-  last client that closes its session makes the outputs fall back and the axes stop, and one living client
-  keeps the outputs of a dead one (G2, question 1).
-- **The two function blocks the trial adds.** With `SledFlipperProtection`, the sled's `Home` and `Move` are
-  refused unless `FlipperAtUp` is on. With `SledVacuumInterlock`, switching `SledVacuum` on also switches
-  `SledRelease` off, and the other way round (G6, G12, question 2).
+- **A speed above the maximum is rejected**; 0.0.5 lowers it. `nl-polymx-automated-qc/flexcompose.release.yaml`
+  asks for one (`slide_speed_mm_s`) and has to be corrected before the switch, or the slide's move to the
+  load position fails (G13).
+- **A client that goes quiet leaves everything as it is.** The first step's file has no fallback block (G2).
+  The nodes are still told of a server restart or a dead connection, since a session is credited with what
+  it commanded (G1).
+- **`SledVacuumInterlock` is new**: switching `SledVacuum` on also switches `SledRelease` off, and the other
+  way round (G6). `SledFlipperProtection` is not in the first step.
+- **The lift's offset can no longer be set by a client.** It is the machine file's; `LightLift.SetOffset` is
+  refused (G5).
 - **`Home` answers later**, by the time the power stage takes (G3).
 - **A move given during a move replaces it**, and `Hold` during a move with speed changes is taken; 0.0.5
   refuses both (G12).
-- **The fault history and the diagnostics' registers are gone** (G7, G11, question 4).
+- **The fault history is gone** (G7). The diagnostics stay (G11).
 
 ## 3. The calls
 
@@ -64,15 +63,15 @@ file and its comments only; a note where one part is assumed. G-numbers refer to
 |---|---|---|---|---|---|
 | 1 | `Bus.GetStatus` | cycle count, period, exchange failures, overruns | Handle | the period of `readings`, `Description.period_us`, `bus.failed_exchanges`, `bus.overruns`; the tick is a constant of 0.0.5; "consecutive failures" exists only as the level `bus.exchange_failed` (G9) | code |
 | 2 | `Bus.WatchStatus` | the same, once every tick while the cycle advances | Layer | a timer that sends row 1's answer when the period has advanced (G9) | code |
-| 3 | `Bus.GetSessions` | lists sessions and what each owns | Dropped, without effect | an empty list (G1) | code |
-| 4 | `Bus.Heartbeat` | renews the session's lease | Dropped, without effect; or Layer | a fixed receipt (G1); or it toggles `Supervision.heartbeat` (G2) | code |
-| 5 | `Bus.Release` | ends the session, outputs stay | Dropped, without effect | a fixed receipt (G1) | code |
+| 3 | `Bus.GetSessions` | lists sessions and what each owns | Layer | the sessions the layer keeps, each with what it is credited with (G1) | code |
+| 4 | `Bus.Heartbeat` | renews the session's lease | Layer | the session's credit as its answer (G1); nothing below the handle is told (G2) | code |
+| 5 | `Bus.Release` | ends the session, outputs stay | Layer | ends the session's credit; outputs stay (G1) | code |
 | 6 | `Bus.Hello` | says whether the client's version fits | Handle | 0.0.5's version rule, which `ethercat-grpc` already has; `Description.machine`, `Description.boot_id` | code |
-| 7 | `Bus.OpenSession` | registers a session | Dropped, without effect | a fixed receipt (G1) | code |
-| 8 | `Bus.Close` | as `Release` | Dropped, without effect | a fixed receipt (G1) | code |
-| 9 | `Bus.ResetHealth` | clears the latch of the health output | Dropped, without effect | PolyMX's file declares no health output, and the fallback block has no latch | code |
-| 10 | `Diagnostics.ListDevices` | the devices on the ring and what can be read of each | Handle | `Description.devices`; sections, capabilities and collectors empty (G11) | proto |
-| 11 | `Diagnostics.Read` | register values of one device, by section | Dropped, without effect | a normal answer: each named section `STATUS_UNSUPPORTED`; no sections for a request that names none (G11) | proto |
+| 7 | `Bus.OpenSession` | registers a session | Layer | a session the layer keeps (G1) | code |
+| 8 | `Bus.Close` | as `Release` | Layer | as row 5 | code |
+| 9 | `Bus.ResetHealth` | clears the latch of the health output | Dropped, without effect | PolyMX's file declares no health output, and nothing below the handle latches | code |
+| 10 | `Diagnostics.ListDevices` | the devices on the ring and what can be read of each | Handle | `Description.devices`, with the sections the layer's table has for each model (G11) | proto |
+| 11 | `Diagnostics.Read` | values of one device, by section | Layer | reads through the port's mailbox, outside the cycle, by the layer's table of sections (G11) | proto; sections from `server/lib/src/diagnostic_request.rs` |
 | 12 | `DistanceSensor.GetDistance` | one sensor's distance, quality and age | Handle | `Distance<n>` and `Distance<n>.quality`; the age from periods (G9) | code |
 | 13 | `DistanceSensor.GetDistanceChange` | the same on every change | Handle | `follow` on the two (G9) | code |
 | 14 | `Faults.GetFaults` | the fault history as one snapshot | Dropped, refused | nothing below the port keeps a history (G7) | proto; conditions read from `server/lib/src/faults.rs` |
@@ -80,27 +79,27 @@ file and its comments only; a note where one part is assumed. G-numbers refer to
 | 16 | `Io.GetInputChange` | the same on every change | Handle | `follow` | code |
 | 17 | `Io.SetOutput` | sets an output; an interlock lowers its partner | Handle | one group: each partner off, then the output on (G6) | code |
 | 18 | `Io.GetOutput` | an output's commanded level | Handle | `read` | code |
-| 19 | `Io.SetAnalogOutput` | a light's brightness in per-mille | Handle | `command` of `VisionLightTop` / `VisionLightSide`, once the file states their scale (G10) | code; the terminal's range assumed |
+| 19 | `Io.SetAnalogOutput` | a light's brightness in per-mille | Handle | `command` of `VisionLightTop` / `VisionLightSide`, whose scale the machine file states (G10) | code; the terminal's range assumed |
 | 20 | `Io.GetAnalogOutput` | the per-mille read back, with the curve | Handle | `read`; the curve is a constant, since 0.0.5's file declares none | code |
 | 21 | `LightLift.Home` | powers both lights and homes them | Layer | enable, wait for the power stages, home (G3) | code |
-| 22 | `LightLift.Move` | both lights to a height at the file's speed, light 2 the offset higher | Handle, once the lift has the offset | `command` of `LightLift` (G5); as the trial stands: Layer. The move takes the lights' speed and acceleration settings as they start (G5) | code |
-| 23 | `LightLift.SetOffset` | sets that offset | Handle, once the lift has the offset | `command` of a part of the lift (G5); as the trial stands: Layer | code |
+| 22 | `LightLift.Move` | both lights to a height at the file's speed, light 2 the offset higher | Handle | `command` of `LightLift`, which applies the file's offset (G5, being built) | code |
+| 23 | `LightLift.SetOffset` | sets that offset | Dropped, refused | the offset is the machine file's and no client writes it (G5) | code |
 | 24 | `LightLift.Enable` | both power stages on | Handle | `command` of `LightLift` | code |
-| 25 | `LightLift.Disable` | both off; refused while homing or moving | Handle, once the lift refuses it in motion | `command` of `LightLift`. Neither of the trial's drivers refuses a disable in motion; as the trial stands: Layer, which reads the state first (G5) | code |
+| 25 | `LightLift.Disable` | both off; refused while homing or moving | Handle | `command` of `LightLift`; the lights' signals state that a disable in motion is refused (G5, being built) | code |
 | 26 | `LightLift.Stop` | stops both | Handle | `command` of `LightLift` | code |
 | 27 | `LightLift.ResetFault` | resets the faulted light | Handle | `command` of `LightLift`, which resets only a faulted light, as 0.0.5 does | code |
-| 28 | `LightLift.GetState` | state, height, fault, offset | Handle | `LightLift`, `LightLift.position`, the lights' `fault_code` with its text from the description; states differ (G4) | code |
+| 28 | `LightLift.GetState` | state, height, fault, offset | Handle | `LightLift`, `LightLift.position`, the lights' `fault_code` with its text from the description, the file's offset; states differ (G4) | code |
 | 29 | `LightLift.GetStateChange` | the same on every change | Handle | `follow` (G9) | code |
 | 30 | `Safety.Get` | every block's state and diagnosis; all undefined and undated while exchanges fail | Handle | `readings` of the safety blocks; a reading that is not of the latest period becomes undefined (G8) | code |
 | 31 | `Safety.Watch` | the same on every change, and when the blocks go undefined or come back | Handle | `follow` on the blocks and on `bus.exchange_failed` (G8, G9) | code |
-| 32 | `Safety.GetStop` | the latest stop record; before any stop, count 0 and no blocks | Layer | blocks from `<block>.at_stop`, only once a stop was counted; the count kept by the layer; the inputs at the stop are not there (G8) | code for the rule, proto for the rest |
+| 32 | `Safety.GetStop` | the latest stop record; before any stop, count 0 and no blocks | Layer | blocks from `<block>.at_stop`, only once a stop was counted; the count kept by the layer; the inputs at the stop are not there yet (G8) | code for the rule, proto for the rest |
 | 33 | `Safety.WatchStops` | every new stop record | Layer | as row 32 (G8) | proto |
 | 34 | `Signal.Get` | a signal by name | Handle | `read` | code |
 | 35 | `Signal.Watch` | an input by name on every change | Handle | `follow` | code |
 | 36 | `Signal.Set` | sets an output by name | Handle | as rows 17 and 19 | code |
 | 37 | `Signal.Describe` | every signal with its kind, group and interlocks | Handle | the description; the interlocks from the machine file (G10) | proto |
 | 38 | `Sled.Home` | homes the sled | Layer | enable when off, wait, home (G3) | code |
-| 39 | `Sled.Move` | a move with its speed and acceleration, each lowered to the maximum | Handle | one group: `Sled.move_speed`, `Sled.move_acceleration`, the move; both lowered to the limits the description has (G13) | code |
+| 39 | `Sled.Move` | a move with its speed and acceleration, each lowered to the maximum | Handle | one group: `Sled.move_speed`, `Sled.move_acceleration`, the move; a value above the maximum is rejected (G13) | code |
 | 40 | `Sled.MoveProfile` | a move with up to two speed changes | Handle | one group: the two settings as row 39, `SledProfile`'s changes and count, the move | code |
 | 41 | `Sled.GetProfileCapabilities` | how many speed changes a move takes | Handle | constants, of the `move_profile` block | code |
 | 42 | `Sled.Stop` | stops the sled | Handle | `command` | code |
@@ -115,54 +114,40 @@ Every name 0.0.5's `Io` enums have is a signal of the trial's machine file under
 
 ## 4. What has no counterpart
 
-Each with the simplest way to serve it, what that costs, and one alternative.
+**G1. Sessions and ownership. Decided: a session is credited with what it commanded, in the 0.0.5 layer
+only.** The split design has no ownership of outputs, and nothing below the handle learns of a session. The
+layer keeps the sessions, and every answer to a command carries the receipt the Python client reads
+(`client/ethercat_client/client.py`, `_mutation_completed`), with the outputs and axes that session has
+commanded. Why: the client reports a loss only for outputs it was credited with
+(`client/ethercat_client/supervision.py`, `_invalidate` and `_refresh_state`), the flip, slide and vacuum
+nodes go to a fault on that report, and a server restart resets every output, a held plate's vacuum
+included. What the credit is not: no client is refused for an output another one commanded, and a command
+over the new interface (G14) is credited to nobody.
 
-**G1. Sessions and ownership.** The split design has no ownership of outputs. "Answered without effect" still
-needs an answer the Python client accepts: it reads a receipt from the metadata of every answer to a command
-(`client/ethercat_client/client.py`, `_mutation_completed`) and treats a missing one as an unconfirmed
-outcome. Two ways, question 3:
+- 0.0.5's version check on every command (`server/src/control.rs`, `identity`) stays, as the one rule the
+  new interface has too.
+- Simplest, **not checked in full**: the layer uses 0.0.5's own `server/lib/src/sessions.rs` as it is, with
+  no fallback behind it. A session that stops sending heartbeats then expires and is told so, as today,
+  while its outputs stay as they are.
+- **Decided: a temporary stub stands in for `Supervision`.** 0.0.5 credits the outputs its file marks
+  `supervised`, and the axes. In the trial that list lives in the `Supervision` block, which the first step
+  leaves out (G2). "I think making a dummy stub for `Supervision` would be fine for the 0.0.5 translation
+  layer, it should be temporary." The stub is the layer's and holds what the layer needs of the block and
+  nothing else: the names of the outputs 0.0.5 marks `supervised`, the axes, and the lease the sessions
+  report. It commands nothing and nothing below the handle knows it. It goes with the first step.
+- An output's device and channel, which a receipt names, come from the machine file's signal tables.
 
-- **A receipt that credits no outputs.** One fixed receipt: the server's boot id, one generation, no owned
-  outputs. Cost: one function. What it takes away: the client reports a loss only for outputs it was credited
-  with (`client/ethercat_client/supervision.py`, `_invalidate` and `_refresh_state`), so neither a server
-  restart nor a dead connection reaches `on_supervision_lost`, unless a command is under way. The flip, slide
-  and vacuum nodes go to a fault on exactly that callback, and a restart resets every output, a held plate's
-  vacuum included. Two nodes also read the owned outputs to judge a write whose answer was lost
-  (`flip_controller/node.py`, `slide_controller/node.py`); it would always read "not claimed".
-- **A receipt that credits each session with what it commanded.** The restart and the dead connection are
-  then reported as today. Cost: a set of outputs per session, kept by the layer, so `OpenSession`,
-  `Heartbeat`, `Release`, `Close` and `GetSessions` are layer code and no longer without effect. Nothing
-  below the handle stands behind the credit: no client is refused for an output another one commanded.
-
-In both, 0.0.5's version check on every command (`server/src/control.rs`, `identity`) stays, as the one
-rule the new interface has too; its checks of the session's id and generation go.
-
-**G2. A client that goes quiet.** The documents and the trial disagree. Decided on 2026-12-23: no function
-block for it is added in the first step. That decision is older than the `fallback` block, which was built
-the day after, and the translation now writes it into PolyMX's file as `Supervision`. With that block in the
-file and nothing toggling its heartbeat, every command to its outputs and axes is refused. Two ways,
-question 1:
-
-- **Without the block.** `Heartbeat` is answered without effect. A client that goes quiet leaves everything
-  as it is. It needs a change to `polymx-translate`, or a first step's file of its own: the translation
-  writes the block today.
-- **With the block.** `Heartbeat` and `OpenSession` toggle `Supervision.heartbeat`, at most once per period
-  so that two clients cannot cancel each other. `OpenSession` has to, because the block counts from the
-  server's start and would refuse a first command that comes before a heartbeat. Cost: the last level kept,
-  about ten lines. What changes against 0.0.5:
-  - Closing changes outputs. 0.0.5's `Release` and `Close` leave the outputs as they are (`server/proto/bus.proto`).
-    With the block, the last client that closes ends the heartbeat, and after the block's quiet time the
-    outputs go to their fallback and the axes stop.
-  - Any registered client keeps the heartbeat going, one that commands nothing included. The application has
-    several clients, so the block does not notice one dead node; 0.0.5 dropped the outputs of the client
-    that died.
-  - How many heartbeats may be missed depends on G1. A client that is credited with outputs sends them far
-    more often than one that is credited with none, which sends one per third of the lease
-    (`client/ethercat_client/supervision.py`, `_run`); with none credited about three may be missed.
+**G2. A client that goes quiet. Decided: without the fallback block**, as on 2026-12-23. The first step's
+machine file has no `Supervision` block; a client that goes quiet leaves everything as it is; `Heartbeat`
+renews the session in the layer and tells nothing below. **Decided: the first step's machine file is kept by
+hand** ("The machine file can be kept by hand."), without `Supervision` and `SledFlipperProtection`;
+`polymx-translate`, which writes both into every file (`polymx-machine/src/lib.rs`, `translate`), is not
+changed for it. The heartbeat system as a whole "will be
+discussed with colleagues when the design is presented to them".
 
 **G3. The power stage.** 0.0.5's sled driver powers its drive by itself in every cycle, and its
 `LightLift.Home` powers the lights before homing. In the trial an axis is off until `Enable`, and both
-drivers refuse `Home` while the power stage is still coming on. Simplest: `Home` of either service gives
+drivers refuse `Home` while the power stage is still coming on. Proposed: `Home` of either service gives
 `Enable` when the axis reads disabled, follows the axis until it no longer does, and then gives `Home`. Two
 rules come with the wait:
 
@@ -176,48 +161,43 @@ rules come with the wait:
 Alternative: the layer enables the sled at the start and after every loss by itself, as 0.0.5 does; that is
 behaviour above the port that acts without a command.
 
-**G4. States.** 0.0.5's sled has no "disabled" state. Simplest: a disabled sled reads as not homed; a client
+**G4. States.** 0.0.5's sled has no "disabled" state. Proposed: a disabled sled reads as not homed; a client
 then calls `Home`, which enables it (G3), and 0.0.5 also wants a new homing after the power stage was lost.
 For the lift, 0.0.5 reads "not homed" for an unhomed pair even when it is off; the trial's lift reads
-"disabled" then, and a disabled axis does not say whether it is homed. Simplest: pass the trial's state on.
+"disabled" then, and a disabled axis does not say whether it is homed. Proposed: pass the trial's state on.
 A client that enables such a pair then sees "not homed".
 
-**G5. The lift.** Three things 0.0.5's lift does and the trial's does not; each is simplest in the lift
-itself, `polymx-machine/src/light_lift.rs`, which the second step keeps (question 6):
+**G5. The lift. Decided, being built.**
 
-- **The offset.** 0.0.5 moves light 2 an offset higher than light 1 and lets a client set it. The trial's
-  lift moves both to one height, and the translation does not carry the configured offset over
-  (`config/light-lift.toml`, `offset_um`, which is not zero). Simplest: the lift gets the offset as a part a
-  client writes, starting at the file's value, and its move uses it; rows 22, 23 and 28 are then renames.
-  Alternative: the layer keeps the offset and commands the two lights itself, with its own stop after a
-  rejection, which the lift already has.
-- **A disable in motion.** 0.0.5 refuses it, because a light that is switched off unbraked loses its
-  position; the trial's drivers switch off at once. Simplest: the lift refuses a disable while a light homes
-  or moves. Alternative: the layer reads the state before it gives the command, which leaves a period in
-  which a move can start between the two.
-- **The speed of a move.** `Move` carries none; 0.0.5 takes it from `config/light-lift.toml`. In the trial
-  the lights' two move settings start at the highest the file states, which the translation takes from that
-  file, so the row works as the trial stands. `open-points.proposals.md`, proposal 14, would let the
-  settings start not set unless the file states them; if that is accepted, the translation has to state both
-  lights' settings or `Move` is refused.
+- **The offset** is a setting of the machine: a table of the lift's own in PolyMX's machine file states it,
+  and the lift's move puts light 2 that much higher. No client writes it; a calibration moves the two lights
+  on their own, which stay reachable. So `SetOffset` has no counterpart and is refused, with a status code
+  that does not make the client uncertain (G12). `GetState` gives the file's offset.
+- **A disable given while an axis moves** is a key on the axis's signal, carried out by the generic axis
+  code: refuse, stop first, or at once, with stop first where the file says nothing. PolyMX's lights state
+  "refuse", as 0.0.5 does. One difference stays and is accepted: 0.0.5 refuses the lift's disable before it
+  touches either light; the lift gives it to the lights one after the other, so with only the second light
+  moving the first is switched off before the second refuses. "Lift disable: I think that's fine, it won't
+  cause any issues."
+- **The speed of a move.** `Move` carries none; the lights' two move settings start at the highest the file
+  states, which the translation takes from `config/light-lift.toml`. Decided: that start stays
+  (`open-points.proposals.md`, proposal 14, is not adopted).
 
 **G6. Interlocks.** 0.0.5 lowers the partner when an interlocked output is set. The trial's
 `mutually_exclusive` refuses the command while the partner is on, and takes both in one group (its test
-`an_interlock_never_lets_both_members_on_and_allows_switching_in_one_period`). Simplest: setting an output
-on gives one group, each partner off and then the output on. The layer reads the partners from the machine
-file's function blocks, which `main` has loaded. No alternative that keeps 0.0.5's behaviour. One pair
-behaves differently from 0.0.5 under this rule: `SledVacuum` and `SledRelease`, which the trial's file
-interlocks and 0.0.5's cannot. Nothing is refused, and an output changes that the client did not name
-(question 2).
+`an_interlock_never_lets_both_members_on_and_allows_switching_in_one_period`). So setting an output on
+gives one group, each partner off and then the output on. The layer reads the partners from the machine
+file's function blocks, which `main` has loaded. Decided: `SledVacuumInterlock`, which 0.0.5 cannot state,
+is in the first step's file; under this rule switching one of `SledVacuum` and `SledRelease` on switches
+the other off, which no client of 0.0.5 has seen.
 
-**G7. The fault history.** 0.0.5 keeps counts, first and last times and cleared records per condition. Below
-the port there are only the present values: `bus.exchange_failed`, the two counts, each axis's conditions,
-`safe_torque_off`, and `Supervision.alive`. Simplest: `GetFaults` is refused with `UNIMPLEMENTED`, the code
-0.0.5's own proto names for a call an older server lacks. No code. A grep of the two application
-repositories finds no use of the call; 0.0.5's own panel uses it. Alternative: a snapshot of what is
-raised now, without history, which needs a hand-kept list of which targets are conditions and how severe
-each is, since the description does not mark a condition. A recorder in the layer that follows the
-conditions and keeps a history is the largest form and is what the second step removes again.
+**G7. The fault history. Left out of the first step**, on your "it could potintially be left out as the
+server debug log also has the information". `GetFaults` is refused with `UNIMPLEMENTED`, the code 0.0.5's
+own proto names for a call an older server lacks. The trial's log does not have the information yet: it
+prints missed deadlines (`ethercat-server/src/missed_deadlines.rs`) and warnings of the device mailbox, and
+no condition, where 0.0.5 logs a drive fault, a failed exchange and a lost power stage. "Proper logging will
+have to be added to the refactor": logging conditions is an open item of the refactor, not of this layer.
+Both servers log through the `log` crate today.
 
 **G8. The safety blocks and the stop record.**
 
@@ -226,12 +206,15 @@ conditions and keeps a history is the largest form and is what the second step r
   trial keeps a block's last value with the period it is of, and `follow` does not tell that a reading went
   stale. So `Get` turns a reading that is not of the latest period into undefined, and `Watch` also follows
   `bus.exchange_failed`. Without it a client shows "run" from a ring that no longer answers.
-- **The stop record.** The blocks as they were at the stop are there, as each block's `at_stop` part. Two
-  fields are not: the count of stops since the start, and the safety controller's inputs in that cycle.
-  Simplest: the layer counts the rises of the safety controller's stop condition from its start, gives no
-  blocks while the count is zero, as 0.0.5 does, and leaves the inputs empty. Cost: one follower and a
-  counter. Alternative for the inputs: the EK1960's driver latches its inputs at the stop as it latches the
-  blocks; that is a change of the generic driver, worth it only if a client reads them (question 5).
+- **The stop record. Decided: its count and its inputs stay**; "It's used for debugging, to see what
+  triggered a stop." The blocks as they were at the stop are there, as each block's `at_stop` part. The new
+  server lacks two things:
+  - The count of stops since the start. The layer counts the rises of the safety controller's stop condition
+    from its start, and gives no blocks while the count is zero, as 0.0.5 does. One follower and a counter.
+  - The safety controller's inputs in the cycle of the stop. Nothing latches them. **Open** (section 7): the
+    EK1960's driver latches them at the stop as it latches the blocks, which is exact and a change of the
+    generic driver; or the layer reads them when it sees the stop, which is a period or more late and can
+    show an input that has changed since.
 
 **G9. Streams and time.** Nine calls stream. Seven use one shared piece of code: follow the targets of the
 message, and on a change of any read them all from one state and send; `Safety.WatchStops` adds its counter
@@ -249,71 +232,98 @@ among the targets is the period count, so it needs a timer. Two values differ:
 and constants. Three things come from elsewhere:
 
 - A signal's interlock partners: from the machine file's function blocks (as G6).
-- Per-mille for the two lights: the trial's file gives them no scale, so they read in the terminal's counts.
-  Simplest: the translation writes a scale from counts to per-mille on both signals, and rows 19, 20, 34 and
-  36 need no arithmetic. Alternative: the layer converts.
+- Per-mille for the two lights. **Decided: a scale in the machine file**, from the terminal's counts to
+  per-mille on both signals; rows 19, 20, 34 and 36 then need no arithmetic. The first step's file, kept by
+  hand, states it.
 - Which targets `Describe` lists: the trial describes far more than 0.0.5's signals (axes, parts, virtual
-  signals, safety blocks). Simplest: the levels and numbers that a terminal backs, which are 0.0.5's signals
+  signals, safety blocks). Proposed: the levels and numbers that a terminal backs, which are 0.0.5's signals
   exactly.
 
-**G11. Diagnostics.** `Read` returns register values of a device; the port's mailbox reads dictionary objects
-only, and only on a server started for debugging. Simplest: each named section is answered with the proto's
-own `STATUS_UNSUPPORTED`, a request that names none gets none, and `ListDevices` offers no sections. Whether
-a device is simulated is not in the description; the field stays false. One reader of a section exists: the
-Python client's `read_startup_notices` (`client/ethercat_client/startup_notices.py`) looks for the sled
-drive's start-up section, and with no sections it returns an empty text, which reads as "no drive needs a
-restart". No use of it was found in the two application repositories. The handler was not read: which
-sections 0.0.5 has is taken from the proto.
+**G11. Diagnostics. Decided: they stay.** 0.0.5's sections are of three sorts
+(`server/lib/src/diagnostic_request.rs`):
+
+- Two read registers of a device's EtherCAT chip (`ethercat.al`, `ethercat.link`). The port's mailbox reads
+  dictionary objects only. Decided: it gets register reads and writes, without the registers of the EEPROM
+  interface ("Writes, but not the EEPROM"); **being built**. 0.0.5's diagnostics only read.
+- A list of dictionary objects of the sled's drive (`AXIS_STOP_SDOS`), one section each. The mailbox reads
+  those today; a server needs no debug option for it, which gates the new interface's calls only.
+- The drive's start-up notice (`ix7nh.startup-configuration`), which 0.0.5's driver keeps from its start.
+  The trial's driver keeps none: when a setting has to be saved it restarts the drive itself and stops the
+  start. Proposed: the section is answered `STATUS_UNSUPPORTED`; the Python client's `read_startup_notices`
+  then returns an empty text, which is right for a server that started.
+
+What `Diagnostics.Read` needs in the layer: 0.0.5's table of sections (a name, and the register or the
+object it reads) per device model; its texts for a register's value (`server/lib/src/diagnostics.rs`); the
+request's bounds as the proto states them (a time for the whole request, a limit on sections, one request
+on the ring at a time); and the reads themselves, which block a thread
+(`server-architecture.unsettled.md`, section 6, has that as an open point). `ListDevices` gives each device
+the sections of that table. Whether a device is simulated is not in the description; the field stays false.
+The handler was not read in full.
 
 **G12. Behaviour that differs and that the layer does not hide.**
 
 - A move given during a move replaces it; 0.0.5 refuses it as busy.
 - `Hold` during a move with speed changes is taken; 0.0.5 refuses it.
-- The trial's file adds `SledFlipperProtection`, which 0.0.5 does not have: the sled's `Home` and `Move` are
-  refused unless `FlipperAtUp` reads true, and no call of 0.0.5 reaches the bypass (question 2).
 - **Status codes are behaviour.** Refusals come back as the status codes of 0.0.5 through one mapping from
   the port's reasons, taken from `server/src/sled_impl.rs` (`sled_error_to_status`) and its counterpart for
   the lift. Six codes on a command make the Python client mark it uncertain and give no further command
   until it has released its session (`_mutation_completed` in `client.py`, `begin_mutation` in
-  `supervision.py`, which name them). A refusal by a function block, a full command queue and "not
-  exchanging" have no 0.0.5 code and must get none of those six; `FAILED_PRECONDITION` fits a refusal and
-  only makes the client send a heartbeat. The texts differ.
+  `supervision.py`, which name them). A refusal by a function block, a full command queue, "not exchanging"
+  and the refused `SetOffset` have no 0.0.5 code and must get none of those six; `FAILED_PRECONDITION` fits
+  a refusal and only makes the client send a heartbeat. The texts differ.
+- Which command of a group was rejected decides the code: in a move's group, a setting out of range is
+  another answer than a refused move. Decided for the new interface: a rejection says which command of the
+  group it is for ("Only which command"). The handle's outcome does not say it today.
 
-**G13. A speed above the maximum.** 0.0.5 lowers a speed or an acceleration above the axis's maximum to it
-(`server/lib/src/drivers/ix7nh.rs`, `accept_move`). The trial rejects a setting outside its limits.
-Production asks for a speed above the maximum (`nl-polymx-automated-qc/flexcompose.release.yaml`,
-`slide_speed_mm_s`, against `config/axis.toml`, `speed_max_uu`), and the slide node passes its speed to
-`move` for the move to the load position (`slide_controller/node.py`), so RESETTING would fail. Simplest: the
-layer lowers both to the limits the description gives for the sled's two settings; a fixed mapping, so rows
-39 and 40 stay on the handle. Alternative: lower the value in the release file, which leaves every other
-client of 0.0.5 with a rejection it never got.
+**G13. A speed above the maximum. Decided: rejected.** 0.0.5 lowers a speed or an acceleration above the
+axis's maximum to it (`server/lib/src/drivers/ix7nh.rs`, `accept_move`); the trial rejects a setting outside
+its limits, and the layer does not lower it. "Reject, the release file may be outdated, check the toml in
+nl-polymx-aqc." Checked by the main session: the application repository's copy of `config/axis.toml` states
+the same maximum as the server's, and its launch file's default for `slide_speed_mm_s` is below it. Only
+`nl-polymx-automated-qc/flexcompose.release.yaml` asks for more. **To do before the switch**: correct that
+value, or the slide node's move to the load position (`slide_controller/node.py`) is rejected.
 
-**G14. Where the services are served.** `ethercat_server::run` and `ethercat_grpc::serve` take no further
-gRPC service. Simplest: `serve` takes further services, and `run` passes a machine's own on; the listening,
-the keepalive and the ending of streams stay in one place. Alternative: the first step's `main` has serving
-code of its own around 0.0.5's services, which repeats what `serve` does. Whether the new interface is
-served beside 0.0.5's on the same address is question 7: `frontend.md` (R23, harms) expects both on one
-handle during the switch. With both, clients can move one at a time and the debug panel works in the first
-step; it is also a second way to command that knows nothing of 0.0.5's sessions.
+**G14. Where the services are served. Decided: both interfaces on one address**, "if that works without a
+lot of effort". What it takes, from the code:
+
+- `ethercat_grpc::serve` builds its server from the new interface's service and reflection, and takes no
+  further service. It gets one more argument: a machine's further services, with their descriptors for the
+  reflection. The listening, the keepalive and the ending stay in one place.
+- `ethercat_server::run` makes the client handle itself and hands it to `serve`. 0.0.5's services need that
+  handle, so `run` takes a function that makes a machine's services from the handle.
+- Both interfaces read the client's version from the same metadata key and each checks it against its own
+  version, so a client commands through the one it was built for.
+
+Two signatures change; nothing in the port or the front end. A machine without services of its own passes
+none. Not built.
 
 ## 5. What this means for the size of the layer
 
-Under the simplest way of each gap:
+With your answers, and the three changes that are being built:
 
 | Goes to | Calls |
 |---|---|
-| Handle: a rename onto the generic calls | 34 |
-| Layer: code with a wait or state | 5 (`WatchStatus`, the two `Home`, the two stop record calls) |
-| Dropped: six session calls and `Diagnostics.Read` without effect, `Faults.GetFaults` refused | 8 |
+| Handle: a rename onto the generic calls | 33 |
+| Layer: code with a wait, state or a read outside the cycle | 11: five session calls, `WatchStatus`, the two `Home`, the two stop record calls, `Diagnostics.Read` |
+| Dropped | 3: `ResetHealth` without effect; `Faults.GetFaults` and `LightLift.SetOffset` refused |
 
-- As the trial's lift stands (G5), `LightLift.Move`, `SetOffset` and `Disable` are layer code: 31, 8, 8.
-- With the fallback block kept (G2), `Heartbeat` and `OpenSession` move from dropped to the layer: 34, 7, 6.
-- With sessions credited with their outputs (G1), five session calls are layer code: 34, 10, 3.
+Besides the calls, the layer has five pieces shared by many of them: the sessions and their receipts (G1),
+the stream piece (G9), the mapping of refusals to status codes (G12), the reading of interlock partners
+(G6), and the table of diagnostic sections (G11). The largest are the sessions with their stub, which
+0.0.5's own code may serve, and the diagnostics.
 
-Besides the calls, the layer has four pieces shared by many of them: the receipt (G1), the stream piece
-(G9), the mapping of refusals to status codes (G12), and the reading of interlock partners (G6). Three of
-the simplest ways change code that stays after the first step: the lift (G5), the lights' scale in the
-translation (G10), and further services in `serve` (G14).
+What the map needs outside the layer:
+
+| Where | What | State |
+|---|---|---|
+| `polymx-machine`, the lift and the file | the offset from a table of the lift's own | being built |
+| generic axis code | a disable in motion as a key of the axis's signal | being built |
+| the port's mailbox | register reads and writes, without the EEPROM's | being built |
+| the first step's machine file | kept by hand: without `Supervision` and `SledFlipperProtection`; a scale on the two lights; the lift's table | not written |
+| the server's log | conditions, as 0.0.5 logs them | an open item of the refactor |
+| `ethercat-grpc`, `ethercat-server` | further services in `serve` and `run` | not built |
+| the handle's outcome | which command of a group was rejected | not built |
+| `nl-polymx-automated-qc` | the release file's slide speed | to correct before the switch |
 
 Which calls today's clients use, by a grep for the Python client's method names in
 `nl-polymx-aqc-application` and `nl-polymx-automated-qc`, tests left out, the code not read beyond the places
@@ -321,24 +331,57 @@ named above: opening and closing a session, heartbeats and their timings, `reset
 `get_signal`, `set_signal`, `get_distance`, and of the sled `home`, `move`, `move_profile`, `stop` and
 `get_sled_state`. No use was found of the lift, the safety calls, the faults or the diagnostics.
 
-## 6. Questions
+## 6. Your answers (2026-12-28)
 
-Only those whose answer changes the table or the layer.
+1. **A quiet client in the first step, without the `Supervision` block or with it?** "Without, as decided".
+   (G2)
+2. **Are the two blocks 0.0.5 lacks in the first step's file?** "Only the vacuum interlock". (G2, G6)
+3. **The receipt: crediting each session with the outputs it commanded?** "Keep it for the 0.0.5 layer
+   only." (G1)
+4. **May `GetFaults` be refused and `Diagnostics.Read` answer "unsupported"?** "The diagnostics should stay."
+   On the fault history: "It's somewhat useful, but it could potintially be left out as the server debug log
+   also has the information." On what debug access covers, since the diagnostics read registers: "I'm
+   thinking also register writes, could the writes permanently damage the modules?" and then: "Writes, but
+   not the EEPROM". (G7, G11)
+5. **Does a client read the stop record's count or its inputs?** "It's used for debugging, to see what
+   triggered a stop." (G8)
+6. **The lift's offset and a disable in motion, in the lift itself?** "The offset would become a machine
+   setting, the calibration is done through the raw light axis access. The braking behavior should be fixed
+   in general, how could it be solved?" Then: the offset in "A table of the lift's own" in PolyMX's machine
+   file, and a disable in motion as a key of the axis's signal with refuse, stop first or at once: "Yes,
+   default 'stop first'". (G5)
+7. **The new interface beside 0.0.5's on the same address?** "Both if that works without a lot of effort."
+   (G14)
 
-1. **A quiet client in the first step** (G2): without the `Supervision` block, or with it and the session
-   calls feeding it? The recorded decision, without, is older than the block. Without, a quiet client leaves
-   everything as it is and the translation has to leave the block out. With, closing the last session makes
-   the outputs fall back, and one living client covers a dead one.
-2. **The two added function blocks** (G6, G12): are `SledFlipperProtection` and `SledVacuumInterlock` in the
-   first step's machine file? With the first, the sled's `Home` and `Move` are refused unless `FlipperAtUp`
-   is on, so the application's reset fails with the flipper not up. With the second, a vacuum valve is
-   switched off that the client did not name.
-3. **The receipt** (G1): one that credits no outputs, as "answered without effect" reads, or one that credits
-   each session with what it commanded? With the first, the application's nodes are not told of a server
-   restart or a dead connection.
-4. **The fault history and the diagnostics** (G7, G11): may `GetFaults` be refused and `Read` answer
-   "unsupported" in the first step? It decides whether a recorder is written that the second step removes.
-5. **The stop record** (G8): does a client read its count of stops or the inputs at the stop?
-6. **The lift** (G5): the offset as a part a client writes, and the refusal of a disable in motion, in the
-   lift itself?
-7. **The new interface beside 0.0.5's** (G14): served on the same address in the first step?
+Decided in the same dialog, where this map touches it:
+
+- A speed above the maximum: "Reject, the release file may be outdated, check the toml in nl-polymx-aqc."
+  (G13)
+- Per-mille for the two analog lights: "A scale in the machine file". (G10)
+- What an axis's move settings start at: "Keep the maximum". (G5)
+- A command to an unknown name over the new interface keeps failing the call; a rejection says which command
+  of a group it is for: "Only which command". (G12)
+- The heartbeat system as a whole "will be discussed with colleagues when the design is presented to them;
+  do not waste too much effort on the heartbeat system." (G2)
+
+Answered afterwards in the chat, on what this document then listed as open:
+
+- Which outputs a session is credited with, the list being in the block the first step leaves out: "I think
+  making a dummy stub for `Supervision` would be fine for the 0.0.5 translation layer, it should be
+  temporary." (G1)
+- How the first step's machine file is made: "The machine file can be kept by hand." (G2)
+- The lift's disable switching the standing light off before the moving one refuses: "Lift disable: I think
+  that's fine, it won't cause any issues." (G5)
+- The fault history resting on a log that does not have the information: "Proper logging will have to be
+  added to the refactor". (G7)
+
+## 7. Still open
+
+1. **The inputs at a stop** (G8): latched by the EK1960's driver, or read late by the layer?
+2. **Whether the layer uses 0.0.5's `sessions.rs` as it is** (G1), with the stub in place of the file's
+   list. That file was not read in full.
+3. Proposed and not answered, each small: `Home` with its wait and the two rules (G3); a disabled sled read
+   as not homed (G4); which targets `Describe` lists (G10); the start-up notice's section answered as
+   unsupported (G11); `FAILED_PRECONDITION` for a refusal that has no 0.0.5 code (G12).
+
+Not of this layer, and open in the refactor: a log of conditions (G7).

@@ -34,6 +34,16 @@ impl Description {
         Some(index as TargetId)
     }
 
+    /// The function block `target` is a signal of: one named `<block>.<signal>` that is no
+    /// part of a target.
+    pub fn function_block_of(&self, target: &TargetInfo) -> Option<&FunctionInfo> {
+        let signal_of = |block: &&FunctionInfo| {
+            let signal = target.name.strip_prefix(block.name.as_str());
+            signal.is_some_and(|signal| signal.starts_with('.'))
+        };
+        self.functions.iter().find(signal_of).filter(|_| target.part_of.is_none())
+    }
+
     /// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are measurements.
     /// What they read depends on the clock.
     pub fn cycle_times(&self) -> impl Iterator<Item = TargetId> + '_ {
@@ -467,8 +477,12 @@ pub struct BusState {
     pub cycle_took: Duration,
     /// The longest it worked in one period within the last second.
     pub cycle_longest: Duration,
+    /// How long after its planned time this period started.
+    pub woke_late: Duration,
     /// The longest a period started after its planned time within the last second.
     pub wake_late_longest: Duration,
+    /// How long this period's exchange with the ring took.
+    pub exchange_took: Duration,
     /// The longest an exchange with the ring took within the last second.
     pub exchange_longest: Duration,
 }
@@ -663,6 +677,10 @@ pub mod axis_part {
     /// input is open. It is never fresh where the drive does not tell, which means unknown,
     /// never closed.
     pub const SAFE_TORQUE_OFF: &str = "safe_torque_off";
+    /// The axis has its reference: its position counts from where its homing put it. A level,
+    /// which also tells it of an axis that is switched off or in a fault, where the axis's state
+    /// does not.
+    pub const REFERENCED: &str = "referenced";
     /// The speed the axis's moves are made at, in the axis's unit per second: a number a
     /// client or a function block writes, on an axis that takes moves. It starts at the
     /// highest speed the machine states for the axis, or at 0, which is none, where it states
@@ -697,10 +715,16 @@ pub mod bus_target {
     /// The longest the cycle worked in one period within the last second, in microseconds. A
     /// measurement, as `FUNCTIONS_LONGEST`: against the period it tells how much room is left.
     pub const CYCLE_LONGEST: &str = "bus.cycle_longest";
+    /// How long after its planned time the last period started, in microseconds: how late the
+    /// operating system woke the cycle, or how far the period before ran over. A measurement,
+    /// as `FUNCTIONS_TIME`.
+    pub const WAKE_LATE_TIME: &str = "bus.wake_late_time";
     /// The longest a period started after its planned time within the last second, in
-    /// microseconds: how late the operating system woke the cycle, or how far the period
-    /// before ran over. A measurement, as `FUNCTIONS_LONGEST`.
+    /// microseconds. A measurement, as `FUNCTIONS_LONGEST`.
     pub const WAKE_LATE_LONGEST: &str = "bus.wake_late_longest";
+    /// How long the last period's exchange with the ring took, in microseconds. A measurement,
+    /// as `FUNCTIONS_TIME`. Nothing where the ring is not exchanged with.
+    pub const EXCHANGE_TIME: &str = "bus.exchange_time";
     /// The longest an exchange with the ring took within the last second, in microseconds. A
     /// measurement, as `FUNCTIONS_LONGEST`. Nothing where the ring is not exchanged with.
     pub const EXCHANGE_LONGEST: &str = "bus.exchange_longest";
@@ -713,7 +737,9 @@ pub mod bus_target {
         FUNCTIONS_LONGEST,
         CYCLE_TIME,
         CYCLE_LONGEST,
+        WAKE_LATE_TIME,
         WAKE_LATE_LONGEST,
+        EXCHANGE_TIME,
         EXCHANGE_LONGEST,
     ];
 }

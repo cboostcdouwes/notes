@@ -102,7 +102,8 @@ fn start_on_interface(
 /// - `simulated`: what `--sim` runs on in place of a ring.
 ///
 /// With `--check` it reports what the start refuses before it touches a ring and returns:
-/// nothing is opened and nothing runs. Otherwise it first refuses a ring this build cannot run
+/// nothing is opened and nothing runs. With `--describe`, where the build has it, it writes the
+/// machine's description and returns likewise. Otherwise it first refuses a ring this build cannot run
 /// on, then binds the address, so that one that is taken stops the start before the machine
 /// runs, and prints the address it listens on.
 ///
@@ -130,6 +131,10 @@ pub fn run(
     }
     if arguments.check {
         return Ok(check(config)?);
+    }
+    #[cfg(feature = "describe")]
+    if arguments.describe {
+        return crate::describe::write(config, file, &abstractions);
     }
     match &arguments.interface {
         Some(_) => real_ring_in_this_build()?,
@@ -178,7 +183,22 @@ fn clients(
         limits = limits.queue_wait(queue_wait);
     }
     let clients = ethercat_frontend::start(port, abstractions, limits)?;
-    Ok(clients.with_display_groups(&file.display_groups()))
+    let clients = clients.with_display_groups(&file.display_groups());
+    Ok(clients.with_device_display_groups(&file.device_display_groups()))
+}
+
+/// The machine as clients are told of it, with the display groups the file states, put together
+/// without a ring: what only the ring tells is not in it.
+#[cfg(feature = "describe")]
+pub(crate) fn described_without_a_ring(
+    config: Config,
+    file: &Machine,
+    abstractions: &[Box<dyn FrontTarget>],
+) -> Result<ethercat_frontend::DescribedMachine, RunError> {
+    let machine = ethercat_realtime::described(config)?;
+    let described = ethercat_frontend::described(&machine, abstractions)?;
+    let described = described.with_display_groups(&file.display_groups());
+    Ok(described.with_device_display_groups(&file.device_display_groups()))
 }
 
 /// Serves the gRPC interface until the process is asked to end or the realtime part ends.

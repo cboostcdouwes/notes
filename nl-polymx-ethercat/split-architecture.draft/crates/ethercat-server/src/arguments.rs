@@ -12,7 +12,14 @@ pub struct Arguments {
     pub machine: PathBuf,
 
     /// The network interface the EtherCAT ring is on.
-    #[arg(long, value_name = "NAME", conflicts_with = "sim", required_unless_present_any = ["sim", "check"])]
+    #[cfg_attr(
+        not(feature = "describe"),
+        arg(long, value_name = "NAME", conflicts_with = "sim", required_unless_present_any = ["sim", "check"])
+    )]
+    #[cfg_attr(
+        feature = "describe",
+        arg(long, value_name = "NAME", conflicts_with = "sim", required_unless_present_any = ["sim", "check", "describe"])
+    )]
     pub interface: Option<String>,
 
     /// Run on the machine's simulated devices in place of a ring.
@@ -31,13 +38,20 @@ pub struct Arguments {
     #[arg(long)]
     pub core: Option<usize>,
 
-    /// Let clients read and write the objects of the devices' dictionaries.
+    /// Let clients read and write the objects of the devices' dictionaries and the registers
+    /// of their EtherCAT controllers.
     #[arg(long)]
     pub debug_objects: bool,
 
     /// Report everything the start refuses before it touches the ring, then exit.
     #[arg(long)]
     pub check: bool,
+
+    /// Write the machine's description as Markdown to standard output, then exit: its targets
+    /// by the group they are shown in, and its function blocks. Touches no ring.
+    #[cfg(feature = "describe")]
+    #[arg(long, conflicts_with = "check")]
+    pub describe: bool,
 }
 
 #[cfg(test)]
@@ -59,6 +73,13 @@ mod tests {
     fn without_a_ring_only_a_check_is_taken() {
         assert!(given(&[]).is_err());
         assert!(given(&["--check"]).unwrap().check);
+    }
+
+    #[cfg(feature = "describe")]
+    #[test]
+    fn a_description_is_asked_for_without_a_ring_and_not_together_with_a_check() {
+        assert!(given(&["--describe"]).unwrap().describe);
+        assert!(given(&["--describe", "--check"]).is_err());
     }
 
     #[test]

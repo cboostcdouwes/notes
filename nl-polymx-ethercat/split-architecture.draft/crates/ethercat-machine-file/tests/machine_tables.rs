@@ -1,11 +1,12 @@
 //! What a machine file states beside its devices, signals and function blocks: the sizes of the
-//! realtime part's queues, how long clients may keep things waiting, and the signals' groups.
+//! realtime part's queues, how long clients may keep things waiting, the groups its signals and
+//! its devices are shown in, and the tables of the machine's own abstractions.
 
 mod common;
 
-use common::CLAMP;
+use common::{CLAMP, EL2008, families};
 use ethercat_machine_file::Machine;
-use ethercat_realtime::RealtimeConfig;
+use ethercat_realtime::{RealtimeConfig, check};
 use std::time::Duration;
 
 fn clamp_with(tables: &str) -> String {
@@ -61,4 +62,59 @@ fn the_display_groups_are_those_of_the_signals_the_file_gives_one() {
     }
     assert!(!written.is_empty(), "the clamp's file groups some of its signals");
     assert_eq!(Machine::parse(CLAMP).unwrap().display_groups(), written);
+}
+
+/// The clamp's file with this line in the table of its output terminal.
+fn clamp_with_on_its_outputs(line: &str) -> String {
+    let outputs = format!("position = {EL2008}\n");
+    assert!(CLAMP.contains(&outputs));
+    CLAMP.replace(&outputs, &format!("{outputs}{line}\n"))
+}
+
+#[test]
+fn a_devices_group_is_the_files_and_not_a_key_of_the_devices_own_table() {
+    let machine = Machine::parse(&clamp_with_on_its_outputs("group = \"Pneumatics\"")).unwrap();
+    assert_eq!(machine.device_display_groups(), [(EL2008, "Pneumatics".to_owned())]);
+    // The terminal's own table refuses keys it does not know: the group did not reach it.
+    assert!(check(machine.config(&families())).is_ok());
+    assert!(Machine::parse(CLAMP).unwrap().device_display_groups().is_empty());
+}
+
+#[test]
+fn a_devices_group_that_is_no_text_is_a_problem_of_the_file() {
+    assert!(Machine::parse(&clamp_with_on_its_outputs("group = 3")).is_err());
+}
+
+/// The keys of a machine's own abstraction, as the machine's code would read them.
+#[derive(Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GripKeys {
+    #[serde(default)]
+    force: i64,
+}
+
+#[test]
+fn an_abstractions_table_is_handed_to_the_machines_code_as_it_is_written() {
+    let machine = Machine::parse(&clamp_with("[abstraction.Grip]\nforce = 40\n")).unwrap();
+    assert_eq!(machine.abstraction::<GripKeys>("Grip"), Ok(GripKeys { force: 40 }));
+}
+
+#[test]
+fn an_abstraction_the_file_has_no_table_for_gets_its_keys_defaults() {
+    let machine = Machine::parse(CLAMP).unwrap();
+    assert_eq!(machine.abstraction::<GripKeys>("Grip"), Ok(GripKeys::default()));
+}
+
+#[test]
+fn a_key_an_abstraction_does_not_have_is_a_problem_that_names_the_abstraction() {
+    let machine = Machine::parse(&clamp_with("[abstraction.Grip]\nforse = 40\n")).unwrap();
+    let problem = machine.abstraction::<GripKeys>("Grip").unwrap_err();
+    assert!(problem.contains("Grip"), "{problem}");
+}
+
+#[test]
+fn the_tables_of_abstractions_the_machine_does_not_have_are_told_by_name() {
+    let machine = Machine::parse(&clamp_with("[abstraction.Grip]\n[abstraction.Gripp]\n")).unwrap();
+    assert_eq!(machine.abstractions_other_than(&["Grip"]), ["Gripp"]);
+    assert!(machine.abstractions_other_than(&["Grip", "Gripp"]).is_empty());
 }

@@ -1,7 +1,7 @@
 //! The whole machine on a simulated ring: every device model behind the device interface, the
 //! machine file translated from the 0.0.5 server's own files.
 
-use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal};
+use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
@@ -20,7 +20,8 @@ use ethercat_realtime::{
 use ethercat_testkit::{CountingAllocator, Rig};
 use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
-    LIGHT_LIFT, LIGHTS, MOVES_ONLY, PERIOD_US, SLED, SLED_FLIPPER_PROTECTION, SLED_PROFILE,
+    LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, MOVES_ONLY, PERIOD_US, SLED,
+    SLED_FLIPPER_PROTECTION, SLED_PROFILE,
     SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop,
     distance, distance_quality, families, function_block_types, light_lift, translate,
 };
@@ -28,7 +29,7 @@ use polymx_machine::{
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-const CONFIG: &str = "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/config";
+const CONFIG: &str = polymx_machine::CONFIG_OF_0_0_5;
 
 /// The simulated ring of a machine file.
 fn ring(machine: &str) -> Vec<Box<dyn SimDevice>> {
@@ -51,7 +52,7 @@ fn read(name: &str) -> String {
     std::fs::read_to_string(format!("{CONFIG}/{name}")).unwrap()
 }
 
-/// The 0.0.5 server's files as they are now, translated.
+/// The copy of the 0.0.5 server's files, translated.
 fn translated() -> Translated {
     translate(
         &read("machine.toml"),
@@ -505,6 +506,28 @@ fn a_light_keeps_its_reference_while_its_power_stage_is_off() {
     assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step_until("the light is powered again", 50, powered);
     assert_eq!(axis(&rig, light).state, AxisState::Idle);
+}
+
+#[test]
+fn a_moving_light_refuses_a_disable_and_a_standing_one_takes_it() {
+    let mut rig = started(machine());
+    let light = LIGHTS[0];
+    let signal = Machine::parse(&machine_file()).unwrap();
+    let stated = signal.signals.iter().find(|signal| signal.name == light).unwrap().setup.clone();
+    assert_eq!(stated.unwrap().disable_while_moving, LIGHTS_DISABLE_WHILE_MOVING);
+
+    assert_eq!(command(&mut rig, light, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the light is powered", 50, |rig| axis(rig, light).state != AxisState::Disabled);
+    assert_eq!(command(&mut rig, light, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the light is homed", 400, |rig| axis(rig, light).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, light, light_to(LIGHT_HEIGHT_UM)), Some(Outcome::Applied));
+    rig.step_until("the light moves", 50, |rig| axis(rig, light).state == AxisState::Moving);
+
+    let refused = Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)));
+    assert_eq!(command(&mut rig, light, AxisCommand::Disable), refused);
+    rig.step_until("the light stands", 2000, |rig| axis(rig, light).state == AxisState::Idle);
+    assert_eq!(axis(&rig, light).position, LIGHT_HEIGHT_UM);
+    assert_eq!(command(&mut rig, light, AxisCommand::Disable), Some(Outcome::Applied));
 }
 
 #[test]
@@ -1015,6 +1038,48 @@ struct WithTheLift {
     sim: SimHandle,
 }
 
+/// The whole range of an analog output in the unit 0.0.5 commands it in, per-mille
+/// (`FULL_SCALE` in its `server/lib/src/curve.rs`).
+const FULL_SCALE_PER_MILLE: i32 = 1000;
+
+#[test]
+fn an_analog_output_is_commanded_in_per_mille_of_its_terminals_whole_range_of_counts() {
+    let source: toml::Table = read("machine.toml").parse().unwrap();
+    let model_at = |position: i64| {
+        let devices = source["subdevice"].as_array().unwrap();
+        let device = devices.iter().find(|device| device["index"].as_integer() == Some(position));
+        device.expect("the analog output's terminal is declared")["model"].as_str().unwrap()
+    };
+    let mut rig = started(machine());
+    for (name, analog) in source["analog"].as_table().unwrap() {
+        let terminal = analog["device"].as_integer().unwrap();
+        let channel = usize::try_from(analog["channel"].as_integer().unwrap()).unwrap();
+        let (_, highest) = Terminals::count_range(model_at(terminal)).expect("an analog output terminal");
+        let counts = |rig: &Rig| {
+            let image = rig.sim.outputs(u16::try_from(terminal).unwrap());
+            i16::from_le_bytes([image[2 * channel], image[2 * channel + 1]])
+        };
+        let described = &rig.port.description.targets[usize::from(rig.port.description.target(name).unwrap())];
+        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(0, FULL_SCALE_PER_MILLE.into())), "{name}");
+        assert!(described.unit.is_some(), "{name}");
+
+        assert_eq!(rig.command(name, Value::Number(FULL_SCALE_PER_MILLE)), Some(Outcome::Applied), "{name}");
+        rig.steps(2);
+        assert_eq!(counts(&rig), highest, "{name}");
+        let beyond = rig.command(name, Value::Number(FULL_SCALE_PER_MILLE + 1));
+        assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)), "{name}");
+        assert_eq!(rig.command(name, Value::Number(0)), Some(Outcome::Applied), "{name}");
+        rig.steps(2);
+        assert_eq!(counts(&rig), 0, "{name}");
+    }
+}
+
+/// How much higher the second light goes than the first, as 0.0.5's file states it.
+fn second_light_higher_by() -> i32 {
+    let lift: toml::Table = read("light-lift.toml").parse().unwrap();
+    i32::try_from(lift["offset_um"].as_integer().unwrap()).unwrap()
+}
+
 fn with_the_lift() -> WithTheLift {
     let mut config = machine();
     let lift = light_lift(&mut config, &Machine::parse(&machine_file()).unwrap());
@@ -1038,7 +1103,7 @@ impl WithTheLift {
     async fn outcome(&mut self, name: &str, command: AxisCommand) -> Outcome {
         let of = match self.client.command(self.target(name), Value::AxisCommand(command)).await {
             Ok(id) => id,
-            Err(NotGiven::Rejected(reason)) => return Outcome::Rejected(reason),
+            Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
             Err(other) => panic!("{other}"),
         };
         loop {
@@ -1092,9 +1157,37 @@ impl WithTheLift {
         self
     }
 
+    /// Whether the lift stands with the first light at `height` and the second as much higher
+    /// as 0.0.5's file says.
     fn stands_at(&self, height: f64) -> bool {
         let stands = self.state(LIGHT_LIFT) == AxisState::Idle;
-        stands && LIGHTS.iter().all(|light| self.height(light) == Some(height))
+        let of_lights = [height, height + f64::from(second_light_higher_by())];
+        stands && LIGHTS.map(|light| self.height(light)) == of_lights.map(Some)
+    }
+
+    /// What a number target reads.
+    fn number(&self, name: &str) -> i32 {
+        match self.client.read(self.target(name)).map(|reading| reading.value) {
+            Some(Value::Number(number)) => number,
+            other => panic!("{name} reads {other:?}"),
+        }
+    }
+
+    /// What came of writing a number, also where the lift's own check refuses it at once.
+    async fn written(&mut self, name: &str, number: i32) -> Outcome {
+        let of = match self.client.command(self.target(name), Value::Number(number)).await {
+            Ok(id) => id,
+            Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
+            Err(other) => panic!("{other}"),
+        };
+        loop {
+            let message = self.client.next().await.expect("the client is connected");
+            if let Message::Outcome { id, outcome, .. } = message
+                && id == of
+            {
+                return outcome;
+            }
+        }
     }
 
     fn stop(self) {
@@ -1142,12 +1235,95 @@ async fn the_machines_drawing_names_only_targets_the_machine_describes() {
 }
 
 #[tokio::test]
-async fn the_light_lifts_travel_and_unit_are_what_the_machine_states_for_the_lights() {
+async fn the_light_lifts_travel_is_the_heights_at_which_each_light_is_within_its_own() {
     let machine = with_the_lift();
-    let stated = LIGHTS.map(|light| machine.described(light).limits_of(Quantity::Position).unwrap());
-    assert_eq!(machine.travel(), stated[0].within(stated[1]));
+    let [first, second] = LIGHTS.map(|light| machine.described(light).limits_of(Quantity::Position).unwrap());
+    // The second light stands higher than the lift's height by what 0.0.5's file says.
+    let higher_by = i64::from(second_light_higher_by());
+    assert_ne!(higher_by, 0, "0.0.5's file offsets the lights");
+    let of_second = Limits { min: second.min.map(|end| end - higher_by), max: second.max.map(|end| end - higher_by) };
+    assert_eq!(machine.travel(), first.within(of_second));
     assert!(machine.travel().max.is_some());
     assert_eq!(machine.described(LIGHT_LIFT).unit, machine.described(LIGHTS[0]).unit);
+    machine.stop();
+}
+
+#[test]
+fn the_offset_between_the_lights_in_0_0_5s_file_is_the_light_lifts_own_key_of_the_machine_file() {
+    let file: toml::Table = machine_file().parse().unwrap();
+    let of_the_lift = file["abstraction"][LIGHT_LIFT].as_table().unwrap();
+    let stated: Vec<i64> = of_the_lift.values().filter_map(toml::Value::as_integer).collect();
+    assert_eq!(stated, [i64::from(second_light_higher_by())]);
+    assert!(!translated().dropped.iter().any(|key| key.contains("offset")));
+}
+
+/// Whether the start refuses the machine's file with `more` written after it.
+fn refused_with(more: &str) -> bool {
+    let text = format!("{}\n{more}", machine_file());
+    let mut config = without_a_client(&text);
+    light_lift(&mut config, &Machine::parse(&text).unwrap());
+    ethercat_realtime::check(config).is_err()
+}
+
+#[test]
+fn a_table_of_an_abstraction_the_machine_lacks_and_a_key_the_light_lift_lacks_stop_the_start() {
+    assert!(!refused_with(""));
+    assert!(refused_with("[abstraction.LightLifter]\n"));
+    // The file has the lift's table already; a second key in it is one the lift does not have.
+    let with_a_key = machine_file().replace(&format!("[abstraction.{LIGHT_LIFT}]\n"), &format!("[abstraction.{LIGHT_LIFT}]\nheight = 1\n"));
+    assert_ne!(with_a_key, machine_file());
+    let mut config = without_a_client(&with_a_key);
+    light_lift(&mut config, &Machine::parse(&with_a_key).unwrap());
+    assert!(ethercat_realtime::check(config).is_err());
+}
+
+/// The two settings an axis's moves are made at.
+const MOVE_SETTINGS: [&str; 2] = [MOVE_SPEED, MOVE_ACCELERATION];
+
+#[tokio::test]
+async fn the_lifts_move_settings_are_written_parts_of_the_lift_with_what_both_lights_take() {
+    let machine = with_the_lift();
+    for setting in MOVE_SETTINGS {
+        let of_lift = machine.described(&format!("{LIGHT_LIFT}.{setting}"));
+        let of_lights = LIGHTS.map(|light| machine.described(&format!("{light}.{setting}")));
+        assert_eq!(of_lift.part_of, Some(machine.target(LIGHT_LIFT)), "{setting}");
+        assert_eq!((of_lift.kind, &of_lift.unit), (of_lights[0].kind, &of_lights[0].unit), "{setting}");
+        assert!(of_lift.unit.is_some(), "{setting}");
+        let taken = of_lights.map(|light| light.limits_of(Quantity::Value).unwrap());
+        assert_eq!(of_lift.limits_of(Quantity::Value), Some(taken[0].within(taken[1])), "{setting}");
+    }
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
+    let mut machine = with_the_lift();
+    for setting in MOVE_SETTINGS {
+        let of_lift = format!("{LIGHT_LIFT}.{setting}");
+        let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
+        let wanted = i32::try_from(highest / 2).unwrap();
+        assert_ne!(machine.number(&format!("{}.{setting}", LIGHTS[0])), wanted);
+        assert_eq!(machine.written(&of_lift, wanted).await, Outcome::Applied, "{setting}");
+        machine.until("the lift reads the setting", |machine| machine.number(&of_lift) == wanted);
+        for light in LIGHTS {
+            assert_eq!(machine.number(&format!("{light}.{setting}")), wanted, "{light}.{setting}");
+        }
+    }
+    machine.stop();
+}
+
+#[tokio::test]
+async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_written_to_neither() {
+    let mut machine = with_the_lift();
+    for setting in MOVE_SETTINGS {
+        let of_lift = format!("{LIGHT_LIFT}.{setting}");
+        let stood = LIGHTS.map(|light| machine.number(&format!("{light}.{setting}")));
+        let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
+        let above = i32::try_from(highest + 1).unwrap();
+        assert_eq!(machine.written(&of_lift, above).await, Outcome::Rejected(Reason::OutOfRange), "{setting}");
+        std::thread::sleep(5 * machine.clients.description().period);
+        assert_eq!(LIGHTS.map(|light| machine.number(&format!("{light}.{setting}"))), stood, "{setting}");
+    }
     machine.stop();
 }
 
@@ -1161,17 +1337,17 @@ async fn a_light_takes_a_command_of_its_own_while_the_lift_exists() {
 }
 
 #[tokio::test]
-async fn a_move_of_the_light_lift_ends_with_both_lights_and_the_lifts_height_at_that_height() {
+async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height_at_that_height_and_the_second_higher_by_its_offset() {
     let mut machine = with_the_lift().homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
     let height = f64::from(LIGHT_HEIGHT_UM);
-    machine.until("both lights stand at the height", |machine| machine.stands_at(height));
+    machine.until("both lights stand at their heights", |machine| machine.stands_at(height));
     assert_eq!(machine.height(LIGHT_LIFT), Some(height));
     machine.stop();
 }
 
 #[tokio::test]
-async fn a_move_of_the_light_lift_by_a_distance_ends_with_both_lights_at_one_height() {
+async fn a_move_of_the_light_lift_by_a_distance_ends_with_both_lights_at_the_lifts_height() {
     let mut machine = with_the_lift().homed().await;
     // The second light stands elsewhere, sent there by itself.
     assert_eq!(machine.outcome(LIGHTS[1], light_to(LIGHT_HEIGHT_UM / 2)).await, Outcome::Applied);
@@ -1182,7 +1358,7 @@ async fn a_move_of_the_light_lift_by_a_distance_ends_with_both_lights_at_one_hei
     let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM };
     assert_eq!(machine.outcome(LIGHT_LIFT, by).await, Outcome::Applied);
     let height = from + f64::from(LIGHT_HEIGHT_UM);
-    machine.until("both lights stand at one height", |machine| machine.stands_at(height));
+    machine.until("both lights stand at the lift's height", |machine| machine.stands_at(height));
     machine.stop();
 }
 

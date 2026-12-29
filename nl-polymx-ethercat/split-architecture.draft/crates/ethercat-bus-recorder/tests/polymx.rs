@@ -17,7 +17,7 @@ use std::time::Duration;
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
-const CONFIG: &str = "/home/cboost/Cboost/PolyMX-QC/nl-polymx-ethercat/config";
+const CONFIG: &str = polymx_machine::CONFIG_OF_0_0_5;
 /// The 0.0.5 server's files, in the order the tool takes them.
 const FILES: [&str; 3] = ["machine.toml", "axis.toml", "light-lift.toml"];
 

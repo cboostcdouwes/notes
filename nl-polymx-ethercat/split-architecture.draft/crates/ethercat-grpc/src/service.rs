@@ -6,7 +6,7 @@ use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
 use derive_setters::Setters;
 use ethercat_frontend::{Clients, Message, NotGiven};
-use ethercat_port::{Mailbox, MailboxError, TargetId};
+use ethercat_port::{Mailbox, MailboxError, TargetId, Transfer};
 use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
 use std::pin::{Pin, pin};
@@ -23,7 +23,8 @@ pub const VERSION_KEY: &str = "x-api-semver";
 #[non_exhaustive]
 pub struct ServiceOptions {
     /// The server is started for debugging: clients may read and write the objects of the
-    /// devices' dictionaries. Off, both calls are refused.
+    /// devices' dictionaries and the registers of their EtherCAT controllers. Off, the four
+    /// calls are refused.
     pub object_access: bool,
 }
 
@@ -77,43 +78,49 @@ fn commanding<T>(request: &Request<T>) -> Result<(), Status> {
     }
 }
 
-fn not_given(why: proto::not_given::Why) -> Response<proto::Outcomes> {
+/// The answer for commands that were not given. `rejected_command` is the place of the
+/// command a rejection is for.
+fn not_given(why: proto::not_given::Why, rejected_command: Option<usize>) -> Response<proto::Outcomes> {
     let not_given = proto::NotGiven { why: Some(why) };
     Response::new(proto::Outcomes {
         is: Some(proto::outcomes::Is::NotGiven(not_given)),
         period: 0,
+        rejected_command: rejected_command.map(place),
     })
 }
 
-fn failure(error: MailboxError) -> proto::object_reply::Is {
-    match error {
-        MailboxError::Abort(code) => proto::object_reply::Is::Abort(code),
-        MailboxError::Full | MailboxError::Closed | MailboxError::NoSuchDevice | MailboxError::Bus(_) => {
-            proto::object_reply::Is::Failure(error.to_string())
-        }
-    }
+/// A command's place in its call, as the answer carries it. No call holds more commands than
+/// the number has room for.
+fn place(command: usize) -> u32 {
+    u32::try_from(command).unwrap_or(u32::MAX)
 }
 
 /// One transfer by the mailbox thread, waited for without a thread: the call is woken by the
 /// reply.
-async fn transferred(
-    mailbox: &Mailbox,
-    (device, index, subindex): (u16, u16, u8),
-    write: Option<Vec<u8>>,
-) -> Response<proto::ObjectReply> {
+async fn transferred(mailbox: &Mailbox, device: u16, transfer: Transfer) -> Result<Vec<u8>, MailboxError> {
     let (answered, answer) = oneshot::channel();
     // A call that was cancelled meanwhile has no reader for the reply.
     let answered = move |reply| drop(answered.send(reply));
-    let is = match mailbox.transfer(device, index, subindex, write, Box::new(answered)) {
-        Err(not_queued) => failure(not_queued),
-        Ok(()) => match answer.await {
-            Ok(Ok(data)) => proto::object_reply::Is::Data(data),
-            Ok(Err(error)) => failure(error),
-            // No reply will come: the mailbox thread ended.
-            Err(_) => failure(MailboxError::Closed),
-        },
+    mailbox.transfer(device, transfer, Box::new(answered))?;
+    // Without a reply the mailbox thread has ended.
+    answer.await.unwrap_or(Err(MailboxError::Closed))
+}
+
+fn object_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::ObjectReply> {
+    let is = match transferred {
+        Ok(data) => proto::object_reply::Is::Data(data),
+        Err(MailboxError::Abort(code)) => proto::object_reply::Is::Abort(code),
+        Err(other) => proto::object_reply::Is::Failure(other.to_string()),
     };
     Response::new(proto::ObjectReply { is: Some(is) })
+}
+
+fn register_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::RegisterReply> {
+    let is = match transferred {
+        Ok(data) => proto::register_reply::Is::Data(data),
+        Err(error) => proto::register_reply::Is::Failure(error.to_string()),
+    };
+    Response::new(proto::RegisterReply { is: Some(is) })
 }
 
 impl MachineService {
@@ -126,15 +133,31 @@ impl MachineService {
         names.iter().map(|name| self.target(name)).collect()
     }
 
+    /// Refuses a call that reads or writes a device outside the cycle, unless the server is
+    /// started for debugging.
+    fn for_debugging(&self) -> Result<(), Status> {
+        match self.options.object_access {
+            true => Ok(()),
+            false => Err(Status::permission_denied("this server is not started for debugging")),
+        }
+    }
+
     /// The address of an object, for a server that gives access to them.
     fn object(&self, device: u32, index: u32, subindex: u32) -> Result<(u16, u16, u8), Status> {
-        if !self.options.object_access {
-            return Err(Status::permission_denied("this server is not started for debugging"));
-        }
+        self.for_debugging()?;
         let address = (u16::try_from(device), u16::try_from(index), u8::try_from(subindex));
         match address {
             (Ok(device), Ok(index), Ok(subindex)) => Ok((device, index, subindex)),
             _ => Err(Status::invalid_argument("no object has that device, index or subindex")),
+        }
+    }
+
+    /// The device and the address of a register, for a server that gives access to them.
+    fn register(&self, device: u32, address: u32) -> Result<(u16, u16), Status> {
+        self.for_debugging()?;
+        match (u16::try_from(device), u16::try_from(address)) {
+            (Ok(device), Ok(address)) => Ok((device, address)),
+            _ => Err(Status::invalid_argument("no register has that device or address")),
         }
     }
 }
@@ -158,15 +181,17 @@ impl Machine for MachineService {
     async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
         use proto::not_given::Why;
         commanding(&request)?;
+        let machine = self.clients.description().clone();
+        let refused = |reason, command| {
+            Ok(not_given(Why::Rejected(convert::rejection(reason, &machine)), Some(command)))
+        };
         // Every command is checked before any is given.
         let mut commands = Vec::new();
-        for command in request.into_inner().commands {
+        for (at, command) in request.into_inner().commands.into_iter().enumerate() {
             let target = self.target(&command.target)?;
             match convert::command_value(command.value) {
                 Ok(value) => commands.push((target, value)),
-                Err(NotACommand::Rejected(reason)) => {
-                    return Ok(not_given(Why::Rejected(convert::rejection(reason))));
-                }
+                Err(NotACommand::Rejected(reason)) => return refused(reason, at),
                 Err(NotACommand::Malformed(field)) => {
                     let problem = format!("the command to {} has no valid `{field}`", command.target);
                     return Err(Status::invalid_argument(problem));
@@ -181,10 +206,8 @@ impl Machine for MachineService {
         };
         let of = match given {
             Ok(id) => id,
-            Err(NotGiven::Rejected(reason)) => {
-                return Ok(not_given(Why::Rejected(convert::rejection(reason))));
-            }
-            Err(NotGiven::QueueFull) => return Ok(not_given(Why::QueueFull(proto::Nothing {}))),
+            Err(NotGiven::Rejected { reason, command }) => return refused(reason, command),
+            Err(NotGiven::QueueFull) => return Ok(not_given(Why::QueueFull(proto::Nothing {}), None)),
             // This call's client is read below and so is not disconnected: the realtime part
             // ended, or the front end has a reason this interface has no message for.
             Err(other) => return Err(Status::unavailable(other.to_string())),
@@ -193,10 +216,11 @@ impl Machine for MachineService {
         // which cancels nothing.
         loop {
             match client.next().await {
-                Some(Message::Outcome { id, outcome, period }) if id == of => {
+                Some(Message::Outcome { id, outcome, period, rejected_command }) if id == of => {
                     return Ok(Response::new(proto::Outcomes {
-                        is: Some(proto::outcomes::Is::Outcome(convert::outcome(outcome))),
+                        is: Some(proto::outcomes::Is::Outcome(convert::outcome(outcome, &machine))),
                         period,
+                        rejected_command: rejected_command.map(place),
                     }));
                 }
                 Some(_) => {}
@@ -277,14 +301,32 @@ impl Machine for MachineService {
 
     async fn read_object(&self, request: Request<proto::ObjectRequest>) -> Result<Response<proto::ObjectReply>, Status> {
         let of = request.into_inner();
-        let object = self.object(of.device, of.index, of.subindex)?;
-        Ok(transferred(self.clients.mailbox(), object, None).await)
+        let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
+        let read = Transfer::ReadObject { index, sub };
+        Ok(object_reply(transferred(self.clients.mailbox(), device, read).await))
     }
 
     async fn write_object(&self, request: Request<proto::ObjectWrite>) -> Result<Response<proto::ObjectReply>, Status> {
         commanding(&request)?;
         let of = request.into_inner();
-        let object = self.object(of.device, of.index, of.subindex)?;
-        Ok(transferred(self.clients.mailbox(), object, Some(of.data)).await)
+        let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
+        let write = Transfer::WriteObject { index, sub, data: of.data };
+        Ok(object_reply(transferred(self.clients.mailbox(), device, write).await))
+    }
+
+    async fn read_register(&self, request: Request<proto::RegisterRequest>) -> Result<Response<proto::RegisterReply>, Status> {
+        let of = request.into_inner();
+        let (device, address) = self.register(of.device, of.address)?;
+        let bytes = usize::try_from(of.bytes).map_err(|_| Status::invalid_argument("no register is that long"))?;
+        let read = Transfer::ReadRegisters { address, bytes };
+        Ok(register_reply(transferred(self.clients.mailbox(), device, read).await))
+    }
+
+    async fn write_register(&self, request: Request<proto::RegisterWrite>) -> Result<Response<proto::RegisterReply>, Status> {
+        commanding(&request)?;
+        let of = request.into_inner();
+        let (device, address) = self.register(of.device, of.address)?;
+        let write = Transfer::WriteRegisters { address, data: of.data };
+        Ok(register_reply(transferred(self.clients.mailbox(), device, write).await))
     }
 }

@@ -8,8 +8,8 @@ syntax = "proto3";
 package ethercat.v1;
 
 // The client's version of this interface travels as call metadata, `x-api-semver`, as
-// "major.minor.patch": the key 0.0.5's clients send already. `Command` and `WriteObject` need
-// it, and a version compatible with the server's as semantic versioning defines it; without
+// "major.minor.patch": the key 0.0.5's clients send already. `Command`, `WriteObject` and
+// `WriteRegister` need it, and a version compatible with the server's as semantic versioning defines it; without
 // either the call fails with FAILED_PRECONDITION and nothing is given to the machine. Every
 // other call is open to every client, with or without it.
 service Machine {
@@ -40,6 +40,14 @@ service Machine {
   // started for debugging (`Description.object_access`); refused on any other.
   rpc ReadObject(ObjectRequest) returns (ObjectReply);
   rpc WriteObject(ObjectWrite) returns (ObjectReply);
+
+  // Registers of a device's EtherCAT controller, read or written outside the cycle. On the
+  // same servers as the objects. A write lasts until the device is restarted or the ring is
+  // set up again, and can take a running machine down. One that would reach the registers of
+  // the controller's EEPROM interface (0x0500 to 0x050F) is refused: it could change for good
+  // what the device is to the ring.
+  rpc ReadRegister(RegisterRequest) returns (RegisterReply);
+  rpc WriteRegister(RegisterWrite) returns (RegisterReply);
 }
 
 // ---- description ----
@@ -59,11 +67,13 @@ message Description {
   repeated Target targets = 6;
   // Every device found on the ring, by ring position.
   repeated Device devices = 7;
-  // The function blocks running in the cycle, by the id a refusal names.
+  // The function blocks running in the cycle, by name, in the order they run. A refusal names
+  // its block by this name.
   repeated string function_blocks = 8;
   // Not empty: the ring differs from the configuration and every command is rejected.
   repeated string ring_mismatches = 9;
-  // Whether this server was started for debugging and takes `ReadObject` and `WriteObject`.
+  // Whether this server was started for debugging and takes the four calls that read and write
+  // a device's objects and registers.
   bool object_access = 10;
 }
 
@@ -141,9 +151,8 @@ message Device {
 message Value {
   oneof is {
     bool digital = 1;
-    // The state of an axis. What else an axis reports are targets of their own, its parts:
-    // `<axis>.position`, `.speed`, `.torque` and `.move_end` as measurements, `.held` and
-    // `.safe_torque_off` as levels, `.fault_code` as a number.
+    // The state of an axis. What else an axis reports are targets of their own, its parts,
+    // which the description lists with `part_of` naming the axis.
     AxisState axis = 2;
     AxisCommand axis_command = 3;
     Measurement measurement = 4;
@@ -261,8 +270,8 @@ message Rejection {
 }
 
 message Refusal {
-  // The function block's place in the description.
-  uint32 function_block = 1;
+  // The function block's name, as `Description.function_blocks` has it.
+  string function_block = 1;
   string why = 2;
 }
 
@@ -297,10 +306,11 @@ enum AxisRefusal {
   AXIS_REFUSAL_SETUP_UNVERIFIED = 12;
 }
 
-// The command was not given to the machine and did not take effect.
+// None of the call's commands was given to the machine, and none took effect.
 message NotGiven {
   oneof why {
-    // Refused by an abstraction's own check, before anything was sent.
+    // Refused before anything was sent: a value no target takes as a command, an abstraction's
+    // own check, or an abstraction's target among the commands of a group.
     Rejection rejected = 1;
     // The command queue had no room within the time the machine allows.
     Nothing queue_full = 2;
@@ -338,6 +348,10 @@ message Outcomes {
   }
   // The cycle that gave the outcome; 0 where the commands were not given.
   uint64 period = 3;
+  // Of a rejection, also of one for which nothing was given: the place in `Commands.commands`,
+  // counted from 0, of the command it is for. Of a command to an abstraction that is the
+  // command itself, whichever of the machine's commands it became was rejected.
+  optional uint32 rejected_command = 4;
 }
 
 message FollowRequest {
@@ -384,5 +398,29 @@ message ObjectReply {
     // The device's SDO abort code.
     uint32 abort = 2;
     string failure = 3;
+  }
+}
+
+message RegisterRequest {
+  // Ring position.
+  uint32 device = 1;
+  // The address of the first register.
+  uint32 address = 2;
+  // How many bytes from there: 1, 2, 4 or 8.
+  uint32 bytes = 3;
+}
+
+message RegisterWrite {
+  uint32 device = 1;
+  uint32 address = 2;
+  // 1, 2, 4 or 8 bytes, written from the address on.
+  bytes data = 3;
+}
+
+message RegisterReply {
+  oneof is {
+    // What was read; empty after a write.
+    bytes data = 1;
+    string failure = 2;
   }
 }

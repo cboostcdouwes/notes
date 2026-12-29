@@ -1,0 +1,632 @@
+# PolyMX. Everything the generic EtherCAT server needs in order to become this machine.
+#
+# Signal names match the protobuf enum names exactly, so the existing enum API needs no
+# translation table and the named-signal API that replaces it speaks the same strings.
+#
+# Ring positions are counted from 0. Index 0 is the EK1100 coupler: it carries no process
+# data, so no driver claims it and it is not declared here. Inserting or removing a terminal
+# renumbers every position after it - and this file is the only place that has to change.
+
+machine = "polymx"
+
+[[subdevice]]
+index = 1
+model = "EL1008"
+
+[[subdevice]]
+index = 2
+model = "EL1008"
+
+[[subdevice]]
+index = 3
+model = "EL2008"
+
+[[subdevice]]
+index = 4
+model = "EL2008"
+
+[[subdevice]]
+index = 5
+model = "EL2008"
+
+[[subdevice]]
+index = 6
+model = "EL4002"
+
+[[subdevice]]
+index = 7
+model = "EL6224"
+# IO-Link ports carrying ILR1040 distance sensors.
+sensors = 3
+
+[[subdevice]]
+index = 8
+model = "EL1084"
+
+[[subdevice]]
+index = 9
+model = "EK1960-0000"
+# TwinSAFE compact controller. The counts are the widths of the standard entries its safety
+# project (v5, door locks) maps: the 40 bits the logic reports (0xF688, 33 in use, 7 padding)
+# and the 8 bits this server writes to it (0xF788, 3 in use). Channel N is bit N.
+inputs = 40
+outputs = 8
+
+[[subdevice]]
+index = 10
+model = "ECOMODUL"
+# JAT 2-axis servo amplifier driving the light lift, cabled from the iX7NH's OUT port.
+# Calibration and travel limits live in config/light-lift.toml.
+
+[[subdevice]]
+index = 11
+model = "iX7NH - Standard EtherCAT drive"
+# Calibration and travel limits live in config/axis.toml.
+
+# -- inputs --
+#
+# Start, Stop and Reset are all normally-open. Stop is the normal stop to idle, not the
+# emergency stop, which the safety controller handles. A cut cable therefore reads as not
+# pressed.
+
+[input.Start]
+device = 1
+channel = 0
+group = "Operator panel"
+
+[input.Stop]
+device = 1
+channel = 1
+group = "Operator panel"
+
+[input.Reset]
+device = 1
+channel = 2
+group = "Operator panel"
+
+
+# Vacuum-present switches: what a circuit is actually pulling, which is not what its valve
+# was commanded to. Normally-open, confirmed on the rig 2026-08-27.
+[input.RobotVacuumPresent]
+device = 1
+channel = 3
+group = "Robot gripper"
+
+[input.FlipperVacuumPresent]
+device = 1
+channel = 4
+group = "Flipper"
+
+[input.SledVacuumPresent]
+device = 1
+channel = 5
+group = "Sled vacuum"
+
+# End-of-stroke detection. Both read false mid-stroke.
+[input.FlipperAtUp]
+device = 1
+channel = 6
+group = "Flipper"
+
+[input.FlipperAtDown]
+device = 1
+channel = 7
+group = "Flipper"
+
+# Normally-closed, so a cut cable reads pressed.
+[input.RobotGripperPressed]
+device = 2
+channel = 0
+active_low = true
+group = "Robot gripper"
+
+[input.UPSBatteryFail]
+device = 2
+channel = 7
+group = "UPS"
+
+# Pallet sensors -B21 to -B24 (ifm OGT102) on the EL1084. A pallet present sets the input's bit,
+# as confirmed against the sensor documentation, so true is a pallet present.
+[input.PalletAtA]
+device = 8
+channel = 0
+group = "Pallet"
+
+[input.PalletAtC]
+device = 8
+channel = 1
+group = "Pallet"
+
+[input.PalletAtD]
+device = 8
+channel = 2
+group = "Pallet"
+
+[input.PalletAtB]
+device = 8
+channel = 3
+group = "Pallet"
+
+# Reported by the safety logic on the EK1960 (0xF688 bit 0): `saf_run_enabled` in safety
+# project rebuild v3, true while the safety outputs are on.
+[input.SafetyActive]
+device = 9
+channel = 0
+group = "Safety"
+
+# The safety logic's other status bits, each commented with its name in the safety project.
+
+# saf_restart_possible
+[input.SafetyRestartPossible]
+device = 9
+channel = 1
+group = "Safety"
+
+# saf_ethercat_safe_echo
+[input.SafetyEthercatSafeEcho]
+device = 9
+channel = 2
+group = "Safety"
+
+# saf_estop1_ok
+[input.SafetyEstop1Ok]
+device = 9
+channel = 3
+group = "Safety"
+
+# saf_estop2_ok
+[input.SafetyEstop2Ok]
+device = 9
+channel = 4
+group = "Safety"
+
+# saf_estop3_ok
+[input.SafetyEstop3Ok]
+device = 9
+channel = 5
+group = "Safety"
+
+# saf_estop4_ok
+[input.SafetyEstop4Ok]
+device = 9
+channel = 6
+group = "Safety"
+
+# saf_robot_estop_ok
+[input.SafetyRobotEstopOk]
+device = 9
+channel = 7
+group = "Safety"
+
+# saf_lc_clear
+[input.SafetyLightCurtainClear]
+device = 9
+channel = 8
+group = "Safety"
+
+# saf_door_closed
+[input.SafetyDoorClosed]
+device = 9
+channel = 9
+group = "Safety"
+
+# saf_edm_closed
+[input.SafetyEdmClosed]
+device = 9
+channel = 10
+group = "Safety"
+
+# saf_dv_sen_e
+[input.SafetyDumpValveSensorE]
+device = 9
+channel = 11
+group = "Safety"
+
+# saf_dv_sen_2
+[input.SafetyDumpValveSensor2]
+device = 9
+channel = 12
+group = "Safety"
+
+# saf_reset1_pressed
+[input.SafetyReset1Pressed]
+device = 9
+channel = 13
+group = "Safety"
+
+# saf_reset2_pressed
+[input.SafetyReset2Pressed]
+device = 9
+channel = 14
+group = "Safety"
+
+# saf_estop1_fault
+[input.SafetyEstop1Fault]
+device = 9
+channel = 15
+group = "Safety"
+
+# saf_estop2_fault
+[input.SafetyEstop2Fault]
+device = 9
+channel = 16
+group = "Safety"
+
+# saf_estop3_fault
+[input.SafetyEstop3Fault]
+device = 9
+channel = 17
+group = "Safety"
+
+# saf_estop4_fault
+[input.SafetyEstop4Fault]
+device = 9
+channel = 18
+group = "Safety"
+
+# saf_robot_estop_fault
+[input.SafetyRobotEstopFault]
+device = 9
+channel = 19
+group = "Safety"
+
+# saf_lc_fault
+[input.SafetyLightCurtainFault]
+device = 9
+channel = 20
+group = "Safety"
+
+# saf_door_fault
+[input.SafetyDoorFault]
+device = 9
+channel = 21
+group = "Safety"
+
+# saf_dv_fault
+[input.SafetyDumpValveFault]
+device = 9
+channel = 22
+group = "Safety"
+
+# saf_reset_step1_done
+[input.SafetyResetStep1Done]
+device = 9
+channel = 23
+group = "Safety"
+
+# saf_reset_lc_passed
+[input.SafetyResetLightCurtainPassed]
+device = 9
+channel = 24
+group = "Safety"
+
+# saf_reset_window_expired
+[input.SafetyResetWindowExpired]
+device = 9
+channel = 25
+group = "Safety"
+
+# saf_dv_test_running
+[input.SafetyDumpValveTestRunning]
+device = 9
+channel = 26
+group = "Safety"
+
+# saf_dv_test_passed
+[input.SafetyDumpValveTestPassed]
+device = 9
+channel = 27
+group = "Safety"
+
+# saf_dv_test_failed
+[input.SafetyDumpValveTestFailed]
+device = 9
+channel = 28
+group = "Safety"
+
+# Door locks, added in safety program v5 at bits 29-32 of the standard inputs, after
+# saf_dv_test_failed. Both locks (-B12, -B18) lock at reset step 1 (-S13), only with the door
+# closed, stay locked while the cell runs and unlock 5 s after a stop. The PLC has no unlock
+# command.
+
+# saf_door_locked: both locks report locked. Live, not latched.
+[input.SafetyDoorLocked]
+device = 9
+channel = 29
+group = "Safety"
+
+# saf_lock_cmd: the safety logic drives the lock solenoids. A mismatch with SafetyDoorLocked
+# for more than 1 s becomes SafetyDoorLockFault.
+[input.SafetyDoorLockCommanded]
+device = 9
+channel = 30
+group = "Safety"
+
+# saf_unlock_delay_running: the cell has stopped and the 5 s run-down before unlocking is still
+# running.
+[input.SafetyDoorUnlockDelayRunning]
+device = 9
+channel = 31
+group = "Safety"
+
+# saf_lock_fault: the lock feedback did not follow the lock command for more than 1 s. Blocks
+# restart and running; latched until reset step 1 (-S13), no acknowledge needed.
+[input.SafetyDoorLockFault]
+device = 9
+channel = 32
+group = "Safety"
+
+# -- digital outputs --
+#
+# `supervised` says whether losing supervision drives this output to its `fallback` at all.
+# Required on every output, because neither default is safe: false would leave a new vacuum
+# unsupervised in silence, true would drop a stack light the moment its client went quiet.
+#
+# The rule here: **actuation is supervised, indication is not.** An abandoned lamp tells an
+# operator something stale; an abandoned vacuum holds a plate. A supervised output obliges
+# whoever commands it to keep saying so - the Bus service's Heartbeat - which is a real cost
+# and worth paying only where an abandoned command matters.
+#
+# `fallback` is the level an output takes when whoever commanded it stops talking. It
+# defaults to false - de-energised - on the principle that losing supervision should make the
+# driver stop commanding rather than start: energising a release valve to blow a part off
+# would be acting on the machine at the moment nobody is watching.
+#
+# This is not a safety function. Real safety belongs on a rated safety IO device; this only
+# keeps the machine from sitting indefinitely holding whatever it was last told to hold.
+#
+# A `mutually_exclusive` interlock is enforced against these, because both solenoids of one
+# cylinder energised is the hazard it exists for. An `inverse_pair` is not: "exactly one high"
+# is a behavioural convention that de-energising breaks on purpose.
+
+[output.Green]
+device = 3
+channel = 2
+group = "Operator panel"
+supervised = false
+
+[output.Yellow]
+device = 3
+channel = 1
+group = "Operator panel"
+supervised = false
+
+[output.Red]
+device = 3
+channel = 0
+
+# Confirmed on the rig: channel 3 raises the head, channel 4 lowers it.
+group = "Operator panel"
+supervised = false
+
+[output.FlipperUp]
+device = 3
+channel = 3
+group = "Flipper"
+supervised = true
+
+[output.FlipperDown]
+device = 3
+channel = 4
+group = "Flipper"
+supervised = true
+
+[output.FlipperVacuum]
+device = 3
+channel = 5
+group = "Flipper"
+supervised = true
+# Letting go is the hazard here, not the safe state: this holds a plate. So losing
+# supervision changes nothing and reports instead - which is only as useful as the
+# alarm that accompanies it.
+fallback = "hold"
+
+[output.FlipperRelease]
+device = 3
+channel = 6
+# Explicit fallback: mutual exclusion does not select a resting level for either output.
+# on losing supervision this is NOT held high. The vacuum decays through leakage instead of
+# being actively vented, which is the "stop commanding" choice - and plates may fall.
+fallback = false
+group = "Flipper"
+supervised = true
+
+[output.SledVacuum]
+device = 3
+channel = 7
+# Letting go is the hazard here, not the safe state: this holds a plate. So losing
+# supervision changes nothing and reports instead - which is only as useful as the
+# alarm that accompanies it.
+fallback = "hold"
+
+# Moved to the second EL2008, which freed Yellow and Red back onto their own wires.
+group = "Sled vacuum"
+supervised = true
+
+[output.RobotVacuum]
+device = 4
+channel = 0
+group = "Robot gripper"
+supervised = true
+# Letting go is the hazard here, not the safe state: this holds a plate. So losing
+# supervision changes nothing and reports instead - which is only as useful as the
+# alarm that accompanies it.
+fallback = "hold"
+
+[output.RobotRelease]
+device = 4
+channel = 1
+
+# -- analog outputs --
+#
+# Machine-vision illumination. Values on the wire are per-mille of the span, not volts.
+group = "Robot gripper"
+supervised = true
+
+# EL2008 channel labels are one-based; configuration channels are zero-based.
+# Clients must switch vacuum OFF before release ON, and release OFF before vacuum ON.
+# Physical SledVacuum/SledRelease span terminals; server interlocks cannot enforce this.
+[output.SledRelease]
+device = 4
+channel = 2
+group = "Sled vacuum"
+supervised = true
+fallback = false
+
+# Enable the corresponding EL4002 dimming outputs independently of brightness.
+[output.VisionLightTopEnable]
+device = 4
+channel = 4
+group = "Vision"
+supervised = false
+fallback = false
+
+[output.VisionLightSideEnable]
+device = 4
+channel = 5
+group = "Vision"
+supervised = false
+fallback = false
+
+# Lamps in the start (-S1) and reset (-S4) buttons.
+[output.StartButtonLight]
+device = 4
+channel = 3
+group = "Operator panel"
+supervised = false
+
+[output.ResetButtonLight]
+device = 4
+channel = 6
+group = "Operator panel"
+supervised = false
+
+[output.BarcodeLaser]
+device = 4
+channel = 7
+group = "Barcode"
+supervised = true
+fallback = false
+
+# Commands to the safety logic, each commented with its name in the safety project. All are
+# supervised and fall back to false, so a client that goes quiet never leaves a pulse standing.
+
+# ErrorAcknowledgement
+[output.SafetyErrorAcknowledge]
+device = 9
+channel = 0
+group = "Safety"
+supervised = true
+fallback = false
+
+# saf_cmd_dv_test
+[output.SafetyDumpValveTest]
+device = 9
+channel = 2
+group = "Safety"
+supervised = true
+fallback = false
+
+# saf_ethercat_safe: the safety logic stops the cell when it reads false, so a client that
+# goes quiet drops it.
+[output.SafetyEthercatSafe]
+device = 9
+channel = 1
+group = "Safety"
+supervised = true
+fallback = false
+
+[analog.VisionLightTop]
+device = 6
+channel = 0
+# The lights dim as the voltage rises, so 1000 per-mille (10 V) is the dimmest and 0 the
+# brightest. Darkness is the enable output's job, not this one's.
+fallback = 1000
+group = "Vision"
+supervised = false
+
+[analog.VisionLightSide]
+device = 6
+channel = 1
+fallback = 1000
+
+# -- interlocks --
+#
+# Combinations the hardware must never be driven into. Every member of a group must sit on
+# one terminal, so the group can be moved in a single atomic write and no intermediate
+# combination reaches the wire.
+group = "Vision"
+supervised = false
+
+[[interlock]]
+kind = "mutually_exclusive"
+members = ["FlipperUp", "FlipperDown"]
+
+[[interlock]]
+kind = "mutually_exclusive"
+members = ["FlipperVacuum", "FlipperRelease"]
+
+# Suction and release of one ZK2 unit must never be on together. mutually_exclusive only
+# lowers the partner, so a release that is pulsed rather than latched still works.
+[[interlock]]
+kind = "mutually_exclusive"
+members = ["RobotVacuum", "RobotRelease"]
+
+# -- the axis --
+#
+# Motion is supervised unconditionally: there is no such thing as an axis whose abandoned
+# command does not matter. This says what happens, not whether.
+#
+#   continue     - let the move finish. Ends somewhere known; nothing can intervene.
+#   stop         - ramp down where it is. Leaves the axis somewhere arbitrary.
+#   return_home  - ramp down then home. Ends somewhere known, but STARTS motion at the moment
+#                  nobody is watching, and is refused at load until that is implemented.
+[axis]
+on_supervision_loss = "stop"
+
+# -- the safety controller's function blocks --
+#
+# Each block's state and diagnosis entries, as the server's start-up log lists them. The
+# safety project assigns them when it is built, so this table changes with every rebuild:
+# safety program v5 moved them from 0E-14 to 0F-15 (start-up log of 2026-12-09). The order of
+# subindexes 0F-15 is assumed to be the blocks' execution order in the project (S11, S12, S15,
+# S16, robot, light curtain, door, as the interface document lists them); confirm by tripping
+# each block once.
+[safety]
+device = 9
+trigger = "SafetyActive"
+
+[[safety.block]]
+name = "FB_EStop_S11"
+state = "0xF188:0F"
+diag = "0xF18C:0F"
+
+[[safety.block]]
+name = "FB_EStop_S12"
+state = "0xF188:10"
+diag = "0xF18C:10"
+
+[[safety.block]]
+name = "FB_EStop_S15"
+state = "0xF188:11"
+diag = "0xF18C:11"
+
+[[safety.block]]
+name = "FB_EStop_S16"
+state = "0xF188:12"
+diag = "0xF18C:12"
+
+[[safety.block]]
+name = "FB_EStop_Robot"
+state = "0xF188:13"
+diag = "0xF18C:13"
+
+[[safety.block]]
+name = "FB_LightCurtain"
+state = "0xF188:14"
+diag = "0xF18C:14"
+
+[[safety.block]]
+name = "FB_Door"
+state = "0xF188:15"
+diag = "0xF18C:15"

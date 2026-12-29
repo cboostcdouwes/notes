@@ -4,7 +4,7 @@
 use crate::conversion::Conversion;
 use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
-use crate::start::config::AxisParts;
+use crate::start::config::{AxisParts, DisableWhileMoving};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reading, Reason, TargetId,
     TargetKind, Value,
@@ -111,6 +111,10 @@ pub(crate) struct Target {
     /// The targets that hold the speed and the acceleration of its axis's moves
     /// ([`ethercat_port::axis_part`]), where the axis takes moves.
     pub move_settings: Option<(TargetId, TargetId)>,
+    /// What a `Disable` of its axis does while the axis moves or homes.
+    pub disable_while_moving: DisableWhileMoving,
+    /// Its axis was stopped for a `Disable` and is switched off once it no longer moves.
+    pub switch_off_once_stopped: bool,
 }
 
 /// Everything a function's [`Io`] reaches. The cycle borrows it for its own steps and lets go
@@ -168,7 +172,7 @@ impl Core {
     }
 
     /// Makes every axis's parts of what the axis reads now: its measured amounts, whether it
-    /// is held, its fault code, and whether its torque is kept off. Each part gets the device's
+    /// is held, whether it has its reference, its fault code, and whether its torque is kept off. Each part gets the device's
     /// value, as any target holds it, and is converted where it is read. Each is as fresh as
     /// the axis's reading, and a measured part holds none until an exchange carried one. The
     /// safe-torque-off part is never fresh while the drive does not tell: unknown, not closed.
@@ -191,6 +195,7 @@ impl Core {
                 (parts.torque, measured(shown.torque)),
                 (parts.move_end, measured(shown.target)),
                 (parts.held, Value::Digital(shown.held)),
+                (parts.referenced, Value::Digital(shown.referenced)),
                 (parts.fault_code, Value::Number(code)),
             ];
             for (part, value) in values {
@@ -277,10 +282,71 @@ impl Core {
         }
     }
 
+    /// Whether an axis moves or homes, by what its driver reported last.
+    fn in_motion(&self, axis: TargetId) -> bool {
+        let state = self.targets[usize::from(axis)].axis.map(|axis| axis.state);
+        matches!(state, Some(AxisState::Moving | AxisState::Homing))
+    }
+
+    /// What reaches an axis's driver of a command, by what the axis's machine states for a
+    /// `Disable` in motion ([`DisableWhileMoving`]): the command itself, the stop that goes
+    /// ahead of a disable, or `None` for a command that changes nothing because the axis is
+    /// already on its way to being switched off.
+    fn as_the_axis_takes_it(
+        &mut self,
+        axis: TargetId,
+        command: AxisCommand,
+    ) -> Result<Option<AxisCommand>, Reason> {
+        let moving = self.in_motion(axis);
+        let of = &mut self.targets[usize::from(axis)];
+        if of.switch_off_once_stopped {
+            return match command {
+                AxisCommand::Stop => Ok(Some(command)),
+                AxisCommand::Disable => Ok(None),
+                _ => Err(Reason::Axis(AxisRefusal::Busy)),
+            };
+        }
+        if command != AxisCommand::Disable || !moving {
+            return Ok(Some(command));
+        }
+        match of.disable_while_moving {
+            DisableWhileMoving::Refuse => Err(Reason::Axis(AxisRefusal::Busy)),
+            DisableWhileMoving::StopFirst => {
+                of.switch_off_once_stopped = true;
+                Ok(Some(AxisCommand::Stop))
+            }
+            DisableWhileMoving::AtOnce => Ok(Some(command)),
+        }
+    }
+
+    /// Switches off every axis that was stopped for a `Disable` and no longer moves. An axis
+    /// whose driver does not take the disable yet is tried again in the next period.
+    pub fn switch_off_stopped_axes(&mut self) {
+        for axis in 0..self.targets.len() {
+            let axis = axis as TargetId;
+            if !self.targets[usize::from(axis)].switch_off_once_stopped || self.in_motion(axis) {
+                continue;
+            }
+            self.targets[usize::from(axis)].switch_off_once_stopped = false;
+            let off = Value::AxisCommand(AxisCommand::Disable);
+            if self.write(axis, off).is_err() {
+                self.targets[usize::from(axis)].switch_off_once_stopped = true;
+            }
+        }
+    }
+
     /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
-    /// [`to_device`](Self::to_device) rejects doesn't reach the owner.
+    /// [`to_device`](Self::to_device) rejects doesn't reach the owner, and an axis's command
+    /// reaches it as [`as_the_axis_takes_it`](Self::as_the_axis_takes_it) gives it.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
         let value = self.to_device(target, value)?;
+        let value = match value {
+            Value::AxisCommand(command) => match self.as_the_axis_takes_it(target, command)? {
+                Some(taken) => Value::AxisCommand(taken),
+                None => return Ok(()),
+            },
+            other => other,
+        };
         let move_rates = match value {
             Value::AxisCommand(AxisCommand::MoveTo { .. }) => Some(self.move_rates(target)?),
             _ => None,

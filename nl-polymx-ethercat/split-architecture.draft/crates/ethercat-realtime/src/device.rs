@@ -275,6 +275,10 @@ pub struct AxisReading {
     pub fault_code: Option<u32>,
     /// Whether the safe-torque-off input is open; `None` means unknown, never closed.
     pub safe_torque_off: Option<bool>,
+    /// The axis has its reference: its position counts from where its homing put it. Also
+    /// while the power stage is off or the drive is in a fault, where the driver still holds
+    /// the reference then.
+    pub referenced: bool,
 }
 
 impl AxisReading {
@@ -293,6 +297,7 @@ impl AxisReading {
         held: false,
         fault_code: None,
         safe_torque_off: None,
+        referenced: false,
     };
 }
 

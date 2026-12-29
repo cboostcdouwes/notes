@@ -10,7 +10,8 @@ use crate::bus::Bus;
 use crate::device::{DeviceIo, SdoAccess};
 use crate::start::config::{
     CYCLE_LONGEST, CYCLE_TIME, CommandFunction, CycleFunction, EXCHANGE_FAILED, EXCHANGE_LONGEST,
-    FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal, WAKE_LATE_LONGEST,
+    EXCHANGE_TIME, FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal,
+    WAKE_LATE_LONGEST, WAKE_LATE_TIME,
 };
 use ethercat_port::{
     BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, Taken, TargetId,
@@ -139,12 +140,14 @@ impl<B: Bus> Cycle<B> {
         let period = self.period;
         let at = Instant::now();
         self.bus_state.overruns += woke.missed;
+        self.bus_state.woke_late = woke.late;
         self.bus_state.wake_late_longest = self.wake_late_longest.note(period, woke.late);
         self.core.borrow_mut().period = period;
 
         if self.ring_matches {
             self.exchange(period, at);
             self.answer_devices(period);
+            self.core.borrow_mut().switch_off_stopped_axes();
         }
         self.apply_commands(period);
         self.run_cycle_functions();
@@ -163,7 +166,9 @@ impl<B: Bus> Cycle<B> {
     fn exchange(&mut self, period: u64, started: Instant) {
         let core = &mut *self.core.borrow_mut();
         let failed = self.bus.exchange().is_err();
-        self.bus_state.exchange_longest = self.exchange_longest.note(period, started.elapsed());
+        let took = started.elapsed();
+        self.bus_state.exchange_took = took;
+        self.bus_state.exchange_longest = self.exchange_longest.note(period, took);
         core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
         self.bus_state.exchanging = !failed;
         if failed {
@@ -335,7 +340,9 @@ impl<B: Bus> Cycle<B> {
             (FUNCTIONS_LONGEST, bus.functions_longest),
             (CYCLE_TIME, bus.cycle_took),
             (CYCLE_LONGEST, bus.cycle_longest),
+            (WAKE_LATE_TIME, bus.woke_late),
             (WAKE_LATE_LONGEST, bus.wake_late_longest),
+            (EXCHANGE_TIME, bus.exchange_took),
             (EXCHANGE_LONGEST, bus.exchange_longest),
         ];
         for (target, time) in times {

@@ -10,6 +10,8 @@
   --shadow: 0 1px 2px rgba(20, 25, 35, .06), 0 4px 14px rgba(20, 25, 35, .05);
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  /* What the page keeps free under the drawing: its own padding and the log's bar. */
+  --under-the-drawing: 6.6rem;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -329,6 +331,12 @@ button.chip { cursor: pointer; }
 
 /* ---- the schematic ---- */
 .schematic-frame { background: var(--surface); border: 1px solid var(--line); border-radius: 9px; padding: .6rem; overflow: auto; }
+.schematic-tools { display: flex; justify-content: flex-end; margin-bottom: .4rem; }
+/* The drawing in fullscreen: the page's top keeps only what is raised and what is pinned, the
+   other views and the log are away, and what is picked stays beside the drawing. */
+body[data-full] { --under-the-drawing: 4.4rem; }
+body[data-full] :is(.top-row, #standing, #notices, #views, #log, .view:not(#view-schematic)) { display: none; }
+body[data-full] #main { padding: .5rem .7rem; }
 
 .inspector {
   flex: 0 0 23rem; max-width: 100%; position: sticky; top: calc(var(--top-height) + 1rem); background: var(--bg); align-self: flex-start;

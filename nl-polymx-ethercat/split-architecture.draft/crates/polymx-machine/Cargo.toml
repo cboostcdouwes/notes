@@ -6,7 +6,9 @@ edition.workspace = true
 publish.workspace = true
 
 [features]
-default = ["ethercrab"]
+default = ["ethercrab", "describe"]
+# The server's `--describe`, which writes the machine's description as a document.
+describe = ["ethercat-server/describe"]
 # The real ring, for the server's `--interface`. Off, it runs on the simulated ring only.
 ethercrab = ["ethercat-server/ethercrab"]
 # The machine's ring simulated, for the server's `--sim`: the simulated bus and the simulated
@@ -37,10 +39,12 @@ ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = 
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
 toml.workspace = true
+# The light lift's table of the machine file.
+serde.workspace = true
 
 [dev-dependencies]
 # The tests run the machine on its simulated ring.
-polymx-machine = { path = ".", features = ["simulated-ring"] }
+polymx-machine = { path = ".", features = ["simulated-ring", "describe"] }
 ethercat-testkit = { path = "../ethercat-testkit" }
 # The machine's drawing is read as the debug panel reads it.
 ethercat-debug-panel = { path = "../ethercat-debug-panel" }

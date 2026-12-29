@@ -203,26 +203,22 @@ The design run's log is `frontend.md`.
 - **Open**: where each of 0.0.5's 47 gRPC calls goes in the first step: on the handle, in the PolyMX layer, or
   dropped. Its fault and stop histories have no counterpart below the port.
 - **Open**: the Python client for the new gRPC interface.
-- **Open**: who may connect and command on a production machine. The gRPC interface has no login; a client
-  may command when it states a compatible interface version, so the one barrier is where the address
-  listens. The debug panel and the production client command side by side.
+- **Decided** (you, 2026-12-28): access to a production machine is settled by the address the server
+  listens on, every address in development and the local one with SSH in production, set by the release
+  process; the interface gets no login and the panel no watch-only mode.
 - **Open**: how clients are supervised in the end (heartbeats). The fallback block and the settled document's
   section 6 work with what exists (you, 2026-12-23).
 - **Open**: how a front end is stopped, and what `main` does when it ends.
 - **Open**: an SDO read for a client that does not block a thread.
 - **Open**: three things the port lacks for a layer with a port on both sides (the chat "Ethercat server
   higher-level abstractions", 2026-12-23). Not needed by what was decided; kept in case such a layer returns.
-- **Open**, from what the debug interface found hard in the gRPC interface:
-  - nothing marks a target as a condition, and the panel infers it (you: "Isn't the name self explanatory?");
-  - a function block's signals are found by their name's prefix, and a refusal names the block by its place
-    in a list; asked and not answered: the block's name as the display group of its signals, and in a
-    rejection;
-  - a device's ring position is only its place in a list, and nothing says whether a device is present or
-    running;
-  - a rejected group reports only its first rejection;
-  - a command to an unknown target fails the call, while a reason "unknown target" also exists;
-  - the boot id uses all 64 bits, so a page gets it as text;
-  - the torque's unit is a scale, which reads badly beside a value.
+- **Decided, being built** (you, 2026-12-28): a function block's name is the display group of its signals and
+  `group` is also a key of a device; a refusal carries its block's name over gRPC; a rejection says which
+  command of a group it is for; a line in the log when the port dropped changes; `--describe` as a separate
+  feature of the server; register reads and writes through the mailbox for debug access, without the
+  EEPROM's registers; the generic Python client, without a heartbeat helper.
+- **Decided** (you, 2026-12-28): the heartbeat system as a whole, and whether another one replaces it, is
+  discussed with colleagues when the design is presented; little effort goes into it until then.
 - **For your review**: the interface version's value (`ethercat-grpc/proto/INTERFACE_VERSION`), the gRPC
   crate's public names, the display group names "Light lift" and "Ring and cycle", and the proto's zero value
   for a safety block's state being the safety logic's own "undefined".
@@ -253,6 +249,14 @@ The design run's log is `frontend.md`.
 
 ## 8. The realtime part
 
+- **Open, found on the bench** (2026-12-28, by the session "Ethercat server higher-level abstractions", EK1100
+  and EL2008): after a cable was out and back in, the ring never exchanges again until the server is
+  restarted. The draft runs EtherCrab's io_uring loop, which waits for a frame without a time limit, so one
+  lost frame is enough by the code. Its plain loop recovered within half a second in that session's copy;
+  the two loops' timing is not compared. **For your decision with it**: after a recovery an output takes
+  its last commanded level again without a new command.
+- **Open, found on the bench** (same session): a device whose output watchdog expired, after the server was
+  paused for 300 ms, stays in OP, so nothing but the overruns shows that its outputs were off for a while.
 - **For your review**, the cycle's times (built 2026-12-28): the names `bus.cycle_time`, `bus.cycle_longest`,
   `bus.wake_late_longest` and `bus.exchange_longest`; the whole cycle's time is told one period late, since a
   period ends after its state is published; the log line for missed deadlines carries the last second's

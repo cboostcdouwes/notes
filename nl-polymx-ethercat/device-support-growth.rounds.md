@@ -2998,3 +2998,80 @@ evidence before that test.
     believe the axis currently loses home when unpowered? Should that be changed?"
 41. The bypass when clients go quiet: "No, it stays".
 42. The protection's refusal naming the confirming input and the bypass: "Yes, name both".
+43. The iX7NH keeping an axis's reference while its power stage is off (`keeps_reference`): "Yes, build it".
+44. The names of the cycle's time targets: "With the final review. Is there a reason the wake and exchange
+    don't have current values?"
+45. A timestamp on the server's log lines: "I think the collector adds it already, but this should be a
+    simple change in the logging framework later if not."
+
+**The user (2026-12-28), during the walk-through:** "A thought experiment: if a malicious actor would get
+access to the gRPC interface on the production server, what damage could they do to the machine?" Answered
+in the chat from the design: everything a client may command within the machine file's limits and the
+function blocks, the protection's bypass included; not the safety controller's logic, the limits, or the
+devices' objects without the debug switch.
+46. Last-period values for the wake-up lateness and the exchange: "Add both".
+47. Esc in the debug panel: "One thing per press".
+48. The draft *Decision* of `device-support-growth.md`: "I'll read it now".
+49. Where PolyMX's file states the light lift's offset: "A table of the lift's own".
+50. One heartbeat per fallback block: "I meant the entire heartbeat system and whether it will be used at all
+    (or a different system) will be discussed with colleagues when the design is presented to them; do not
+    waste too much effort on the heartbeat system."
+51. All provisional names stay for the final review: "Yes, all names at the end".
+    Last remarks: "No remarks". The walk-through ended here.
+
+**From the session "Ethercat server higher-level abstractions" (2026-12-28), bench with EK1100 and EL2008, not
+the user's words:** two faults in the draft. (1) After a cable was out for 10 s and back in, every exchange
+failed until the server was stopped: `ethercat-realtime/src/bus/ethercrab.rs` runs EtherCrab's io_uring
+loop, which waits for a frame without a time limit; by the code one lost frame is enough. In its scratch copy
+the plain `tx_rx_task` recovered within 0.5 s; jitter and latency of that loop were not compared. After the
+recovery an output takes its last commanded level again without a new command, which is a design question.
+(2) With the server paused for 300 ms the EL2008's watchdog expired and its output was off for about 200 ms,
+but the device stays in OP, so no failed exchange is counted; only the overruns show it. Details in
+`split-architecture.draft/crates/polymx-demos/RESULTS.md`.
+
+**The call map with the user's answers (2026-12-28).** By its fork: 33 calls on the handle, 11 in the layer
+(the five session calls, `WatchStatus`, the two `Home`, the two stop record calls, `Diagnostics.Read`), 3
+dropped (`ResetHealth` without effect; `Faults.GetFaults` and `LightLift.SetOffset` refused, the last placed
+by the fork from the offset becoming a machine setting). Where the answers meet the code: the fault history
+was left out on the ground that the log has it, and the trial's log has no drive fault, failed exchange or
+lost power stage; a session is credited with the outputs marked supervised, a list that in the trial exists
+only in the `Supervision` block the first step leaves out; `polymx-translate` writes `Supervision` and
+`SledFlipperProtection` into every file today; with "refuse" per light, the lift would switch the first
+light off before the second refuses. Its section 7 lists what is still open.
+
+**The realtime builds of the walk-through (2026-12-28).** By a fork: 930 passed after the pinned copy alone
+(`polymx-machine/config-0.0.5/`, from `deploy/test-machine`, commit 6af956d), 951 passed, 0 failed, 1
+ignored at the end; Claude's own run pending. Built: `disable_while_moving` on an axis's signal (refuse,
+stop first by default, at once), carried out in the cycle; the iX7NH's software limits switched on with a
+stated travel (0x2400 = 3); a new part `<axis>.referenced`, with which `collision_protection` counts a
+standing axis that kept its reference; refusals that name the bypass and the confirming input; the range
+conditions of a profile sensor; `bus.wake_late_time` and `bus.exchange_time`.
+Two things the user had been told wrongly by Claude: the iX7NH driver already honoured `keeps_reference`
+(Claude read a cut-off search and said it could not); and PolyMX's ILR1040 has a decoder of its own that
+reads every value as a distance, so the range conditions add no targets on PolyMX (Claude said six).
+`polymx-machine.translated.toml` is regenerated from the pinned copy.
+
+**The user (2026-12-28):** "The decision is reviewed. Switch to the plain loop if the timing is comparable.
+Proper logging will have to be added to the refactor, is the `tracing` crate currently being used, or is it
+`logging`? I think making a dummy stub for `Supervision` would be fine for the 0.0.5 translation layer, it
+should be temporary. The machine file can be kept by hand. Lift disable: I think that's fine, it won't cause
+any issues. The smart sensor profile should probably be tried on the ILR1040, I think it was mentioned that
+it could potentially be used. What are the tradeoffs of `keeps_reference` on the sled? Could the torque
+values also be specified in Nm (or mNm), or possibly in watts if so desired?"
+Done on it: the *Decision* of `device-support-growth.md` is marked reviewed; the running build was told to
+leave the lift's disable as it is; the abstractions session was asked for the timing comparison of the two
+loops. Found: the trial and 0.0.5 both use the `log` crate (0.0.5 with `env_logger`, the trial with a
+printer of its own in `ethercat-server/src/running.rs`); `tracing` is in neither.
+
+**The two loops compared on the bench (2026-12-28, by the session "Ethercat server higher-level
+abstractions", not the user's words).** 1 ms cycle, priority 80 on the cycle and the TX/RX thread, EK1100
+and EL2008, one scratch binary alternated; full table in
+`split-architecture.draft/crates/polymx-demos/RESULTS.md`, last section. The exchange's time is alike up to
+the 99.9 % value (io_uring 195 to 458 us, plain 182 to 374 us over four runs each, PC as it was). The plain
+loop has rare stalls the io_uring loop does not: a longest exchange of about 3 ms in one of four runs (3
+overruns in 220 000 cycles) and in both runs beside twelve busy loops (7 overruns in 61 000); io_uring: 0
+overruns, longest 581 us. Client latency does not tell them apart. The cause of the stalls is not examined;
+its candidate is that `async_io::block_on` shares its reactor with a thread of async-io's own without
+realtime priority. The recovery after a pulled cable was seen once with the plain loop; the bench is powered
+down until tomorrow. That session also passes on that the user told it outputs go back to the commanded
+value after a recovery; to be confirmed with the user here.

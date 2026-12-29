@@ -307,11 +307,10 @@ impl GivenCommand {
 
 /// A rejection: who rejected it (`by`), the interface's name for the reason where it has one,
 /// and the whole of it in words.
-fn rejection(rejection: &proto::Rejection, blocks: &[String]) -> Value {
+fn rejection(rejection: &proto::Rejection) -> Value {
     match &rejection.why {
         Some(rejection::Why::Refused(refusal)) => {
-            let place = usize::try_from(refusal.function_block).unwrap_or(usize::MAX);
-            let block = blocks.get(place).cloned().unwrap_or_else(|| format!("function block {place}"));
+            let block = &refusal.function_block;
             json!({
                 "by": "function_block",
                 "function_block": block,
@@ -346,20 +345,21 @@ fn with(mut object: Value, key: &str, value: Value) -> Value {
     object
 }
 
-/// What came of a group of commands. `outcome` is `applied`, `rejected` or `not_given`.
-pub fn outcomes(outcomes: &Outcomes, blocks: &[String]) -> Value {
+/// What came of a group of commands. `outcome` is `applied`, `rejected` or `not_given`; of a
+/// rejection, `rejected_command` is the place in the group of the command it is for.
+pub fn outcomes(outcomes: &Outcomes) -> Value {
     let period = json!(outcomes.period);
     let answered = match &outcomes.is {
         Some(outcomes::Is::Outcome(outcome)) => match &outcome.is {
             Some(outcome::Is::Applied(_)) => json!({ "outcome": "applied" }),
             Some(outcome::Is::Rejected(rejected)) => {
-                with(rejection(rejected, blocks), "outcome", json!("rejected"))
+                with(rejection(rejected), "outcome", json!("rejected"))
             }
             None => json!({ "outcome": "rejected", "by": "cycle", "why": "answered without an outcome" }),
         },
         Some(outcomes::Is::NotGiven(not_given)) => match &not_given.why {
             Some(not_given::Why::Rejected(rejected)) => {
-                with(rejection(rejected, blocks), "outcome", json!("not_given"))
+                with(rejection(rejected), "outcome", json!("not_given"))
             }
             Some(not_given::Why::QueueFull(_)) | None => json!({
                 "outcome": "not_given",
@@ -368,6 +368,10 @@ pub fn outcomes(outcomes: &Outcomes, blocks: &[String]) -> Value {
             }),
         },
         None => json!({ "outcome": "rejected", "by": "cycle", "why": "answered without an outcome" }),
+    };
+    let answered = match outcomes.rejected_command {
+        Some(place) => with(answered, "rejected_command", json!(place)),
+        None => answered,
     };
     with(answered, "period", period)
 }
@@ -533,12 +537,23 @@ mod tests {
         assert!(!views(false, false).contains(&view::OBJECTS));
     }
 
+    fn refused_by(block: &str) -> proto::Rejection {
+        let refusal = proto::Refusal { function_block: block.into(), why: "no".into() };
+        proto::Rejection { why: Some(rejection::Why::Refused(refusal)) }
+    }
+
     #[test]
-    fn a_refusal_names_the_function_block_by_its_place_in_the_description() {
-        let refused = proto::Rejection {
-            why: Some(rejection::Why::Refused(proto::Refusal { function_block: 1, why: "no".into() })),
-        };
-        let blocks = ["First".to_owned(), "Second".to_owned()];
-        assert_eq!(rejection(&refused, &blocks)["function_block"], "Second");
+    fn a_refusal_reaches_the_page_with_the_function_blocks_name() {
+        assert_eq!(rejection(&refused_by("Second"))["function_block"], "Second");
+    }
+
+    #[test]
+    fn a_rejection_reaches_the_page_with_the_place_of_its_command_and_an_applied_group_with_none() {
+        let rejected = proto::Outcome { is: Some(outcome::Is::Rejected(refused_by("Guard"))) };
+        let of_the_third = Outcomes { is: Some(outcomes::Is::Outcome(rejected)), period: 9, rejected_command: Some(2) };
+        assert_eq!(outcomes(&of_the_third)["rejected_command"], 2);
+        let applied = proto::Outcome { is: Some(outcome::Is::Applied(proto::Nothing {})) };
+        let all = Outcomes { is: Some(outcomes::Is::Outcome(applied)), period: 9, rejected_command: None };
+        assert!(outcomes(&all).get("rejected_command").is_none());
     }
 }

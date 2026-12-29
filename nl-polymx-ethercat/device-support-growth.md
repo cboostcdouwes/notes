@@ -1018,9 +1018,8 @@ Checklist:
 
 ## Decision
 
-Draft (2026-12-24). Written afterwards by Claude, on the user's request, from this log and from
-`device-support-growth.rounds.md`: the run ended by building, and no decision was written then. Not reviewed;
-*Why* and *Rejected* are not confirmed by the user in this form.
+Reviewed by the user on 2026-12-28 ("The decision is reviewed."). Drafted on 2026-12-24. Written afterwards by Claude, on the user's request, from this log and from
+`device-support-growth.rounds.md`: the run ended by building, and no decision was written then.
 
 **Choice.** O1's device interface, which O3 shares: support for a device model is code behind one interface of
 the realtime crate. A device family is a crate of its own; it gives a factory per model, a device with its

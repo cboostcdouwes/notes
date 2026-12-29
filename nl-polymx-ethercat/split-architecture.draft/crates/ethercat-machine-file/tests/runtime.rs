@@ -1,7 +1,7 @@
 mod common;
 
 use common::{EL2008, clamp, clamp_ring};
-use ethercat_port::MailboxError;
+use ethercat_port::{EEPROM_INTERFACE_REGISTERS, MailboxError, SdoReply, Transfer};
 use ethercat_realtime::*;
 use std::time::{Duration, Instant};
 
@@ -205,4 +205,51 @@ fn a_sequence_whose_future_is_not_send_runs_on_the_cycle_thread() {
     let lamp_levels: Vec<u8> = sim.recorded().iter().map(|image| image[2][0]).collect();
     let toggles = lamp_levels.windows(2).filter(|pair| pair[0] != pair[1]).count();
     assert!(toggles >= 15, "{lamp_levels:?}");
+}
+
+/// A transfer through the mailbox, waited for.
+fn transferred(port: &ethercat_port::Port, device: u16, transfer: Transfer) -> SdoReply {
+    let (answered, answer) = std::sync::mpsc::sync_channel(1);
+    port.mailbox.transfer(device, transfer, Box::new(move |reply| drop(answered.send(reply))))?;
+    answer.recv().expect("the mailbox thread answers")
+}
+
+/// A register beside the EEPROM interface.
+const WRITTEN: u16 = *EEPROM_INTERFACE_REGISTERS.end() + 1;
+
+#[test]
+fn the_mailbox_writes_registers_of_a_device_outside_the_cycle_and_reads_them_back() {
+    let (port, cycle, _sim) = started();
+    let data = vec![0x34, 0x12];
+    let write = Transfer::WriteRegisters { address: WRITTEN, data: data.clone() };
+    assert_eq!(transferred(&port, EL2008, write), Ok(Vec::new()));
+    let read = |address, bytes| transferred(&port, EL2008, Transfer::ReadRegisters { address, bytes });
+    assert_eq!(read(WRITTEN, 2), Ok(data.clone()));
+    // From the register after it on: the second byte, then what nothing wrote.
+    assert_eq!(read(WRITTEN + 1, 2), Ok(vec![data[1], 0]));
+    cycle.stop();
+    cycle.join();
+}
+
+#[test]
+fn a_register_of_a_device_the_ring_lacks_is_answered_with_why() {
+    let (port, cycle, _sim) = started();
+    let read = Transfer::ReadRegisters { address: WRITTEN, bytes: 2 };
+    assert_eq!(transferred(&port, 42, read), Err(MailboxError::NoSuchDevice));
+    let write = Transfer::WriteRegisters { address: WRITTEN, data: vec![1] };
+    assert_eq!(transferred(&port, 42, write), Err(MailboxError::NoSuchDevice));
+    cycle.stop();
+    cycle.join();
+}
+
+#[test]
+fn a_write_to_the_eeprom_interface_does_not_reach_the_device() {
+    let (port, cycle, _sim) = started();
+    let eeprom = *EEPROM_INTERFACE_REGISTERS.start();
+    let write = Transfer::WriteRegisters { address: eeprom, data: vec![0xFF; 2] };
+    assert_eq!(transferred(&port, EL2008, write), Err(MailboxError::EepromInterface));
+    let read = Transfer::ReadRegisters { address: eeprom, bytes: 2 };
+    assert_eq!(transferred(&port, EL2008, read), Ok(vec![0; 2]));
+    cycle.stop();
+    cycle.join();
 }

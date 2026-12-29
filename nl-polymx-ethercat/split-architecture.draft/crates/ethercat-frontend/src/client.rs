@@ -33,12 +33,17 @@ impl Default for ClientLimits {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum Message {
-    /// Of a command to an abstraction: applied when every command it became was, else the
-    /// first rejection.
+    /// Of what one call gave. Of a command to an abstraction: applied when every command it
+    /// became was, else the first rejection. Of a group: applied when every command was, else
+    /// the first rejection.
     Outcome {
         id: CommandId,
         outcome: Outcome,
         period: u64,
+        /// Of a rejection: the place, in the call that gave it, of the command it is for. A
+        /// command given alone is at place 0, also where it is to an abstraction and one of
+        /// the commands it became was rejected.
+        rejected_command: Option<usize>,
     },
     Reading {
         target: TargetId,
@@ -51,9 +56,11 @@ pub enum Message {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum NotGiven {
-    /// Refused by an abstraction's own check, before anything was sent.
-    #[error("refused: {0:?}")]
-    Rejected(Reason),
+    /// Refused before anything was sent, by an abstraction's own check or because a group
+    /// names a target that is not the machine's. `command` is the place, in the call, of the
+    /// command it is for.
+    #[error("command {command} refused: {reason:?}")]
+    Rejected { reason: Reason, command: usize },
     /// The command queue had no room within [`ClientLimits::queue_wait`], or never has room
     /// for this many commands together.
     #[error("the command queue stayed full")]
@@ -68,13 +75,82 @@ pub enum NotGiven {
 /// The group the cycle's own targets ([`ethercat_port::bus_target`]) are shown in.
 pub const CYCLE_DISPLAY_GROUP: &str = "Ring and cycle";
 
+/// A machine as clients are told of it: the description they get, and the group each target is
+/// shown in. It needs no running machine: [`crate::described`] makes one of a description alone.
+#[derive(Clone)]
+pub struct DescribedMachine {
+    /// The machine's targets followed by the front end's own.
+    pub(crate) description: Arc<Description>,
+    /// Per target of the description, the group stated for the target itself.
+    pub(crate) display_groups: Arc<[Option<String>]>,
+    /// The group given for a device, by its ring position.
+    pub(crate) device_display_groups: Arc<[(u16, String)]>,
+}
+
+impl DescribedMachine {
+    /// The machine's targets followed by the front end's own, which a client names by their
+    /// place in this list.
+    pub fn description(&self) -> &Arc<Description> {
+        &self.description
+    }
+
+    /// The same machine, with these groups for targets to be shown in: each entry a target's
+    /// name and its group, which replaces a group the target had. The groups are for a
+    /// display, such as a debug panel's; nothing below the transports reads them.
+    pub fn with_display_groups(mut self, groups: &[(String, String)]) -> DescribedMachine {
+        let stated = |(target, before): (&ethercat_port::TargetInfo, &Option<String>)| {
+            let given = groups.iter().find(|(name, _)| *name == target.name);
+            given.map(|(_, group)| group.clone()).or_else(|| before.clone())
+        };
+        self.display_groups = self.description.targets.iter().zip(self.display_groups.iter()).map(stated).collect();
+        self
+    }
+
+    /// The same machine, with these groups for the targets of a device to be shown in: each
+    /// entry a device's ring position and its group. It holds for the device's signals and for
+    /// the targets the device has of its own, where nothing nearer gives them a group.
+    pub fn with_device_display_groups(mut self, groups: &[(u16, String)]) -> DescribedMachine {
+        self.device_display_groups = groups.into();
+        self
+    }
+
+    /// The target, then the target it is a part of, and so on up. No way up is longer than
+    /// the number of targets, so one that goes round ends there.
+    fn upwards(&self, target: TargetId) -> impl Iterator<Item = TargetId> + '_ {
+        let targets = &self.description.targets;
+        let mut next = targets.get(usize::from(target)).map(|_| target);
+        let up = std::iter::from_fn(move || {
+            let at = next?;
+            next = targets[usize::from(at)].part_of;
+            Some(at)
+        });
+        up.take(targets.len())
+    }
+
+    /// The group a transport shows the target in, where it has one. The nearest wins: the
+    /// group stated for the target itself, else that of the nearest target above it that has
+    /// one, else the group given for its device.
+    ///
+    /// Stated for a target itself: the cycle's own targets are in [`CYCLE_DISPLAY_GROUP`], a
+    /// function block's signals in the group named after the block, and an abstraction in the
+    /// group it states, unless [`DescribedMachine::with_display_groups`] gave another.
+    pub fn display_group(&self, target: TargetId) -> Option<&str> {
+        let stated = |at: TargetId| self.display_groups.get(usize::from(at))?.as_deref();
+        let of_its_device = |at: TargetId| {
+            let device = self.description.targets[usize::from(at)].device?;
+            let given = self.device_display_groups.iter().find(|(position, _)| *position == device);
+            given.map(|(_, group)| group.as_str())
+        };
+        self.upwards(target).find_map(stated).or_else(|| self.upwards(target).find_map(of_its_device))
+    }
+}
+
 /// Makes clients. A transport holds one and makes a client per connection.
 #[derive(Clone)]
 pub struct Clients {
     pub(crate) shared: Arc<Shared>,
     pub(crate) requests: Sender<Request>,
-    /// Per target of the description, the group stated for the target itself.
-    pub(crate) display_groups: Arc<[Option<String>]>,
+    pub(crate) described: DescribedMachine,
 }
 
 impl Clients {
@@ -84,34 +160,26 @@ impl Clients {
         &self.shared.description
     }
 
-    /// The same clients, with these groups for targets to be shown in: each entry a target's
-    /// name and its group, which replaces a group the target had. The groups are for a
-    /// display, such as a debug panel's; nothing below the transports reads them.
+    /// The machine as clients are told of it, with the groups its targets are shown in.
+    pub fn described(&self) -> &DescribedMachine {
+        &self.described
+    }
+
+    /// As [`DescribedMachine::with_display_groups`].
     pub fn with_display_groups(mut self, groups: &[(String, String)]) -> Clients {
-        let targets = &self.shared.description.targets;
-        let stated = |(target, before): (&ethercat_port::TargetInfo, &Option<String>)| {
-            let given = groups.iter().find(|(name, _)| *name == target.name);
-            given.map(|(_, group)| group.clone()).or_else(|| before.clone())
-        };
-        self.display_groups = targets.iter().zip(self.display_groups.iter()).map(stated).collect();
+        self.described = self.described.with_display_groups(groups);
         self
     }
 
-    /// The group a transport shows the target in, where it has one: the group stated for the
-    /// target, and for a part without one the group of the nearest target above it that has
-    /// one. The cycle's own targets are in [`CYCLE_DISPLAY_GROUP`], and an abstraction in the
-    /// group it states, unless [`Clients::with_display_groups`] gave another.
+    /// As [`DescribedMachine::with_device_display_groups`].
+    pub fn with_device_display_groups(mut self, groups: &[(u16, String)]) -> Clients {
+        self.described = self.described.with_device_display_groups(groups);
+        self
+    }
+
+    /// As [`DescribedMachine::display_group`].
     pub fn display_group(&self, target: TargetId) -> Option<&str> {
-        let targets = &self.shared.description.targets;
-        let mut shown_with = target;
-        // No way up is longer than the number of targets, unless it goes round.
-        for _ in 0..targets.len() {
-            if let Some(group) = self.display_groups.get(usize::from(shown_with))? {
-                return Some(group);
-            }
-            shown_with = targets[usize::from(shown_with)].part_of?;
-        }
-        None
+        self.described.display_group(target)
     }
 
     /// Reads and writes of the devices' objects, outside the cycle.
@@ -177,17 +245,19 @@ impl Client {
 
     /// Gives one command; its outcome comes as a message with the id returned.
     pub async fn command(&self, target: TargetId, value: Value) -> Result<CommandId, NotGiven> {
-        let (parts, front) = self.shared.parts(target, value).map_err(NotGiven::Rejected)?;
+        let alone = |reason| NotGiven::Rejected { reason, command: 0 };
+        let (parts, front) = self.shared.parts(target, value).map_err(alone)?;
         self.give(parts, front).await
     }
 
     /// Gives commands to targets of the machine as one group: one cycle takes them together, in
     /// this order, and stops at the first it rejects, so that no later one reaches its target.
-    /// One outcome comes for all: applied when every one was, else the first rejection.
+    /// One outcome comes for all: applied when every one was, else the first rejection, with
+    /// the place of the command it is for.
     pub async fn command_all(&self, commands: &[(TargetId, Value)]) -> Result<CommandId, NotGiven> {
-        let of_the_machine = |(target, _): &(TargetId, Value)| self.shared.of_the_machine(*target);
-        if !commands.iter().all(of_the_machine) {
-            return Err(NotGiven::Rejected(Reason::UnknownTarget));
+        let elsewhere = |(target, _): &(TargetId, Value)| !self.shared.of_the_machine(*target);
+        if let Some(command) = commands.iter().position(elsewhere) {
+            return Err(NotGiven::Rejected { reason: Reason::UnknownTarget, command });
         }
         self.give(commands.to_vec(), None).await
     }

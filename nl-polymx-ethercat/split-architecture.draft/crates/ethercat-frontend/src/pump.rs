@@ -1,6 +1,6 @@
 //! The pump thread: the port's one reader. It never waits for a client or for the queue.
 
-use crate::client::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, Message};
+use crate::client::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, Message};
 use crate::targets::FrontTarget;
 use ethercat_port::{
     Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason,
@@ -11,6 +11,7 @@ use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 pub(crate) type ClientId = u64;
@@ -30,6 +31,8 @@ pub(crate) enum Request {
 struct Whole {
     left: usize,
     parts: Vec<(TargetId, Outcome)>,
+    /// The first rejection among the parts, with its place in the client's call.
+    rejected: Option<(Outcome, usize)>,
     client: ClientId,
     /// The abstraction the command was for, if it was for one.
     front: Option<usize>,
@@ -44,14 +47,15 @@ struct Sending {
 pub(crate) struct Shared {
     /// The machine's targets, then the front end's own.
     pub(crate) description: Arc<Description>,
-    /// How many of the description's targets are the machine's.
-    machine_targets: usize,
+    /// The machine's targets alone, as the port describes them.
+    machine: Arc<Description>,
     /// Taken by threads above the port only, for the submit alone.
     sending: Mutex<Sending>,
     /// The most commands the queue holds.
     pub(crate) capacity: usize,
-    /// Per command in the queue: the client's command it is a part of, and its target.
-    parts: Mutex<HashMap<CommandId, (CommandId, TargetId)>>,
+    /// Per command in the queue: the client's command it is a part of, its target, and its
+    /// place in the client's call.
+    parts: Mutex<HashMap<CommandId, (CommandId, TargetId, usize)>>,
     wholes: Mutex<HashMap<CommandId, Whole>>,
     /// The latest published state.
     state: Mutex<Arc<State>>,
@@ -70,11 +74,11 @@ impl Shared {
     }
 
     pub(crate) fn of_the_machine(&self, target: TargetId) -> bool {
-        usize::from(target) < self.machine_targets
+        usize::from(target) < self.machine.targets.len()
     }
 
     fn front(&self, target: TargetId) -> Option<usize> {
-        let index = usize::from(target).checked_sub(self.machine_targets)?;
+        let index = usize::from(target).checked_sub(self.machine.targets.len())?;
         (index < self.targets.len()).then_some(index)
     }
 
@@ -95,7 +99,7 @@ impl Shared {
             return Ok((vec![(target, value)], None));
         }
         let front = self.front(target).ok_or(Reason::UnknownTarget)?;
-        let parts = self.targets[front].commands(value, &self.state().readings)?;
+        let parts = self.targets[front].commands(value, &self.state().readings, &self.machine)?;
         match parts.iter().all(|(part, _)| self.of_the_machine(*part)) {
             true => Ok((parts, Some(front))),
             false => Err(Reason::UnknownTarget),
@@ -126,9 +130,11 @@ impl Shared {
             .map(|&(target, value)| Command { id: next_id(), target, value })
             .collect();
         // Before the submit: an outcome can come as soon as the commands are in the queue.
-        let whole = Whole { left: queued.len(), parts: Vec::new(), client, front };
+        let whole = Whole { left: queued.len(), parts: Vec::new(), rejected: None, client, front };
         self.wholes.lock().expect("no holder panics").insert(id, whole);
-        let of_this = queued.iter().map(|part| (part.id, (id, part.target)));
+        // What an abstraction's command became is all at the place of that one command.
+        let place = |index: usize| if front.is_some() { 0 } else { index };
+        let of_this = queued.iter().enumerate().map(|(index, part)| (part.id, (id, part.target, place(index))));
         self.parts.lock().expect("no holder panics").extend(of_this);
         if sending.commands.submit_all(&queued).is_ok() {
             return Some(id);
@@ -155,9 +161,9 @@ pub enum StartError {
 
 /// The description clients get: the machine's targets, then the abstractions, with every
 /// target an abstraction is made of described as a part of it.
-fn described(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<Description, StartError> {
+fn with_abstractions(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<Description, StartError> {
     let mut described = machine.clone();
-    described.targets.extend(targets.iter().map(|target| target.info()));
+    described.targets.extend(targets.iter().map(|target| target.info(machine)));
     let mut problems = Vec::new();
     for (index, target) in targets.iter().enumerate() {
         let whole = machine.targets.len() + index;
@@ -189,6 +195,25 @@ fn described(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<
     }
 }
 
+/// The machine as clients are told of it: `machine`'s targets followed by the abstractions
+/// `targets`, and the groups the machine and the abstractions state for themselves. It takes a
+/// description alone, so it also serves where no machine runs.
+pub fn described(
+    machine: &Description,
+    targets: &[Box<dyn FrontTarget>],
+) -> Result<DescribedMachine, StartError> {
+    let description = Arc::new(with_abstractions(machine, targets)?);
+    let of_the_cycle = |target: &TargetInfo| {
+        bus_target::ALL.contains(&target.name.as_str()).then(|| CYCLE_DISPLAY_GROUP.to_owned())
+    };
+    let of_its_block = |target: &TargetInfo| machine.function_block_of(target).map(|block| block.name.clone());
+    let of_the_machine = |target: &TargetInfo| of_the_cycle(target).or_else(|| of_its_block(target));
+    let display_groups = (machine.targets.iter().map(of_the_machine))
+        .chain(targets.iter().map(|target| target.display_group()))
+        .collect();
+    Ok(DescribedMachine { description, display_groups, device_display_groups: Arc::new([]) })
+}
+
 /// Starts the pump thread, which runs until the realtime part ends: the front end has no stop
 /// of its own, and its clients' messages end when the pump does. `targets` are the
 /// machine's abstractions; they follow the machine's own targets in the description clients
@@ -199,17 +224,10 @@ pub fn start(
     limits: ClientLimits,
 ) -> Result<Clients, StartError> {
     let Port { description, commands, updates, mailbox } = port;
-    let machine_targets = description.targets.len();
-    let with_front = described(&description, &targets)?;
-    let of_the_cycle = |target: &TargetInfo| {
-        bus_target::ALL.contains(&target.name.as_str()).then(|| CYCLE_DISPLAY_GROUP.to_owned())
-    };
-    let display_groups = (description.targets.iter().map(of_the_cycle))
-        .chain(targets.iter().map(|target| target.display_group()))
-        .collect();
+    let described = described(&description, &targets)?;
     let shared = Arc::new(Shared {
-        description: Arc::new(with_front),
-        machine_targets,
+        description: described.description().clone(),
+        machine: description.clone(),
         capacity: commands.capacity(),
         sending: Mutex::new(Sending { commands, last_id: 0 }),
         parts: Mutex::default(),
@@ -224,15 +242,42 @@ pub fn start(
         ended: AtomicBool::new(false),
     });
     let (requests, requested) = std::sync::mpsc::channel();
-    let clients = Clients { shared: shared.clone(), requests, display_groups };
+    let clients = Clients { shared: shared.clone(), requests, described };
     let pump = Pump {
         follows: shared.description.targets.iter().map(|_| Vec::new()).collect(),
         shared,
         clients: HashMap::new(),
         to_send: Vec::new(),
+        dropped_changes: DroppedChanges::default(),
     };
     std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates, requested))?;
     Ok(clients)
+}
+
+/// How long at least lies between two lines in the log about dropped changes.
+const DROPPED_CHANGES_TOLD_EVERY: Duration = Duration::from_secs(1);
+
+/// The changes the port dropped because the pump fell behind, and that no line in the log has
+/// told of yet. The followers need nothing for them: they are told what differs from what they
+/// were told last at every update. Lost for good is a change and its return in between.
+#[derive(Default)]
+struct DroppedChanges {
+    untold: u64,
+    told_at: Option<Instant>,
+}
+
+impl DroppedChanges {
+    /// Counts what the port dropped since the last update, and gives how many to tell of now:
+    /// all that are untold, once [`DROPPED_CHANGES_TOLD_EVERY`] has passed since the last line.
+    fn to_tell(&mut self, dropped: u64, now: Instant) -> Option<u64> {
+        self.untold += dropped;
+        let due = self.told_at.is_none_or(|told_at| now.duration_since(told_at) >= DROPPED_CHANGES_TOLD_EVERY);
+        if self.untold == 0 || !due {
+            return None;
+        }
+        self.told_at = Some(now);
+        Some(std::mem::take(&mut self.untold))
+    }
 }
 
 /// One client following one target.
@@ -251,6 +296,7 @@ struct Pump {
     follows: Vec<Vec<Follow>>,
     /// Commands of the pump's own that found no room yet; sent first at its next wake.
     to_send: Vec<(TargetId, Value)>,
+    dropped_changes: DroppedChanges,
 }
 
 impl Pump {
@@ -259,6 +305,12 @@ impl Pump {
             let state = Arc::new(update.state.clone());
             *self.shared.state.lock().expect("no holder panics") = state.clone();
             let (now, readings) = (state.period, &state.readings);
+            if let Some(dropped) = self.dropped_changes.to_tell(update.events_lost, Instant::now()) {
+                log::warn!(
+                    "the front end fell behind the cycle: {dropped} changes were dropped before it \
+                     read them, up to period {now}"
+                );
+            }
             for request in requested.try_iter() {
                 self.request(request, readings, now);
             }
@@ -350,17 +402,21 @@ impl Pump {
                 }
             }
             Request::Applied(client, id) => {
-                self.send(client, Message::Outcome { id, outcome: Outcome::Applied, period: now })
+                let applied = Message::Outcome { id, outcome: Outcome::Applied, period: now, rejected_command: None };
+                self.send(client, applied)
             }
         }
     }
 
     fn outcome(&mut self, id: CommandId, outcome: Outcome, period: u64) {
         let part = self.shared.parts.lock().expect("no holder panics").remove(&id);
-        let Some((of, target)) = part else { return };
+        let Some((of, target, place)) = part else { return };
         let mut wholes = self.shared.wholes.lock().expect("no holder panics");
         let Some(whole) = wholes.get_mut(&of) else { return };
         whole.parts.push((target, outcome));
+        if outcome != Outcome::Applied && whole.rejected.is_none() {
+            whole.rejected = Some((outcome, place));
+        }
         whole.left -= 1;
         if whole.left > 0 {
             return;
@@ -368,14 +424,16 @@ impl Pump {
         let whole = wholes.remove(&of).expect("just seen");
         drop(wholes);
         let applied = |(_, outcome): &(TargetId, Outcome)| *outcome == Outcome::Applied;
-        let rejected = whole.parts.iter().find(|part| !applied(part));
-        if let (Some(front), Some(_)) = (whole.front, rejected)
+        if let (Some(front), Some(_)) = (whole.front, whole.rejected)
             && whole.parts.iter().any(applied)
         {
             self.to_send.extend(self.shared.targets[front].after_a_rejection(&whole.parts));
         }
-        let outcome = rejected.map_or(Outcome::Applied, |(_, outcome)| *outcome);
-        self.send(whole.client, Message::Outcome { id: of, outcome, period });
+        let (outcome, rejected_command) = match whole.rejected {
+            Some((rejection, place)) => (rejection, Some(place)),
+            None => (Outcome::Applied, None),
+        };
+        self.send(whole.client, Message::Outcome { id: of, outcome, period, rejected_command });
     }
 
     /// Sends the pump's own commands where the queue has room for them; never waits. Their
@@ -396,5 +454,24 @@ impl Pump {
             sent += 1;
         }
         self.to_send.drain(..sent);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_changes_are_told_of_at_once_and_then_together_once_the_time_between_lines_has_passed() {
+        let mut dropped = DroppedChanges::default();
+        let start = Instant::now();
+        assert_eq!(dropped.to_tell(0, start), None);
+        assert_eq!(dropped.to_tell(3, start), Some(3));
+        let soon = start + DROPPED_CHANGES_TOLD_EVERY / 2;
+        assert_eq!(dropped.to_tell(2, soon), None);
+        assert_eq!(dropped.to_tell(5, soon), None);
+        // Also in an update that dropped none itself.
+        assert_eq!(dropped.to_tell(0, start + DROPPED_CHANGES_TOLD_EVERY), Some(7));
+        assert_eq!(dropped.to_tell(0, start + 3 * DROPPED_CHANGES_TOLD_EVERY), None);
     }
 }

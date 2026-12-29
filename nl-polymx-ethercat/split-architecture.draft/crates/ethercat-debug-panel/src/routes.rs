@@ -26,7 +26,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
@@ -71,13 +71,11 @@ struct Panel {
     machine: Machine,
     options: PanelOptions,
     pages: Pages,
-    /// The machine's function blocks as last described, to name the one that refused a command.
-    function_blocks: RwLock<Vec<String>>,
 }
 
 /// The panel of the machine `machine`, to serve on any address.
 pub fn panel(machine: Machine, options: PanelOptions) -> Router {
-    let panel = Panel { machine, options, pages: Pages::default(), function_blocks: RwLock::default() };
+    let panel = Panel { machine, options, pages: Pages::default() };
     Router::new()
         .route("/", get(page))
         .route("/panel.css", get(|| async { file("text/css; charset=utf-8", STYLE) }))
@@ -128,7 +126,6 @@ async fn description(State(panel): State<Arc<Panel>>) -> Response {
     };
     // A server that does not answer the question is one this program does not command.
     let welcome = panel.machine.welcome().await.unwrap_or_default();
-    *panel.function_blocks.write().expect("no holder panics") = described.function_blocks.clone();
     let described_targets: Vec<String> = described.targets.iter().map(|target| target.name.clone()).collect();
     let views = json::views(panel.options.schematic.is_some(), described.object_access);
     let mut described = json::description(&described, &welcome, &panel.machine);
@@ -227,10 +224,7 @@ struct GivenCommands {
 async fn commands(State(panel): State<Arc<Panel>>, Json(given): Json<GivenCommands>) -> Response {
     let group = given.commands.iter().map(GivenCommand::message).collect();
     match panel.machine.command(group).await {
-        Ok(outcomes) => {
-            let blocks = panel.function_blocks.read().expect("no holder panics");
-            Json(json::outcomes(&outcomes, &blocks)).into_response()
-        }
+        Ok(outcomes) => Json(json::outcomes(&outcomes)).into_response(),
         Err(status) => unanswered(&status),
     }
 }

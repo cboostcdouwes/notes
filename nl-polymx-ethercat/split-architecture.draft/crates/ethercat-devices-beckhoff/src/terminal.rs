@@ -88,6 +88,17 @@ impl Row {
 #[derive(Debug, Clone, Copy)]
 pub struct Terminals;
 
+impl Terminals {
+    /// The lowest and the highest count an analog output terminal of `model` takes as a
+    /// command; `None` for any other model.
+    pub fn count_range(model: &str) -> Option<(i16, i16)> {
+        match ROWS.iter().find(|row| row.model == model)?.shape {
+            Shape::AnalogOut { counts } => Some(counts),
+            _ => None,
+        }
+    }
+}
+
 /// A terminal's configuration: it has none beyond its signals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]

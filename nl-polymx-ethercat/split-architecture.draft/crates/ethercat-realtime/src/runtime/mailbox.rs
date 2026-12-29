@@ -1,11 +1,12 @@
-//! The mailbox thread: everything SDO once the cycle runs. Blocking; never on the cycle thread.
+//! The mailbox thread: every transfer with a device once the cycle runs, of its objects (SDO)
+//! and of its registers. Blocking; never on the cycle thread.
 
 use super::device_mail::DeviceMailEnd;
 use crate::bus::BusMailbox;
-use ethercat_port::MailboxEnd;
+use ethercat_port::{MailboxEnd, Transfer};
 use std::sync::mpsc::TryRecvError;
 
-/// Serves the SDO requests of the port's mailbox and the SDO transfers the devices ask for,
+/// Serves the transfers the port's mailbox asks for and the SDO transfers the devices ask for,
 /// one at a time, off the cycle thread.
 pub struct MailboxServer<M> {
     bus: M,
@@ -63,13 +64,19 @@ impl<M: BusMailbox> MailboxServer<M> {
         loop {
             match self.end.requests.try_recv() {
                 Ok(request) => {
-                    let (device, index, sub) = (request.device, request.index, request.sub);
-                    let reply = match &request.write {
-                        Some(data) => {
-                            let written = self.bus.sdo_write(device, index, sub, data);
-                            written.map(|()| Vec::new())
+                    let device = request.device;
+                    let written = |written: Result<(), _>| written.map(|()| Vec::new());
+                    let reply = match &request.transfer {
+                        Transfer::ReadObject { index, sub } => self.bus.sdo_read(device, *index, *sub),
+                        Transfer::WriteObject { index, sub, data } => {
+                            written(self.bus.sdo_write(device, *index, *sub, data))
                         }
-                        None => self.bus.sdo_read(device, index, sub),
+                        Transfer::ReadRegisters { address, bytes } => {
+                            self.bus.register_read(device, *address, *bytes)
+                        }
+                        Transfer::WriteRegisters { address, data } => {
+                            written(self.bus.register_write(device, *address, data))
+                        }
                     };
                     (request.answered)(reply);
                     served = Served::Something;

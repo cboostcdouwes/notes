@@ -176,23 +176,30 @@ fn axis_command(of: port::AxisCommand) -> proto::AxisCommand {
     proto::AxisCommand { is: Some(is) }
 }
 
-pub(crate) fn outcome(of: port::Outcome) -> proto::Outcome {
+/// `machine` is the description of the machine the outcome is of.
+pub(crate) fn outcome(of: port::Outcome, machine: &port::Description) -> proto::Outcome {
     use proto::outcome::Is;
     let is = match of {
         port::Outcome::Applied => Is::Applied(proto::Nothing {}),
-        port::Outcome::Rejected(reason) => Is::Rejected(rejection(reason)),
+        port::Outcome::Rejected(reason) => Is::Rejected(rejection(reason, machine)),
     };
     proto::Outcome { is: Some(is) }
 }
 
-pub(crate) fn rejection(reason: port::Reason) -> proto::Rejection {
+/// A refusal names its function block as `machine` does: the port has the block's place among
+/// the machine's function blocks, a client the name.
+pub(crate) fn rejection(reason: port::Reason, machine: &port::Description) -> proto::Rejection {
     use proto::rejection::Why;
     let plain = |reason: proto::Reason| Why::Reason(reason.into());
     let why = match reason {
-        port::Reason::Refused { function, why } => Why::Refused(proto::Refusal {
-            function_block: function.into(),
-            why: why.to_owned(),
-        }),
+        port::Reason::Refused { function, why } => {
+            let named = machine.functions.get(usize::from(function));
+            Why::Refused(proto::Refusal {
+                // A place the machine has no block at is told as the place.
+                function_block: named.map_or_else(|| function.to_string(), |block| block.name.clone()),
+                why: why.to_owned(),
+            })
+        }
         port::Reason::EarlierOfGroupRejected => plain(proto::Reason::EarlierOfGroupRejected),
         port::Reason::RingMismatch => plain(proto::Reason::RingMismatch),
         port::Reason::NotExchanging => plain(proto::Reason::NotExchanging),
@@ -320,8 +327,46 @@ mod tests {
         }
         let unspecified = proto::rejection::Why::Reason(proto::Reason::Unspecified.into());
         for of in port::Reason::ONE_OF_EACH {
-            assert_ne!(rejection(of).why, Some(unspecified.clone()), "{of:?}");
+            assert_ne!(rejection(of, &machine_with_blocks(&[])).why, Some(unspecified.clone()), "{of:?}");
         }
+    }
+
+    /// A machine that runs function blocks of these names, in this order, and has nothing else.
+    fn machine_with_blocks(blocks: &[&str]) -> port::Description {
+        port::Description {
+            machine: String::new(),
+            boot_id: 0,
+            fingerprint: 0,
+            period: std::time::Duration::from_millis(1),
+            targets: Vec::new(),
+            devices: Vec::new(),
+            functions: blocks.iter().map(|block| port::FunctionInfo { name: (*block).to_owned() }).collect(),
+            ring_mismatches: Vec::new(),
+        }
+    }
+
+    /// The function block a client is told refused, for a refusal by the block at `place`.
+    fn block_told(place: port::FunctionId, machine: &port::Description) -> String {
+        let refused = port::Reason::Refused { function: place, why: "not now" };
+        match rejection(refused, machine).why {
+            Some(proto::rejection::Why::Refused(refusal)) => refusal.function_block,
+            other => panic!("not a refusal: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_its_function_block_by_the_name_the_machine_describes_it_with() {
+        let blocks = ["Interlock", "Guard"];
+        let machine = machine_with_blocks(&blocks);
+        for (place, block) in blocks.iter().enumerate() {
+            assert_eq!(block_told(place as port::FunctionId, &machine), *block);
+        }
+    }
+
+    #[test]
+    fn a_refusal_by_a_block_the_machine_does_not_describe_tells_the_blocks_place() {
+        let machine = machine_with_blocks(&["Interlock"]);
+        assert_eq!(block_told(7, &machine), "7");
     }
 
     /// The state a client is given for a safety block that reports this number.

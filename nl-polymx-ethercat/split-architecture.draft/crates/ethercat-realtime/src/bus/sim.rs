@@ -10,6 +10,7 @@ use super::{
     Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
 };
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -80,6 +81,9 @@ struct World {
     mailbox_delay: Duration,
     /// Every startup SDO write: position, index, subindex, data, accepted.
     sdo_writes: Vec<(u16, u16, u8, Vec<u8>, bool)>,
+    /// Per ring position: the bytes written to the device's registers through the mailbox, by
+    /// address. A register nothing was written to reads 0.
+    registers: Vec<BTreeMap<u16, u8>>,
 }
 
 impl SimBus {
@@ -89,6 +93,7 @@ impl SimBus {
         let outputs: Vec<Vec<u8>> = devices.iter().map(|d| vec![0; d.image_sizes().1]).collect();
         let world = World {
             declared: vec![true; devices.len()],
+            registers: vec![BTreeMap::new(); devices.len()],
             devices,
             inputs,
             exchanged: outputs.clone(),
@@ -290,6 +295,27 @@ impl BusMailbox for SimMailbox {
         };
         std::thread::sleep(delay);
         reply
+    }
+
+    fn register_read(&mut self, position: u16, address: u16, bytes: usize) -> Result<Vec<u8>, MailboxError> {
+        let world = &mut *lock(&self.world);
+        world.device(position).ok_or(MailboxError::NoSuchDevice)?;
+        let written = &world.registers[usize::from(position)];
+        let at = |offset: usize| u16::try_from(usize::from(address) + offset).ok();
+        let byte = |offset| at(offset).and_then(|address| written.get(&address)).copied().unwrap_or(0);
+        Ok((0..bytes).map(byte).collect())
+    }
+
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), MailboxError> {
+        let world = &mut *lock(&self.world);
+        world.device(position).ok_or(MailboxError::NoSuchDevice)?.register_write(address, data);
+        let written = &mut world.registers[usize::from(position)];
+        for (offset, byte) in data.iter().enumerate() {
+            if let Ok(address) = u16::try_from(usize::from(address) + offset) {
+                written.insert(address, *byte);
+            }
+        }
+        Ok(())
     }
 }
 

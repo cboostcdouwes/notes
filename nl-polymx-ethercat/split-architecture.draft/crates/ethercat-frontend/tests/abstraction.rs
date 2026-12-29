@@ -6,7 +6,7 @@ use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, StartError, start};
 use ethercat_machine_file::Families;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, Origin, Outcome, Port, Quantity, Reading, Reason,
+    AxisCommand, AxisRefusal, AxisState, Description, Limits, Origin, Outcome, Port, Quantity, Reading, Reason,
     TargetId, TargetInfo, TargetKind, Value, axis_part,
 };
 use ethercat_realtime::{
@@ -22,11 +22,16 @@ const TRAVEL: Limits = Limits { min: Some(0), max: Some(600_000) };
 /// Two lights as one axis.
 struct Lift {
     lights: [TargetId; 2],
-    /// The positions both lights can reach.
-    travel: Limits,
 }
 
 impl Lift {
+    /// The positions both lights can reach, as the machine describes the lights.
+    fn travel(&self, machine: &Description) -> Limits {
+        // Asked before the front end has checked that the machine has the lights.
+        let of_light = |light: &TargetId| machine.targets.get(usize::from(*light))?.limits_of(Quantity::Position);
+        self.lights.iter().filter_map(of_light).fold(Limits::UNBOUNDED, Limits::within)
+    }
+
     fn light(&self, readings: &[Reading], light: usize) -> AxisState {
         match readings[usize::from(self.lights[light])].value {
             Value::Axis(state) => state,
@@ -36,14 +41,14 @@ impl Lift {
 }
 
 impl FrontTarget for Lift {
-    fn info(&self) -> TargetInfo {
+    fn info(&self, machine: &Description) -> TargetInfo {
         TargetInfo {
             name: "Lift".into(),
             kind: TargetKind::Axis,
             origin: Origin::Virtual,
             device: None,
             features: Vec::new(),
-            limits: vec![(Quantity::Position, self.travel)],
+            limits: vec![(Quantity::Position, self.travel(machine))],
             unit: None,
             fault_codes: &[],
             part_of: None,
@@ -54,7 +59,12 @@ impl FrontTarget for Lift {
         self.lights.into()
     }
 
-    fn commands(&self, value: Value, readings: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason> {
+    fn commands(
+        &self,
+        value: Value,
+        readings: &[Reading],
+        machine: &Description,
+    ) -> Result<Vec<(TargetId, Value)>, Reason> {
         let command = value.axis_command()?;
         let to = |lights: &[usize]| lights.iter().map(|light| (self.lights[*light], value)).collect();
         match command {
@@ -67,7 +77,7 @@ impl FrontTarget for Lift {
                 }
             }
             // Checked before anything is sent: a position only one light could reach.
-            AxisCommand::MoveTo { position, .. } if !self.travel.contains(position.into()) => {
+            AxisCommand::MoveTo { position, .. } if !self.travel(machine).contains(position.into()) => {
                 Err(Reason::OutOfRange)
             }
             AxisCommand::MoveTo { .. }
@@ -112,7 +122,7 @@ struct LiftHeight {
 }
 
 impl FrontTarget for LiftHeight {
-    fn info(&self) -> TargetInfo {
+    fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             name: format!("Lift.{}", axis_part::POSITION),
             kind: TargetKind::Measurement,
@@ -126,7 +136,7 @@ impl FrontTarget for LiftHeight {
         }
     }
 
-    fn commands(&self, _: Value, _: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason> {
+    fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
         Err(Reason::ReadOnly)
     }
 
@@ -158,7 +168,7 @@ impl Operator {
     async fn outcome(&mut self, target: TargetId, command: AxisCommand) -> Outcome {
         let of = match self.client.command(target, Value::AxisCommand(command)).await {
             Ok(id) => id,
-            Err(NotGiven::Rejected(reason)) => return Outcome::Rejected(reason),
+            Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
             Err(other) => panic!("{other}"),
         };
         loop {
@@ -220,7 +230,7 @@ fn lights_of(port: &Port) -> [TargetId; 2] {
 fn started() -> (Clients, Operator, CycleThread, SimHandle) {
     let (port, cycle, sim) = lights();
     let light = lights_of(&port);
-    let lift = Lift { lights: light, travel: TRAVEL };
+    let lift = Lift { lights: light };
     let height = LiftHeight {
         // The front end's targets follow the machine's, in the order given.
         lift: port.description.targets.len() as TargetId,
@@ -269,6 +279,17 @@ async fn an_abstraction_is_described_after_the_machines_targets_as_it_describes_
 }
 
 #[tokio::test]
+async fn an_abstraction_describes_itself_with_what_the_machines_description_holds_once_started() {
+    let (clients, operator, cycle, _sim) = started();
+    // The lights' travel is the realtime part's to settle; the lift states none of its own.
+    let described = &clients.description().targets;
+    let of_lights = operator.light.map(|light| described[usize::from(light)].limits_of(Quantity::Position));
+    assert_eq!(of_lights, [Some(TRAVEL); 2]);
+    assert_eq!(described[usize::from(operator.lift)].limits_of(Quantity::Position), Some(TRAVEL));
+    stop(cycle);
+}
+
+#[tokio::test]
 async fn the_targets_an_abstraction_is_made_of_are_described_as_its_parts() {
     let (clients, operator, cycle, _sim) = started();
     let description = clients.description();
@@ -281,7 +302,7 @@ async fn the_targets_an_abstraction_is_made_of_are_described_as_its_parts() {
 /// Whether the front end starts with lifts made of these targets, one lift each.
 fn starts_with_lifts_made_of(lifts: impl Fn(&Port) -> Vec<[TargetId; 2]>) -> Result<(), StartError> {
     let (port, cycle, _sim) = lights();
-    let lifts = lifts(&port).into_iter().map(|lights| Box::new(Lift { lights, travel: TRAVEL }) as _);
+    let lifts = lifts(&port).into_iter().map(|lights| Box::new(Lift { lights }) as _);
     let started = start(port, lifts.collect(), ClientLimits::default());
     stop(cycle);
     started.map(|_| ())
@@ -354,6 +375,25 @@ async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_
     let stopped_at = position(&sim, 1);
     assert!((1..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
     assert_eq!(position(&sim, 2), 60_000);
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_rejection_of_what_an_abstractions_command_became_is_for_the_clients_one_command() {
+    let (mut operator, cycle, _sim) = homed().await;
+    // The second light is switched off, so it refuses the move the lift gives it second.
+    let second = operator.light[1];
+    assert_eq!(operator.outcome(second, AxisCommand::Disable).await, Outcome::Applied);
+    operator.shows(&[AxisState::Disabled]).await;
+    let of = operator.client.command(operator.lift, Value::AxisCommand(move_to(60_000))).await.unwrap();
+    let came = loop {
+        if let Message::Outcome { id, outcome, rejected_command, .. } = operator.next().await
+            && id == of
+        {
+            break (outcome, rejected_command);
+        }
+    };
+    assert_eq!(came, (Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)), Some(0)));
     stop(cycle);
 }
 

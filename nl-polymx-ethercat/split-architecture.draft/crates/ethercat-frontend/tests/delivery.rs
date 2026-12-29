@@ -2,7 +2,7 @@
 
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, start};
-use ethercat_port::{CommandId, Outcome, TargetId, Value};
+use ethercat_port::{CommandId, Outcome, Reason, TargetId, Value};
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus, SimHandle};
 use ethercat_testkit::ring;
 use std::time::{Duration, Instant};
@@ -45,6 +45,20 @@ async fn outcome(client: &mut Client, of: CommandId) -> (Outcome, Vec<(TargetId,
         }
     }
 }
+
+/// What came of a call: its outcome and, of a rejection, the place of the command it is for.
+async fn came_of(client: &mut Client, of: CommandId) -> (Outcome, Option<usize>) {
+    loop {
+        if let Message::Outcome { id, outcome, rejected_command, .. } = client.next().await.expect("connected")
+            && id == of
+        {
+            return (outcome, rejected_command);
+        }
+    }
+}
+
+/// A value no lamp takes: a lamp is switched, not set to a number.
+const NO_LEVEL: Value = Value::Number(3);
 
 fn stop(cycle: CycleThread) {
     cycle.stop();
@@ -275,4 +289,35 @@ async fn the_end_of_the_realtime_part_ends_every_clients_messages_and_commands()
     stop(cycle);
     assert_eq!(client.next().await, None);
     assert_eq!(client.command(lamp(&clients, 0), ON).await, Err(NotGiven::Ended));
+}
+
+#[tokio::test]
+async fn a_rejected_group_tells_the_place_of_the_command_that_was_rejected() {
+    let (clients, cycle, _sim) = machine();
+    let mut client = clients.client();
+    let group = [(lamp(&clients, 0), ON), (lamp(&clients, 1), NO_LEVEL), (lamp(&clients, 2), ON)];
+    let id = client.command_all(&group).await.unwrap();
+    assert_eq!(came_of(&mut client, id).await, (Outcome::Rejected(Reason::WrongValueKind), Some(1)));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_command_rejected_alone_is_at_place_0_and_what_was_applied_names_no_command() {
+    let (clients, cycle, _sim) = machine();
+    let mut client = clients.client();
+    let rejected = client.command(lamp(&clients, 3), NO_LEVEL).await.unwrap();
+    assert_eq!(came_of(&mut client, rejected).await, (Outcome::Rejected(Reason::WrongValueKind), Some(0)));
+    let applied = client.command_all(&[(lamp(&clients, 0), ON), (lamp(&clients, 1), ON)]).await.unwrap();
+    assert_eq!(came_of(&mut client, applied).await, (Outcome::Applied, None));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_group_with_a_target_that_is_not_the_machines_is_not_given_and_tells_its_place() {
+    let (clients, cycle, _sim) = machine();
+    let client = clients.client();
+    let nobodys = clients.description().targets.len() as TargetId;
+    let given = client.command_all(&[(lamp(&clients, 0), ON), (nobodys, ON)]).await;
+    assert_eq!(given, Err(NotGiven::Rejected { reason: Reason::UnknownTarget, command: 1 }));
+    stop(cycle);
 }

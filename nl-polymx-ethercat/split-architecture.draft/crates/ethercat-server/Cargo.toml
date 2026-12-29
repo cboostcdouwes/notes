@@ -11,6 +11,9 @@ default = ["ethercrab"]
 ethercrab = ["ethercat-realtime/ethercrab"]
 # The machine's ring simulated, for `--sim`. Off, a server refuses `--sim`.
 simulated-ring = ["ethercat-realtime/simulated-ring", "ethercat-machine-file/simulated-ring"]
+# `--describe`: the machine's description written as a document, without a ring. Off, a server
+# has no such argument and nothing of `describe.rs`.
+describe = []
 
 [dependencies]
 ethercat-port.workspace = true

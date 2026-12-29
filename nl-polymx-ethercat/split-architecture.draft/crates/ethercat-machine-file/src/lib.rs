@@ -17,6 +17,11 @@
 //! [`FunctionBlockTypes`] lists the types a file may name. A block is still code; the file says
 //! which type, under what name, on which signals.
 //!
+//! An `[abstraction.<name>]` table is the machine's own: the keys of one of the abstractions its
+//! crate makes of its targets for the front end. Only the machine's code reads it
+//! ([`Machine::abstraction`]), and it names the abstractions it has
+//! ([`Machine::abstractions_other_than`]).
+//!
 //! What is the machine's and not the computer's beside that: `[realtime]`, the sizes of the
 //! realtime part's queues, and `[clients]`, how long clients may keep things waiting. A key
 //! left out keeps the value the code has.
@@ -67,6 +72,9 @@ pub struct Machine {
     pub signals: Vec<Signal>,
     /// The file's `[function.<name>]` tables, in file order.
     pub functions: Vec<FunctionBlock>,
+    /// The file's `[abstraction.<name>]` tables as they are written, by name: each is read by
+    /// the machine's own code alone.
+    pub abstractions: IndexMap<String, toml::Table>,
     /// The file's `[realtime]` table.
     pub queue_sizes: QueueSizes,
     /// The file's `[clients]` table.
@@ -113,6 +121,9 @@ struct ClientKeys {
 pub struct DeviceEntry {
     pub position: u16,
     pub model: String,
+    /// The table's `group`: the group a front end shows the device's signals and its own
+    /// targets in, where a signal has none of its own.
+    pub group: Option<String>,
     /// The rest of the `[[device]]` table: the model's configuration.
     pub config: toml::Table,
 }
@@ -436,6 +447,8 @@ struct File {
     #[serde(default)]
     function: IndexMap<String, toml::Table>,
     #[serde(default)]
+    abstraction: IndexMap<String, toml::Table>,
+    #[serde(default)]
     realtime: QueueSizes,
     #[serde(default)]
     clients: ClientKeys,
@@ -543,10 +556,12 @@ impl Machine {
                 toml::Value::String(model) => Some(model),
                 _ => None,
             });
+            let group = take_string(&mut config, "group", &format!("device entry {index}"), &mut errors);
             match (position, model) {
                 (Some(position), Some(model)) => devices.push(DeviceEntry {
                     position,
                     model,
+                    group,
                     config,
                 }),
                 _ => errors.push(format!(
@@ -654,6 +669,7 @@ impl Machine {
             devices,
             signals,
             functions,
+            abstractions: file.abstraction,
             queue_sizes: file.realtime,
             client_limits: StatedClientLimits {
                 unread: file.clients.unread,
@@ -684,6 +700,30 @@ impl Machine {
             let group = signal.group.clone()?;
             Some((signal.name.clone(), group))
         });
+        grouped.collect()
+    }
+
+    /// The keys the file states for the machine's abstraction `name`, read into `K`: a `K` that
+    /// refuses unknown fields makes a misspelt key a problem. `K`'s default where the file has
+    /// no table of that name.
+    pub fn abstraction<K: DeserializeOwned + Default>(&self, name: &str) -> Result<K, String> {
+        match self.abstractions.get(name) {
+            Some(keys) => read(keys).map_err(|problem| format!("abstraction {name}: {problem}")),
+            None => Ok(K::default()),
+        }
+    }
+
+    /// The names of the file's `[abstraction.<name>]` tables that are none of `the_machines`:
+    /// tables no code reads, which a machine reports as a problem of its file.
+    pub fn abstractions_other_than(&self, the_machines: &[&str]) -> Vec<&str> {
+        let names = self.abstractions.keys().map(String::as_str);
+        names.filter(|name| !the_machines.contains(name)).collect()
+    }
+
+    /// The group each device's targets are shown in, for the devices the file gives one: a
+    /// device's ring position with its `group`.
+    pub fn device_display_groups(&self) -> Vec<(u16, String)> {
+        let grouped = self.devices.iter().filter_map(|device| Some((device.position, device.group.clone()?)));
         grouped.collect()
     }
 

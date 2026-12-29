@@ -129,6 +129,43 @@ fn a_substitute_value_reads_as_no_measurement_on_a_port_that_stays_in_operation(
 }
 
 #[test]
+fn a_measurement_outside_the_sensors_range_is_a_condition_of_the_sensor_for_its_side() {
+    let mut rig = started();
+    let raised = |rig: &Rig| ["below_range", "above_range"].map(|side| {
+        rig.reading(&format!("LevelA.{side}")).value == Value::Digital(true)
+    });
+    for (measured, sides) in [
+        (Measured::BelowRange, [true, false]),
+        (Measured::AboveRange, [false, true]),
+        (Measured::Nothing, [false, false]),
+        (Measured::Value(5.0), [false, false]),
+    ] {
+        measure(&rig, 0, measured);
+        rig.step();
+        assert_eq!(raised(&rig), sides, "{measured:?}");
+    }
+    // Described as the port's own condition is.
+    let description = &rig.port.description;
+    let described = |name: &str| {
+        let target = &description.targets[usize::from(description.target(name).unwrap())];
+        (target.kind, target.origin, target.device, target.part_of)
+    };
+    assert_eq!(described("LevelA.below_range"), described("LevelA.out_of_operation"));
+}
+
+#[test]
+fn a_port_out_of_operation_clears_the_conditions_of_the_sensors_range() {
+    let mut rig = started();
+    measure(&rig, 0, Measured::AboveRange);
+    rig.step();
+    assert_eq!(rig.reading("LevelA.above_range").value, Value::Digital(true));
+    rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.unplug(0));
+    rig.steps(2);
+    assert_eq!(rig.reading("LevelA.above_range").value, Value::Digital(false));
+    assert_eq!(rig.reading("LevelA.out_of_operation").value, Value::Digital(true));
+}
+
+#[test]
 fn a_sensor_with_several_channels_reads_each_channel_on_a_target_of_its_own() {
     let wide = ProfileSensor {
         input: Input::Pdi144Msdc48_3,

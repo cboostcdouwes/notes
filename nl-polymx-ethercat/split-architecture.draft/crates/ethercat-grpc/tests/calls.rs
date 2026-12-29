@@ -10,7 +10,8 @@ use ethercat_grpc::{ServiceOptions, VERSION_KEY, service, version};
 use ethercat_machine_file::Families;
 use ethercat_port::axis_part::{MOVE_END, MOVE_SPEED, POSITION};
 use ethercat_port::bus_target::FAILED_EXCHANGES;
-use ethercat_port::{Limits, Quantity};
+use ethercat_port::{EEPROM_INTERFACE_REGISTERS, Limits, Quantity};
+use ethercat_realtime::functions::utility;
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
     SimBus, SimHandle,
@@ -61,10 +62,30 @@ impl Served {
 
 /// A machine of four lamps with a cycle of `period`.
 fn lamps_every(period: Duration, limits: ClientLimits) -> (Clients, CycleThread, SimHandle) {
+    lamps_with(period, limits, |_| {})
+}
+
+/// The function blocks of the lamps machine that has some, in the order they run: the second
+/// lets only one of `ONE_AT_A_TIME` be lit, the first one of the two other lamps.
+const BLOCKS: [&str; 2] = ["OuterLamps", "OneAtATime"];
+const ONE_AT_A_TIME: [&str; 2] = ["Lamp1", "Lamp2"];
+
+fn with_blocks(config: &mut Config) {
+    utility::mutually_exclusive(config, BLOCKS[0], &["Lamp0", "Lamp3"]);
+    utility::mutually_exclusive(config, BLOCKS[1], &ONE_AT_A_TIME);
+}
+
+/// A machine of four lamps with a cycle of `period`, and what `more` adds to its configuration.
+fn lamps_with(
+    period: Duration,
+    limits: ClientLimits,
+    more: impl FnOnce(&mut Config),
+) -> (Clients, CycleThread, SimHandle) {
     let mut config = Config::new("lamps", period);
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
     let lamps = (0..4).map(|bit| Signal::new(&format!("Lamp{bit}"), Channel::new(bit))).collect();
     config.device(OUTPUTS, "EL2008", Terminals, NoConfig {}, lamps);
+    more(&mut config);
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
     let (bus, sim) = SimBus::with_ring(ring, period);
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
@@ -271,6 +292,37 @@ async fn a_call_stops_at_its_first_rejected_command_and_is_answered_with_that_re
 }
 
 #[tokio::test]
+async fn a_rejected_call_tells_the_place_of_the_command_it_is_for_and_an_applied_one_none() {
+    let (mut client, cycle, sim) = lamps().await;
+    let number = proto::Value { is: Some(value::Is::Number(1)) };
+    let group = vec![to("Lamp0", digital(true)), to("Lamp1", number), to("Lamp3", digital(true))];
+    let rejected = client.command(current(proto::Commands { commands: group })).await.unwrap().into_inner();
+    assert_eq!(rejected.rejected_command, Some(1));
+    assert_eq!(lit(&sim), 0b0001, "the command before the rejected one stays applied");
+    let alone = client.command(current(one("Lamp3", digital(true)))).await.unwrap().into_inner();
+    assert_eq!((alone.is, alone.rejected_command), (applied(), None));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_command_a_function_block_refuses_is_answered_with_the_blocks_name() {
+    let (clients, cycle, sim) = lamps_with(PERIOD, ClientLimits::default(), with_blocks);
+    let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
+    let described = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
+    assert_eq!(described.function_blocks, BLOCKS);
+    let [first, second] = ONE_AT_A_TIME;
+    assert_eq!(commanded(&mut client, one(first, digital(true))).await, applied());
+    let refused = match commanded(&mut client, one(second, digital(true))).await {
+        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(outcome::Is::Rejected(rejection)) })) => rejection.why,
+        other => panic!("not rejected: {other:?}"),
+    };
+    let Some(rejection::Why::Refused(refusal)) = refused else { panic!("not refused by a block: {refused:?}") };
+    assert_eq!(refusal.function_block, BLOCKS[1]);
+    assert_eq!(lit(&sim), 0b0010);
+    stop(cycle);
+}
+
+#[tokio::test]
 async fn the_count_of_failed_exchanges_reaches_a_client_as_a_reading() {
     let (mut client, cycle, sim) = lamps().await;
     sim.set_failing(true);
@@ -290,16 +342,22 @@ async fn the_count_of_failed_exchanges_reaches_a_client_as_a_reading() {
 
 #[tokio::test]
 async fn a_value_that_is_a_reading_is_not_given_and_answered_as_the_wrong_kind() {
-    let (mut client, cycle, _sim) = lamps().await;
+    let (mut client, cycle, sim) = lamps().await;
     let measured = proto::Value { is: Some(value::Is::Measurement(proto::Measurement { value: Some(1.0) })) };
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
     let not_given = proto::NotGiven {
         why: Some(proto::not_given::Why::Rejected(proto::Rejection { why: Some(wrong_kind) })),
     };
     assert_eq!(
-        commanded(&mut client, one("Lamp0", measured)).await,
+        commanded(&mut client, one("Lamp0", measured.clone())).await,
         Some(outcomes::Is::NotGiven(not_given))
     );
+    // In a group, the answer says which command it is, and the one before it is not given.
+    let group = proto::Commands { commands: vec![to("Lamp0", digital(true)), to("Lamp1", measured)] };
+    let answer = client.command(current(group)).await.unwrap().into_inner();
+    assert!(matches!(answer.is, Some(outcomes::Is::NotGiven(_))));
+    assert_eq!(answer.rejected_command, Some(1));
+    assert_eq!(lit(&sim), 0);
     stop(cycle);
 }
 
@@ -610,5 +668,73 @@ async fn an_object_write_without_a_compatible_version_fails_and_writes_nothing()
     let incompatible = client.write_object(of_version("999.0.0", write(&KEPT, vec![0; 4]))).await.unwrap_err();
     assert_eq!(incompatible.code(), Code::FailedPrecondition);
     assert_eq!(sim.sdo_writes().len(), at_the_start);
+    stop(cycle);
+}
+
+// -- registers --
+
+/// A register beside the EEPROM interface, on the lights' drive.
+fn beside_the_eeprom(bytes: u32) -> proto::RegisterRequest {
+    let address = u32::from(*EEPROM_INTERFACE_REGISTERS.end()) + 1;
+    proto::RegisterRequest { device: LIGHTS_DRIVE, address, bytes }
+}
+
+fn written_to(register: &proto::RegisterRequest, data: Vec<u8>) -> proto::RegisterWrite {
+    proto::RegisterWrite { device: register.device, address: register.address, data }
+}
+
+#[tokio::test]
+async fn a_server_started_for_debugging_reads_what_a_caller_wrote_to_a_register() {
+    use proto::register_reply::Is;
+    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let (register, wanted) = (beside_the_eeprom(2), vec![0x34, 0x12]);
+    let written = client.write_register(current(written_to(&register, wanted.clone()))).await.unwrap().into_inner();
+    assert_eq!(written.is, Some(Is::Data(vec![])));
+    let read = client.read_register(register).await.unwrap().into_inner();
+    assert_eq!(read.is, Some(Is::Data(wanted)));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_register_write_that_reaches_the_eeprom_interface_is_answered_as_a_failure_and_writes_nothing() {
+    use proto::register_reply::Is;
+    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let eeprom = proto::RegisterRequest { address: (*EEPROM_INTERFACE_REGISTERS.start()).into(), ..beside_the_eeprom(2) };
+    let written = client.write_register(current(written_to(&eeprom, vec![0xFF; 2]))).await.unwrap().into_inner();
+    assert!(matches!(written.is, Some(Is::Failure(_))), "{written:?}");
+    let read = client.read_register(eeprom).await.unwrap().into_inner();
+    assert_eq!(read.is, Some(Is::Data(vec![0; 2])));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_register_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
+    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let nowhere = proto::RegisterRequest { device: 7, ..beside_the_eeprom(2) };
+    let read = client.read_register(nowhere).await.unwrap().into_inner();
+    assert!(matches!(read.is, Some(proto::register_reply::Is::Failure(_))), "{read:?}");
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_server_not_started_for_debugging_refuses_register_access() {
+    let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
+    let register = beside_the_eeprom(2);
+    assert_eq!(client.read_register(register).await.unwrap_err().code(), Code::PermissionDenied);
+    let written = client.write_register(current(written_to(&register, vec![1; 2]))).await.unwrap_err();
+    assert_eq!(written.code(), Code::PermissionDenied);
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_register_write_without_a_compatible_version_fails_and_writes_nothing() {
+    use proto::register_reply::Is;
+    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    let register = beside_the_eeprom(2);
+    let without = client.write_register(written_to(&register, vec![1; 2])).await.unwrap_err();
+    assert_eq!(without.code(), Code::FailedPrecondition);
+    let incompatible = client.write_register(of_version("999.0.0", written_to(&register, vec![1; 2]))).await.unwrap_err();
+    assert_eq!(incompatible.code(), Code::FailedPrecondition);
+    assert_eq!(client.read_register(register).await.unwrap().into_inner().is, Some(Is::Data(vec![0; 2])));
     stop(cycle);
 }

@@ -3,7 +3,7 @@
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, start};
 use ethercat_port::{
-    BusState, Capacities, Description, Origin, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
+    BusState, Capacities, Description, FunctionInfo, Origin, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
     Value, bus_target,
 };
 use std::sync::Arc;
@@ -40,7 +40,7 @@ struct Station {
 }
 
 impl FrontTarget for Station {
-    fn info(&self) -> TargetInfo {
+    fn info(&self, _: &Description) -> TargetInfo {
         target(self.name, None)
     }
 
@@ -52,7 +52,7 @@ impl FrontTarget for Station {
         self.display_group.map(str::to_owned)
     }
 
-    fn commands(&self, _: Value, _: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason> {
+    fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
         Err(Reason::ReadOnly)
     }
 
@@ -63,6 +63,11 @@ impl FrontTarget for Station {
 
 /// The clients of a machine with these targets, and these abstractions after them.
 fn clients_of(targets: Vec<TargetInfo>, abstractions: Vec<Station>) -> Clients {
+    clients_with_blocks(targets, &[], abstractions)
+}
+
+/// As [`clients_of`], for a machine that runs function blocks of these names.
+fn clients_with_blocks(targets: Vec<TargetInfo>, blocks: &[&str], abstractions: Vec<Station>) -> Clients {
     let reading = Reading { value: Value::Digital(false), fresh_at: None };
     let initial = State {
         period: 0,
@@ -77,7 +82,7 @@ fn clients_of(targets: Vec<TargetInfo>, abstractions: Vec<Station>) -> Clients {
         period: Duration::from_millis(1),
         targets,
         devices: vec![],
-        functions: vec![],
+        functions: blocks.iter().map(|block| FunctionInfo { name: (*block).to_owned() }).collect(),
         ring_mismatches: vec![],
     };
     let (port, _cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
@@ -201,4 +206,62 @@ fn targets_that_are_each_others_whole_are_shown_in_no_group() {
 #[test]
 fn a_target_the_description_lacks_is_shown_in_no_group() {
     assert_eq!(grouped(&[("Valve", "Pneumatics")]).display_group(ABSTRACTIONS), None);
+}
+
+#[test]
+fn a_function_blocks_signals_are_shown_in_the_group_named_after_the_block() {
+    let targets = vec![
+        target("Guard.bypass", None),
+        // A name that only starts like the block's is no signal of it.
+        target("Guardrail", None),
+        target("Valve", None),
+        // A part belongs with its whole, whatever its name.
+        target("Guard.of_the_valve", Some(2)),
+    ];
+    let clients = clients_with_blocks(targets, &["Guard"], Vec::new());
+    assert_eq!(clients.display_group(0), Some("Guard"));
+    for elsewhere in [1, 2, 3] {
+        assert_eq!(clients.display_group(elsewhere), None, "{elsewhere}");
+    }
+}
+
+/// The valve and its parts on the device at `VALVES`, the lamp on the one after it.
+const VALVES: u16 = 3;
+
+fn on_devices() -> Vec<TargetInfo> {
+    let mut targets = valve_and_lamp();
+    for (target, device) in targets.iter_mut().zip([VALVES, VALVES, VALVES + 1, VALVES]) {
+        target.device = Some(device);
+    }
+    targets
+}
+
+fn of_devices(groups: &[(u16, &str)]) -> Vec<(u16, String)> {
+    groups.iter().map(|(device, group)| (*device, (*group).to_owned())).collect()
+}
+
+#[test]
+fn a_target_without_a_nearer_group_is_shown_in_the_group_given_for_its_device() {
+    let clients = clients_of(on_devices(), Vec::new()).with_device_display_groups(&of_devices(&[(VALVES, "Pneumatics")]));
+    for of_the_device in [VALVE, VALVE_FAULT, VALVE_FAULT_CODE] {
+        assert_eq!(clients.display_group(of_the_device), Some("Pneumatics"), "{of_the_device}");
+    }
+    assert_eq!(clients.display_group(LAMP), None);
+}
+
+#[test]
+fn a_group_of_the_target_or_of_a_target_above_it_goes_before_its_devices() {
+    let devices = of_devices(&[(VALVES, "Terminal")]);
+    let own = clients_of(on_devices(), Vec::new())
+        .with_display_groups(&named(&[("Valve.fault", "Faults")]))
+        .with_device_display_groups(&devices);
+    assert_eq!(own.display_group(VALVE_FAULT), Some("Faults"));
+    assert_eq!(own.display_group(VALVE_FAULT_CODE), Some("Faults"));
+    assert_eq!(own.display_group(VALVE), Some("Terminal"));
+
+    // The station is on no device; the valve it is made of is.
+    let station = Station { name: "Station", made_of: vec![VALVE], display_group: Some("Stations") };
+    let whole = clients_of(on_devices(), vec![station]).with_device_display_groups(&devices);
+    assert_eq!(whole.display_group(VALVE), Some("Stations"));
+    assert_eq!(whole.display_group(VALVE_FAULT_CODE), Some("Stations"));
 }

@@ -175,6 +175,7 @@ impl Rig {
             held: part(axis_part::HELD) == Value::Digital(true),
             fault_code: Some(code).filter(|code| *code != 0),
             safe_torque_off,
+            referenced: part(axis_part::REFERENCED) == Value::Digital(true),
         }
     }
 

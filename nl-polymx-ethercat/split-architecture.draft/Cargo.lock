@@ -681,6 +681,7 @@ dependencies = [
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-testkit",
+ "log",
  "thiserror",
  "tokio",
 ]
@@ -1494,6 +1495,7 @@ dependencies = [
  "ethercat-server",
  "ethercat-testkit",
  "polymx-machine",
+ "serde",
  "tokio",
  "toml",
  "tonic",

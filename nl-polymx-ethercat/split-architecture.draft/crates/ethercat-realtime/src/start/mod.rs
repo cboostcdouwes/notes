@@ -12,7 +12,7 @@ use crate::cycle::io::{Core, Owner, Target};
 use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
-use config::{CommandFunction, Config, CycleFunction};
+use config::{CommandFunction, Config, CycleFunction, DisableWhileMoving};
 use ethercat_port::{
     AxisFeature, BusState, Description, FunctionId, FunctionInfo, Limits, Origin, Port, Quantity,
     Reading, State, TargetId, TargetInfo, TargetKind, Value, port,
@@ -56,6 +56,24 @@ fn axis_features(
 /// [`StartError::Config`]. Nothing is started and no bus is needed.
 pub fn check(config: Config) -> Result<(), StartError> {
     checked(config).map(drop)
+}
+
+/// The description [`build`] would give, as far as it is known before a bus is touched: every
+/// target with its limits and its unit settled, and the function blocks. What only the ring
+/// tells is left out: no device is found, no mismatch is known, and the boot id is 0. Nothing
+/// is started and no bus is needed.
+pub fn described(config: Config) -> Result<Description, StartError> {
+    let Checked { name, period, targets, functions, .. } = checked(config)?;
+    Ok(Description {
+        machine: name,
+        boot_id: 0,
+        fingerprint: fingerprint(&targets),
+        period,
+        targets,
+        devices: Vec::new(),
+        functions,
+        ring_mismatches: Vec::new(),
+    })
 }
 
 /// A configuration without problems, as far as the start has worked it out before it touches
@@ -235,6 +253,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 turn: None,
                 features: Box::default(),
                 move_settings: None,
+                disable_while_moving: DisableWhileMoving::default(),
+                switch_off_once_stopped: false,
             }
         })
         .collect();
@@ -367,6 +387,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                     }));
                     info.features = has.to_vec();
                     kept[usize::from(*target)].features = has;
+                    kept[usize::from(*target)].disable_while_moving = setup.disable_while_moving;
                 }
                 Err(problem) => errors.push(format!("{}: {problem}", info.name)),
             }

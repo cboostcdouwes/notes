@@ -254,3 +254,114 @@ row is one run's 2000 commands (500 at 10 ms). Times in ms.
   reads, which wait for no cycle, took up to 3.1 ms in the same runs. The time is lost between the
   cycle and the client: the pump, gRPC or the client's thread, none of which runs at a realtime
   priority. Which of them was not looked into. The PC had other work (load about 2.5).
+
+## 2026-12-28, bench (a coupler and an EL2008), faults
+
+`blinker` on `config/bench.toml`, 1 ms, `--priority 80`, `BenchOutput` on.
+
+**The server is killed** (`SIGKILL`, four times). The terminal's process data watchdog expired
+100 ms after the kill each time (registers `0x0440` and `0x0442`, read about every millisecond
+without starting the ring), and the output's LED went out.
+
+**The server is paused for 300 ms** (`SIGSTOP`, `SIGCONT`). The watchdog expired during the pause, so
+the output was off for about 200 ms and then came back by itself. The server counted 0 failed
+exchanges. The EL2008 stays in OP when its watchdog expires, so `all_op` in `exchange` cannot show it.
+Only the overruns (299) tell that something happened.
+
+**The network cable is unplugged and plugged back in.**
+
+| TX/RX loop of EtherCrab | Unplugged | Commands meanwhile | After plugging in |
+|---|---|---|---|
+| `tx_rx_task_io_uring`, the draft's | 10 s | rejected, `NotExchanging` | Never recovered: every exchange failed for the 55 s until the server was stopped, and no frame left the PC |
+| `tx_rx_task`, in a scratch copy, the one 0.0.5 uses on Linux | 8 s | rejected, `NotExchanging` | Commands applied again at the next try, within 0.5 s; the LED came back on |
+
+- The cause is in EtherCrab 0.7.1, `src/std/io_uring.rs`: after sending, the loop waits with
+  `submit_and_wait(sent * 2)` for each frame to be written and to come back, without a time limit. A frame that is lost never comes back, so the loop
+  never sends again. By the code one lost frame is enough; only the cable was tried.
+- After the recovery the output takes its last commanded level again without a new command.
+
+One bus start of about 25 that day failed in the start (`timeout: EEPROM`), one second after the run
+before it ended. The next one worked.
+
+## 2026-12-28, the same bench, `comet`
+
+On a machine file with the five lamps on the EL2008's first five channels. The spot runs along the
+LEDs with a visibly fading tail. 46870 cycles, no failed exchange, no overrun.
+
+## 2026-12-28, the same bench, shorter periods with real output data
+
+`blinker`, `--priority 80`, coalescing off. No exchange failed in any run.
+
+| Period (µs) | Run | Cycles overrun | Mean time between cycle starts | Longest between two cycles in a row |
+|---|---|---|---|---|
+| 1000 | 3 s | 0 | 1.000 ms | 1.16 ms |
+| 500 | 3 s | 0 | 500.0 µs | 765 µs |
+| 250 | 3 s | 0 | 250.0 µs | 588 µs |
+| 200 | 3 s | 0 | 200.0 µs | 328 µs |
+| 150 | 3 s | 0 | 150.0 µs | 322 µs |
+| 125 | 3 s | 1 | 125.0 µs | 437 µs |
+| 100 | 3 s | 22 | 100.1 µs | 353 µs |
+| 80 | 3 s | 131 | 80.3 µs | 328 µs |
+| 60 | 3 s | 271 | 60.3 µs | 451 µs |
+| 50 | 3 s | 375 | 50.3 µs | 430 µs |
+| 40 | 3 s | 949 | 40.6 µs | 479 µs |
+| 30 | 3 s | 11730 | 34.2 µs | 405 µs |
+| 250 | 18 s | 0 | 250.0 µs | 446 µs |
+| 200 | 18 s | 0 | 200.0 µs | 376 µs |
+| 100 | 18 s | 41 | 100.0 µs | 477 µs |
+
+One cycle now takes about 34 µs at the least, against 32 µs with the coupler alone. The late starts
+of up to 3 ms of 2026-12-17 did not occur; the TX/RX thread has the cycle's priority since.
+
+## 2026-12-28, the same bench, where the client's late answers come from
+
+A scratch copy of the draft that notes the time at each step of a command, 1 ms, `--priority 80`. The
+times are of everything outside the cycle: client to service, service to queue, cycle to pump, pump
+to service, service to client. In µs.
+
+| Run | Commands | Median | 99% | 99.9% | Most | Above 1 ms |
+|---|---|---|---|---|---|---|
+| Two runs, PC as it was | 32000 | 168 and 221 | 564 and 622 | 683 and 722 | 888 and 1176 | 2 |
+| 12 busy loops beside it (one per core) | 6000 | 167 | 1665 | 2813 | 12288 | 401 |
+| the same, client and server threads at `SCHED_FIFO` 10 | 6000 | 131 | 193 | 331 | 364 | 0 |
+
+- The late answers are ordinary threads waiting for a processor that other work holds. No step
+  stands out: each thread that has to be woken can be late. A thread that got a realtime priority was
+  not late, also on a busy PC.
+- The outliers of 3 to 7 ms of the runs earlier that day were not caught in the act; they are what
+  the busy PC produces.
+- On an idle PC single steps take about 250 µs instead of 10 to 50 µs. On the busy PC with realtime
+  priority these are gone, which fits processors waking from idle states.
+- The cycle itself was not disturbed by the load: no overrun, at most 0.09 ms late at normal
+  priority of the rest.
+
+## 2026-12-28, the same bench, EtherCrab's two TX/RX loops compared
+
+One scratch binary that runs either loop, `client_latency`, 1 ms, `--priority 80`, both loops on the
+same thread at that priority, the runs alternated. Every cycle is counted, not only the longest per
+second. "Busy" is 12 busy loops beside it, one per core. Times in µs, per run in the order made.
+
+| Loop | PC | Cycles | Started late, 99.9% / most | Exchange, median / 99% / 99.9% / 99.99% / most | Overruns |
+|---|---|---|---|---|---|
+| `io_uring` | as it was | 58469 | 212 / 394 | 51 / 150 / 260 / 402 / 576 | 0 |
+| `io_uring` | as it was | 57466 | 46 / 279 | 77 / 386 / 458 / 529 / 581 | 0 |
+| `io_uring` | as it was | 56733 | 46 / 261 | 72 / 122 / 195 / 421 / 551 | 0 |
+| `io_uring` | as it was | 57227 | 155 / 276 | 68 / 277 / 376 / 501 / 572 | 0 |
+| plain | as it was | 54254 | 96 / 318 | 38 / 169 / 374 / 578 / 634 | 0 |
+| plain | as it was | 55615 | 165 / 351 | 70 / 182 / 326 / 470 / 557 | 0 |
+| plain | as it was | 53635 | 29 / 271 | 38 / 99 / 182 / 208 / 307 | 0 |
+| plain | as it was | 56773 | 75 / 868 | 53 / 141 / 205 / 425 / 3030 | 3 |
+| `io_uring` | busy | 29238 | 57 / 204 | 48 / 216 / 348 / 405 / 432 | 0 |
+| `io_uring` | busy | 31524 | 24 / 150 | 54 / 107 / 205 / 249 / 431 | 0 |
+| plain | busy | 29851 | 32 / 899 | 59 / 152 / 219 / 2313 / 2874 | 4 |
+| plain | busy | 30971 | 159 / 895 | 59 / 170 / 410 / 1375 / 2879 | 3 |
+
+- Up to 99.9% the loops are alike. Beyond it they are not: with the plain loop single exchanges took
+  up to 3 ms, in all runs with a busy PC and in one of the four others: 10 overruns in 281099 cycles,
+  against none in 290657 with `io_uring`, whose longest exchange was 0.58 ms.
+- Not examined: why. A candidate is `async-io`'s own thread, which has no realtime priority, and
+  whose reactor the plain loop waits on.
+- No exchange failed in any run. One start of the first `io_uring` run ended early; its reason was
+  overwritten by the repeat.
+- The client's latency does not tell the loops apart: means of 0.64 to 0.79 ms for the virtual signal on the PC as it was.
+- The plain loop's recovery from a pulled cable was seen once (above) and not repeated.

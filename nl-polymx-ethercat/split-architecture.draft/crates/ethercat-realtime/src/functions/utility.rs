@@ -123,9 +123,12 @@ fn moves(command: AxisCommand) -> bool {
 ///
 /// - A client's command that switches `lowers` on is refused while the axis stands in
 ///   `partly_under`, while it moves, and while its position is not known. The position counts
-///   as known only while the axis stands homed with its power stage on: an axis that is
-///   switched off or in a fault may never have been homed.
+///   as known while the axis stands and has its reference, also with its power stage off or
+///   in a fault where its driver still holds the reference then
+///   ([`AxisReading::referenced`](crate::AxisReading)).
 /// - A client's command that makes the axis move is refused unless `confirms_clear` is on.
+/// - Every refusal names the bypass that lifts it, and the last also the input that would
+///   confirm.
 /// - In every period an axis that moves while `confirms_clear` is not on is stopped, whoever
 ///   made it move. Add the block after every block that gives the axis a move, so that its
 ///   stop is the last word of the period.
@@ -154,28 +157,38 @@ pub fn collision_protection(
         ));
     }
     let axis = config.axis(axis);
+    let confirms_clear_name = confirms_clear;
     let (lowers, confirms_clear) = (config.output(lowers), config.input(confirms_clear));
-    let bypass = config.virtual_signal(&format!("{name}.bypass"), false).client_writable();
+    let bypass_name = format!("{name}.bypass");
+    let bypass = config.virtual_signal(&bypass_name, false).client_writable();
     let bypassed = config.condition_of(axis.id(), PROTECTION_BYPASSED);
+    let unless_bypassed = |why: &str| Refusal::naming(format!("{why}; {bypass_name} lifts this"));
+    let partly_under_it = unless_bypassed("the axis is partly under the actuator");
+    let axis_moves = unless_bypassed("the axis moves");
+    let position_not_known = unless_bypassed("the position of the axis is not known");
+    let not_confirmed_clear = unless_bypassed(&format!("{confirms_clear_name} is not on"));
 
     config.on_command(name, move |io, command| {
         if io.read(bypass) {
             return Ok(());
         }
         if command.target == lowers.id() && command.value == Value::Digital(true) {
-            return match io.read(axis).map(|axis| (axis.state, axis.position)) {
-                Some((AxisState::Idle, at)) if partly_under.contains(&at) => {
-                    Err(Refusal("the axis is partly under the actuator"))
-                }
-                Some((AxisState::Idle, _)) => Ok(()),
-                Some((AxisState::Moving | AxisState::Homing, _)) => Err(Refusal("the axis moves")),
-                _ => Err(Refusal("the position of the axis is not known")),
+            let Some(axis) = io.read(axis) else {
+                return Err(position_not_known);
+            };
+            let stands_referenced = axis.state == AxisState::Idle
+                || (axis.referenced && axis.speed == 0);
+            return match axis.state {
+                AxisState::Moving | AxisState::Homing => Err(axis_moves),
+                _ if !stands_referenced => Err(position_not_known),
+                _ if partly_under.contains(&axis.position) => Err(partly_under_it),
+                _ => Ok(()),
             };
         }
         let makes_the_axis_move = command.target == axis.id()
             && matches!(command.value, Value::AxisCommand(command) if moves(command));
         if makes_the_axis_move && io.read(confirms_clear) != Some(true) {
-            return Err(Refusal("the actuator is not confirmed clear"));
+            return Err(not_confirmed_clear);
         }
         Ok(())
     });

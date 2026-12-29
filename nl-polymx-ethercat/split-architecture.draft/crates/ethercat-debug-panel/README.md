@@ -35,7 +35,9 @@ computer, and the page's content policy lets only its own script run.
   itself, and a log of every command with its outcome and, for a rejection, who rejected it and
   why.
 - **Schematic**: the machine's drawing with the readings laid over it, when one was given. It is
-  then the first view and the one the page opens on.
+  then the first view and the one the page opens on. Its "Fullscreen" button gives the drawing
+  the whole window, and the whole screen where the browser lets the page have it: what is
+  raised, what is pinned and what is picked beside the drawing stay.
 - **Targets**: one widget per target, under the machine's display groups; without one, under its
   device, its function block, or "Virtual signals". A part (`part_of`) is folded under its
   whole, to any depth: a plain part is a line under it, a condition a chip, and a part that is
@@ -45,8 +47,10 @@ computer, and the page's content policy lets only its own script run.
   carries with their values, and its raised conditions.
 - **Objects**: read or write an object of a device's dictionary, when the server allows it.
 
-The filter takes what is typed anywhere on the page; `Esc` clears it, a digit picks the view at
-that place, `?` lists the keys. "Active" leaves what is raised, moving, toggling or changed in the
+The filter takes what is typed anywhere on the page, a digit picks the view at that place, `?`
+lists the keys. `Esc` does one thing per press, the nearest first: it leaves the field being
+typed in, clears the filter, closes what is beside the view, leaves the drawing's fullscreen.
+Where the browser gave the drawing the whole screen, the browser's own `Esc` leaves that first. "Active" leaves what is raised, moving, toggling or changed in the
 last seconds. A click on a target in the Ring or the Schematic, or on a pinned target's name,
 shows that target's widget beside the view, whichever view is shown. Where a function block
 refused a command, its name in the rejection shows the block's signals there.
@@ -144,5 +148,6 @@ without its enum's prefix.
 - It records nothing: no trend of a value over time, and the log is gone with the page.
 - A group of several commands can be sent through the interface; the page gives one at a time.
 - An axis's `MoveTo` direction (for a rotary axis) is in the interface and not on the page.
+- A device's registers can be read and written through the interface; the page has objects only.
 - It tells a condition from another virtual level by a rule of its own (a virtual read level
   with a device): the description does not say which a level is.

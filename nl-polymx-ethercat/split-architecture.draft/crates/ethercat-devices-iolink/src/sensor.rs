@@ -42,6 +42,10 @@ pub enum SignalKind {
     DigitalIn,
     /// A level the device takes: [`Value::Digital`].
     DigitalOut,
+    /// A level the device sends that is on while something about its reading is amiss, such
+    /// as a measurement outside the sensor's range: [`Value::Digital`]. A master makes it a
+    /// condition of the sensor. Never a device's first signal.
+    Condition,
 }
 
 impl SignalKind {
@@ -49,7 +53,7 @@ impl SignalKind {
         match self {
             SignalKind::Measurement => TargetKind::Measurement,
             SignalKind::Number => TargetKind::NumberIn,
-            SignalKind::DigitalIn => TargetKind::DigitalIn,
+            SignalKind::DigitalIn | SignalKind::Condition => TargetKind::DigitalIn,
             SignalKind::DigitalOut => TargetKind::DigitalOut,
         }
     }
@@ -59,7 +63,9 @@ impl SignalKind {
         match self {
             SignalKind::Measurement => Value::Measurement(None),
             SignalKind::Number => Value::Number(0),
-            SignalKind::DigitalIn | SignalKind::DigitalOut => Value::Digital(false),
+            SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => {
+                Value::Digital(false)
+            }
         }
     }
 }

@@ -53,6 +53,12 @@ impl IoLinkSensor for Ilr1040 {
 
     /// The 32-bit measurement, big-endian, at the start of the process data, and the quality
     /// from bits 2-3 of the status octet.
+    ///
+    /// Every value reads as a distance: this decoder knows no value that stands for a
+    /// measurement outside the sensor's range, so the ILR1040 has no condition for one, as a
+    /// [`ProfileSensor`](crate::smart_sensor::ProfileSensor) has. Whether the sensor sends the
+    /// Smart Sensor Profile's substitute values there is not known: its description file was
+    /// not found and no such reading was seen.
     fn decode(&self, process_data: &[u8], values: &mut [Value]) {
         values[0] = Value::Measurement(Some(f64::from(i32::from_be_bytes([
             process_data[0],

@@ -216,8 +216,11 @@ async function ask(path, body) {
 async function give(commands, feedback, what) {
   show(feedback, 'pending', 'given, waiting for its outcome…');
   const result = await ask('/api/commands', { commands });
-  show(feedback, result.outcome, inWords(result), result.function_block);
-  logged(what, result.outcome, inWords(result));
+  // Of a group, which of its commands the rejection is for.
+  const rejected = commands.length > 1 ? commands[result.rejected_command] : undefined;
+  const came = inWords(result) + (rejected ? ` (the command to ${rejected.target})` : '');
+  show(feedback, result.outcome, came, result.function_block);
+  logged(what, result.outcome, came);
   return result;
 }
 
@@ -769,12 +772,13 @@ function axisWidget(scoped, axis) {
     faultText.textContent = number ? `fault 0x${number.toString(16).toUpperCase()}${meaning ? `: ${meaning.text}` : ''}` : '';
     faultText.title = number ? `${code.name} reads ${number}` : '';
   });
-  // A level the axis reports: its lamp says it; words are added only where it is not known.
-  const flag = (key, label) => {
-    const target = the(key);
-    if (!target) return null;
+  // A level the axis reports that is no condition: its lamp says it under the part's own name;
+  // words are added only where it is not known.
+  const flags = axis.parts.filter((one) => one.kind === 'digital_in' && !isFolded(one) && !isCondition(one));
+  const flag = (target) => {
     const unknown = el('span', { class: 'hint' });
     scoped.watch([target.name], () => { unknown.textContent = known(target.name) ? '' : freshness(target.name) === 'never' ? '(the drive does not tell)' : '(not known yet)'; });
+    const label = words(target.name.slice(axis.name.length + 1));
     return el('span', { class: 'flag' }, lamp(scoped, target), el('span', { class: 'label', text: label }), unknown);
   };
 
@@ -791,10 +795,10 @@ function axisWidget(scoped, axis) {
       axis.features.includes('speed') && following('speed', 'speed', axis.limits.speed),
       axis.features.includes('torque') && following('torque', 'torque', axis.limits.torque)));
   const conditions = axis.parts.filter((one) => !isFolded(one) && isCondition(one));
-  const reports = el('div', { class: 'axis-reports' }, flag('held', 'held'), flag('safe_torque_off', 'safe torque off'), faultText,
+  const reports = el('div', { class: 'axis-reports' }, ...flags.map(flag), faultText,
     el('span', { class: 'axis-conditions' }, conditions.map((one) => conditionChip(scoped, one))));
 
-  root.append(head, bar ?? '', reports, feedback, body, partsOf(scoped, axis, [...taken, ...conditions]) ?? '');
+  root.append(head, bar ?? '', reports, feedback, body, partsOf(scoped, axis, [...taken, ...flags, ...conditions]) ?? '');
   return root;
 }
 
@@ -1054,7 +1058,25 @@ function buildViews() {
   showView(shownViews().includes(panel.view) ? panel.view : shownViews()[0]);
 }
 
+/** Puts the drawing over the whole window, and over the whole screen where the browser lets
+ *  the page have it: what is raised, what is pinned, the drawing and what is picked beside it
+ *  stay. Or takes it back. */
+function fullDrawing(on) {
+  if (on) {
+    document.body.dataset.full = 'schematic';
+    document.documentElement.requestFullscreen?.()?.catch(() => {});
+  } else {
+    delete document.body.dataset.full;
+    if (document.fullscreenElement) document.exitFullscreen();
+  }
+  for (const button of document.querySelectorAll('.schematic-full')) {
+    button.setAttribute('aria-pressed', String(on));
+    button.textContent = on ? 'Exit fullscreen' : 'Fullscreen';
+  }
+}
+
 function showView(view) {
+  if (view !== 'schematic' && document.body.dataset.full) fullDrawing(false);
   panel.view = view;
   for (const key of Object.keys(VIEWS)) byId(`view-${key}`).hidden = key !== view;
   for (const tab of byId('views').children) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
@@ -1184,7 +1206,10 @@ async function buildSchematic() {
   if (lacks.length) {
     view.append(el('div', { class: 'notice' }, el('b', { text: 'The drawing names targets this machine does not have: ' }), lacks.join(', ')));
   }
-  view.append(frame);
+  const full = Boolean(document.body.dataset.full);
+  const toFull = el('button', { class: 'toggle schematic-full', type: 'button', 'aria-pressed': String(full), text: full ? 'Exit fullscreen' : 'Fullscreen' });
+  toFull.addEventListener('click', () => fullDrawing(!document.body.dataset.full));
+  view.append(el('div', { class: 'schematic-tools' }, toFull), frame);
   // The whole box around a named group takes the pointer, also between its shapes: a shape of
   // that box, which paints nothing, is laid under the group's own. The boxes are measured once
   // the drawing is on the screen; one that is not shown has no sizes.
@@ -1470,19 +1495,32 @@ function wire() {
   // What sticks under the top of the page starts below it, and what lies over a view's foot ends
   // above the log, whatever their heights.
   document.body.append(aimedAt);
+  // The browser's own way out of fullscreen takes the drawing back to its place in the page.
+  document.addEventListener('fullscreenchange', () => {
+    if (!document.fullscreenElement && document.body.dataset.full) fullDrawing(false);
+  });
   new ResizeObserver(() => document.documentElement.style.setProperty('--top-height', `${byId('top').offsetHeight}px`)).observe(byId('top'));
   new ResizeObserver(() => document.documentElement.style.setProperty('--log-height', `${byId('log').offsetHeight}px`)).observe(byId('log'));
 
   document.addEventListener('keydown', (event) => {
     const typing = event.target.closest?.('input, select, textarea');
+    // One thing per press, the nearest first: leave the field being typed in, clear the
+    // filter, close what is beside the view, leave the drawing's fullscreen.
     if (event.key === 'Escape') {
-      if (typing === filter || !typing) {
+      if (typing && typing !== filter) {
+        typing.blur();
+      } else if (filter.value) {
         filter.value = '';
         panel.filter = '';
         applyFilter();
+        filter.blur();
+      } else if (typing) {
+        typing.blur();
+      } else if (panel.inspected) {
+        beside([]);
+      } else if (document.body.dataset.full) {
+        fullDrawing(false);
       }
-      typing?.blur();
-      if (panel.inspected && !typing) beside([]);
       return;
     }
     if (typing || event.ctrlKey || event.metaKey || event.altKey || byId('help').open) return;
@@ -1490,6 +1528,8 @@ function wire() {
     const views = shownViews();
     if (/^[1-9]$/.test(event.key) && views[Number(event.key) - 1]) return selectView(views[Number(event.key) - 1]);
     if (event.target.closest?.('button, summary, [role="button"]') && (event.key === ' ' || event.key === 'Enter')) return;
+    // With the drawing in fullscreen the filter is not on the screen: a letter does nothing.
+    if (document.body.dataset.full) return;
     if (event.key === '/' || /^[\p{L}_.]$/u.test(event.key)) {
       selectView('targets');
       filter.focus();

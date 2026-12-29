@@ -165,6 +165,7 @@ fn mailbox_error(f: &mut impl Write, error: &MailboxError) -> fmt::Result {
         MailboxError::Full => f.write_str("-> full"),
         MailboxError::Closed => f.write_str("-> closed"),
         MailboxError::NoSuchDevice => f.write_str("-> no-such-device"),
+        MailboxError::EepromInterface => f.write_str("-> eeprom-interface"),
         MailboxError::Abort(code) => write!(f, "-> abort {code:#010x}"),
         MailboxError::Bus(error) => {
             f.write_str("-> bus ")?;
@@ -315,6 +316,7 @@ fn parse_mailbox_answer<T>(
         ["full"] => MailboxError::Full,
         ["closed"] => MailboxError::Closed,
         ["no-such-device"] => MailboxError::NoSuchDevice,
+        ["eeprom-interface"] => MailboxError::EepromInterface,
         ["abort", code] => MailboxError::Abort(hex(code)?),
         ["bus", error] => MailboxError::Bus(unquote(error)?),
         _ => return Err("not an answer of the mailbox".into()),
@@ -506,6 +508,7 @@ mod tests {
             Err(MailboxError::Full),
             Err(MailboxError::Closed),
             Err(MailboxError::NoSuchDevice),
+            Err(MailboxError::EepromInterface),
             Err(MailboxError::Abort(0x0602_0000)),
             Err(MailboxError::Bus("timeout -> ok \u{7f}é".into())),
         ];

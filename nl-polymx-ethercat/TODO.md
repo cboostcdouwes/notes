@@ -79,6 +79,8 @@
 - [ ] Demos on the rig: first run, comet lamp switching ([README](split-architecture.draft/crates/polymx-demos/README.md))
 - [ ] Demo binaries print their usage line after any failure
 - [ ] Decide: capability launcher into the repository ([README](capability-launcher.draft/README.md))
+- [ ] Draft: one lost frame stops the bus for good (EtherCrab's `io_uring` loop, [results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
+- [ ] Draft: an expired output watchdog goes unnoticed while the terminal stays in OP (same results)
 - [ ] Bench: what to do about idle-state wake-ups (`/dev/cpu_dma_latency` needs root) and cross-core
       wake-ups (pinning); the last 0.3 ms needs kernel tracing; fault paths, a CoE device ([results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
 - [ ] Ring loopback: 3 ms between edges ([results](old/ring-loopback.spike/RESULTS.md))
@@ -160,3 +162,10 @@
 - [ ] Where in a machine's release its drawing lies is not laid down
 - [ ] Your decisions on `open-points.proposals.md` (14 points, checked by the explanation session) and `first-step-call-map.proposal.md` (being written, not yet checked)
 - [ ] Before the switch: `nl-polymx-automated-qc/flexcompose.release.yaml` asks for `slide_speed_mm_s:=1239`, above the sled's maximum of 1000 mm/s; the new server rejects it where 0.0.5 lowers it (you, 2026-12-28: "Reject")
+- [ ] Open, from the bench (2026-12-28): the ring never recovers after a lost frame (EtherCrab's io_uring loop waits without a time limit); an expired output watchdog goes unnoticed; whether outputs retake their last level after a recovery
+- [ ] Walk-through of 2026-12-28 answered (51 answers in `device-support-growth.rounds.md`); builds queued from it: pinned 0.0.5 config, disable during a move as a key, software limits switched on, `keeps_reference` on the iX7NH, out-of-range direction, last-period wake and exchange times, protection's refusal text; then display groups, refusal by name, which command was rejected, lost-events log line, `--describe` as a feature, register access, the lift's offset and settings, per-mille lights, panel Esc and fullscreen; then the Python client
+- [x] The *Decision* of `device-support-growth.md` is reviewed (you, 2026-12-28)
+- [ ] Switch the ring's loop to EtherCrab's plain one if its timing is comparable (you, 2026-12-28); the abstractions session is asked for the comparison on the bench
+- [ ] Proper logging for the refactor (you, 2026-12-28); both servers use the `log` crate today
+- [ ] A second ILR1040 model that decodes by the smart sensor profile, to try on the rig beside the present decoder (you, 2026-12-28)
+- [ ] First step: a temporary stub for `Supervision` in the 0.0.5 layer; PolyMX's machine file kept by hand

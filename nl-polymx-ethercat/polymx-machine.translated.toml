@@ -62,16 +62,8 @@ model = "ECOMODUL"
 [device.axis.1]
 increments_per_revolution = 8000
 
-[device.axis.1.inputs.positive_limit]
-input = 1
-normally_closed = false
-
 [device.axis.2]
 increments_per_revolution = 8000
-
-[device.axis.2.inputs.positive_limit]
-input = 2
-normally_closed = false
 
 [[device]]
 position = 11
@@ -131,6 +123,11 @@ axis = 1
 unit = "um"
 features = ["positioning"]
 keeps_reference = true
+disable_while_moving = "refuse"
+
+[signal.Light1.inputs.positive_limit]
+input = 1
+normally_closed = false
 
 [signal.Light1.scale]
 device = -8000
@@ -161,6 +158,11 @@ axis = 2
 unit = "um"
 features = ["positioning"]
 keeps_reference = true
+disable_while_moving = "refuse"
+
+[signal.Light2.inputs.positive_limit]
+input = 2
+normally_closed = false
 
 [signal.Light2.scale]
 device = -8000

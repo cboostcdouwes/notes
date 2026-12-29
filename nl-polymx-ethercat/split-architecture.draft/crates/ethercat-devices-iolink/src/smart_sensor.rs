@@ -71,6 +71,20 @@ enum Kind {
 /// (table B.8).
 const FLOAT_LIMIT: f32 = 1.701_411_8e38;
 
+/// What the octets of a measurement say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Sent {
+    /// A measurement, in its unit.
+    Measured(f64),
+    /// The substitute value for a measurement below the sensor's range (table B.9, "out of
+    /// range (-)").
+    BelowRange,
+    /// The substitute value for one above it ("out of range (+)").
+    AboveRange,
+    /// The substitute value for no measurement data, or a value that is not permitted.
+    Nothing,
+}
+
 impl Kind {
     fn octets(self) -> usize {
         match self {
@@ -87,32 +101,56 @@ impl Kind {
         }
     }
 
-    /// The measurement in its unit, from its octets and the scale octet beside it: an integer
-    /// is a count of ten to the power of the scale (B.6.4), a floating point value is the
-    /// measurement itself. `None` for every value outside the limits of table B.8: a
-    /// substitute value of table B.9 or one that is not permitted.
-    fn read(self, octets: &[u8], scale: i8) -> Option<f64> {
+    /// The counts an integer measurement holds for one below and for one above the sensor's
+    /// range (table B.9).
+    fn out_of_range(self) -> (i32, i32) {
+        match self {
+            Kind::Int16 => (-32_760, 32_760),
+            _ => (-2_147_483_640, 2_147_483_640),
+        }
+    }
+
+    /// What the octets of a measurement and the scale octet beside it say: an integer is a
+    /// count of ten to the power of the scale (B.6.4), a floating point value is the
+    /// measurement itself. A value outside the limits of table B.8 is no measurement: one of
+    /// the two substitute values of table B.9 that tell on which side of the sensor's range
+    /// it lies, or nothing.
+    fn read(self, octets: &[u8], scale: i8) -> Sent {
         let count = match self {
             Kind::Int16 => i32::from(i16::from_be_bytes([octets[0], octets[1]])),
             Kind::Int32 => i32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]),
             Kind::Float32 => {
-                let value = f32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]);
-                return (value.abs() <= FLOAT_LIMIT).then_some(f64::from(value));
+                let bits = u32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]);
+                let value = f32::from_bits(bits);
+                return match bits {
+                    _ if value.abs() <= FLOAT_LIMIT => Sent::Measured(f64::from(value)),
+                    FLOAT_BELOW_RANGE_FIRST..=FLOAT_BELOW_RANGE_LAST => Sent::BelowRange,
+                    FLOAT_ABOVE_RANGE_FIRST..=FLOAT_ABOVE_RANGE_LAST => Sent::AboveRange,
+                    _ => Sent::Nothing,
+                };
             }
         };
         let (lowest, highest) = self.limits();
+        let (below, above) = self.out_of_range();
         let power = 10f64.powi(i32::from(scale.unsigned_abs()));
-        (lowest..=highest).contains(&count).then(|| {
+        match count {
+            _ if count == below => Sent::BelowRange,
+            _ if count == above => Sent::AboveRange,
+            _ if !(lowest..=highest).contains(&count) => Sent::Nothing,
             // Dividing by a power of ten gives the nearest number to the decimal value;
             // multiplying by its inverse does not.
-            if scale < 0 {
-                f64::from(count) / power
-            } else {
-                f64::from(count) * power
-            }
-        })
+            _ if scale < 0 => Sent::Measured(f64::from(count) / power),
+            _ => Sent::Measured(f64::from(count) * power),
+        }
     }
 }
+
+/// The bits a floating point measurement holds for one below and for one above the sensor's
+/// range: the first and the last of each (table B.9).
+const FLOAT_BELOW_RANGE_FIRST: u32 = 0xFF40_0000;
+const FLOAT_BELOW_RANGE_LAST: u32 = 0xFF4F_FFFF;
+const FLOAT_ABOVE_RANGE_FIRST: u32 = 0x7F40_0000;
+const FLOAT_ABOVE_RANGE_LAST: u32 = 0x7F4F_FFFF;
 
 /// What an input structure is made of. With an integer measurement each sensor channel sends
 /// its measurement, a scale octet and an octet of flags, the first channel first. With a
@@ -250,14 +288,22 @@ const CHANNEL_SWITCHES: [[&str; 2]; CHANNELS] = [
 const UNCERTAINTY: &str = "Uncertainty";
 const UNCERTAINTIES: [&str; CHANNELS] =
     ["Uncertainty1", "Uncertainty2", "Uncertainty3", "Uncertainty4"];
+/// The conditions of a measurement that lies outside the sensor's range, by its side.
+const BELOW_RANGE: &str = "below_range";
+const BELOW_RANGES: [&str; CHANNELS] =
+    ["below_range_1", "below_range_2", "below_range_3", "below_range_4"];
+const ABOVE_RANGE: &str = "above_range";
+const ABOVE_RANGES: [&str; CHANNELS] =
+    ["above_range_1", "above_range_2", "above_range_3", "above_range_4"];
 const CONTROL: &str = "CSC";
 const CONTROLS: [&str; 4] = ["CSC1", "CSC2", "CSC3", "CSC4"];
 
 /// A device that follows the Smart Sensor Profile, as its maker's description states it.
 ///
-/// Its signals, per sensor channel: the measurement, the switching signals, and the
-/// uncertainty flag where the device has one; then the control signals. A control signal that
-/// is set switches its sensor channel off (B.7.2).
+/// Its signals, per sensor channel: the measurement, the switching signals, the uncertainty
+/// flag where the device has one, and for a measurement the two conditions that tell on which
+/// side of the sensor's range a measurement lies that reads as none; then the control signals.
+/// A control signal that is set switches its sensor channel off (B.7.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProfileSensor {
     /// The name a machine file writes for this model.
@@ -277,6 +323,9 @@ pub struct ProfileSensor {
     pub units: &'static [&'static str],
 }
 
+/// The conditions a measurement comes with: below the range, above it.
+const RANGE_CONDITIONS: usize = 2;
+
 impl ProfileSensor {
     fn controls(&self) -> usize {
         self.output.map_or(0, Output::signals)
@@ -285,7 +334,7 @@ impl ProfileSensor {
     /// Signals the device sends.
     fn sent(&self) -> usize {
         let shape = self.input.shape();
-        let per_channel = usize::from(shape.measurement.is_some())
+        let per_channel = usize::from(shape.measurement.is_some()) * (1 + RANGE_CONDITIONS)
             + shape.switching
             + usize::from(self.uncertainty);
         shape.channels * per_channel
@@ -338,6 +387,17 @@ impl IoLinkSensor for ProfileSensor {
                     unit: None,
                 });
             }
+            if shape.measurement.is_some() {
+                let sides = match single {
+                    true => [BELOW_RANGE, ABOVE_RANGE],
+                    false => [BELOW_RANGES[channel], ABOVE_RANGES[channel]],
+                };
+                signals.extend(sides.map(|name| Signal {
+                    name,
+                    kind: SignalKind::Condition,
+                    unit: None,
+                }));
+            }
         }
         let controls = self.controls();
         for control in 0..controls {
@@ -359,17 +419,26 @@ impl IoLinkSensor for ProfileSensor {
             }
         };
         for channel in 0..shape.channels {
-            if let Some(kind) = shape.measurement {
+            let sent = shape.measurement.map(|kind| {
                 let octets = &process_data[channel * shape.stride()..];
                 // A floating point measurement has no scale octet, and takes none.
-                let scale = octets[kind.octets()] as i8;
-                set(Value::Measurement(kind.read(octets, scale)));
+                kind.read(octets, octets[kind.octets()] as i8)
+            });
+            if let Some(sent) = sent {
+                set(Value::Measurement(match sent {
+                    Sent::Measured(measured) => Some(measured),
+                    _ => None,
+                }));
             }
             for switch in 0..shape.switching {
                 set(Value::Digital(bit(process_data, shape.switch_bit(channel, switch))));
             }
             if self.uncertainty {
                 set(Value::Digital(bit(process_data, shape.option_bit(channel))));
+            }
+            if let Some(sent) = sent {
+                set(Value::Digital(sent == Sent::BelowRange));
+                set(Value::Digital(sent == Sent::AboveRange));
             }
         }
     }

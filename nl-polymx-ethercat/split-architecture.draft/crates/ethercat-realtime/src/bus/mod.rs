@@ -99,11 +99,11 @@ pub trait Bus: Send + 'static {
     fn mailbox(&self) -> Self::Mailbox;
 }
 
-/// SDO access outside the cycle. Blocking.
+/// Access to a device outside the cycle: its objects (SDO) and the registers of its EtherCAT
+/// controller. Blocking.
 pub trait BusMailbox: Send + 'static {
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
 
-    /// For a device's own driver. A front end has no write path.
     fn sdo_write(
         &mut self,
         position: u16,
@@ -111,4 +111,15 @@ pub trait BusMailbox: Send + 'static {
         sub: u8,
         data: &[u8],
     ) -> Result<(), MailboxError>;
+
+    /// So many bytes of the registers of the device's EtherCAT controller, from `address` on.
+    /// A bus that gives no access to registers answers with why.
+    fn register_read(&mut self, _position: u16, _address: u16, _bytes: usize) -> Result<Vec<u8>, MailboxError> {
+        Err(MailboxError::Bus("this bus gives no access to registers".into()))
+    }
+
+    /// Writes `data` to the registers of the device's EtherCAT controller, from `address` on.
+    fn register_write(&mut self, _position: u16, _address: u16, _data: &[u8]) -> Result<(), MailboxError> {
+        Err(MailboxError::Bus("this bus gives no access to registers".into()))
+    }
 }

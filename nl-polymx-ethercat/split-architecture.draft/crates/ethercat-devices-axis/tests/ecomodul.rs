@@ -804,7 +804,7 @@ fn a_reset_without_a_fault_is_refused() {
 
 #[test]
 fn a_failed_exchange_keeps_the_outputs_and_a_disable_is_acted_on_once_the_module_reports() {
-    let mut rig = moving();
+    let mut rig = homed();
     let carried = rig.sim.outputs(MODULE);
     let fresh = rig.reading(LIGHT[0]).fresh_at;
     rig.sim.set_failing(true);

@@ -1218,6 +1218,7 @@ fn reading(status: AxisStatus, motion: Motion) -> AxisReading {
         held: motion.held,
         fault_code: (faulted && status.error_code != 0).then_some(u32::from(status.error_code)),
         safe_torque_off: None,
+        referenced: motion.homed,
     }
 }
 

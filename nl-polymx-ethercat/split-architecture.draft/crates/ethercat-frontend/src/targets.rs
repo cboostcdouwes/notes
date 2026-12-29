@@ -1,13 +1,18 @@
 //! Abstractions: targets the machine's crate makes of the machine's own targets, such as two
 //! axes as one. To a client such a target is described, commanded and followed like any other.
 
-use ethercat_port::{Outcome, Reading, Reason, TargetId, TargetInfo, Value};
+use ethercat_port::{Description, Outcome, Reading, Reason, TargetId, TargetInfo, Value};
 
 /// A target of the front end's own. It holds no state: what it needs to remember is a virtual
 /// signal below the port.
+///
+/// `machine`, where a method is given it, is the machine's own targets as the realtime part
+/// describes them once it has started: only there are the limits and the unit of every
+/// target settled, an axis's move settings among them.
 pub trait FrontTarget: Send + Sync {
-    /// How clients see it: its name, kind, limits and unit.
-    fn info(&self) -> TargetInfo;
+    /// How clients see it: its name, kind, limits and unit. Asked before the front end has
+    /// checked what the target is made of against the machine.
+    fn info(&self, machine: &Description) -> TargetInfo;
 
     /// The targets it is made of, such as the two axes of a lift. The description clients get
     /// shows each as a part of this target, so a display can fold them under it; they stay
@@ -26,7 +31,12 @@ pub trait FrontTarget: Send + Sync {
     /// The machine's commands that carry out a command to this target, taken by one cycle
     /// together, or why it is refused before anything is sent. Runs on the caller's thread,
     /// with the readings of the latest published state, which can be one period old.
-    fn commands(&self, value: Value, readings: &[Reading]) -> Result<Vec<(TargetId, Value)>, Reason>;
+    fn commands(
+        &self,
+        value: Value,
+        readings: &[Reading],
+        machine: &Description,
+    ) -> Result<Vec<(TargetId, Value)>, Reason>;
 
     /// What is sent when one of those commands was rejected and another was applied; `parts`
     /// are their targets with the outcome of each. It is sent a moment later, as commands like

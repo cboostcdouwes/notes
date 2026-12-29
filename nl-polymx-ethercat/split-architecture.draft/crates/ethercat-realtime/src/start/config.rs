@@ -50,11 +50,42 @@ pub struct AxisSetup {
     pub homing: Option<Homing>,
     /// How close to its target the axis counts as there, in the axis's unit.
     pub position_window: Option<u32>,
+    /// What a `Disable` does that is given while the axis moves or homes.
+    pub disable_while_moving: DisableWhileMoving,
+}
+
+/// What a `Disable` does that is given while its axis moves or homes: a fact of how the axis is
+/// built, since a power stage switched off in motion lets an axis without a brake run on and
+/// lose its reference. The cycle carries it out, whatever the axis's driver.
+// Provisional names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
+pub enum DisableWhileMoving {
+    /// The command is rejected as [`AxisRefusal::Busy`](ethercat_port::AxisRefusal): whoever
+    /// gave it stops the axis first.
+    Refuse,
+    /// The axis is stopped, and its power stage is switched off once it no longer moves. Until
+    /// then the axis takes a `Stop` and a `Disable`, which change nothing, and rejects every
+    /// other command as busy.
+    #[default]
+    StopFirst,
+    /// The power stage is switched off in motion, as the drive does it.
+    AtOnce,
 }
 
 /// Why an `on_command` function refuses a command. The client gets it with the function's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refusal(pub &'static str);
+
+impl Refusal {
+    /// A refusal whose words are put together while the machine is configured, such as one
+    /// that names a signal of the machine. The words are kept for as long as the process runs:
+    /// for a function block's setup, never for a function that runs in the cycle.
+    pub fn naming(words: String) -> Refusal {
+        Refusal(Box::leak(words.into_boxed_str()))
+    }
+}
 
 /// A cycle function as the configuration holds it: called once on the cycle thread, with an `Io`
 /// it may keep, it gives what the cycle calls in every period from then on. The configuration
@@ -85,6 +116,7 @@ pub(crate) struct AxisParts {
     pub held: TargetId,
     pub fault_code: TargetId,
     pub safe_torque_off: TargetId,
+    pub referenced: TargetId,
 }
 
 /// The cycle's own targets, the first of every machine: [`ethercat_port::bus_target`].
@@ -95,8 +127,10 @@ pub(crate) const FUNCTIONS_TIME: usize = 3;
 pub(crate) const FUNCTIONS_LONGEST: usize = 4;
 pub(crate) const CYCLE_TIME: usize = 5;
 pub(crate) const CYCLE_LONGEST: usize = 6;
-pub(crate) const WAKE_LATE_LONGEST: usize = 7;
-pub(crate) const EXCHANGE_LONGEST: usize = 8;
+pub(crate) const WAKE_LATE_TIME: usize = 7;
+pub(crate) const WAKE_LATE_LONGEST: usize = 8;
+pub(crate) const EXCHANGE_TIME: usize = 9;
+pub(crate) const EXCHANGE_LONGEST: usize = 10;
 /// In the order of the indexes above: name, kind, first value, unit.
 const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len()] = [
     (bus_target::EXCHANGE_FAILED, TargetKind::DigitalIn, Value::Digital(false), None),
@@ -106,7 +140,9 @@ const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len(
     a_time(bus_target::FUNCTIONS_LONGEST),
     a_time(bus_target::CYCLE_TIME),
     a_time(bus_target::CYCLE_LONGEST),
+    a_time(bus_target::WAKE_LATE_TIME),
     a_time(bus_target::WAKE_LATE_LONGEST),
+    a_time(bus_target::EXCHANGE_TIME),
     a_time(bus_target::EXCHANGE_LONGEST),
 ];
 
@@ -321,6 +357,7 @@ impl Config {
             held: part(axis_part::HELD, TargetKind::DigitalIn, Value::Digital(false), &[]),
             fault_code: part(axis_part::FAULT_CODE, TargetKind::NumberIn, Value::Number(0), fault_codes),
             safe_torque_off: part(axis_part::SAFE_TORQUE_OFF, TargetKind::DigitalIn, Value::Digital(false), &[]),
+            referenced: part(axis_part::REFERENCED, TargetKind::DigitalIn, Value::Digital(false), &[]),
         }
     }
 

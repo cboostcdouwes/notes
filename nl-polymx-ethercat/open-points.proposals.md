@@ -11,22 +11,25 @@ Paths without a folder in front are relative to `split-architecture.draft/crates
 part of the server above the port that serves the clients; "the first step" is the first of the two steps in
 which PolyMX switches to the split server.
 
-| # | Point | Proposal | Size |
+**Your decisions** (2026-12-28, by the question tool; your words are in `device-support-growth.rounds.md`,
+"The walk-through's answers"). The sections below are the proposals as they were put to you.
+
+| # | Point | Proposal | Your decision |
 |---|---|---|---|
-| 1 | Display groups for PolyMX's targets without one | a function block's name is its signals' group; `group` also on a device | small |
-| 2 | Marking a condition in the interface | nothing | none |
-| 3 | A function block in the interface | a refusal carries the block's name | small |
-| 4 | A device's ring position and presence | nothing | none |
-| 5 | Which command of a group was rejected, and a command to an unknown target | the rejection says which command; an unknown name is "not given" | small |
-| 6 | The boot id as text, the torque's unit | nothing; the unit text becomes "‰ of rated torque" | one line |
-| 7 | Who may connect and command | no login; local address and SSH; the panel can be started watch-only | small |
-| 8 | A full events queue | a log line | a few lines |
-| 9 | A followed axis within its travel | following must be named in `features` where a travel is stated; a function block type later | small now |
-| 10 | The machine's description as a file | a start argument that writes it; behaviour and hardware in a file beside it | medium |
-| 11 | The Python client | generated stubs and one thin module, no code per machine | medium |
-| 12 | The fault code table in the description | keep it | none |
-| 13 | An out-of-range reading's direction | nothing until a client needs it | none |
-| 14 | What an axis's move settings start at (new) | not set, unless the axis's signal states them | small |
+| 1 | Display groups for PolyMX's targets without one | a function block's name is its signals' group; `group` also on a device | adopted |
+| 2 | Marking a condition in the interface | nothing | closed |
+| 3 | A function block in the interface | a refusal carries the block's name | adopted |
+| 4 | A device's ring position and presence | nothing | closed |
+| 5 | Which command of a group was rejected, and a command to an unknown target | the rejection says which command; an unknown name is "not given" | the first only: an unknown name keeps failing the call |
+| 6 | The boot id as text, the torque's unit | nothing; the unit text becomes "‰ of rated torque" | boot id closed; torque in percent with decimals (built) |
+| 7 | Who may connect and command | no login; local address and SSH; the panel can be started watch-only | every address in development, local and SSH in production, set by the release process; no watch-only argument |
+| 8 | A full events queue | a log line | adopted |
+| 9 | A followed axis within its travel | following must be named in `features` where a travel is stated; a function block type later | not adopted: "it would add special cases" |
+| 10 | The machine's description as a file | a start argument that writes it; behaviour and hardware in a file beside it | in the draft, well separated, as a feature |
+| 11 | The Python client | generated stubs and one thin module, no code per machine | now, without the heartbeat helper |
+| 12 | The fault code table in the description | keep it | closed |
+| 13 | An out-of-range reading's direction | nothing until a client needs it | build it now (two conditions per sensor) |
+| 14 | What an axis's move settings start at | not set, unless the axis's signal states them | not adopted: keep the maximum |
 
 ## 1. Display groups for PolyMX's targets without one
 

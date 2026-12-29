@@ -6,8 +6,9 @@ use common::{
 };
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::bus_target::{
-    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, FAILED_EXCHANGES,
-    FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST,
+    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME,
+    FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST,
+    WAKE_LATE_TIME,
 };
 use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
@@ -77,6 +78,24 @@ fn an_unknown_field_in_the_machine_file_is_refused() {
     assert!(binding_problems(&text).iter().any(|p| p.contains("Lamp")));
     let text = CLAMP.replace("period_us = 1000", "period_us = 1000\nfallback = false");
     assert!(Machine::parse(&text).is_err());
+}
+
+#[test]
+fn a_description_without_a_ring_has_the_started_machines_targets_and_blocks_and_nothing_of_the_ring() {
+    let without_a_ring = ethercat_realtime::described(clamp()).unwrap();
+    let started = Rig::new(clamp()).port.description.clone();
+    assert_eq!(without_a_ring.targets, started.targets);
+    assert_eq!(without_a_ring.functions, started.functions);
+    assert_eq!((without_a_ring.fingerprint, without_a_ring.period), (started.fingerprint, started.period));
+    assert!(!started.devices.is_empty());
+    assert!(without_a_ring.devices.is_empty() && without_a_ring.ring_mismatches.is_empty());
+}
+
+#[test]
+fn a_configuration_with_a_problem_has_no_description() {
+    let mut config = clamp();
+    config.problem(format_args!("a problem"));
+    assert!(matches!(ethercat_realtime::described(config), Err(StartError::Config(_))));
 }
 
 #[test]
@@ -529,6 +548,18 @@ fn the_longest_a_period_started_late_is_kept_for_a_second_and_then_let_go() {
     assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), 0.0);
 }
 
+#[test]
+fn how_late_a_period_started_is_told_for_that_period_only() {
+    let late = Duration::from_millis(3);
+    let mut rig = Rig::new(clamp());
+    rig.cycle.step(WakeUp { late, ..WakeUp::ON_TIME });
+    rig.read();
+    assert_eq!(microseconds(&rig, WAKE_LATE_TIME), late.as_micros() as f64);
+    rig.step();
+    assert_eq!(microseconds(&rig, WAKE_LATE_TIME), 0.0);
+    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
+}
+
 /// A simulated device whose first exchange takes [`SLOW`].
 struct SlowInItsFirstExchange {
     device: Box<dyn SimDevice>,
@@ -581,6 +612,20 @@ fn the_longest_an_exchange_took_is_kept_for_a_second_and_then_let_go() {
     assert!(microseconds(&rig, FUNCTIONS_LONGEST) < slow);
     rig.step();
     assert!(microseconds(&rig, EXCHANGE_LONGEST) < slow);
+}
+
+#[test]
+fn the_time_an_exchange_took_is_told_for_that_period_only() {
+    let slow = SLOW.as_micros() as f64;
+    let mut ring = clamp_ring();
+    let coupler = ring.remove(0);
+    ring.insert(0, Box::new(SlowInItsFirstExchange { device: coupler, exchanged: false }));
+    let mut rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
+    rig.step();
+    assert!(microseconds(&rig, EXCHANGE_TIME) >= slow);
+    rig.step();
+    assert!(microseconds(&rig, EXCHANGE_TIME) < slow);
+    assert!(microseconds(&rig, EXCHANGE_LONGEST) >= slow);
 }
 
 #[test]

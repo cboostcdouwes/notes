@@ -53,5 +53,5 @@ pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};
 pub use start::bind::{Binder, Entry, Signal};
-pub use start::config::{AxisSetup, Config, Refusal};
-pub use start::{StartError, Started, build, check};
+pub use start::config::{AxisSetup, Config, DisableWhileMoving, Refusal};
+pub use start::{StartError, Started, build, check, described};

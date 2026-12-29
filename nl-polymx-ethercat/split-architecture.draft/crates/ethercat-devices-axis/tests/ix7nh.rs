@@ -4,7 +4,8 @@
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
 use ethercat_port::axis_part::{
-    FAULT_CODE, HELD, MOVE_ACCELERATION, MOVE_END, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF, SPEED,
+    FAULT_CODE, HELD, MOVE_ACCELERATION, MOVE_END, MOVE_SPEED, POSITION, REFERENCED,
+    SAFE_TORQUE_OFF, SPEED,
     TORQUE,
 };
 use ethercat_port::{
@@ -14,8 +15,8 @@ use ethercat_port::{
 use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
 use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
 use ethercat_realtime::{
-    AxisMode, AxisReading, AxisSetup, Config, Homing, HomingMethod, Identity, Refusal, Scale,
-    Side, SimDevice, StartError, SwitchReference,
+    AxisMode, AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Identity,
+    Refusal, Scale, Side, SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::num::{NonZeroI32, NonZeroU32};
@@ -736,11 +737,18 @@ fn an_axis_whose_travel_is_not_stated_has_the_drives_stored_software_limits_swit
 }
 
 #[test]
-fn an_axis_with_a_stated_travel_leaves_which_software_limits_the_drive_uses_as_stored() {
-    for stored in [0, BOTH_SOFTWARE_LIMITS] {
+fn an_axis_with_a_stated_travel_has_both_of_the_drives_software_limits_switched_on() {
+    // Whatever the drive has stored: its factory value is neither.
+    for stored in [0, 1, BOTH_SOFTWARE_LIMITS] {
         let rig = started(|drive| drive.store(0x2400, 0, &stored.to_le_bytes()));
-        assert_eq!(software_limit_select(&rig), u32::from(stored));
+        assert_eq!(software_limit_select(&rig), u32::from(BOTH_SOFTWARE_LIMITS));
     }
+}
+
+#[test]
+fn a_drive_that_refuses_to_switch_its_software_limits_on_stops_the_start() {
+    let error = start(SLIDE, |drive| drive.refuse_write(0x2400, 0)).err().expect("the start refuses");
+    assert!(matches!(error, StartError::Bus(_)), "{error:?}");
 }
 
 #[test]
@@ -870,6 +878,7 @@ fn an_axis_reads_as_its_state_and_what_else_it_reports_is_a_part_of_it() {
         (HELD, TargetKind::DigitalIn),
         (FAULT_CODE, TargetKind::NumberIn),
         (SAFE_TORQUE_OFF, TargetKind::DigitalIn),
+        (REFERENCED, TargetKind::DigitalIn),
     ];
     for (part, kind) in parts {
         let described = part_described(&rig, part);
@@ -2702,12 +2711,122 @@ fn a_disable_switches_the_power_stage_off_until_an_enable_and_the_axis_is_homed_
 fn a_disable_during_a_move_ends_the_move_for_good() {
     let mut rig = moving();
     assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
-    rig.steps(5);
+    rig.step_until("the power stage is off", 200, |rig| !drive(rig, |drive| drive.powered()));
     let stopped_at = drive(&rig, |drive| drive.position_uu());
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.steps(100);
     assert!(drive(&rig, |drive| drive.powered()));
     assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at);
+}
+
+// -- a disable given while the axis moves --
+
+/// Homed and moving towards 300 mm at 100 mm/s, on a machine that states what a `Disable` in
+/// motion does.
+fn moving_where_a_disable_in_motion(does: DisableWhileMoving) -> Rig {
+    let setup = slide_setup(1).disable_while_moving(does);
+    let mut rig = started_with(config_set_up(SLIDE, setup), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(300, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    rig
+}
+
+#[test]
+fn a_disable_in_motion_stops_the_axis_and_switches_it_off_once_it_stands_where_nothing_is_stated() {
+    let mut rig = moving();
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    let mut braked_under_power = false;
+    rig.step_until("the power stage is off", 200, |rig| {
+        let (powered, speed) = drive(rig, |drive| (drive.powered(), drive.velocity_uu()));
+        // Off only once the drive stands.
+        assert!(powered || speed == 0, "switched off at {speed}");
+        braked_under_power |= powered && speed != 0;
+        !powered
+    });
+    assert!(braked_under_power);
+    assert_eq!(axis(&rig).state, AxisState::Disabled);
+
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+}
+
+#[test]
+fn where_a_disable_in_motion_is_refused_it_is_rejected_as_busy_and_the_move_goes_on() {
+    let mut rig = moving_where_a_disable_in_motion(DisableWhileMoving::Refuse);
+    assert_eq!(
+        command(&mut rig, AxisCommand::Disable),
+        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)))
+    );
+    rig.step_until("the move ends", 600, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(axis(&rig).position, 300);
+    assert!(drive(&rig, |drive| drive.powered()));
+}
+
+#[test]
+fn where_a_disable_in_motion_switches_off_at_once_the_power_stage_goes_off_without_a_stop() {
+    let mut rig = moving_where_a_disable_in_motion(DisableWhileMoving::AtOnce);
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    // Sooner than the axis could have braked to a stand.
+    rig.steps(3);
+    assert!(!drive(&rig, |drive| drive.powered()));
+}
+
+#[test]
+fn an_axis_being_stopped_for_a_disable_takes_a_stop_and_a_disable_and_rejects_every_other_command() {
+    let mut rig = moving();
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    let change_nothing = [AxisCommand::Stop, AxisCommand::Disable];
+    let other: [Given; 6] = [
+        AxisCommand::Enable.into(),
+        AxisCommand::Home.into(),
+        move_to(100, 100),
+        AxisCommand::Hold.into(),
+        AxisCommand::Resume.into(),
+        AxisCommand::ResetFault.into(),
+    ];
+    let taken = change_nothing.map(|given| send(&mut rig, given).1);
+    let rejected = other.map(|given| send(&mut rig, given).1);
+    rig.steps(2);
+    assert!(drive(&rig, |drive| drive.powered()), "the axis stood before the commands were given");
+    for id in taken {
+        assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    }
+    for id in rejected {
+        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy))));
+    }
+    rig.step_until("the power stage is off", 200, |rig| !drive(rig, |drive| drive.powered()));
+    assert_eq!(drive(&rig, |drive| drive.velocity_uu()), 0);
+}
+
+#[test]
+fn a_disable_of_a_standing_axis_switches_it_off_whatever_is_stated_for_one_in_motion() {
+    use DisableWhileMoving::{AtOnce, Refuse, StopFirst};
+    for stated in [Refuse, StopFirst, AtOnce] {
+        let setup = slide_setup(1).disable_while_moving(stated);
+        let mut rig = started_with(config_set_up(SLIDE, setup), |_| ());
+        assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied), "{stated:?}");
+        rig.steps(5);
+        assert!(!drive(&rig, |drive| drive.powered()), "{stated:?}");
+    }
+}
+
+#[test]
+fn what_a_disable_in_motion_does_is_a_key_of_the_axis_s_signal_and_a_word_that_is_none_is_refused() {
+    let window = "position_window = 1\n";
+    let stating = |word: &str| {
+        let key = format!("{window}disable_while_moving = \"{word}\"\n");
+        with_setup().replace(window, &key)
+    };
+    let machine = Machine::parse(&stating("refuse")).unwrap();
+    let slide = machine.signals.iter().find(|signal| signal.name == "Slide").unwrap();
+    let stated = slide_setup(1).disable_while_moving(DisableWhileMoving::Refuse);
+    assert_eq!(slide.setup, Some(stated));
+
+    let LoadError(problems) = Machine::parse(&stating("coast")).unwrap_err();
+    let names_both = |problem: &String| problem.contains("Slide") && problem.contains("coast");
+    assert!(problems.iter().any(names_both), "{problems:?}");
 }
 
 #[test]
@@ -2814,6 +2933,33 @@ fn a_reference_the_machine_states_as_kept_outlasts_a_power_stage_lost_unasked() 
     rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
     rig.step();
     assert_eq!(axis(&rig).state, AxisState::Idle);
+}
+
+#[test]
+fn a_fault_takes_a_reference_also_where_it_is_stated_as_kept() {
+    let mut rig = keeping_its_reference();
+    drive(&rig, |drive| drive.inject_fault(0x51));
+    rig.steps(10);
+    assert_eq!(axis(&rig).state, AxisState::Error);
+    assert!(!axis(&rig).referenced);
+    assert_eq!(command(&mut rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+    rig.steps(20);
+    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| drive(rig, |drive| drive.powered()));
+    assert_eq!(axis(&rig).state, AxisState::NotHomed);
+}
+
+#[test]
+fn an_axis_tells_whether_it_has_its_reference_also_while_it_is_switched_off() {
+    let before_homing = started(|_| ());
+    assert!(!axis(&before_homing).referenced);
+    assert!(axis(&homed()).referenced);
+
+    // Switched off, the state is the same with and without the reference.
+    let (lost, kept) = (disabled(), disabled_keeping_its_reference());
+    assert_eq!(axis(&lost).state, axis(&kept).state);
+    assert!(!axis(&lost).referenced);
+    assert!(axis(&kept).referenced);
 }
 
 #[test]
@@ -2989,8 +3135,13 @@ fn protection_keys(partly_under: RangeInclusive<i32>, confirms_clear: &str) -> S
 /// The slide's configuration with the press, and the protection of the two against each other
 /// as a function block of the machine file, with these keys.
 fn under_a_press_with(keys: &str) -> Config {
+    under_a_press_set_up(slide_setup(1), keys)
+}
+
+/// The same, with what the machine states about the slide given.
+fn under_a_press_set_up(setup: AxisSetup, keys: &str) -> Config {
     let wired = format!("{SLIDE}\n[signal.{PRESS_UP}]\ndevice = {DOOR}\nchannel = {PRESS_UP_CHANNEL}\n");
-    let mut config = config(&wired);
+    let mut config = config_set_up(&wired, setup);
     let _lowers = config.virtual_signal(PRESS_DOWN, false).client_writable();
     let with_the_block = format!("{wired}\n[function.{PROTECTION}]\ntype = \"collision_protection\"\n{keys}");
     let file = Machine::parse(&with_the_block).expect("the file reads");
@@ -3072,6 +3223,63 @@ fn an_actuator_is_not_lowered_while_the_position_of_the_axis_is_not_known() {
     assert_eq!(axis(&rig).state, AxisState::NotHomed);
     let lowered = lower_the_press(&mut rig);
     assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+/// Homed under the press, standing at a position, then switched off, on a machine that states
+/// whether the slide's reference holds while its power stage is off.
+fn switched_off_under_the_press(at_mm: i32, keeps_reference: bool) -> Rig {
+    let setup = slide_setup(1).keeps_reference(keeps_reference);
+    let keys = protection_keys(PARTLY_UNDER_MM, PRESS_UP);
+    let mut rig = started_with(under_a_press_set_up(setup, &keys), |_| ());
+    set_press_up(&mut rig, true);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    stand_at(&mut rig, at_mm);
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.step_until("the power stage is off", 20, |rig| axis(rig).state == AxisState::Disabled);
+    rig
+}
+
+#[test]
+fn a_switched_off_axis_that_kept_its_reference_counts_by_where_it_stands() {
+    let clear = PARTLY_UNDER_MM.start() - 1;
+    let mut rig = switched_off_under_the_press(clear, true);
+    assert_eq!(lower_the_press(&mut rig), Some(Outcome::Applied));
+
+    let mut rig = switched_off_under_the_press(*PARTLY_UNDER_MM.start(), true);
+    let lowered = lower_the_press(&mut rig);
+    assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+#[test]
+fn a_switched_off_axis_that_lost_its_reference_is_at_no_known_position() {
+    let mut rig = switched_off_under_the_press(PARTLY_UNDER_MM.start() - 1, false);
+    let lowered = lower_the_press(&mut rig);
+    assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
+}
+
+/// The words of a refusal by a function block.
+fn why(outcome: Option<Outcome>) -> &'static str {
+    match outcome {
+        Some(Outcome::Rejected(Reason::Refused { why, .. })) => why,
+        other => panic!("not refused by a function block: {other:?}"),
+    }
+}
+
+#[test]
+fn every_refusal_of_the_protection_names_its_bypass_and_a_refused_move_the_input_that_confirms() {
+    let mut rig = under_the_press();
+    // Not homed: the position is not known.
+    assert!(why(lower_the_press(&mut rig)).contains(BYPASS));
+    let moved = why(command(&mut rig, AxisCommand::Home));
+    assert!(moved.contains(BYPASS) && moved.contains(PRESS_UP), "{moved}");
+
+    let mut rig = homed_under_the_press();
+    stand_at(&mut rig, *PARTLY_UNDER_MM.start());
+    assert!(why(lower_the_press(&mut rig)).contains(BYPASS));
+    assert_eq!(command(&mut rig, move_to(100, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed <= -50);
+    assert!(why(lower_the_press(&mut rig)).contains(BYPASS));
 }
 
 #[test]
