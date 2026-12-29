@@ -1582,6 +1582,15 @@ Adding them later changes only the bus and the cycle thread's wait: the bus sets
 tells the cycle thread when the next cycle starts, by the reference clock. That stays cheap as long as `Bus`
 has only its two implementations and no code depends on the cycle thread keeping its own time.
 
+**The thread that sends and receives.** On a real ring one thread of its own sends the frames and takes them
+back, with EtherCrab's loop for a raw socket (`ethercat-realtime/src/bus/ethercrab.rs`). That loop waits on a
+helper thread of the library it is built on. When the machine asks for a realtime priority, the start makes
+that helper thread come up at the cycle's priority and checks from `/proc` that it did
+(`ethercat-realtime/src/runtime/priority.rs`, `runs_realtime`); a helper at the default priority stalls the
+exchange for milliseconds on a busy computer, so the start refuses to run that way. A frame that does not
+come back fails that exchange and no later one: after a cable was out the ring exchanges again by itself,
+and an output then takes its last commanded level.
+
 ## 16. Where each piece of 0.0.5 goes
 
 | In 0.0.5 | In the split server |

@@ -429,3 +429,22 @@ this scratch version a short-lived thread at the cycle's priority uses `async-io
 - **Cable out three times** (3.3, 2.2 and 1.6 s without a link), same scratch version, no extra load: commands were
   rejected while it was out and applied again within 0.1 s of the link coming back, each time; the LED came back on
   each time. No error from the loop.
+
+## 2026-12-29, the same bench, the plain loop as it is in the draft
+
+The draft with the switch in (`bus/ethercrab.rs`, the loop and its error handling read and the same as in the scratch
+version above). 1 ms, `--priority 80`, 12 busy loops during the first 27 s of each run of about 35 s, other builds on
+the PC too.
+
+| Run | Started late, most (µs) | Exchange, longest (µs) | Cycle, longest (µs) | Failed exchanges | Overruns |
+|---|---|---|---|---|---|
+| 1 | 117 | 393 | 464 | 0 | 0 |
+| 2 | 139 | 356 | 360 | 0 | 0 |
+| 3 | 237 | 1078 | 1090 | 0 | 0 |
+
+- About 105000 cycles in all, counted from the duration. An overrun counts only when a whole period is missed, so
+  run 3's cycle of 1090 µs is none.
+- With a priority `async-io`, `ethercat-txrx` and `ethercat-cycle` run at `SCHED_FIFO` 80, and no `async-io-start`
+  thread is left. Without one all run under the default policy.
+- From starting the program to a running ring, five starts each: 0.84 to 0.97 s with a priority and the start's check,
+  0.73 to 1.25 s without.

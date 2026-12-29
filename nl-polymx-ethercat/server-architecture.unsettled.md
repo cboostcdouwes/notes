@@ -77,6 +77,14 @@ Nothing open.
 - Turning at a speed on a rotary axis: the manual says the iX7NH's modulo holds in profile position mode
   only. `move_profile` on a rotary axis stops the start.
 
+### Decided, not built
+
+- **Hold as a stated feature** (you, 2026-12-29: a drive is not described as offering what its hardware does
+  not; "Wait for the test"). The ECOMODUL has no hold of its own, since each of its Halt options switches
+  the power stage off; the draft's driver brakes with Quick Stop and gives the remembered move again. After
+  the rig has shown the Quick Stop, hold becomes a feature an axis states, and the lights' driver leaves it
+  out. The iX7NH's Halt keeps the stage on, but its driver also resumes by giving the move again.
+
 ### Where the two drivers differ through the interface
 
 - Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`. The iX7NH's own: `halt_unconfirmed`.
@@ -231,21 +239,15 @@ The design run's log is `frontend.md`.
 
 ## 8. The realtime part
 
-- **Open, found on the bench** (2026-12-28, by the session "Ethercat server higher-level abstractions", EK1100
-  and EL2008): after a cable was out and back in, the ring never exchanges again until the server is
-  restarted. The draft runs EtherCrab's io_uring loop, which waits for a frame without a time limit. You:
-  "Switch to the plain loop if the timing is comparable." Measured at 1 ms: the two are alike up to the
-  99.9 % value, but the plain loop had 10 overruns in 281 000 cycles from stalls of about 3 ms, the io_uring
-  loop none. Put to you on 2026-12-28: a loop of the draft's own with a time limit on its wait, the plain
-  loop as it is (no deadline missed at PolyMX's 10 ms), or the plain loop without the shared reactor.
-  Tried on the bench on 2026-12-29 by that session: a loop of about 70 lines with `poll()` on the raw socket
-  (`tx-rx-loop.spike/poll_loop.rs`) recovers within 0.1 s and times close to io_uring; it needs `unsafe`
-  through `libc`, so a crate of its own beside `ethercat-realtime`, which forbids unsafe code.
-  Measured later that day: the plain loop has no stalls when async-io's own thread gets the cycle's priority
-  from the start (0 overruns in 100 477 busy cycles, longest exchange 299 us), with no unsafe code. On your
-  instruction the draft is being switched to that; the cable was pulled three times
-  with that set-up in the bench session's copy and the ring recovered within 0.1 s each time; the draft's
-  own version is still to run on the bench.
+- **Not verified beyond the bench**: the ring's loop. The draft runs EtherCrab's plain loop with its helper
+  thread at the cycle's priority, checked at start; on the bench (EK1100 and EL2008, 1 ms, every core busy)
+  it ran about 105 000 cycles without a failed exchange or an overrun, and its copy in the bench session
+  recovered within 0.1 s after each of three cable pulls. Not tried on the bench: the start's refusal when
+  the helper's library was used earlier. Not run on the rig.
+- **Open, small**: a cycle that takes longer than its period without missing a whole period is not counted
+  as an overrun (seen on the bench: one cycle of 1090 us at 1 ms); `bus.cycle_longest` shows it.
+- **Open**: the EEPROM time limit at the ring's start. A review session measured 10 of 189 failed starts
+  under load with EtherCrab's default and 0 of 181 with 200 ms; its report is to come.
 - **Decided** (you, 2026-12-29): after a recovery an output takes its last commanded level again without a
   new command ("it seems to be the most sensible behavior to me"). It is what the draft does.
 - **Open, found on the bench** (same session): a device whose output watchdog expired, after the server was

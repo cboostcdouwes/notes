@@ -3210,3 +3210,23 @@ realtime priority and passed through `ethercat-launch`, 30 of 30 for the two tha
 loop's body runs only on a real ring and is compiled here; the abstractions session is told and runs it on
 the bench.
 Claude's own run after the loop switch: 1023 passed, 0 failed, 4 ignored.
+
+**The draft's loop on the bench (2026-12-29, by the abstractions session):** it read `bus/ethercrab.rs` and
+found the loop's call and error handling the same as in its copy, so no further cable pull. With priority
+80, `async-io`, `ethercat-txrx` and `ethercat-cycle` run at FIFO 80; without a priority everything is at the
+default policy. Every core busy, 1 ms, three runs, about 105 000 cycles: 0 failed exchanges, 0 overruns,
+longest exchange 393, 356 and 1078 us (the last while other builds ran, not looked into; that cycle took
+1090 us, which the overrun counter does not count, since it needs a whole missed period). The start takes
+0.84 to 0.97 s with the check and 0.73 to 1.25 s without. Not tried: the refusal when async-io was used
+before.
+
+
+**The user (2026-12-29):** "The #114 review chat uncovered that the hold in the ECOMODUL driver is defined in
+software rather than being a capability of the drive, is that true, and should it refuse the halt command?"
+
+**The user (2026-12-29)**, on the ECOMODUL's hold: "Wait for the test, but I would advertise a drive as
+having a capability that it does not support in hardware, as that would be a mismatch in hardware vs
+reported capabilities, so I'd go for the explicit stated feature. Are there any other commands that are
+supported in software but not in hardware?" Read by Claude as: a drive is not to be described as offering
+what its hardware does not; hold becomes a stated feature that the lights' driver leaves out; built after
+the test on the rig.
