@@ -9,7 +9,7 @@ use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{ClientLimits, start};
 use ethercat_grpc::proto::value;
-use ethercat_grpc::{ServeError, ServiceOptions, serve};
+use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
 use ethercat_machine_file::Families;
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
@@ -19,7 +19,9 @@ use ethercat_realtime::{
 use ethercat_testkit::ring;
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
-use std::net::TcpListener;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::process::{Command, Stdio};
 use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -51,6 +53,8 @@ const IN_TIME: Duration = Duration::from_secs(5);
 struct Bench {
     panel: Router,
     machine: Machine,
+    /// Where the machine's gRPC interface is served.
+    server: SocketAddr,
     stop: oneshot::Sender<()>,
     serving: JoinHandle<Result<(), ServeError>>,
     cycle: CycleThread,
@@ -62,10 +66,11 @@ impl Bench {
         let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
         let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let machine = Machine::at(&listener.local_addr().unwrap().to_string()).unwrap();
+        let server = listener.local_addr().unwrap();
+        let machine = Machine::at(&server.to_string()).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let serving = tokio::spawn(serve(clients, service, listener, async { drop(stopped.await) }));
-        Bench { panel: panel(machine.clone(), options), machine, stop, serving, cycle }
+        let serving = tokio::spawn(serve(clients, service, ExtraServices::default(), listener, async { drop(stopped.await) }));
+        Bench { panel: panel(machine.clone(), options), machine, server, stop, serving, cycle }
     }
 
     /// A coupler and three lamps, two of them under an interlock.
@@ -124,7 +129,11 @@ impl Bench {
 
     /// A page's stream of readings, opened.
     async fn events(&self) -> Events {
-        let request = Request::get("/api/readings").body(Body::empty()).unwrap();
+        self.events_at("/api/readings").await
+    }
+
+    async fn events_at(&self, path: &str) -> Events {
+        let request = Request::get(path).body(Body::empty()).unwrap();
         let response = self.panel.clone().oneshot(request).await.unwrap();
         Events { body: response.into_body(), unread: String::new() }
     }
@@ -335,6 +344,114 @@ async fn a_level_set_to_toggle_changes_by_itself_until_its_page_leaves() {
     changes.next().await.unwrap().unwrap();
     let another = timeout(Duration::from_millis(300), changes.next()).await;
     assert!(another.is_err(), "the level still changes: {another:?}");
+    bench.end().await;
+}
+
+/// Has the lone lamp toggle for a page, on a panel that sends its freshness often.
+async fn toggling() -> (Bench, Events, Value) {
+    let options = PanelOptions { freshness_every: Duration::from_millis(100), ..PanelOptions::default() };
+    let bench = Bench::lamps(options);
+    let mut events = bench.events().await;
+    let page = events.next_named("page").await["page"].clone();
+    let toggle = json!({ "page": page, "target": LONE, "every_ms": 20 });
+    assert_eq!(bench.post("/api/stand_in", toggle).await.0, StatusCode::OK);
+    (bench, events, page)
+}
+
+#[tokio::test]
+async fn a_level_stops_toggling_once_its_page_no_longer_says_that_it_is_there() {
+    let (bench, mut events, _) = toggling().await;
+    let ended = async { while events.next_named("standing_in").await["ended"] != true {} };
+    timeout(IN_TIME, ended).await.expect("the toggling ends");
+    bench.end().await;
+}
+
+#[tokio::test]
+async fn a_level_goes_on_toggling_while_its_page_says_that_it_is_there() {
+    let (bench, mut events, page) = toggling().await;
+    for _ in 0..10 {
+        events.next_named("fresh").await;
+        assert_eq!(bench.post("/api/here", json!({ "page": page })).await.0, StatusCode::OK);
+    }
+    events.until("readings", LONE, |value| value["digital"] == true).await;
+    events.until("readings", LONE, |value| value["digital"] == false).await;
+    bench.end().await;
+}
+
+#[tokio::test]
+async fn a_browser_with_many_pages_open_gets_no_stream_for_another_until_one_closes() {
+    let bench = Bench::lamps(PanelOptions::default());
+    let mut open = Vec::new();
+    let refused = loop {
+        // Fewer than the six connections a browser opens to one address.
+        assert!(open.len() < 5, "{} streams for one browser", open.len());
+        let mut events = bench.events_at("/api/readings?browser=1").await;
+        match events.next().await {
+            (name, _) if name == "page" => open.push(events),
+            (name, said) => break (name, said),
+        }
+    };
+    assert_eq!((refused.0.as_str(), &refused.1["outcome"]), ("ended", &json!("failed")));
+    let mut of_another = bench.events_at("/api/readings?browser=2").await;
+    assert_eq!(of_another.next().await.0, "page");
+
+    open.pop();
+    let taken = async {
+        while bench.events_at("/api/readings?browser=1").await.next().await.0 != "page" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(IN_TIME, taken).await.expect("a closed page makes room");
+    bench.end().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_program_ends_when_it_is_asked_to_while_a_page_is_open() {
+    let bench = Bench::lamps(PanelOptions::default());
+    let mut program = Command::new(env!("CARGO_BIN_EXE_ethercat-debug-panel"))
+        .args(["--server", &bench.server.to_string(), "--listen", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ended = tokio::task::spawn_blocking(move || {
+        let mut said = String::new();
+        BufReader::new(program.stdout.take().unwrap()).read_line(&mut said).unwrap();
+        let address = said.split("http://").nth(1).and_then(|said| said.split(' ').next()).unwrap();
+        let mut page = TcpStream::connect(address).unwrap();
+        page.write_all(b"GET /api/readings HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        page.read_exact(&mut [0; 1]).unwrap();
+        let asked = Command::new("kill").args(["-INT", &program.id().to_string()]).status().unwrap();
+        assert!(asked.success());
+        let until = std::time::Instant::now() + IN_TIME;
+        while std::time::Instant::now() < until {
+            if let Some(status) = program.try_wait().unwrap() {
+                return status.success();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        program.kill().unwrap();
+        program.wait().unwrap();
+        false
+    });
+    assert!(ended.await.unwrap());
+    bench.end().await;
+}
+
+#[tokio::test]
+async fn a_request_that_names_another_host_than_the_panels_is_refused() {
+    let named = PanelOptions { host_names: vec!["bench".into()], ..PanelOptions::default() };
+    let bench = Bench::lamps(named);
+    let answered = async |host: &str| {
+        let request = Request::get("/").header(header::HOST, host).body(Body::empty()).unwrap();
+        bench.asked(request).await.0
+    };
+    for own in ["127.0.0.1:8080", "10.1.2.3", "[::1]:8080", "localhost:8080", "bench:8080"] {
+        assert_eq!(answered(own).await, StatusCode::OK, "{own}");
+    }
+    for other in ["elsewhere.example:8080", "127.0.0.1.elsewhere.example", ""] {
+        assert_eq!(answered(other).await, StatusCode::MISDIRECTED_REQUEST, "{other:?}");
+    }
     bench.end().await;
 }
 

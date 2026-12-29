@@ -3411,3 +3411,26 @@ nothing follows from them. Design research offered to the user.
 combining the three deadlines is a good idea. The shape of the fallback will have to be thought out. 1. yes
 [start the design research] 2. It would probably be good to make all failures behave the same, following the
 principle of least surprise." The research has its own log, `failure-fallback.md`.
+
+**From the review session (2026-12-29), on the user's word:** the review of the draft is done
+(`split-architecture.review.md`, 13 findings to fix before the machine); the user has not set an order or approved
+particular fixes. Findings are to be checked against the present code first. It also answers two open points: the
+ILR1040's data layout is in the Micro-Epsilon manual p. 5, including the "no measurement" values that the draft now
+decodes as a distance, and that manual gives vendor/device 1/1121043 where the draft has 1062/8019003 (still open);
+0x1C33:01 is read-only on the iX7NH (manual p. 10-16), very likely the start-up write the drive refuses.
+
+**The user (2026-12-29):** "Go through the review findings and have an agent fix the ones that still apply." Started:
+an agent checks sections 1 and 2 of `split-architecture.review.md` against the present draft and fixes what still
+holds, except finding 1, which `failure-fallback.md` is about.
+
+**The user (2026-12-29):** "When the fixes agent comes back with its findings, make sure to write the fixes that also
+apply to 0.0.5 into the fixes document."
+
+**The review's findings fixed (2026-12-29).** By an agent; Claude's own run: 1116 passed, 0 failed, 4 ignored (1061
+before). Section 1 is done except finding 1; of section 2 five points are left, with reasons in
+`server-architecture.unsettled.md` section 3 or in `failure-fallback.md`. The faults 0.0.5 shares were checked in its code by Claude and
+are in `redesign-fixes.md`. The simulated server and panel run the new build.
+
+**From the abstractions session (2026-12-29):** `serve` and `run` take a machine's extra gRPC services, built at the
+user's request and to be reviewed by them; PolyMX's crate serves 0.0.5's `Bus.Hello` that way as a start. In its copy:
+1122 passed, 0 failed, 4 ignored.

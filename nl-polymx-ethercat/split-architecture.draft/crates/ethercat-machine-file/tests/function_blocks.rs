@@ -326,6 +326,16 @@ fn a_scaled_output_falls_back_to_a_value_with_decimals_or_a_whole_one() {
 }
 
 #[test]
+fn a_fallback_that_switches_a_member_of_an_interlock_on_stops_the_start() {
+    for (outputs, stops) in [("{ Close = true }", true), ("{ Close = false, Open = \"hold\", Lamp = true }", false)] {
+        let after = format!("{}\n{VALVES}", fallback(outputs));
+        let supervision = format!("[function.{SUPERVISION}]");
+        let before = fallback(outputs).replace(&supervision, &format!("{VALVES}\n{supervision}"));
+        assert_eq!([refused(&after), refused(&before)], [stops; 2], "{outputs}");
+    }
+}
+
+#[test]
 fn a_fallback_that_is_neither_a_level_a_number_nor_hold_stops_the_start() {
     assert!(refused(&fallback("{ Close = \"release\" }")));
 }

@@ -40,6 +40,11 @@ impl Deadline {
         }
     }
 
+    /// The axis waits for another answer from now on.
+    pub(crate) fn restart(&mut self) {
+        self.waited = 0;
+    }
+
     /// One period, in which the axis is `waiting` for the drive or not. Whether it has now
     /// waited too long; the count then starts over, as it does when the wait ends.
     pub(crate) fn passed(&mut self, waiting: bool) -> bool {

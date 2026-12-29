@@ -1,6 +1,6 @@
 //! A client's connection to the pump.
 
-use crate::pump::{Request, Shared};
+use crate::pump::{Request, Shared, ToAbstraction};
 use derive_setters::Setters;
 use ethercat_port::{CommandId, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
 use std::sync::Arc;
@@ -160,6 +160,11 @@ impl Clients {
         &self.shared.description
     }
 
+    /// The most commands one call can give together: what the command queue holds.
+    pub fn most_commands_together(&self) -> usize {
+        self.shared.capacity
+    }
+
     /// The machine as clients are told of it, with the groups its targets are shown in.
     pub fn described(&self) -> &DescribedMachine {
         &self.described
@@ -263,8 +268,9 @@ impl Client {
     }
 
     /// Submits from the caller. While the queue is full it waits, woken by the pump at each
-    /// published state, when the cycle has emptied the queue.
-    async fn give(&self, parts: Vec<(TargetId, Value)>, front: Option<usize>) -> Result<CommandId, NotGiven> {
+    /// published state, when the cycle has emptied the queue, and also now and then while the
+    /// cycle publishes none.
+    async fn give(&self, parts: Vec<(TargetId, Value)>, front: Option<ToAbstraction>) -> Result<CommandId, NotGiven> {
         let until = Instant::now() + self.shared.limits.queue_wait;
         loop {
             // Made before the try, so that a wake between the try and the wait is not missed.
@@ -292,7 +298,7 @@ impl Client {
     /// Following again changes the time.
     pub fn follow(&self, target: TargetId, at_most_every: Duration) {
         let period = self.shared.description.period.as_nanos().max(1);
-        let apart = at_most_every.as_nanos().div_ceil(period) as u64;
+        let apart = u64::try_from(at_most_every.as_nanos().div_ceil(period)).unwrap_or(u64::MAX);
         let _ = self.requests.send(Request::Follow(self.id, target, apart));
     }
 

@@ -32,7 +32,11 @@
 //! (0x2400) and the Maximum Torque (0x6072) are stored but not enforced,
 //! a target velocity is reached within one exchange, a target torque accelerates the axis by
 //! [`SimIx7nh::acceleration_per_torque`], Halt stops the axis in both cyclic modes, and a
-//! latched Profile Position setpoint outlasts a stay in another mode.
+//! latched Profile Position setpoint the axis has not reached outlasts everything but the next
+//! setpoint: a stay in another mode, homing among them, and a stay outside Operation Enabled,
+//! also after a fault. Back in Profile Position at Operation Enabled the axis goes on to it
+//! unless Halt is set. What the drive does is not known; this is the case a driver has to be
+//! safe in.
 
 use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
 use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice, SimulatedFamily};
@@ -330,7 +334,19 @@ impl SimIx7nh {
         self.position = f64::from(position);
     }
 
-    /// The speed of the Profile Position setpoint the drive has latched, in UU/s.
+    /// Latches a Profile Position setpoint the axis has not reached, as a program that ended
+    /// during a move leaves one.
+    pub fn leave_setpoint(&mut self, target: i32, velocity: u32, acceleration: u32) {
+        self.trajectory = Some(Trajectory {
+            target,
+            velocity: velocity.into(),
+            acceleration: acceleration.into(),
+            deceleration: acceleration.into(),
+        });
+    }
+
+    /// The speed of the Profile Position setpoint the drive has latched and the axis has not
+    /// reached, in UU/s.
     pub fn setpoint_speed_uu(&self) -> Option<u32> {
         self.trajectory.map(|trajectory| trajectory.velocity as u32)
     }
@@ -346,7 +362,6 @@ impl SimIx7nh {
 
     fn stop_dead(&mut self) {
         self.velocity = 0.0;
-        self.trajectory = None;
         self.homing_left = None;
     }
 
@@ -542,6 +557,7 @@ impl SimIx7nh {
             self.travelled += remaining;
             self.position = f64::from(trajectory.target);
             self.velocity = 0.0;
+            self.trajectory = None;
         } else {
             self.travelled += travel;
             self.position += travel;
@@ -676,7 +692,6 @@ impl SimDevice for SimIx7nh {
                 self.velocity = 0.0;
                 self.homing_left = None;
             } else if self.mode_display == 6 {
-                self.trajectory = None;
                 self.homing(controlword, rising);
             } else if self.mode_display == 1 {
                 self.profile_position(controlword, rising, setpoint, period.as_secs_f64());

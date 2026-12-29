@@ -163,6 +163,19 @@ Listed for you on 2026-12-17, none asked for:
 - Beyond a command: an axis that is not one drive; two encoders on one axis; drive parameters changed at
   runtime; torque in physical units.
 
+### From the review's fixes (2026-12-29), for your decision
+
+- `Applied` is also answered for a command that a later one replaced before it went out. Keep it, or add an outcome
+  "replaced", which changes the interface.
+- A light that ignores its stop cannot be switched off: `disable_while_moving = "refuse"` keeps refusing. Allow a
+  disable once the stop was not taken, or keep refusing as 0.0.5 does. The server does not switch it off by itself.
+- `position_window` on a light stops the start. The alternative is to write it to the drive, which needs a test there.
+- A safety stop that already stands when the server starts raises the condition `stop`; 0.0.5 records none.
+- Moves around zero on a rotary axis can be wrong by up to a turn; not fixed, since no machine has one and it depends
+  on how the drive counts turns.
+- **To test on the machine**: whether the sled's drive keeps its old target through a power loss, which ramp its halt
+  uses while homing, and whether the ECOMODUL starts on the axis it was left on.
+
 ## 4. IO-Link and measurements
 
 - **Open**: which IO-Link devices are expected beyond the ILR1040.

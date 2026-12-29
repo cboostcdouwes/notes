@@ -16,6 +16,9 @@
 //!   subindices (the bench unit), and refuses SAFE-OP while an assignment counts more PDOs than
 //!   it has or names an empty one;
 //! - the node IDs in 0x3000:01/02 are [`NODE_IDS`], and the axis switch 0x3001 refuses any other;
+//! - while the axis switch selects axis 2, an SDO to axis 1's copy of a 0x6000-range object
+//!   reaches axis 2's (manual 5.2.31.2: the switched axis is addressed with the normal object
+//!   set), and axis 2's own copy stays where it is;
 //! - the Quick Stop option takes 0..=8; 5..=8 stay in Quick Stop Active at standstill and take
 //!   Enable Operation back to Operation Enabled, every other option switches the power stage off
 //!   at standstill; a Quick Stop discards the running setpoint;
@@ -415,6 +418,14 @@ impl SimEcomodul {
         axis.stop_dead();
     }
 
+    /// The module brakes axis `axis` by a Quick Stop of its own, as it can at a limit switch.
+    pub fn quick_stop(&mut self, axis: usize) {
+        let axis = &mut self.axes[axis - 1];
+        axis.trajectory = None;
+        axis.homing_left = None;
+        axis.power = Power::QuickStopActive;
+    }
+
     pub fn position(&self, axis: usize) -> i32 {
         self.axes[axis - 1].position.round() as i32
     }
@@ -449,6 +460,15 @@ impl SimEcomodul {
             .iter()
             .position(|id| *id == node)
             .expect("the axis switch takes only node IDs")
+    }
+
+    /// The object an SDO to `index` reaches: of the 0x6000-range objects without an offset, the
+    /// copy of the axis the axis switch selects.
+    fn addressed(&self, index: u16) -> u16 {
+        match axis_object(index) {
+            Some((0, base)) => base + self.selected() as u16 * OBJECT_STRIDE,
+            _ => index,
+        }
     }
 
     /// The entries of the PDOs assigned to a sync manager, as `(object index, bytes)`, or
@@ -752,12 +772,13 @@ impl SimDevice for SimEcomodul {
             return Ok(self.switched[self.selected()][&(index, sub)].clone());
         }
         self.objects
-            .get(&(index, sub))
+            .get(&(self.addressed(index), sub))
             .cloned()
             .ok_or(ABORT_NO_OBJECT)
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
+        let index = self.addressed(index);
         let key = (index, sub);
         let switched = SWITCHED.contains(&key);
         let current = if switched {

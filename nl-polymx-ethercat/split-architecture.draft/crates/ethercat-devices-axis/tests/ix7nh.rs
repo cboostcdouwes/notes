@@ -1184,7 +1184,10 @@ fn of_the_changes(part: &str) -> String {
 
 /// Homed, with the function block for speed changes on the slide.
 fn with_speed_changes() -> Rig {
-    let mut config = config(SLIDE);
+    with_speed_changes_on(config(SLIDE))
+}
+
+fn with_speed_changes_on(mut config: Config) -> Rig {
     move_profile(&mut config, CHANGES, "Slide");
     let mut rig = started_with(config, |_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
@@ -1458,6 +1461,60 @@ fn an_axis_that_passes_two_changes_in_one_period_is_stopped_and_takes_no_move_un
 }
 
 #[test]
+fn a_write_to_the_changes_of_a_move_under_way_is_refused_also_while_the_exchange_fails() {
+    // Without the door function, which stops the axis itself once the door's reading is not
+    // known.
+    let mut rig = with_speed_changes_on(devices(SLIDE));
+    let outcome = move_with_changes(&mut rig, move_to(300, 50), &[(100, 200)]);
+    assert_eq!(outcome, Some(Outcome::Applied));
+    rig.step_until("the move is under way", 1000, |rig| axis(rig).position >= 20);
+    rig.sim.set_failing(true);
+    rig.step();
+    for part in ["count", "at_1", "speed_1"] {
+        let written = set(&mut rig, &of_the_changes(part), 0);
+        assert!(matches!(written, Some(Outcome::Rejected(Reason::Refused { .. }))), "{part}: {written:?}");
+    }
+    let written = set(&mut rig, &setting(MOVE_SPEED), 10);
+    assert!(matches!(written, Some(Outcome::Rejected(Reason::Refused { .. }))), "{written:?}");
+    rig.sim.set_failing(false);
+    let (_, after) = fastest_around_100(&mut rig);
+    assert!(after > 150, "{after}");
+}
+
+/// Stopped by the block for a change that could not be made, and still braking.
+fn braking_for_a_change_that_could_not_be_made() -> Rig {
+    let mut rig = with_speed_changes();
+    let outcome = move_with_changes(&mut rig, move_to(300, 400), &[(100, 50), (101, 200)]);
+    assert_eq!(outcome, Some(Outcome::Applied));
+    let failed = of_the_changes("failed");
+    rig.step_until("a change could not be made", 1000, |rig| rig.edges(&failed) == (1, 0));
+    rig
+}
+
+#[test]
+fn a_rejected_home_does_not_allow_moves_after_a_change_that_could_not_be_made() {
+    let mut rig = braking_for_a_change_that_could_not_be_made();
+    let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(busy));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(rig.edges(&of_the_changes("failed")), (1, 0));
+    let moved = command(&mut rig, move_to(300, 50));
+    assert!(matches!(moved, Some(Outcome::Rejected(Reason::Refused { .. }))), "{moved:?}");
+}
+
+#[test]
+fn a_homing_that_is_stopped_does_not_take_back_that_a_change_could_not_be_made() {
+    let mut rig = braking_for_a_change_that_could_not_be_made();
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.steps(5);
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the homing ended", 200, |rig| axis(rig).state == AxisState::NotHomed);
+    rig.steps(2);
+    assert_eq!(rig.edges(&of_the_changes("failed")), (1, 0));
+}
+
+#[test]
 fn a_change_beyond_the_axis_limits_is_rejected_and_the_move_it_came_with_is_refused() {
     let beyond_the_speed = i32::try_from(SPEED_MAX_MM).unwrap() + 1;
     let beyond_the_travel = TRAVEL_MM.max.unwrap() as i32 + 1;
@@ -1536,6 +1593,98 @@ fn a_stopped_move_doesnt_resume() {
     assert!(stopped_at < 300 * UU_PER_MM);
     rig.steps(200);
     assert_eq!(drive(&rig, |drive| drive.position_uu()), stopped_at);
+}
+
+/// Steps through many periods, in which the axis is to stay exactly where it stands.
+fn stays_where_it_stands(rig: &mut Rig, after: &str) {
+    let stands_at = drive(rig, |drive| drive.position_uu());
+    for _ in 0..200 {
+        rig.step();
+        assert_eq!(drive(rig, |drive| drive.position_uu()), stands_at, "{after}");
+    }
+}
+
+fn enable(rig: &mut Rig) {
+    assert_eq!(command(rig, AxisCommand::Enable), Some(Outcome::Applied));
+    rig.step_until("the power stage is on", 20, |rig| axis(rig).state != AxisState::Disabled);
+}
+
+#[test]
+fn a_move_cut_off_by_a_lost_power_stage_a_fault_or_a_disable_does_not_go_on_after_an_enable() {
+    type CutOff = (&'static str, fn(&mut Rig));
+    let cut_offs: [CutOff; 3] = [
+        ("a lost power stage", |rig| drive(rig, |drive| drive.drop_power())),
+        ("a fault", |rig| {
+            drive(rig, |drive| drive.inject_fault(0x21));
+            rig.steps(2);
+            assert_eq!(command(rig, AxisCommand::ResetFault), Some(Outcome::Applied));
+        }),
+        ("a disable", |rig| {
+            assert_eq!(command(rig, AxisCommand::Disable), Some(Outcome::Applied));
+        }),
+    ];
+    for keeps_reference in [false, true] {
+        for (what, cut_off) in cut_offs {
+            let setup = slide_setup(1)
+                .disable_while_moving(DisableWhileMoving::AtOnce)
+                .keeps_reference(keeps_reference);
+            let mut rig = started_with(config_set_up(SLIDE, setup), |_| ());
+            assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+            rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+            assert_eq!(command(&mut rig, move_to(300, 100)), Some(Outcome::Applied));
+            rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+            cut_off(&mut rig);
+            rig.step_until("the stage is off", 20, |rig| axis(rig).state == AxisState::Disabled);
+            assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
+            stays_where_it_stands(&mut rig, what);
+            assert!(drive(&rig, |drive| drive.powered()), "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_kept_reference_takes_the_next_move_after_a_move_was_cut_off() {
+    let mut rig = started_with(config_set_up(SLIDE, slide_setup(1).keeps_reference(true)), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(300, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    drive(&rig, |drive| drive.drop_power());
+    rig.steps(2);
+    enable(&mut rig);
+    stand_at(&mut rig, 20);
+}
+
+#[test]
+fn a_stopped_move_does_not_go_on_after_a_homing() {
+    let mut rig = moving();
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    stays_where_it_stands(&mut rig, "homing");
+    stand_at(&mut rig, 20);
+}
+
+#[test]
+fn a_set_point_an_earlier_program_left_in_the_drive_is_never_gone_to() {
+    let far = 300 * UU_PER_MM;
+    let mut rig = started(|drive| drive.leave_setpoint(far, 100_000, 500_000));
+    stays_where_it_stands(&mut rig, "the start");
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    stays_where_it_stands(&mut rig, "homing");
+}
+
+#[test]
+fn a_disable_and_an_enable_in_one_period_end_the_move_and_switch_the_stage_off_and_on() {
+    let setup = slide_setup(1).disable_while_moving(DisableWhileMoving::AtOnce);
+    let mut rig = started_with(config_set_up(SLIDE, setup), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(300, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    axis_rules::a_disable_and_an_enable_in_one_period_end_the_move(&mut rig, "Slide");
 }
 
 #[test]
@@ -1780,6 +1929,44 @@ fn a_stop_during_a_bus_failure_is_taken_and_the_first_resumed_exchange_carries_i
 }
 
 #[test]
+fn a_fault_reset_whose_first_exchange_failed_still_clears_the_fault() {
+    let mut rig = started(|_| ());
+    drive(&rig, |drive| drive.inject_fault(0x21));
+    rig.step();
+    let reset = rig.send("Slide", Value::AxisCommand(AxisCommand::ResetFault));
+    rig.step();
+    rig.sim.set_failing(true);
+    rig.steps(3);
+    rig.sim.set_failing(false);
+    rig.steps(3);
+    assert_eq!(rig.outcome(reset), Some(Outcome::Applied));
+    assert_ne!(axis(&rig).state, AxisState::Error);
+}
+
+#[test]
+fn a_function_blocks_command_that_would_move_the_axis_is_refused_while_the_exchange_fails() {
+    let mut config = devices(SLIDE);
+    let slide = config.axis("Slide");
+    let goes = config.virtual_signal("Goes", false).client_writable();
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let given = answers.clone();
+    config.on_cycle("Mover", move |io| {
+        if io.read(goes) {
+            let to = AxisCommand::MoveTo { position: 100.0, direction: None };
+            given.lock().unwrap().push(io.set(slide, to));
+        }
+    });
+    let mut rig = started_with(config, |_| ());
+    command(&mut rig, AxisCommand::Home);
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    rig.sim.set_failing(true);
+    rig.step();
+    rig.send("Goes", Value::Digital(true));
+    rig.step();
+    assert_eq!(*answers.lock().unwrap(), [Err(Reason::NotExchanging)]);
+}
+
+#[test]
 fn a_disable_during_a_bus_failure_is_taken_and_switches_the_stage_off_once_the_drive_reports() {
     let mut rig = started_with(devices(SLIDE), |_| ());
     rig.sim.set_failing(true);
@@ -1790,6 +1977,35 @@ fn a_disable_during_a_bus_failure_is_taken_and_switches_the_stage_off_once_the_d
     rig.steps(3);
     assert_eq!(rig.outcome(disable), Some(Outcome::Applied));
     assert!(!drive(&rig, |drive| drive.powered()));
+}
+
+// -- a disable while the axis moves --
+
+#[test]
+fn an_axis_that_does_not_slow_down_for_the_stop_before_a_disable_is_switched_off_all_the_same() {
+    let mut rig = moving();
+    // Halt is not defined for this option: the drive goes on.
+    drive(&rig, |drive| drive.store(0x605D, 0, &0i16.to_le_bytes()));
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    rig.step_until("the stage is off", 150, |rig| !drive(rig, |drive| drive.powered()));
+    assert!(axis(&rig).position < 300);
+}
+
+#[test]
+fn an_axis_that_slows_down_for_the_stop_before_a_disable_stays_powered_until_it_stands() {
+    let mut rig = homed();
+    let gentle = Given { rates: Some((100, 50)), ..move_to(400, 100) };
+    assert_eq!(command(&mut rig, gentle), Some(Outcome::Applied));
+    rig.step_until("the axis is at speed", 1000, |rig| axis(rig).speed == 100);
+    assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+    let mut braked = 0;
+    while axis(&rig).speed != 0 {
+        assert!(drive(&rig, |drive| drive.powered()), "switched off at {}", axis(&rig).speed);
+        rig.step();
+        braked += 1;
+    }
+    assert!(braked > 150, "it braked for {braked} periods only");
+    rig.step_until("the stage is off", 20, |rig| !drive(rig, |drive| drive.powered()));
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --
@@ -1892,6 +2108,20 @@ fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_s
     rig.step_until("the slide follows", 200, |rig| axis(rig).speed != 0);
     assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
     rig.step();
+    let image = rig.sim.outputs(DRIVE);
+    let deceleration = u32::from_le_bytes(image[14..18].try_into().unwrap());
+    assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
+}
+
+#[test]
+fn a_stop_during_homing_brakes_at_the_highest_acceleration_however_gentle_the_last_move_was() {
+    let mut rig = homed();
+    let gentle = Given { rates: Some((100, 10)), ..move_to(20, 100) };
+    assert_eq!(command(&mut rig, gentle), Some(Outcome::Applied));
+    rig.step_until("the gentle move ends", 1000, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the axis searches", 20, |rig| axis(rig).speed != 0);
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
     let image = rig.sim.outputs(DRIVE);
     let deceleration = u32::from_le_bytes(image[14..18].try_into().unwrap());
     assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
@@ -3427,6 +3657,34 @@ fn a_command_that_makes_the_axis_move_is_refused_while_the_actuator_is_not_confi
         assert!(refused_by_the_protection(&rig, moved), "{moving:?}: {moved:?}");
     }
     assert_eq!(command(&mut rig, AxisCommand::Disable), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_command_that_makes_the_axis_move_is_refused_while_the_actuator_is_told_to_lower() {
+    let mut rig = homed_under_the_press();
+    assert_eq!(lower_the_press(&mut rig), Some(Outcome::Applied));
+    // The press has not left its switch yet.
+    assert_eq!(rig.reading(PRESS_UP).value, Value::Digital(true));
+    for moving in [move_to(100, 100), AxisCommand::Home.into()] {
+        let moved = command(&mut rig, moving);
+        assert!(refused_by_the_protection(&rig, moved), "{moving:?}: {moved:?}");
+        assert!(why(moved).contains(PRESS_DOWN));
+    }
+    assert_eq!(rig.command(PRESS_DOWN, Value::Digital(false)), Some(Outcome::Applied));
+    stand_at(&mut rig, 100);
+}
+
+#[test]
+fn an_axis_that_moves_while_the_actuator_is_told_to_lower_is_stopped() {
+    let mut rig = homed_under_the_press();
+    assert_eq!(rig.command(BYPASS, Value::Digital(true)), Some(Outcome::Applied));
+    let far = PARTLY_UNDER_MM.start() - 1;
+    assert_eq!(command(&mut rig, move_to(far, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    assert_eq!(lower_the_press(&mut rig), Some(Outcome::Applied));
+    assert_eq!(rig.command(BYPASS, Value::Digital(false)), Some(Outcome::Applied));
+    rig.step_until("the axis stands", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert!(axis(&rig).position < far, "{}", axis(&rig).position);
 }
 
 #[test]

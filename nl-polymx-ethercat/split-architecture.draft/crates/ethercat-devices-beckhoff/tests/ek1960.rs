@@ -414,22 +414,40 @@ fn a_newer_stop_replaces_the_latched_values() {
 }
 
 #[test]
-fn a_trigger_low_from_the_first_exchange_records_no_stop() {
+fn a_trigger_low_from_the_first_exchange_raises_stop_and_latches_no_block() {
     let mut rig = started_on(SAFETY, |sim| sim.set_block(LIGHT_CURTAIN, SAFE, 0));
     rig.steps(3);
     assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(0, 0));
     assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
-    assert_eq!(rig.edges(STOP), (0, 0));
+    assert_eq!(rig.edges(STOP), (1, 0));
 }
 
 #[test]
-fn a_trigger_that_rises_or_stays_records_nothing() {
+fn an_active_low_trigger_stops_as_its_signal_falls_which_is_as_its_wire_rises() {
+    let trigger = "group = \"Safety\"\nstop_trigger = true\n";
+    let text = SAFETY.replace(trigger, &format!("{trigger}active_low = true\n"));
+    let mut rig = started_on(&text, |sim| sim.set_block(LIGHT_CURTAIN, SAFE, 0x0001));
+    rig.step();
+    assert!(digital(&rig, "SafetyActive"));
+    assert_eq!(rig.edges(STOP), (0, 0));
+    ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
+    rig.step();
+    assert!(!digital(&rig, "SafetyActive"));
+    assert_eq!(rig.edges(STOP), (1, 0));
+    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(SAFE, 0x0001));
+    ek1960(&rig, |sim| sim.set_input(TRIGGER, false));
+    rig.step();
+    assert_eq!(rig.edges(STOP), (1, 1));
+}
+
+#[test]
+fn a_trigger_that_rises_latches_no_block_and_clears_stop() {
     let mut rig = started_on(SAFETY, |_| ());
     rig.step();
     ek1960(&rig, |sim| sim.set_input(TRIGGER, true));
     rig.steps(2);
     assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
-    assert_eq!(rig.edges(STOP), (0, 0));
+    assert_eq!(rig.edges(STOP), (1, 1));
 }
 
 #[test]

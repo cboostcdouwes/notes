@@ -1,0 +1,124 @@
+syntax = "proto3";
+
+package Bus;
+
+// Read services do not require registration. Every mutation, Heartbeat, Release,
+// and Close requires x-api-semver, x-session-id, x-server-boot-id and
+// x-session-generation. OpenSession requires version and session id only.
+service Bus {
+  rpc GetStatus (Empty) returns (Status) {}
+  rpc WatchStatus (Empty) returns (stream Status) {}
+  rpc GetSessions (Empty) returns (Sessions) {}
+  // Renews a monotonic lease. Python renews automatically; this proves connection
+  // liveness, not application progress. Reads never renew.
+  rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse) {}
+  // Release and Close invalidate the generation without changing desired outputs.
+  // Retrying an already closed generation is an idempotent no-op.
+  rpc Release (Empty) returns (ReleaseResponse) {}
+  // Read-only compatibility discovery; mutations enforce compatibility independently.
+  rpc Hello (HelloRequest) returns (HelloResponse) {}
+  // Explicit registration, bounded by server capacity and an idle TTL.
+  rpc OpenSession (HelloRequest) returns (OpenSessionResponse) {}
+  rpc Close (Empty) returns (ReleaseResponse) {}
+  // Explicitly clears the supervision-output latch after recovery. Requires registered
+  // metadata; does not acknowledge fault history, claim outputs, or renew the lease.
+  // FAILED_PRECONDITION while recovery is incomplete or reporting has a gap.
+  rpc ResetHealth (Empty) returns (Empty) {}
+}
+
+message OwnedOutput {
+  uint32 device = 1;
+  uint32 channel = 2;
+}
+
+message Session {
+  string id = 1;
+  reserved 2;
+  reserved "age_cycles";
+  uint64 age_ms = 4;
+  uint64 generation = 5;
+  repeated OwnedOutput owns = 3;
+}
+
+message Sessions {
+  repeated Session sessions = 1;
+  reserved 2, 3;
+  reserved "timeout_cycles", "closest_margin_cycles";
+  uint64 lease_ms = 4;
+  optional uint64 closest_margin_ms = 5;
+
+}
+
+message ReleaseResponse {
+  repeated OwnedOutput released = 1;
+  string boot_id = 2;
+  uint64 generation = 3;
+  uint64 ownership_revision = 4;
+}
+
+message HeartbeatRequest {
+  repeated OwnedOutput holding = 1;
+}
+
+message HeartbeatResponse {
+  // True when this registered generation owns outputs; an expired token is an RPC error.
+  bool renewed = 1;
+  repeated OwnedOutput owns = 2;
+  reserved 3;
+  reserved "timeout_cycles";
+  uint32 cycle_period_us = 4;
+  repeated OwnedOutput not_yours = 5;
+  repeated OwnedOutput unclaimed = 6;
+  string boot_id = 7;
+  uint64 generation = 8;
+  uint64 ownership_revision = 9;
+  // Negotiated monotonic lease; independent of cycle_period_us.
+  uint64 lease_ms = 10;
+  // Desired-image acceptance and successful exchange are separate evidence.
+  // Neither value is physical actuation confirmation.
+  uint64 desired_output_revision = 11;
+  uint64 transmitted_output_revision = 12;
+}
+
+message HelloRequest {
+  reserved 1;
+  reserved "api_version";
+  // Canonical semantic API version, independent of package version.
+  string api_semver = 4;
+  string client_version = 2;
+  string client_name = 3;
+}
+
+message HelloResponse {
+  bool compatible = 1;
+  string detail = 2;
+  reserved 3;
+  reserved "api_version";
+  string api_semver = 6;
+  string boot_id = 7;
+  uint64 lease_ms = 8;
+  string server_version = 4;
+  string machine = 5;
+}
+
+message Status {
+  uint64 cycle = 1;
+  uint32 cycle_period_us = 2;
+  uint32 tick_cycles = 3;
+  uint32 consecutive_faults = 4;
+  uint64 total_faults = 5;
+  uint64 overruns = 6;
+}
+
+message Empty {
+
+}
+
+message OpenSessionResponse {
+  string boot_id = 1;
+  uint64 generation = 2;
+  uint64 lease_ms = 3;
+  uint64 ownership_revision = 4;
+  string api_semver = 5;
+  string session_id = 6;
+}

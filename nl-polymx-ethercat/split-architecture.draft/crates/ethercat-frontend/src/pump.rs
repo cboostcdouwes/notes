@@ -4,7 +4,7 @@ use crate::client::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine
 use crate::targets::FrontTarget;
 use ethercat_port::{
     Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason,
-    State, TargetId, TargetInfo, Updates, Value, bus_target,
+    State, TargetId, TargetInfo, Updates, Value, Waited, bus_target,
 };
 use std::collections::HashMap;
 use std::io;
@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::Notify;
 
 pub(crate) type ClientId = u64;
+/// The place of an abstraction among the front end's own targets, and what a command gives it.
+pub(crate) type ToAbstraction = (usize, Value);
 type Mail = tokio::sync::mpsc::Sender<Message>;
 
 pub(crate) enum Request {
@@ -34,8 +36,8 @@ struct Whole {
     /// The first rejection among the parts, with its place in the client's call.
     rejected: Option<(Outcome, usize)>,
     client: ClientId,
-    /// The abstraction the command was for, if it was for one.
-    front: Option<usize>,
+    /// The abstraction the command was for and what it was given, if it was for one.
+    front: Option<ToAbstraction>,
 }
 
 /// The port's one way in.
@@ -89,19 +91,20 @@ impl Shared {
         }
     }
 
-    /// The machine's commands for a command to `target`, and the abstraction it was for.
+    /// The machine's commands for a command to `target`, and the abstraction it was for with
+    /// what it was given.
     pub(crate) fn parts(
         &self,
         target: TargetId,
         value: Value,
-    ) -> Result<(Vec<(TargetId, Value)>, Option<usize>), Reason> {
+    ) -> Result<(Vec<(TargetId, Value)>, Option<ToAbstraction>), Reason> {
         if self.of_the_machine(target) {
             return Ok((vec![(target, value)], None));
         }
         let front = self.front(target).ok_or(Reason::UnknownTarget)?;
         let parts = self.targets[front].commands(value, &self.state().readings, &self.machine)?;
         match parts.iter().all(|(part, _)| self.of_the_machine(*part)) {
-            true => Ok((parts, Some(front))),
+            true => Ok((parts, Some((front, value)))),
             false => Err(Reason::UnknownTarget),
         }
     }
@@ -112,7 +115,7 @@ impl Shared {
         &self,
         client: ClientId,
         parts: &[(TargetId, Value)],
-        front: Option<usize>,
+        front: Option<ToAbstraction>,
         requests: &Sender<Request>,
     ) -> Option<CommandId> {
         let mut sending = self.sending.lock().expect("no holder panics");
@@ -155,6 +158,9 @@ pub enum StartError {
     /// What the abstractions say they are made of does not fit the machine's targets.
     #[error("the abstractions do not fit the machine: {}", .0.join("; "))]
     MadeOf(Vec<String>),
+    /// Abstractions that have the name of another target.
+    #[error("the names are taken already: {}", .0.join(", "))]
+    NameTaken(Vec<String>),
     #[error("the pump thread did not start: {0}")]
     Thread(#[from] io::Error),
 }
@@ -163,7 +169,13 @@ pub enum StartError {
 /// target an abstraction is made of described as a part of it.
 fn with_abstractions(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<Description, StartError> {
     let mut described = machine.clone();
-    described.targets.extend(targets.iter().map(|target| target.info(machine)));
+    let mut taken = Vec::new();
+    for info in targets.iter().map(|target| target.info(machine)) {
+        if described.target(&info.name).is_some() {
+            taken.push(info.name.clone());
+        }
+        described.targets.push(info);
+    }
     let mut problems = Vec::new();
     for (index, target) in targets.iter().enumerate() {
         let whole = machine.targets.len() + index;
@@ -189,9 +201,10 @@ fn with_abstractions(machine: &Description, targets: &[Box<dyn FrontTarget>]) ->
             }
         }
     }
-    match problems.is_empty() {
-        true => Ok(described),
-        false => Err(StartError::MadeOf(problems)),
+    match (problems.is_empty(), taken.is_empty()) {
+        (false, _) => Err(StartError::MadeOf(problems)),
+        (true, false) => Err(StartError::NameTaken(taken)),
+        (true, true) => Ok(described),
     }
 }
 
@@ -285,8 +298,29 @@ struct Follow {
     client: ClientId,
     /// The fewest periods between two readings it is told; 0 and 1 are every change.
     apart: u64,
-    /// The value it was told last, and in which period.
-    told: (Value, u64),
+    /// The reading it was told last, and in which period.
+    told: (Reading, u64),
+    /// The period of the first reading it was told, which holds every change up to it.
+    from: u64,
+}
+
+impl Follow {
+    fn every_change(apart: u64) -> bool {
+        apart <= 1
+    }
+}
+
+/// Whether two readings tell a follower something different: another value, or one that is
+/// known where the other was not.
+fn differs(reading: Reading, told: Reading) -> bool {
+    reading.value != told.value || reading.fresh_at.is_some() != told.fresh_at.is_some()
+}
+
+/// How often a command that waits for room is looked at while the cycle publishes nothing: a
+/// part of the time it may wait, and not without a pause.
+fn looked_at_every(queue_wait: Duration) -> Duration {
+    const SHORTEST: Duration = Duration::from_millis(10);
+    (queue_wait / 4).max(SHORTEST)
 }
 
 struct Pump {
@@ -299,11 +333,36 @@ struct Pump {
     dropped_changes: DroppedChanges,
 }
 
+/// Tells every client that the front end has ended when it is dropped, so also when the pump
+/// thread ends on a mistake in its code or an abstraction's: a command given after that would
+/// be carried out without anyone hearing of it.
+struct EndTold(Arc<Shared>);
+
+impl Drop for EndTold {
+    fn drop(&mut self) {
+        self.0.ended.store(true, Ordering::Relaxed);
+        self.0.room.notify_waiters();
+    }
+}
+
 impl Pump {
     fn run(mut self, mut updates: Updates, requested: Receiver<Request>) {
-        while let Some(update) = updates.wait() {
+        // Dropped before the clients' mail is, so no client whose messages have ended gives a
+        // command yet.
+        let _end_told = EndTold(self.shared.clone());
+        let look = looked_at_every(self.shared.limits.queue_wait);
+        loop {
+            let update = match updates.wait_at_most(look) {
+                Waited::Update(update) => update,
+                Waited::Nothing => {
+                    // No room was made, but a command may have waited for as long as it may.
+                    self.shared.room.notify_waiters();
+                    continue;
+                }
+                Waited::Ended => break,
+            };
             let state = Arc::new(update.state.clone());
-            *self.shared.state.lock().expect("no holder panics") = state.clone();
+            let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
             let (now, readings) = (state.period, &state.readings);
             if let Some(dropped) = self.dropped_changes.to_tell(update.events_lost, Instant::now()) {
                 log::warn!(
@@ -315,7 +374,7 @@ impl Pump {
             // connected before it gives a command, so whoever an outcome among these events is
             // for is known by now.
             for request in requested.try_iter() {
-                self.request(request, readings, now);
+                self.request(request, &before, &state);
             }
             for event in update.events {
                 match event {
@@ -323,7 +382,9 @@ impl Pump {
                     // Every change the port reports reaches those who asked for every change,
                     // also one that a later change in the same state has undone.
                     Event::Changed { target, value, period, .. } => {
-                        let reading = Reading { value, fresh_at: readings[usize::from(target)].fresh_at };
+                        // No fresher than the period it came in, also where it is told later.
+                        let fresh_at = readings[usize::from(target)].fresh_at.map(|fresh_at| fresh_at.min(period));
+                        let reading = Reading { value, fresh_at };
                         self.tell(target, reading, period, true);
                     }
                     _ => {}
@@ -345,8 +406,6 @@ impl Pump {
             // The cycle took what was queued before it published this state.
             self.shared.room.notify_waiters();
         }
-        self.shared.ended.store(true, Ordering::Relaxed);
-        self.shared.room.notify_waiters();
     }
 
     /// A client whose mail is full has stopped reading: it is disconnected, which ends its
@@ -373,10 +432,10 @@ impl Pump {
         let mut due = Vec::new();
         for follow in &mut self.follows[usize::from(target)] {
             let (told, at) = follow.told;
-            let every_change = follow.apart <= 1;
-            let now = if reported { every_change } else { period >= at + follow.apart.max(1) };
-            if now && reading.value != told {
-                follow.told = (reading.value, period);
+            let every_change = Follow::every_change(follow.apart);
+            let now = if reported { every_change && period > follow.from } else { period >= at.saturating_add(follow.apart.max(1)) };
+            if now && differs(reading, told) {
+                follow.told = (reading, period);
                 due.push(follow.client);
             }
         }
@@ -385,7 +444,9 @@ impl Pump {
         }
     }
 
-    fn request(&mut self, request: Request, readings: &[Reading], now: u64) {
+    /// Carries out what a client asked for. The changes that came with the state `present`
+    /// have not been told yet, and were made after the state `before`.
+    fn request(&mut self, request: Request, before: &State, present: &State) {
         match request {
             Request::Connect(client, mail, disconnected) => {
                 self.clients.insert(client, (mail, disconnected));
@@ -393,11 +454,17 @@ impl Pump {
             Request::Disconnect(client) => self.disconnect(client),
             Request::Follow(client, target, apart) => {
                 // A target nobody has is followed by nobody.
-                let Some(reading) = self.shared.reading(target, readings) else { return };
-                self.send(client, Message::Reading { target, reading, period: now });
+                // Who follows every change is told those that came with this state after this,
+                // so it starts from the reading before them, where one was published.
+                let from = match Follow::every_change(apart) && before.period > 0 {
+                    true => before,
+                    false => present,
+                };
+                let Some(reading) = self.shared.reading(target, &from.readings) else { return };
+                self.send(client, Message::Reading { target, reading, period: from.period });
                 let follows = &mut self.follows[usize::from(target)];
                 follows.retain(|follow| follow.client != client);
-                follows.push(Follow { client, apart, told: (reading.value, now) });
+                follows.push(Follow { client, apart, told: (reading, from.period), from: from.period });
             }
             Request::Unfollow(client, target) => {
                 if let Some(of) = self.follows.get_mut(usize::from(target)) {
@@ -405,7 +472,7 @@ impl Pump {
                 }
             }
             Request::Applied(client, id) => {
-                let applied = Message::Outcome { id, outcome: Outcome::Applied, period: now, rejected_command: None };
+                let applied = Message::Outcome { id, outcome: Outcome::Applied, period: present.period, rejected_command: None };
                 self.send(client, applied)
             }
         }
@@ -426,11 +493,8 @@ impl Pump {
         }
         let whole = wholes.remove(&of).expect("just seen");
         drop(wholes);
-        let applied = |(_, outcome): &(TargetId, Outcome)| *outcome == Outcome::Applied;
-        if let (Some(front), Some(_)) = (whole.front, whole.rejected)
-            && whole.parts.iter().any(applied)
-        {
-            self.to_send.extend(self.shared.targets[front].after_a_rejection(&whole.parts));
+        if let (Some((front, value)), Some(_)) = (whole.front, whole.rejected) {
+            self.to_send.extend(self.shared.targets[front].after_a_rejection(value, &whole.parts));
         }
         let (outcome, rejected_command) = match whole.rejected {
             Some((rejection, place)) => (rejection, Some(place)),

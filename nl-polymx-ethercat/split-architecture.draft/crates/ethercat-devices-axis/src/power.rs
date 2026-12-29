@@ -15,6 +15,10 @@ pub(crate) struct PowerStage {
     /// The drive has reached Operation Enabled, as its driver reads that off the drive's state.
     /// From then on a stage that is not on is a loss.
     pub(crate) operational: bool,
+    /// The stage was switched off while the drive had it on, and the drive has not shown it off
+    /// since. Until then it is not switched on again, so that an `Enable` right behind a
+    /// `Disable` does not leave it on and whatever ran under way.
+    going_off: bool,
     /// The stage went off without a `Disable` or a fault and no `Enable` came since.
     pub(crate) power_lost: bool,
     /// The drive did not switch the stage on in time and no `Enable` came since.
@@ -22,13 +26,20 @@ pub(crate) struct PowerStage {
     /// The drive stayed in its fault for as long as a reset is sent, and no reset or `Enable`
     /// came since.
     reset_not_taken: bool,
-    /// A Fault Reset asked for by a reset command and not ended yet, with the periods it has been
-    /// sent for. It waits for the fault state while the drive still reacts to the fault, and
-    /// for nothing else: it never goes to a later fault.
-    reset_sent: Option<u32>,
-    /// The longest a reset is sent, in periods of the machine's cycle: the time a drive gets to
-    /// answer a step of a command.
+    /// A Fault Reset asked for by a reset command and not ended yet. It waits for the fault
+    /// state while the drive still reacts to the fault, and for nothing else: it never goes to a
+    /// later fault.
+    reset: Option<Reset>,
+    /// The longest a reset waits and the longest it is sent, in periods of the machine's cycle:
+    /// the time a drive gets to answer a step of a command.
     reset_periods: u32,
+}
+
+/// The periods a Fault Reset waited for the fault state, and those it was sent for.
+#[derive(Debug, Clone, Copy, Default)]
+struct Reset {
+    waited: u32,
+    sent: u32,
 }
 
 impl PowerStage {
@@ -37,10 +48,11 @@ impl PowerStage {
         PowerStage {
             enabled: false,
             operational: false,
+            going_off: false,
             power_lost: false,
             enable_not_taken: false,
             reset_not_taken: false,
-            reset_sent: None,
+            reset: None,
             reset_periods: periods(COMMAND_DEADLINE, period),
         }
     }
@@ -63,6 +75,11 @@ impl PowerStage {
         self.enable_not_taken || self.reset_not_taken
     }
 
+    /// Whether the drive is to be walked up to Operation Enabled and held there now.
+    pub(crate) fn to_be_on(&self) -> bool {
+        self.enabled && !self.going_off
+    }
+
     /// Whether the stage is to be on and has not come on yet.
     pub(crate) fn coming_on(&self) -> bool {
         self.enabled && !self.operational
@@ -78,6 +95,7 @@ impl PowerStage {
     /// The stage is off, asked for or not; it comes back on only through `enable`.
     // Provisional name.
     pub(crate) fn off(&mut self) {
+        self.going_off |= self.operational;
         self.enabled = false;
         self.operational = false;
     }
@@ -88,10 +106,10 @@ impl PowerStage {
         if !faulted {
             return Err(AxisRefusal::NotFaulted);
         }
-        if speed != 0 || self.reset_sent.is_some() {
+        if speed != 0 || self.reset.is_some() {
             return Err(AxisRefusal::Busy);
         }
-        self.reset_sent = Some(0);
+        self.reset = Some(Reset::default());
         self.reset_not_taken = false;
         Ok(())
     }
@@ -104,25 +122,26 @@ impl PowerStage {
     /// then, so one period of it is not always seen (an ECOMODUL cleared its fault on 2 of 14
     /// resets of one 10 ms period; `ecomodul::sim` has the measurement). A drive that stays in
     /// its fault for as long as a step of a command may take has not taken the reset: the bit
-    /// is cleared, and that is told until the next reset or `Enable`.
+    /// is cleared, and that is told until the next reset or `Enable`. So has one that goes on
+    /// reacting to its fault for as long; an ECOMODUL can be set to stay there (0x21F2, manual
+    /// 5.1.8).
     // Provisional name.
     pub(crate) fn send_reset(&mut self, state: Option<DriveState>) -> bool {
-        let Some(sent) = self.reset_sent else {
+        let Some(reset) = &mut self.reset else {
             return false;
         };
         match state {
-            Some(DriveState::FaultReactionActive) => false,
-            Some(DriveState::Fault) if sent < self.reset_periods => {
-                self.reset_sent = Some(sent + 1);
-                true
-            }
-            Some(DriveState::Fault) => {
-                self.reset_sent = None;
-                self.reset_not_taken = true;
+            Some(DriveState::FaultReactionActive) if reset.waited < self.reset_periods => {
+                reset.waited += 1;
                 false
             }
+            Some(DriveState::Fault) if reset.sent < self.reset_periods => {
+                reset.sent += 1;
+                true
+            }
             _ => {
-                self.reset_sent = None;
+                self.reset = None;
+                self.reset_not_taken = state.is_some_and(DriveState::is_fault);
                 false
             }
         }
@@ -131,7 +150,7 @@ impl PowerStage {
     /// Whether Fault Reset went out in the last period that had inputs: what a period without
     /// fresh inputs repeats, so that the bit does not fall and rise again under a reset.
     pub(crate) fn reset_under_way(&self) -> bool {
-        self.reset_sent.is_some_and(|sent| sent > 0)
+        self.reset.is_some_and(|reset| reset.sent > 0)
     }
 
     /// Takes what the drive's state says: whether it reports a `fault`, and whether its stage
@@ -144,6 +163,7 @@ impl PowerStage {
         if fault || lost {
             self.off();
         }
+        self.going_off &= on;
         fault || lost
     }
 }
@@ -225,6 +245,19 @@ mod tests {
     }
 
     #[test]
+    fn a_stage_switched_off_and_on_again_at_once_is_off_until_the_drive_has_shown_it_off() {
+        let mut power = on();
+        power.off();
+        power.enable(false).unwrap();
+        assert!(!power.to_be_on());
+        power.observe(false, true);
+        assert!(!power.to_be_on());
+        power.observe(false, false);
+        assert!(power.to_be_on());
+        assert!(!power.power_lost);
+    }
+
+    #[test]
     fn a_reset_needs_a_fault_the_drive_reports() {
         assert_eq!(on().reset_fault(false, 0), Err(AxisRefusal::NotFaulted));
     }
@@ -263,6 +296,18 @@ mod tests {
         power.reset_fault(true, 0).unwrap();
         assert!(!power.send_reset(Some(DriveState::FaultReactionActive)));
         assert!(!power.reset_under_way());
+        assert!(power.send_reset(FAULT));
+    }
+
+    #[test]
+    fn a_drive_that_never_ends_its_reaction_to_the_fault_did_not_take_the_reset() {
+        let reacting = Some(DriveState::FaultReactionActive);
+        let mut power = off();
+        power.reset_fault(true, 0).unwrap();
+        assert!((0..=longest_reset()).all(|_| !power.send_reset(reacting)));
+        assert!(power.command_not_taken());
+        // The next one is taken, and goes to the fault state once the drive shows it.
+        power.reset_fault(true, 0).unwrap();
         assert!(power.send_reset(FAULT));
     }
 

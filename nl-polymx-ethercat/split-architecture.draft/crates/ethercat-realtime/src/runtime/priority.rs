@@ -206,7 +206,10 @@ pub(crate) fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
 mod tests {
     use super::{setup_thread, spawn_realtime};
     #[cfg(target_os = "linux")]
-    use super::{ThreadStat, found_realtime, runs_realtime, thread_stat, threads_of_this_process};
+    use super::{
+        BETWEEN_LOOKS, LOOKS_FOR_A_THREAD, ThreadStat, found_realtime, runs_realtime, thread_stat,
+        threads_of_this_process,
+    };
     use crate::RealtimeConfig;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -398,9 +401,17 @@ mod tests {
     fn what_proc_tells_of_a_thread_of_this_process_is_what_the_thread_reads_itself() {
         let name = "proc-reads-me";
         let (own, told) = while_a_thread_lives(name, |own| {
-            let threads = threads_of_this_process().unwrap();
-            let stats: Vec<ThreadStat> = threads.iter().map(|stat| thread_stat(stat).unwrap()).collect();
-            let told = stats.into_iter().find(|thread| thread.name == name);
+            // A listing taken while other tests' threads end can miss one, so it is looked
+            // through again, as often as the start does.
+            let told = (0..LOOKS_FOR_A_THREAD).find_map(|_| {
+                let threads = threads_of_this_process().unwrap();
+                let mut stats = threads.iter().map(|stat| thread_stat(stat).unwrap());
+                let told = stats.find(|thread| thread.name == name);
+                told.or_else(|| {
+                    std::thread::sleep(BETWEEN_LOOKS);
+                    None
+                })
+            });
             (own, told.expect("the thread is listed under its name"))
         });
         let default = ThreadSchedulePolicy::Normal(NormalThreadSchedulePolicy::Other);

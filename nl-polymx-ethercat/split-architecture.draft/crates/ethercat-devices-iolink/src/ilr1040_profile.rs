@@ -18,7 +18,7 @@
 //!   scale octet;
 //! - the two switching signals against the sensor's own switching outputs;
 //! - `below_range` and `above_range` with nothing, or something too near, in front of the
-//!   sensor: [`Ilr1040`](crate::Ilr1040) reads a very large distance there.
+//!   sensor: [`Ilr1040`](crate::Ilr1040) reads no distance there, without telling why.
 //!
 //! The profile's unit of the measurement is in the sensor's description, which is not at hand,
 //! so the model states none. The two bits of output process data the ILR1040's settings

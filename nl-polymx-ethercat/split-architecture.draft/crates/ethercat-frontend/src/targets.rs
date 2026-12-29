@@ -38,10 +38,10 @@ pub trait FrontTarget: Send + Sync {
         machine: &Description,
     ) -> Result<Vec<(TargetId, Value)>, Reason>;
 
-    /// What is sent when one of those commands was rejected and another was applied; `parts`
-    /// are their targets with the outcome of each. It is sent a moment later, as commands like
-    /// any other.
-    fn after_a_rejection(&self, _parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
+    /// What is sent when one of the commands that `value` became was rejected; `parts` are
+    /// their targets with the outcome of each, those after the first rejection among them,
+    /// which did not reach their targets. It is sent a moment later, as commands like any other.
+    fn after_a_rejection(&self, _value: Value, _parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
         Vec::new()
     }
 

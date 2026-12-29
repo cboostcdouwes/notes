@@ -5,7 +5,8 @@
 
 use ethercat_port::{BlockStatus, Reason, TargetKind, Value};
 use ethercat_realtime::{
-    Binder, Device, Entry as SignalEntry, Factory, Identity, DeviceIo, Local, Moment, Startup,
+    Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment,
+    Startup, TargetSetup,
 };
 use log::info;
 
@@ -32,8 +33,8 @@ pub(crate) const TX_PDO_ASSIGNMENT: u16 = 0x1C13;
 const MAX_INPUT_CHANNELS: usize = u64::BITS as usize;
 const MAX_OUTPUT_CHANNELS: usize = u32::BITS as usize;
 
-/// The device's condition raised in the period the stop trigger falls, cleared when it is high
-/// again.
+/// The device's condition raised while the stop trigger is low, also where it is so from the
+/// first exchange on.
 const STOP: &str = "stop";
 /// The part of a block that holds the block as it was in the period the stop trigger last fell,
 /// named `<block>.at_stop`: what to read to find the cause of a stop. Every block has one on a
@@ -202,12 +203,6 @@ fn resolve_blocks(inputs: &[Entry], blocks: &[BlockSpec]) -> Result<Vec<(Field, 
         })
         .collect()
 }
-
-/// The trigger's level before the first exchange: neither high nor low, so a trigger that is
-/// low from the start records no stop.
-const TRIGGER_UNSEEN: u8 = 0;
-const TRIGGER_LOW: u8 = 1;
-const TRIGGER_HIGH: u8 = 2;
 
 /// The field `object`'s one packed entry occupies in the image `pdos` describe, or `None` if
 /// the project does not map it.
@@ -388,7 +383,8 @@ pub struct Ek1960Wiring {
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub output: bool,
     /// Inputs only, at most one per device: the input whose fall marks the period every
-    /// block's `at_stop` part is latched in. 0.0.5's `[safety] trigger`.
+    /// block's `at_stop` part is latched in: the fall of the level as the machine reads it, so
+    /// of an `active_low` input the rise of its wire. 0.0.5's `[safety] trigger`.
     #[cfg_attr(feature = "machine-file", serde(default))]
     pub stop_trigger: bool,
     pub state: Option<EntryAddress>,
@@ -411,6 +407,8 @@ enum Wired {
 struct Trigger {
     /// The trigger's channel among the standard inputs.
     channel: usize,
+    /// The machine reads the channel inverted.
+    inverted: bool,
 }
 
 /// Every EK1960 the profile names.
@@ -499,7 +497,7 @@ impl Factory for Ek1960Factory {
             block_fields: Vec::new(),
             mapped: (0, 0),
             sizes: (0, 0),
-            trigger_level: TRIGGER_UNSEEN,
+            trigger_was_high: None,
             output_levels: 0,
         }))
     }
@@ -548,7 +546,7 @@ fn bind_signal(
             } else {
                 binder.target(entry, TargetKind::DigitalIn, Value::Digital(false))?;
                 wired.push(Wired::Input { channel });
-                Ok(wiring.stop_trigger.then_some(Trigger { channel }))
+                Ok(wiring.stop_trigger.then_some(Trigger { channel, inverted: false }))
             }
         }
         (None, Some(state), Some(diag)) => {
@@ -603,8 +601,9 @@ struct Ek1960 {
     /// Bytes `(inputs, outputs)` the ring granted at [`Moment::BeforeSafeOp`], at least
     /// `mapped`.
     sizes: (usize, usize),
-    /// The trigger's level in the last exchange: `TRIGGER_UNSEEN`, `_LOW` or `_HIGH`.
-    trigger_level: u8,
+    /// Whether the trigger was high in the last exchange, as the machine reads it. `None`
+    /// before the first one: a trigger that is low from the start marks no fall.
+    trigger_was_high: Option<bool>,
     /// The commanded output levels, bit N being channel N.
     output_levels: u32,
 }
@@ -637,25 +636,33 @@ impl Ek1960 {
         Ok(())
     }
 
-    /// Records the trigger's level in this exchange and sets the stop condition: raised in the
-    /// period it falls, cleared while it is high. True when it fell in this exchange.
+    /// Records the trigger's level in this exchange and sets the stop condition: raised while
+    /// it is low. True when it fell in this exchange.
     fn trigger_fell(&mut self, levels: u64, io: &mut DeviceIo) -> bool {
         let (Some(trigger), Some(stop)) = (self.trigger, self.stop) else {
             return false;
         };
-        let high = levels.checked_shr(trigger.channel as u32).unwrap_or(0) & 1 != 0;
-        let level = if high { TRIGGER_HIGH } else { TRIGGER_LOW };
-        let fell = std::mem::replace(&mut self.trigger_level, level) == TRIGGER_HIGH && !high;
-        if fell {
-            io.raise(stop);
-        } else if high {
-            io.clear(stop);
+        let wire = levels.checked_shr(trigger.channel as u32).unwrap_or(0) & 1 != 0;
+        let high = wire != trigger.inverted;
+        match high {
+            true => io.clear(stop),
+            false => io.raise(stop),
         }
-        fell
+        self.trigger_was_high.replace(high) == Some(true) && !high
     }
 }
 
 impl Device for Ek1960 {
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
+        if let (Some(Wired::Input { channel }), Some(trigger)) =
+            (self.wired.get(usize::from(target)), &mut self.trigger)
+            && *channel == trigger.channel
+        {
+            trigger.inverted = setup.inverted;
+        }
+        Ok(Capabilities::default())
+    }
+
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
         match moment {
             Moment::PreOp => {

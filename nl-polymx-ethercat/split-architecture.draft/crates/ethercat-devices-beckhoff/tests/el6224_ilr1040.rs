@@ -324,13 +324,32 @@ fn each_populated_port_is_given_the_sensors_settings_and_the_others_none() {
 }
 
 #[test]
-fn a_master_without_sensors_writes_nothing_and_starts() {
+fn a_master_without_sensors_starts_whichever_process_data_it_assigns_at_power_on() {
     let (devices, _) = DISTANCE.split_once("sensors = [").unwrap();
     let machine = format!("{devices}sensors = []\n");
-    let mut rig = Rig::new(config(&machine, &families()), ring_with(ilr1040s(0)));
+    let every_ports: Vec<u16> = (0x1A00..0x1A04).chain([0x1A80]).collect();
+    for at_power_on in [vec![0x1A80], every_ports] {
+        let mut master = ilr1040s(0);
+        master.assign_at_power_on(&at_power_on);
+        let mut rig = Rig::new(config(&machine, &families()), ring_with(master));
+        rig.step();
+        assert_eq!(rig.sim.exchanges(), 1, "{at_power_on:x?}");
+    }
+}
+
+#[test]
+fn a_distance_the_sensor_sends_a_substitute_value_for_is_none() {
+    let mut rig = started();
+    // The sensor's manual, page 5: below its range, above it, and no measurement data.
+    for substitute in [-2_147_483_640, 2_147_483_640, 2_147_483_644] {
+        set_sensor(&rig, 0, substitute, quality_bits(2));
+        rig.step();
+        assert_eq!(measurement(&rig, SIGNALS[0]), None, "{substitute}");
+        assert_eq!(number(&rig, QUALITIES[0]), 2);
+    }
+    set_sensor(&rig, 0, -1234, quality_bits(2));
     rig.step();
-    assert!(rig.sim.sdo_writes().is_empty());
-    assert_eq!(rig.sim.exchanges(), 1);
+    assert_eq!(measurement(&rig, SIGNALS[0]), Some(-1234.0));
 }
 
 #[test]

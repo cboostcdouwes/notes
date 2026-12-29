@@ -2,6 +2,8 @@
 
 ## Problem
 
+Confirmed by the user: 2026-12-29
+
 While the server runs, control of the machine can be lost for longer than a moment: the ring stops answering, a
 terminal drops off it, or the server or its PC stalls. The machine must then end in a state its builder chose, the
 same way whatever the cause, and nothing may move or switch on when control returns until it is commanded anew. It
@@ -54,22 +56,272 @@ reached and left has to fit machines other than PolyMX. A client that goes quiet
 |---|---|---|---|---|---|
 | R1 | Whatever the cause, a lasting loss of control ends in the same behaviour | Someone at the machine or writing a client cannot predict it otherwise ("principle of least surprise") | user, 2026-12-29 | must | no |
 | R2 | An axis does not go on moving through a lasting loss of control | The sled finished a move with the flipper unconfirmed (review, finding 1) | review / 0.0.5 | must | no |
-| R3 | When control returns, no output switches on and no axis moves until a new command for it | Someone repairing the fault would be surprised by, say, the flipper moving: "an acklowledge moving an output (like the flipper) would probably be surprising to users repairing the fault" | user, 2026-12-29 | must | yes |
-| R4 | A held plate is not dropped by the reaction itself where that can be avoided | "an abandoned vacuum holds a plate" | 0.0.5, `machine.toml` (agent-assisted comment) | should | no |
+| R3 | When control returns, no output switches on and no axis moves on account of an old command. A function block that acts by itself may go on ("Blocks may go on", round 1) | Someone repairing the fault would be surprised by, say, the flipper moving: "an acklowledge moving an output (like the flipper) would probably be surprising to users repairing the fault" | user, 2026-12-29 | must | yes |
+| R4 | The reaction does not drop a held plate | A dropped plate breaks and is in the way. On PolyMX a plate drops only when a release valve opens: "Dropping a plate needs an open release valve" | user, 2026-12-29 | should | no |
 | R5 | A client and a person can tell what was lost and what has to be done to go on | The user saw an active link and asked whether the rejections were expected; "not a hard requirement, but nice to have" | user, 2026-12-29 | could | yes |
-| R6 | What each output and axis does is the machine's to state | Machines differ; a vacuum holds, a valve closes | 0.0.5 / draft | should | no |
-| R7 | A short disturbance the devices ride out by themselves changes nothing | One lost frame would stop production | inferred, 0.0.5's 100 ms | must | no |
+| R6 | What each output and axis does is the machine's to state | PolyMX's vision lights are darkest at full voltage; "It would be nice if the builder could choose" | user, round 1 | could | yes |
+| R7 | A disturbance shorter than the devices ride out by themselves (at most 100 ms on the EL2008) changes nothing | One lost frame would stop production | user, round 1 | must | yes |
 | R8 | Other failures can be added later without a new mechanism | "a more general fallback mechanism" | user, 2026-12-29 | should | no |
+| R9 | Something else in the server can bring the machine into the same state on purpose | "It may be nice to be able to command a fallback condition, such as from the heartbeat function." | user, 2026-12-29 | could | yes |
+| R10 | What a device does while it hears nothing, a drive included, agrees with what the builder chose for it | The server cannot act on a silent ring; "it may be nice to configure the watchdog fallback for terminals if that is possible"; "I believe a drive can state the fallback condition, it should probably be configurable" | user, 2026-12-29 | could | yes |
+| R11 | The builder can say that a loss touches only part of the machine | A large machine could keep the rest running; "weigh complexity heavily and fall back to the whole machine if it is too complex" | user, 2026-12-29 | could | yes |
+| R12 | The mechanism stays small enough to predict and review | "weigh complexity heavily"; "keep the draft core small" (2026-12-28) | user | should | no |
+| R13 | After a repair the machine can be made ready without a terminal or a shell | Someone repairing a cable is no software person | inferred | should | no |
+| R14 | Clients stay connected through a loss and its repair | "Would it be possible for the server to recover itself with the clients still connected and the fallback on?" | user, round 2 | could | no |
 
 ## Options
 
 | # | Summary | Fits | Costs | Reversibility | Verdict |
 |---|---|---|---|---|---|
-| O1 | The user's: one general fallback mechanism that the deadlines (failing exchanges, a lost terminal, missed periods) feed together | | | | not judged yet |
+| C1 | A loss step in the cycle: one limit on the time since the last whole exchange, checked before the exchange. Past it every output is set to the fallback its signal states and every axis is stopped, in every period until an exchange is whole again; commands are refused meanwhile. The fallback replaces the commanded value, so nothing has to be remembered or acknowledged: an output changes at its next command. Joins F6 (detector), F1 and H2 (stated per signal, in the core) and F5 (old commands are gone). Spiked | one number and one rule for all three failures; a level and a reason for clients; anything in the server may raise the same state | about 100 lines in the core plus a key per signal; function blocks that set in every period act again at once | costly (machine files) | dominated by C3 (R13) |
+| C2 | C1, but a signal's fallback stays applied after the outage until a client commands that signal; function blocks cannot set it before | also stops a function block from switching something on by itself | an output that only function blocks set never comes back without some other release, a client's reset for instance | costly (machine files) | trailing (R12) |
+| C3 | C1, and the server ends itself when frames come back but the ring stays incomplete, so that its supervisor starts it anew. A silent ring it rides out | after a repair the ring comes back without a person at the server; everything is off then and waits for a command, except what function blocks do | clients are disconnected and the ring starts anew; with a terminal still missing it has to wait at the start instead of starting over and over; changes the user's "a lost terminal waits for a restart" | cheap | runner-up: far less to build |
+| C4 | C3 with G4: the builder's fallback is also written into each device that can keep one (EL4002, EL2014, the ECOMODUL's 0x6007), and the start refuses one the device cannot do | the only one that says what happens while the ring is silent, drives included | a description per device model and a test per drive on the machine | costly | runner-up: C3 first, this added to it |
+| C5 | C3 with F4: signals are grouped, and only the group of a lost device falls back | a large machine goes on | a group map; function blocks that span groups; a drive that left OP still needs the restart of all | costly | trailing (R12); can be added to C3 |
+| C6 | The user's (round 2): C1, and the server sets the ring up again itself, in the same process, with clients connected and the fallback on. When the ring is whole a client releases the fallback; only then are commands taken and function blocks heard again. The release switches nothing by itself, since the old commands are gone | nothing lost for a client; one state with a clear way in and out, the same for all three failures; function blocks cannot surprise either | the start's steps have to run beside a cycle that goes on; every driver has to begin anew (reference, held moves); about 250 lines more than C3, a guess | costly | leading |
+| O1 | The user's: one general fallback that the deadlines (failing exchanges, a lost terminal, missed periods) feed together. Best form: C1, which joins it with F6, F1, F5 and H2; judged there | as C1 | as C1 | costly | leading (as C1) |
+| F1 | Declared fallback value per output and axis: the server applies it. | the usual choice per channel in I/O systems | detector and return rule are still to choose | costly | part of C1 |
+| F2 | Reaction resident in the devices: the builder's choice is written into terminals and drives at startup. | works with the PC dead and the cable out | EL2008: only off, or hold for the whole terminal; no reaction to a loss of another device | costly | not applicable alone (R3, must); add-on for R10 |
+| F3 | One machine-wide state with abort, clear and reset (PackML / PLCopen ErrorStop). | clients see a state they know from packaging machines | a reset step that switches nothing yet has to be given; every client learns a state machine | one-way (interface) | trailing (R12) |
+| F4 | Passivation and reintegration per group. | only the group of the lost device falls back | a group map, and a rule for function blocks that span groups | costly | trailing (R12); adds R11 to C1 later |
+| F5 | Commands expire: no latched machine state, only invalidated commands. | no state to leave; the next command is enough | says nothing about when or to which value | costly | part of C1 |
+| F6 | One freshness deadline as the only detector, with a ride-through stage. | one number for all three failures, also right at any period length | a detector only | cheap | part of C1 |
+| F7 | Fallback as builder code or a fallback controller. | a builder can keep a sequence going, such as a controlled stop | code instead of a table: harder to predict and review | costly | trailing (R12); a function block can do it beside C1 by reading its level |
+| F8 | Make the process hold itself and let everything else drop to zero. | harmless whatever fails | hardware per machine | costly | trailing (R2, R8) |
+| G1 | Safe mode as a running builder function, not a table of values: any monitor (ring, device, stall, commander code) requests one mode. | as F7 | as F7 | costly | merged with F7 (same cells: builder code that runs while lost) |
+| G2 | Control epoch (fencing): the server keeps a number that rises on every lasting loss. | "nothing returns by itself" follows from one check | a stamp in every command, move and output; clients see it in the interface | one-way (interface) | trailing (R12) |
+| G3 | Per-resource "unproven" state, restored one at a time (axle counter reset): there is no global fallback to leave. | only what is on the lost device is marked | mixed states for clients; dependencies between signals are not covered | costly | trailing (R1, R12) |
+| G4 | Per-channel substitute value, pushed to the device where the hardware allows: each output declares off, on or keep on loss. | server and device follow the same table | a description per device model of what it can do | costly | trailing (R12); later add-on to C1 for R10 |
+| G5 | Severity ladder: a few ordered reactions (for example warn, stop motion, fallback, ring off). | more than one reaction for later failures | a level per output; with one reaction for all (R1) the ladder has one rung | costly | trailing (R1, R12) |
+| G6 | Sealed-in latch with first-out record: any cause sets one latch and records the first cause, the later ones and a time. | the first cause is kept | an acknowledge before the command, which switches nothing (allowed by R3) | one-way (interface) | trailing (R12); keeping the first cause is taken into C1 |
+| G7 | Crash-only: there is no separate in-process recovery path. | as H4 | as H4 | cheap | merged with H4 (same: the process ends and starts anew) |
+| G8 | Recloser with lockout: communication (never outputs or motion) is re-established automatically a limited number of times. | a loose connector does not cycle the machine | a counter and a window to choose; no reaction of its own | cheap | not applicable alone (R3, must); possible add-on |
+| H1 | Give the existing fallback block more triggers | no new part; reach by several blocks | a block runs after the exchange, so after a stall the old levels go out once; blocks added later can override it | costly (machine files) | not applicable (R3, must) as it stands; runner-up with a hook before the exchange |
+| H2 | A built-in "control lost" step in the cycle, with fallbacks stated on signals | stated where the signal is; always has the last word | a new part in the core | costly (machine files) | part of C1 |
+| H3 | Push the fallback into the devices | as F2 | as F2 | costly | merged with F2 (same cells) |
+| H4 | Treat any lasting loss as the end of the process | the same path as a crash and as 0.0.5; nothing old can survive | the state is always the start levels; clients are disconnected and the ring starts anew (31 s on the machine once); with the ring still broken it starts over and over or waits | cheap | runner-up (R6) |
+| H5 | Commands and outputs carry a lease (fencing) | as G2 | as G2 | one-way (interface) | merged with G2 (same: a number that rises at a loss) |
+| H6 | A machine-wide state (safe mode, or PackML's Aborted) that machine code takes part in | the builder's sequences start over instead of going on | a hook, and sequences that can start over | costly | trailing (R12); would close C1's ~ on R3 |
+| H7 | Make the fallback a property of the wiring and actuators, outside the server | independent of software | hardware per machine | costly | merged with F8 (hardware that makes a loss harmless) |
+| H8 | Ride through on the device side and decide on return | no number to choose: the terminal tells whether it let go | a register read per device before outputs go out; drives without that watchdog are not covered | costly | trailing (R1, R12) |
+| S1 | From the bias check: the machine's own safety controller stops the cell when a signal from the server stays away. On PolyMX the server already writes one, `SafetyEthercatSafe`, and "the safety logic stops the cell when it reads false" (0.0.5, `config/machine.toml:498`) | may act on the drives with the ring silent or the PC dead | PolyMX's own; whether the safety controller reads the signal as false when the ring is silent is not known | cheap | add-on to C1: the signal is one more output with a fallback |
+| S2 | From the bias check: motion that needs a fresh setpoint every period, so that an axis stops by itself when none comes | would stop a drive on a silent ring | every move would have to be interpolated in the server; both drivers use the drive's own positioning | one-way (drivers) | trailing (R12) |
+| S3 | From the bias check: the watchdog times of terminals and drives set to the server's limit, so both let go at the same moment | closes the gap in which an output drops and returns within the limit | a register per device at the start; whether the drives take it is not known | cheap | add-on to C1; the simpler form is a limit no longer than the shortest watchdog |
+| N0 | Do nothing: leave it as the draft is, and state it | nothing to build | a move goes on, an output returns by itself | cheap | not applicable (R3, must) |
+
+## Matrix
+
+| Option | R1 | R2 | R3 | R4 | R5 | R6 | R7 | R8 | R9 | R10 | R11 | R12 | R13 | ✗ or ~ |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| *priority, verified* | must, no | must, no | must, yes | should, no | could, yes | could, yes | must, no | should, no | could, yes | could, yes | could, yes | should, no | should, no | |
+| C1 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| C2 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| C3 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ✓ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12 |
+| C4 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ~ R1, ~ R2, ✗ R11, ✗ R12 |
+| C5 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | ~ R1, ~ R2, ✗ R10, ✗ R12 |
+| C6 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ✓ | ✗ R10, ✗ R11, ✗ R12, ~ R1, ~ R2 |
+| O1 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| F1 | ~ | ~ | ✓ | ✓ | ~ | ✓ | ? | ✓ | ✓ | ✗ | ✗ | ✓ | ~ | ~ R1, ~ R2, ~ R5, ✗ R10, ✗ R11, ~ R13 |
+| F2 | ✗ | ~ | ✗ | ✓ | ✗ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ | ~ | ~ | ✗ R1, ~ R2, ✗ R3, ✗ R5, ~ R6, ✗ R8, ✗ R9, ✗ R11, ~ R12, ~ R13 |
+| F3 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| F4 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R12, ~ R13 |
+| F5 | ~ | ~ | ✓ | ✓ | ~ | ~ | ? | ✓ | ✓ | ✗ | ✗ | ✓ | ~ | ~ R1, ~ R2, ~ R5, ~ R6, ✗ R10, ✗ R11, ~ R13 |
+| F6 | ✓ | ? | ? | ? | ~ | ? | ✓ | ✓ | ? | ✗ | ✗ | ✓ | ~ | ~ R5, ✗ R10, ✗ R11, ~ R13 |
+| F7 | ~ | ~ | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ~ | ~ | ~ | ~ R1, ~ R2, ~ R4, ✗ R10, ~ R11, ~ R12, ~ R13 |
+| F8 | ✓ | ✗ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ | ✓ | ~ | ✗ R2, ~ R3, ✗ R5, ✗ R6, ✗ R8, ✗ R9, ✗ R11, ~ R13 |
+| G1 | ~ | ~ | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ~ | ~ | ~ | ~ R1, ~ R2, ~ R4, ✗ R10, ~ R11, ~ R12, ~ R13 |
+| G2 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| G3 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ~ | ✗ | ✓ | ✗ | ~ | ~ R1, ~ R2, ~ R9, ✗ R10, ✗ R12, ~ R13 |
+| G4 | ~ | ~ | ✓ | ✓ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ R1, ~ R2, ~ R5, ✗ R11, ✗ R12, ~ R13 |
+| G5 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ✗ R12, ~ R13 |
+| G6 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| G7 | ~ | ~ | ✓ | ✓ | ~ | ✗ | ✓ | ✓ | ~ | ✗ | ✗ | ✓ | ✓ | ~ R1, ~ R2, ~ R5, ✗ R6, ~ R9, ✗ R10, ✗ R11 |
+| G8 | ? | ✗ | ✗ | ? | ~ | ✗ | ✓ | ~ | ✗ | ✗ | ✗ | ~ | ~ | ✗ R2, ✗ R3, ~ R5, ✗ R6, ~ R8, ✗ R9, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| H1 | ~ | ~ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ~ | ~ | ~ | ~ R1, ~ R2, ✗ R3, ✗ R10, ~ R11, ~ R12, ~ R13 |
+| H2 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| H3 | ✗ | ~ | ✗ | ✓ | ✗ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ | ~ | ~ | ✗ R1, ~ R2, ✗ R3, ✗ R5, ~ R6, ✗ R8, ✗ R9, ✗ R11, ~ R12, ~ R13 |
+| H4 | ~ | ~ | ✓ | ✓ | ~ | ✗ | ✓ | ✓ | ~ | ✗ | ✗ | ✓ | ✓ | ~ R1, ~ R2, ~ R5, ✗ R6, ~ R9, ✗ R10, ✗ R11 |
+| H5 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ✗ R11, ~ R12, ~ R13 |
+| H6 | ~ | ~ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ~ | ~ | ~ | ~ R1, ~ R2, ✗ R10, ~ R11, ~ R12, ~ R13 |
+| H7 | ✓ | ✗ | ~ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ | ✓ | ~ | ✗ R2, ~ R3, ✗ R5, ✗ R6, ✗ R8, ✗ R9, ✗ R11, ~ R13 |
+| H8 | ✗ | ? | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✓ | ~ | ✗ | ~ | ✗ R1, ✗ R8, ✗ R9, ~ R11, ✗ R12, ~ R13 |
+| S1 | ? | ? | ✗ | ? | ~ | ✗ | ✓ | ✗ | ✓ | ~ | ✗ | ✓ | ~ | ✗ R3, ~ R5, ✗ R6, ✗ R8, ~ R10, ✗ R11, ~ R13 |
+| S2 | ✗ | ✓ | ✓ | ✓ | ✗ | ✗ | ~ | ✗ | ✗ | ~ | ✗ | ✗ | ~ | ✗ R1, ✗ R5, ✗ R6, ~ R7, ✗ R8, ✗ R9, ~ R10, ✗ R11, ✗ R12, ~ R13 |
+| S3 | ~ | ? | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ | ~ | ✗ | ✓ | ~ | ~ R1, ✗ R3, ✗ R5, ✗ R6, ✗ R8, ✗ R9, ~ R10, ✗ R11, ~ R13 |
+| N0 | ✗ | ✗ | ✗ | ✓ | ✗ | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ~ | ✗ R1, ✗ R2, ✗ R3, ✗ R5, ✗ R6, ✗ R8, ✗ R9, ✗ R10, ✗ R11, ~ R13 |
+
+R12 is scored in three steps, so that the cost shows: ✓ for a few lines (H4), ~ for one step and one key per signal
+(C1, C3), ✗ for a description per device or per group (C4, C5).
+
+Every option in the server scores ~ on R1 and R2 for the same reason: while the ring is silent no software reaches the
+devices. The EL2008 then lets go by itself after 100 ms, and what the two drives do is not stated in their manuals.
+A function block may go on by itself (round 1), so that no longer counts against R3; the other rows' ~ on R3 that rested
+on it are ✓ as well. C2 has lost its reason and is trailing (R12).
+
+## Evaluation
+
+### What the spike showed
+
+`failure-fallback.spike/loss-step.diff`, C1 in a copy of the draft, about 30 lines in `cycle/mod.rs`, a fixed limit of
+100 ms, run on the simulated ring; the 233 tests of the two crates it was run with still pass.
+
+- An outage of 200 ms: the lamp stays off afterwards until it is commanded. One of 50 ms changes nothing.
+- A stall of 300 ms: the first exchange after it already carries the fallback, and a command queued before is refused.
+- PolyMX's sled, moving when a 300 ms outage starts, brakes to a stop afterwards and does not finish its move.
+- A function block that sets an output from an input in every period switches it on again by itself in the second
+  period after the outage. Open question 6.
+- Not shown: a real ring, and what the drives do while it is silent.
+
+### Rejection records
+
+- **H4, G7 (end the process)**, runner-up. R6, as worded: what each output and axis does is the machine's to state.
+  Scenario: a terminal is lost while the rest of the ring still hears the server; an output there that should be at
+  a stated value (PolyMX's lights are darkest at full voltage) goes to its start level, and the whole ring is taken
+  down and started anew. Best variant: start levels stated per signal; one value then serves a cold start and a loss.
+  Its other ~ against C1: R5 (clients only see a broken connection), R9.
+- **H1 (more causes for the `fallback` block)**. Not applicable as it stands: after a stall the old levels go out
+  once, since a block runs after the exchange (R3, a verified must). Best variant, a runner-up: with a hook before the
+  exchange. It then costs about what C1 costs, a core step and a table; a block added after it can switch an output on
+  again, which C1 does not allow while the ring is lost.
+- **F3, G6 (a state to acknowledge)**. R12: an acknowledge that may switch nothing (R3) is one more step for a client
+  and one more state to explain, with no requirement that asks for it. G6's first cause is taken into C1.
+- **F4, G3 (per group or per signal)**. R12, and R11 is a could that says to fall back to the whole machine when it
+  gets complex. Best variant: C1 first; a group map can be added to it without changing what is there.
+- **G2, H5 (a number that rises at a loss)**. R12: it reaches every command, driver and client to get what C1 gets by
+  overwriting the commanded value. It also catches what C1 lets through: a command given before the client knew that
+  is still on its way when a stall of the whole process ends.
+- **G1, F7 (builder code while lost)**. R12. A function block can do this beside C1 by reading its level.
+- **H6 (builder's functions are told and start over)**. R12. It closes the ~ on R3 only as far as the
+  builder's code does it; C2 closes it without the builder.
+- **G5 (levels of severity)**. R12: a level per output for failures nobody has named yet; the lasting ones share one
+  reaction (R1).
+- **F2, H3 (settings in the devices)**. Alone not applicable: an output returns with the next frame (R3, a verified
+  must).
+- **G4 (the same table in server and devices)**. R12: a description per device model. It is C1 plus the only answer to
+  R10, so it can be added to C1 later. EL2008: off, or hold for the whole terminal by turning
+  its watchdog off, which Beckhoff warns against. EL4002: default value, ramp or hold per channel. EL2014: per channel.
+- **H8 (ask the terminal whether it let go)**. R1: it knows nothing of an axis or a lost terminal. R12: a register
+  read per device in the cycle.
+- **G8 (lock out after repeated losses)**. No reaction of its own, so not applicable alone (R3). An add-on nobody asked for.
+- **F8, H7 (hardware)**. R2 and R8: an axis still moves, and each machine needs its own.
+- **N0 (nothing)**. R3, a verified must: outputs return by themselves.
+
+- **S1 (the safety controller)**. Alone it leaves the outputs to return by themselves (R3) and is one machine's
+  wiring. As one more output with a fallback it comes free with C1.
+- **S2 (setpoints every period)**. R12: every move would be interpolated here instead of by the drive.
+- **S3 (matching watchdog times)**. Alone it leaves R3 open. With C1, a limit no longer than the shortest watchdog does
+  the same without writing to devices.
+
+### Independent checks
+
+**Bias check.** It read the options before listing its own. Taken over: S1 to S3 as options; that no requirement covers
+what a drive does while the ring is silent (R10 speaks of outputs only); that R1 can only hold as "the same end state
+once control returns"; that C1's limit must stay below the devices' watchdog or an output returns within it; that
+function blocks with a state of their own break R3 (already open question 6); that it is not said whether R3 covers a
+restart of the server. Not taken over: C1 hiding the limits of a silent ring; they stand under the matrix for every
+option alike.
+
+**Rejection check.** Taken over: H4's record rested on a scenario C1 loses too, now a lost terminal; H1 is not
+applicable as it stood; C2 as an option; G2's gain on commands still on their way; G4 and G5 were rejected on
+requirements they do not fail; F2, H3 and G8 fail a verified must alone. C1's ✓ on R5 and R9 are design, not in the
+spike.
+
+### Harms a few steps ahead, for C1
+
+- A fallback of "on" or "hold" on a terminal that let go: the next exchange switches the output on again without a
+  command, against R3. Such a fallback only works while the terminal still hears the server. The start can refuse
+  "on" and "hold" for a terminal that lets go by itself, or the value after a silent ring is always the start level.
+- The limit is longer than a terminal's own watchdog: outputs drop and come back within it. The limit has to be at
+  most the shortest watchdog of the ring's devices (100 ms), or the start refuses it.
+- A builder leaves a fallback out. Something has to be the default: the start level is the one that needs no thought.
+- A fallback switches on both members of an interlock (the review found this for the `fallback` block). The start has
+  to refuse such a file.
+- Two tables: a signal's fallback here and the `fallback` block's list for a quiet client. If the block only raises
+  the same state (R9), its table can go, and `Supervision` shrinks to a heartbeat and a time.
+
+### The frontier (after round 1's answers)
+
+`frontier.py` on the matrix. Complete designs on it: H4, C3, C4, C5, H6. The other rows it leaves on the frontier are
+parts of a design (F1, F5, F6), hardware (F8, H7) or cover only part of the devices (H8, S2). C3, C4 and C5 build on
+one another: C4 and C5 add to C3 without changing it.
+
+What an end of the process needs in C3 and H4: a start on a ring with a terminal missing stays in PRE-OP, lists what
+is missing and does not look again (`server-architecture.md`, *A ring that does not match the configuration*). So
+either the start looks again now and then, or the process ends and starts over until the ring is whole, as in 0.0.5.
+
+### Reversibility
+
+C1's key in the machine file and its level are cheap to change while nothing is in use. H4 is cheap at any time.
 
 ## Open questions
 
+15. A clean end of the server during a move: stop the axes first and wait, or not? From the review; the same reaction could serve it.
+11. Answered on the bench (2026-12-29, EK1100 and EL2008, a small program, not the draft): yes. 50 of 50 rounds undisturbed and four of four after the cable or the 24 V was out; about 0.7 s for a set-up. Not tried: drives, a device with a mailbox, one terminal lost alone.
+16. A machine's extra gRPC services (0.0.5's interface among them) hold a clone of the front end's `Clients` since 2026-12-29. C6 keeps that handle through a loss; a design that starts the front end anew would have to hand them a new one.
+14. A set-up resets every device: drives lose their power stage and every output drops for about 0.7 s, also on devices that were never lost. So it may only run when it is needed (the ring is not whole again by itself) and when every device is there again. The server can count the devices without resetting them; whether the count alone is enough on a real ring is not tried.
+12. Is a release needed after every lasting loss, a stall and a short cable pull included? Who may give it: any client, a function block (a reset button)?
+13. Does the server start in the same state, so that a start and a loss look alike?
+
 1. Answered 2026-12-29: a new command per output or axis; an acknowledge alone may switch nothing.
 2. Answered 2026-12-29: a client that goes quiet is kept separate.
-3. What may happen to a held plate? Decides R4 and whether the devices' own watchdogs are part of the design.
-4. Is the machine's reaction one for the whole machine, or per output? Decides R6.
+3. Answered 2026-12-29: a plate drops only when a release valve opens; setting the terminals' own reaction is nice to have (R10).
+4. Answered 2026-12-29: the builder may choose the reach (R11), but the whole machine if that is too complex.
+6. Answered in round 1: "Blocks may go on".
+7. Answered in round 1: a builder's choice is nice to have, so R6 is a could. C1 and H4 come closer.
+8. Does an axis only stop, or is its power stage switched off as well? The user: "Undecided, consider the options."
+   - On PolyMX the safety controller may decide it: with `SafetyEthercatSafe` falling back to off, as in 0.0.5, the
+     safety logic stops the cell. Opening that signal opened the sled's safety circuit in the test for issue 114.
+   - *Stop, stay powered*: the axis holds its place and its reference; an unbraked axis does not coast.
+   - *Stop, then off*: as after a restart of 0.0.5; the sled homes again.
+10. Inferred, not seen: a drive with a processor leaves OP when its watchdog expires (System Manual p. 313). The draft
+    then never sees a whole exchange again, so on a machine with drives an outage past 100 ms would end in a restart
+    whatever the design does. To test on the machine; it moves H4 up.
+9. Not known: what the iX7NH and the ECOMODUL do while the ring is silent. The ECOMODUL's option for a lost connection (0x6007) reads 0 on the machine, by which its manual lets a move go on; it does not say whether that option covers this case.
+5. Unverified and still to ask: R1, R2, R4, R6, R7, R8, R12.
+
+## Sources
+
+| Claim | Source (URL or `file:line`) | Date | Reliability |
+|---|---|---|---|
+| The EL2008 switches off 100 ms after the last frame, stays in OP and switches on again with the next one | bench, `polymx-demos/RESULTS.md`; EL20xx manual 5.2, section 3.3 | 2026-12-28 | seen and stated |
+| Holding outputs on an EL2008 needs its watchdog off, for the whole terminal, from revision -0016 | EL20xx manual; EtherCAT System Manual 6.1.0 p. 299-300 | 2026-12-29 | stated; the installed revision not checked |
+| EL4002 per channel: default value, ramp or hold | EL40xx manual 3.5, 0x80n0:05 and :13 | 2026-12-29 | stated (older copy) |
+| What the iX7NH does when the ring goes silent | not in its manual | 2026-12-29 | unknown |
+| The ECOMODUL's 0x6007 and its value 0 on the machine | object manual p. 226; `ecomodul/HANDOFF.md:50` | 2026-12-29 | stated; whether it covers a silent ring is not |
+| A stall in the cycle's sleep is counted as missed only one period later | `ethercat-realtime/src/runtime/mod.rs:122-125` | 2026-12-29 | read |
+| Common practice: a value per output, off, hold or substitute; the application switches to it on a wrong working counter | `failure-fallback.discovery/r1-machine-control.md` | 2026-12-29 | partly from search summaries |
+
+| A ring can be set up again in the same process | bench, `polymx-demos/RESULTS.md`; `tx-rx-loop.spike/ring_restart_in_one_process.rs` | 2026-12-29 | seen, without drives |
+| A set-up resets every device, and finding no device is no error | EtherCrab 0.7.1, `src/maindevice.rs`, `init`, `reset_subdevices` | 2026-12-29 | read |
+
+## Round checklist
+
+Round 1 (2026-12-29).
+
+Checklist:
+- [x] Log (first round): its path in the report; new or resumed, and what was outdated — new
+- [x] Problem (first round): confirmed by the user (the line in *Problem*)
+- [x] Scope: split, widened or unchanged — narrowed by the user: a quiet client is separate
+- [x] Requirements: new or changed ones, each a need (no mechanism) with reason, source, priority and verified — R9 to R12 added
+- [x] Replaced requirements: new IDs, old rows moved; options re-checked from the old matrix column — n/a: none after the options existed
+- [x] Written requirements: evidence found for each (commit, decision log) — in the rows' sources
+- [x] Deciding unverified requirements: asked this round, or assumptions after "can't answer" — R2, R3's reach, R6, R7, R1; R4, R8, R12 in the follow-up
+- [x] Options: added, by the categories of Phase 3
+- [x] Searches: recorded in the round's entry; or "no web search", said in the report
+- [x] Deciding claims: cross-checked against a second source, or marked unverified
+- [x] Matrix: updated
+- [x] Rejection records: one per trailing or not applicable option (scenario, best variant, leader's cells compared)
+- [x] Harms: scenarios for the leading option
+- [x] Reversibility: every option rated; one-way means extra stress-testing, said in the report
+- [x] Draft and stress test: of the leading option; the draft's path in the report — `failure-fallback.spike/loss-step.diff`
+- [x] Bias check: findings in the log and the report; or "not independent" — *Independent checks*
+- [x] Rejection check: findings in the log and the report; verdicts corrected — *Independent checks*
+- [x] Ranking change: recorded — C2 added as runner-up; H1 not applicable as it stood
+- [x] Report: what changed, recommendation, runner-up, must rejections, the checks' findings
+- [x] Questions: deciding unverified ones first, ordered by ranking impact, through the question tool, remarks last
+- [x] Pushback: if the user picked a worse option, asked what makes it better — n/a: nothing picked yet
+
+## Rounds
+
+- Round 1 (2026-12-29): 24 options from three searches, 5 more from the checks and the researcher; C1 leads, C2 and H4
+  runners-up. C3 (C1 with an end of the process when the ring stays incomplete) then dominates C1. The answers: function blocks may go on, so C2 falls back to trailing; R6 is a could, so H4 comes closer.

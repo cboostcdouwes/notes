@@ -6,7 +6,7 @@ use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::SimIlr1040;
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven};
-use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
+use ethercat_port::axis_part::{HELD, MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, BlockStatus, Limits, Outcome, Quantity,
     Reason, TargetId, TargetInfo, TargetKind, Value,
@@ -1441,6 +1441,64 @@ async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped
     let stopped_at = machine.height(LIGHTS[0]).expect("the first light's height is known");
     assert!(stopped_at < f64::from(top), "the first light went on to {stopped_at}");
     machine.stop();
+}
+
+/// The lift homed, with one light on a move of its own to [`LIGHT_HEIGHT_UM`] while the other
+/// stands.
+async fn with_only_one_light_moving(moves: &str) -> WithTheLift {
+    let mut machine = with_the_lift().homed().await;
+    assert_eq!(machine.outcome(moves, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
+    machine.until("the light moves", |machine| machine.state(moves) == AxisState::Moving);
+    machine
+}
+
+fn held(machine: &WithTheLift, light: &str) -> bool {
+    let held = machine.client.read(machine.target(&format!("{light}.{HELD}")));
+    held.map(|reading| reading.value) == Some(Value::Digital(true))
+}
+
+#[tokio::test]
+async fn a_hold_of_the_light_lift_holds_the_light_that_moves_and_a_resume_takes_it_to_its_end() {
+    for moves in LIGHTS {
+        let end = Some(f64::from(LIGHT_HEIGHT_UM));
+        let mut machine = with_only_one_light_moving(moves).await;
+        assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Hold).await, Outcome::Applied, "{moves}");
+        machine.until("the light stands held", |machine| {
+            held(machine, moves) && machine.state(moves) == AxisState::Idle
+        });
+        assert_ne!(machine.height(moves), end, "{moves}");
+        // Held already: nothing changes.
+        assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Hold).await, Outcome::Applied, "{moves}");
+        assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Resume).await, Outcome::Applied, "{moves}");
+        machine.until("the light stands again", |machine| {
+            !held(machine, moves) && machine.state(moves) == AxisState::Idle
+        });
+        assert_eq!(machine.height(moves), end);
+        machine.stop();
+    }
+}
+
+#[tokio::test]
+async fn a_hold_and_a_resume_of_the_light_lift_are_refused_while_no_light_moves_or_is_held() {
+    let mut machine = with_the_lift().homed().await;
+    let refused = |why| Outcome::Rejected(Reason::Axis(why));
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Hold).await, refused(AxisRefusal::NoMove));
+    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Resume).await, refused(AxisRefusal::NotHeld));
+    machine.stop();
+}
+
+#[test]
+fn a_light_that_arrived_as_the_lifts_hold_reached_it_leaves_the_other_held() {
+    let mut config = machine();
+    let lift = light_lift(&mut config, &Machine::parse(&machine_file()).unwrap()).remove(0);
+    let lights = LIGHTS.map(|light| config.axis(light).id());
+    let hold = Value::AxisCommand(AxisCommand::Hold);
+    let arrived = Outcome::Rejected(Reason::Axis(AxisRefusal::NoMove));
+    let not_reached = Outcome::Rejected(Reason::EarlierOfGroupRejected);
+    let sent = lift.after_a_rejection(hold, &[(lights[0], arrived), (lights[1], not_reached)]);
+    assert_eq!(sent, [(lights[1], hold)]);
+    let sent = lift.after_a_rejection(hold, &[(lights[0], Outcome::Applied), (lights[1], arrived)]);
+    assert_eq!(sent, []);
 }
 
 #[tokio::test]

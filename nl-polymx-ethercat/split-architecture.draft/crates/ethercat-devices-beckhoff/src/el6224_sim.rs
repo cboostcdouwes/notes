@@ -19,7 +19,8 @@
 //!   same way.
 //! - Mapping and assignment entries are writable only while their count is 0 and only in PRE-OP
 //!   (ETG.1000.6).
-//! - At power-on 0x1C13 assigns 0x1A80 alone and each 0x1A0n maps its own 0x60n0:01-03; no
+//! - At power-on 0x1C13 assigns 0x1A80 alone, unless a test says otherwise
+//!   ([`SimEl6224::assign_at_power_on`]), and each 0x1A0n maps its own 0x60n0:01-03; no
 //!   output PDO is assigned or mapped.
 //! - A port takes its settings when 0x80n0:28 is written: mode 3 with a plugged device whose
 //!   identity and input process data length match goes to operate (3), otherwise COMSTOP (4);
@@ -263,6 +264,13 @@ impl SimEl6224 {
             outputs_layout: Vec::new(),
             refused: BTreeMap::new(),
         }
+    }
+
+    /// The input PDOs the master assigns at power-on, as a newer one does with every port's
+    /// (EL6224 v3.5.0, p. 88: five or six of them).
+    pub fn assign_at_power_on(&mut self, pdos: &[u16]) {
+        self.inputs.pdos[..pdos.len()].copy_from_slice(pdos);
+        self.inputs.count = pdos.len() as u8;
     }
 
     /// The master refuses this write.

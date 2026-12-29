@@ -28,7 +28,8 @@ service Machine {
   // caller that leaves earlier cancels nothing.
   rpc Command(Commands) returns (Outcomes);
 
-  // The readings of targets in the latest cycle.
+  // The readings of targets in the latest cycle. This call and `Follow` fail with
+  // INVALID_ARGUMENT where they name more targets than the machine has.
   rpc Read(TargetNames) returns (Readings);
 
   // The readings of targets: at once, and then whenever one differs from what was last sent,

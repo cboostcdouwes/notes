@@ -17,7 +17,7 @@ use ethercat_port::{
     BusState, Command, CommandId, CycleEnd, FunctionId, Outcome, Reading, Reason, Taken, TargetId,
     Value,
 };
-use io::{Binding, Core, Io, Owner};
+use io::{Core, Io, Owner};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -98,6 +98,8 @@ impl LongestOfASecond {
 struct Pending {
     id: CommandId,
     period: u64,
+    target: TargetId,
+    value: Value,
 }
 
 impl<B: Bus> Cycle<B> {
@@ -158,7 +160,9 @@ impl<B: Bus> Cycle<B> {
         if self.ring_matches {
             self.exchange(period, at);
             self.answer_devices(period);
-            self.core.borrow_mut().switch_off_stopped_axes();
+            if self.bus_state.exchanging {
+                self.core.borrow_mut().switch_off_stopped_axes();
+            }
         }
         self.apply_commands(period);
         self.run_cycle_functions();
@@ -182,6 +186,7 @@ impl<B: Bus> Cycle<B> {
         self.bus_state.exchange_longest = self.exchange_longest.note(period, took);
         core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
         self.bus_state.exchanging = !failed;
+        core.exchanging = !failed;
         if failed {
             self.bus_state.failed_exchanges += 1;
             return;
@@ -259,6 +264,8 @@ impl<B: Bus> Cycle<B> {
                 Ok(Carried::NextExchange) => self.pending.push(Pending {
                     id: command.id,
                     period,
+                    target: command.target,
+                    value: command.value,
                 }),
                 Err(reason) => {
                     group_stopped = true;
@@ -284,19 +291,14 @@ impl<B: Bus> Cycle<B> {
             if !of.kind.takes(&command.value) {
                 return Err(Reason::WrongValueKind);
             }
-            let Binding { owner, local } = of.binding;
-            if let Owner::Device(device) = owner
-                && !self.bus_state.exchanging
-            {
-                let value = core.to_device(command.target, command.value)?;
-                if !core.devices[device]
-                    .device
-                    .accepts_without_exchange(local, &value)
-                {
-                    return Err(Reason::NotExchanging);
-                }
+            core.takes_now(command.target, command.value)?;
+            // What is waiting for an exchange is not taken a second time: nothing would change,
+            // and every outcome that waits takes a place from the commands after it.
+            let waits = |pending: &Pending| (pending.target, pending.value) == (command.target, command.value);
+            if !core.exchanging && self.pending.iter().any(waits) {
+                return Err(Reason::NotExchanging);
             }
-            owner
+            of.binding.owner
         };
         for (function, on_command) in &mut self.every_command {
             on_command(&self.io, command).map_err(|Refusal(why)| Reason::Refused {

@@ -8,7 +8,7 @@ use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, Identity, MailboxError};
 use crate::cycle::Cycle;
 use crate::conversion::{AxisMode, AxisScale, Conversion, TORQUE_UNIT};
-use crate::cycle::io::{Core, Owner, Target};
+use crate::cycle::io::{Core, Owner, SLOWS_DOWN_WITHIN, Target};
 use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
@@ -152,8 +152,11 @@ pub fn build<B: Bus>(
         ring_mismatches,
     };
     let (mail, device_mail_end) = device_mail(devices.len());
+    let slows_down_within = SLOWS_DOWN_WITHIN.as_nanos().div_ceil(period.as_nanos().max(1));
     let mut core = Core {
         period: 0,
+        exchanging: false,
+        slows_down_within: u32::try_from(slows_down_within).unwrap_or(u32::MAX),
         targets: kept,
         devices,
         mail,
@@ -214,6 +217,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         set_later,
         used_later,
         by_travel_order,
+        never_on_together,
+        switched_on_later,
         allow_undeclared,
         mut errors,
         ..
@@ -254,7 +259,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 features: Box::default(),
                 move_settings: None,
                 disable_while_moving: DisableWhileMoving::default(),
-                switch_off_once_stopped: false,
+                switch_off_once_stopped: None,
             }
         })
         .collect();
@@ -345,6 +350,10 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 ));
             }
             let turn = device_turns[usize::from(*target)];
+            let inverted = info.kind == TargetKind::DigitalIn
+                && kept[usize::from(*target)].conversion.as_ref().is_some_and(|(conversion, _)| {
+                    conversion.from_device(Value::Digital(false)) == Value::Digital(true)
+                });
             let setup = axes
                 .iter()
                 .find(|(of, _)| of == target)
@@ -357,6 +366,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 keeps_reference,
                 homing: homings[usize::from(*target)],
                 position_window: windows[usize::from(*target)],
+                inverted,
             };
             match slot.device.configure(local as Local, &setup_in_device_values) {
                 Ok(capabilities) => {
@@ -529,6 +539,13 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         if device_turns[usize::from(axis)].is_some() {
             let name = &targets[usize::from(axis)].name;
             errors.push(format!("{by}: {name} is rotary, and the block goes by the order of a travel"));
+        }
+    }
+    // What a function block switches on unasked could meet another member that is on.
+    for (output, by) in switched_on_later {
+        for (_, name) in never_on_together.iter().filter(|(members, _)| members.contains(&output)) {
+            let output = &targets[usize::from(output)].name;
+            errors.push(format!("{by}: it switches {output} on, which {name} holds off while another is on"));
         }
     }
     // An axis's parts and settings are in the axis's unit: its speed per second, its

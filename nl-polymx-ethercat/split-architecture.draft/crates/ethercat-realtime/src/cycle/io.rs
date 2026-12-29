@@ -11,6 +11,7 @@ use ethercat_port::{
 };
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 /// A digital input, or any other read-only digital signal: a device's fault, the bus's
 /// `exchange_failed`, a virtual signal.
@@ -125,14 +126,46 @@ pub(crate) struct Target {
     pub move_settings: Option<(TargetId, TargetId)>,
     /// What a `Disable` of its axis does while the axis moves or homes.
     pub disable_while_moving: DisableWhileMoving,
-    /// Its axis was stopped for a `Disable` and is switched off once it no longer moves.
-    pub switch_off_once_stopped: bool,
+    /// Its axis was stopped for a `Disable` and is switched off once it no longer moves, or
+    /// no longer slows down.
+    pub switch_off_once_stopped: Option<Braking>,
 }
+
+/// How an axis that was stopped for a `Disable` slows down.
+#[derive(Clone, Copy)]
+pub(crate) struct Braking {
+    /// The lowest speed it had since the stop, either way round, in the device's values.
+    slowest: u32,
+    /// For how many periods it has not been slower.
+    no_slower_for: u32,
+}
+
+impl Braking {
+    /// As the stop is given.
+    const BEGUN: Braking = Braking { slowest: u32::MAX, no_slower_for: 0 };
+
+    /// The same after a period in which the axis had this `speed`.
+    fn after(self, speed: i32) -> Braking {
+        match speed.unsigned_abs() {
+            slower if slower < self.slowest => Braking { slowest: slower, no_slower_for: 0 },
+            _ => Braking { no_slower_for: self.no_slower_for.saturating_add(1), ..self },
+        }
+    }
+}
+
+/// How long an axis that was stopped for a `Disable` may go on without slowing down before its
+/// power stage is switched off in motion: its drive does not take the stop then. A gentle ramp
+/// takes as long as it takes.
+pub(crate) const SLOWS_DOWN_WITHIN: Duration = Duration::from_secs(1);
 
 /// Everything a function's [`Io`] reaches. The cycle borrows it for its own steps and lets go
 /// of it around every function call.
 pub(crate) struct Core {
     pub period: u64,
+    /// Whether this period's exchange worked.
+    pub exchanging: bool,
+    /// [`SLOWS_DOWN_WITHIN`] in periods.
+    pub slows_down_within: u32,
     /// In description order.
     pub targets: Vec<Target>,
     pub devices: Vec<DeviceSlot>,
@@ -322,7 +355,7 @@ impl Core {
     ) -> Result<Option<AxisCommand>, Reason> {
         let moving = self.in_motion(axis);
         let of = &mut self.targets[usize::from(axis)];
-        if of.switch_off_once_stopped {
+        if of.switch_off_once_stopped.is_some() {
             return match command {
                 AxisCommand::Stop => Ok(Some(command)),
                 AxisCommand::Disable => Ok(None),
@@ -335,26 +368,49 @@ impl Core {
         match of.disable_while_moving {
             DisableWhileMoving::Refuse => Err(Reason::Axis(AxisRefusal::Busy)),
             DisableWhileMoving::StopFirst => {
-                of.switch_off_once_stopped = true;
+                of.switch_off_once_stopped = Some(Braking::BEGUN);
                 Ok(Some(AxisCommand::Stop))
             }
             DisableWhileMoving::AtOnce => Ok(Some(command)),
         }
     }
 
-    /// Switches off every axis that was stopped for a `Disable` and no longer moves. An axis
-    /// whose driver does not take the disable yet is tried again in the next period.
+    /// Switches off every axis that was stopped for a `Disable` and no longer moves, or did
+    /// not slow down for [`SLOWS_DOWN_WITHIN`]. An axis whose driver does not take the disable
+    /// yet is tried again in the next period. Called after an exchange that worked.
     pub fn switch_off_stopped_axes(&mut self) {
         for axis in 0..self.targets.len() {
             let axis = axis as TargetId;
-            if !self.targets[usize::from(axis)].switch_off_once_stopped || self.in_motion(axis) {
+            let moves = self.in_motion(axis);
+            let of = &mut self.targets[usize::from(axis)];
+            let Some(braking) = of.switch_off_once_stopped else {
+                continue;
+            };
+            let braking = braking.after(of.axis.map_or(0, |axis| axis.speed));
+            of.switch_off_once_stopped = Some(braking);
+            if moves && braking.no_slower_for < self.slows_down_within {
                 continue;
             }
-            self.targets[usize::from(axis)].switch_off_once_stopped = false;
-            let off = Value::AxisCommand(AxisCommand::Disable);
-            if self.write(axis, off).is_err() {
-                self.targets[usize::from(axis)].switch_off_once_stopped = true;
+            if self.hand_over(axis, Value::AxisCommand(AxisCommand::Disable)).is_ok() {
+                self.targets[usize::from(axis)].switch_off_once_stopped = None;
             }
+        }
+    }
+
+    /// Whether a target takes this value now, for what the exchange with the ring has to do
+    /// with it: while exchanges fail a device takes only what its driver accepts without one.
+    pub fn takes_now(&self, target: TargetId, value: Value) -> Result<(), Reason> {
+        let Binding { owner, local } = self.targets[usize::from(target)].binding;
+        let Owner::Device(device) = owner else {
+            return Ok(());
+        };
+        if self.exchanging {
+            return Ok(());
+        }
+        let value = self.to_device(target, value)?;
+        match self.devices[device].device.accepts_without_exchange(local, &value) {
+            true => Ok(()),
+            false => Err(Reason::NotExchanging),
         }
     }
 
@@ -370,6 +426,11 @@ impl Core {
             },
             other => other,
         };
+        self.hand_over(target, value)
+    }
+
+    /// Gives a target's owner a value that is in the owner's own values.
+    fn hand_over(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
         let move_rates = match value {
             Value::AxisCommand(AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. }) => {
                 Some(self.move_rates(target)?)
@@ -552,11 +613,13 @@ impl Read for Axis {
 
 impl Set for Axis {
     type Value = AxisCommand;
-    /// The cycle or the axis's driver refuses a command as it would a client's; no `on_command`
-    /// function sees it.
+    /// The cycle or the axis's driver refuses a command as it would a client's, also for the
+    /// exchange that failed; no `on_command` function sees it.
     type Done = Result<(), Reason>;
     fn set(self, io: &Io, command: AxisCommand) -> Result<(), Reason> {
-        io.write(self.0, Value::AxisCommand(command))
+        let command = Value::AxisCommand(command);
+        io.core.borrow().takes_now(self.0, command)?;
+        io.write(self.0, command)
     }
 }
 

@@ -9,7 +9,8 @@ use ethercat_port::{
 };
 use ethercat_machine_file::Families;
 use ethercat_realtime::{
-    AxisReading, AxisSetup, Config, Homing, HomingMethod, Side, SimDevice, StartError,
+    AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Side, SimDevice,
+    StartError,
 };
 use ethercat_realtime::functions::utility::move_profile;
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
@@ -207,7 +208,11 @@ fn controlword(image: &[u8], axis: usize) -> u16 {
 
 /// What an object of axis 1 holds in the module.
 fn object(rig: &Rig, index: u16) -> u32 {
-    let bytes = module(rig, |m| m.sdo_read(index, 0)).expect("the module has the object");
+    object_sub(rig, index, 0)
+}
+
+fn object_sub(rig: &Rig, index: u16, sub: u8) -> u32 {
+    let bytes = module(rig, |m| m.sdo_read(index, sub)).expect("the module has the object");
     let mut word = [0; 4];
     word[..bytes.len()].copy_from_slice(&bytes);
     u32::from_le_bytes(word)
@@ -246,6 +251,23 @@ fn each_axis_gets_its_input_switch_behind_the_axis_switch() {
             u32::from(normally_closed) << (input - 1)
         );
     }
+}
+
+#[test]
+fn each_axis_gets_its_own_homing_on_a_module_that_was_left_on_its_second_axis() {
+    let speeds = [40_000, 20_000];
+    let setup = speeds.map(|speed| {
+        let mut homing = light_setup().homing.unwrap();
+        homing.switch_speed = speed;
+        light_setup().homing(homing)
+    });
+    let mut module = SimEcomodul::new();
+    let second = module.sdo_read(0x3000, 2).unwrap();
+    module.sdo_write(0x3001, 0, &second[..1]).unwrap();
+    let rig = Rig::start(config_set_up(LIGHTS, setup), ring![module]).expect("the machine starts");
+    let of_axis = |axis: u16| object_sub(&rig, 0x6099 + axis * AXIS_OBJECT_OFFSET, 1);
+    // In the drive's unit, increments per 64 s.
+    assert_eq!([of_axis(0), of_axis(1)], speeds.map(|speed| speed * 64));
 }
 
 #[test]
@@ -573,6 +595,22 @@ fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy() {
     );
 }
 
+#[test]
+fn moves_replaced_again_and_again_are_not_given_up() {
+    let mut rig = homed();
+    let not_taken = condition(1, axis_condition::COMMAND_NOT_TAKEN);
+    let mut taken = 0;
+    for period in 0..3 * periods_of(&rig, Duration::from_secs(1)) {
+        let end = 500_000 + period as i32;
+        let id = rig.send(LIGHT[0], Value::AxisCommand(move_to(end)));
+        rig.step();
+        taken += usize::from(rig.outcome(id).is_none());
+    }
+    assert!(taken > 50, "{taken}");
+    assert_eq!(rig.edges(&not_taken), (0, 0));
+    assert_eq!(axis(&rig, 1).state, AxisState::Moving);
+}
+
 // -- the speed and the acceleration of a move --
 
 #[test]
@@ -699,6 +737,71 @@ fn a_stopped_homing_run_leaves_the_axis_unhomed() {
     rig.step_until("homing stops", 100, |rig| axis(rig, 1).state != AxisState::Homing);
     rig.step_until("the axis stands", 100, |rig| axis(rig, 1).state != AxisState::Moving);
     assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
+}
+
+#[test]
+fn a_stop_during_homing_brakes_at_the_highest_acceleration_however_gentle_the_last_move_was() {
+    let mut rig = homed();
+    assert_eq!(set(&mut rig, 1, MOVE_ACCELERATION, 160), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, 1, move_to(5)), Some(Outcome::Applied));
+    rig.step_until("the gentle move ends", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the axis searches at its homing speed", 20, |rig| axis(rig, 1).speed > 0);
+    let from = f64::from(axis(&rig, 1).speed) / f64::from(ACCELERATION);
+    let braking = periods_of(&rig, Duration::from_secs_f64(from));
+    assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
+    rig.step_until("the axis stands", braking + 2, |rig| axis(rig, 1).speed == 0);
+}
+
+/// Light 1 homed, on a machine that states that it is switched off at once also while it moves.
+fn switched_off_at_once() -> Rig {
+    let at_once = light_setup().disable_while_moving(DisableWhileMoving::AtOnce);
+    let config = config_set_up(LIGHTS, [at_once, light_setup()]);
+    let mut rig = Rig::new(config, ring![SimEcomodul::new()]);
+    rig.steps(2);
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    rig
+}
+
+#[test]
+fn a_disable_and_an_enable_in_one_period_end_the_move_and_switch_the_stage_off_and_on() {
+    let mut rig = switched_off_at_once();
+    assert_eq!(command(&mut rig, 1, move_to(300_000)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig, 1).speed >= 20_000);
+    axis_rules::a_disable_and_an_enable_in_one_period_end_the_move(&mut rig, LIGHT[0]);
+}
+
+#[test]
+fn an_axis_the_module_brakes_by_itself_moves_until_it_stands_and_does_not_go_on() {
+    let mut rig = moving();
+    module(&rig, |m| m.quick_stop(1));
+    rig.step();
+    while axis(&rig, 1).speed != 0 {
+        assert_eq!(axis(&rig, 1).state, AxisState::Moving);
+        rig.step();
+    }
+    rig.step_until("the axis is ready", 5, |rig| axis(rig, 1).state == AxisState::Idle);
+    let stands_at = axis(&rig, 1).position;
+    rig.steps(50);
+    assert_eq!(axis(&rig, 1).position, stands_at);
+}
+
+#[test]
+fn a_homing_the_module_brakes_by_itself_leaves_the_axis_unhomed() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the axis searches", 20, |rig| axis(rig, 1).speed > 0);
+    module(&rig, |m| m.quick_stop(1));
+    rig.step_until("the axis stands", 100, |rig| axis(rig, 1).state == AxisState::NotHomed);
+    assert!(!axis(&rig, 1).referenced);
+}
+
+#[test]
+fn a_position_window_which_the_driver_does_not_give_the_module_stops_the_start() {
+    let config = config_set_up(LIGHTS, [light_setup().position_window(10), light_setup()]);
+    let started = Rig::start(config, ring![SimEcomodul::new()]);
+    assert!(matches!(started.err(), Some(StartError::Config(_))));
 }
 
 #[test]
@@ -859,29 +962,70 @@ fn a_reset_without_a_fault_is_refused() {
 // -- bus failure --
 
 #[test]
-fn a_failed_exchange_keeps_the_outputs_and_a_disable_is_acted_on_once_the_module_reports() {
+fn failed_exchanges_keep_the_readings_and_the_outputs_as_they_were() {
     let mut rig = homed();
     let carried = rig.sim.outputs(MODULE);
     let fresh = rig.reading(LIGHT[0]).fresh_at;
     rig.sim.set_failing(true);
-    rig.step();
-    let disable = rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Disable));
-    rig.steps(3);
+    rig.steps(4);
     assert_eq!(rig.reading(LIGHT[0]).fresh_at, fresh);
-    assert_eq!(rig.outcome(disable), None);
+    rig.sim.set_failing(false);
+    rig.step();
+    assert_eq!(rig.sim.outputs(MODULE), carried);
+}
 
+/// More periods than it takes from a command until the axis moves.
+const STARTED_WITHIN: usize = 10;
+
+/// What axis 1 of a homed rig is sent, from the first exchange that works on, after a command
+/// that starts it (`starts`) was followed by failed exchanges from `later` periods on, and by
+/// `ends` while they failed.
+fn sent_after_failed_exchanges(mut rig: Rig, starts: AxisCommand, later: usize, ends: AxisCommand) -> (Rig, Vec<u16>) {
+    rig.send(LIGHT[0], Value::AxisCommand(starts));
+    rig.steps(later);
+    rig.sim.set_failing(true);
+    rig.step();
+    let ended = rig.send(LIGHT[0], Value::AxisCommand(ends));
+    rig.steps(3);
+    assert_eq!(rig.outcome(ended), None);
     rig.sim.record();
     rig.sim.set_failing(false);
-    rig.steps(3);
+    rig.steps(STARTED_WITHIN);
+    assert_eq!(rig.outcome(ended), Some(Outcome::Applied));
     let images = rig.sim.recorded();
-    // The first exchange carries what the outputs were before the failure.
-    assert_eq!(
-        controlword(&images[0][usize::from(MODULE)], 1),
-        controlword(&carried, 1)
-    );
-    assert_eq!(controlword(&images[2][usize::from(MODULE)], 1), 0);
-    assert_eq!(rig.outcome(disable), Some(Outcome::Applied));
-    assert!(!module(&rig, |m| m.powered(1)));
+    let sent = images.iter().map(|image| controlword(&image[usize::from(MODULE)], 1)).collect();
+    (rig, sent)
+}
+
+const START: u16 = 1 << 4;
+
+#[test]
+fn after_a_stop_or_a_disable_given_while_exchanges_fail_no_start_reaches_the_drive() {
+    for starts in [move_to(300_000), AxisCommand::Home] {
+        for ends in [AxisCommand::Stop, AxisCommand::Disable] {
+            for later in 1..STARTED_WITHIN {
+                let (_, sent) = sent_after_failed_exchanges(homed(), starts, later, ends);
+                assert!(sent.iter().all(|word| word & START == 0), "{starts:?}, {later}, {ends:?}: {sent:x?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_disable_given_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
+    for later in 1..STARTED_WITHIN {
+        let (rig, sent) = sent_after_failed_exchanges(switched_off_at_once(), move_to(300_000), later, AxisCommand::Disable);
+        assert_eq!(sent[0], 0, "{later}");
+        assert!(!module(&rig, |m| m.powered(1)), "{later}");
+    }
+}
+
+#[test]
+fn a_stop_given_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
+    let moving = STARTED_WITHIN - 1;
+    let (rig, sent) = sent_after_failed_exchanges(homed(), move_to(300_000), moving, AxisCommand::Stop);
+    assert_eq!(sent[0], QUICK_STOP);
+    assert!(module(&rig, |m| m.powered(1)));
 }
 
 #[test]
@@ -893,6 +1037,28 @@ fn a_command_that_would_move_the_axis_is_refused_while_the_exchange_fails() {
         command(&mut rig, 1, move_to(400_000)),
         Some(Outcome::Rejected(Reason::NotExchanging))
     );
+}
+
+#[test]
+fn stops_given_again_and_again_while_exchanges_fail_keep_no_other_command_waiting() {
+    let mut config = config(LIGHTS);
+    let _seen = config.virtual_signal("Seen", false).client_writable();
+    let mut rig = Rig::new(config, ring![SimEcomodul::new()]);
+    rig.steps(2);
+    rig.sim.set_failing(true);
+    rig.step();
+    let first = rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Stop));
+    rig.step();
+    for _ in 0..5_000 {
+        let again = rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Stop));
+        rig.step();
+        assert_eq!(rig.outcome(again), Some(Outcome::Rejected(Reason::NotExchanging)));
+    }
+    assert_eq!(rig.command("Seen", Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(first), None);
+    rig.sim.set_failing(false);
+    rig.steps(2);
+    assert_eq!(rig.outcome(first), Some(Outcome::Applied));
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --

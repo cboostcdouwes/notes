@@ -3,8 +3,9 @@
 //!
 //! A machine's `main` shows how the machine is built: it parses the [`Arguments`], reads its
 //! machine file, makes the configuration of the file's devices and signals, adds the function
-//! blocks it writes itself and those the file names, and calls [`run`]. `run` is given values
-//! only; it calls nothing of the machine's back.
+//! blocks it writes itself and those the file names, and calls [`run`]. `run` calls one thing of
+//! the machine's back: the function that makes its extra gRPC services, once the front end they
+//! work on has started.
 
 #![forbid(unsafe_code)]
 
@@ -19,5 +20,7 @@ mod simulated;
 pub use arguments::Arguments;
 /// What gives [`Arguments`] its `parse`.
 pub use clap::Parser;
+/// What the function that makes a machine's extra services returns.
+pub use ethercat_grpc::ExtraServices;
 pub use running::{RunError, run};
 pub use simulated::SimulatedRing;

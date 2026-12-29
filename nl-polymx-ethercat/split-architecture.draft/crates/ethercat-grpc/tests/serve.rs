@@ -7,7 +7,7 @@ use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::machine_server::SERVICE_NAME;
 use ethercat_grpc::proto;
 use ethercat_grpc::proto::{outcome, outcomes, value};
-use ethercat_grpc::{ServeError, ServiceOptions, VERSION_KEY, serve, version};
+use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
 use ethercat_testkit::ring;
@@ -18,10 +18,14 @@ use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;
 use tonic::{Code, Request};
 use tonic::transport::{Channel, Endpoint};
+use tonic::server::NamedService;
 use tonic_reflection::pb::v1::server_reflection_client::ServerReflectionClient;
 use tonic_reflection::pb::v1::server_reflection_request::MessageRequest;
 use tonic_reflection::pb::v1::server_reflection_response::MessageResponse;
 use tonic_reflection::pb::v1::ServerReflectionRequest;
+use tonic_reflection::pb::v1alpha;
+use tonic_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient as ServerReflectionV1AlphaClient;
+use tonic_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer;
 
 const MACHINE: &str = "served";
 const PERIOD: Duration = Duration::from_millis(5);
@@ -42,6 +46,10 @@ fn served() -> Served {
 
 /// The machine with a cycle of `period`.
 fn served_every(period: Duration) -> Served {
+    served_with(period, ExtraServices::default())
+}
+
+fn served_with(period: Duration, extra_services: ExtraServices) -> Served {
     let mut config = Config::new(MACHINE, period);
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
     config.device(1, "EL2008", Terminals, NoConfig {}, vec![Signal::new(LAMP, TerminalChannel::new(0))]);
@@ -53,7 +61,7 @@ fn served_every(period: Duration) -> Served {
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = oneshot::channel();
     let until = async { drop(stopped.await) };
-    let serving = tokio::spawn(serve(clients, ServiceOptions::default(), listener, until));
+    let serving = tokio::spawn(serve(clients, ServiceOptions::default(), extra_services, listener, until));
     Served { address, stop, serving, cycle }
 }
 
@@ -79,10 +87,16 @@ async fn the_interface_answers_on_the_address_the_listener_is_bound_to() {
 #[tokio::test]
 async fn a_client_without_the_proto_file_is_told_the_service_and_its_calls() {
     let served = served();
-    let mut reflection = ServerReflectionClient::new(connected(&served).await);
+    assert_told_of(SERVICE_NAME, &served).await;
+    end(served.cycle);
+}
+
+/// Asserts that the server's reflection has the file that defines `service`.
+async fn assert_told_of(service: &str, served: &Served) {
+    let mut reflection = ServerReflectionClient::new(connected(served).await);
     let asked = ServerReflectionRequest {
         host: String::new(),
-        message_request: Some(MessageRequest::FileContainingSymbol(SERVICE_NAME.to_owned())),
+        message_request: Some(MessageRequest::FileContainingSymbol(service.to_owned())),
     };
     let mut answers = reflection
         .server_reflection_info(tokio_stream::once(asked))
@@ -94,6 +108,43 @@ async fn a_client_without_the_proto_file_is_told_the_service_and_its_calls() {
         matches!(answer.message_response, Some(MessageResponse::FileDescriptorResponse(_))),
         "{answer:?}"
     );
+}
+
+/// The older version of the reflection service, which `serve` does not serve by itself.
+fn an_extra_service() -> ExtraServices {
+    let service = tonic_reflection::server::Builder::configure().build_v1alpha().unwrap();
+    ExtraServices::default().with(service, v1alpha::FILE_DESCRIPTOR_SET)
+}
+
+#[tokio::test]
+async fn an_extra_service_and_the_interface_answer_on_one_connection() {
+    let served = served_with(PERIOD, an_extra_service());
+    let connection = connected(&served).await;
+    let mut extra = ServerReflectionV1AlphaClient::new(connection.clone());
+    let asked = v1alpha::ServerReflectionRequest {
+        host: String::new(),
+        message_request: Some(v1alpha::server_reflection_request::MessageRequest::ListServices(String::new())),
+    };
+    let answers = extra.server_reflection_info(tokio_stream::once(asked)).await.unwrap();
+    answers.into_inner().next().await.expect("an answer").unwrap();
+    let description = MachineClient::new(connection).describe(proto::DescribeRequest {}).await.unwrap();
+    assert_eq!(description.into_inner().machine, MACHINE);
+    end(served.cycle);
+}
+
+#[tokio::test]
+async fn a_client_without_the_proto_files_is_told_of_the_interface_and_of_an_extra_service() {
+    let served = served_with(PERIOD, an_extra_service());
+    assert_told_of(SERVICE_NAME, &served).await;
+    assert_told_of(<ServerReflectionServer<()> as NamedService>::NAME, &served).await;
+    end(served.cycle);
+}
+
+#[tokio::test]
+async fn an_extra_service_whose_descriptor_set_cannot_be_read_ends_serving_with_an_error() {
+    let service = tonic_reflection::server::Builder::configure().build_v1alpha().unwrap();
+    let served = served_with(PERIOD, ExtraServices::default().with(service, b"no descriptor set"));
+    assert!(matches!(served.serving.await.unwrap(), Err(ServeError::Descriptors(_))));
     end(served.cycle);
 }
 

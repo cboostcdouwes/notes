@@ -12,7 +12,7 @@
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{self, outcome, outcomes, value};
-use ethercat_grpc::{ServiceOptions, VERSION_KEY, serve, version};
+use ethercat_grpc::{ExtraServices, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target;
 use ethercat_machine_file::Machine;
 use ethercat_realtime::Config;
@@ -135,7 +135,7 @@ fn measure(
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = format!("http://{}", listener.local_addr()?);
     let server = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    server.spawn(serve(clients, ServiceOptions::default(), listener, std::future::pending()));
+    server.spawn(serve(clients, ServiceOptions::default(), ExtraServices::default(), listener, std::future::pending()));
     let client = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let measured = client.block_on(async {
         let mut client = MachineClient::connect(address).await?;

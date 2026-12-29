@@ -205,23 +205,45 @@ function inWords(result) {
   }
 }
 
-async function ask(path, body) {
+/** How long an answer is waited for, a command's and a device's object. What is not answered by
+ *  then is given up: a request the browser still kept back is then never sent. */
+const COMMAND_ANSWERED_WITHIN_MS = 3000;
+const OBJECT_ANSWERED_WITHIN_MS = 15000;
+
+/** Asks the panel program. `goes` says how: `within` milliseconds, `first` ahead of what the
+ *  browser keeps back, and `until` a signal that gives it up. */
+async function ask(path, body, { within = COMMAND_ANSWERED_WITHIN_MS, first = false, until = null } = {}) {
+  const late = AbortSignal.timeout(within);
   try {
     const answer = await fetch(path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
+      priority: first ? 'high' : 'low',
+      signal: until ? AbortSignal.any([late, until]) : late,
     });
     return await answer.json();
   } catch {
+    if (until?.aborted) return { outcome: 'failed', why: 'given up for a stop; it may have been carried out before it' };
+    if (late.aborted) return { outcome: 'failed', why: `no answer within ${within / 1000} s; it may have been carried out` };
     return { outcome: 'failed', why: 'the panel program does not answer' };
   }
 }
 
-/** Gives one group of commands, shows what came of it beside the control and in the log. */
+/** The commands of this page that have no answer yet, for a stop to give up. */
+let unanswered = new AbortController();
+const isStop = ({ value }) => value.axis_command === 'stop';
+
+/** Gives one group of commands, shows what came of it beside the control and in the log. A stop
+ *  goes ahead of what the browser keeps back, and nothing this page gave before it is sent after it. */
 async function give(commands, feedback, what) {
   show(feedback, 'pending', 'given, waiting for its outcome…');
-  const result = await ask('/api/commands', { commands });
+  const stops = commands.some(isStop);
+  if (stops) {
+    unanswered.abort();
+    unanswered = new AbortController();
+  }
+  const result = await ask('/api/commands', { commands }, { first: stops, until: unanswered.signal });
   // Of a group, which of its commands the rejection is for.
   const rejected = commands.length > 1 ? commands[result.rejected_command] : undefined;
   const came = inWords(result) + (rejected ? ` (the command to ${rejected.target})` : '');
@@ -272,15 +294,16 @@ const aimedAt = el('div', { class: 'aimed-at', hidden: true });
 /** A pointer that moved less than this many pixels on a shape of the drawing clicked it; further, it drags it. */
 const DRAG_FROM_PX = 5;
 
-/** A press on `handle` moves `axis` to the place the pointer is released at. The place is shown at
- *  the pointer while it is held, and Esc gives the move up. `begin(down)` gives the press's
+/** A press on `handle` moves `axis` to the place that pointer is released at. The place is shown at
+ *  the pointer while it is held; Esc gives the move up, and so does another finger put anywhere
+ *  on the page. `begin(down)` gives the press's
  *  `place(event)`, the `feedback()` element its outcome is said in, and optionally `show(place or
  *  null)`; null where there is nothing to aim from. A pointer released within `clickWithin`
  *  pixels of where it went down is left to the click. */
 function pointsTo(handle, axis, clickWithin, begin) {
   handle.dataset.aims = 'true';
   handle.addEventListener('pointerdown', (down) => {
-    const press = down.button === 0 ? begin(down) : null;
+    const press = down.button === 0 && down.isPrimary ? begin(down) : null;
     if (!press) return;
     const held = new AbortController();
     let dragged = false;
@@ -305,9 +328,12 @@ function pointsTo(handle, axis, clickWithin, begin) {
       handle.addEventListener('click', unpicked, { capture: true, once: true });
       setTimeout(() => handle.removeEventListener('click', unpicked, true));
     };
-    document.addEventListener('pointermove', aim, { signal: held.signal });
-    document.addEventListener('pointercancel', over, { signal: held.signal });
+    const holds = (event) => event.pointerId === down.pointerId;
+    document.addEventListener('pointermove', (move) => holds(move) && aim(move), { signal: held.signal });
+    document.addEventListener('pointercancel', (cancel) => holds(cancel) && over(), { signal: held.signal });
+    document.addEventListener('pointerdown', (other) => holds(other) || over(), { signal: held.signal, capture: true });
     document.addEventListener('pointerup', (up) => {
+      if (!holds(up)) return;
       const to = aim(up);
       over();
       if (to !== null) moveTo(axis, to, press.feedback());
@@ -1384,7 +1410,7 @@ function buildObjects() {
   const read = el('button', { class: 'btn primary', type: 'button', text: 'Read', onclick: async () => {
     if (!valid()) return;
     show(feedback, 'pending', 'asked, waiting for the device…');
-    const answer = await ask('/api/object/read', which());
+    const answer = await ask('/api/object/read', which(), { within: OBJECT_ANSWERED_WITHIN_MS });
     show(feedback, answer.outcome, inWords(answer));
     logged(`read ${named(which())}`, answer.outcome, inWords(answer));
     if (answer.outcome === 'done') shown(answer.data); else result.replaceChildren();
@@ -1396,7 +1422,7 @@ function buildObjects() {
       return;
     }
     show(feedback, 'pending', 'given, waiting for the device…');
-    const answer = await ask('/api/object/write', { ...which(), data: bytes });
+    const answer = await ask('/api/object/write', { ...which(), data: bytes }, { within: OBJECT_ANSWERED_WITHIN_MS });
     show(feedback, answer.outcome, inWords(answer));
     logged(`write ${named(which())} ← ${data.value.trim()}`, answer.outcome, inWords(answer));
   } });
@@ -1440,9 +1466,21 @@ function adopt(description) {
   byId('inspector').hidden = true;
 }
 
+/** This browser's number, the same for every page of the panel it has open: the program lets a
+ *  browser hold only so many streams, or its commands would find no connection left. */
+function browserNumber() {
+  const drawn = () => Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+  try {
+    if (!localStorage.getItem('browser')) localStorage.setItem('browser', String(drawn()));
+    return localStorage.getItem('browser');
+  } catch {
+    return String(drawn());
+  }
+}
+
 function followed() {
   return new Promise((ended) => {
-    const stream = new EventSource('/api/readings');
+    const stream = new EventSource(`/api/readings?browser=${browserNumber()}`);
     const over = (why) => { stream.close(); ended(why); };
     const data = (event) => JSON.parse(event.data);
     stream.addEventListener('page', (event) => {
@@ -1453,11 +1491,20 @@ function followed() {
       if (panel.rate !== panel.description.at_most_every_ms) askRate();
     });
     stream.addEventListener('readings', (event) => data(event).forEach((told) => took(told, true)));
-    stream.addEventListener('fresh', (event) => data(event).forEach((told) => took(told, false)));
+    stream.addEventListener('fresh', (event) => {
+      data(event).forEach((told) => took(told, false));
+      if (panel.standing.size) ask('/api/here', { page: panel.page });
+    });
     stream.addEventListener('standing_in', (event) => {
       const said = data(event);
       const on = panel.standing.get(said.target);
       if (!on) return;
+      if (said.ended) {
+        panel.standing.delete(said.target);
+        logged(`${said.target} ← toggle by itself`, 'failed', '✗ stopped: this page did not take its readings');
+        touched(`standing:${said.target}`), touched('standing');
+        return;
+      }
       if (on.applied !== null && on.applied !== said.applied) logged(`${said.target} ← toggle by itself`, said.applied ? 'applied' : 'rejected', said.applied ? '✓ its commands are applied again' : '✗ its commands are rejected');
       on.applied = said.applied;
       touched(`standing:${said.target}`), touched('standing');
@@ -1531,6 +1578,14 @@ function wire() {
   document.body.append(notCarriedOut);
   new ResizeObserver(() => document.documentElement.style.setProperty('--top-height', `${byId('top').offsetHeight}px`)).observe(byId('top'));
   new ResizeObserver(() => document.documentElement.style.setProperty('--log-height', `${byId('log').offsetHeight}px`)).observe(byId('log'));
+
+  // A key that is held down presses what it presses once.
+  document.addEventListener('keydown', (event) => {
+    if (!event.repeat || !(event.key === 'Enter' || event.key === ' ')) return;
+    if (event.key === ' ' && event.target.closest?.('input, textarea')) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
 
   document.addEventListener('keydown', (event) => {
     const typing = event.target.closest?.('input, select, textarea');

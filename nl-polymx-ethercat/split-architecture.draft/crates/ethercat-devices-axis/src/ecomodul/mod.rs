@@ -17,7 +17,7 @@ use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
 use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
 use crate::limits;
 use crate::power::PowerStage;
-use crate::given_up::{Deadline, GIVEN_UP, state_given_up};
+use crate::given_up::{COMMAND_DEADLINE, Deadline, GIVEN_UP, periods, state_given_up};
 use crate::cia402::{
     self,
     ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, ENABLE_OPERATION, FAULT_RESET,
@@ -725,7 +725,7 @@ struct Control {
     keeps_reference: bool,
     homing_failed: bool,
     /// The highest acceleration the machine states for the axis, as the drive's value: the
-    /// ramps of a followed speed, and of a Quick Stop before any motion.
+    /// ramps of a followed speed, and of a Quick Stop during a homing run or before any motion.
     highest_ramp: u32,
     pending: Option<Request>,
     phase: Phase,
@@ -734,6 +734,15 @@ struct Control {
     velocity: u32,
     command_deadline: Deadline,
     enable_deadline: Deadline,
+    /// How long the axis may go without slowing down while it is stopped.
+    stop_deadline: Deadline,
+    /// The lowest speed the axis had since the stop, either way round, in inc/64 s.
+    slowest: u32,
+    /// Periods left in which a homing error can still be the last run's: the drive clears it
+    /// once it has seen the start of this one. 0 once the error was seen low.
+    stale_homing_error: u32,
+    /// How many that are at a homing's start.
+    stale_homing_error_periods: u32,
     /// Why the last motion was given up, one of [`GIVEN_UP`]. Only a home recovers.
     given_up: Option<&'static str>,
     /// The ramps of the move or the followed setpoint under way or last made. A Quick Stop
@@ -764,6 +773,10 @@ impl Control {
             velocity: 0,
             command_deadline: Deadline::of_a_command(period),
             enable_deadline: Deadline::of_an_enable(period),
+            stop_deadline: Deadline::of_a_command(period),
+            slowest: u32::MAX,
+            stale_homing_error: 0,
+            stale_homing_error_periods: periods(COMMAND_DEADLINE, period),
             given_up: None,
             ramp: MIN_ACCELERATION_VALUE,
             held: None,
@@ -934,6 +947,7 @@ impl Control {
                 self.velocity = moved.velocity;
                 self.ramp = moved.ramp;
                 self.phase = Phase::MoveArm;
+                self.command_deadline.restart();
             }
             _ => return Err(AxisRefusal::Busy),
         }
@@ -953,6 +967,7 @@ impl Control {
             (Phase::FollowArm | Phase::Following, _) => {
                 if !self.follow.is_some_and(same_kind) {
                     self.phase = Phase::FollowArm;
+                    self.command_deadline.restart();
                 }
                 self.follow = Some(setpoint);
             }
@@ -981,14 +996,17 @@ impl Control {
     /// does nothing.
     fn stop(&mut self) {
         let running = self.phase != Phase::Idle;
-        let stop_mode = match self.follow {
-            Some(setpoint) if self.phase.is_following() => setpoint.mode(),
-            _ => PROFILE_POSITION,
-        };
+        // A stop under way goes on braking as it does.
+        if self.phase != Phase::Stopping {
+            self.slowest = u32::MAX;
+            self.stop_mode = match self.follow {
+                Some(setpoint) if self.phase.is_following() => setpoint.mode(),
+                _ => PROFILE_POSITION,
+            };
+        }
         self.cancel();
         if running {
             self.phase = Phase::Stopping;
-            self.stop_mode = stop_mode;
         }
     }
 
@@ -1032,6 +1050,24 @@ impl Control {
     /// One cycle: what the drive reported in, what it is sent out.
     fn step(&mut self, status: AxisStatus) -> Command {
         let controlword = self.controlword(status);
+        self.command(controlword)
+    }
+
+    /// One cycle in which the drive reported nothing: what it was `sent` last, except that a
+    /// stop or a disable given since takes the place of what it ends.
+    fn repeat(&self, sent: Command) -> Command {
+        let controlword = match self.phase {
+            // A Fault Reset under way goes on.
+            _ if !self.power.to_be_on() => sent.controlword & FAULT_RESET,
+            // Only what ran at Operation Enabled is stopped, so the drive takes a Quick Stop.
+            Phase::Stopping => QUICK_STOP,
+            _ => sent.controlword,
+        };
+        self.command(controlword)
+    }
+
+    /// What the drive is sent beside a controlword, by what the axis is doing.
+    fn command(&self, controlword: u16) -> Command {
         let mode = match (self.phase, self.follow) {
             (phase, _) if phase.is_homing() => HOMING,
             (phase, Some(setpoint)) if phase.is_following() => setpoint.mode(),
@@ -1078,7 +1114,7 @@ impl Control {
             };
         }
         self.power.operational |=
-            self.power.enabled && state == Some(DriveState::OperationEnabled);
+            self.power.to_be_on() && state == Some(DriveState::OperationEnabled);
         if self.enable_deadline.passed(self.power.coming_on()) {
             self.drop_enable();
             self.power.give_up_enable();
@@ -1086,14 +1122,34 @@ impl Control {
         if self.command_deadline.passed(self.phase.waits_for_drive()) {
             return self.give_up(axis_condition::COMMAND_NOT_TAKEN);
         }
-        if !self.power.enabled {
+        self.watch_the_stop(status);
+        if !self.power.to_be_on() {
             return DISABLE_VOLTAGE;
         }
         match state {
             Some(DriveState::OperationEnabled) => self.operate(status),
-            Some(DriveState::QuickStopActive) => self.leave_quick_stop(status),
+            Some(DriveState::QuickStopActive) => {
+                // The drive brakes by itself, as it can at a limit switch: what ran is over.
+                if self.phase != Phase::Stopping {
+                    self.stop();
+                }
+                self.leave_quick_stop(status)
+            }
             Some(state) => towards_operation(state).unwrap_or(DISABLE_VOLTAGE),
             None => DISABLE_VOLTAGE,
+        }
+    }
+
+    /// A stop during which the axis does not slow down for as long as a step of a command may
+    /// take is one the drive did not take. It is asked for all the same until the axis stands,
+    /// is switched off or faults.
+    fn watch_the_stop(&mut self, status: AxisStatus) {
+        let speed = status.velocity.unsigned_abs();
+        let slows_down = speed < self.slowest;
+        self.slowest = self.slowest.min(speed);
+        if self.stop_deadline.passed(self.phase == Phase::Stopping && !slows_down) {
+            self.given_up = Some(axis_condition::COMMAND_NOT_TAKEN);
+            self.held = None;
         }
     }
 
@@ -1112,6 +1168,7 @@ impl Control {
             match self.pending.take() {
                 Some(Request::Home) => {
                     self.homing_failed = false;
+                    self.ramp = self.highest_ramp;
                     self.phase = Phase::HomingArm;
                     return ENABLE_OPERATION;
                 }
@@ -1134,6 +1191,12 @@ impl Control {
         let statusword = status.statusword;
         let acknowledged = statusword & ACKNOWLEDGE != 0;
         let reached = statusword & TARGET_REACHED != 0;
+        let homing_error = statusword & HOMING_ERROR != 0;
+        self.stale_homing_error = match (self.phase, homing_error) {
+            (Phase::HomingArm, true) => self.stale_homing_error_periods,
+            (_, true) => self.stale_homing_error.saturating_sub(1),
+            (_, false) => 0,
+        };
         let (phase, controlword) = match self.phase {
             Phase::Idle => (Phase::Idle, ENABLE_OPERATION),
             Phase::HomingArm if status.mode == HOMING => (
@@ -1141,7 +1204,7 @@ impl Control {
                 ENABLE_OPERATION | START,
             ),
             Phase::HomingArm => (Phase::HomingArm, ENABLE_OPERATION),
-            Phase::HomingRun { .. } if statusword & HOMING_ERROR != 0 => {
+            Phase::HomingRun { .. } if homing_error && self.stale_homing_error == 0 => {
                 self.homing_failed = true;
                 self.homed = false;
                 (Phase::HomingRelease, ENABLE_OPERATION)
@@ -1276,8 +1339,8 @@ struct Ecomodul {
     image: (usize, usize),
     /// Inputs were decoded at least once: before that the image stays zero.
     seen: bool,
-    /// Inputs were decoded since the last encode. Without, the outputs repeat: the motion
-    /// control steps only on what the drive reported.
+    /// Inputs were decoded since the last encode. Without, the outputs repeat but for a stop or
+    /// a disable: the motion control steps only on what the drive reported.
     decoded: bool,
 }
 
@@ -1354,6 +1417,9 @@ impl Ecomodul {
         for (axis, config) in configs.iter().enumerate() {
             let Some(config) = config else { continue };
             let stated = &self.axes[axis];
+            // The switch redirects the first axis's 0x6000 range too, and may stand on any axis:
+            // the per-axis copies are addressed with it on the first.
+            write(bus, 0x3001, 0, nodes[0])?;
             verified[axis] = configure_axis(bus, axis, config, stated.travel, stated.reference)?;
             write(bus, 0x3001, 0, nodes[axis])?;
             if let Some(end_stop) = stated.end_stop {
@@ -1572,6 +1638,10 @@ impl Device for Ecomodul {
     fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
         if let Some(axis) = self.axes.iter_mut().find(|axis| axis.target == Some(target)) {
+            // The module has a window of its own (0x6067), which the driver leaves as it is.
+            if setup.position_window.is_some() {
+                return Err("a position window is stated, which this driver does not give the module".into());
+            }
             axis.travel = limits::travel(setup.limits, "inc")?;
             speed_the_drive_takes(setup.limits)?;
             let acceleration = limits::highest_acceleration(setup.limits)?;
@@ -1668,12 +1738,11 @@ impl Device for Ecomodul {
         }
         let stepping = std::mem::take(&mut self.decoded);
         for (number, axis) in self.axes.iter_mut().enumerate() {
-            if stepping {
-                axis.command = match (axis.control.as_mut(), axis.status) {
-                    (Some(control), Some(status)) => control.step(status),
-                    _ => Command::UNPOWERED,
-                };
-            }
+            axis.command = match (axis.control.as_mut(), axis.status) {
+                (Some(control), Some(status)) if stepping => control.step(status),
+                (Some(control), Some(_)) => control.repeat(axis.command),
+                _ => Command::UNPOWERED,
+            };
             if let Some(image) = outputs.get_mut(number * RX_BYTES..) {
                 axis.command.encode(image);
             }
@@ -2627,6 +2696,72 @@ mod tests {
         let standing = axis.cycle(0x0007, VELOCITY, 0);
         assert_eq!((standing.controlword, standing.mode), (ENABLE_OPERATION, PROFILE_POSITION));
         assert_eq!(axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0).target_velocity, 0);
+        assert_eq!(axis.motion().activity, Activity::Idle);
+    }
+
+    #[test]
+    fn a_stop_given_again_while_a_followed_speed_brakes_leaves_the_mode_as_it_is() {
+        let mut axis = following();
+        for _ in 0..3 {
+            axis.command(DriveCommand::Stop).unwrap();
+            assert_eq!(axis.cycle(OPERATION_ENABLED, VELOCITY, 64_000).mode, VELOCITY);
+        }
+    }
+
+    /// The periods the drive gets to answer a step of a command.
+    fn command_periods() -> u32 {
+        crate::given_up::periods(crate::given_up::COMMAND_DEADLINE, PERIOD)
+    }
+
+    #[test]
+    fn a_stop_the_drive_does_not_slow_down_for_is_not_taken_and_goes_on_being_asked() {
+        let mut axis = moving();
+        axis.command(DriveCommand::Stop).unwrap();
+        for _ in 0..=command_periods() {
+            assert_eq!(axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 64_000).controlword, QUICK_STOP);
+        }
+        assert!(axis.motion().given_up);
+        assert_eq!(axis.motion().activity, Activity::Stopping);
+    }
+
+    #[test]
+    fn a_stop_may_take_as_long_as_the_axis_slows_down() {
+        let mut axis = moving();
+        axis.command(DriveCommand::Stop).unwrap();
+        for left in (1..3 * command_periods() as i32).rev() {
+            axis.cycle(0x0007, PROFILE_POSITION, -left);
+        }
+        assert!(!axis.motion().given_up);
+    }
+
+    /// Homing asked for, with Homing Start sent once.
+    fn homing_started() -> TestAxis {
+        let mut axis = enabled();
+        axis.home().unwrap();
+        axis.cycle(OPERATION_ENABLED, PROFILE_POSITION, 0);
+        axis.cycle(OPERATION_ENABLED | HOMING_ERROR, HOMING, 0);
+        axis
+    }
+
+    #[test]
+    fn a_homing_error_left_from_the_last_run_does_not_end_the_next_one() {
+        let mut axis = homing_started();
+        let sent = axis.cycle(OPERATION_ENABLED | HOMING_ERROR, HOMING, 0);
+        assert_eq!(sent.controlword & START, START);
+        axis.cycle(OPERATION_ENABLED, HOMING, 100);
+        axis.cycle(OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE, HOMING, 0);
+        axis.cycle(OPERATION_ENABLED | TARGET_REACHED | ACKNOWLEDGE, HOMING, 0);
+        assert!(axis.motion().homed && !axis.motion().homing_failed);
+    }
+
+    #[test]
+    fn a_homing_error_that_stays_from_the_start_on_ends_the_run() {
+        let mut axis = homing_started();
+        for _ in 0..command_periods() {
+            axis.cycle(OPERATION_ENABLED | HOMING_ERROR, HOMING, 0);
+        }
+        axis.cycle(OPERATION_ENABLED | HOMING_ERROR, HOMING, 0);
+        assert!(axis.motion().homing_failed && !axis.motion().given_up);
         assert_eq!(axis.motion().activity, Activity::Idle);
     }
 

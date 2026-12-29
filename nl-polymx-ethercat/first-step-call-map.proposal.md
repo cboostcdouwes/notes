@@ -295,7 +295,10 @@ lot of effort". What it takes, from the code:
   version, so a client commands through the one it was built for.
 
 Two signatures change; nothing in the port or the front end. A machine without services of its own passes
-none. Not built.
+none. **Built 2026-12-29**, not yet reviewed: `ethercat-grpc/src/extra_services.rs`, and `Bus.Hello` in
+`polymx-machine/src/interface_of_0_0_5.rs`; the other calls of `Bus` answer UNIMPLEMENTED. A streaming call
+of an extra service is not told that the server is ending; it is cut off after the time `serve` gives the
+calls under way.
 
 ## 5. What this means for the size of the layer
 
@@ -321,7 +324,7 @@ What the map needs outside the layer:
 | the port's mailbox | register reads and writes, without the EEPROM's | being built |
 | the first step's machine file | kept by hand: without `Supervision` and `SledFlipperProtection`; a scale on the two lights; the lift's table | not written |
 | the server's log | conditions, as 0.0.5 logs them | an open item of the refactor |
-| `ethercat-grpc`, `ethercat-server` | further services in `serve` and `run` | not built |
+| `ethercat-grpc`, `ethercat-server` | extra services in `serve` and `run` | built, to review |
 | the handle's outcome | which command of a group was rejected | not built |
 | `nl-polymx-automated-qc` | the release file's slide speed | to correct before the switch |
 

@@ -355,6 +355,26 @@ pub mod axis_rules {
         Ok(())
     }
 
+    /// A `Disable` and an `Enable` in one period end the move under way, on an axis whose
+    /// machine states that a disable during a move is carried out at once: the stage goes off,
+    /// comes on again, and the axis stays where it stood. The axis is on its way.
+    pub fn a_disable_and_an_enable_in_one_period_end_the_move(rig: &mut Rig, axis: &str) {
+        let end = reading(rig, axis).target.expect("the axis is on its way");
+        rig.send(axis, Value::AxisCommand(AxisCommand::Disable));
+        let enabled = rig.send(axis, Value::AxisCommand(AxisCommand::Enable));
+        rig.step();
+        assert_eq!(reading(rig, axis).state, AxisState::Disabled);
+        rig.step_until("the stage is on again", LATCHED_WITHIN, |rig| {
+            reading(rig, axis).state != AxisState::Disabled
+        });
+        assert_eq!(rig.outcome(enabled), Some(Outcome::Applied));
+        assert_ne!(reading(rig, axis).state, AxisState::Moving);
+        let stands_at = reading(rig, axis).position;
+        rig.steps(LATCHED_WITHIN);
+        assert_eq!((reading(rig, axis).position, reading(rig, axis).speed), (stands_at, 0));
+        assert_ne!(stands_at, end);
+    }
+
     /// A move given before the drive can have taken the move before it, in the same period,
     /// is refused as busy, and the move before it is made. The axis is homed, powered and
     /// standing; `first` and `then` are positions within its travel.

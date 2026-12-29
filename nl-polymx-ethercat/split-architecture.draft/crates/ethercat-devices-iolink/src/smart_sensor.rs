@@ -67,6 +67,13 @@ enum Kind {
     Float32,
 }
 
+/// A 32-bit count of a measurement, or `None` for one of the profile's substitute values and
+/// for a count that is not permitted (tables B.8 and B.9).
+pub(crate) fn measured_count(count: i32) -> Option<i32> {
+    let (lowest, highest) = Kind::Int32.limits();
+    Some(count).filter(|count| (lowest..=highest).contains(count))
+}
+
 /// The highest value a floating point measurement can have, and the lowest with a minus
 /// (table B.8).
 const FLOAT_LIMIT: f32 = 1.701_411_8e38;

@@ -4,11 +4,15 @@
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{DescribeRequest, FollowRequest};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
+use polymx_machine::interface_of_0_0_5::api_version;
+use polymx_machine::interface_of_0_0_5::bus::bus_client::BusClient;
+use polymx_machine::interface_of_0_0_5::bus::{Empty, HelloRequest};
 use polymx_machine::{LIGHT_LIFT, PERIOD_US, translate};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+use tonic::Code;
 use tonic::transport::{Channel, Endpoint};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_polymx-server");
@@ -73,6 +77,8 @@ fn a_file_that_cannot_be_read_ends_with_a_failure() {
 struct Served {
     server: Child,
     client: MachineClient<Channel>,
+    /// A client of 0.0.5's interface, on the same connection.
+    client_of_0_0_5: BusClient<Channel>,
 }
 
 async fn served(test: &str) -> Served {
@@ -89,8 +95,9 @@ async fn served(test: &str) -> Served {
     BufReader::new(server.stdout.take().unwrap()).read_line(&mut printed).unwrap();
     let address = printed.trim().rsplit(' ').next().expect("the server printed its address");
     let endpoint = Endpoint::from_shared(format!("http://{address}")).unwrap();
-    let client = MachineClient::new(endpoint.connect().await.expect("the server listens"));
-    Served { server, client }
+    let connection = endpoint.connect().await.expect("the server listens");
+    let client = MachineClient::new(connection.clone());
+    Served { server, client, client_of_0_0_5: BusClient::new(connection) }
 }
 
 impl Served {
@@ -157,6 +164,36 @@ async fn a_client_that_follows_a_target_does_not_keep_the_server_from_ending() {
     // The stream is ended by the server; nothing waits for the client to leave.
     assert!(took < Duration::from_secs(10), "{took:?}");
     assert!(told.message().await.is_err(), "the server ended the stream");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_0_0_5_and_one_of_the_new_interface_are_told_of_the_same_run_of_the_same_machine() {
+    let mut served = served("both_interfaces").await;
+    let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
+    let request = HelloRequest { api_semver: api_version().to_owned(), ..HelloRequest::default() };
+    let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
+    assert!(hello.compatible);
+    assert_eq!(hello.machine, description.machine);
+    assert_eq!(hello.boot_id, description.boot_id.to_string());
+    assert!(served.ended().0.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_another_version_than_0_0_5_is_told_it_is_incompatible_and_with_what() {
+    let mut served = served("another_version").await;
+    let request = HelloRequest { api_semver: "0.0.4".to_owned(), ..HelloRequest::default() };
+    let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
+    assert!(!hello.compatible);
+    assert_eq!(hello.api_semver, api_version());
+    assert!(served.ended().0.success());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_of_0_0_5_that_is_not_served_yet_is_refused_as_unimplemented() {
+    let mut served = served("not_served_yet").await;
+    let refused = served.client_of_0_0_5.get_status(Empty {}).await.unwrap_err();
+    assert_eq!(refused.code(), Code::Unimplemented);
+    assert!(served.ended().0.success());
 }
 
 #[test]

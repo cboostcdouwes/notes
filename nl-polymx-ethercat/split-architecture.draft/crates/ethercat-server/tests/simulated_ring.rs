@@ -3,15 +3,14 @@
 
 mod common;
 
-use common::{DECLARED, families, machine, on_simulated_devices, on_simulated_devices_at};
+use common::{DECLARED, families, machine, on_simulated_devices, on_simulated_devices_at, serves};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_realtime::{Identity, SimDevice};
-use ethercat_server::{RunError, SimulatedRing, run};
-use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use ethercat_server::{ExtraServices, RunError, SimulatedRing, run};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[test]
 fn the_simulated_devices_a_machine_supplies_are_the_ones_the_server_runs_on() {
@@ -28,7 +27,7 @@ fn the_simulated_devices_a_machine_supplies_are_the_ones_the_server_runs_on() {
         ];
         let simulated = SimulatedRing::of_the_machine(supplied);
         let config = file.config(&families());
-        let result = run(config, &file, &on_simulated_devices(), Vec::new(), simulated);
+        let result = run(config, &file, &on_simulated_devices(), Vec::new(), |_| ExtraServices::default(), simulated);
         let _ = ended.send(matches!(result, Err(RunError::RingMismatch(_))));
     });
     assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
@@ -59,25 +58,6 @@ impl SimDevice for Counted {
     }
 }
 
-/// Whether a server answers a connection on `address` within `within`. A server speaks on a
-/// connection only once it serves, which is after it listens for the signals that end it.
-fn serves(address: SocketAddr, within: Duration) -> bool {
-    let until = Instant::now() + within;
-    while Instant::now() < until {
-        let greeted = TcpStream::connect(address).and_then(|mut connection| {
-            connection.set_read_timeout(Some(Duration::from_millis(200)))?;
-            // What a client of HTTP/2 opens with, and its settings, which are none.
-            connection.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\x00\x00\x00\x04\x00\x00\x00\x00\x00")?;
-            connection.read(&mut [0; 1])
-        });
-        if matches!(greeted, Ok(read) if read > 0) {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    false
-}
-
 #[cfg(unix)]
 #[test]
 fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error() {
@@ -94,7 +74,7 @@ fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error() {
         ];
         let config = file.config(&families());
         let arguments = on_simulated_devices_at(&address.to_string());
-        let result = run(config, &file, &arguments, Vec::new(), SimulatedRing::of_the_machine(supplied));
+        let result = run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_machine(supplied));
         let _ = ended.send(result.is_ok());
     });
     assert!(serves(address, Duration::from_secs(20)));

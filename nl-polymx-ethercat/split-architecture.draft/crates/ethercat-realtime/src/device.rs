@@ -228,6 +228,10 @@ pub struct TargetSetup<'a> {
     /// For an axis: how close to its target it counts as there
     /// ([`AxisSetup::position_window`](crate::AxisSetup)).
     pub position_window: Option<u32>,
+    /// For a level: the machine reads it the other way round, such as one stated `active_low`.
+    /// The device gives the level on its wire all the same; this is for a device that acts on
+    /// the level itself.
+    pub inverted: bool,
 }
 
 /// What a device can do itself of what the machine states. `Capabilities::default()` is

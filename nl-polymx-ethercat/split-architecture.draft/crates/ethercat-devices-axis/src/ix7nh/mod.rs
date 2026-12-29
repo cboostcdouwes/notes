@@ -315,7 +315,10 @@ struct Inner {
     /// Off holds the drive in Switch on Disabled. `operational` is whether the drive was in
     /// Operation Enabled at the last exchange.
     power: PowerStage,
-    /// Hold the stopped trajectory until an explicit replacement command is accepted.
+    /// Halt goes with every word sent at Operation Enabled, until a homing run, a move or a
+    /// followed setpoint starts. Set wherever the drive may still hold the setpoint of a move
+    /// that is over: after a stop, after the axis was out of Operation Enabled, and after a
+    /// homing run.
     halt_latched: bool,
     held_move: Option<HeldMove>,
     /// The setpoint the axis follows, or is about to.
@@ -461,8 +464,8 @@ struct Ix7nh {
     /// The most torque the axis may make either way round, in 0.1% of rated torque: the drive's
     /// Maximum Torque.
     most_torque: u16,
-    /// The highest acceleration the machine states for the axis, in UU/s²: what a stop before
-    /// the first move brakes at.
+    /// The highest acceleration the machine states for the axis, in UU/s²: what a stop during a
+    /// homing run or before the first move brakes at.
     highest_acceleration: u32,
     inner: Inner,
     /// The reading as last published.
@@ -597,7 +600,6 @@ impl Ix7nh {
         inner.pending = None;
         inner.held_move = None;
         inner.homed = false;
-        inner.halt_latched = true;
         Ok(())
     }
 
@@ -864,8 +866,10 @@ fn advance_pp_phase(
 
 /// Out of Operation Enabled whatever was queued or running is abandoned, and the reference is
 /// gone unless the machine states that it holds; an interrupted homing run leaves none either
-/// way.
+/// way. The drive may still hold an abandoned move's setpoint, so Halt is there once the stage
+/// is on again.
 fn lose_operation_enable(inner: &mut Inner) {
+    inner.halt_latched = true;
     inner.held_move = None;
     inner.pending = None;
     let homing = matches!(
@@ -1332,7 +1336,7 @@ impl Device for Ix7nh {
         self.inner.power.observe(fault, enabled);
         // Only a stage that is to be on has come on: a drive that still shows Operation Enabled
         // after a `Disable` is on its way down.
-        self.inner.power.operational = self.inner.power.enabled && enabled;
+        self.inner.power.operational = self.inner.power.to_be_on() && enabled;
         let target_reached = statusword & TARGET_REACHED != 0;
         // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
         let setpoint_ack = statusword & ACKNOWLEDGE != 0;
@@ -1353,17 +1357,15 @@ impl Device for Ix7nh {
         }
 
         let followed = matches!(inner.phase, Phase::FollowArm | Phase::Following);
-        if fault {
-            inner.held_move = None;
-            inner.phase = Phase::Init;
-            inner.pending = None;
-            inner.homed = false;
-        } else if !enabled {
+        if !enabled {
             lose_operation_enable(inner);
+            inner.homed &= !fault;
         } else {
             if inner.phase == Phase::Init {
                 match inner.pending.take() {
                     Some(Pending::Home) => {
+                        // What a stop of the homing run brakes at.
+                        inner.accel = self.highest_acceleration;
                         inner.phase = Phase::HomingArm;
                         inner.homing_cleared = false;
                         inner.stale_homing_error = inner.stale_homing_error_periods;
@@ -1416,7 +1418,10 @@ impl Device for Ix7nh {
                     }
                 }
                 // Drop bit 4 for one cycle, then request PP mode.
-                Phase::HomingFinish => Phase::SwitchToPp,
+                Phase::HomingFinish => {
+                    inner.halt_latched = true;
+                    Phase::SwitchToPp
+                }
                 Phase::SwitchToPp => {
                     if mode_display == 1 {
                         inner.homed = true;
@@ -1514,7 +1519,7 @@ impl Device for Ix7nh {
         let inner = &mut self.inner;
         let circuit_open = self.status.safe_torque_off == Some(true);
         // Walk the CiA-402 state machine, or hold the drive off it.
-        let mut controlword = match inner.power.enabled {
+        let mut controlword = match inner.power.to_be_on() {
             false => DISABLE_VOLTAGE,
             // A drive fault stays latched: only an asked-for reset below sends Fault Reset.
             true => match self.state {
@@ -1547,12 +1552,11 @@ impl Device for Ix7nh {
             _ => 0,
         };
         // The latch outlasts a stay outside Operation Enabled: Halt is back once the stage is
-        // on again with the safety circuit closed, and stays until a home or a move replaces
-        // what was stopped.
+        // on again with the safety circuit closed, and stays until the next motion starts.
         if inner.halt_latched {
             motion |= HALT;
         }
-        if inner.power.enabled {
+        if inner.power.to_be_on() {
             controlword = with_motion(controlword, motion, self.state, self.status.safe_torque_off);
         }
 
@@ -1560,9 +1564,13 @@ impl Device for Ix7nh {
         // Profile Position otherwise. A halted homing run stays in its mode.
         let mode_out = match (inner.phase, inner.follow) {
             (Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish, _) => HOMING,
+            (Phase::SwitchToPp, _) => PROFILE_POSITION,
             (Phase::FollowArm | Phase::Following, Some(setpoint)) => setpoint.mode(),
             (Phase::Halting(_), _) if inner.follow_brake => CYCLIC_VELOCITY,
-            _ if inner.halt_latched && self.mode_display == HOMING => HOMING,
+            // Halt goes out only once the drive shows Operation Enabled, an exchange after it
+            // got there. In homing mode it goes to no position meanwhile.
+            _ if self.state != Some(DriveState::OperationEnabled) => HOMING,
+            _ if inner.halt_latched && !inner.homed && self.mode_display == HOMING => HOMING,
             _ => PROFILE_POSITION,
         };
         // Zero before the drive shows the setpoint's mode, and while a stop brakes.

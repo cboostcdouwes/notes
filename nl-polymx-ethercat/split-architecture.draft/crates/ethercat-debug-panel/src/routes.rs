@@ -4,9 +4,10 @@
 //! |---|---|
 //! | `GET /` and the page's files | The page. It fetches nothing from anywhere else. |
 //! | `GET /api/description` | The machine's description, whether this program may command, the page's views in their order, and what the drawing names that the machine lacks. |
-//! | `GET /api/readings` | Server-sent events: `page` (the page's number and the machine's boot id), `readings` (what changed), `fresh` (every reading with its freshness, at an interval), `standing_in` (a toggled level's commands start or stop being applied), `ended` (the machine's server ended the stream). |
+//! | `GET /api/readings` | Server-sent events, for so many pages of one `browser` at a time: `page` (the page's number and the machine's boot id), `readings` (what changed), `fresh` (every reading with its freshness, at an interval), `standing_in` (a toggled level's commands start or stop being applied, or the toggling ended), `ended` (the machine's server ended the stream). |
 //! | `POST /api/commands` | One group of commands; answered at its outcome. |
 //! | `POST /api/stand_in` | Toggle a level at an interval for a page, or stop. |
+//! | `POST /api/here` | A page says that it is there: what toggles for it goes on. |
 //! | `POST /api/rate` | How often a page takes a target's reading, from now on. |
 //! | `POST /api/object/read`, `/api/object/write` | An object of a device's dictionary. |
 //! | `GET /api/schematic` | The machine's drawing, where the program was given one. |
@@ -14,9 +15,10 @@
 use crate::json::{self, GivenCommand};
 use crate::machine::Machine;
 use crate::schematic::Schematic;
-use crate::pages::{NoSuchPage, Opened, Pages, Told};
-use axum::extract::State;
+use crate::pages::{NoSuchPage, Opened, Pages, STREAMS_OF_A_BROWSER, Told, TooManyOfABrowser};
+use axum::extract::{Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -26,6 +28,7 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -37,9 +40,11 @@ const SCRIPT: &str = include_str!("../page/panel.js");
 const DRAWING_STYLE: &str = include_str!("../page/schematic.css");
 
 /// What the browser may load and run for the page: its own files, and nothing written into
-/// the page. A drawing or a name from a machine can then not run as script.
+/// the page. A drawing or a name from a machine can then not run as script. No other page may
+/// show this one inside itself, where a click meant for that page could command the machine.
 const CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-                              img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'";
+                              img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; \
+                              frame-ancestors 'none'";
 
 /// The most readings one event carries; what is ready beyond it goes in the next.
 const READINGS_PER_EVENT: usize = 512;
@@ -53,6 +58,8 @@ pub struct PanelOptions {
     /// How often a page gets every reading with its freshness. The stream of changes does not
     /// say when a reading stops being fresh.
     pub freshness_every: Duration,
+    /// The names a browser may reach the panel by, beside `localhost` and any IP address.
+    pub host_names: Vec<String>,
     /// The machine's drawing.
     pub schematic: Option<Schematic>,
 }
@@ -62,10 +69,14 @@ impl Default for PanelOptions {
         PanelOptions {
             at_most_every: Duration::from_millis(20),
             freshness_every: Duration::from_secs(1),
+            host_names: Vec::new(),
             schematic: None,
         }
     }
 }
+
+/// How many freshness events in a row a page may miss before it is no longer there.
+const THERE_FOR_EVENTS: u32 = 3;
 
 struct Panel {
     machine: Machine,
@@ -75,7 +86,9 @@ struct Panel {
 
 /// The panel of the machine `machine`, to serve on any address.
 pub fn panel(machine: Machine, options: PanelOptions) -> Router {
-    let panel = Panel { machine, options, pages: Pages::default() };
+    let host_names: Arc<[String]> = options.host_names.clone().into();
+    let pages = Pages::new(THERE_FOR_EVENTS * options.freshness_every);
+    let panel = Panel { machine, options, pages };
     Router::new()
         .route("/", get(page))
         .route("/panel.css", get(|| async { file("text/css; charset=utf-8", STYLE) }))
@@ -85,11 +98,37 @@ pub fn panel(machine: Machine, options: PanelOptions) -> Router {
         .route("/api/readings", get(readings))
         .route("/api/commands", post(commands))
         .route("/api/stand_in", post(stand_in))
+        .route("/api/here", post(here))
         .route("/api/rate", post(rate))
         .route("/api/object/read", post(read_object))
         .route("/api/object/write", post(write_object))
         .route("/api/schematic", get(schematic))
         .with_state(Arc::new(panel))
+        .layer(middleware::from_fn_with_state(host_names, asked_of_this_program))
+}
+
+/// Refuses a request that names another host than this program's: an IP address, this computer
+/// itself, or one of `host_names`. A page from elsewhere whose name was made to lead here would
+/// otherwise command the machine as this program's own page does. A request that names none is
+/// no browser's.
+async fn asked_of_this_program(State(host_names): State<Arc<[String]>>, request: Request, next: Next) -> Response {
+    let named = request.headers().get(header::HOST).map(|host| host.to_str().unwrap_or_default());
+    let known = named.is_none_or(|host| {
+        // With or without a port; an IPv6 address is in brackets.
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|digit| digit.is_ascii_digit()) => name,
+            _ => host,
+        };
+        let address = name.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
+        address.is_ok() || name == "localhost" || host_names.iter().any(|own| own == name)
+    });
+    match known {
+        true => next.run(request).await,
+        false => {
+            let why = "the panel is not served under this name; start it with --host-name to add one";
+            (StatusCode::MISDIRECTED_REQUEST, Json(json!({ "outcome": "failed", "why": why }))).into_response()
+        }
+    }
 }
 
 fn file(kind: &'static str, text: &'static str) -> Response {
@@ -149,13 +188,26 @@ fn event(name: &str, data: Value) -> Event {
 }
 
 fn standing_in(told: &Told) -> Value {
-    json!({ "target": told.target, "every_ms": told.every.as_millis() as u64, "applied": told.applied })
+    json!({
+        "target": told.target,
+        "every_ms": told.every.as_millis() as u64,
+        "applied": told.applied,
+        "ended": told.ended,
+    })
 }
 
 /// One page's stream, until the page leaves or the machine's server ends it.
-async fn stream(panel: Arc<Panel>, to_page: mpsc::Sender<Event>) {
-    let Opened { number, mut tells, mut at_most_every } = panel.pages.open(panel.options.at_most_every);
+async fn stream(panel: Arc<Panel>, browser: Option<u64>, to_page: mpsc::Sender<Event>) {
     let ended = |why: Value| event("ended", why);
+    let opened = panel.pages.open(browser, panel.options.at_most_every);
+    let Opened { number, mut tells, mut at_most_every } = match opened {
+        Ok(opened) => opened,
+        Err(TooManyOfABrowser) => {
+            let why = format!("this browser shows {STREAMS_OF_A_BROWSER} other pages of the panel; close one of them");
+            let _ = to_page.send(ended(json!({ "outcome": "failed", "why": why }))).await;
+            return;
+        }
+    };
     let result: Result<(), Event> = async {
         let sent = |event: Event| {
             let to_page = to_page.clone();
@@ -209,9 +261,18 @@ async fn stream(panel: Arc<Panel>, to_page: mpsc::Sender<Event>) {
     panel.pages.close(number);
 }
 
-async fn readings(State(panel): State<Arc<Panel>>) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
+#[derive(Debug, Deserialize)]
+struct FromBrowser {
+    /// A number every page of one browser gives, and no page of another.
+    browser: Option<u64>,
+}
+
+async fn readings(
+    State(panel): State<Arc<Panel>>,
+    Query(FromBrowser { browser }): Query<FromBrowser>,
+) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
     let (to_page, events) = mpsc::channel(32);
-    tokio::spawn(stream(panel, to_page));
+    tokio::spawn(stream(panel, browser, to_page));
     Sse::new(ReceiverStream::new(events).map(Ok)).keep_alive(KeepAlive::default())
 }
 
@@ -242,6 +303,19 @@ async fn stand_in(State(panel): State<Arc<Panel>>, Json(asked): Json<StandIn>) -
     let every = asked.every_ms.filter(|every| *every > 0).map(Duration::from_millis);
     match panel.pages.stand_in(asked.page, &panel.machine, &asked.target, every) {
         Ok(()) => Json(json!({ "standing_in": every.is_some() })).into_response(),
+        Err(NoSuchPage) => page_gone(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Here {
+    page: u64,
+}
+
+async fn here(State(panel): State<Arc<Panel>>, Json(Here { page }): Json<Here>) -> Response {
+    match panel.pages.is_there(page) {
+        Ok(()) => Json(json!({ "here": true })).into_response(),
         Err(NoSuchPage) => page_gone(),
     }
 }

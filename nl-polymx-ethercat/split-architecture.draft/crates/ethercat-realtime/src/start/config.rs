@@ -187,6 +187,12 @@ pub struct Config {
     /// The axes function blocks go along by the order of their travel
     /// ([`Config::will_go_by_travel_order`]), each with its function block.
     pub(crate) by_travel_order: Vec<(TargetId, String)>,
+    /// Outputs of which at most one is on at a time ([`Config::never_on_together`]), each set
+    /// with the function block that keeps it.
+    pub(crate) never_on_together: Vec<(Vec<TargetId>, String)>,
+    /// Outputs function blocks switch on without a client's command
+    /// ([`Config::will_switch_on`]), each with its function block.
+    pub(crate) switched_on_later: Vec<(TargetId, String)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -232,6 +238,8 @@ impl Config {
             whole_number_handles: Vec::new(),
             used_later: Vec::new(),
             by_travel_order: Vec::new(),
+            never_on_together: Vec::new(),
+            switched_on_later: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -647,6 +655,22 @@ impl Config {
     /// anew each time it is given.
     pub fn will_go_by_travel_order(&mut self, axis: Axis, by: &str) {
         self.by_travel_order.push((axis.id(), by.to_owned()));
+    }
+
+    /// States that the function block `by` keeps at most one of `outputs` on at a time among
+    /// what clients command. The start reports a function block that
+    /// [switches one of them on](Self::will_switch_on) by itself, with every other problem of
+    /// the configuration: no command passes the block then, and another may be on.
+    pub fn never_on_together(&mut self, outputs: &[Output], by: &str) {
+        let outputs = outputs.iter().map(|output| output.id()).collect();
+        self.never_on_together.push((outputs, by.to_owned()));
+    }
+
+    /// States that the function block `by` switches `output` on without a client's command
+    /// while the machine runs, such as a fallback, for the check of
+    /// [`never_on_together`](Self::never_on_together).
+    pub fn will_switch_on(&mut self, output: Output, by: &str) {
+        self.switched_on_later.push((output.id(), by.to_owned()));
     }
 
     // -- function blocks --

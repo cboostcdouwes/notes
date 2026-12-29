@@ -1,0 +1,186 @@
+diff -ru split-architecture.draft/crates/ethercat-machine-file/tests/cycle.rs /tmp/claude-1000/s/312215487008/scratchpad/loss-spike/crates/ethercat-machine-file/tests/cycle.rs
+--- split-architecture.draft/crates/ethercat-machine-file/tests/cycle.rs	2026-12-29 14:50:45.313562133 +0100
++++ /tmp/claude-1000/s/312215487008/scratchpad/loss-spike/crates/ethercat-machine-file/tests/cycle.rs	2026-12-29 15:35:20.101954758 +0100
+@@ -1734,3 +1734,65 @@
+     assert!(!first.is_empty());
+     assert_eq!(first, scenario());
+ }
++
++fn lamp_rig() -> (Rig, SteppedClock) {
++    let clock = SteppedClock::new();
++    let mut rig = Rig::new(clamp());
++    let timed = clock.clone();
++    rig.cycle.time_by(move || timed.now());
++    let lamp = rig.port.description.target("Lamp").unwrap();
++    rig.cycle.fallbacks(vec![(lamp, OFF)]);
++    for _ in 0..3 { clock.pass(Duration::from_millis(1)); rig.step(); }
++    rig.send("Lamp", ON);
++    for _ in 0..3 { clock.pass(Duration::from_millis(1)); rig.step(); }
++    assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
++    (rig, clock)
++}
++fn outage(rig: &mut Rig, clock: &SteppedClock, ms: u64) {
++    rig.sim.set_failing(true);
++    for _ in 0..ms { clock.pass(Duration::from_millis(1)); rig.step(); }
++    rig.sim.set_failing(false);
++}
++#[test]
++fn spike_long_outage_stays_off_until_commanded() {
++    let (mut rig, clock) = lamp_rig();
++    outage(&mut rig, &clock, 200);
++    for _ in 0..5 { clock.pass(Duration::from_millis(1)); rig.step(); assert_eq!(rig.sim.outputs(EL2008), [0]); }
++    let id = rig.send("Lamp", ON);
++    for _ in 0..2 { clock.pass(Duration::from_millis(1)); rig.step(); }
++    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
++    assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
++}
++#[test]
++fn spike_short_outage_changes_nothing() {
++    let (mut rig, clock) = lamp_rig();
++    outage(&mut rig, &clock, 50);
++    clock.pass(Duration::from_millis(1)); rig.step();
++    assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
++}
++#[test]
++fn spike_stall_first_exchange_carries_the_fallback_and_queued_commands_are_refused() {
++    let (mut rig, clock) = lamp_rig();
++    let id = rig.send("Lamp", ON);
++    clock.pass(Duration::from_millis(300));
++    rig.step();
++    assert_eq!(rig.sim.outputs(EL2008), [0]);
++    assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::NotExchanging)));
++    clock.pass(Duration::from_millis(1)); rig.step();
++    assert_eq!(rig.sim.outputs(EL2008), [0]);
++}
++#[test]
++fn spike_a_function_that_sets_every_period_switches_on_again_by_itself() {
++    let clock = SteppedClock::new();
++    let mut rig = Rig::new(lamp_follows_closed());
++    let timed = clock.clone();
++    rig.cycle.time_by(move || timed.now());
++    let lamp = rig.port.description.target("Lamp").unwrap();
++    rig.cycle.fallbacks(vec![(lamp, OFF)]);
++    rig.set_input(1, 0, true);
++    for _ in 0..4 { clock.pass(Duration::from_millis(1)); rig.step(); }
++    outage(&mut rig, &clock, 200);
++    let mut seen = vec![];
++    for _ in 0..4 { clock.pass(Duration::from_millis(1)); rig.step(); seen.push(rig.sim.outputs(EL2008)[0]); }
++    println!("outputs after the outage, per period: {seen:?}");
++}
+diff -ru split-architecture.draft/crates/ethercat-realtime/src/cycle/mod.rs /tmp/claude-1000/s/312215487008/scratchpad/loss-spike/crates/ethercat-realtime/src/cycle/mod.rs
+--- split-architecture.draft/crates/ethercat-realtime/src/cycle/mod.rs	2026-12-29 09:52:26.304669038 +0100
++++ /tmp/claude-1000/s/312215487008/scratchpad/loss-spike/crates/ethercat-realtime/src/cycle/mod.rs	2026-12-29 15:35:20.101844046 +0100
+@@ -24,6 +24,8 @@
+ use std::time::{Duration, Instant};
+ 
+ /// Stays on the thread that built it: a sequence's future is not required to be `Send`.
++const LOST_AFTER: Duration = Duration::from_millis(100);
++
+ pub struct Cycle<B: Bus> {
+     bus: B,
+     port: CycleEnd,
+@@ -45,6 +47,9 @@
+     exchange_longest: LongestOfASecond,
+     /// Asked for the time wherever the cycle takes one of its own times.
+     clock: Box<dyn FnMut() -> Instant>,
++    last_whole: Option<Instant>,
++    fallbacks: Vec<(ethercat_port::TargetId, Value)>,
++    lost: bool,
+ }
+ 
+ /// How the cycle thread came to a period.
+@@ -134,6 +139,9 @@
+             wake_late_longest: LongestOfASecond::with_a_cycle_every(every),
+             exchange_longest: LongestOfASecond::with_a_cycle_every(every),
+             clock: Box::new(Instant::now),
++            last_whole: None,
++            fallbacks: Vec::new(),
++            lost: false,
+         }
+     }
+ 
+@@ -156,12 +164,24 @@
+         self.core.borrow_mut().period = period;
+ 
+         if self.ring_matches {
++            let last = *self.last_whole.get_or_insert(at);
++            self.lost = at.saturating_duration_since(last) >= LOST_AFTER;
++            if self.lost {
++                self.fall_back();
++                self.encode();
++            }
+             self.exchange(period, at);
++            if self.bus_state.exchanging {
++                self.last_whole = Some(at);
++            }
+             self.answer_devices(period);
+             self.core.borrow_mut().switch_off_stopped_axes();
+         }
+         self.apply_commands(period);
+         self.run_cycle_functions();
++        if self.lost {
++            self.fall_back();
++        }
+         if self.ring_matches {
+             self.encode();
+         }
+@@ -274,6 +294,10 @@
+         if !self.ring_matches {
+             return Err(Reason::RingMismatch);
+         }
++        let stop = matches!(command.value, Value::AxisCommand(ethercat_port::AxisCommand::Stop));
++        if self.lost && !stop {
++            return Err(Reason::NotExchanging);
++        }
+         let owner = {
+             let core = self.core.borrow();
+             let of = core.targets.get(usize::from(command.target));
+@@ -325,6 +349,17 @@
+     }
+ 
+     /// Step 5: the outputs for the next exchange.
++    pub fn fallbacks(&mut self, fallbacks: Vec<(ethercat_port::TargetId, Value)>) {
++        self.fallbacks = fallbacks;
++    }
++
++    fn fall_back(&mut self) {
++        let mut core = self.core.borrow_mut();
++        for (target, value) in &self.fallbacks {
++            let _ = core.write(*target, *value);
++        }
++    }
++
+     fn encode(&mut self) {
+         for slot in &mut self.core.borrow_mut().devices {
+             if !slot.outputs.is_empty() {
+diff -ru split-architecture.draft/crates/polymx-machine/tests/machine.rs /tmp/claude-1000/s/312215487008/scratchpad/loss-spike/crates/polymx-machine/tests/machine.rs
+--- split-architecture.draft/crates/polymx-machine/tests/machine.rs	2026-12-29 14:51:51.294297158 +0100
++++ /tmp/claude-1000/s/312215487008/scratchpad/loss-spike/crates/polymx-machine/tests/machine.rs	2026-12-29 15:35:30.476107154 +0100
+@@ -1455,3 +1455,27 @@
+     assert_eq!(machine.state(LIGHTS[0]), AxisState::Idle);
+     machine.stop();
+ }
++
++#[test]
++fn spike_the_sled_does_not_finish_its_move_through_an_outage() {
++    use std::sync::atomic::{AtomicU64, Ordering};
++    let mut rig = started(machine());
++    let start = std::time::Instant::now();
++    let ns = std::sync::Arc::new(AtomicU64::new(0));
++    let clock = ns.clone();
++    rig.cycle.time_by(move || start + std::time::Duration::from_nanos(clock.load(Ordering::Relaxed)));
++    let sled = rig.port.description.target(SLED).unwrap();
++    rig.cycle.fallbacks(vec![(sled, Value::AxisCommand(AxisCommand::Stop))]);
++    home_sled(&mut rig);
++    assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
++    let mut tick = |rig: &mut Rig, n: u32| for _ in 0..n { ns.fetch_add(10_000_000, Ordering::Relaxed); rig.step(); };
++    tick(&mut rig, 50);
++    println!("before: {:?} {}", axis(&rig, SLED).state, axis(&rig, SLED).position);
++    rig.sim.set_failing(true);
++    tick(&mut rig, 30);
++    rig.sim.set_failing(false);
++    tick(&mut rig, 100);
++    println!("after 1 s: {:?} {}", axis(&rig, SLED).state, axis(&rig, SLED).position);
++    assert_eq!(axis(&rig, SLED).state, AxisState::Idle);
++    assert!(axis(&rig, SLED).position < 1_000_000);
++}

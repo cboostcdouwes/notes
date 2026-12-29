@@ -5,7 +5,7 @@
 
 use ethercat_machine_file::Machine;
 use ethercat_server::{Arguments, Parser, SimulatedRing, run};
-use polymx_machine::{families, function_block_types, light_lift};
+use polymx_machine::{families, function_block_types, light_lift, services_of_0_0_5};
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -30,8 +30,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // The machine's abstractions: the light lift, the two lights as one axis for clients.
     let abstractions = light_lift(&mut config, &file);
 
-    // The ring, the realtime part, the front end and the gRPC interface, until the process is
-    // asked to end. Where the arguments ask for simulated devices in place of the ring, they
-    // are the ones the device families offer for the file.
-    Ok(run(config, &file, &arguments, abstractions, SimulatedRing::of_the_file(&families))?)
+    // The ring, the realtime part, the front end and the gRPC interface with 0.0.5's services
+    // beside it, until the process is asked to end. Where the arguments ask for simulated
+    // devices in place of the ring, they are the ones the device families offer for the file.
+    let simulated = SimulatedRing::of_the_file(&families);
+    Ok(run(config, &file, &arguments, abstractions, services_of_0_0_5, simulated)?)
 }

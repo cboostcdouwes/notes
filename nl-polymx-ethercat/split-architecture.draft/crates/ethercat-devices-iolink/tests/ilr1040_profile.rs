@@ -55,14 +55,14 @@ fn the_two_lowest_bits_of_the_last_octet_are_the_profile_models_switching_signal
 }
 
 #[test]
-fn a_value_the_profile_sends_for_out_of_range_is_a_condition_of_the_profile_model_and_a_distance_of_the_other() {
+fn a_value_the_profile_sends_for_out_of_range_is_a_condition_of_the_profile_model_and_no_distance_of_either() {
     // Table B.9: the 32-bit values for a measurement below and above the detection range.
     for (count, below, above) in [(-2_147_483_640, true, false), (2_147_483_640, false, true)] {
         let octets = sent(count, 0, 0);
         let by_profile = decoded(&Ilr1040ByProfile, &octets);
         assert_eq!(by_profile[0], Value::Measurement(None), "{count}");
         assert_eq!(by_profile[3..], [Value::Digital(below), Value::Digital(above)], "{count}");
-        assert_eq!(decoded(&Ilr1040, &octets)[0], Value::Measurement(Some(f64::from(count))));
+        assert_eq!(decoded(&Ilr1040, &octets)[0], Value::Measurement(None), "{count}");
     }
 }
 

@@ -443,6 +443,30 @@ async fn a_read_or_a_follow_of_a_target_the_machine_lacks_fails_as_not_found() {
 }
 
 #[tokio::test]
+async fn a_call_that_names_more_targets_than_the_machine_has_is_an_invalid_argument() {
+    let (mut client, cycle, _sim) = lamps().await;
+    let all = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner().targets;
+    let names = |count: usize| vec!["Lamp0".to_owned(); count];
+    assert!(client.read(proto::TargetNames { targets: names(all.len()) }).await.is_ok());
+    let read = client.read(proto::TargetNames { targets: names(all.len() + 1) }).await;
+    assert_eq!(read.unwrap_err().code(), Code::InvalidArgument);
+    let follow = proto::FollowRequest { targets: names(all.len() + 1), at_most_every_ms: 0 };
+    assert_eq!(client.follow(follow).await.unwrap_err().code(), Code::InvalidArgument);
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_call_with_more_commands_than_the_queue_holds_is_answered_before_its_commands_are_looked_at() {
+    let (mut client, cycle, _sim) = lamps().await;
+    // A target the machine lacks fails the call where it is looked at.
+    let nowhere = proto::TargetValue { target: "Nowhere".to_owned(), value: None };
+    let answer = commanded(&mut client, proto::Commands { commands: vec![nowhere; 100_000] }).await;
+    let full = proto::not_given::Why::QueueFull(proto::Nothing {});
+    assert_eq!(answer, Some(outcomes::Is::NotGiven(proto::NotGiven { why: Some(full) })));
+    stop(cycle);
+}
+
+#[tokio::test]
 async fn a_follow_of_no_target_is_an_invalid_argument() {
     let (mut client, cycle, _sim) = lamps().await;
     let request = proto::FollowRequest { targets: vec![], at_most_every_ms: 0 };

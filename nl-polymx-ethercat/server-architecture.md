@@ -482,7 +482,8 @@ while let Some(message) = client.next().await { /* the outcome of `id`, and the 
   leaves cancels no command it gave.
 - **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
   instance. That code turns one command into the machine's commands, checks what it can from limits and
-  readings before anything is sent, and stops what started when one part was rejected and another applied.
+  readings before anything is sent, and sends what the abstraction states when one part was rejected: the
+  light lift stops the light that started, and after a hold it holds the light the command did not reach.
   Abstractions are not realtime code: they can become complex, and nothing in them needs the cycle. A function
   block cannot use one.
 - **An abstraction is a target of the front end's own** (`FrontTarget` in `ethercat-frontend/src/targets.rs`).
@@ -546,8 +547,8 @@ Its proto file, `ethercat-grpc/proto/machine.proto`, is the source for every cal
   write that would reach the registers of the controller's EEPROM interface is refused, in the port's
   mailbox and so for every requester: it could change for good what the device is to the ring.
 - **A machine's `main` binds the address and calls `serve`**, which also serves gRPC reflection and ends the
-  follows when the server ends. A `main` that wants other services beside this one adds `service` to a
-  server of its own.
+  follows when the server ends. A machine's extra gRPC services are served on the same address: its `main`
+  gives `run` a function that makes them from the front end's client handle.
 
 ## Clients that come with the server
 
@@ -714,10 +715,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     // The machine's abstractions: the light lift, the two lights as one axis for clients.
     let abstractions = light_lift(&mut config, &file);
 
-    // The ring, the realtime part, the front end and the gRPC interface, until the process is
-    // asked to end. Where the arguments ask for simulated devices in place of the ring, they
-    // are the ones the device families offer for the file.
-    Ok(run(config, &file, &arguments, abstractions, SimulatedRing::of_the_file(&families))?)
+    // The ring, the realtime part, the front end and the gRPC interface with 0.0.5's services
+    // beside it, until the process is asked to end. Where the arguments ask for simulated
+    // devices in place of the ring, they are the ones the device families offer for the file.
+    let simulated = SimulatedRing::of_the_file(&families);
+    Ok(run(config, &file, &arguments, abstractions, services_of_0_0_5, simulated)?)
 }
 ```
 
@@ -964,14 +966,15 @@ partly_under = { from = 500, to = 1200 }     # where the axis is partly under it
 - A client's command that lowers the actuator is refused while the axis stands in that stretch, while it
   moves, and while its position is not known.
 - A client's command that makes the axis move, a home included, is refused unless the input confirms that
-  the actuator is clear.
-- An axis that moves without that confirmation is stopped in every cycle, whoever made it move. The block
+  the actuator is clear and the output that lowers it is off.
+- An axis that moves without that confirmation, or while that output is on, is stopped in every cycle, whoever made it move. The block
   is added after every block that gives the axis a move, so that its stop is the last word.
 - A position counts as known while the axis stands and has its reference, also with its power stage off
   where its driver keeps the reference then. The axis's part `referenced` tells it (*Axes*).
 - The block makes a level a client writes, `<block>.bypass`, which lifts all three: for a machine on which
   the input cannot confirm, such as a simulated one. While it is on, the axis has the condition
-  `<axis>.protection_bypassed`. Every refusal names the bypass, and the refused move also the input.
+  `<axis>.protection_bypassed`. Every refusal names the bypass, and the refused move also the input or the
+  output that stands in its way.
 - The bypass is a signal like any other: any client can switch it on, and it stays on when clients go quiet.
 - The stretch in the example is not PolyMX's, which is not settled.
 
@@ -1266,7 +1269,8 @@ pub struct TargetSetup<'a> {
     pub turn: Option<NonZeroU32>,          // a rotary axis: one turn
     pub keeps_reference: bool,             // an axis: its reference holds while its power stage is off
     pub homing: Option<Homing>,            // an axis: how it finds its reference
-    pub position_window: Option<u32>,      // an axis: how close to its target counts as there
+    pub position_window: Option<u32>,      // an axis: how close to its target counts as there; the ECOMODUL refuses it
+    pub inverted: bool,                    // a level: the signal is the inverse of the wire
 }
 
 /// What a device can do itself of what the machine states.
@@ -1305,8 +1309,8 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   leave one of a sensor's signals out or give it another name.
 - **A sensor of the IO-Link Smart Sensor Profile tells which way it is out of range.** It has two conditions
   per measuring channel, below and above its range, from the profile's substitute values; the measurement
-  then reads as none. The ILR1040 has two models. The one carried over from 0.0.5 reads every value as a
-  distance. The other reads the same sensor by the profile, to find out on the machine whether the profile
+  then reads as none. The ILR1040 has two models. The one carried over from 0.0.5 reads the
+  profile's substitute values as no distance, without telling which. The other reads the same sensor by the profile, to find out on the machine whether the profile
   describes it; `ethercat-devices-iolink/src/ilr1040_profile.rs` says what to compare there.
 - **A simulated device per model**, written from the device's manual and not from its driver, refuses what
   the real device refuses. See *Testing without hardware*.
@@ -1456,7 +1460,8 @@ An axis that has a setup in the file is not configured in code as well: the star
   limits. A machine whose axis has ends therefore leaves following out of the axis's features: PolyMX's
   three axes offer moves only, as in 0.0.5.
 - **A `Disable` during a move is the machine's to state**, per axis (`disable_while_moving`): it is refused
-  as busy, or the axis is stopped first and its power stage is switched off once it stands, or the power
+  as busy, or the axis is stopped first and its power stage is switched off once it stands, or once it has
+  not become slower for 1 s, or the power
   stage goes off at once. Left out, the axis is stopped first. The cycle carries it out, so no driver
   implements it. While such a stop runs the axis takes a `Stop` and a `Disable`, which change nothing, and
   rejects every other command as busy. An axis without a brake that is switched off in motion runs on and
@@ -1465,7 +1470,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   (`functions/utility.rs`) reads the axis every cycle and, when its position passes a point, gives the move
   again to the same end at another speed. The points and speeds are signals a client writes
   (`<name>.at_1`, `.speed_1`, `.at_2`, `.speed_2`, `.count`), held to the axis's limits, and they belong to the
-  next move only. A change the axis cannot follow stops it and raises `<name>.failed` until it is homed.
+  next move only. A change the axis cannot follow stops it and raises `<name>.failed` until a homing has succeeded.
   0.0.5 had this as a command inside the sled's driver; PolyMX adds the block for its sled. On a rotary axis
   the start refuses the block.
 - **Two kinds of `Error`.** A fault of the drive ends with `ResetFault`. A command the axis gave up ends with
@@ -1477,11 +1482,14 @@ An axis that has a setup in the file is not configured in code as well: the star
   until it is homed. It gets 10 s to switch its power stage on, because a drive that was just powered, or that
   searches its commutation, takes seconds. After that the stage stays off until the next `Enable`, so it does not
   come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
-  has no deadline.
-- **While exchanges fail, an axis takes only `Stop` and `Disable`.** Nothing reaches the drive then. The first
+  has no deadline. A stop the ECOMODUL does not slow down for is given up on in the same way after 1 s: the axis
+  goes on reading `Moving`, with the condition, until it stands.
+- **While exchanges fail, an axis takes only `Stop` and `Disable`**, from a client and from a function block, and
+  the same one again is refused while the first waits. Nothing reaches the drive then. The first
   exchange that works carries the stop or the disable, and not the interrupted move.
 - **A fault takes the reference**, also one the machine states as kept.
-- **A fault reset sent while the drive still reacts to the fault** waits until the drive is in the fault state.
+- **A fault reset sent while the drive still reacts to the fault** waits until the drive is in the fault state, for at
+  most 1 s; then it counts as not taken.
 - **A kept reference is the machine's to state**, and a driver that cannot keep one stops the start: a drive
   that loses its position by itself is not overruled. Both drivers of the trial can keep one. PolyMX's lights
   state it; its sled does not and is homed again after every time its power stage was off, as in 0.0.5.

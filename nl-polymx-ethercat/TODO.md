@@ -176,6 +176,8 @@
 - [ ] Proper logging for the refactor (you, 2026-12-28); both servers use the `log` crate today
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
 - [ ] At the rig: try `ILR1040-smart-sensor-profile` on one port beside the present decoder
+- [ ] Review: extra gRPC services beside the interface, with 0.0.5's `Bus.Hello` as the first (`first-step-call-map.proposal.md`, G14)
+- [ ] Next in the 0.0.5 layer: sessions, then signals, distance, sled
 - [ ] First step: a temporary stub for `Supervision` in the 0.0.5 layer; PolyMX's machine file kept by hand
 - [x] The walk-through's three builds are in: 1005 passed, 0 failed, 1 ignored (2026-12-29)
 - [x] Answered 2026-12-29: no poll loop; no rated-torque key; the sled without `keeps_reference` for now; the simulated server restarted on the current build
@@ -187,4 +189,7 @@
 - [ ] iX7NH on the rig: how long its fault reset must be held (0.0.5 sends one 10 ms cycle; the ECOMODUL needed 40 ms, fix/lift-fault-reset). Untried method, needs approval: safety circuit open, set bit 14 of 0x2034 over SDO (an open circuit then raises AL-17), restore the original value, time the reset; no motion, never send "save" (0x1010), about 100 trials (each alarm is an EEPROM write)
 - [x] Built (2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
 - [ ] **Next** (you, 2026-12-29: "the biggest unknown"): what the server does about lasting failures, one design for failed exchanges, missed periods and a lost terminal; design research offered. Part of it: how a lost terminal is told apart from a pulled cable (proposal: the level `bus.device_lost` and a log line), and the limit and effect of the missed-periods error; both in `server-architecture.unsettled.md` section 8
-- [ ] Review of the draft (`split-architecture.review.md`, 2026-12-29): 13 findings to fix before the machine; finding 11 (EEPROM limit) is done, finding 1 is the topic of `failure-fallback.md`
+- [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
+- [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
+- [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003)
+- [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)

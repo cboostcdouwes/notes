@@ -129,7 +129,14 @@ impl MachineService {
         found.ok_or_else(|| Status::not_found(format!("the machine has no target named {name}")))
     }
 
+    /// Every target of a call. A call that names more than the machine has names some twice,
+    /// and looking up a list without a bound keeps the other clients waiting.
     fn targets(&self, names: &[String]) -> Result<Vec<TargetId>, Status> {
+        let all = self.clients.description().targets.len();
+        if names.len() > all {
+            let many = format!("the call names {} targets and the machine has {all}", names.len());
+            return Err(Status::invalid_argument(many));
+        }
         names.iter().map(|name| self.target(name)).collect()
     }
 
@@ -185,9 +192,14 @@ impl Machine for MachineService {
         let refused = |reason, command| {
             Ok(not_given(Why::Rejected(convert::rejection(reason, &machine)), Some(command)))
         };
+        let asked = request.into_inner().commands;
+        // The queue never has room for so many, so none of them is looked at.
+        if asked.len() > self.clients.most_commands_together() {
+            return Ok(not_given(Why::QueueFull(proto::Nothing {}), None));
+        }
         // Every command is checked before any is given.
         let mut commands = Vec::new();
-        for (at, command) in request.into_inner().commands.into_iter().enumerate() {
+        for (at, command) in asked.into_iter().enumerate() {
             let target = self.target(&command.target)?;
             match convert::command_value(command.value) {
                 Ok(value) => commands.push((target, value)),

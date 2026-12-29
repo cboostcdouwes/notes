@@ -13,12 +13,13 @@ use std::time::Duration;
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
 /// another is on is refused. Switching from one member to another takes two commands: the first
-/// off, then the other on.
+/// off, then the other on. The start refuses a [`fallback`] that switches a member on.
 pub fn mutually_exclusive(config: &mut Config, name: &str, members: &[&str]) {
     if members.len() < 2 {
         config.problem(format_args!("{name}: needs at least two members"));
     }
     let members: Vec<Output> = members.iter().map(|member| config.output(member)).collect();
+    config.never_on_together(&members, name);
     config.on_command(name, move |io, command| {
         let switches_member_on = command.value == Value::Digital(true)
             && members.iter().any(|member| member.id() == command.target);
@@ -127,12 +128,13 @@ fn moves(command: AxisCommand) -> bool {
 ///   as known while the axis stands and has its reference, also with its power stage off or
 ///   in a fault where its driver still holds the reference then
 ///   ([`AxisReading::referenced`](crate::AxisReading)).
-/// - A client's command that makes the axis move is refused unless `confirms_clear` is on.
-/// - Every refusal names the bypass that lifts it, and the last also the input that would
-///   confirm.
-/// - In every period an axis that moves while `confirms_clear` is not on is stopped, whoever
-///   made it move. Add the block after every block that gives the axis a move, so that its
-///   stop is the last word of the period.
+/// - A client's command that makes the axis move is refused unless `confirms_clear` is on and
+///   `lowers` off: an actuator that was told to lower is still confirmed clear until it has
+///   left its switch.
+/// - Every refusal names the bypass that lifts it, and the last also the signal it is for.
+/// - In every period an axis that moves while `confirms_clear` is not on, or `lowers` is, is
+///   stopped, whoever made it move. Add the block after every block that gives the axis a move,
+///   so that its stop is the last word of the period.
 ///
 /// The block never switches `lowers`.
 ///
@@ -158,7 +160,7 @@ pub fn collision_protection(
         ));
     }
     let axis = config.axis(axis);
-    let confirms_clear_name = confirms_clear;
+    let (lowers_name, confirms_clear_name) = (lowers, confirms_clear);
     let (lowers, confirms_clear) = (config.output(lowers), config.input(confirms_clear));
     let bypass_name = format!("{name}.bypass");
     let bypass = config.virtual_signal(&bypass_name, false).client_writable();
@@ -168,6 +170,7 @@ pub fn collision_protection(
     let axis_moves = unless_bypassed("the axis moves");
     let position_not_known = unless_bypassed("the position of the axis is not known");
     let not_confirmed_clear = unless_bypassed(&format!("{confirms_clear_name} is not on"));
+    let told_to_lower = unless_bypassed(&format!("{lowers_name} is on"));
 
     config.on_command(name, move |io, command| {
         if io.read(bypass) {
@@ -188,10 +191,11 @@ pub fn collision_protection(
         }
         let makes_the_axis_move = command.target == axis.id()
             && matches!(command.value, Value::AxisCommand(command) if moves(command));
-        if makes_the_axis_move && io.read(confirms_clear) != Some(true) {
-            return Err(not_confirmed_clear);
+        match makes_the_axis_move {
+            true if io.read(lowers) => Err(told_to_lower),
+            true if io.read(confirms_clear) != Some(true) => Err(not_confirmed_clear),
+            _ => Ok(()),
         }
-        Ok(())
     });
 
     config.on_cycle(name, move |io| {
@@ -199,7 +203,8 @@ pub fn collision_protection(
         io.set(bypassed, is_bypassed);
         let state = io.read(axis).map(|axis| axis.state);
         let axis_moves = matches!(state, Some(AxisState::Moving | AxisState::Homing));
-        if !is_bypassed && axis_moves && io.read(confirms_clear) != Some(true) {
+        let clear = io.read(confirms_clear) == Some(true) && !io.read(lowers);
+        if !is_bypassed && axis_moves && !clear {
             io.stop(axis);
         }
     });
@@ -264,7 +269,8 @@ struct ProfiledMove {
 /// and where the move ends, in travel order, or one of whose changes was written in vain; a
 /// move, and a write to the changes, their count or the axis's speed setting, while a move
 /// with changes is under way; a write to the count while the axis moves. These are checks
-/// of a client's commands: a move a function block gives the axis passes none of them.
+/// of a client's commands: a move a function block gives the axis passes none of them. While
+/// the axis cannot be read, because the exchange failed, it counts as moving.
 ///
 /// A move with changes can be held: the changes still ahead are made after the resume, and
 /// the axis goes on at the speed of the last one it braked past.
@@ -298,7 +304,9 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
         signals.on_command(io, command.target, command.value, &mut written)
     });
     let mut under_way: Option<ProfiledMove> = None;
+    let mut homing_since_failed = false;
     config.on_cycle(name, move |io| {
+        signals.take_back_failed_once_homed(io, &mut homing_since_failed);
         let armed = signals.armed(io);
         if armed == 0 {
             under_way = None;
@@ -343,6 +351,20 @@ impl MoveProfileSignals {
     /// How many changes the move under way, or the one about to be given, has.
     fn armed(&self, io: &Io) -> usize {
         usize::try_from(io.read(self.count)).unwrap_or(0).min(MOVE_PROFILE_CHANGES)
+    }
+
+    /// Clears `failed` when a homing that ran since it was raised, which `homing_since` tells
+    /// from period to period, has ended with the axis at its reference. One that was stopped or
+    /// failed leaves the axis without it.
+    fn take_back_failed_once_homed(&self, io: &Io, homing_since: &mut bool) {
+        let Some(axis) = io.read(self.moved).filter(|_| io.read(self.failed)) else {
+            return;
+        };
+        if axis.state == AxisState::Homing {
+            *homing_since = true;
+        } else if std::mem::take(homing_since) && axis.state == AxisState::Idle {
+            io.set(self.failed, false);
+        }
     }
 
     /// Whether the armed changes fit a move from `start` to `end`: they lie strictly between
@@ -440,7 +462,8 @@ impl MoveProfileSignals {
     ) -> Result<(), Refusal> {
         let armed = self.armed(io);
         let reading = io.read(self.moved);
-        let moving = reading.is_some_and(|axis| axis.state == AxisState::Moving || axis.held);
+        // An axis nobody can read may be on its way.
+        let moving = reading.is_none_or(|axis| axis.state == AxisState::Moving || axis.held);
         let under_way = Refusal("a move with speed changes is under way");
         let changes = self.at.iter().zip(&self.speed).zip(written.iter_mut());
         for ((at, speed), written) in changes {
@@ -475,21 +498,17 @@ impl MoveProfileSignals {
         if target != self.moved.id() {
             return Ok(());
         }
-        if io.read(self.failed) {
-            if command == AxisCommand::Home {
-                io.set(self.failed, false);
-            } else if command.feature().is_some() {
-                return Err(Refusal("a speed change could not be made; home the axis"));
-            }
+        if io.read(self.failed) && command.feature().is_some() {
+            return Err(Refusal("a speed change could not be made; home the axis"));
         }
         let a_move = matches!(command, AxisCommand::MoveTo { .. } | AxisCommand::MoveBy { .. });
         if armed == 0 || !a_move {
             return Ok(());
         }
         let end = io.move_end(self.moved, command);
-        if moving {
+        let Some(axis) = reading.filter(|_| !moving) else {
             return Err(under_way);
-        }
+        };
         // A change a client wrote and the cycle rejected still holds its old value.
         let taken = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
         let taken = taken.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));
@@ -497,11 +516,10 @@ impl MoveProfileSignals {
             written.is_none_or(|written| io.read(*signal) == written)
         });
         *written = Default::default();
-        let refused = match (reading, end) {
+        let refused = match end {
             _ if !all_taken => Some("a speed change was not taken"),
-            (Some(axis), Some(end)) if self.fit(io, axis.position, end) => None,
-            (Some(_), _) => Some("speed changes not on the way"),
-            (None, _) => Some("where the axis is is not known"),
+            Some(end) if self.fit(io, axis.position, end) => None,
+            _ => Some("speed changes not on the way"),
         };
         match refused {
             Some(why) => {
@@ -571,6 +589,9 @@ pub fn fallback(
                     _ => None,
                 };
                 let output = config.output(output);
+                if level == Some(true) {
+                    config.will_switch_on(output, name);
+                }
                 supervised.push(output.id());
                 held.push(Held::Level(output, level));
             }

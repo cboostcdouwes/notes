@@ -306,12 +306,10 @@ impl El6224 {
         write_u8(bus, assignment, 0x00, pdos.len() as u8)
     }
 
-    /// PRE-OP: each fitted port's TxPDO, then the input assignment; each RxPDO of a port whose
+    /// PRE-OP: each fitted port's TxPDO, then the input assignment, also where no port is
+    /// fitted: what a master assigns at power-on differs between its versions; each RxPDO of a port whose
     /// device takes a signal, then the output assignment.
     fn map_process_data(&self, bus: &mut dyn Startup) -> Result<(), String> {
-        if self.ports.is_empty() {
-            return Ok(());
-        }
         let mut inputs = vec![PORT_STATUS_PDO];
         for port in &self.ports {
             let pdo = 0x1A00 + u16::from(port.port);

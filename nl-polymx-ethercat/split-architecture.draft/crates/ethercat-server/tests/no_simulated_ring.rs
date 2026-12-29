@@ -4,14 +4,14 @@
 mod common;
 
 use common::{families, machine, on_simulated_devices, on_simulated_devices_at};
-use ethercat_server::{RunError, SimulatedRing, run};
+use ethercat_server::{ExtraServices, RunError, SimulatedRing, run};
 
 #[test]
 fn a_server_built_without_simulated_devices_refuses_to_run_on_them() {
     let (file, families) = (machine(), families());
     let config = file.config(&families);
     let simulated = SimulatedRing::of_the_file(&families);
-    let result = run(config, &file, &on_simulated_devices(), Vec::new(), simulated);
+    let result = run(config, &file, &on_simulated_devices(), Vec::new(), |_| ExtraServices::default(), simulated);
     assert!(matches!(result, Err(RunError::NoSimulatedRing)));
 }
 
@@ -21,6 +21,6 @@ fn what_the_build_lacks_is_the_reason_given_also_where_the_address_is_taken() {
     let arguments = on_simulated_devices_at(&taken.local_addr().unwrap().to_string());
     let (file, families) = (machine(), families());
     let config = file.config(&families);
-    let result = run(config, &file, &arguments, Vec::new(), SimulatedRing::of_the_file(&families));
+    let result = run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_file(&families));
     assert!(matches!(result, Err(RunError::NoSimulatedRing)), "{result:?}");
 }

@@ -91,13 +91,17 @@ impl MailboxWake {
 #[derive(Clone)]
 pub struct Mailbox {
     requests: SyncSender<MailboxRequest>,
-    wake: MailboxWake,
+    /// Last field, so it is dropped after `requests`: the woken mailbox thread then sees
+    /// whether any requester is left.
+    wake: WakesWhenDropped,
 }
 
-impl Drop for Mailbox {
-    /// The mailbox thread then sees whether any requester is left.
+#[derive(Clone)]
+struct WakesWhenDropped(MailboxWake);
+
+impl Drop for WakesWhenDropped {
     fn drop(&mut self) {
-        self.wake.wake();
+        self.0.wake();
     }
 }
 
@@ -157,7 +161,7 @@ impl Mailbox {
         }
         match self.requests.try_send(MailboxRequest { device, transfer, answered }) {
             Ok(()) => {
-                self.wake.wake();
+                self.wake.0.wake();
                 Ok(())
             }
             Err(TrySendError::Full(_)) => Err(MailboxError::Full),
@@ -177,7 +181,7 @@ pub fn mailbox(capacity: usize) -> (Mailbox, MailboxEnd) {
     let wake = MailboxWake::default();
     let mailbox = Mailbox {
         requests,
-        wake: wake.clone(),
+        wake: WakesWhenDropped(wake.clone()),
     };
     let end = MailboxEnd {
         requests: receiver,
@@ -204,6 +208,29 @@ mod tests {
             assert_eq!(refused, Err(MailboxError::EepromInterface), "{reaching:?}");
         }
         assert!(end.requests.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_mailbox_thread_that_sleeps_is_woken_to_the_end_of_its_last_requester() {
+        // Whether the thread looks between the two steps of a drop is a matter of moments, so it
+        // is tried many times.
+        for round in 0..5_000 {
+            let (mailbox, end) = mailbox(1);
+            let (sleeps, slept) = mpsc::channel();
+            let (ended, end_told) = mpsc::channel();
+            thread::spawn(move || {
+                end.wake.serve_here();
+                while let Err(mpsc::TryRecvError::Empty) = end.requests.try_recv() {
+                    let _ = sleeps.send(());
+                    thread::park();
+                }
+                let _ = ended.send(());
+            });
+            slept.recv().unwrap();
+            drop(mailbox);
+            let told = end_told.recv_timeout(std::time::Duration::from_secs(2));
+            assert!(told.is_ok(), "round {round}: the thread sleeps on");
+        }
     }
 
     #[test]

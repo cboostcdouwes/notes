@@ -93,7 +93,7 @@ impl FrontTarget for Lift {
     }
 
     /// Stops the lights that took their command; one that refused is left to what it was doing.
-    fn after_a_rejection(&self, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
+    fn after_a_rejection(&self, _: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
         let applied = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
         applied.map(|(light, _)| (*light, Value::AxisCommand(AxisCommand::Stop))).collect()
     }
@@ -439,4 +439,44 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     assert!(told.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart as u64), "{told:?}");
     assert!(told.windows(2).all(|pair| pair[1].0 >= pair[0].0), "{told:?}");
     assert_eq!(told.last().unwrap().0, 20_000.0);
+}
+
+/// A level whose code has a mistake that ends the thread that reads it.
+struct Broken;
+
+impl FrontTarget for Broken {
+    fn info(&self, _: &Description) -> TargetInfo {
+        TargetInfo {
+            name: "Broken".into(),
+            kind: TargetKind::DigitalIn,
+            origin: Origin::Virtual,
+            device: None,
+            features: Vec::new(),
+            limits: Vec::new(),
+            unit: None,
+            fault_codes: &[],
+            part_of: None,
+        }
+    }
+
+    fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
+        Err(Reason::ReadOnly)
+    }
+
+    fn reading(&self, _: &[Reading]) -> Reading {
+        panic!("a mistake in an abstraction");
+    }
+}
+
+#[tokio::test]
+async fn once_the_pump_ended_on_a_mistake_every_message_ends_and_no_command_is_given() {
+    let (port, cycle, _sim) = lights();
+    let light = lights_of(&port)[0];
+    let clients = start(port, vec![Box::new(Broken)], ClientLimits::default()).unwrap();
+    let mut client = clients.client();
+    client.follow(clients.description().target("Broken").unwrap(), Duration::ZERO);
+    assert_eq!(client.next().await, None);
+    let given = client.command(light, Value::AxisCommand(AxisCommand::Enable)).await;
+    assert_eq!(given, Err(NotGiven::Ended));
+    stop(cycle);
 }

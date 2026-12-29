@@ -38,9 +38,17 @@ ethercat-server = { path = "../ethercat-server", default-features = false }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink"] }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
 ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file"] }
+# 0.0.5's gRPC interface, which the server offers beside the new one.
+ethercat-grpc = { path = "../ethercat-grpc" }
+tonic = "0.12"
+prost = "0.13"
+tokio-stream = "0.1"
 toml.workspace = true
 # The light lift's table of the machine file.
 serde.workspace = true
+
+[build-dependencies]
+tonic-build = "0.12"
 
 [dev-dependencies]
 # The tests run the machine on its simulated ring.
@@ -49,6 +57,4 @@ ethercat-testkit = { path = "../ethercat-testkit" }
 # The machine's drawing is read as the debug panel reads it.
 ethercat-debug-panel = { path = "../ethercat-debug-panel" }
 # The server's tests call the running server as a client does.
-ethercat-grpc = { path = "../ethercat-grpc" }
-tonic = "0.12"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

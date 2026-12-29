@@ -1,6 +1,7 @@
 //! What a machine brings to the generic server: which device models it composes
 //! ([`families`]), which function block types its file may name ([`function_block_types`]),
-//! its abstractions ([`light_lift`]), and its machine file. The machine file here is not written by hand: [`translate`] builds it
+//! its abstractions ([`light_lift`]), 0.0.5's gRPC services for the clients that were written for
+//! them ([`services_of_0_0_5`]), and its machine file. The machine file here is not written by hand: [`translate`] builds it
 //! from the 0.0.5 server's three files, so the machine is described once. The file states the
 //! axes' units, scales, limits and setup, and the machine's function blocks; nothing of them
 //! is in this code.
@@ -9,8 +10,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod interface_of_0_0_5;
 mod light_lift;
 
+pub use interface_of_0_0_5::services_of_0_0_5;
 pub use light_lift::{LIGHT_LIFT, light_lift};
 use light_lift::LIGHT_LIFT_SECOND_HIGHER_BY;
 
@@ -47,7 +50,7 @@ pub const CONFIG_OF_0_0_5: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config-0
 
 /// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
 /// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
-const QUIET_MS: i64 = 200;
+const QUIET_MS: u32 = 200;
 
 /// The names this translation gives to what 0.0.5 reaches through a service of its own.
 pub const SLED: &str = "Sled";

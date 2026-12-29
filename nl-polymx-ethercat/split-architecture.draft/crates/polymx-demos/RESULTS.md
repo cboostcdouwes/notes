@@ -520,3 +520,20 @@ EK1100, EL9410, EL2008, all declared; the draft's driver (`Shape::Conditions`) i
 input unconnected. `power_contacts_undervoltage` was on and `bus_supply_undervoltage` off from the start, working counter 3. When the
 supply was taken away `bus_supply_undervoltage` came on, and 328 cycles of 1 ms later the exchange failed. A failed
 exchange changes no reading, so the condition stayed on as last read until the restart, which showed it off again.
+
+## 2026-12-29, setting the ring up again in one process
+
+EK1100 and EL2008. Not the draft: a small EtherCrab 0.7.1 program (`tx-rx-loop.spike/ring_restart_in_one_process.rs` in the notes)
+that runs `MainDevice::init`, SAFE-OP and OP again on the same `MainDevice`, with EtherCrab's plain TX/RX loop and the draft's
+time limits, but 200 ms for the EEPROM. An exchange counts as whole at working counter 2 with all in OP. No realtime priority.
+
+- **Undisturbed:** 50 of 50 rounds reached OP, no error. Median 481 ms for the discovery and 212 ms to SAFE-OP; OP then took
+  under 1 ms. From the last exchange to the first of the next round: 686 to 796 ms.
+- **Four outages**, by the network cable and by the bench's 24 V, each done at least once: the ring was in OP again each
+  time without a restart of the process, 4.8 to 9.4 s after the first failed exchange, the outage included. The last,
+  successful set-up took 691 to 702 ms. While the ring was away it was tried about every 230 ms, and every try failed with
+  a PDU timeout; no other error came. All exchanges after each return were whole.
+- **The output's LED** went out in both cases and came back on, because the program commands it on again.
+- **Frames:** the many tries that timed out used up none of the 16 frames for good: the later set-ups worked.
+- **Not tried:** the draft itself, drives and other devices with a mailbox, a terminal that drops off alone, and an SDO in
+  progress when the ring is set up again.

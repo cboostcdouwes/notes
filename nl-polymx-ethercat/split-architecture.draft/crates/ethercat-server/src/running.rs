@@ -5,7 +5,7 @@ use crate::missed_deadlines::log_missed_deadlines;
 use crate::{Arguments, SimulatedRing};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients};
-use ethercat_grpc::{ServeError, ServiceOptions, serve};
+use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
 use ethercat_machine_file::Machine;
 use ethercat_port::Port;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, StartError, check};
@@ -34,6 +34,8 @@ pub enum RunError {
     },
     #[error("{0}")]
     Serving(#[from] ServeError),
+    #[error("the realtime part or the front end ended without being asked to")]
+    EndedUnasked,
 }
 
 /// As a `main` that returns it prints it: the message, not the structure.
@@ -99,6 +101,8 @@ fn start_on_interface(
 /// - `file`: its machine file, for what the file states beside the configuration: the sizes of
 ///   the realtime part's queues, the clients' limits, the groups its signals are shown in.
 /// - `abstractions`: the front end's own targets of this machine.
+/// - `extra_services`: makes the gRPC services the machine has beside the interface, from the
+///   handle every service reaches the machine through. `|_| ExtraServices::default()` for none.
 /// - `simulated`: what `--sim` runs on in place of a ring.
 ///
 /// With `--check` it reports what the start refuses before it touches a ring and returns:
@@ -123,6 +127,7 @@ pub fn run(
     file: &Machine,
     arguments: &Arguments,
     abstractions: Vec<Box<dyn FrontTarget>>,
+    extra_services: impl FnOnce(&Clients) -> ExtraServices,
     simulated: SimulatedRing,
 ) -> Result<(), RunError> {
     // Fails only when a logger is installed already, which then prints instead.
@@ -161,7 +166,10 @@ pub fn run(
     let mismatches = port.description.ring_mismatches.clone();
     let served = match mismatches.is_empty() {
         true => clients(port, file, abstractions)
-            .and_then(|clients| serving(clients, arguments, listener)),
+            .and_then(|clients| {
+                let extra_services = extra_services(&clients);
+                serving(clients, extra_services, arguments, listener)
+            }),
         false => Err(RunError::RingMismatch(mismatches)),
     };
     cycle.stop();
@@ -203,9 +211,11 @@ pub(crate) fn described_without_a_ring(
 
 /// Serves the gRPC interface until the process is asked to end or the realtime part ends.
 /// `serve` then ends the clients' streams of readings and lets the calls under way end, while
-/// the cycle still runs: a command that was given gets its answer.
+/// the cycle still runs: a command that was given gets its answer. An end nobody asked for is
+/// an error, so that whoever supervises the process starts it again.
 fn serving(
     clients: Clients,
+    extra_services: ExtraServices,
     arguments: &Arguments,
     listener: TcpListener,
 ) -> Result<(), RunError> {
@@ -221,15 +231,20 @@ fn serving(
         // A client that follows nothing is sent nothing; its messages end with the realtime part.
         let mut watching = clients.client();
         let realtime_ended = async move { while watching.next().await.is_some() {} };
+        let mut ended_unasked = false;
         let until = async {
             tokio::select! {
                 () = asked_to_end => {}
-                () = realtime_ended => {}
+                () = realtime_ended => ended_unasked = true,
             }
         };
         println!("gRPC interface on {listening_on}");
         tokio::spawn(log_missed_deadlines(clients.clone()));
-        Ok(serve(clients, options, listener, until).await?)
+        serve(clients, options, extra_services, listener, until).await?;
+        match ended_unasked {
+            true => Err(RunError::EndedUnasked),
+            false => Ok(()),
+        }
     })
 }
 

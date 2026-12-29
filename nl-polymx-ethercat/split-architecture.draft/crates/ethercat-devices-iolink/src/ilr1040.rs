@@ -2,6 +2,7 @@
 //! its bytes mean. Ported from 0.0.5's `drivers/ilr1040.rs` and the sensor's half of
 //! `drivers/el6224.rs`.
 
+use crate::smart_sensor::measured_count;
 use crate::{IoLinkSensor, PortSettings, Signal, SignalKind};
 use ethercat_port::Value;
 
@@ -54,18 +55,18 @@ impl IoLinkSensor for Ilr1040 {
     /// The 32-bit measurement, big-endian, at the start of the process data, and the quality
     /// from bits 2-3 of the status octet.
     ///
-    /// Every value reads as a distance: this decoder knows no value that stands for a
-    /// measurement outside the sensor's range, so the ILR1040 has no condition for one, as a
-    /// [`ProfileSensor`](crate::smart_sensor::ProfileSensor) has. Whether the sensor sends the
-    /// Smart Sensor Profile's substitute values there is not known: its description file was
-    /// not found and no such reading was seen.
+    /// The distance is none where the sensor sends one of the Smart Sensor Profile's substitute
+    /// values, which its manual lists on page 5: below its range, above it, no measurement
+    /// data. Which of them it is, this model does not tell, as a
+    /// [`ProfileSensor`](crate::smart_sensor::ProfileSensor) does.
     fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        values[0] = Value::Measurement(Some(f64::from(i32::from_be_bytes([
+        let distance = measured_count(i32::from_be_bytes([
             process_data[0],
             process_data[1],
             process_data[2],
             process_data[3],
-        ]))));
+        ]));
+        values[0] = Value::Measurement(distance.map(f64::from));
         let quality = (process_data[STATUS_OCTET] >> QUALITY_SHIFT) & QUALITY_BITS;
         values[1] = Value::Number(quality.into());
     }

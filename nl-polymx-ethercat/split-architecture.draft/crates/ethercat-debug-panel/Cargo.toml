@@ -12,7 +12,7 @@ ethercat-grpc = { path = "../ethercat-grpc" }
 ethercat-port.workspace = true
 tonic = "0.12"
 # The page's side: files, JSON calls and a stream of server-sent events.
-axum = { version = "0.7", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
 serde.workspace = true
 serde_json = "1"
 clap = { version = "4.6", features = ["derive"] }

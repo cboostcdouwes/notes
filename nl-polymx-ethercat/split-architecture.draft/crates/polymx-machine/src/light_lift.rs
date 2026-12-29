@@ -45,10 +45,11 @@ pub fn light_lift(config: &mut Config, file: &Machine) -> Vec<Box<dyn FrontTarge
     let lights = LIGHTS.map(|light| config.axis(light).id());
     let part = |config: &mut Config, light: usize, part: &str| config.target(&format!("{}.{part}", LIGHTS[light]));
     let first_position = part(config, 0, axis_part::POSITION);
+    let held = [0, 1].map(|light| part(config, light, axis_part::HELD));
     let lift = config.targets().len() as TargetId;
     let second_higher_by = keys.second_light_higher_by;
     let mut targets: Vec<Box<dyn FrontTarget>> = vec![
-        Box::new(LightLift { lights, second_higher_by }),
+        Box::new(LightLift { lights, held, second_higher_by }),
         Box::new(LightLiftHeight { lift, first_position, lights, second_higher_by }),
     ];
     for setting in [axis_part::MOVE_SPEED, axis_part::MOVE_ACCELERATION] {
@@ -75,6 +76,8 @@ fn travel(lights: [TargetId; 2], second_higher_by: f64, machine: &Description) -
 /// light's; the second light stands `second_higher_by` above that.
 struct LightLift {
     lights: [TargetId; 2],
+    /// Whether each light is held.
+    held: [TargetId; 2],
     second_higher_by: f64,
 }
 
@@ -83,6 +86,21 @@ impl LightLift {
         match readings.get(usize::from(self.lights[light]))?.value {
             Value::Axis(state) => Some(state),
             _ => None,
+        }
+    }
+
+    fn is_held(&self, readings: &[Reading], light: usize) -> bool {
+        let held = readings.get(usize::from(self.held[light]));
+        held.is_some_and(|held| held.value == Value::Digital(true))
+    }
+
+    /// `value` for each light that `takes_it`. For both where none does: they then say why.
+    fn to_those(&self, value: Value, takes_it: impl Fn(usize) -> bool) -> Vec<(TargetId, Value)> {
+        let to = |light: usize| (self.lights[light], value);
+        let taking: Vec<_> = (0..self.lights.len()).filter(|light| takes_it(*light)).map(to).collect();
+        match taking.is_empty() {
+            true => self.lights.map(|light| (light, value)).into(),
+            false => taking,
         }
     }
 
@@ -144,12 +162,13 @@ impl FrontTarget for LightLift {
                     false => Ok(faulted.iter().map(|light| (self.lights[*light], value)).collect()),
                 }
             }
-            AxisCommand::Enable
-            | AxisCommand::Disable
-            | AxisCommand::Home
-            | AxisCommand::Stop
-            | AxisCommand::Hold
-            | AxisCommand::Resume => both(),
+            // A light that has arrived, or that nobody moved, has no move to hold or to go on
+            // with, and would refuse it for the lift.
+            AxisCommand::Hold => Ok(self.to_those(value, |light| {
+                self.light(readings, light) == Some(AxisState::Moving) || self.is_held(readings, light)
+            })),
+            AxisCommand::Resume => Ok(self.to_those(value, |light| self.is_held(readings, light))),
+            AxisCommand::Enable | AxisCommand::Disable | AxisCommand::Home | AxisCommand::Stop => both(),
             // A way round is for a rotary axis; a speed or a torque to follow is not a lift's,
             // and neither light's drive moves by a distance.
             AxisCommand::MoveTo { .. }
@@ -160,9 +179,15 @@ impl FrontTarget for LightLift {
     }
 
     /// Stops the light that took its command; the one that refused is left to what it was doing.
-    fn after_a_rejection(&self, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
-        let applied = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
-        applied.map(|(light, _)| (*light, Value::AxisCommand(AxisCommand::Stop))).collect()
+    /// After a hold no light may go on: one refuses it when it arrived just then, and the
+    /// other is held.
+    fn after_a_rejection(&self, value: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
+        let (with, given) = match value {
+            Value::AxisCommand(AxisCommand::Hold) => (Outcome::Rejected(Reason::EarlierOfGroupRejected), value),
+            _ => (Outcome::Applied, Value::AxisCommand(AxisCommand::Stop)),
+        };
+        let given_to = parts.iter().filter(|(_, outcome)| *outcome == with);
+        given_to.map(|(light, _)| (*light, given)).collect()
     }
 
     fn reading(&self, readings: &[Reading]) -> Reading {
