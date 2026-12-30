@@ -13,6 +13,9 @@ pub fn reason(reason: Reason) -> &'static str {
         Reason::WrongValueKind => "the target does not take this kind of value",
         Reason::OutOfRange => "outside the target's limits",
         Reason::NoSuchCommand => "the axis does not have this command",
+        Reason::NotInControl => {
+            "the server has no control of the machine, whose outputs and axes are off: give the command again once it has"
+        }
         Reason::EarlierOfGroupRejected => "an earlier command of the same group was rejected",
     }
 }

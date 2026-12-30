@@ -1,6 +1,7 @@
 //! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
 //! moving, stops, faults, machine file errors and a bus failure.
 
+use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, SimEcomodul};
 use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
@@ -30,7 +31,7 @@ const QUICK_STOP: u16 = 0x0B;
 const FAULT_RESET: u16 = 0x80;
 
 fn families() -> Families {
-    Families::new().family(EcomodulFactory)
+    Families::new().family(EcomodulFactory).family(Terminals)
 }
 
 /// The travel the test machine states for each of its lights, in increments.
@@ -1049,16 +1050,59 @@ fn stops_given_again_and_again_while_exchanges_fail_keep_no_other_command_waitin
     rig.step();
     let first = rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Stop));
     rig.step();
+    let mut waiting = Vec::new();
     for _ in 0..5_000 {
         let again = rig.send(LIGHT[0], Value::AxisCommand(AxisCommand::Stop));
         rig.step();
-        assert_eq!(rig.outcome(again), Some(Outcome::Rejected(Reason::NotExchanging)));
+        match rig.outcome(again) {
+            None => waiting.push(again),
+            refused => assert_eq!(refused, Some(Outcome::Rejected(Reason::NotExchanging))),
+        }
     }
     assert_eq!(rig.command("Seen", Value::Digital(true)), Some(Outcome::Applied));
-    assert_eq!(rig.outcome(first), None);
+    // The first waited until control was lost, and the one given in that period since.
+    assert_eq!(rig.outcome(first), Some(Outcome::Rejected(Reason::NotInControl)));
+    let [last] = waiting[..] else { panic!("{} wait", waiting.len()) };
     rig.sim.set_failing(false);
     rig.steps(2);
-    assert_eq!(rig.outcome(first), Some(Outcome::Applied));
+    assert_eq!(rig.outcome(last), Some(Outcome::Applied));
+}
+
+/// Light 1 on its way, on a machine that refuses a disable in motion and has a terminal behind
+/// the module.
+fn moving_with_a_terminal() -> Rig {
+    let machine = format!("{LIGHTS}\n[[device]]\nposition = {TERMINAL}\nmodel = \"EL1008\"\n");
+    let refuses = light_setup().disable_while_moving(DisableWhileMoving::Refuse);
+    let config = config_set_up(&machine, [refuses, light_setup()]);
+    let mut rig = Rig::new(config, ring![SimEcomodul::new(), SimTerminal::new("EL1008")]);
+    rig.steps(2);
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    assert_eq!(command(&mut rig, 1, move_to(600_000)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig, 1).speed >= 20_000);
+    rig
+}
+const TERMINAL: u16 = 1;
+
+#[test]
+fn a_loss_of_control_in_a_move_brakes_the_axis_and_switches_it_off_though_a_disable_in_motion_is_refused() {
+    let seen = axis_rules::DriveSeen {
+        position: MODULE,
+        another: TERMINAL,
+        powered: &|rig| module(rig, |m| m.powered(1)),
+        started_by: &|images| controlword(&images[usize::from(MODULE)], 1) & START != 0,
+    };
+    axis_rules::a_loss_of_control_ends_a_move(&moving_with_a_terminal, LIGHT[0], &seen);
+}
+
+#[test]
+fn an_axis_whose_drive_does_not_take_a_stop_takes_a_disable_also_where_one_in_motion_is_refused() {
+    let mut rig = moving_with_a_terminal();
+    module(&rig, |m| m.set_answering(false));
+    axis_rules::an_axis_that_does_not_slow_down_for_a_stop_takes_a_disable(&mut rig, LIGHT[0]);
+    module(&rig, |m| m.set_answering(true));
+    rig.steps(2);
+    assert!(!module(&rig, |m| m.powered(1)));
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --

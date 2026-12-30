@@ -13,9 +13,10 @@ use ethercat_port::bus_target::{
 use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_realtime::*;
+use ethercat_testkit::SteppedClock;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const ON: Value = Value::Digital(true);
 const OFF: Value = Value::Digital(false);
@@ -314,6 +315,7 @@ fn a_device_off_the_ring_fails_the_exchange_until_it_takes_part_again() {
 #[test]
 fn a_device_that_is_on_the_ring_still_gets_its_outputs_while_another_is_off_it() {
     let mut rig = Rig::new(clamp());
+    rig.step();
     let lamp = rig.send("Lamp", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(lamp), Some(Outcome::Applied));
@@ -495,28 +497,6 @@ fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
     assert_eq!(rig.reading(OVERRUNS).value, Value::Number(3));
 }
 
-/// A clock that stands still until it is told that time passed, so that a time of the cycle is
-/// what a test's function or device took and nothing of what the computer took.
-#[derive(Clone)]
-struct SteppedClock {
-    start: Instant,
-    passed_ns: Arc<AtomicU64>,
-}
-
-impl SteppedClock {
-    fn new() -> SteppedClock {
-        SteppedClock { start: Instant::now(), passed_ns: Arc::default() }
-    }
-
-    fn now(&self) -> Instant {
-        self.start + Duration::from_nanos(self.passed_ns.load(Ordering::Relaxed))
-    }
-
-    fn pass(&self, time: Duration) {
-        self.passed_ns.fetch_add(time.as_nanos() as u64, Ordering::Relaxed);
-    }
-}
-
 /// How long the functions of [`slow_in_its_first_period`] take in that period, and the first
 /// exchange of [`slow_in_its_first_exchange`].
 const SLOW: Duration = Duration::from_millis(2);
@@ -611,12 +591,20 @@ fn a_cycle_that_is_not_told_the_time_takes_its_times_from_the_computers_clock() 
             std::thread::sleep(SLOW);
         }
     });
-    let mut rig = Rig::new(config);
+    let (bus, _sim) = SimBus::with_ring(clamp_ring(), config.period());
+    let started = build(config, bus, &RealtimeConfig::default()).unwrap();
+    let Started { mut cycle, mut port, .. } = started;
+    let mut after_a_period = |name: &str| {
+        cycle.step(WakeUp::ON_TIME);
+        let time = port.description.target(name).unwrap();
+        match port.updates.wait().unwrap().state.readings[usize::from(time)].value {
+            Value::Measurement(Some(time)) => time,
+            other => panic!("{name} reads {other:?}"),
+        }
+    };
     let slow = SLOW.as_micros() as f64;
-    rig.step();
-    assert!(microseconds(&rig, FUNCTIONS_TIME) >= slow);
-    rig.step();
-    assert!(microseconds(&rig, CYCLE_TIME) >= slow);
+    assert!(after_a_period(FUNCTIONS_TIME) >= slow);
+    assert!(after_a_period(CYCLE_TIME) >= slow);
 }
 
 #[test]

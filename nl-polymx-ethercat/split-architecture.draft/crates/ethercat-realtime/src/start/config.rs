@@ -131,6 +131,7 @@ pub(crate) const WAKE_LATE_TIME: usize = 7;
 pub(crate) const WAKE_LATE_LONGEST: usize = 8;
 pub(crate) const EXCHANGE_TIME: usize = 9;
 pub(crate) const EXCHANGE_LONGEST: usize = 10;
+pub(crate) const IN_CONTROL: usize = 11;
 /// In the order of the indexes above: name, kind, first value, unit.
 const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len()] = [
     (bus_target::EXCHANGE_FAILED, TargetKind::DigitalIn, Value::Digital(false), None),
@@ -144,7 +145,12 @@ const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len(
     a_time(bus_target::WAKE_LATE_LONGEST),
     a_time(bus_target::EXCHANGE_TIME),
     a_time(bus_target::EXCHANGE_LONGEST),
+    (bus_target::IN_CONTROL, TargetKind::DigitalIn, Value::Digital(false), None),
 ];
+
+/// How long after the last whole exchange control of the machine is lost, where the machine
+/// does not say.
+const CONTROL_LOST_AFTER: Duration = Duration::from_millis(80);
 
 /// One of the cycle's own times: a measurement in microseconds.
 const fn a_time(name: &str) -> (&str, TargetKind, Value, Option<&str>) {
@@ -197,6 +203,7 @@ pub struct Config {
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
     pub(crate) every_command: Vec<(FunctionId, CommandFunction)>,
+    pub(crate) control_lost_after: Duration,
     pub(crate) allow_undeclared: bool,
     pub(crate) errors: Vec<String>,
 }
@@ -244,6 +251,7 @@ impl Config {
             functions: Vec::new(),
             every_cycle: Vec::new(),
             every_command: Vec::new(),
+            control_lost_after: CONTROL_LOST_AFTER,
             allow_undeclared: false,
             errors,
         }
@@ -402,6 +410,18 @@ impl Config {
     /// another device, or none, still keeps the whole ring in PRE-OP.
     pub fn allow_undeclared_devices(&mut self) {
         self.allow_undeclared = true;
+    }
+
+    /// States how long after the last whole exchange with the ring the server has lost control of
+    /// the machine, whether the ring is silent, a device is missing or the server itself was
+    /// late: every output of a device then goes to the value it starts with and every axis is
+    /// stopped and switched off. Not stated, it is `CONTROL_LOST_AFTER`. The start refuses a
+    /// time after which output terminals have let go by themselves
+    /// ([`OUTPUTS_LET_GO_AFTER`](crate::OUTPUTS_LET_GO_AFTER)), and one that a single failed
+    /// exchange takes.
+    // Provisional name.
+    pub fn control_lost_after(&mut self, time: Duration) {
+        self.control_lost_after = time;
     }
 
     /// Keeps a problem the start reports with every other one, before it touches the bus.

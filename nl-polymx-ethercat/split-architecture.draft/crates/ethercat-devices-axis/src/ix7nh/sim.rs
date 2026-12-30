@@ -37,6 +37,9 @@
 //! also after a fault. Back in Profile Position at Operation Enabled the axis goes on to it
 //! unless Halt is set. What the drive does is not known; this is the case a driver has to be
 //! safe in.
+//!
+//! Assumed as the worse case, not known of the drive: while no frame reaches it, it stays in its
+//! power state and goes on with what the last frame told it, a move to its end included.
 
 use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
 use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice, SimulatedFamily};
@@ -97,6 +100,10 @@ pub struct SimIx7nh {
     power: Power,
     controlword: u16,
     mode_display: i8,
+    /// What the last frame carried beside them.
+    setpoint: Trajectory,
+    target_velocity: i32,
+    target_torque: i16,
     position: f64,
     /// The Modulo Factor while the Modulo function is active: since the last power-on.
     modulo: Option<f64>,
@@ -219,6 +226,9 @@ impl SimIx7nh {
             power: Power::SwitchOnDisabled,
             controlword: 0,
             mode_display: 0,
+            setpoint: Trajectory { target: 0, velocity: 0.0, acceleration: 0.0, deceleration: 0.0 },
+            target_velocity: 0,
+            target_torque: 0,
             position: 0.0,
             modulo: None,
             travelled: 0.0,
@@ -475,6 +485,37 @@ impl SimIx7nh {
         }
     }
 
+    /// So much time on what the drive was last told; `rising` are the controlword's bits that
+    /// the frame at its start set.
+    fn advance(&mut self, rising: u16, seconds: f64) {
+        let controlword = self.controlword;
+        self.power_transition(controlword, rising);
+        if self.power == Power::OperationEnabled {
+            if self.sto_open {
+                // No torque: the axis stands, the latched setpoint stays.
+                self.velocity = 0.0;
+                self.homing_left = None;
+            } else if self.mode_display == 6 {
+                self.homing(controlword, rising);
+            } else if self.mode_display == 1 {
+                self.profile_position(controlword, rising, self.setpoint, seconds);
+            } else {
+                let halted = controlword & (1 << 8) != 0 && self.halt_effective();
+                self.torque = 0;
+                self.velocity = match self.mode_display {
+                    _ if halted => 0.0,
+                    9 => f64::from(self.target_velocity),
+                    _ => {
+                        self.torque = self.target_torque;
+                        let acceleration = f64::from(self.target_torque) * self.acceleration_per_torque;
+                        self.velocity + acceleration * seconds
+                    }
+                };
+                self.position += self.velocity * seconds;
+            }
+        }
+    }
+
     fn homing(&mut self, controlword: u16, rising: u16) {
         if rising & (1 << 4) != 0 && std::mem::take(&mut self.circuit_closed_while_enabled) {
             self.power = Power::SwitchedOn;
@@ -654,13 +695,6 @@ impl SimDevice for SimIx7nh {
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
         let mut controlword = self.controlword;
         let mut mode = self.mode_display;
-        let mut setpoint = Trajectory {
-            target: 0,
-            velocity: 0.0,
-            acceleration: 0.0,
-            deceleration: 0.0,
-        };
-        let (mut target_velocity, mut target_torque) = (0i32, 0i16);
         let mut at = 0;
         for &(index, bytes) in self.layout.0.iter().filter(|_| self.answering) {
             let mut word = [0; 4];
@@ -668,13 +702,13 @@ impl SimDevice for SimIx7nh {
             let value = u32::from_le_bytes(word);
             match index {
                 0x6040 => controlword = value as u16,
-                0x607A => setpoint.target = value as i32,
-                0x6081 => setpoint.velocity = f64::from(value),
-                0x6083 => setpoint.acceleration = f64::from(value),
-                0x6084 => setpoint.deceleration = f64::from(value),
+                0x607A => self.setpoint.target = value as i32,
+                0x6081 => self.setpoint.velocity = f64::from(value),
+                0x6083 => self.setpoint.acceleration = f64::from(value),
+                0x6084 => self.setpoint.deceleration = f64::from(value),
                 0x6060 => mode = value as u8 as i8,
-                0x60FF => target_velocity = value as i32,
-                0x6071 => target_torque = value as u16 as i16,
+                0x60FF => self.target_velocity = value as i32,
+                0x6071 => self.target_torque = value as u16 as i16,
                 _ => {}
             }
             at += bytes;
@@ -684,33 +718,7 @@ impl SimDevice for SimIx7nh {
         if matches!(mode, 1 | 6 | 9 | 10) {
             self.mode_display = mode;
         }
-
-        self.power_transition(controlword, rising);
-        if self.power == Power::OperationEnabled {
-            if self.sto_open {
-                // No torque: the axis stands, the latched setpoint stays.
-                self.velocity = 0.0;
-                self.homing_left = None;
-            } else if self.mode_display == 6 {
-                self.homing(controlword, rising);
-            } else if self.mode_display == 1 {
-                self.profile_position(controlword, rising, setpoint, period.as_secs_f64());
-            } else {
-                let halted = controlword & (1 << 8) != 0 && self.halt_effective();
-                let seconds = period.as_secs_f64();
-                self.torque = 0;
-                self.velocity = match self.mode_display {
-                    _ if halted => 0.0,
-                    9 => f64::from(target_velocity),
-                    _ => {
-                        self.torque = target_torque;
-                        let acceleration = f64::from(target_torque) * self.acceleration_per_torque;
-                        self.velocity + acceleration * seconds
-                    }
-                };
-                self.position += self.velocity * seconds;
-            }
-        }
+        self.advance(rising, period.as_secs_f64());
 
         let statusword = self.statusword();
         let mut at = 0;
@@ -729,6 +737,10 @@ impl SimDevice for SimIx7nh {
             inputs[at..at + bytes].copy_from_slice(&value.to_le_bytes()[..bytes]);
             at += bytes;
         }
+    }
+
+    fn without_a_frame(&mut self, passed: Duration) {
+        self.advance(0, passed.as_secs_f64());
     }
 }
 

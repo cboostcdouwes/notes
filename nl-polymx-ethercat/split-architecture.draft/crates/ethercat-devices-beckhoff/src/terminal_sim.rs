@@ -1,7 +1,14 @@
 //! A simulated terminal: any model of the terminals' table.
+//!
+//! An output terminal that got no frame for [`OUTPUTS_LET_GO_AFTER`] switches its outputs off,
+//! stays operational, and takes the outputs of the next frame. An analog one goes to its
+//! default value, which is 0 as it is delivered (EL40xx manual, 0x80n0:05 and :13).
 
 use super::{BECKHOFF, NoConfig, ROWS, Row, Shape, Terminals};
-use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice, SimulatedFamily};
+use super::MAX_OUTPUT_BYTES;
+use ethercat_realtime::{
+    ABORT_NO_OBJECT, Identity, OUTPUTS_LET_GO_AFTER, SimDevice, SimulatedFamily,
+};
 use std::time::Duration;
 
 /// A simulated terminal of one of [`ROWS`]. The outside world sets its input levels.
@@ -10,6 +17,10 @@ pub struct SimTerminal {
     /// What the field wiring presents to the input channels, or the terminal's conditions by
     /// the bit that reports each.
     pub field_inputs: u8,
+    /// What the output channels are at, as the process image has them.
+    outputs: [u8; MAX_OUTPUT_BYTES],
+    /// The time since the last frame.
+    without_a_frame: Duration,
 }
 
 impl SimTerminal {
@@ -17,7 +28,15 @@ impl SimTerminal {
         SimTerminal {
             row: Row::find(model),
             field_inputs: 0,
+            outputs: [0; MAX_OUTPUT_BYTES],
+            without_a_frame: Duration::ZERO,
         }
+    }
+
+    /// What the output channels are at now, which is not what the last frame carried once the
+    /// terminal has let go of them.
+    pub fn outputs(&self) -> &[u8] {
+        &self.outputs[..self.row.image_sizes().1]
     }
 
     pub fn set_input(&mut self, channel: u8, level: bool) {
@@ -54,7 +73,9 @@ impl SimDevice for SimTerminal {
         }
     }
 
-    fn exchange(&mut self, _outputs: &[u8], inputs: &mut [u8], _period: Duration) {
+    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], _period: Duration) {
+        self.outputs[..outputs.len()].copy_from_slice(outputs);
+        self.without_a_frame = Duration::ZERO;
         match self.row.shape {
             Shape::DigitalIn => {
                 let present = (1u16 << self.row.channels) - 1;
@@ -63,6 +84,13 @@ impl SimDevice for SimTerminal {
             // The bits without a meaning read 1, as an EL9410 on the bench had them.
             Shape::Conditions(names) => inputs[0] = self.field_inputs | !0 << names.len(),
             _ => {}
+        }
+    }
+
+    fn without_a_frame(&mut self, passed: Duration) {
+        self.without_a_frame += passed;
+        if self.without_a_frame >= OUTPUTS_LET_GO_AFTER {
+            self.outputs = [0; MAX_OUTPUT_BYTES];
         }
     }
 }

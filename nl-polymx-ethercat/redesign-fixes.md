@@ -4,6 +4,15 @@ Kept on the user's request of 2026-12-23, to show what the redesign is worth. On
 whether it was known before the redesign started. Each row names where the problem and its fix are recorded;
 the details are there. "Fixed" means: in the design and the trial (`split-architecture.draft/`), not on the machine.
 
+Within a group the rows are sorted by what the problem does at the machine if it happens, however likely it is; a row
+says where that was not seen:
+
+- **High**: an axis moves, goes on moving or goes to the wrong place when it should not, or can hit something.
+- **Medium**: the machine stops or cannot be used, or someone gets a wrong value or no word of a failure.
+- **Low**: extra work, surprise, or a limit for whoever develops it.
+
+The levels were given by Claude on 2026-12-29, not by you.
+
 Started on 2026-12-23 from the notes; earlier findings may be missing. Add a row when the design or the trial
 fixes something 0.0.5 has.
 
@@ -11,49 +20,66 @@ fixes something 0.0.5 has.
 
 These are the reasons the redesign was started.
 
+### Medium
+
 | Problem in 0.0.5 | In the split design | Recorded in |
 |---|---|---|
 | A gRPC handler that holds a driver's lock delays the cycle thread | The cycle thread owns the drivers and takes no lock; clients reach it only through the port | `server-architecture.md` §1, §2 |
 | Machine logic that must react within a cycle has no place: a client is too slow, and a rule in the server would be one more party to the drivers' locks | Function blocks run in the cycle | `server-architecture.md` §2, §9; `decisions.md` 2026-11-03 |
+
+### Low
+
+| Problem in 0.0.5 | In the split design | Recorded in |
+|---|---|---|
 | A test without hardware runs the `Simulated` driver, not the real drivers | The real drivers run against simulated devices | `server-architecture.md` §2, §17 |
 | PolyMX knowledge is spread through the server, so another machine cannot reuse it | A generic server, and one crate per machine | `server-architecture.md` §1, §8 |
-| The server listens on a TCP address only; a test needs a real port | Not fixed yet: a test of the front end holds a client handle and needs no port; what the gRPC transport listens on is decided with it | `old/ethercat-server-split-architecture-proposal.md`, *Context*; `frontend.md` |
 | Adding a device model means editing code every machine's cycle runs through | A device family is a crate behind the device interface | `device-support-growth.md`; `server-architecture.md` §13 |
+| The server listens on a TCP address only; a test needs a real port | Not fixed yet: a test of the front end holds a client handle and needs no port; what the gRPC transport listens on is decided with it | `old/ethercat-server-split-architecture-proposal.md`, *Context*; `frontend.md` |
 
 ## Found during the redesign
 
 Not known when it started; found while the drivers were carried over and compared.
 
+### High
+
 | Problem in 0.0.5 | In the split design | Recorded in |
 |---|---|---|
-| A failed homing of the sled is not reported: the drive's homing error is not read, and the axis stays "Homing" until a stop. A likely cause of the debug panel hanging on a sled homing; not confirmed on the rig | The condition `homing_failed` on every axis | `device-support-growth.rounds.md`, 2026-12-22 |
-| A drive that never answers a homing, a plain move or an enable leaves the axis waiting without end; only a speed change of the sled had a deadline | Every command has a deadline; the axis gives it up with `command_not_taken` | `device-support-growth.rounds.md`, 2026-12-22 and 2026-12-23; `server-architecture.md` §14 |
-| The two drives answer the same situation differently: a hold on the sled needs a reference, a fault reset during the fault reaction is dropped on the light lift, a fault with code 0 reads as a fault code, what a command is refused with | One set of commands, refusals and conditions for every axis, in code both drivers share | `server-architecture.md` §14; `device-support-growth.rounds.md`, 2026-12-22 |
-| A move faster than the axis's highest speed or acceleration is silently made slower | It is rejected as out of range | `server-architecture.md` §5 |
-| A travel whose upper limit is not above its lower is accepted | The start refuses it | `device-support-growth.rounds.md`, 2026-12-22 |
-| The sled's power stage comes on by itself after the start and after a fault reset | It waits for `Enable` | `server-architecture.md` §14 |
-| A changed encoder output setting of the sled drive is saved and only logged as needing a power cycle; the server runs on, and the laser scanner wired to that output gets the old pulse count | The driver tells the drive to restart itself and stops the start; the next start finds the value in place. The restart is from the manual, not yet tried on the drive | `device-support-growth.rounds.md`, 2026-12-23; 0.0.5: `server/lib/src/drivers/ix7nh.rs`, the "DRIVE POWER CYCLE REQUIRED" warning |
-| A write takes effect whenever its handler runs: it changes the driver's commanded image at any moment of the cycle (`server/lib/src/drivers/el2008.rs`, the atomic `levels`), so which exchange carries it is not fixed, and two writes of one client can land in different cycles. Group to confirm: you named it on 2026-12-24 | A cycle takes every queued command at one step of the period; commands given together are taken by one cycle together; each outcome names its period | `server-architecture.md` §4, §5 (the port's queues) |
-| A move with speed changes is a command of its own inside the sled's driver, which keeps the list of changes because the drive has no queue for them; only the sled has it | A function block, `move_profile`, on two settings every axis has; a driver's one rule is that a move during a move replaces it | `server-architecture.md` §14; `speed-settings.spike/RESULTS.md` |
-| An interlock holds only between outputs of one terminal, so the sled's vacuum and release valves, which sit on two, have none (`config/machine.toml`: "server interlocks cannot enforce this"). Named by you on 2026-12-28 | A function block works on any signals; PolyMX's file has `SledVacuumInterlock` for the two valves | `polymx-machine/src/lib.rs`, `SLED_VACUUM_INTERLOCK`; `polymx-machine/tests/machine.rs` |
-| Nothing keeps the flipper from being lowered onto a sled that is partly under it, or the sled from moving while the flipper is down; 0.0.5's one sort of interlock cannot state it. Named by you on 2026-12-28 | A function block type, `collision_protection`, named in PolyMX's file for the sled and the flipper; its stretch is provisional | `polymx-machine/src/lib.rs`, `SLED_PARTLY_UNDER_FLIPPER_UM`; `server-architecture.unsettled.md` §6 |
-| A write is answered before the cycle has acted on it, so "ok" says nothing about the device | The answer is the command's outcome: applied means the device received it | `server-architecture.md` §4 |
 | After a power dip, a fault or a safety stop in the middle of a move, the sled's old target is not cancelled in the drive: no halt is kept (`ix7nh.rs`, `lose_operation_enable`), and a home after a stop lifts the halt (`HomingArm`). The power stage comes on by itself, so if the drive kept its target the sled finishes the old move without a command. Whether the drive keeps it is not known; to test on the machine | A halt is held whenever the power stage is off and when a homing ends; the stage waits for `Enable` | `split-architecture.review.md`, finding 7 |
 | A light can start to move, or go on, after its `Stop` was acknowledged, when the exchange before it failed: the outputs are only made anew after a good exchange, so the old start bit goes out once more (`ecomodul.rs`, `exchange`; `ethercat.rs`) | A stop or a disable replaces the outputs at once | `split-architecture.review.md`, finding 6 |
-| A stop while the sled is homing may brake as gently as the last move did, since the last move's ramp stays set (`ix7nh.rs`, `HomingArm` sets none). Whether the drive uses that ramp while homing is not known | A homing sets the axis's highest acceleration | `split-architecture.review.md`, finding 5 |
-| If the lights' drive was left with axis 2 selected, light 2 gets light 1's settings at the start and light 1 keeps its old ones (`ecomodul.rs`, `configure_axis` runs before the axis is selected in 0x3001). From the manual, not seen | The axis is selected before its settings are written | `split-architecture.review.md`, finding 10 |
+| Nothing keeps the flipper from being lowered onto a sled that is partly under it, or the sled from moving while the flipper is down; 0.0.5's one sort of interlock cannot state it. Named by you on 2026-12-28 | A function block type, `collision_protection`, named in PolyMX's file for the sled and the flipper; its stretch is provisional | `polymx-machine/src/lib.rs`, `SLED_PARTLY_UNDER_FLIPPER_UM`; `server-architecture.unsettled.md` §6 |
+| The sled's power stage comes on by itself after the start and after a fault reset | It waits for `Enable` | `server-architecture.md` §14 |
 | A light whose drive does not carry out a stop reads "moving" without end, and a disable is refused meanwhile (`ecomodul.rs`, `Phase::Stopping`) | After 1 s the condition `command_not_taken` tells it, and the stop goes on being asked | `split-architecture.review.md`, section 2, ECOMODUL |
 | When the lights' drive brakes by its own quick stop, the light reads idle while it still moves, and after a homing broken off that way it keeps its old reference, so its heights can be wrong (`ecomodul.rs`, `leave_quick_stop`) | It reads moving until it stands; a homing that is broken off leaves the axis without a reference | `split-architecture.review.md`, section 2, ECOMODUL |
-| After a failed homing the next `Home` of a light can fail at once, on the error bit left from the first, so it has to be given twice (`ecomodul.rs`, `HomingRun`) | An error bit left over is ignored for up to 1 s | `split-architecture.review.md`, section 2, ECOMODUL |
-| With nothing in front of a distance sensor a client reads 2147483644 as its distance (`el6224.rs`) | The distance reads as none | `split-architecture.review.md`, section 2; Micro-Epsilon manual p. 5 |
+| A stop while the sled is homing may brake as gently as the last move did, since the last move's ramp stays set (`ix7nh.rs`, `HomingArm` sets none). Whether the drive uses that ramp while homing is not known | A homing sets the axis's highest acceleration | `split-architecture.review.md`, finding 5 |
+
+### Medium
+
+| Problem in 0.0.5 | In the split design | Recorded in |
+|---|---|---|
 | When the process runs out of file descriptors, the next connection ends the whole server, with "shutting down cleanly" and exit code 0 (`grpc_server.rs`, `serve`; `main.rs`). Docker starts it again; the log shows no error | A failed connection is logged and the server goes on; an end nobody asked for is an error | `split-architecture.review.md`, finding 2 |
-| On a busy PC a start can fail because a device's EEPROM gets 10 ms to answer (`ethercat.rs`, `Timeouts`, the library's default). Measured with the draft: 10 of 189 starts under load | 200 ms: 0 of 181 | `split-architecture.review.md`, finding 11 |
-| A fault reset is sent for one cycle, which the lights' drive usually misses: it cleared the fault in 2 of 14 tries on the machine (2026-12-29) | The reset is held until the drive leaves its fault, for at most 1 s | `server-architecture.md` §14 |
-| After a stop and a safety stop the sled cannot be homed again (GitHub issue #114; measured on the machine 2026-12-29). A fix for 0.0.5 is on `fix/sled-halt-enable` | While the safety circuit is open the drive is told to switch off, and gets nothing that commands motion | `server-architecture.md` §14 |
 | When the ring goes silent for 100 ms the whole server ends and starts anew; clients lose their connection and get no reason | Being designed: a fallback the builder states, with the clients connected | `failure-fallback.md` |
+| On a busy PC a start can fail because a device's EEPROM gets 10 ms to answer (`ethercat.rs`, `Timeouts`, the library's default). Measured with the draft: 10 of 189 starts under load | 200 ms: 0 of 181 | `split-architecture.review.md`, finding 11 |
+| A failed homing of the sled is not reported: the drive's homing error is not read, and the axis stays "Homing" until a stop. A likely cause of the debug panel hanging on a sled homing; not confirmed on the rig | The condition `homing_failed` on every axis | `device-support-growth.rounds.md`, 2026-12-22 |
+| A drive that never answers a homing, a plain move or an enable leaves the axis waiting without end; only a speed change of the sled had a deadline | Every command has a deadline; the axis gives it up with `command_not_taken` | `device-support-growth.rounds.md`, 2026-12-22 and 2026-12-23; `server-architecture.md` §14 |
+| A changed encoder output setting of the sled drive is saved and only logged as needing a power cycle; the server runs on, and the laser scanner wired to that output gets the old pulse count | The driver tells the drive to restart itself and stops the start; the next start finds the value in place. The restart is from the manual, not yet tried on the drive | `device-support-growth.rounds.md`, 2026-12-23; 0.0.5: `server/lib/src/drivers/ix7nh.rs`, the "DRIVE POWER CYCLE REQUIRED" warning |
+| With nothing in front of a distance sensor a client reads 2147483644 as its distance (`el6224.rs`) | The distance reads as none | `split-architecture.review.md`, section 2; Micro-Epsilon manual p. 5 |
+| A write is answered before the cycle has acted on it, so "ok" says nothing about the device | The answer is the command's outcome: applied means the device received it | `server-architecture.md` §4 |
+| An interlock holds only between outputs of one terminal, so the sled's vacuum and release valves, which sit on two, have none (`config/machine.toml`: "server interlocks cannot enforce this"). Named by you on 2026-12-28 | A function block works on any signals; PolyMX's file has `SledVacuumInterlock` for the two valves | `polymx-machine/src/lib.rs`, `SLED_VACUUM_INTERLOCK`; `polymx-machine/tests/machine.rs` |
+| If the lights' drive was left with axis 2 selected, light 2 gets light 1's settings at the start and light 1 keeps its old ones (`ecomodul.rs`, `configure_axis` runs before the axis is selected in 0x3001). From the manual, not seen | The axis is selected before its settings are written | `split-architecture.review.md`, finding 10 |
+
+### Low
+
+| Problem in 0.0.5 | In the split design | Recorded in |
+|---|---|---|
+| After a failed homing the next `Home` of a light can fail at once, on the error bit left from the first, so it has to be given twice (`ecomodul.rs`, `HomingRun`) | An error bit left over is ignored for up to 1 s | `split-architecture.review.md`, section 2, ECOMODUL |
+| A move faster than the axis's highest speed or acceleration is silently made slower | It is rejected as out of range | `server-architecture.md` §5 |
+| A write takes effect whenever its handler runs: it changes the driver's commanded image at any moment of the cycle (`server/lib/src/drivers/el2008.rs`, the atomic `levels`), so which exchange carries it is not fixed, and two writes of one client can land in different cycles. Group to confirm: you named it on 2026-12-24 | A cycle takes every queued command at one step of the period; commands given together are taken by one cycle together; each outcome names its period | `server-architecture.md` §4, §5 (the port's queues) |
+| The two drives answer the same situation differently: a hold on the sled needs a reference, a fault reset during the fault reaction is dropped on the light lift, a fault with code 0 reads as a fault code, what a command is refused with | One set of commands, refusals and conditions for every axis, in code both drivers share | `server-architecture.md` §14; `device-support-growth.rounds.md`, 2026-12-22 |
+| A travel whose upper limit is not above its lower is accepted | The start refuses it | `device-support-growth.rounds.md`, 2026-12-22 |
+| A move with speed changes is a command of its own inside the sled's driver, which keeps the list of changes because the drive has no queue for them; only the sled has it | A function block, `move_profile`, on two settings every axis has; a driver's one rule is that a move during a move replaces it | `server-architecture.md` §14; `speed-settings.spike/RESULTS.md` |
 
 Checked in 0.0.5's code on 2026-12-23 (`server/lib/src/drivers/ix7nh.rs`): the hold that needs a reference, the
-missing read of the homing error, the deadline for speed changes only, the encoder output's warning. The other rows of this table rest on the
+missing read of the homing error, the deadline for speed changes only, the encoder output's warning. The other rows of this section rest on the
 records named, and were not looked up again in 0.0.5.
 
 The rows that name `split-architecture.review.md` were read in 0.0.5's code on 2026-12-29 (branch

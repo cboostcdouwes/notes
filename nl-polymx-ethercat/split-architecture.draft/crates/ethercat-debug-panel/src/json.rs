@@ -140,7 +140,7 @@ fn names() -> Value {
             "move_acceleration": axis_part::MOVE_ACCELERATION,
         },
         "bus": {
-            "exchange_failed": bus_target::EXCHANGE_FAILED,
+            "in_control": bus_target::IN_CONTROL,
             "cycle_longest": bus_target::CYCLE_LONGEST,
             "prefix": bus_prefix(),
         },

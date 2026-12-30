@@ -2,7 +2,7 @@
 
 use crate::pump::{Request, Shared, ToAbstraction};
 use derive_setters::Setters;
-use ethercat_port::{CommandId, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
+use ethercat_port::{BusState, CommandId, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -198,6 +198,11 @@ impl Clients {
         let state = self.shared.state();
         let of = |target: &TargetId| self.shared.reading(*target, &state.readings);
         (state.period, targets.iter().map(of).collect())
+    }
+
+    /// What the ring and the cycle were doing in the latest published state.
+    pub fn bus_state(&self) -> BusState {
+        self.shared.state().bus
     }
 
     pub fn client(&self) -> Client {

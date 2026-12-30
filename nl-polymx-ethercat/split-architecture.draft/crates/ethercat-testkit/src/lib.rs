@@ -15,10 +15,38 @@ use ethercat_realtime::{
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// A clock that stands still until a test tells it that time passed, to time a cycle by: what
+/// the cycle does then depends on nothing the computer does meanwhile.
+#[derive(Clone)]
+pub struct SteppedClock {
+    start: Instant,
+    passed_ns: Arc<AtomicU64>,
+}
+
+impl SteppedClock {
+    pub fn new() -> SteppedClock {
+        SteppedClock { start: Instant::now(), passed_ns: Arc::default() }
+    }
+
+    pub fn now(&self) -> Instant {
+        self.start + Duration::from_nanos(self.passed_ns.load(Ordering::Relaxed))
+    }
+
+    pub fn pass(&self, time: Duration) {
+        self.passed_ns.fetch_add(time.as_nanos() as u64, Ordering::Relaxed);
+    }
+}
 
 /// A cycle on a simulated ring, stepped by the test, with its port read after every step.
 pub struct Rig {
     pub cycle: Cycle<SimBus>,
+    /// The cycle's clock. Every step begins a period after the one before, and later after a
+    /// [`stall`](Rig::stall).
+    pub clock: SteppedClock,
     /// Carries out what was asked of the mailbox before every step, on the stepping thread.
     pub mailbox: MailboxServer<SimMailbox>,
     pub port: Port,
@@ -47,12 +75,16 @@ impl Rig {
     ) -> Result<Rig, StartError> {
         let (bus, sim) = SimBus::with_ring(ring, config.period());
         let Started {
-            cycle,
+            mut cycle,
             port,
             mailbox,
         } = build(config, bus, realtime)?;
+        let clock = SteppedClock::new();
+        let timed_by = clock.clone();
+        cycle.time_by(move || timed_by.now());
         Ok(Rig {
             cycle,
+            clock,
             mailbox,
             port,
             sim,
@@ -65,8 +97,15 @@ impl Rig {
 
     pub fn step(&mut self) {
         self.mailbox.serve_pending();
+        self.clock.pass(self.port.description.period);
         self.cycle.step(WakeUp::ON_TIME);
         self.read();
+    }
+
+    /// The server is late for its next period by this time, in which the devices hear nothing.
+    pub fn stall(&self, time: Duration) {
+        self.clock.pass(time);
+        self.sim.pass_without_a_frame(time);
     }
 
     pub fn steps(&mut self, count: usize) {
@@ -226,6 +265,7 @@ impl Rig {
     /// install [`CountingAllocator`] as its global allocator.
     pub fn step_counting_allocations(&mut self) -> u64 {
         self.mailbox.serve_pending();
+        self.clock.pass(self.port.description.period);
         let allocations = count_allocations(|| self.cycle.step(WakeUp::ON_TIME));
         self.read();
         allocations
@@ -237,11 +277,13 @@ pub mod axis_rules {
     use super::Rig;
     use ethercat_port::{
         AxisCommand, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value, axis_part,
+        bus_target,
     };
-    use ethercat_realtime::AxisReading;
+    use ethercat_realtime::{AxisReading, OUTPUTS_LET_GO_AFTER};
     use proptest::prelude::*;
     use proptest::test_runner::{Config, TestCaseError, TestRunner};
     use std::ops::RangeInclusive;
+    use std::time::Duration;
 
     /// An axis of a driver's rig, as the rules need it. Positions and speeds are in the unit
     /// the axis is shown in.
@@ -375,6 +417,112 @@ pub mod axis_rules {
         assert_ne!(stands_at, end);
     }
 
+    /// How long an axis may go on without slowing down for a stop before it may be switched
+    /// off in motion, with a few periods on top.
+    fn a_stop_is_not_taken_after(rig: &Rig) -> usize {
+        periods(rig, Duration::from_secs(1)) + 5
+    }
+
+    fn periods(rig: &Rig, time: Duration) -> usize {
+        let period = rig.port.description.period;
+        time.as_nanos().div_ceil(period.as_nanos()) as usize
+    }
+
+    /// The simulated drive of a moved axis, as [`a_loss_of_control_ends_a_move`] looks at it.
+    pub struct DriveSeen<'a> {
+        /// Its ring position, and that of a device that is another.
+        pub position: u16,
+        pub another: u16,
+        /// Whether its power stage is on.
+        pub powered: &'a dyn Fn(&Rig) -> bool,
+        /// Whether the outputs of one exchange, per ring position, start a move.
+        pub started_by: &'a dyn Fn(&[Vec<u8>]) -> bool,
+    }
+
+    /// Control of the machine lost in the middle of a move ends the move, whichever way it is
+    /// lost: the axis brakes under power, is switched off once it stands, also where its
+    /// machine refuses a disable in motion, takes no move before it is enabled anew, and is
+    /// not sent the move again. That also holds where the drive went on with the move, or
+    /// finished it, while it heard nothing.
+    ///
+    /// `moving` makes a rig whose axis is on its way.
+    pub fn a_loss_of_control_ends_a_move(moving: &dyn Fn() -> Rig, axis: &str, drive: &DriveSeen) {
+        const FINISHES_WITHIN: Duration = Duration::from_secs(30);
+        let silent = |rig: &mut Rig, time| {
+            rig.sim.set_failing(true);
+            rig.steps(periods(rig, time));
+            rig.sim.set_failing(false);
+        };
+        let off_the_ring = |rig: &mut Rig| {
+            rig.sim.set_silent(drive.position, true);
+            rig.steps(periods(rig, OUTPUTS_LET_GO_AFTER));
+            rig.sim.set_silent(drive.position, false);
+        };
+        // Longer than any limit the start takes.
+        let ways: [(&str, bool, &dyn Fn(&mut Rig)); 5] = [
+            ("no frame comes back", false, &|rig| silent(rig, OUTPUTS_LET_GO_AFTER)),
+            ("no frame comes back until the drive is done", true, &|rig| silent(rig, FINISHES_WITHIN)),
+            ("the server is late", false, &|rig| rig.stall(OUTPUTS_LET_GO_AFTER)),
+            ("the server is late until the drive is done", true, &|rig| rig.stall(FINISHES_WITHIN)),
+            ("the drive is off the ring", false, &off_the_ring),
+        ];
+        for (way, finishes, loses) in ways {
+            let mut rig = moving();
+            let end = reading(&rig, axis).target.expect("the axis is on its way");
+            rig.sim.record();
+            loses(&mut rig);
+            let mut speed = reading(&rig, axis).speed;
+            assert_ne!(speed, 0, "{way}");
+            rig.step_until(way, LONGEST_MOVE, |rig| {
+                assert!((drive.powered)(rig) || speed == 0, "{way}: switched off at {speed}");
+                speed = reading(rig, axis).speed;
+                !(drive.powered)(rig)
+            });
+            stays_where_it_is(&mut rig, axis, drive, way);
+            assert_eq!(reading(&rig, axis).position == end, finishes, "{way}");
+        }
+
+        // Without a whole exchange nobody sees the axis brake: it is switched off after the
+        // time an axis gets that does not.
+        let way = "another device is off the ring";
+        let mut rig = moving();
+        let end = reading(&rig, axis).target.expect("the axis is on its way");
+        rig.sim.record();
+        rig.sim.set_silent(drive.another, true);
+        let limit = periods(&rig, OUTPUTS_LET_GO_AFTER) + a_stop_is_not_taken_after(&rig);
+        rig.step_until(way, limit, |rig| !(drive.powered)(rig));
+        rig.sim.set_silent(drive.another, false);
+        stays_where_it_is(&mut rig, axis, drive, way);
+        assert_ne!(reading(&rig, axis).position, end, "{way}");
+    }
+
+    /// The axis is switched off, takes no move, stands where it is for good, and was started
+    /// by nothing since the rig records.
+    fn stays_where_it_is(rig: &mut Rig, axis: &str, drive: &DriveSeen, way: &str) {
+        rig.step_until(way, 5, |rig| rig.reading(bus_target::IN_CONTROL).value == Value::Digital(true));
+        assert_eq!(reading(rig, axis).state, AxisState::Disabled, "{way}");
+        let stands_at = reading(rig, axis).position;
+        let to = AxisCommand::MoveTo { position: stands_at.into(), direction: None };
+        let refused = Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled));
+        assert_eq!(rig.command(axis, Value::AxisCommand(to)), Some(refused), "{way}");
+        rig.steps(a_stop_is_not_taken_after(rig));
+        assert_eq!((reading(rig, axis).position, reading(rig, axis).speed), (stands_at, 0), "{way}");
+        assert!(!rig.sim.recorded().iter().any(|images| (drive.started_by)(images)), "{way}");
+    }
+
+    /// An axis whose machine refuses a disable in motion refuses it also while it brakes, and
+    /// takes it once a stop did not slow it down for a second. The rig's axis is on its way,
+    /// and its drive does not take a stop.
+    pub fn an_axis_that_does_not_slow_down_for_a_stop_takes_a_disable(rig: &mut Rig, axis: &str) {
+        let given = |rig: &mut Rig, command| rig.command(axis, Value::AxisCommand(command));
+        let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
+        assert_eq!(given(rig, AxisCommand::Stop), Some(Outcome::Applied));
+        assert_eq!(given(rig, AxisCommand::Disable), Some(busy));
+        rig.steps(a_stop_is_not_taken_after(rig));
+        assert_ne!(reading(rig, axis).speed, 0, "the drive took the stop");
+        assert_eq!(given(rig, AxisCommand::Disable), Some(Outcome::Applied));
+    }
+
     /// A move given before the drive can have taken the move before it, in the same period,
     /// is refused as busy, and the move before it is made. The axis is homed, powered and
     /// standing; `first` and `then` are positions within its travel.
@@ -393,6 +541,14 @@ pub mod axis_rules {
             reading(rig, axis).state != AxisState::Moving
         });
         assert_eq!(reading(rig, axis).position, first);
+    }
+}
+
+/// Waits until a cycle that runs on its own thread, on this ring, takes commands to devices: it
+/// has control of the machine from the period after the first exchange on.
+pub fn wait_until_in_control(ring: &SimHandle) {
+    while ring.exchanges() < 2 {
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 

@@ -11,8 +11,8 @@
 //! thread therefore needs the cycle's priority: see [`async_io_thread_at`].
 
 use super::{
-    Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, Identity, MailboxError, PDI_LEN,
-    expected_working_counter,
+    Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, FRAME_WAITED_FOR, Identity,
+    MailboxError, PDI_LEN, expected_working_counter,
 };
 #[cfg(target_os = "linux")]
 use crate::runtime::priority::runs_realtime;
@@ -174,6 +174,7 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
             .try_split()
             .map_err(|_| BusError("the EtherCrab bus can be opened once per process".into()))?;
         let timeouts = Timeouts {
+            pdu: FRAME_WAITED_FOR,
             wait_loop_delay: Duration::from_millis(2),
             mailbox_response: Duration::from_millis(1000),
             eeprom: EEPROM_TIME_LIMIT,

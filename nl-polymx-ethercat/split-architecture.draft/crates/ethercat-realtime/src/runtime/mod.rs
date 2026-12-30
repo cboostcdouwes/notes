@@ -64,6 +64,11 @@ impl Default for RealtimeConfig {
     }
 }
 
+/// How long a cycle that is to end goes on at most until its axes are switched off: longer than
+/// an axis takes to brake, and with the time the front end's calls get well below the 10 s after
+/// which Docker kills a process it told to end.
+const ENDS_WITHIN: Duration = Duration::from_secs(4);
+
 /// The running cycle thread.
 pub struct CycleThread {
     stop: Arc<AtomicBool>,
@@ -71,7 +76,10 @@ pub struct CycleThread {
 }
 
 impl CycleThread {
-    /// Asks the cycle to end after the current period.
+    /// Asks the cycle to end. It first puts the machine in its start state, as after a loss of
+    /// control: every output at the value it starts with, every axis stopped and switched off.
+    /// It ends once an exchange has carried that, and after `ENDS_WITHIN` at the latest, as on
+    /// a ring that does not exchange.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -118,7 +126,15 @@ pub fn start<B: Bus>(
             // outputs to their safe state, and the supervisor restarts the server.
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut pacer = Pacer::new(period, Instant::now());
-                while !stopped.load(Ordering::Relaxed) {
+                let mut end_by: Option<Instant> = None;
+                loop {
+                    if stopped.load(Ordering::Relaxed) {
+                        cycle.end();
+                        let end_by = *end_by.get_or_insert_with(|| Instant::now() + ENDS_WITHIN);
+                        if cycle.at_rest() || Instant::now() >= end_by {
+                            break;
+                        }
+                    }
                     let (sleep, missed) = pacer.advance(Instant::now());
                     thread::sleep(sleep);
                     let late = pacer.late(Instant::now());

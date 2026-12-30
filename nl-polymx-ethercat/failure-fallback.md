@@ -257,7 +257,7 @@ C1's key in the machine file and its level are cheap to change while nothing is 
 
 ## Open questions
 
-15. A clean end of the server during a move: stop the axes first and wait, or not? From the review; the same reaction could serve it.
+15. A clean end of the server during a move: in the draft decision it asks for the start state first and waits for the axes, a stated time at most.
 11. Answered on the bench (2026-12-29, EK1100 and EL2008, a small program, not the draft): yes. 50 of 50 rounds undisturbed and four of four after the cable or the 24 V was out; about 0.7 s for a set-up. Not tried: drives, a device with a mailbox, one terminal lost alone.
 16. A machine's extra gRPC services (0.0.5's interface among them) hold a clone of the front end's `Clients` since 2026-12-29. C6 keeps that handle through a loss; a design that starts the front end anew would have to hand them a new one.
 17. A new reason for a refused command has to be added to the 0.0.5 layer too: `refusal_status` in `polymx-machine/src/interface_of_0_0_5/commands.rs` gives every reason a status code, and six codes make the old client block all later commands (`first-step-call-map.proposal.md`).
@@ -335,15 +335,16 @@ Checklist:
 
 ## Decision
 
-Draft (2026-12-29), not reviewed by the user.
+Reviewed by the user on 2026-12-29 ("The decision is accepted, go ahead."). The time is configurable, on their word.
+Not done from the research's own checklist: a second independent check, on C7 and what followed it.
 
 **A loss of control puts the machine back where it is after a start: nobody has commanded anything yet.**
 
 **In the cycle**, on every machine, without configuration. At the start of a period the core looks how long ago the
-last whole exchange was. In the period in which that passes 80 ms it does three things once, before the exchange:
+last whole exchange was. In the period in which that passes a stated time, 80 ms unless the machine file says otherwise, it does three things once, before the exchange:
 every output goes to the value it starts with, every axis is stopped and then switched off, and commands still waiting
-for their exchange are answered as refused. Until an exchange is whole again, commands are refused with a reason of
-their own. The order within a period never changes, and the function blocks go on.
+for their exchange are answered as refused. Until an exchange is whole again, commands to devices are refused with a reason of
+their own; virtual signals take commands as always, or a client's heartbeat would stop with the ring. The order within a period never changes, and the function blocks go on.
 
 **The value an output starts with** is what its device does by itself: off, unless the device table states another for
 a model that can store one (a valve centred at 5 V on an EL4002). The driver then writes it into the device and starts
@@ -362,14 +363,23 @@ Blocks run in every period anyway, so nothing new starts or stops them. What a m
 
 A block reaches only devices that still hear the server. While the ring is silent only the devices' own settings act.
 
+**Asked for on purpose** (the user: "It would probably be good to have this facility, it seems simpler and more general
+for the future"). A function block can ask for the start state with one call in every period it wants it. The core
+does the same as after a loss, from the next period on, and it ends when no block asks any more. `bus.in_control` is off
+meanwhile, and a refused command names the block that asked. A block must not ask because `bus.in_control` is off: it
+would keep itself asking; it reads the ring's own level for that. The server's own end uses the same action: it asks,
+waits until the axes stand, a stated time at most, and then stops the cycle, where the draft now ends in the middle of
+a move (review of 2026-12-29).
+
 **Choices in it**
 
-- **80 ms** (`control_lost_after_ms` in `[realtime]`; the start refuses 100 or more): a terminal lets go 100 ms after the
+- **80 ms, configurable** (`control_lost_after_ms` in `[realtime]`; the start refuses 100 or more): a terminal lets go 100 ms after the
   last frame. The server has to be earlier, or an output drops and comes back within the limit without a command.
 - **An axis is switched off**, as after a start, and waits for `Enable`. It keeps its reference only where its signal
   states `keeps_reference`. The cost: after a stall of 80 ms PolyMX's sled is homed again.
 - **No release in the core.** Nothing old returns. PolyMX's Reset button has another purpose (the user, 2026-12-29).
-- **The `fallback` block type** stays as it is, for a client that goes quiet.
+- **The `fallback` block type** stays as it is, for a client that goes quiet. The ring works then, so the block reaches
+  every output and can do what the core cannot after a loss: hold a vacuum, only stop an axis.
 
 **The ring is set up again in the same process**, on a thread of its own, when frames come back, every declared device
 answers and the exchange still is not whole. The cycle goes on meanwhile and serves clients. The drivers begin anew, so
@@ -391,6 +401,6 @@ device model (complexity; can be added).
 with drives was never tried; a function block that acts by itself goes on at once, and a client's next command is taken as soon as the
 ring is back.
 
-**Plan**: 1. the core's rule and its level, on the simulated ring and the bench. 2. The set-up in the same
+**Plan**: 1. the core's rule, its level, a block's asking and the server's end, on the simulated ring and the bench. 2. The set-up in the same
 process. 3. After a test on the machine: the devices' own settings, in the device table (C4).
 

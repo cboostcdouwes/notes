@@ -190,9 +190,13 @@
 - [x] The fault reset is held until the drive leaves its fault, up to a time limit; the EEPROM time limit is 200 ms (2026-12-29)
 - [ ] iX7NH on the rig: how long its fault reset must be held (0.0.5 sends one 10 ms cycle; the ECOMODUL needed 40 ms, fix/lift-fault-reset). Untried method, needs approval: safety circuit open, set bit 14 of 0x2034 over SDO (an open circuit then raises AL-17), restore the original value, time the reset; no motion, never send "save" (0x1010), about 100 trials (each alarm is an EEPROM write)
 - [x] Built (2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
-- [ ] **Next** (you, 2026-12-29: "the biggest unknown"): what the server does about lasting failures, one design for failed exchanges, missed periods and a lost terminal; design research offered. Part of it: how a lost terminal is told apart from a pulled cable (proposal: the level `bus.device_lost` and a log line), and the limit and effect of the missed-periods error; both in `server-architecture.unsettled.md` section 8
+- [ ] Lasting failures (`failure-fallback.md`, decided 2026-12-29): step 1, the core's rule, its level, a block's asking and the server's end, is being built
+- [ ] Step 2: the ring set up again in the same process, with clients connected
+- [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
 - [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
 - [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003)
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
 - [ ] Build with the fallback: an axis whose stop was not taken accepts a disable, also where disables are refused while moving (you, 2026-12-29)
+- [ ] After step 1 of the lasting failures: the 0.0.5 layer ends its sessions when control is lost, as a restart of 0.0.5 does, so that its nodes hear that an output dropped (suggested by the abstractions session, which would build it; your word pending, 2026-12-29)
+- [ ] With step 2 of the lasting failures: a simulated device that lost its supply returns without its set-up, and devices behind a lost one are cut off (test utilities, you, 2026-12-30)

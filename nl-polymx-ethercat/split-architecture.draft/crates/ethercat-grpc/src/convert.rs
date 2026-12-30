@@ -206,6 +206,7 @@ pub(crate) fn rejection(reason: port::Reason, machine: &port::Description) -> pr
         port::Reason::EarlierOfGroupRejected => plain(proto::Reason::EarlierOfGroupRejected),
         port::Reason::RingMismatch => plain(proto::Reason::RingMismatch),
         port::Reason::NotExchanging => plain(proto::Reason::NotExchanging),
+        port::Reason::NotInControl => plain(proto::Reason::NotInControl),
         port::Reason::UnknownTarget => plain(proto::Reason::UnknownTarget),
         port::Reason::ReadOnly => plain(proto::Reason::ReadOnly),
         port::Reason::WrongValueKind => plain(proto::Reason::WrongValueKind),

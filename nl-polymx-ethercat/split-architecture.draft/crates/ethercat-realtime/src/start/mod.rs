@@ -5,7 +5,7 @@ pub(crate) mod bind;
 pub(crate) mod config;
 
 use crate::RealtimeConfig;
-use crate::bus::{Bus, BusError, Identity, MailboxError};
+use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 use crate::cycle::Cycle;
 use crate::conversion::{AxisMode, AxisScale, Conversion, TORQUE_UNIT};
 use crate::cycle::io::{Core, Owner, SLOWS_DOWN_WITHIN, Target};
@@ -15,7 +15,7 @@ use crate::runtime::mailbox::MailboxServer;
 use config::{CommandFunction, Config, CycleFunction, DisableWhileMoving};
 use ethercat_port::{
     AxisFeature, BusState, Description, FunctionId, FunctionInfo, Limits, Origin, Port, Quantity,
-    Reading, State, TargetId, TargetInfo, TargetKind, Value, port,
+    Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -89,6 +89,7 @@ struct Checked {
     functions: Vec<FunctionInfo>,
     every_cycle: Vec<(FunctionId, CycleFunction)>,
     every_command: Vec<(FunctionId, CommandFunction)>,
+    control_lost_after: Duration,
     allow_undeclared: bool,
 }
 
@@ -110,6 +111,7 @@ pub fn build<B: Bus>(
         functions,
         every_cycle,
         every_command,
+        control_lost_after,
         allow_undeclared,
     } = checked(config)?;
 
@@ -160,6 +162,9 @@ pub fn build<B: Bus>(
         targets: kept,
         devices,
         mail,
+        out_of_control: Some(Reason::NotInControl),
+        running: 0,
+        asked_by: None,
     };
     core.split_axes();
     for target in 0..core.targets.len() {
@@ -187,6 +192,7 @@ pub fn build<B: Bus>(
         ring_matches,
         capacities.events,
         period,
+        control_lost_after,
     );
     Ok(Started {
         cycle,
@@ -219,10 +225,12 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         by_travel_order,
         never_on_together,
         switched_on_later,
+        control_lost_after,
         allow_undeclared,
         mut errors,
         ..
     } = config;
+    errors.extend(problems_of_the_limit(control_lost_after, period));
     let mut names: BTreeMap<&str, usize> = BTreeMap::new();
     for target in &targets {
         *names.entry(&target.name).or_default() += 1;
@@ -247,6 +255,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                     value,
                     fresh_at: always_known.then_some(0),
                 },
+                starts_with: value,
                 reported: value,
                 binding,
                 always_known,
@@ -259,7 +268,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 features: Box::default(),
                 move_settings: None,
                 disable_while_moving: DisableWhileMoving::default(),
-                switch_off_once_stopped: None,
+                braking: None,
             }
         })
         .collect();
@@ -592,8 +601,37 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         functions,
         every_cycle,
         every_command,
+        control_lost_after,
         allow_undeclared,
     })
+}
+
+/// What stands against losing control of the machine this long after the last whole exchange.
+///
+/// From the start of a whole exchange to the period after a failed one it takes a period, and
+/// then another or as long as a frame is waited for: a limit within that would be passed at one
+/// lost frame.
+fn problems_of_the_limit(limit: Duration, period: Duration) -> Vec<String> {
+    let of_one_failed_exchange = period + period.max(FRAME_WAITED_FOR);
+    let mut problems = Vec::new();
+    if limit >= OUTPUTS_LET_GO_AFTER {
+        problems.push(format!(
+            "control is lost {limit:?} after the last whole exchange: it has to be less than \
+             {OUTPUTS_LET_GO_AFTER:?}, after which an output terminal that gets no frame switches \
+             off by itself, and on again with the next frame"
+        ));
+    }
+    if limit <= of_one_failed_exchange {
+        let none_is = match of_one_failed_exchange < OUTPUTS_LET_GO_AFTER {
+            true => String::new(),
+            false => format!("; with a period this long none is below {OUTPUTS_LET_GO_AFTER:?}"),
+        };
+        problems.push(format!(
+            "control is lost {limit:?} after the last whole exchange: with a period of {period:?} \
+             a single failed exchange takes {of_one_failed_exchange:?}, and it has to be more{none_is}"
+        ));
+    }
+    problems
 }
 
 /// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.

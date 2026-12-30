@@ -9,6 +9,7 @@ pub(crate) mod ethercrab;
 pub(crate) mod sim;
 
 pub use ethercat_port::MailboxError;
+use std::time::Duration;
 
 /// Bytes of process data the two rings below carry. The real ring's is fixed at build time; the
 /// simulated ring carries as much, and as many devices as the real one does by default, unless
@@ -20,6 +21,16 @@ pub(crate) const PDI_LEN: usize = 1024;
 /// a longer ring states its own number: `EthercrabBus::<64>::with_max_devices(..)`.
 #[cfg(any(feature = "ethercrab", feature = "simulated-ring"))]
 pub(crate) const DEFAULT_MAX_DEVICES: usize = 16;
+
+/// How long an exchange waits for its frame to come back.
+pub(crate) const FRAME_WAITED_FOR: Duration = Duration::from_millis(30);
+
+/// How long after the last frame an output terminal switches its outputs off by itself: the
+/// process data watchdog as a Beckhoff output terminal is delivered with it (EL20xx manual;
+/// seen on an EL2008, `polymx-demos/RESULTS.md`, 2026-12-28). With the next frame it takes that
+/// frame's outputs again.
+// Provisional name.
+pub const OUTPUTS_LET_GO_AFTER: Duration = Duration::from_millis(100);
 
 pub use ethercat_port::Identity;
 

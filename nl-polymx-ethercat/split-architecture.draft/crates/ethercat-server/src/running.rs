@@ -1,6 +1,7 @@
 //! The start of a machine's server and its end: the ring, the realtime part, the front end and
 //! the gRPC interface.
 
+use crate::control_losses::log_control_losses;
 use crate::missed_deadlines::log_missed_deadlines;
 use crate::{Arguments, SimulatedRing};
 use ethercat_frontend::targets::FrontTarget;
@@ -115,10 +116,13 @@ fn start_on_interface(
 /// 1. The gRPC interface takes no new call, ends every stream of readings, and gives the calls
 ///    under way their time (`ethercat_grpc::serve`). The cycle still runs, so a command that
 ///    was given gets its answer.
-/// 2. The cycle is stopped after its current period and waited for. Nothing takes the ring out
-///    of OP: the exchange stops, and the devices' watchdogs take their outputs to their safe
-///    state.
-/// 3. With the cycle the port ends, and with the port the front end, which has no stop of its
+/// 2. The cycle puts the machine in its start state, as after a loss of control: every output
+///    at the value it starts with, every axis stopped and switched off. It goes on until an
+///    exchange has carried that, for a few seconds at most (`CycleThread::stop`), also where
+///    the front end ended by itself, and is waited for. Function blocks run until then.
+/// 3. The cycle ends. Nothing takes the ring out of OP: the exchange stops, and the devices'
+///    watchdogs let go of what is still on.
+/// 4. With the cycle the port ends, and with the port the front end, which has no stop of its
 ///    own: its pump thread ends, every client's messages end and its commands are not given
 ///    any more. The mailbox thread ends once the last client is dropped. These threads are
 ///    not waited for: `run` returns, and the process ends with `main`.
@@ -240,6 +244,7 @@ fn serving(
         };
         println!("gRPC interface on {listening_on}");
         tokio::spawn(log_missed_deadlines(clients.clone()));
+        tokio::spawn(log_control_losses(clients.clone()));
         serve(clients, options, extra_services, listener, until).await?;
         match ended_unasked {
             true => Err(RunError::EndedUnasked),

@@ -7,7 +7,7 @@ use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, start};
 use ethercat_port::{CommandId, Outcome, Reason, TargetId, Value};
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus, SimHandle};
-use ethercat_testkit::ring;
+use ethercat_testkit::{ring, wait_until_in_control};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,7 @@ fn started(limits: ClientLimits, per_period: usize) -> (Clients, CycleThread, Si
     let (bus, sim) = SimBus::with_ring(ring, PERIOD);
     let realtime = RealtimeConfig { max_commands_per_period: per_period, ..RealtimeConfig::default() };
     let (port, cycle) = ethercat_realtime::start(config, bus, realtime).unwrap();
+    wait_until_in_control(&sim);
     (start(port, Vec::new(), limits).unwrap(), cycle, sim)
 }
 
@@ -130,12 +131,13 @@ async fn a_client_is_told_nothing_it_did_not_ask_for() {
         let id = acts.command(lamp(&clients, number), ON).await.unwrap();
         outcome(&mut acts, id).await;
     }
+    // At its end the cycle switches the lamps off.
     stop(cycle);
     let mut told = Vec::new();
     while let Some(Message::Reading { target, reading, .. }) = watches.next().await {
         told.push((target, reading.value));
     }
-    assert_eq!(told, [(lamp(&clients, 0), OFF), (lamp(&clients, 0), ON)]);
+    assert_eq!(told, [OFF, ON, OFF].map(|level| (lamp(&clients, 0), level)));
 }
 
 #[tokio::test]
@@ -180,7 +182,10 @@ async fn with_a_time_between_readings_a_follower_gets_the_latest_value_when_the_
     assert!(told[1].1 - told[0].1 >= apart as u64, "{told:?}");
     // A value that stands is not told again.
     pump_reads(&clients, 2 * u64::from(apart));
+    // At its end the cycle switches the lamps off.
     stop(cycle);
+    let last = watches.next().await;
+    assert!(matches!(last, Some(Message::Reading { reading, .. }) if reading.value == OFF), "{last:?}");
     assert_eq!(watches.next().await, None);
 }
 

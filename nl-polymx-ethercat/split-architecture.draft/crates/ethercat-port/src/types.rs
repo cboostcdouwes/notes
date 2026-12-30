@@ -568,6 +568,37 @@ pub struct BusState {
     pub exchange_took: Duration,
     /// The longest an exchange with the ring took within the last second.
     pub exchange_longest: Duration,
+    /// The last time control of the machine was lost ([`bus_target::IN_CONTROL`]). `None` before
+    /// the first: the time from the start to the first whole exchange is none.
+    pub control_loss: Option<ControlLoss>,
+}
+
+/// A time in which the machine was held in its start state.
+// Provisional name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlLoss {
+    /// How many there were since the start, with this one.
+    pub count: u64,
+    pub cause: ControlLossCause,
+    /// From the last whole exchange before it to the period that is in control again, and until
+    /// then to this period.
+    pub lasted: Duration,
+    /// The machine is in control again.
+    pub over: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ControlLossCause {
+    /// No frame came back from the ring for too long.
+    NoFrame,
+    /// Frames came back, but not every device took part in them, for too long.
+    DevicesMissing,
+    /// The exchanges were whole, but the server itself was late for one for too long.
+    ServerLate,
+    /// This function block asked for the start state.
+    AskedFor(FunctionId),
+    /// The server is ending.
+    ServerEnds,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -604,7 +635,8 @@ pub enum Event {
 pub enum Outcome {
     /// Carried by an exchange the devices acknowledged; for a virtual signal, written.
     Applied,
-    /// Never reached the outputs.
+    /// Did not reach the outputs, or was taken back from them before an exchange was whole
+    /// ([`Reason::NotInControl`]).
     Rejected(Reason),
 }
 
@@ -621,6 +653,10 @@ pub enum Reason {
     },
     RingMismatch,
     NotExchanging,
+    /// The server had no control of the machine ([`bus_target::IN_CONTROL`]): the devices'
+    /// outputs are at the values they start with and the axes are switched off.
+    // Provisional name.
+    NotInControl,
     UnknownTarget,
     ReadOnly,
     WrongValueKind,
@@ -724,6 +760,7 @@ impl Reason {
         },
         Reason::RingMismatch,
         Reason::NotExchanging,
+        Reason::NotInControl,
         Reason::UnknownTarget,
         Reason::ReadOnly,
         Reason::WrongValueKind,
@@ -812,6 +849,13 @@ pub mod bus_target {
     /// The longest an exchange with the ring took within the last second, in microseconds. A
     /// measurement, as `FUNCTIONS_LONGEST`. Nothing where the ring is not exchanged with.
     pub const EXCHANGE_LONGEST: &str = "bus.exchange_longest";
+    /// The server controls the machine: the last whole exchange with the ring is recent enough
+    /// and no function block asks for the start state. A level. When it goes off, every output
+    /// of a device goes to the value it starts with and every axis is stopped and switched off;
+    /// while it is off a command to a device is refused, except an axis's stop and disable. It
+    /// is off from the start until the period after the first whole exchange.
+    // Provisional name.
+    pub const IN_CONTROL: &str = "bus.in_control";
     /// Every name above.
     pub const ALL: &[&str] = &[
         EXCHANGE_FAILED,
@@ -825,6 +869,7 @@ pub mod bus_target {
         WAKE_LATE_LONGEST,
         EXCHANGE_TIME,
         EXCHANGE_LONGEST,
+        IN_CONTROL,
     ];
 }
 

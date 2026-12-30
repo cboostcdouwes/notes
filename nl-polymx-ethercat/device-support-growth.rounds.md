@@ -3440,3 +3440,10 @@ be reviewed with it (`polymx-machine/src/interface_of_0_0_5/`, machine file `pol
 Every standard input of a safety controller with a stop trigger has a read-only part `<input>.at_stop`.
 
 Claude's own run with the 0.0.5 layer in (2026-12-29): 1169 passed, 0 failed, 4 ignored. The simulated server and panel run this build.
+
+**The user (2026-12-29):** "Split the fixes document up further into subsections by severity". Both problem groups of
+`redesign-fixes.md` now have High, Medium and Low, by what a problem does at the machine; the levels are Claude's.
+
+**The user (2026-12-29)**, on issue #114 in `redesign-fixes.md`: "Remove this issue, it was not found during the
+redesign." Its row is removed.
+On the row about the fault reset that is too short for the lights' drive, found by the same review chat: "yes", removed too.

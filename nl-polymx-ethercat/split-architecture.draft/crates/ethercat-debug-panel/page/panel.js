@@ -1013,16 +1013,16 @@ function buildTop() {
   const bus = byId('bus');
   bus.replaceChildren();
   const names = description.names.bus;
-  const failed = panel.targets.get(names.exchange_failed);
-  if (failed) {
+  const inControl = panel.targets.get(names.in_control);
+  if (inControl) {
     const text = el('b', { class: 'plain' });
     const light = el('span', { class: 'lamp', role: 'img' });
-    const made = el('span', { class: 'stat', title: failed.name }, light, text);
-    pageScope.watch([failed.name], () => {
-      const now = levelOf(failed.name);
-      text.textContent = now === undefined ? 'ring —' : now ? 'exchange failed' : 'ring exchanging';
-      light.dataset.level = now === undefined ? 'unknown' : now ? 'raised' : 'on';
-      made.dataset.level = now ? 'fault' : '';
+    const made = el('span', { class: 'stat', title: inControl.name }, light, text);
+    pageScope.watch([inControl.name], () => {
+      const now = levelOf(inControl.name);
+      text.textContent = now === undefined ? 'control —' : now ? 'in control' : 'no control';
+      light.dataset.level = now === undefined ? 'unknown' : now ? 'on' : 'raised';
+      made.dataset.level = now === false ? 'fault' : '';
     });
     bus.append(made);
   }
@@ -1031,7 +1031,7 @@ function buildTop() {
   // on, a count that is not zero and a time over half the cycle's period are marked. Of the
   // cycle's times only the longest a period took is here, beside the period; the list has all.
   for (const target of panel.targets.values()) {
-    if (!target.name.startsWith(names.prefix) || target === failed || target.whole) continue;
+    if (!target.name.startsWith(names.prefix) || target === inControl || target.whole) continue;
     if (target.kind === 'measurement' && target.name !== names.cycle_longest) continue;
     const label = el('span', { text: words(target.name.slice(names.prefix.length)) });
     const isLevel = target.kind.startsWith('digital');

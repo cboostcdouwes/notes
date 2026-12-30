@@ -15,7 +15,7 @@ use ethercat_port::{
 use ethercat_realtime::{
     AxisSetup, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, SimBus, SimHandle,
 };
-use ethercat_testkit::ring;
+use ethercat_testkit::{ring, wait_until_in_control};
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -222,6 +222,7 @@ fn lights() -> (Port, CycleThread, SimHandle) {
     }
     let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     (port, cycle, sim)
 }
 

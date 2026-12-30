@@ -1,7 +1,8 @@
 //! A simulated ring: one simulated device per ring position, below the real drivers.
 //!
 //! A simulated device is written from the device's manual, not from its driver, and refuses
-//! what the real device refuses. It has no clock: simulated time is exchanges times the period.
+//! what the real device refuses. It has no clock: a period passes for it with every exchange,
+//! whether its frame reached the device or not, and a test can let time pass without one.
 //!
 //! The world sits behind one mutex shared by the cycle thread, the mailbox thread and the test's
 //! [`SimHandle`]. That lock exists only in simulation; the real bus shares none with the cycle.
@@ -45,6 +46,11 @@ pub trait SimDevice: Send + Any {
 
     /// One period: take the outputs, advance by `period`, produce the inputs.
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration);
+
+    /// So much time passed in which no frame reached the device. What the real device does by
+    /// itself then; a device that does not say does nothing.
+    // Provisional name.
+    fn without_a_frame(&mut self, _passed: Duration) {}
 }
 
 pub struct SimBus {
@@ -128,6 +134,13 @@ impl SimBus {
 }
 
 impl World {
+    /// A period passes in which no frame reaches any device.
+    fn without_a_frame(&mut self) {
+        for (device, _) in self.devices.iter_mut().zip(&self.declared).filter(|(_, declared)| **declared) {
+            device.without_a_frame(self.period);
+        }
+    }
+
     /// The device at a ring position, unless the position is empty or its device stays in PRE-OP.
     fn device(&mut self, position: u16) -> Option<&mut Box<dyn SimDevice>> {
         let position = usize::from(position);
@@ -241,13 +254,18 @@ impl Bus for SimBus {
         let world = &mut *lock(&self.world);
         assert!(world.operational, "exchange before the ring is operational");
         if world.failing {
+            world.without_a_frame();
             return Err(ExchangeError::NoResponse);
         }
         // The frame passes every device that is on the ring, also when another is not: those
         // take their outputs and give their inputs, and the counter tells that one did not.
         let mut working_counter = 0;
         for (position, device) in world.devices.iter_mut().enumerate() {
-            if !world.declared[position] || world.silent[position] {
+            if !world.declared[position] {
+                continue;
+            }
+            if world.silent[position] {
+                device.without_a_frame(world.period);
                 continue;
             }
             device.exchange(
@@ -370,10 +388,19 @@ impl SimHandle {
         lock(&self.world).failing = failing;
     }
 
-    /// Takes the device at `position` off the ring, as one that lost its supply, until set
-    /// back: the frame still comes back, without that device having taken part. The device
-    /// keeps what it holds and answers as before once it is back; what a real device needs
-    /// after it lost its state is not simulated.
+    /// Lets time pass for every device without the cycle running, as when the server is late:
+    /// no frame reaches any of them. It passes in whole periods.
+    pub fn pass_without_a_frame(&self, time: Duration) {
+        let world = &mut *lock(&self.world);
+        for _ in 0..time.as_nanos().div_ceil(world.period.as_nanos().max(1)) {
+            world.without_a_frame();
+        }
+    }
+
+    /// Takes the device at `position` off the ring until set back: the frame still comes back,
+    /// without that device having taken part. The device does what it does without a frame and
+    /// answers as before once it is back; what a real device needs after it lost its supply is
+    /// not simulated.
     pub fn set_silent(&self, position: u16, silent: bool) {
         lock(&self.world).silent[usize::from(position)] = silent;
     }

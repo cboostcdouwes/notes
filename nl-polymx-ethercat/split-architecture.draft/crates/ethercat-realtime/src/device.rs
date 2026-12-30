@@ -92,14 +92,15 @@ pub trait Device: Send + 'static {
 
     /// A client's command or a function's set for one of the device's targets. The value is of
     /// a variant the target's kind takes. Either level of a digital output and an axis's stop
-    /// are taken in every state: a function sets them without an answer. Must not allocate or
-    /// block.
+    /// are taken in every state: a function sets them without an answer. So is the value an
+    /// output was declared with, which the cycle gives it when control of the machine is lost.
+    /// Must not allocate or block.
     fn apply(&mut self, _target: Local, _value: Value, _io: &mut DeviceIo) -> Result<(), Reason> {
         Err(Reason::ReadOnly)
     }
 
-    /// Whether this command is taken although the last exchange failed. The cycle refuses
-    /// every other command in that state.
+    /// Whether this command is taken although the last exchange failed or the machine is out of
+    /// control. The cycle refuses every other command in that state.
     fn accepts_without_exchange(&self, _target: Local, _value: &Value) -> bool {
         false
     }

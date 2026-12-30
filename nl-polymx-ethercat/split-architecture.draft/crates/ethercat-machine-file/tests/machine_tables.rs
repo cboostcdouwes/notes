@@ -1,11 +1,13 @@
 //! What a machine file states beside its devices, signals and function blocks: the sizes of the
-//! realtime part's queues, how long clients may keep things waiting, the groups its signals and
+//! realtime part's queues, when control of the machine is lost, how long clients may keep things waiting, the groups its signals and
 //! its devices are shown in, and the tables of the machine's own abstractions.
 
 mod common;
 
-use common::{CLAMP, EL2008, families};
+use common::{CLAMP, EL2008, Rig, families};
 use ethercat_machine_file::Machine;
+use ethercat_port::Value;
+use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_realtime::{RealtimeConfig, check};
 use std::time::Duration;
 
@@ -34,6 +36,22 @@ fn a_file_without_the_two_tables_states_no_size_and_no_limit() {
     let realtime = machine.realtime(given.clone());
     assert_eq!(realtime.max_commands_per_period, given.max_commands_per_period);
     assert_eq!((machine.client_limits.unread, machine.client_limits.queue_wait), (None, None));
+}
+
+#[test]
+fn the_time_after_which_control_is_lost_is_the_files_where_it_states_one() {
+    // Within the time a machine that states none has.
+    let stated = Duration::from_millis(40);
+    let in_control_after_a_stall = |text: &str| {
+        let mut rig = Rig::new(Machine::parse(text).unwrap().config(&families()));
+        rig.steps(2);
+        rig.stall(stated);
+        rig.step();
+        rig.reading(IN_CONTROL).value == Value::Digital(true)
+    };
+    assert!(in_control_after_a_stall(CLAMP));
+    let stating = format!("[realtime]\ncontrol_lost_after_ms = {}\n", stated.as_millis());
+    assert!(!in_control_after_a_stall(&clamp_with(&stating)));
 }
 
 #[test]

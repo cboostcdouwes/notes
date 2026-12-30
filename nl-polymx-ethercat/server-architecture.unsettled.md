@@ -261,9 +261,9 @@ The design run's log is `frontend.md`.
 - **Not verified on the rig**: the EEPROM time limit of 200 ms at the ring's start, taken from a review
   session's measurement under load (10 of 189 starts failed with EtherCrab's default of 10 ms, 0 of 181
   with 200 ms).
-- **Being designed**, `failure-fallback.md`: what the machine does after a lasting failure of the ring or the
-  server. Decided for it (you, 2026-12-29): when control returns, nothing switches on or moves until a new
-  command for it. The draft still sends the last commanded levels again.
+- **Decided, being built** (you, 2026-12-29: "The decision is accepted, go ahead."): `failure-fallback.md`, *Decision*. A
+  loss of control puts the machine back where it is after a start. Step 1 is the rule itself; the ring set up again in
+  the same process and the devices' own settings follow.
 - **Not verified on the rig**: the working-counter check. On the bench (EK1100, EL9410, EL2008, 2026-12-29)
   the draft counted every exchange as failed from the moment the EL2008 dropped off, rejected all 79
   commands after it, and stayed failed with the power back until a new start. A terminal that returns waits

@@ -22,3 +22,6 @@ thiserror.workspace = true
 # The tests run machine files on their simulated rings.
 ethercat-machine-file = { path = ".", features = ["simulated-ring"] }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
+# The clock the tests' cycles are timed by.
+ethercat-testkit = { path = "../ethercat-testkit" }
+proptest.workspace = true

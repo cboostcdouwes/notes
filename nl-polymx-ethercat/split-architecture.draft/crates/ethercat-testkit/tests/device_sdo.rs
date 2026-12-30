@@ -7,7 +7,7 @@ use ethercat_realtime::{
     ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, RealtimeConfig,
     SDO_BYTES, SdoError, SdoRefused, Signal, SimBus, SimDevice, start,
 };
-use ethercat_testkit::{CountingAllocator, Rig, ring};
+use ethercat_testkit::{CountingAllocator, Rig, ring, wait_until_in_control};
 use std::time::{Duration, Instant};
 
 #[global_allocator]
@@ -25,6 +25,9 @@ const LONG: u16 = 0x2002;
 /// What the device shows of a transfer that failed.
 const TOO_LONG: i32 = -1;
 const BUS: i32 = -2;
+
+/// What `Read` and `Write` start with: the device asks for nothing at it.
+const NOTHING: Value = Value::Number(-1);
 
 /// A device that asks for a transfer when it is told to, and shows the answer on its readings.
 struct Asker;
@@ -51,8 +54,8 @@ impl Factory for Asker {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         let kinds = [
-            (TargetKind::NumberOut, Value::Number(0)),
-            (TargetKind::NumberOut, Value::Number(0)),
+            (TargetKind::NumberOut, NOTHING),
+            (TargetKind::NumberOut, NOTHING),
             (TargetKind::DigitalOut, Value::Digital(false)),
             (TargetKind::NumberIn, Value::Number(0)),
             (TargetKind::NumberIn, Value::Number(0)),
@@ -78,6 +81,9 @@ impl Device for Asker {
     /// `Read` reads the object that many indexes after `STORED`, `Write` writes its value to
     /// `STORED`, `Flood` writes one byte more than a transfer carries.
     fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
+        if [NOTHING, Value::Digital(false)].contains(&value) {
+            return Ok(());
+        }
         match target {
             READ => io.sdo_read(STORED + value.number()? as u16, 0),
             WRITE => io.sdo_write(STORED, 0, &(value.number()? as i16).to_le_bytes()),
@@ -229,8 +235,9 @@ fn more_bytes_than_a_transfer_carries_are_not_taken() {
 
 #[test]
 fn the_mailbox_thread_carries_out_a_devices_transfer_beside_the_running_cycle() {
-    let (bus, _sim) = SimBus::with_ring(ring![SimAsker { stored: 4321 }], PERIOD);
+    let (bus, sim) = SimBus::with_ring(ring![SimAsker { stored: 4321 }], PERIOD);
     let (mut port, cycle) = start(config(), bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     let target = |name| port.description.target(name).unwrap();
     let (read, value) = (target("Read"), usize::from(target("Value")));
     let command = ethercat_port::Command {

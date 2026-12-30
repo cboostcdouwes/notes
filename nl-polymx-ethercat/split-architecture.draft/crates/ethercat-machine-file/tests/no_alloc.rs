@@ -4,7 +4,7 @@
 mod common;
 
 use common::{KEEP_CLOSED, Rig, clamp};
-use ethercat_realtime::WakeUp;
+use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, WakeUp};
 use ethercat_port::Value;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -33,7 +33,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 #[test]
-fn a_period_with_commands_functions_a_sequence_and_a_failed_exchange_doesnt_allocate() {
+fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_control_doesnt_allocate() {
     let mut config = clamp();
     let (closed, lamp) = (config.input("Closed"), config.output("Lamp"));
     let blink = config.virtual_signal("Blink", false).client_writable();
@@ -41,6 +41,9 @@ fn a_period_with_commands_functions_a_sequence_and_a_failed_exchange_doesnt_allo
     config.on_cycle("LampOff", move |io| {
         if io.read(closed) != Some(true) {
             io.set(lamp, false);
+        }
+        if io.period() % 13 == 0 {
+            io.ask_for_start_state();
         }
     });
     config.on_command("Blink", move |io, command| {
@@ -86,6 +89,10 @@ fn a_period_with_commands_functions_a_sequence_and_a_failed_exchange_doesnt_allo
         }
         // The simulated bus's lock and recording aren't the cycle's; only the step is measured.
         rig.sim.set_failing(round % 10 == 5);
+        // The server is late in the period after the failed one, with commands that wait.
+        if round % 10 == 6 {
+            rig.stall(OUTPUTS_LET_GO_AFTER);
+        }
         COUNTING.with(|on| on.set(true));
         rig.cycle.step(WakeUp::ON_TIME);
         COUNTING.with(|on| on.set(false));
@@ -96,6 +103,8 @@ fn a_period_with_commands_functions_a_sequence_and_a_failed_exchange_doesnt_allo
         rig.outcomes.len() > 100,
         "the measured periods did real work"
     );
+    let losses = rig.state.as_ref().unwrap().bus.control_loss.unwrap().count;
+    assert!(losses >= 5, "control was lost {losses} times");
     let blinked = rig.changes("Blinks").len();
     assert!(blinked > 10, "the sequence ran: {blinked} changes");
 }

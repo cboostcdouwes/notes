@@ -14,10 +14,10 @@ use ethercat_port::{
 use ethercat_machine_file::Machine;
 use ethercat_realtime::functions::utility::PROTECTION_BYPASSED;
 use ethercat_realtime::{
-    AxisReading, Config, CycleThread, RealtimeConfig, Refusal, Scale, SequenceIo, SimBus, SimDevice,
+    AxisReading, Config, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, Refusal, Scale, SequenceIo, SimBus, SimDevice,
     SimHandle, StartError,
 };
-use ethercat_testkit::{CountingAllocator, Rig};
+use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
 use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
     LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, MOVES_ONLY, PERIOD_US, SLED,
@@ -115,6 +115,7 @@ fn guarded() -> Config {
     config
 }
 
+const GREEN: &str = "Green";
 const GREEN_FOLLOWS_PALLET: &str = "GreenFollowsPallet";
 
 /// The green lamp is on while a pallet is read at A.
@@ -740,6 +741,42 @@ fn a_distance_that_is_not_known_does_not_count_as_the_item_having_passed() {
     assert_eq!(rig.reading(EJECT).value, Value::Digital(true), "still pending");
 }
 
+// -- a loss of control --
+
+#[test]
+fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine_goes_on_once_enabled_and_homed() {
+    let mut rig = started(machine());
+    home_sled(&mut rig);
+    assert_eq!(rig.command(GREEN, Value::Digital(true)), Some(Outcome::Applied));
+    let end = 1000;
+    assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
+    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190_000);
+
+    let period = rig.port.description.period;
+    rig.sim.set_failing(true);
+    rig.steps(3 * (OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros()) as usize);
+    // The simulated drive went on meanwhile.
+    let drive = position(&rig, SLED);
+    let at_its_return = rig.sim.with_device::<SimIx7nh, _>(drive, |drive| f64::from(drive.position_uu()));
+    let axis_file: toml::Table = read("axis.toml").parse().unwrap();
+    let from = (at_its_return / axis_file["uu_per_mm"].as_integer().unwrap() as f64 * 1000.0) as i32;
+    rig.sim.set_failing(false);
+    rig.step_until("the sled is switched off", 100, |rig| axis(rig, SLED).state == AxisState::Disabled);
+    let stands_at = axis(&rig, SLED).position;
+    // At 200 mm/s and 1000 mm/s² it needs 20 mm.
+    assert!((from + 15_000..from + 25_000).contains(&stands_at), "from {from} to {stands_at}");
+    rig.steps(500);
+    assert_eq!(axis(&rig, SLED).position, stands_at);
+    assert_eq!(rig.reading(GREEN).value, Value::Digital(false));
+    // The client that is there kept its heartbeat through the outage.
+    assert!(!rig.changes(&alive()).contains(&Value::Digital(false)));
+
+    home_sled(&mut rig);
+    assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
+    rig.step_until("the move ends", 1000, |rig| axis(rig, SLED).state == AxisState::Idle);
+    assert_eq!(axis(&rig, SLED).position, end * 1000);
+}
+
 // -- invariant, not a behaviour: a period of the whole ring doesn't allocate --
 
 #[test]
@@ -778,6 +815,8 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
             600 => rig
                 .sim
                 .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true)),
+            // The server is late: control of the machine is lost.
+            320 | 700 => rig.stall(OUTPUTS_LET_GO_AFTER),
             _ => {}
         }
         rig.send("Green", Value::Digital(period % 2 == 0));
@@ -1122,6 +1161,7 @@ fn with_the_lift() -> WithTheLift {
     let lift = light_lift(&mut config, &Machine::parse(&machine_file()).unwrap());
     let (bus, sim) = SimBus::with_ring(ring(&machine_file()), config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     let clients = ethercat_frontend::start(port, lift, ClientLimits::default()).unwrap();
     let client = clients.client();
     WithTheLift { clients, client, cycle, sim }
@@ -1485,6 +1525,28 @@ async fn a_hold_and_a_resume_of_the_light_lift_are_refused_while_no_light_moves_
     assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Hold).await, refused(AxisRefusal::NoMove));
     assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Resume).await, refused(AxisRefusal::NotHeld));
     machine.stop();
+}
+
+#[tokio::test]
+async fn a_cycle_that_is_stopped_while_the_lights_move_brakes_them_and_switches_them_off() {
+    let mut machine = with_the_lift().homed().await;
+    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
+    machine.until("the lights move", |machine| {
+        LIGHTS.iter().all(|light| machine.height(light) > Some(f64::from(LIGHT_HEIGHT_UM / 10)))
+    });
+    let drive = machine.described(LIGHTS[0]).device.expect("a light is on a drive");
+    let heights = LIGHTS.map(|light| machine.target(&format!("{light}.{POSITION}")));
+    let WithTheLift { clients, cycle, sim, .. } = machine;
+    cycle.stop();
+    cycle.join();
+    let (_, last) = clients.readings(&heights);
+    for (axis, height) in (1..).zip(last) {
+        assert!(!sim.with_device::<SimEcomodul, _>(drive, |module| module.powered(axis)), "axis {axis}");
+        let Some(Value::Measurement(Some(height))) = height.map(|reading| reading.value) else {
+            panic!("axis {axis} has no height");
+        };
+        assert!(height < f64::from(LIGHT_HEIGHT_UM), "axis {axis} finished its move");
+    }
 }
 
 #[test]

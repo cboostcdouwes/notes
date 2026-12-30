@@ -73,3 +73,17 @@ Searched for examples (PLC start values, EtherCAT outputs before OP, valve fail 
 ArduPilot, KNX). Found: a loss and a start want different values where a process goes on by itself: a parachute, a
 cooling valve. No machine in view is of that sort. The draft decision is rewritten: a loss is a start, and a function
 block reads a level for anything else.
+
+"How would the heartbeat work in this design?" Added to the draft: virtual signals take commands during a loss.
+
+On a block asking the core for the start state: "It would probably be good to have this facility, it seems simpler and
+more general for the future. Would it be good to add now, or could it be postponed?" Put into step 1 of the draft, with
+the server's own end as its first use.
+
+On the four parts of step 1: "1. The 80ms should be configurable 2. Seems good for now, it seems like it will work. 3.
+yes, accepted 4. good if that's possible. The decision is accepted, go ahead."
+
+"Does the simulated bus support the failure modes?" (2026-12-29, while step 1 is being built.)
+"Manually triggering inputs and failures in the simulation is out of scope for the refactor right now, but test
+utilities would be good to have if it helps cover real cases." (2026-12-30.) Added to the running build, for tests only:
+time passes for a simulated device that hears nothing, terminals let go after 100 ms, drives go on with their move.

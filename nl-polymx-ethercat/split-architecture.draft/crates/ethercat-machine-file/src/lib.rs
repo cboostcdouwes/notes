@@ -23,8 +23,8 @@
 //! ([`Machine::abstractions_other_than`]).
 //!
 //! What is the machine's and not the computer's beside that: `[realtime]`, the sizes of the
-//! realtime part's queues, and `[clients]`, how long clients may keep things waiting. A key
-//! left out keeps the value the code has.
+//! realtime part's queues and when control of the machine is lost, and `[clients]`, how long
+//! clients may keep things waiting. A key left out keeps the value the code has.
 //!
 //! With the feature `simulated-ring`, [`Families`] also makes a file's simulated ring
 //! (`simulated_ring.rs`). A build without the feature holds nothing of that.
@@ -76,7 +76,7 @@ pub struct Machine {
     /// the machine's own code alone.
     pub abstractions: IndexMap<String, toml::Table>,
     /// The file's `[realtime]` table.
-    pub queue_sizes: QueueSizes,
+    pub realtime: StatedRealtime,
     /// The file's `[clients]` table.
     pub client_limits: StatedClientLimits,
 }
@@ -91,13 +91,16 @@ pub struct FunctionBlock {
     pub keys: toml::Table,
 }
 
-/// The sizes of the realtime part's queues the file states; `None` where it states none.
+/// What the file states of the realtime part, `None` where it states nothing: the sizes of its
+/// queues, and how long after the last whole exchange control of the machine is lost
+/// ([`Config::control_lost_after`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct QueueSizes {
+pub struct StatedRealtime {
     pub max_commands_per_period: Option<usize>,
     pub max_unprocessed_periods: Option<usize>,
     pub mailbox_requests: Option<usize>,
+    pub control_lost_after_ms: Option<u64>,
 }
 
 /// How long clients may keep things waiting, as far as the file states it; `None` where it
@@ -452,7 +455,7 @@ struct File {
     #[serde(default)]
     abstraction: IndexMap<String, toml::Table>,
     #[serde(default)]
-    realtime: QueueSizes,
+    realtime: StatedRealtime,
     #[serde(default)]
     clients: ClientKeys,
 }
@@ -673,7 +676,7 @@ impl Machine {
             signals,
             functions,
             abstractions: file.abstraction,
-            queue_sizes: file.realtime,
+            realtime: file.realtime,
             client_limits: StatedClientLimits {
                 unread: file.clients.unread,
                 queue_wait: file.clients.queue_wait_ms.map(Duration::from_millis),
@@ -683,7 +686,7 @@ impl Machine {
 
     /// `given` with the queue sizes the file states in place of its own.
     pub fn realtime(&self, given: RealtimeConfig) -> RealtimeConfig {
-        let stated = self.queue_sizes;
+        let stated = self.realtime;
         RealtimeConfig {
             max_commands_per_period: stated
                 .max_commands_per_period
@@ -764,6 +767,9 @@ impl Machine {
         let mut config = Config::new(&self.name, self.period);
         if self.allow_undeclared_devices {
             config.allow_undeclared_devices();
+        }
+        if let Some(milliseconds) = self.realtime.control_lost_after_ms {
+            config.control_lost_after(Duration::from_millis(milliseconds));
         }
         for device in &self.devices {
             let Some(family) = families.of(&device.model) else {

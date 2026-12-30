@@ -10,7 +10,7 @@ use ethercat_grpc::proto::{outcome, outcomes, value};
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
-use ethercat_testkit::ring;
+use ethercat_testkit::{ring, wait_until_in_control};
 use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
 use tokio::sync::oneshot;
@@ -54,8 +54,9 @@ fn served_with(period: Duration, extra_services: ExtraServices) -> Served {
     config.device(0, "EK1100", Terminals, NoConfig {}, vec![]);
     config.device(1, "EL2008", Terminals, NoConfig {}, vec![Signal::new(LAMP, TerminalChannel::new(0))]);
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
-    let (bus, _sim) = SimBus::with_ring(ring, period);
+    let (bus, sim) = SimBus::with_ring(ring, period);
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -183,7 +184,7 @@ async fn a_follow_ends_as_unavailable_when_serving_is_told_to_end() {
 #[tokio::test]
 async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
     // Slow enough that the call is with the server, unanswered, when serving is told to end.
-    const SLOW: Duration = Duration::from_millis(100);
+    const SLOW: Duration = Duration::from_millis(30);
     let served = served_every(SLOW);
     let mut client = MachineClient::new(connected(&served).await);
     let on = proto::Value { is: Some(value::Is::Digital(true)) };
@@ -191,7 +192,7 @@ async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
     let mut given = Request::new(proto::Commands { commands: vec![lit] });
     given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
     let answer = tokio::spawn(async move { client.command(given).await });
-    tokio::time::sleep(SLOW / 10).await;
+    tokio::time::sleep(SLOW / 3).await;
     assert!(!answer.is_finished(), "the command was answered before serving was told to end");
     served.stop.send(()).unwrap();
 

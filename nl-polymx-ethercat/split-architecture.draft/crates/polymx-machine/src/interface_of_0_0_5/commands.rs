@@ -38,6 +38,9 @@ pub(super) fn refusal_status(reason: Reason, machine: &Description) -> Status {
             Status::failed_precondition(format!("{name}: {why}"))
         }
         Reason::NotExchanging => Status::failed_precondition("the server is not exchanging data with the devices"),
+        Reason::NotInControl => Status::failed_precondition(
+            "the server has no control of the machine: its outputs and axes were switched off",
+        ),
         Reason::Device(why) => Status::failed_precondition(why),
         other => Status::failed_precondition(format!("the machine refused the command: {other:?}")),
     }

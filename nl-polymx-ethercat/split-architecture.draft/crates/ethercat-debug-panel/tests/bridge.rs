@@ -16,7 +16,7 @@ use ethercat_realtime::{
     AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal, SimBus, SimDevice,
     functions,
 };
-use ethercat_testkit::ring;
+use ethercat_testkit::{ring, wait_until_in_control};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -62,8 +62,9 @@ struct Bench {
 
 impl Bench {
     fn new(config: Config, ring: Vec<Box<dyn SimDevice>>, service: ServiceOptions, options: PanelOptions) -> Bench {
-        let (bus, _sim) = SimBus::with_ring(ring, config.period());
+        let (bus, sim) = SimBus::with_ring(ring, config.period());
         let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+        wait_until_in_control(&sim);
         let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let server = listener.local_addr().unwrap();

@@ -29,11 +29,11 @@ computer, and the page's content policy lets only its own script run.
 ## What it shows
 
 - **Always in view**: the connection to the machine's server, whether this program may command
-  (the server's answer to `Hello`), the ring's exchange, the levels and counts the machine keeps
-  about its ring and cycle and the longest a period took (the cycle's other times are in the
-  list), every raised condition, the targets the person pinned, every level that toggles by
-  itself, and a log of every command with its outcome and, for a rejection, who rejected it and
-  why.
+  (the server's answer to `Hello`), whether the server has control of the machine, the levels
+  and counts the machine keeps about its ring and cycle and the longest a period took (the
+  cycle's other times are in the list), every raised condition, the targets the person pinned,
+  every level that toggles by itself, and a log of every command with its outcome and, for a
+  rejection, who rejected it and why.
 - **Schematic**: the machine's drawing with the readings laid over it, when one was given. It is
   then the first view and the one the page opens on. The button in its top left corner gives the
   drawing the whole window and takes everything else of the page away. A click on an output

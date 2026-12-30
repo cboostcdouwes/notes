@@ -16,7 +16,7 @@ use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
     SimBus, SimHandle,
 };
-use ethercat_testkit::ring;
+use ethercat_testkit::{ring, wait_until_in_control};
 use hyper_util::rt::TokioIo;
 use std::time::{Duration, Instant};
 use tokio::io::DuplexStream;
@@ -89,6 +89,7 @@ fn lamps_with(
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
     let (bus, sim) = SimBus::with_ring(ring, period);
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     (start(port, Vec::new(), limits).unwrap(), cycle, sim)
 }
 
@@ -121,6 +122,7 @@ fn lights_machine() -> (Clients, CycleThread, SimHandle) {
     }
     let (bus, sim) = SimBus::with_ring(ring![SimEcomodul::new()], config.period());
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     (start(port, Vec::new(), ClientLimits::default()).unwrap(), cycle, sim)
 }
 
@@ -399,11 +401,11 @@ async fn a_call_without_a_command_or_without_a_value_is_an_invalid_argument() {
 #[tokio::test]
 async fn a_caller_that_leaves_before_the_outcome_cancels_nothing() {
     // A long period: the outcome cannot be there before the caller has left.
-    let period = Duration::from_millis(50);
+    let period = Duration::from_millis(30);
     let (clients, cycle, sim) = lamps_every(period, ClientLimits::default());
     let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
     let call = client.command(current(one("Lamp3", digital(true))));
-    let left = tokio::time::timeout(period / 5, call).await;
+    let left = tokio::time::timeout(period / 3, call).await;
     assert!(left.is_err(), "the outcome came before the caller left");
     let until = Instant::now() + Duration::from_secs(2);
     while lit(&sim) != 0b1000 && Instant::now() < until {

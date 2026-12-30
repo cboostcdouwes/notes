@@ -16,7 +16,7 @@ use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
 use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
 use ethercat_realtime::{
     AxisMode, AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Identity,
-    Refusal, Scale, Side, SimDevice, StartError, SwitchReference,
+    OUTPUTS_LET_GO_AFTER, Refusal, Scale, Side, SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::num::{NonZeroI32, NonZeroU32};
@@ -281,6 +281,7 @@ fn controlword(image: &[u8]) -> u16 {
     u16::from_le_bytes([image[0], image[1]])
 }
 
+const START: u16 = 1 << 4;
 const HALT: u16 = 1 << 8;
 const FAULT_RESET: u16 = 1 << 7;
 
@@ -1317,6 +1318,24 @@ fn a_stop_drops_the_changes_the_move_had_left() {
 }
 
 #[test]
+fn a_loss_of_control_drops_the_changes_the_move_had_left_and_gives_the_axis_its_speed_back() {
+    // Without the door function, which stops the axis itself while the door is not known.
+    let mut rig = with_speed_changes_on(devices(SLIDE));
+    let outcome = move_with_changes(&mut rig, move_to(300, 50), &[(20, 100), (100, 200)]);
+    assert_eq!(outcome, Some(Outcome::Applied));
+    rig.step_until("the first change is made", 1000, |rig| axis(rig).speed >= 90);
+    rig.stall(OUTPUTS_LET_GO_AFTER);
+    rig.step_until("the axis is switched off", 200, |rig| axis(rig).state == AxisState::Disabled);
+    assert!(axis(&rig).position < 100);
+    assert_eq!(number(&rig, &of_the_changes("count")), 0);
+    assert_eq!(number(&rig, &setting(MOVE_SPEED)), 50);
+    let stands_at = axis(&rig).position;
+    rig.steps(500);
+    assert_eq!((axis(&rig).position, axis(&rig).state), (stands_at, AxisState::Disabled));
+    assert_eq!(rig.reading(&of_the_changes("failed")).value, Value::Digital(false));
+}
+
+#[test]
 fn changes_given_without_a_move_in_the_same_period_are_dropped() {
     let mut rig = with_speed_changes();
     assert_eq!(set(&mut rig, &of_the_changes("at_1"), 100), Some(Outcome::Applied));
@@ -1976,6 +1995,41 @@ fn a_disable_during_a_bus_failure_is_taken_and_switches_the_stage_off_once_the_d
     rig.sim.set_failing(false);
     rig.steps(3);
     assert_eq!(rig.outcome(disable), Some(Outcome::Applied));
+    assert!(!drive(&rig, |drive| drive.powered()));
+}
+
+/// Moving, on a machine without a function block, that states what a `Disable` in motion does.
+fn moving_with_no_block(does: DisableWhileMoving) -> Rig {
+    let setup = slide_setup(1).disable_while_moving(does);
+    let mut rig = started_with(devices_set_up(SLIDE, setup), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(300, 100)), Some(Outcome::Applied));
+    rig.step_until("the axis picks up speed", 200, |rig| axis(rig).speed >= 50);
+    rig
+}
+
+#[test]
+fn a_loss_of_control_in_a_move_brakes_the_axis_and_switches_it_off_whatever_a_disable_in_motion_does() {
+    use DisableWhileMoving::{AtOnce, Refuse, StopFirst};
+    let seen = axis_rules::DriveSeen {
+        position: DRIVE,
+        another: DOOR,
+        powered: &|rig| drive(rig, |drive| drive.powered()),
+        started_by: &|images| controlword(&images[usize::from(DRIVE)]) & START != 0,
+    };
+    for stated in [StopFirst, Refuse, AtOnce] {
+        axis_rules::a_loss_of_control_ends_a_move(&|| moving_with_no_block(stated), "Slide", &seen);
+    }
+}
+
+#[test]
+fn an_axis_whose_drive_does_not_take_a_stop_takes_a_disable_also_where_one_in_motion_is_refused() {
+    let mut rig = moving_with_no_block(DisableWhileMoving::Refuse);
+    // Halt is not defined for this option: the drive goes on.
+    drive(&rig, |drive| drive.store(0x605D, 0, &0i16.to_le_bytes()));
+    axis_rules::an_axis_that_does_not_slow_down_for_a_stop_takes_a_disable(&mut rig, "Slide");
+    rig.steps(2);
     assert!(!drive(&rig, |drive| drive.powered()));
 }
 

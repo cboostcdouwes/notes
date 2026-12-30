@@ -5,8 +5,9 @@ mod common;
 
 use common::{CLAMP, Rig, clamp_ring, families};
 use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
+use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::{Limits, Outcome, Quantity, Reason, Value};
-use ethercat_realtime::{Config, RealtimeConfig, StartError};
+use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError};
 use serde::Deserialize;
 
 const ON: Value = Value::Digital(true);
@@ -240,6 +241,47 @@ fn after_a_toggle_commands_are_taken_again_and_the_outputs_stay_where_they_fell_
     let id = rig.send("Close", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+}
+
+/// As many periods with a silent ring as lose control of the machine, `each` before every one.
+fn lose_control(rig: &mut Rig, each: impl Fn(&mut Rig)) {
+    let period = rig.port.description.period;
+    rig.sim.set_failing(true);
+    for _ in 0..OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros() {
+        each(rig);
+        rig.step();
+    }
+    assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+    rig.sim.set_failing(false);
+}
+
+#[test]
+fn a_heartbeat_that_goes_on_through_a_loss_of_control_keeps_the_clients_alive_and_no_fallback_is_set() {
+    let mut rig = supervised();
+    rig.step();
+    lose_control(&mut rig, |rig| {
+        beat(rig);
+    });
+    assert!(!rig.changes(ALIVE).contains(&OFF));
+    beat(&mut rig);
+    rig.steps(2);
+    assert_eq!(rig.reading("Light").value, Value::Number(0));
+    let id = rig.send("Close", ON);
+    rig.steps(2);
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+}
+
+#[test]
+fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback_and_a_held_one_off() {
+    let mut rig = supervised();
+    rig.step();
+    rig.send("Lamp", ON);
+    rig.steps(2);
+    lose_control(&mut rig, |_| ());
+    rig.steps(3);
+    assert_eq!((rig.reading(IN_CONTROL).value, rig.reading(ALIVE).value), (ON, OFF));
+    assert_eq!(rig.reading("Light").value, Value::Number(DIMMED));
+    assert_eq!(rig.reading("Lamp").value, OFF);
 }
 
 #[test]

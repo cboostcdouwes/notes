@@ -37,7 +37,7 @@ pub use bus::ethercrab::EthercrabBus;
 pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};
 #[cfg(feature = "simulated-ring")]
 pub use device_sim::SimulatedFamily;
-pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError};
+pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 pub use cycle::{Cycle, WakeUp};
 pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
 pub use cycle::io::{

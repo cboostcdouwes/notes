@@ -1,8 +1,9 @@
 mod common;
 
 use common::{EL2008, clamp, clamp_ring};
-use ethercat_port::{EEPROM_INTERFACE_REGISTERS, MailboxError, SdoReply, Transfer};
+use ethercat_port::{Command, EEPROM_INTERFACE_REGISTERS, MailboxError, SdoReply, Transfer, Value};
 use ethercat_realtime::*;
+use ethercat_testkit::wait_until_in_control;
 use std::time::{Duration, Instant};
 
 fn started() -> (ethercat_port::Port, CycleThread, SimHandle) {
@@ -29,6 +30,40 @@ fn the_cycle_thread_keeps_its_period_and_ends_the_port_when_stopped() {
     cycle.stop();
     cycle.join();
     while port.updates.wait().is_some() {}
+}
+
+/// The clamp running with its lamp on.
+fn started_with_the_lamp_on() -> (ethercat_port::Port, CycleThread, SimHandle) {
+    let (mut port, cycle, sim) = started();
+    wait_until_in_control(&sim);
+    let target = port.description.target("Lamp").unwrap();
+    port.commands.submit(Command { id: 1, target, value: Value::Digital(true) }).unwrap();
+    let until = Instant::now() + Duration::from_secs(2);
+    while sim.outputs(EL2008) == [0] {
+        assert!(Instant::now() < until, "the lamp never came on");
+        port.updates.wait().unwrap();
+    }
+    (port, cycle, sim)
+}
+
+#[test]
+fn a_cycle_that_is_stopped_ends_once_an_exchange_carried_the_outputs_start_values() {
+    let (_port, cycle, sim) = started_with_the_lamp_on();
+    cycle.stop();
+    cycle.join();
+    assert_eq!(sim.outputs(EL2008), [0]);
+}
+
+#[test]
+fn a_cycle_that_is_stopped_on_a_ring_that_does_not_exchange_ends_all_the_same() {
+    let (_port, cycle, sim) = started_with_the_lamp_on();
+    sim.set_failing(true);
+    let stopped = Instant::now();
+    cycle.stop();
+    cycle.join();
+    // Docker kills a process ten seconds after it told it to end.
+    assert!(stopped.elapsed() < Duration::from_secs(6), "{:?}", stopped.elapsed());
+    assert_ne!(sim.outputs(EL2008), [0], "an exchange was carried after all");
 }
 
 #[test]

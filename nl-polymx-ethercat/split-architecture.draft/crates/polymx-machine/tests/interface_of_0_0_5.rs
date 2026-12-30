@@ -12,6 +12,7 @@ use ethercat_grpc::ServiceOptions;
 use ethercat_machine_file::Machine;
 use ethercat_port::{Quantity, Value, axis_part};
 use ethercat_realtime::{CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
+use ethercat_testkit::wait_until_in_control;
 use polymx_machine::interface_of_0_0_5::api_version;
 use polymx_machine::interface_of_0_0_5::proto::bus::bus_client::BusClient;
 use polymx_machine::interface_of_0_0_5::proto::diagnostics::diagnostics_client::DiagnosticsClient;
@@ -69,6 +70,7 @@ async fn served() -> Served {
     let safety = device_of(&file, "SafetyActive");
     sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
+    wait_until_in_control(&sim);
     let clients = ethercat_frontend::start(port, lift, ClientLimits::default()).unwrap();
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

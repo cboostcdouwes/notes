@@ -36,7 +36,11 @@
 //! - the software position limits (0x607D) are stored but not enforced;
 //! - a fault whose cause is still there ([`SimEcomodul::keep_fault`]) outlasts every reset, and
 //!   the Fault Reset bit counts from when it is set in the fault state, not from before;
-//! - a write the module accepts is kept unless a test says otherwise ([`SimEcomodul::forget`]).
+//! - a write the module accepts is kept unless a test says otherwise ([`SimEcomodul::forget`]);
+//! - as the worse case, not known of the module: while no frame reaches it, an axis stays in its
+//!   power state and goes on with what the last frame told it, a move to its end included. The
+//!   object 0x6007 states what it does after a lost connection, reads 0 on the machine, and
+//!   whether it covers a silent ring is not known.
 
 use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
 use ethercat_realtime::{
@@ -867,6 +871,12 @@ impl SimDevice for SimEcomodul {
             };
             inputs[at..at + bytes].copy_from_slice(&raw.to_le_bytes()[..bytes]);
             at += bytes;
+        }
+    }
+
+    fn without_a_frame(&mut self, passed: Duration) {
+        for number in 0..AXES {
+            self.advance(number, passed);
         }
     }
 }

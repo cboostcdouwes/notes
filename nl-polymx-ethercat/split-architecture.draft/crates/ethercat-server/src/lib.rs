@@ -10,6 +10,7 @@
 #![forbid(unsafe_code)]
 
 mod arguments;
+mod control_losses;
 #[cfg(feature = "describe")]
 mod describe;
 mod missed_deadlines;

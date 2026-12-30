@@ -7,7 +7,9 @@ use ethercat_realtime::{
     Config, Cycle, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, WakeUp,
     build, functions,
 };
+use ethercat_testkit::SteppedClock;
 use std::collections::HashMap;
+use std::time::Duration;
 
 pub const CLAMP: &str = include_str!("../machines/clamp.toml");
 
@@ -56,6 +58,9 @@ pub const EL4002: u16 = 3;
 /// A cycle on a simulated ring, stepped by the test, with its port read after every step.
 pub struct Rig {
     pub cycle: Cycle<SimBus>,
+    /// The cycle's clock. Every step begins a period after the one before, and later after a
+    /// [`stall`](Rig::stall).
+    pub clock: SteppedClock,
     pub port: Port,
     pub sim: SimHandle,
     pub state: Option<State>,
@@ -77,9 +82,13 @@ impl Rig {
         realtime: &RealtimeConfig,
     ) -> Result<Rig, StartError> {
         let (bus, sim) = SimBus::with_ring(ring, config.period());
-        let Started { cycle, port, .. } = build(config, bus, realtime)?;
+        let Started { mut cycle, port, .. } = build(config, bus, realtime)?;
+        let clock = SteppedClock::new();
+        let timed_by = clock.clone();
+        cycle.time_by(move || timed_by.now());
         Ok(Rig {
             cycle,
+            clock,
             port,
             sim,
             state: None,
@@ -96,8 +105,15 @@ impl Rig {
     }
 
     pub fn step(&mut self) {
+        self.clock.pass(self.port.description.period);
         self.cycle.step(WakeUp::ON_TIME);
         self.read();
+    }
+
+    /// The server is late for its next period by this time, in which the devices hear nothing.
+    pub fn stall(&self, time: Duration) {
+        self.clock.pass(time);
+        self.sim.pass_without_a_frame(time);
     }
 
     pub fn steps(&mut self, count: usize) {

@@ -299,6 +299,10 @@ enum Reason {
   REASON_NO_SUCH_COMMAND = 7;
   // A command given before this one in the same call was rejected.
   REASON_EARLIER_OF_GROUP_REJECTED = 8;
+  // The server had no control of the machine, which the target `bus.in_control` tells: the
+  // devices' outputs are at the values they start with and the axes are switched off. The
+  // command is to be given again once the target is on.
+  REASON_NOT_IN_CONTROL = 9;
 }
 
 enum AxisRefusal {

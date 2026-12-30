@@ -96,13 +96,15 @@ fn stating(had: &'static [AxisFeature], stated: &[AxisSetup], highest: &[(Quanti
     config
 }
 
-/// The machine of [`stating`], started.
+/// The machine of [`stating`], started and in control.
 fn start_stating(
     had: &'static [AxisFeature],
     stated: &[AxisSetup],
     highest: &[(Quantity, i32)],
 ) -> Result<Rig, StartError> {
-    Rig::start(stating(had, stated, highest), ring![SimPlain])
+    let mut rig = Rig::start(stating(had, stated, highest), ring![SimPlain])?;
+    rig.step();
+    Ok(rig)
 }
 
 /// The same, with the highest speed and acceleration of [`HIGHEST`].
@@ -214,7 +216,7 @@ fn a_function_blocks_command_of_a_feature_the_axis_does_not_offer_is_rejected() 
         *told.lock().unwrap() = given.to_vec();
     });
     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
-    rig.step();
+    rig.steps(2);
     assert_eq!(*answers.lock().unwrap(), [Err(Reason::NoSuchCommand), Ok(())]);
 }
 
