@@ -254,9 +254,13 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         .description
         .target(SLED)
         .expect("the machine has the sled");
-    // What the cycle's own times read depends on the clock.
-    let timed: Vec<TargetId> = port.description.cycle_times().collect();
-    assert!(!timed.is_empty());
+    // What a time reads depends on the clock: every target in the unit of the cycle's own is one.
+    let targets = &port.description.targets;
+    let time = port.description.target(bus_target::CYCLE_TIME).expect("every machine has it");
+    let unit = targets[usize::from(time)].unit.as_ref();
+    let timed = (0..).zip(targets).filter(|(_, target)| target.unit.is_some() && target.unit.as_ref() == unit);
+    let timed: Vec<TargetId> = timed.map(|(target, _)| target).collect();
+    assert!(timed.contains(&time));
     let mut published = Vec::new();
     for period in 0..400 {
         match period {

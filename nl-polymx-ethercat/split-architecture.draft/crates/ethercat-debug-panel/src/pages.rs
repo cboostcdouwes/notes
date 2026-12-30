@@ -4,7 +4,7 @@
 
 use crate::json::{Given, GivenCommand};
 use crate::machine::Machine;
-use ethercat_grpc::proto::{outcome, outcomes, value};
+use ethercat_grpc::proto::value;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -178,10 +178,7 @@ async fn toggle(
         level = !level;
         let given = GivenCommand { target: target.clone(), value: Given::Digital(level) };
         let answered = machine.command(vec![given.message()]).await.ok();
-        let applied = matches!(
-            answered.and_then(|answered| answered.is),
-            Some(outcomes::Is::Outcome(outcome)) if matches!(outcome.is, Some(outcome::Is::Applied(_)))
-        );
+        let applied = answered.is_some_and(|outcome| outcome.rejection.is_none());
         if last_applied != Some(applied) {
             last_applied = Some(applied);
             let tell = Told { target: target.clone(), every, applied, silent_for: None };

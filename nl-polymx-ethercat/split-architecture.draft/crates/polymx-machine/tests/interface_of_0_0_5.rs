@@ -6,7 +6,7 @@
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal, Terminals};
-use ethercat_devices_iolink::SimIlr1040;
+use ethercat_devices_iolink::{SimDistance, SimIlr1040};
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::ServiceOptions;
 use ethercat_machine_file::Machine;
@@ -762,11 +762,8 @@ async fn a_fault_of_one_light_is_told_with_the_lights_number_and_reset_through_t
 async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_changes() {
     let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 1 };
-    let sensor = |distance: i32, quality: u8| {
-        served.with::<SimEl6224, _>(&distance_name(), |master| {
-            let sensor = master.sensor::<SimIlr1040>(1);
-            (sensor.distance, sensor.status) = (distance, quality << 2);
-        });
+    let sensor = |millimeters: i32, quality: u8| {
+        measure(&served, SimDistance::Millimeters(millimeters), quality);
     };
     sensor(120, 3);
     let mut followed = served.distance().get_distance_change(request).await.unwrap().into_inner();
@@ -791,8 +788,26 @@ async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_chang
     .await;
 }
 
-fn distance_name() -> String {
-    distance(1)
+/// What the second distance sensor measures, and its grade of it.
+fn measure(served: &Served, measured: SimDistance, quality: u8) {
+    served.with::<SimEl6224, _>(&distance(1), |master| {
+        let sensor = master.sensor::<SimIlr1040>(1);
+        (sensor.distance, sensor.quality) = (measured, quality);
+    });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sensor_that_measures_no_distance_has_no_valid_distance() {
+    let served = served().await;
+    let request = distance_sensor::GetDistanceRequest { sensor: 1 };
+    let told = async || served.distance().get_distance(request).await.unwrap().into_inner();
+    for without in [SimDistance::TooNear, SimDistance::TooFar, SimDistance::NoMeasurement] {
+        measure(&served, SimDistance::Millimeters(120), 3);
+        until("the distance is told", || async { told().await.measurement == 120 }).await;
+        measure(&served, without, 3);
+        until("no distance is told", || async { !told().await.valid }).await;
+        assert_eq!(told().await, distance_sensor::GetDistanceResponse::default(), "{without:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

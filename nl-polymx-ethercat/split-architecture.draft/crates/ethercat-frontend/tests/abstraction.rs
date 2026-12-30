@@ -3,20 +3,19 @@
 
 mod common;
 
-use common::pump_reads;
+use common::{answer, in_time, next, pump_reads, rest};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_frontend::targets::FrontTarget;
-use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, StartError, start};
+use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotGiven, StartError, Told, start};
 use ethercat_machine_file::Families;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Description, Limits, Origin, Outcome, Port, Quantity, Reading, Reason,
+    AxisCommand, AxisRefusal, AxisState, Description, Limits, Outcome, Port, Quantity, Reading, Reason,
     TargetId, TargetInfo, TargetKind, Value, axis_part,
 };
 use ethercat_realtime::{
     AxisSetup, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, SimBus, SimHandle,
 };
 use ethercat_testkit::{ring, wait_until_in_control};
-use std::collections::VecDeque;
 use std::time::Duration;
 
 const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
@@ -46,16 +45,9 @@ impl Lift {
 impl FrontTarget for Lift {
     fn info(&self, machine: &Description) -> TargetInfo {
         TargetInfo {
-            name: "Lift".into(),
-            kind: TargetKind::Axis,
             writable: true,
-            origin: Origin::Virtual,
-            device: None,
-            features: Vec::new(),
             limits: vec![(Quantity::Position, self.travel(machine))],
-            unit: None,
-            fault_codes: &[],
-            part_of: None,
+            ..TargetInfo::new("Lift", TargetKind::Axis)
         }
     }
 
@@ -128,16 +120,8 @@ struct LiftHeight {
 impl FrontTarget for LiftHeight {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
-            name: format!("Lift.{}", axis_part::POSITION),
-            kind: TargetKind::Decimal,
-            writable: false,
-            origin: Origin::Virtual,
-            device: None,
-            features: Vec::new(),
-            limits: Vec::new(),
-            unit: None,
-            fault_codes: &[],
             part_of: Some(self.lift),
+            ..TargetInfo::new(format!("Lift.{}", axis_part::POSITION), TargetKind::Decimal)
         }
     }
 
@@ -150,53 +134,32 @@ impl FrontTarget for LiftHeight {
     }
 }
 
-/// A client that follows the lift, with the lift's states it was told and has not looked at.
+/// A client that follows the lift.
 struct Operator {
-    client: Client,
+    clients: Clients,
+    lifts_states: FollowedReadings,
     lift: TargetId,
     light: [TargetId; 2],
-    told: VecDeque<AxisState>,
 }
 
 impl Operator {
-    async fn next(&mut self) -> Message {
-        let message = self.client.next().await.expect("the client is connected");
-        if let Message::Reading { target, reading: Reading { value: Value::Axis(state), .. }, .. } = message
-            && target == self.lift
-        {
-            self.told.push_back(state);
-        }
-        message
-    }
-
     /// The outcome of a command, also where an abstraction's own check refuses it at once.
-    async fn outcome(&mut self, target: TargetId, command: AxisCommand) -> Outcome {
-        let of = match self.client.command(target, Value::AxisCommand(command)).await {
-            Ok(id) => id,
-            Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
+    async fn outcome(&self, target: TargetId, command: AxisCommand) -> Outcome {
+        match in_time(self.clients.give(&[(target, Value::AxisCommand(command))])).await {
+            Ok(given) => in_time(given.answer()).await.expect("the machine runs").outcome,
+            Err(NotGiven::Rejected { reason, .. }) => Outcome::Rejected(reason),
             Err(other) => panic!("{other}"),
-        };
-        loop {
-            if let Message::Outcome { id, outcome, .. } = self.next().await
-                && id == of
-            {
-                return outcome;
-            }
         }
     }
 
-    async fn lifts(&mut self, command: AxisCommand) -> Outcome {
+    async fn lifts(&self, command: AxisCommand) -> Outcome {
         self.outcome(self.lift, command).await
     }
 
     /// Waits until the lift has shown each of these states in turn.
     async fn shows(&mut self, states: &[AxisState]) {
         for wanted in states {
-            while self.told.pop_front() != Some(*wanted) {
-                if self.told.is_empty() {
-                    self.next().await;
-                }
-            }
+            while next(&mut self.lifts_states).await.reading.value != Value::Axis(*wanted) {}
         }
     }
 }
@@ -244,9 +207,8 @@ fn started() -> (Clients, Operator, CycleThread, SimHandle) {
     };
     let clients = start(port, vec![Box::new(lift), Box::new(height)], ClientLimits::default()).unwrap();
     let lift = clients.description().target("Lift").unwrap();
-    let client = clients.client();
-    client.follow(lift, Duration::ZERO);
-    (clients, Operator { client, lift, light, told: VecDeque::new() }, cycle, sim)
+    let lifts_states = clients.follow(&[lift], Duration::ZERO);
+    (clients.clone(), Operator { clients, lifts_states, lift, light }, cycle, sim)
 }
 
 /// Started, with both lights enabled and homed through the lift.
@@ -352,14 +314,14 @@ async fn an_abstractions_part_is_described_as_its_part_and_reads_from_the_machin
     assert_eq!(description.targets[usize::from(height)].part_of, Some(operator.lift));
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
-    let read = operator.client.read(height).expect("the lift's height is a target");
+    let read = clients.readings(&[height]).1[0].expect("the lift's height is a target");
     assert_eq!(read.value, Value::Decimal(Some(20_000.0)));
     stop(cycle);
 }
 
 #[tokio::test]
 async fn what_an_abstractions_own_check_refuses_is_not_given() {
-    let (mut operator, cycle, sim) = homed().await;
+    let (operator, cycle, sim) = homed().await;
     let beyond_the_travel = operator.lifts(move_to(700_000)).await;
     assert_eq!(beyond_the_travel, Outcome::Rejected(Reason::OutOfRange));
     let none_faulted = operator.lifts(AxisCommand::ResetFault).await;
@@ -391,15 +353,10 @@ async fn a_rejection_of_what_an_abstractions_command_became_is_for_the_clients_o
     let second = operator.light[1];
     assert_eq!(operator.outcome(second, AxisCommand::Disable).await, Outcome::Applied);
     operator.shows(&[AxisState::Disabled]).await;
-    let of = operator.client.command(operator.lift, Value::AxisCommand(move_to(60_000))).await.unwrap();
-    let came = loop {
-        if let Message::Outcome { id, outcome, rejected_command, .. } = operator.next().await
-            && id == of
-        {
-            break (outcome, rejected_command);
-        }
-    };
-    assert_eq!(came, (Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)), Some(0)));
+    let Answer { outcome, rejected_command, .. } =
+        answer(&operator.clients, &[(operator.lift, Value::AxisCommand(move_to(60_000)))]).await;
+    assert_eq!(outcome, Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)));
+    assert_eq!(rejected_command, Some(0));
     stop(cycle);
 }
 
@@ -422,21 +379,19 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     assert_eq!(operator.lifts(AxisCommand::Home).await, Outcome::Applied);
     operator.shows(&[AxisState::Homing, AxisState::Idle]).await;
 
-    let mut watches = clients.client();
     let first_light = clients.description().target(&first_light_position()).unwrap();
     let apart = 5;
-    watches.follow(first_light, apart * clients.description().period);
+    let mut positions = clients.follow(&[first_light], apart * clients.description().period);
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     // Longer than the time between two readings, so that where the light stands is told.
     pump_reads(&clients, 4 * u64::from(apart));
     stop(cycle);
-    let mut told = Vec::new();
-    while let Some(Message::Reading { reading: Reading { value: Value::Decimal(at), .. }, period, .. }) =
-        watches.next().await
-    {
-        told.push((at.expect("the light's position is known"), period));
-    }
+    let position = |told: &Told| match told.reading.value {
+        Value::Decimal(Some(at)) => (at, told.period),
+        other => panic!("the light's position reads {other:?}"),
+    };
+    let told: Vec<(f64, u64)> = rest(&mut positions).await.iter().map(position).collect();
     // The present reading, then the light on its way, then where it stands; nothing after.
     assert!(told.len() >= 4, "{told:?}");
     assert!(told.windows(2).all(|pair| pair[1].1 - pair[0].1 >= apart as u64), "{told:?}");
@@ -449,18 +404,7 @@ struct Broken;
 
 impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
-        TargetInfo {
-            name: "Broken".into(),
-            kind: TargetKind::Digital,
-            writable: false,
-            origin: Origin::Virtual,
-            device: None,
-            features: Vec::new(),
-            limits: Vec::new(),
-            unit: None,
-            fault_codes: &[],
-            part_of: None,
-        }
+        TargetInfo::new("Broken", TargetKind::Digital)
     }
 
     fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
@@ -473,14 +417,13 @@ impl FrontTarget for Broken {
 }
 
 #[tokio::test]
-async fn once_the_pump_ended_on_a_mistake_every_message_ends_and_no_command_is_given() {
+async fn once_the_pump_ended_on_a_mistake_every_follow_ends_and_no_command_is_given() {
     let (port, cycle, _sim) = lights();
     let light = lights_of(&port)[0];
     let clients = start(port, vec![Box::new(Broken)], ClientLimits::default()).unwrap();
-    let mut client = clients.client();
-    client.follow(clients.description().target("Broken").unwrap(), Duration::ZERO);
-    assert_eq!(client.next().await, None);
-    let given = client.command(light, Value::AxisCommand(AxisCommand::Enable)).await;
-    assert_eq!(given, Err(NotGiven::Ended));
+    let mut followed = clients.follow(&[clients.description().target("Broken").unwrap()], Duration::ZERO);
+    assert_eq!(in_time(followed.next()).await, None);
+    let given = in_time(clients.give(&[(light, Value::AxisCommand(AxisCommand::Enable))])).await;
+    assert!(matches!(given, Err(NotGiven::Ended)), "{given:?}");
     stop(cycle);
 }

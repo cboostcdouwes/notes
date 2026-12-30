@@ -1,10 +1,8 @@
 //! `Home` as 0.0.5's clients give it: the axis's power stage is switched on first where it is
 //! off, which 0.0.5 does by itself.
 
-use super::commands::GivenCommands;
 use super::machine::MachineOf005;
 use super::sessions::{Authority, Place, Receipt};
-use ethercat_frontend::Message;
 use ethercat_port::{AxisCommand, AxisState, TargetId, Value};
 use std::time::Duration;
 use tokio::sync::{Mutex, watch};
@@ -43,17 +41,13 @@ impl MachineOf005 {
 
     /// Completes once the axis no longer reads as switched off.
     async fn powered(&self, axis: &HomedAxis) -> Result<(), Status> {
-        let mut client = self.clients.client();
-        client.follow(axis.axis, Duration::ZERO);
-        loop {
-            match client.next().await {
-                Some(Message::Reading { reading, .. }) if reading.value != Value::Axis(AxisState::Disabled) => {
-                    return Ok(());
-                }
-                Some(_) => {}
-                None => return Err(Status::unavailable("the realtime part ended")),
+        let mut states = self.clients.follow(&[axis.axis], Duration::ZERO);
+        while let Some(told) = states.next().await {
+            if told.reading.value != Value::Axis(AxisState::Disabled) {
+                return Ok(());
             }
         }
+        Err(Status::unavailable("the realtime part ended"))
     }
 
     /// Homes the axis, once its power stage is on. The answer comes when the homing was taken.
@@ -62,7 +56,7 @@ impl MachineOf005 {
         let stopped = || Status::aborted("the homing was stopped before the power stage was on");
         let mut ended = axis.ended.subscribe();
         if self.is_off(axis) {
-            self.give(&[axis.command(AxisCommand::Enable)]).await?.applied().await?;
+            self.applied(self.give(&[axis.command(AxisCommand::Enable)]).await?).await?;
             tokio::select! {
                 powered = tokio::time::timeout(POWER_STAGE_ON_WITHIN, self.powered(axis)) => {
                     let late = || Status::failed_precondition("the power stage did not come on in time");
@@ -78,7 +72,7 @@ impl MachineOf005 {
             }
             self.give(&[axis.command(AxisCommand::Home)]).await?
         };
-        let command = given.applied().await?;
+        let command = self.applied(given).await?;
         self.credited(authority, &[axis.place], command)
     }
 
@@ -90,12 +84,12 @@ impl MachineOf005 {
         command: AxisCommand,
     ) -> Result<Receipt, Status> {
         self.renewed(authority)?;
-        let given: GivenCommands = {
+        let given = {
             let _giving = axis.giving.lock().await;
             axis.ended.send_modify(|count| *count += 1);
             self.give(&[axis.command(command)]).await?
         };
-        let command = given.applied().await?;
+        let command = self.applied(given).await?;
         self.credited(authority, &[axis.place], command)
     }
 }

@@ -67,17 +67,12 @@ Go on only when a step is right.
    when it closes. The lights report a fault, which `ResetFault` clears.
 5. **A light:** enable, home, a short slow move, `Stop` during a move. Then the other light, then `LightLift`.
 6. **The sled:** a tenth of its highest speed or less. Enable, home, a short move, `Stop` during a move, a move
-   to each end. `Hold` during a move, then `Resume`; another `MoveTo` while a move is under way. Then faster. If the drive refuses the first move after homing, or warns of its software limits, set
-   `limits.position.min` of `[signal.Sled]` in `machine.toml` to 0: the drive then does not take a move from outside its limits.
-7. **The flipper with the sled.** Measure the stretch in which the lowered flipper meets the carriage: move the
-   sled slowly with the flipper up and read the position where the carriage begins to be under it. The values in
-   `partly_under` are an estimate.
+   to each end. `Hold` during a move, then `Resume`; another `MoveTo` while a move is under way. Then faster.
+7. **The flipper with the sled:** with the sled at rest in the stretch `partly_under`, `FlipperDown` is refused.
 8. **The checks on the drives:** [section 6 of the review](../../../../split-architecture.review.md#6-to-check-on-the-machine)
    in the notes. Objects are read in the panel's Objects view.
-9. **A drive's supply off and on** while the server runs, first a light's, then the sled's. The panel shows
-   `bus.in_control` off, then on again; the axis has to be enabled and homed again.
-10. **The heartbeat stopped during a slow move:** the axis stops.
-11. **The server ended during a slow move:** `docker compose kill server`. The axis stops. Docker does not start a
+9. **The heartbeat stopped during a slow move:** the axis stops.
+10. **The server ended during a slow move:** `docker compose kill server`. The axis stops. Docker does not start a
     killed container again: `docker compose start server`.
 
 ## The log
@@ -105,7 +100,8 @@ with them: `ethercat-bus-recorder/README.md`.
 
 ## Back to 0.0.5
 
-1. `docker compose logs --timestamps server > server.log`, then `docker compose down`.
-2. **Switch the supply of the sled's drive off and on.** The new server switches on the drive's own limits of the
-   travel (0x2400). 0.0.5 never writes that setting, and it lasts until the drive loses its supply.
+1. **Switch the limits of the travel in the sled's drive off,** with the axis disabled: in the panel's Objects view
+   write `00 00` to 0x2400:00 of the iX7NH and read it back. The new server switches them on, 0.0.5 never writes
+   that setting, and it lasts until the drive loses its supply. A new start of the new server switches them on again.
+2. `docker compose logs --timestamps server > server.log`, then `docker compose down`.
 3. Start 0.0.5's server and the application as usual.

@@ -5,7 +5,7 @@
 
 use super::machine::level;
 use crate::QUIET_MS;
-use ethercat_frontend::{Clients, Message};
+use ethercat_frontend::Clients;
 use ethercat_port::{CommandId, bus_target};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -252,12 +252,11 @@ impl Sessions {
     /// with the realtime part.
     pub fn end_at_each_control_loss(self: &Arc<Self>, clients: &Clients) {
         let in_control = clients.description().target(bus_target::IN_CONTROL).expect("every machine has it");
-        let mut client = clients.client();
-        client.follow(in_control, Duration::ZERO);
+        let mut levels = clients.follow(&[in_control], Duration::ZERO);
         let sessions = self.clone();
         let watching = move || {
-            while let Some(message) = client.next_blocking() {
-                if matches!(&message, Message::Reading { reading, .. } if !level(reading)) {
+            while let Some(told) = levels.next_blocking() {
+                if !level(&told.reading) {
                     sessions.end_with_control(Instant::now());
                 }
             }

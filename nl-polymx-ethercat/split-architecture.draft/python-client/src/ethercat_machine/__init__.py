@@ -76,12 +76,13 @@ class Rejected(MachineError):
 
     def __init__(self, rejection: pb.Rejection, command: int | None, target: str | None,
                  given: bool, period: int):
-        #: What the server said, as the interface has it.
+        #: What the server said, as the interface has it, with its sentence for a person in
+        #: `explanation`.
         self.rejection = rejection
         #: The place in the call, from 0, of the command the rejection is for, and its target.
         self.command = command
         self.target = target
-        #: False where nothing of the call was given to the machine.
+        #: False where nothing of the call was given to the machine; `period` is 0 then.
         self.given = given
         self.period = period
         why = rejection.WhichOneof("why")
@@ -95,9 +96,7 @@ class Rejected(MachineError):
         self.not_reached = _word(pb.NotReached, rejection.not_reached) if why == "not_reached" else None
         #: A reason of the target's device alone.
         self.device = rejection.device if why == "device" else None
-        said = self.why or self.reason or self.axis or self.not_reached or self.device
-        by = f" by {self.function_block}" if self.function_block else ""
-        super().__init__(f"the command to {target} was rejected{by}: {said}")
+        super().__init__(f"the command to {target} was rejected: {rejection.explanation}")
 
 
 @dataclass(frozen=True)
@@ -263,26 +262,25 @@ class Machine:
         self.check(name for name, _ in commands)
         given = [pb.TargetValue(target=name, value=_value(value, self.targets[name])) for name, value in commands]
         try:
-            outcomes = self._call(self._stub.Command, pb.Commands(commands=given))
+            outcome = self._call(self._stub.Command, pb.Commands(commands=given))
         except grpc.RpcError as error:
             if error.code() == grpc.StatusCode.FAILED_PRECONDITION:
                 raise MayNotCommand(error.details()) from None
             raise
-        if outcomes.WhichOneof("is") == "not_given":
-            if outcomes.not_given.WhichOneof("why") == "queue_full":
-                raise QueueFull("the machine's command queue had no room in time")
-            rejection, was_given = outcomes.not_given.rejected, False
-        elif outcomes.outcome.WhichOneof("is") == "rejected":
-            rejection, was_given = outcomes.outcome.rejected, True
-        else:
-            return outcomes.period
-        place = outcomes.rejected_command if outcomes.HasField("rejected_command") else None
+        if not outcome.HasField("rejection"):
+            return outcome.period
+        rejection = outcome.rejection
+        if rejection.reason == pb.REASON_QUEUE_FULL:
+            raise QueueFull(rejection.explanation)
+        place = rejection.command if rejection.HasField("command") else None
         target = commands[place][0] if place is not None else None
-        raise Rejected(rejection, place, target, was_given, outcomes.period)
+        raise Rejected(rejection, place, target, outcome.HasField("period"), outcome.period)
 
     def follow(self, *names: str, at_most_every_ms: int = 0) -> Following:
         """The readings of these targets: at once, then whenever one differs from what was told
-        last, with at least this long between two readings of one target (0: every change)."""
+        last. With `at_most_every_ms` 0 no change is missed, also one that lasts a single cycle.
+        With a time, two readings of a target are at least that far apart, and what happened in
+        between is not told: a change that came and went is missed."""
         self.check(names)
         asked = pb.FollowRequest(targets=names, at_most_every_ms=at_most_every_ms)
         return Following(self._stub.Follow(asked, metadata=self._metadata))

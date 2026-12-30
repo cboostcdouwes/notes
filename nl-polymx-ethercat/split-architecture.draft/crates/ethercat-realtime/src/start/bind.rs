@@ -2,6 +2,7 @@
 //! declares. The [`Binder`] is the only code that knows what a target is called.
 
 use std::time::Duration;
+use crate::cycle::target::{Owner, Target};
 use crate::device::Local;
 use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value};
 
@@ -42,8 +43,9 @@ pub struct Binder<'a, W> {
     /// Per signal, whether a target was declared for it.
     pub(crate) taken: Vec<bool>,
     /// Every target declared so far, by any device.
-    pub(crate) targets: &'a mut Vec<TargetInfo>,
-    pub(crate) initial: &'a mut Vec<Value>,
+    pub(crate) targets: &'a mut Vec<Target>,
+    /// The slot the device gets.
+    pub(crate) slot: usize,
     /// This device's targets, by its own numbering.
     pub(crate) own: Vec<TargetId>,
 }
@@ -117,16 +119,10 @@ impl<'a, W> Binder<'a, W> {
         self.taken[entry.index] = true;
         Ok(self.declare(
             TargetInfo {
-                name: signal.name.clone(),
-                kind,
                 writable,
                 origin: Origin::Wired,
                 device: Some(self.position),
-                features: Vec::new(),
-                limits: Vec::new(),
-                unit: None,
-                fault_codes: &[],
-                part_of: None,
+                ..TargetInfo::new(&signal.name, kind)
             },
             initial,
         ))
@@ -138,19 +134,14 @@ impl<'a, W> Binder<'a, W> {
     /// `writable` says whether clients write it.
     pub fn part_of(&mut self, whole: Local, part: &str, writable: bool, initial: Value) -> Local {
         let of = self.own[usize::from(whole)];
-        let name = format!("{}.{part}", self.targets[usize::from(of)].name);
+        let name = format!("{}.{part}", self.targets[usize::from(of)].info.name);
         self.declare(
             TargetInfo {
-                name,
-                kind: TargetKind::of(&initial),
                 writable,
                 origin: Origin::Wired,
                 device: Some(self.position),
-                features: Vec::new(),
-                limits: Vec::new(),
-                unit: None,
-                fault_codes: &[],
                 part_of: Some(of),
+                ..TargetInfo::new(name, TargetKind::of(&initial))
             },
             initial,
         )
@@ -160,19 +151,19 @@ impl<'a, W> Binder<'a, W> {
     /// rejects a command or a function's set outside them before it reaches the device.
     pub fn limit(&mut self, target: Local, quantity: Quantity, limits: Limits) {
         let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].limits.push((quantity, limits));
+        self.targets[usize::from(id)].info.limits.push((quantity, limits));
     }
 
     /// States what the fault codes a declared target reports mean, by code.
     pub fn fault_codes(&mut self, target: Local, codes: &'static [(u32, &'static str)]) {
         let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].fault_codes = codes;
+        self.targets[usize::from(id)].info.fault_codes = codes;
     }
 
     /// States the unit of a declared target's values.
     pub fn unit(&mut self, target: Local, unit: &str) {
         let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].unit = Some(unit.to_owned());
+        self.targets[usize::from(id)].info.unit = Some(unit.to_owned());
     }
 
     /// Declares a condition of the device as a whole: something it reports as going on, such as
@@ -188,32 +179,25 @@ impl<'a, W> Binder<'a, W> {
     /// and described as a part of it.
     pub fn condition_of(&mut self, target: Local, code: &str) -> Local {
         let of = self.own[usize::from(target)];
-        let name = format!("{}.{code}", self.targets[usize::from(of)].name);
+        let name = format!("{}.{code}", self.targets[usize::from(of)].info.name);
         self.declare_condition(name, Some(of))
     }
 
     fn declare_condition(&mut self, name: String, part_of: Option<TargetId>) -> Local {
         self.declare(
             TargetInfo {
-                name,
-                kind: TargetKind::Digital,
-                writable: false,
-                origin: Origin::Virtual,
                 device: Some(self.position),
-                features: Vec::new(),
-                limits: Vec::new(),
-                unit: None,
-                fault_codes: &[],
                 part_of,
+                ..TargetInfo::new(name, TargetKind::Digital)
             },
             Value::Digital(false),
         )
     }
 
     fn declare(&mut self, info: TargetInfo, initial: Value) -> Local {
+        let local = self.own.len() as Local;
         self.own.push(self.targets.len() as TargetId);
-        self.targets.push(info);
-        self.initial.push(initial);
-        (self.own.len() - 1) as Local
+        self.targets.push(Target::new(info, initial, Owner::Device { slot: self.slot, local }));
+        local
     }
 }

@@ -652,3 +652,16 @@ to six other cores and 5 GB, on an otherwise idle laptop. "Command" is `set("Gre
 - With 256 file descriptors the server logged "a client's connection could not be taken: Too many open files" and went on serving the clients it had.
 - Not measured: a moving machine, which sends more readings, and the cycle on a real ring under this load.
 - Measured on a build without the info log line per `Command` call and the server's own following of the logged targets.
+
+## 2026-12-30, bench off/on and cable out again, with the process that ends at a late frame
+
+The bench of a coupler and an EL2008 at 1 ms, the draft of 17:35 without PolyMX's lights, started again by a script whenever it ended.
+
+| What was done | Control lost for | Set up again |
+|---|---|---|
+| Supply off and on, twice | 8.35 and 12.77 s | yes, control back about 1.3 s after the devices answered |
+| Cable out and in, twice | 10.45 and 5.48 s | no, the ring was whole by itself |
+| Supply off and on, and the cable out about 1 s later | 9.38 s | yes, about 1.2 s |
+
+- The output was off after each and took commands at once. The process did not end in any of the five: no late frame came this time.
+- A late frame was caused by pausing the process for 50 ms at a time: at the 9th pause it ended with SIGABRT, and the next one was in control 0.8 s later.

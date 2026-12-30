@@ -5,6 +5,7 @@
 
 pub(crate) mod io;
 mod ring_restore;
+pub(crate) mod target;
 pub(crate) mod virtual_signal;
 
 use crate::bus::{Bus, ExchangeError};
@@ -19,12 +20,13 @@ use ethercat_port::{
     Command, CommandId, ControlLoss, CycleEnd, FunctionId, NotReached, Outcome,
     Reading, Reason, Taken, TargetId, Value,
 };
-use io::{Core, Io, Owner};
+use io::{Core, Io};
 use ring_restore::RingRestore;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+use target::Owner;
 
 /// Stays on the thread that built it: a sequence's future is not required to be `Send`.
 pub struct Cycle<B: Bus> {
@@ -413,10 +415,10 @@ impl<B: Bus> Cycle<B> {
             let core = self.core.borrow();
             let of = core.targets.get(usize::from(command.target));
             let of = of.ok_or(Reason::UnknownTarget)?;
-            if !of.writable {
+            if !of.info.writable {
                 return Err(Reason::ReadOnly);
             }
-            if !of.kind.takes(&command.value) {
+            if !of.info.kind.takes(&command.value) {
                 return Err(Reason::WrongValueKind);
             }
             core.takes_now(command.target, command.value)?;
@@ -429,7 +431,7 @@ impl<B: Bus> Cycle<B> {
                 let why = core.not_reached.unwrap_or(why_failed(error));
                 return Err(Reason::DevicesNotReached(why));
             }
-            of.binding.owner
+            of.owner
         };
         for (function, on_command) in &mut self.every_command {
             self.core.borrow_mut().running = *function;
@@ -440,7 +442,7 @@ impl<B: Bus> Cycle<B> {
         }
         self.core.borrow_mut().write(command.target, command.value)?;
         Ok(match owner {
-            Owner::Device(_) => Carried::NextExchange,
+            Owner::Device { .. } => Carried::NextExchange,
             Owner::Reading => Carried::Now,
         })
     }
@@ -467,14 +469,13 @@ impl<B: Bus> Cycle<B> {
         let core = &mut *self.core.borrow_mut();
         // What this period's commands and functions did to an axis, such as a new move's end.
         core.split_axes();
-        for target in 0..core.targets.len() {
-            let shown = core.shown(target as TargetId);
-            let of = &mut core.targets[target];
-            if of.always_known {
+        for (target, of) in (0..).zip(&mut core.targets) {
+            let shown = of.shown();
+            if of.is_always_known() {
                 of.reading.fresh_at = Some(period);
             }
-            if shown.changed(&of.reported, of.writable) {
-                self.port.changed(target as TargetId, shown, period);
+            if shown.changed(&of.reported, of.info.writable) {
+                self.port.changed(target, shown, period);
             }
             of.reported = shown;
         }

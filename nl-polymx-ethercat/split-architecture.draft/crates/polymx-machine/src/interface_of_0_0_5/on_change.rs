@@ -1,6 +1,6 @@
 //! The streams that send a message whenever what it shows has changed.
 
-use ethercat_frontend::{Client, Clients};
+use ethercat_frontend::{Clients, FollowedReadings};
 use ethercat_port::{Reading, TargetId};
 use futures_util::stream::{self, Stream};
 use std::pin::Pin;
@@ -17,19 +17,11 @@ pub(super) fn readings(clients: &Clients, targets: &[TargetId]) -> (u64, Vec<Rea
 }
 
 struct Following<Shown> {
-    client: Client,
-    /// Whether this client was sent something since it was made.
+    followed: FollowedReadings,
+    /// Whether a reading was told since the follow began.
     told: bool,
     /// What the last message showed.
     sent: Option<Shown>,
-}
-
-fn following(clients: &Clients, targets: &[TargetId]) -> Client {
-    let client = clients.client();
-    for target in targets {
-        client.follow(*target, Duration::ZERO);
-    }
-    client
 }
 
 /// A message made of the readings of `targets`: at once, and again whenever what it `shows`
@@ -46,7 +38,7 @@ where
     Shown: PartialEq + Send + 'static,
 {
     let clients = clients.clone();
-    let start = Following { client: following(&clients, &targets), told: false, sent: None };
+    let start = Following { followed: clients.follow(&targets, Duration::ZERO), told: false, sent: None };
     let messages = stream::unfold((Some(start), message, shows), move |(at, message, shows)| {
         let (clients, targets) = (clients.clone(), targets.clone());
         async move {
@@ -59,11 +51,11 @@ where
                     at.sent = Some(shown);
                     return Some((Ok(latest), (Some(at), message, shows)));
                 }
-                match at.client.next().await {
+                match at.followed.next().await {
                     Some(_) => at.told = true,
-                    // Disconnected for not reading: its caller has only now read on.
+                    // Too many were left unread: its caller has only now read on.
                     None if at.told => {
-                        at.client = following(&clients, &targets);
+                        at.followed = clients.follow(&targets, Duration::ZERO);
                         at.told = false;
                     }
                     None => {

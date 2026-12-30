@@ -1,12 +1,12 @@
-//! The calls of the interface. Each `Command` and each `Follow` is a client of the pump of its
-//! own, so one caller's unread readings or pending outcome never hold up another's.
+//! The calls of the interface. Each `Command` waits for its own answer and each `Follow` has
+//! readings of its own, so one caller's unread readings or pending answer never hold up another's.
 
 use crate::call_log::CallLog;
 use crate::convert::{self, NotACommand};
 use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
 use derive_setters::Setters;
-use ethercat_frontend::{Clients, Message, NotGiven};
+use ethercat_frontend::{Clients, NotGiven, Told};
 use ethercat_port::{Mailbox, MailboxError, TargetId, Transfer};
 use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
@@ -80,23 +80,6 @@ fn commanding<T>(request: &Request<T>) -> Result<(), Status> {
     }
 }
 
-/// The answer for commands that were not given. `rejected_command` is the place of the
-/// command a rejection is for.
-fn not_given(why: proto::not_given::Why, rejected_command: Option<usize>) -> Response<proto::Outcomes> {
-    let not_given = proto::NotGiven { why: Some(why) };
-    Response::new(proto::Outcomes {
-        is: Some(proto::outcomes::Is::NotGiven(not_given)),
-        period: 0,
-        rejected_command: rejected_command.map(place),
-    })
-}
-
-/// A command's place in its call, as the answer carries it. No call holds more commands than
-/// the number has room for.
-fn place(command: usize) -> u32 {
-    u32::try_from(command).unwrap_or(u32::MAX)
-}
-
 /// One transfer by the mailbox thread, waited for without a thread: the call is woken by the
 /// reply.
 async fn transferred(mailbox: &Mailbox, device: u16, transfer: Transfer) -> Result<Vec<u8>, MailboxError> {
@@ -108,21 +91,14 @@ async fn transferred(mailbox: &Mailbox, device: u16, transfer: Transfer) -> Resu
     answer.await.unwrap_or(Err(MailboxError::Closed))
 }
 
-fn object_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::ObjectReply> {
+fn device_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::DeviceReply> {
+    use proto::device_reply::Is;
     let is = match transferred {
-        Ok(data) => proto::object_reply::Is::Data(data),
-        Err(MailboxError::Abort(code)) => proto::object_reply::Is::Abort(code),
-        Err(other) => proto::object_reply::Is::Failure(other.to_string()),
+        Ok(data) => Is::Data(data),
+        Err(MailboxError::Abort(code)) => Is::Abort(code),
+        Err(other) => Is::Failure(other.to_string()),
     };
-    Response::new(proto::ObjectReply { is: Some(is) })
-}
-
-fn register_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::RegisterReply> {
-    let is = match transferred {
-        Ok(data) => proto::register_reply::Is::Data(data),
-        Err(error) => proto::register_reply::Is::Failure(error.to_string()),
-    };
-    Response::new(proto::RegisterReply { is: Some(is) })
+    Response::new(proto::DeviceReply { is: Some(is) })
 }
 
 impl MachineService {
@@ -131,14 +107,7 @@ impl MachineService {
         found.ok_or_else(|| Status::not_found(format!("the machine has no target named {name}")))
     }
 
-    /// Every target of a call. A call that names more than the machine has names some twice,
-    /// and looking up a list without a bound keeps the other clients waiting.
     fn targets(&self, names: &[String]) -> Result<Vec<TargetId>, Status> {
-        let all = self.clients.description().targets.len();
-        if names.len() > all {
-            let many = format!("the call names {} targets and the machine has {all}", names.len());
-            return Err(Status::invalid_argument(many));
-        }
         names.iter().map(|name| self.target(name)).collect()
     }
 
@@ -171,17 +140,15 @@ impl MachineService {
     }
 
     /// Gives the commands of a call to the machine and waits for what comes of them.
-    async fn carry_out(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
-        use proto::not_given::Why;
+    async fn carry_out(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcome>, Status> {
         commanding(&request)?;
         let machine = self.clients.description().clone();
-        let refused = |reason, command| {
-            Ok(not_given(Why::Rejected(convert::rejection(reason, &machine)), Some(command)))
-        };
+        let not_given = |rejection| Response::new(convert::not_given(rejection));
+        let refused = |reason, command| Ok(not_given(convert::rejection(reason, Some(command), &machine)));
         let asked = request.into_inner().commands;
         // The queue never has room for so many, so none of them is looked at.
         if asked.len() > self.clients.most_commands_together() {
-            return Ok(not_given(Why::QueueFull(proto::Nothing {}), None));
+            return Ok(not_given(convert::queue_full()));
         }
         // Every command is checked before any is given.
         let mut commands = Vec::new();
@@ -196,38 +163,21 @@ impl MachineService {
                 }
             }
         }
-        let mut client = self.clients.client();
-        let given = match commands.as_slice() {
-            [] => return Err(Status::invalid_argument("the call carries no command")),
-            [(target, value)] => client.command(*target, *value).await,
-            together => client.command_all(together).await,
-        };
-        let of = match given {
-            Ok(id) => id,
+        if commands.is_empty() {
+            return Err(Status::invalid_argument("the call carries no command"));
+        }
+        let given = match self.clients.give(&commands).await {
+            Ok(given) => given,
             Err(NotGiven::Rejected { reason, command }) => return refused(reason, command),
-            Err(NotGiven::QueueFull) => return Ok(not_given(Why::QueueFull(proto::Nothing {}), None)),
-            // This call's client is read below and so is not disconnected: the realtime part
-            // ended, or the front end has a reason this interface has no message for.
+            Err(NotGiven::QueueFull) => return Ok(not_given(convert::queue_full())),
+            // The realtime part ended, or the front end has a reason this interface has no
+            // message for.
             Err(other) => return Err(Status::unavailable(other.to_string())),
         };
-        // From here the commands are in the queue. A caller that leaves drops this client,
-        // which cancels nothing.
-        loop {
-            match client.next().await {
-                Some(Message::Outcome { id, outcome, period, rejected_command }) if id == of => {
-                    return Ok(Response::new(proto::Outcomes {
-                        is: Some(proto::outcomes::Is::Outcome(convert::outcome(outcome, &machine))),
-                        period,
-                        rejected_command: rejected_command.map(place),
-                    }));
-                }
-                Some(_) => {}
-                None => {
-                    let ended = "the realtime part ended before the outcome was known";
-                    return Err(Status::unavailable(ended));
-                }
-            }
-        }
+        // From here the commands are in the queue: a caller that leaves cancels nothing.
+        let ended = || Status::unavailable("the realtime part ended before the outcome was known");
+        let answer = given.answer().await.ok_or_else(ended)?;
+        Ok(Response::new(convert::outcome(answer, &machine)))
     }
 }
 
@@ -246,7 +196,7 @@ impl Machine for MachineService {
         Ok(Response::new(proto::Welcome { interface_version: version::current().to_owned(), may_command }))
     }
 
-    async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
+    async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcome>, Status> {
         let asked = &request.get_ref().commands;
         // A call with more is refused whole, and its line then names the first ones.
         let named = &asked[..asked.len().min(self.clients.most_commands_together())];
@@ -275,82 +225,67 @@ impl Machine for MachineService {
             return Err(Status::invalid_argument("the call names no target"));
         }
         let targets = self.targets(&asked.targets)?;
-        let client = self.clients.client();
-        let at_most_every = Duration::from_millis(asked.at_most_every_ms.into());
-        for target in targets {
-            client.follow(target, at_most_every);
-        }
+        let followed = self.clients.follow(&targets, Duration::from_millis(asked.at_most_every_ms.into()));
         let description = self.clients.description().clone();
         let ending = self.ending.subscribe();
         // The stream is polled only while its caller reads, so a caller that does not read
-        // leaves this client's messages unread, and the pump disconnects it. The caller that
-        // ends the call drops the stream and with it the client.
-        let told = stream::unfold(Some((client, ending)), move |following| {
+        // leaves its readings unread, and the pump ends them. The caller that ends the call
+        // drops the stream and with it the follow.
+        let told = stream::unfold(Some((followed, ending)), move |following| {
             let description = description.clone();
             async move {
-                let (mut client, mut ending) = following?;
-                loop {
-                    let next = {
-                        let message = pin!(client.next());
-                        let server_ends = pin!(server_is_ending(&mut ending));
-                        match future::select(message, server_ends).await {
-                            Either::Left((message, _)) => message,
-                            Either::Right(((), _)) => {
-                                let ended = Status::unavailable("the server is ending");
-                                return Some((Err(ended), None));
-                            }
-                        }
-                    };
-                    match next {
-                        Some(Message::Reading { target, reading, period }) => {
-                            let told = proto::Told {
-                                target: description.targets[usize::from(target)].name.clone(),
-                                reading: Some(convert::reading(reading)),
-                                period,
-                            };
-                            return Some((Ok(told), Some((client, ending))));
-                        }
-                        // This client gives no command, so no outcome comes for it.
-                        Some(_) => {}
-                        None => {
-                            let ended = "ended by the server: the readings were not read, or the realtime part ended";
-                            return Some((Err(Status::aborted(ended)), None));
+                let (mut followed, mut ending) = following?;
+                let next = {
+                    let told = pin!(followed.next());
+                    let server_ends = pin!(server_is_ending(&mut ending));
+                    match future::select(told, server_ends).await {
+                        Either::Left((told, _)) => told,
+                        Either::Right(((), _)) => {
+                            let ended = Status::unavailable("the server is ending");
+                            return Some((Err(ended), None));
                         }
                     }
-                }
+                };
+                let Some(Told { target, reading, period }) = next else {
+                    let ended = "ended by the server: the readings were not read, or the realtime part ended";
+                    return Some((Err(Status::aborted(ended)), None));
+                };
+                let target = description.targets[usize::from(target)].name.clone();
+                let told = proto::Told { target, reading: Some(convert::reading(reading)), period };
+                Some((Ok(told), Some((followed, ending))))
             }
         });
         Ok(Response::new(Box::pin(told)))
     }
 
-    async fn read_object(&self, request: Request<proto::ObjectRequest>) -> Result<Response<proto::ObjectReply>, Status> {
+    async fn read_object(&self, request: Request<proto::ObjectRequest>) -> Result<Response<proto::DeviceReply>, Status> {
         let of = request.into_inner();
         let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
         let read = Transfer::ReadObject { index, sub };
-        Ok(object_reply(transferred(self.clients.mailbox(), device, read).await))
+        Ok(device_reply(transferred(self.clients.mailbox(), device, read).await))
     }
 
-    async fn write_object(&self, request: Request<proto::ObjectWrite>) -> Result<Response<proto::ObjectReply>, Status> {
+    async fn write_object(&self, request: Request<proto::ObjectWrite>) -> Result<Response<proto::DeviceReply>, Status> {
         commanding(&request)?;
         let of = request.into_inner();
         let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
         let write = Transfer::WriteObject { index, sub, data: of.data };
-        Ok(object_reply(transferred(self.clients.mailbox(), device, write).await))
+        Ok(device_reply(transferred(self.clients.mailbox(), device, write).await))
     }
 
-    async fn read_register(&self, request: Request<proto::RegisterRequest>) -> Result<Response<proto::RegisterReply>, Status> {
+    async fn read_register(&self, request: Request<proto::RegisterRequest>) -> Result<Response<proto::DeviceReply>, Status> {
         let of = request.into_inner();
         let (device, address) = self.register(of.device, of.address)?;
         let bytes = usize::try_from(of.bytes).map_err(|_| Status::invalid_argument("no register is that long"))?;
         let read = Transfer::ReadRegisters { address, bytes };
-        Ok(register_reply(transferred(self.clients.mailbox(), device, read).await))
+        Ok(device_reply(transferred(self.clients.mailbox(), device, read).await))
     }
 
-    async fn write_register(&self, request: Request<proto::RegisterWrite>) -> Result<Response<proto::RegisterReply>, Status> {
+    async fn write_register(&self, request: Request<proto::RegisterWrite>) -> Result<Response<proto::DeviceReply>, Status> {
         commanding(&request)?;
         let of = request.into_inner();
         let (device, address) = self.register(of.device, of.address)?;
         let write = Transfer::WriteRegisters { address, data: of.data };
-        Ok(register_reply(transferred(self.clients.mailbox(), device, write).await))
+        Ok(device_reply(transferred(self.clients.mailbox(), device, write).await))
     }
 }

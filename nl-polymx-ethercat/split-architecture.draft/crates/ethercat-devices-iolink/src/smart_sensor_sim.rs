@@ -31,7 +31,7 @@ impl Kind {
 /// What a simulated sensor channel measures.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Measured {
-    /// A measurement, in the channel's unit.
+    /// A measurement, in the device's own unit.
     Value(f64),
     /// Outside the detection range, below it.
     BelowRange,

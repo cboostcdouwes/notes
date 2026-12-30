@@ -11,8 +11,8 @@ derive_setters.workspace = true
 thiserror.workspace = true
 # The line the pump writes when changes were dropped below it.
 tracing.workspace = true
-# Its channels and its notification only: they work without its runtime.
-tokio = { version = "1", default-features = false, features = ["sync"] }
+# Its channels and its notification, and its timer for a command that waits for room.
+tokio = { version = "1", default-features = false, features = ["sync", "time"] }
 
 [dev-dependencies]
 ethercat-realtime.workspace = true

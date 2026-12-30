@@ -96,10 +96,9 @@ declares.
 - The rule for the iX7NH's safety circuit (GitHub issue #114): Shutdown and no motion bits while its
   safe-torque-off input is open. It follows a measurement on the machine with 0.0.5 on 2026-12-29; the
   test of 2026-12-30 opened the circuit twice under the draft's driver, with the sled at rest. An `Enable` with the
-  circuit open was refused, and one after it closed brought the drive up. Not measured: that the Disable Voltage the
-  draft sends once the stage is off is as harmless with the circuit open as Shutdown.
-- The iX7NH's software limits (0x2400 = 3): a move into them from outside. The sled stands at 0 after homing, 5 mm outside its
-  limits. With the limits on the stoppers it took moves away from both (2026-12-30).
+  circuit open was refused, and one after it closed brought the drive up. The Disable Voltage the
+  draft sends once the stage is off was as harmless as Shutdown the one time it was seen (2026-12-30, third test): sent for 46 s
+  with the circuit open, then a safety reset, and the drive came up on the first `Enable`.
 - That the sled's drive keeps counting through a disable and through safe torque off (`keeps_reference`). The lights
   kept theirs through a safety stop (2026-12-30: `Idle` after the `Enable`); that their height was still right was not measured.
 - The held fault reset with the draft's driver. Verified on the machine with 0.0.5: the lights' drive cleared 50 of 50
@@ -127,11 +126,8 @@ declares.
   where its reference is.
 - Failed homing: whether the drive clears its homing error when the next run starts. The axis waits up to a second for
   that.
-- The code the two drives share (`ethercat-devices-axis/src/axis.rs`, 2026-12-30) has not moved the machine yet. On the two
-  recordings of the machine it answers every command as the drivers before it did. The lights are sent the same; the sled is sent the
-  same in the same order, about a third of it one period earlier. First slowly, with the version now on the machine ready to go back to.
-- No recording holds a followed speed or torque, a drive's supply off and on, or the safety circuit opened in a move. None of
-  these was tried with 0.0.5 either (you, 2026-12-30: no reason to wait with the shared code).
+- A followed speed or torque, and a drive's supply off and on: no recording holds them, and 0.0.5 was not tried with them either. The
+  supply cannot be switched on this machine without unplugging cables (you, 2026-12-30).
 - iX7NH: that Fault Reaction Active is rightly counted as a fault. No test states it.
 
 ### From the review's fixes (2026-12-29), for your decision
@@ -144,13 +140,11 @@ declares.
 
 ## 4. IO-Link and measurements
 
-- **Tried on the machine** (2026-12-30): the ILR1040's six octets have the layout of the model `ILR1040-smart-sensor-profile`, with
-  the scale octet -3, as its manual says. The present decoder, carried over from 0.0.5, gives the count alone, in mm.
-- **Decided, being built** (you, 2026-12-30): one ILR1040 model in millimeters, on the generic profile driver, with the sensor's
-  `quality` added, which 0.0.5's `GetDistance` answers with.
+- **Not run on the machine**: the ILR1040's driver on the generic profile driver (2026-12-30). It decodes the 4841 samples recorded
+  there as the sensor's manual lays them out.
 - **Seen on the machine**: at an object's edge the ILR1040 gives, for 34 to 71 ms, distances beyond anything under it, mostly but
   not always with quality 0.
-- **Not verified**: the value the ILR1040 sends when something is too far; any input mapping on a master but the six-octet one.
+- **Not verified**: the value the ILR1040 sends when something is too far, and its two switching signals, which were off in every sample; any input mapping on a master but the six-octet one.
 - **Not built**: a device's events on the EL6224.
   - The master sets Device Diag (0xF101:0D) when a new message is in its diagnosis history (0x10F3).
     The bit is in a TxPDO the draft does not assign. A message is read by SDO and acknowledged by an SDO

@@ -15,7 +15,7 @@
 //! - the module ships with empty mappings and assignments that count 8 over the two existing
 //!   subindices (the bench unit), and refuses SAFE-OP while an assignment counts more PDOs than
 //!   it has or names an empty one;
-//! - the node IDs in 0x3000:01/02 are [`NODE_IDS`], and the axis switch 0x3001 refuses any other;
+//! - the node IDs in 0x3000:01/02 are [`NODE_IDS`] until a test sets others, and the axis switch 0x3001 refuses any other;
 //! - while the axis switch selects axis 2, an SDO to axis 1's copy of a 0x6000-range object
 //!   reaches axis 2's (manual 5.2.31.2: the switched axis is addressed with the normal object
 //!   set), and axis 2's own copy stays where it is;
@@ -375,6 +375,18 @@ impl SimEcomodul {
         }
     }
 
+    /// Gives the axes other node IDs than [`NODE_IDS`].
+    pub fn set_node_ids(&mut self, ids: [u16; AXES]) {
+        for (sub, id) in (1..).zip(ids) {
+            self.objects.insert((0x3000, sub), id.to_le_bytes().to_vec());
+        }
+        self.objects.insert((0x3001, 0), vec![ids[0] as u8]);
+    }
+
+    fn node_ids(&self) -> [u16; AXES] {
+        [1, 2].map(|sub| self.object(0x3000, sub) as u16)
+    }
+
     /// A module of another variant, which reports `count` axes in 0x3000:00.
     pub fn set_axis_count(&mut self, count: u8) {
         self.objects.insert((0x3000, 0), vec![count]);
@@ -460,7 +472,7 @@ impl SimEcomodul {
     /// The axis the axis switch selects now.
     fn selected(&self) -> usize {
         let node = self.object(0x3001, 0) as u16;
-        NODE_IDS
+        self.node_ids()
             .iter()
             .position(|id| *id == node)
             .expect("the axis switch takes only node IDs")
@@ -518,7 +530,7 @@ impl SimEcomodul {
             (0x608F, 1) => (1..=i32::MAX as u32).contains(&raw),
             (0x2699, 1) => raw <= 16383,
             (0x2699, 2) => raw <= 1023,
-            (0x3001, 0) => NODE_IDS.contains(&(raw as u16)),
+            (0x3001, 0) => self.node_ids().contains(&(raw as u16)),
             _ => true,
         };
         if within { Ok(()) } else { Err(ABORT_RANGE) }

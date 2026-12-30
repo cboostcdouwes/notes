@@ -8,7 +8,7 @@ use ethercat_port::{
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
-    Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, TargetSetup, Capabilities,
+    Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, TargetSetup, Capabilities, described,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroU32;
@@ -314,6 +314,33 @@ fn a_number_held_to_a_quantity_of_an_axis_has_the_limits_the_axis_has_for_it() {
     let beyond = rig.command("WantedSpeed", Value::Number(101));
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
     assert_eq!(rig.command("WantedSpeed", Value::Number(100)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_number_held_to_a_quantity_of_two_axes_has_the_limits_both_have_for_it() {
+    let mut config = Config::new("plain", Duration::from_millis(1));
+    config.device(0, MODEL, Having(&[Positioning]), (), [AXIS, "Second"].map(|axis| Signal::new(axis, ())).into());
+    let wanted = config.virtual_signal("WantedSpeed", 5).client_writable();
+    for (axis, limits) in [(AXIS, Limits::between(1, 100)), ("Second", Limits::between(5, 200))] {
+        let axis = config.axis(axis);
+        config.limit(axis, Quantity::Speed, limits);
+        config.limit_as(wanted, axis, Quantity::Speed);
+    }
+    let description = described(config).unwrap();
+    let held = &description.targets[usize::from(wanted.id())];
+    assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(5, 100)));
+}
+
+#[test]
+fn limits_stated_for_a_setting_of_an_axis_narrow_those_of_the_axis() {
+    let mut config = stating(&[Positioning], &[], &HIGHEST);
+    let speed = config.decimal_output(&setting(MOVE_SPEED));
+    config.limit(speed, Quantity::Value, Limits::between(2, 50));
+    let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+    rig.step();
+    assert_eq!(rig.reading(&setting(MOVE_SPEED)).value, Value::Decimal(Some(50.0)));
+    let beyond = rig.command(&setting(MOVE_SPEED), Value::Decimal(Some(51.0)));
+    assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
 }
 
 #[test]

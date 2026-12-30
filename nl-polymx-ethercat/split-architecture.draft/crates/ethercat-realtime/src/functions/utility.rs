@@ -1,8 +1,6 @@
 //! Function blocks every machine can use, as plain functions that add to a configuration.
 
-use crate::{
-    Axis, AxisReading, Config, Input, Io, Output, Refusal,
-};
+use crate::{Axis, AxisReading, Config, Input, Io, Output, Refusal, SequenceIo};
 use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
     TargetKind, Value, axis_part,
@@ -61,7 +59,7 @@ pub fn held_guard(
     let require: Vec<(Requirement, bool)> = require
         .iter()
         .map(|(signal, level)| {
-            let found = config.targets().iter().find(|target| target.name == *signal);
+            let found = config.targets().find(|target| target.name == *signal);
             let requirement = match found.map(|target| target.writable) {
                 Some(true) => Requirement::Output(config.output(signal)),
                 _ => Requirement::Input(config.input(signal)),
@@ -213,7 +211,7 @@ pub fn collision_protection(
 /// The most speed changes one move can have with [`move_profile`].
 pub const MOVE_PROFILE_CHANGES: usize = 2;
 
-/// The signals of [`move_profile`], as its two functions hold them.
+/// The signals of [`move_profile`], as its functions hold them.
 #[derive(Clone, Copy)]
 struct MoveProfileSignals {
     moved: Axis,
@@ -223,22 +221,6 @@ struct MoveProfileSignals {
     at: [Output<f64>; MOVE_PROFILE_CHANGES],
     speed: [Output<f64>; MOVE_PROFILE_CHANGES],
     failed: Output,
-}
-
-/// The move with speed changes that is under way.
-#[derive(Clone, Copy)]
-struct ProfiledMove {
-    end: f64,
-    /// How many of its changes are made.
-    made: usize,
-    increasing: bool,
-    /// What the axis's speed setting held when the move was given: written back when it ends.
-    speed_before: f64,
-    /// The axis was held in the period before.
-    held: bool,
-    /// The move was resumed, and the drive has yet to take it: a change the axis braked past
-    /// is given again every period until the drive does.
-    resuming: bool,
 }
 
 /// A move of an axis that changes its speed at positions on its way, without stopping: when
@@ -298,46 +280,28 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     config.on_command(name, move |io, command| {
         signals.on_command(io, command.target, command.value, &mut written)
     });
-    let mut under_way: Option<ProfiledMove> = None;
-    let mut homing_since_failed = false;
-    config.on_cycle(name, move |io| {
-        signals.take_back_failed_once_homed(io, &mut homing_since_failed);
-        let armed = signals.armed(io);
-        if armed == 0 {
-            under_way = None;
-            return;
+    config.sequence(name, async move |io| {
+        loop {
+            io.until(|io| io.read(signals.failed)).await;
+            signals.homed(&io).await;
+            io.set(signals.failed, false);
         }
-        // Nothing is decided on a reading no exchange carried.
-        let Some(axis) = io.read(signals.moved) else {
-            return;
-        };
-        // A stop, a fault, the power stage going off and the end of the move end the changes;
-        // so does a count that no move followed in its period.
-        let moving_to = axis.target.filter(|_| axis.state == AxisState::Moving || axis.held);
-        let run = match (under_way, moving_to) {
-            (Some(run), Some(end)) if run.end == end => run,
-            (None, Some(end)) => ProfiledMove {
-                end,
-                made: 0,
-                increasing: end > axis.position,
-                speed_before: io.read(signals.move_speed),
-                held: false,
-                resuming: false,
-            },
-            (run, _) => {
-                signals.end(io, run);
-                under_way = None;
-                return;
-            }
-        };
-        match signals.step(io, run, armed, &axis) {
-            Ok(run) => under_way = Some(run),
-            Err(()) => {
+    });
+    config.sequence(name, async move |io| {
+        loop {
+            io.until(|io| signals.armed(io) > 0).await;
+            let speed_before = io.read(signals.move_speed);
+            if signals.make_changes(&io).await.is_err() {
                 io.stop(signals.moved);
                 io.set(signals.failed, true);
-                signals.end(io, Some(run));
-                under_way = None;
             }
+            // The changes were for that move. A loss of control has already undone all of it.
+            if signals.armed(&io) > 0 {
+                signals.count_none(&io);
+                // What it held was within its limits.
+                let _ = io.set(signals.move_speed, speed_before);
+            }
+            io.next_cycle().await;
         }
     });
 }
@@ -348,17 +312,16 @@ impl MoveProfileSignals {
         usize::try_from(io.read(self.count)).unwrap_or(0).min(MOVE_PROFILE_CHANGES)
     }
 
-    /// Clears `failed` when a homing that ran since it was raised, which `homing_since` tells
-    /// from period to period, has ended with the axis at its reference. One that was stopped or
+    /// Returns once the axis stands at its reference after a homing. One that was stopped or
     /// failed leaves the axis without it.
-    fn take_back_failed_once_homed(&self, io: &Io, homing_since: &mut bool) {
-        let Some(axis) = io.read(self.moved).filter(|_| io.read(self.failed)) else {
-            return;
-        };
-        if axis.state == AxisState::Homing {
-            *homing_since = true;
-        } else if std::mem::take(homing_since) && axis.state == AxisState::Idle {
-            io.set(self.failed, false);
+    async fn homed(&self, io: &SequenceIo) {
+        let state = |io: &Io| io.read(self.moved).map(|axis| axis.state);
+        loop {
+            io.until(|io| state(io) == Some(AxisState::Homing)).await;
+            io.until(|io| state(io).is_some_and(|state| state != AxisState::Homing)).await;
+            if state(io) == Some(AxisState::Idle) {
+                return;
+            }
         }
     }
 
@@ -378,74 +341,58 @@ impl MoveProfileSignals {
         }) && start != end
     }
 
-    /// The changes are over: none is armed, and the axis's speed setting holds what it held
-    /// before the move, where one was under way.
-    fn end(&self, io: &Io, run: Option<ProfiledMove>) {
-        self.count_none(io);
-        if let Some(run) = run {
-            // What it held was within its limits.
-            let _ = io.set(self.move_speed, run.speed_before);
-        }
-    }
-
     fn count_none(&self, io: &Io) {
         io.set(self.count, 0).expect("the count's limits start at 0");
     }
 
-    /// One period of a move with changes: the move as it is after it, or that a change could
-    /// not be made.
-    fn step(
-        &self,
-        io: &Io,
-        mut run: ProfiledMove,
-        armed: usize,
-        axis: &AxisReading<f64>,
-    ) -> Result<ProfiledMove, ()> {
-        if axis.held {
-            run.held = true;
-            return Ok(run);
-        }
-        let passed = |position: f64| match run.increasing {
-            true => axis.position >= position,
-            false => axis.position <= position,
+    /// The axis while it moves or is held in a move, or `None` once it does neither: a stop, a
+    /// fault, the power stage going off and the end of the move all end it. Nothing is decided
+    /// on a reading no exchange carried: it waits for the next.
+    async fn on_its_way(&self, io: &SequenceIo) -> Option<AxisReading<f64>> {
+        io.until(|io| io.read(self.moved).is_some()).await;
+        io.read(self.moved).filter(|axis| axis.state == AxisState::Moving || axis.held)
+    }
+
+    /// Makes the armed changes of the move that was just given, and returns when that move is
+    /// over, or with an error once a change could not be made. Without a move there is nothing
+    /// to do: no move followed the count in its period.
+    async fn make_changes(&self, io: &SequenceIo) -> Result<(), ()> {
+        let Some(end) = self.on_its_way(io).await.and_then(|axis| axis.target) else {
+            return Ok(());
         };
-        if std::mem::take(&mut run.held) {
-            run.resuming = true;
-            // Of the changes the axis braked past, the last one counts.
-            while run.made + 1 < armed && passed(io.read(self.at[run.made + 1])) {
-                run.made += 1;
+        let increasing = end > io.read(self.at[0]);
+        let mut made = 0;
+        // The move was resumed, and the drive has yet to take it.
+        let mut resuming = false;
+        while let Some(axis) = self.on_its_way(io).await
+            && axis.target == Some(end)
+        {
+            let passed = |position: f64| match increasing {
+                true => axis.position >= position,
+                false => axis.position <= position,
+            };
+            let ahead = self.at[..self.armed(io)].iter().skip(made);
+            let due = ahead.filter(|at| passed(io.read(**at))).count();
+            if axis.held {
+                resuming = true;
+            } else if due == 0 {
+                resuming = false;
+            } else if passed(end) || (due > 1 && !resuming) {
+                return Err(());
+            } else {
+                // Of the changes the axis braked past, the last one counts.
+                io.set(self.move_speed, io.read(self.speed[made + due - 1])).map_err(|_| ())?;
+                let same_move = AxisCommand::MoveTo { position: end, direction: None };
+                match io.set(self.moved, same_move) {
+                    Ok(()) => (made, resuming) = (made + due, false),
+                    Err(Reason::Axis(AxisRefusal::Busy)) if resuming => {}
+                    // Also where the drive has not yet taken the move before.
+                    Err(_) => return Err(()),
+                }
             }
+            io.next_cycle().await;
         }
-        if run.made == armed {
-            return Ok(run);
-        }
-        if passed(run.end) {
-            return Err(());
-        }
-        if !passed(io.read(self.at[run.made])) {
-            run.resuming = false;
-            return Ok(run);
-        }
-        let next_is_due_too = run.made + 1 < armed && passed(io.read(self.at[run.made + 1]));
-        if next_is_due_too {
-            return Err(());
-        }
-        io.set(self.move_speed, io.read(self.speed[run.made])).map_err(|_| ())?;
-        let same_move = AxisCommand::MoveTo {
-            position: run.end,
-            direction: None,
-        };
-        match io.set(self.moved, same_move) {
-            Ok(()) => {
-                run.made += 1;
-                run.resuming = false;
-                Ok(run)
-            }
-            // The drive has yet to take the resumed move.
-            Err(Reason::Axis(AxisRefusal::Busy)) if run.resuming => Ok(run),
-            // Also where the drive has not yet taken the move before.
-            Err(_) => Err(()),
-        }
+        Ok(())
     }
 
     fn on_command(
@@ -577,7 +524,7 @@ pub fn fallback(
     let mut held = Vec::new();
     let mut supervised = Vec::new();
     for (output, to) in outputs {
-        let declared = config.targets().iter().find(|target| target.name == *output);
+        let declared = config.targets().find(|target| target.name == *output);
         match (declared.filter(|target| target.writable).map(|target| target.kind), *to) {
             (Some(TargetKind::Digital), FallbackTo::Level(_) | FallbackTo::Hold) => {
                 let level = match to {

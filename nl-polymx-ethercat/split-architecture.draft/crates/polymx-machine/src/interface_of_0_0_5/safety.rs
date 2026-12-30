@@ -5,7 +5,7 @@ use super::on_change::{Changes, on_change, readings};
 use super::proto::safety::safety_server::Safety;
 use super::proto::safety::{Block, Blocks, Empty, StopRecord};
 use crate::at_stop;
-use ethercat_frontend::{Clients, Message};
+use ethercat_frontend::Clients;
 use ethercat_machine_file::Machine;
 use ethercat_port::{BlockStatus, Description, Reading, TargetId, TargetKind, Value, bus_target};
 use futures_util::stream;
@@ -43,13 +43,11 @@ pub(super) struct SafetyController {
 /// latched then, and that is no stop 0.0.5 records.
 fn stops(clients: &Clients, stop: TargetId, latched: Vec<TargetId>) -> watch::Receiver<Option<LatestStop>> {
     let (latest, receiver) = watch::channel(None::<LatestStop>);
-    let mut client = clients.client();
-    client.follow(stop, Duration::ZERO);
+    let mut levels = clients.follow(&[stop], Duration::ZERO);
     let clients = clients.clone();
     let counting = move || {
-        while let Some(message) = client.next_blocking() {
-            let Message::Reading { reading, .. } = message else { continue };
-            if !level(&reading) {
+        while let Some(told) = levels.next_blocking() {
+            if !level(&told.reading) {
                 continue;
             }
             let (_, latched) = readings(&clients, &latched);

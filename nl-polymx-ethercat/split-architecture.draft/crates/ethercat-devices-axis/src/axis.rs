@@ -255,7 +255,7 @@ impl Axis {
     /// One command: taken, or refused with why. `rates` come with a move.
     pub fn command(&mut self, command: DriveCommand, rates: Option<MoveRates>) -> Result<(), Reason> {
         let motion = match command {
-            DriveCommand::Enable => return self.enable().map_err(Reason::Axis),
+            DriveCommand::Enable => return Ok(self.enable()?),
             DriveCommand::Disable => {
                 self.switch_off();
                 return Ok(());
@@ -264,33 +264,33 @@ impl Axis {
                 self.stop();
                 return Ok(());
             }
-            DriveCommand::ResetFault => return self.reset_fault().map_err(Reason::Axis),
-            DriveCommand::Hold => return self.hold().map_err(Reason::Axis),
-            DriveCommand::Resume => return self.resume().map_err(Reason::Axis),
+            DriveCommand::ResetFault => return Ok(self.reset_fault()?),
+            DriveCommand::Hold => return Ok(self.hold()?),
+            DriveCommand::Resume => return Ok(self.resume()?),
             DriveCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
             DriveCommand::Home => {
-                self.powered().map_err(Reason::Axis)?;
+                self.powered()?;
                 Motion::Home
             }
             DriveCommand::MoveTo { position, .. } => {
-                self.ready().map_err(Reason::Axis)?;
+                self.ready()?;
                 Motion::Move(self.a_move(position, rates.ok_or(Reason::NoSuchCommand)?)?)
             }
             DriveCommand::Speed { speed } => {
-                self.ready().map_err(Reason::Axis)?;
+                self.ready()?;
                 let within = speed.unsigned_abs() <= self.model.highest_speed;
                 let steps = within.then(|| speed.checked_mul(self.model.speed_steps as i32)).flatten();
                 Motion::Speed(steps.ok_or(Reason::OutOfRange)?)
             }
             DriveCommand::Torque { torque } => {
-                self.ready().map_err(Reason::Axis)?;
+                self.ready()?;
                 let rated = self.stated.rated_torque.ok_or(Reason::NoSuchCommand)?;
                 let steps = i16::try_from(i64::from(torque) * i64::from(rated) / 1000).ok();
                 let within = |steps: &i16| steps.unsigned_abs() <= self.model.highest_torque.unsigned_abs();
                 Motion::Torque(steps.filter(within).ok_or(Reason::OutOfRange)?)
             }
         };
-        self.start(motion).map_err(Reason::Axis)
+        Ok(self.start(motion)?)
     }
 
     fn a_move(&self, position: i32, rates: MoveRates) -> Result<Move, Reason> {

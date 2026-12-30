@@ -11,7 +11,7 @@
 - [x] Decided (user, 2026-12-30): record the drives' images and commands for the [check of the one axis state machine](split-architecture.simplifications.md)
 - [ ] Choose from the [libraries for the draft](split-architecture.libraries.md) (2026-12-30): two worth taking, about 100 lines
 - [x] First test of the draft on the machine (2026-12-30; [log](machine-test-2026-12-30/)); its nine points worked off, see the rounds file's end
-- [ ] Second test on the machine (2026-12-30, [logs](machine-test-2026-12-30-second-test/), results at the rounds file's end); left: a drive's supply off and on
+- [x] Second test on the machine (2026-12-30, [logs](machine-test-2026-12-30-second-test/), results at the rounds file's end)
 - [x] The new end of homing tried on the machine (2026-12-30): 143 of 143 moves taken, the bit cleared 9 times; logs and recordings in [the second test](machine-test-2026-12-30-second-test/)
 - [ ] After the refactor's pull requests, in one of its own (user, 2026-12-30): `zero_speed_um_s` 2000 in place of 100 in 0.0.5's `light-lift.toml` (tried on the machine, 2026-12-30: 9.4 s from 40 mm, was 23.6 s by calculation)
 - [ ] Decide: 0.0.5 has the same fault without a deadline, the first move after a homing never starts (8 of 64 with its order of commands, 2026-12-30); repair it there, or leave it to the new server
@@ -20,7 +20,9 @@
 - [x] A test run with the bus recorder on, with a hold and a resume of the sled (2026-12-30, [recording](machine-test-2026-12-30-second-test/recordings/)); copy the longer one after the last machine test
 - [x] Port the prototype of the one axis state machine to the current draft (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
 - [x] The shared axis driver merged into the draft (2026-12-30), with tests added for the rules that lost theirs with the old drivers
-- [ ] Third machine test (2026-12-30, run by the session on the abstractions, [scripts](machine-test-2026-12-30-third-test/steps/)): the shared axis driver moves the machine for the first time; the present version ready to go back to
+- [x] Third machine test (2026-12-30, run by the session on the abstractions, [results](machine-test-2026-12-30-third-test/results.md)): the shared axis driver, the safety circuit opened in a move, 0.0.5's client and a killed server passed; a drive's supply off and on is not possible without unplugging
+- [x] 0.0.5 runs on the machine again (2026-12-30, 17:05 UTC, with the user's yes); 0x2400 of the sled's drive set to 0 first, as in the [deploy README](split-architecture.draft/crates/polymx-machine/deploy/README.md)
+- [ ] Decide: a command through 0.0.5's interface gets a line in the server's log as every other command does. Now only outputs do; for the sled and the lift the log tells the change of state (`interface_of_0_0_5/commands.rs`, `commanded`; the deploy README says every command is in the log). After the interface changes, which touch the same code
 - [ ] Conversions a machine writes itself and a scale by points, on top of "One kind of number" and before "Machine file read directly" (user, 2026-12-30; built by the session that wrote the simplifications)
 - [x] Replay the machine's recording with the ported axis driver (2026-12-30, [result](split-architecture.simplifications.md))
 - [x] Port the new end of homing to the shared axis driver (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
@@ -29,14 +31,22 @@
 - [x] User, with the split session: decide per idea what it changes in `machine.proto` and `ethercat-port` ([table](split-architecture.simplifications.md)), before it is merged; "Machine file read directly" is accepted (2026-12-30)
 - [x] User: the messages of the single `Outcome` and the sentence per refusal in the port are accepted (2026-12-30)
 - [ ] User: decide N7 (`bus.in_control` as a number with the cause, `State.control_loss` gone) and N10 (no `#[non_exhaustive]` on the port's enums, the lists gone)
-- [ ] Build what was decided on the interfaces: N3 out, N9's three functions to `ethercat-server`, a comment on `Follow` that tells when no change is missed
+- [x] Built what was decided on the interfaces (2026-12-30): one `Outcome` with the rejection's sentence, `DeviceReply`, N3 out, N9's three functions in `ethercat-server`, a comment on `Follow` that tells when no change is missed
 - [x] User: the [changes made in the two interfaces](interface-changes.md) since 2026-12-24 are decided but for N7 and N10 (2026-12-30)
-- [ ] Simulated ECOMODUL: keep Homing Attained high for some periods after the mode change, as the drive does, with a test that a move is taken in that time
-- [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30, after the machine test
+- [ ] Merge three patches approved by the user on 2026-12-30, from the [evidence](split-architecture.evidence/): `simulated-lights-keep-homing-attained`, `five-driver-tests` (replaces `four-driver-tests`), `libraries-for-drawing-and-registers` (its register access is only compiled: start once on the bench)
+- [ ] User: `axis-and-beckhoff-tests-always-run.patch`: `cargo test -p` on either crate leaves test files out without a word, since they state `required-features`
+- [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30. In: one record per target, a call has an answer, one outcome (2026-12-30)
+- [ ] `Config::limit_as` on a device's signal is silently ignored (`ethercat-realtime/src/start/config.rs`, `limit_as`): the author thinks the limit holds. Proposed to the user: a configuration error at the start
 - [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 (the recorder as decided there); conditions in the [report](split-architecture.simplifications.md)
 - [ ] Recorder: put the recording of the drives and its replay in a third pull request of their own; remove the recording of the ring and its comparison once the simulated and the real ring no longer need comparing
 - [ ] Conversion of a number with an offset or a calibration curve, for the light bars (user, 2026-12-30); prototype of one `Conversion<T>` in a scratch copy once "One kind of number" is merged ([report](split-architecture.simplifications.md))
-- [ ] User: decide on the sections "Found last", "Maybe" and "Tests" of that report
+- [ ] Put 0.0.5's interface in a crate of its own, approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Found last"); after "One kind of number", by moving the files in the draft
+- [x] Merged (2026-12-30): the test that the simulated drives answer the recorded start-up ([patch](split-architecture.evidence/simulated-drives-answer-the-recorded-start-up.patch)), before "One CoE module" and the shared object dictionary
+- [ ] Merge the shared object dictionary for the simulated drives, approved by the user on 2026-12-30 on two conditions ([report](split-architecture.simplifications.md), "Found last"). The first condition is built here, after "One CoE module" and "One simulated CiA 402 drive"; suggested by the session on the simplifications: a device's own rule for an object is asked before the standard's check (`coe_sim.rs`, `Objects::check`) and answers take, refuse with a code, or as the standard says
+- [x] `move_profile` as a sequence is merged (2026-12-30), with tests for the five faults nothing noticed
+- [ ] A slow move of the sled with speed changes, one of them with a hold, on the machine with the draft: `move_profile` was rewritten since it last ran there
+- [ ] Merge the stock server that runs any machine file, and one log task for dropped changes and missed deadlines, approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Maybe")
+- [ ] User: decide on the section "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
 - [x] Draft's real bus: working-counter check before the rig (`TODO` in
@@ -94,7 +104,7 @@
 - [ ] Decide whether PolyMX's file states a display group for the 49 targets without one (`Sled`, distance sensors, safety blocks, function block signals)
 - [ ] Decide: point 4 of the debug interface's list (a function block's signals and the name in a refusal); the stale reading (1) is dropped, the condition marker (2) waits
 - [x] The flipper and sled protection rule as the function block type `collision_protection`, with a bypass (2026-12-28)
-- [ ] Confirm PolyMX's stretch for it: partly under from 506 to 1204 mm (provisional)
+- [x] PolyMX's stretch for it, partly under from 506 to 1204 mm, tested by the user (2026-12-30: "The current flipper limits are good, I tested them.")
 - [x] `serve` no longer hangs at its end; a scale's direction is the sign of `device`; the fallback block checks its values at the start (2026-12-24) (function block types and the fallback block in the file; queue sizes, client limits and display groups; `clap`, `main` and `run`)
 - [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
 - [x] The scale as one conversion for every numeric target, in a module of its own; `unit`, `scale`, `limits` in the machine file (2026-12-24)
@@ -199,7 +209,7 @@
 - [x] PolyMX's drawing moved to `polymx-machine/polymx-schematic.svg` (2026-12-28)
 - [ ] Where in a machine's release its drawing lies is not laid down
 - [ ] Your decisions on `open-points.proposals.md` (14 points, checked by the explanation session) and `first-step-call-map.proposal.md` (being written, not yet checked)
-- [ ] Before the switch: `nl-polymx-automated-qc/flexcompose.release.yaml` asks for `slide_speed_mm_s:=1239`, above the sled's maximum of 1000 mm/s; the new server rejects it where 0.0.5 lowers it (you, 2026-12-28: "Reject")
+- [ ] Before the switch: `nl-polymx-automated-qc/flexcompose.release.yaml` asks for `slide_speed_mm_s:=1239`, above the sled's maximum of 1000 mm/s; the new server rejects it where 0.0.5 lowers it (you, 2026-12-28: "Reject"). Decided (you, 2026-12-30): lower it to 1000 there, in a workspace of that repository
 - [ ] Open, from the bench (2026-12-28): the ring never recovers after a lost frame (EtherCrab's io_uring loop waits without a time limit); an expired output watchdog goes unnoticed; whether outputs retake their last level after a recovery
 - [ ] Walk-through of 2026-12-28 answered (51 answers in `device-support-growth.rounds.md`); builds queued from it: pinned 0.0.5 config, disable during a move as a key, software limits switched on, `keeps_reference` on the iX7NH, out-of-range direction, last-period wake and exchange times, protection's refusal text; then display groups, refusal by name, which command was rejected, lost-events log line, `--describe` as a feature, register access, the lift's offset and settings, per-mille lights, panel Esc and fullscreen; then the Python client
 - [x] The *Decision* of `device-support-growth.md` is reviewed (you, 2026-12-28)
@@ -209,7 +219,8 @@
 - [x] Proper logging for the refactor (you, 2026-12-28): conditions, axis states, outputs, what function blocks state, and commands (2026-12-30)
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
 - [x] `ILR1040-smart-sensor-profile` tried on the bytes of the machine's three sensors (2026-12-30, end of the [rounds file](device-support-growth.rounds.md))
-- [ ] One ILR1040 model in millimeters, on the generic profile driver, with the `quality` added (user, 2026-12-30); being built
+- [x] One ILR1040 model in millimeters, on the generic profile driver, with the `quality` added (user, 2026-12-30; built the same day)
+- [ ] Two tests wait for a distance without a time limit, so a wrong one hangs the suite in place of failing it (`polymx-machine/tests/interface_of_0_0_5.rs`, the loops around `distance`); before CI runs them
 - [x] The distance sensors covered while their bytes were read (2026-12-30): too near and no measurement decoded right, too far not seen
 - [ ] Review: extra gRPC services and the whole 0.0.5 layer, with the draft ([as built](first-step-call-map.proposal.md#8-as-built-2026-12-29))
 - [x] Which `io.proto` the 0.0.5 layer serves: that of `deploy/test-machine` (you, 2026-12-29)
@@ -240,7 +251,7 @@
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
 - [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
-- [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003); the machine's sensors give the draft's (2026-12-30)
+- [x] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003); the machine's sensors give the draft's (2026-12-30)
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
 - [x] An axis whose stop was not taken accepts a disable, also where disables are refused while moving (built with the fallback, 2026-12-30)
 - [x] The 0.0.5 layer ends its sessions when control is lost (2026-12-30)

@@ -1,8 +1,8 @@
 //! A configuration's drivers without a ring and without a cycle: for a program that gives them
 //! calls it has from elsewhere, such as a recording.
 
-use super::{Checked, StartError, checked};
-use crate::cycle::io::Target;
+use super::{StartError, settled};
+use crate::cycle::target::Target;
 use crate::device::{Device, DeviceIo, DeviceSlot, Local, Moment, MoveRates, SdoAccess, Startup};
 use crate::runtime::device_mail::{DeviceMail, DeviceMailEnd, SdoError, device_mail};
 use crate::start::config::Config;
@@ -26,12 +26,12 @@ struct DriverAlone {
 
 /// The drivers of `config` as every set-up of the ring gets them.
 pub fn drivers_alone(config: Config) -> Result<DriversAlone, StartError> {
-    let Checked { declared, kept, .. } = checked(config)?;
-    let (mail, asked) = device_mail(declared.devices.len(), MailboxWake::default());
+    let Config { devices, targets, .. } = settled(config)?;
+    let (mail, asked) = device_mail(devices.len(), MailboxWake::default());
     let alone = |slot: DeviceSlot| DriverAlone { configured: slot.device.clone(), slot };
     Ok(DriversAlone {
-        drivers: declared.devices.into_iter().map(alone).collect(),
-        targets: kept,
+        drivers: devices.into_iter().map(alone).collect(),
+        targets,
         mail,
         asked,
     })

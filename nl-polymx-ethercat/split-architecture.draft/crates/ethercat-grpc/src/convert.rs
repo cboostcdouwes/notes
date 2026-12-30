@@ -5,6 +5,7 @@
 //! the server knows more than its interface says.
 
 use crate::proto;
+use ethercat_frontend::{Answer, NotGiven, block_name, explanation};
 use ethercat_port as port;
 
 /// `display_group` gives the group a target is shown in, by its place in the description.
@@ -178,32 +179,49 @@ fn axis_command(of: port::AxisCommand) -> proto::AxisCommand {
     proto::AxisCommand { is: Some(is) }
 }
 
-/// `machine` is the description of the machine the outcome is of.
-pub(crate) fn outcome(of: port::Outcome, machine: &port::Description) -> proto::Outcome {
-    use proto::outcome::Is;
-    let is = match of {
-        port::Outcome::Applied => Is::Applied(proto::Nothing {}),
-        port::Outcome::Rejected(reason) => Is::Rejected(rejection(reason, machine)),
+/// What came of commands that were given. `machine` is the description of the machine the
+/// answer is of.
+pub(crate) fn outcome(of: Answer, machine: &port::Description) -> proto::Outcome {
+    let rejection = match of.outcome {
+        port::Outcome::Applied => None,
+        port::Outcome::Rejected(reason) => Some(rejection(reason, of.rejected_command, machine)),
     };
-    proto::Outcome { is: Some(is) }
+    proto::Outcome { period: Some(of.period), rejection }
 }
 
-/// A refusal names its function block as `machine` does: the port has the block's place among
-/// the machine's function blocks, a client the name.
-pub(crate) fn rejection(reason: port::Reason, machine: &port::Description) -> proto::Rejection {
+/// The outcome of commands that were not given to the machine.
+pub(crate) fn not_given(rejection: proto::Rejection) -> proto::Outcome {
+    proto::Outcome { period: None, rejection: Some(rejection) }
+}
+
+/// The rejection of a whole call that found no room in the command queue.
+pub(crate) fn queue_full() -> proto::Rejection {
+    proto::Rejection {
+        why: Some(proto::rejection::Why::Reason(proto::Reason::QueueFull.into())),
+        explanation: NotGiven::QueueFull.to_string(),
+        command: None,
+    }
+}
+
+/// `command` is the place in the call of the command the rejection is for. A refusal names its
+/// function block as `machine` does: the port has the block's place among the machine's
+/// function blocks, a client the name.
+pub(crate) fn rejection(
+    reason: port::Reason,
+    command: Option<usize>,
+    machine: &port::Description,
+) -> proto::Rejection {
     use proto::rejection::Why;
     let plain = |reason: proto::Reason| Why::Reason(reason.into());
-    let refused = |function: port::FunctionId, why: &str| {
-        let named = machine.functions.get(usize::from(function));
+    let refused = |function: port::FunctionId| {
         Why::Refused(proto::Refusal {
-            // A place the machine has no block at is told as the place.
-            function_block: named.map_or_else(|| function.to_string(), |block| block.name.clone()),
-            why: why.to_owned(),
+            function_block: block_name(function, machine),
+            why: reason.to_string(),
         })
     };
     let not_reached = |cause: proto::NotReached| Why::NotReached(cause.into());
     let why = match reason {
-        port::Reason::Refused { function, why } => refused(function, why),
+        port::Reason::Refused { function, .. } => refused(function),
         port::Reason::DevicesNotReached(cause) => match cause {
             port::NotReached::RingMismatch => not_reached(proto::NotReached::RingMismatch),
             port::NotReached::NoExchangeYet => not_reached(proto::NotReached::NoExchangeYet),
@@ -211,9 +229,7 @@ pub(crate) fn rejection(reason: port::Reason, machine: &port::Description) -> pr
             port::NotReached::DevicesMissing => not_reached(proto::NotReached::DevicesMissing),
             port::NotReached::ServerLate => not_reached(proto::NotReached::ServerLate),
             port::NotReached::ServerEnds => not_reached(proto::NotReached::ServerEnds),
-            port::NotReached::AskedFor(function) => {
-                refused(function, "it holds the machine in its start state")
-            }
+            port::NotReached::AskedFor(function) => refused(function),
         },
         port::Reason::EarlierOfGroupRejected => plain(proto::Reason::EarlierOfGroupRejected),
         port::Reason::UnknownTarget => plain(proto::Reason::UnknownTarget),
@@ -225,7 +241,12 @@ pub(crate) fn rejection(reason: port::Reason, machine: &port::Description) -> pr
         port::Reason::Device(why) => Why::Device(why.to_owned()),
         _ => plain(proto::Reason::Unspecified),
     };
-    proto::Rejection { why: Some(why) }
+    proto::Rejection {
+        why: Some(why),
+        explanation: explanation(reason, machine),
+        // No call holds more commands than the number has room for.
+        command: command.map(|place| u32::try_from(place).unwrap_or(u32::MAX)),
+    }
 }
 
 fn axis_refusal(of: port::AxisRefusal) -> proto::AxisRefusal {
@@ -341,7 +362,7 @@ mod tests {
         }
         let unspecified = proto::rejection::Why::Reason(proto::Reason::Unspecified.into());
         for of in port::Reason::ONE_OF_EACH {
-            assert_ne!(rejection(of, &machine_with_blocks(&[])).why, Some(unspecified.clone()), "{of:?}");
+            assert_ne!(rejection(of, None, &machine_with_blocks(&[])).why, Some(unspecified.clone()), "{of:?}");
         }
     }
 
@@ -360,13 +381,16 @@ mod tests {
         }
     }
 
-    /// The function block a client is told refused, for a refusal by the block at `place`.
-    fn block_told(place: port::FunctionId, machine: &port::Description) -> String {
-        let refused = port::Reason::Refused { function: place, why: "not now" };
-        match rejection(refused, machine).why {
+    /// The function block a client is told rejected a command, for this reason.
+    fn block_told(reason: port::Reason, machine: &port::Description) -> String {
+        match rejection(reason, None, machine).why {
             Some(proto::rejection::Why::Refused(refusal)) => refusal.function_block,
             other => panic!("not a refusal: {other:?}"),
         }
+    }
+
+    fn refused_by(place: port::FunctionId) -> port::Reason {
+        port::Reason::Refused { function: place, why: "not now" }
     }
 
     #[test]
@@ -374,14 +398,27 @@ mod tests {
         let blocks = ["Interlock", "Guard"];
         let machine = machine_with_blocks(&blocks);
         for (place, block) in blocks.iter().enumerate() {
-            assert_eq!(block_told(place as port::FunctionId, &machine), *block);
+            let place = place as port::FunctionId;
+            assert_eq!(block_told(refused_by(place), &machine), *block);
+            let held_in_the_start_state = port::NotReached::AskedFor(place);
+            assert_eq!(block_told(port::Reason::DevicesNotReached(held_in_the_start_state), &machine), *block);
+        }
+    }
+
+    #[test]
+    fn a_rejection_is_explained_by_the_sentence_of_the_reason_it_carries() {
+        let axis = port::AxisRefusal::ALL.iter().map(|refusal| port::Reason::Axis(*refusal));
+        let not_reached = port::NotReached::ONE_OF_EACH.into_iter().map(port::Reason::DevicesNotReached);
+        for reason in port::Reason::ONE_OF_EACH.into_iter().chain(axis).chain(not_reached) {
+            let told = rejection(reason, None, &machine_with_blocks(&["Interlock", "Guard"]));
+            assert!(told.explanation.ends_with(&reason.to_string()), "{reason:?}: {}", told.explanation);
         }
     }
 
     #[test]
     fn a_refusal_by_a_block_the_machine_does_not_describe_tells_the_blocks_place() {
         let machine = machine_with_blocks(&["Interlock"]);
-        assert_eq!(block_told(7, &machine), "7");
+        assert_eq!(block_told(refused_by(7), &machine), "7");
     }
 
     /// The state a client is given for a safety block that reports this number.

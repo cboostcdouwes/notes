@@ -111,16 +111,11 @@ impl FrontTarget for LightLift {
     fn info(&self, machine: &Description) -> TargetInfo {
         let first = machine.targets.get(usize::from(self.lights[0]));
         TargetInfo {
-            name: LIGHT_LIFT.into(),
-            kind: TargetKind::Axis,
             writable: true,
-            origin: Origin::Virtual,
-            device: None,
             features: vec![AxisFeature::Positioning],
             limits: vec![(Quantity::Position, self.travel(machine))],
             unit: first.and_then(|light| light.unit.clone()),
-            fault_codes: &[],
-            part_of: None,
+            ..TargetInfo::new(LIGHT_LIFT, TargetKind::Axis)
         }
     }
 
@@ -201,16 +196,10 @@ impl FrontTarget for LightLiftHeight {
     fn info(&self, machine: &Description) -> TargetInfo {
         let first = machine.targets.get(usize::from(self.first_position));
         TargetInfo {
-            name: format!("{LIGHT_LIFT}.{}", axis_part::POSITION),
-            kind: TargetKind::Decimal,
-            writable: false,
-            origin: Origin::Virtual,
-            device: None,
-            features: Vec::new(),
             limits: vec![(Quantity::Value, travel(self.lights, self.second_higher_by, machine))],
             unit: first.and_then(|position| position.unit.clone()),
-            fault_codes: &[],
             part_of: Some(self.lift),
+            ..TargetInfo::new(format!("{LIGHT_LIFT}.{}", axis_part::POSITION), TargetKind::Decimal)
         }
     }
 

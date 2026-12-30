@@ -4,7 +4,7 @@
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::smart_sensor::{
-    Input, Measured, Output, ProfileSensor, SimProfileSensor,
+    Input, Measured, MeasurementUnit, Output, ProfileSensor, SimProfileSensor,
 };
 use ethercat_devices_iolink::SimIoLinkSensor;
 use ethercat_machine_file::Families;
@@ -28,7 +28,7 @@ const SENSOR: ProfileSensor = ProfileSensor {
     input: Input::Pdi32Msdc32_1,
     output: Some(Output::Pdo8Bool1),
     uncertainty: true,
-    units: &["mm"],
+    units: &[MeasurementUnit { name: "mm", power_from_device_unit: 0 }],
 };
 
 fn families(sensor: ProfileSensor) -> Families {
@@ -111,7 +111,7 @@ fn a_measurements_unit_is_the_one_stated_for_the_sensor() {
     let rig = started();
     let description = &rig.port.description;
     let target = description.target("LevelA").unwrap();
-    assert_eq!(description.targets[usize::from(target)].unit.as_deref(), Some(SENSOR.units[0]));
+    assert_eq!(description.targets[usize::from(target)].unit.as_deref(), Some(SENSOR.units[0].name));
 }
 
 #[test]

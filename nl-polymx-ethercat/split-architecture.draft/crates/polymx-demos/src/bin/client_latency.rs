@@ -11,7 +11,7 @@
 
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::proto::machine_client::MachineClient;
-use ethercat_grpc::proto::{self, outcome, outcomes, value};
+use ethercat_grpc::proto::{self, value};
 use ethercat_grpc::{ExtraServices, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target;
 use ethercat_machine_file::Machine;
@@ -184,9 +184,9 @@ async fn give_commands(
                 async { (follow.message().await, given.elapsed()) },
             )
         };
-        let ((outcomes, outcome), (told, effect)) =
+        let ((answer, outcome), (told, effect)) =
             tokio::time::timeout(ANSWERED_WITHIN, answers).await?;
-        let answered = applied_in(outcomes?.into_inner())?;
+        let answered = applied_in(answer?.into_inner())?;
         let told = told?.ok_or("the server ended the follow call")?;
         if digital(&told)? != level {
             return Err(format!("{followed} changed to the level before the command").into());
@@ -234,11 +234,9 @@ fn command(target: &str, level: bool) -> Result<Request<proto::Commands>, Box<dy
 }
 
 /// The cycle that gave the outcome of an applied command; an error where it was not applied.
-fn applied_in(outcomes: proto::Outcomes) -> Result<u64, String> {
-    match outcomes.is {
-        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(outcome::Is::Applied(_)) })) => {
-            Ok(outcomes.period)
-        }
+fn applied_in(outcome: proto::Outcome) -> Result<u64, String> {
+    match outcome {
+        proto::Outcome { period: Some(period), rejection: None } => Ok(period),
         other => Err(format!("the command was not applied: {other:?}")),
     }
 }

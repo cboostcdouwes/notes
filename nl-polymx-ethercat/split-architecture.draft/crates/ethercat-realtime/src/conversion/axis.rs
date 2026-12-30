@@ -2,7 +2,6 @@
 //! number: a value with decimals in the axis's unit, a whole number of the drive's units. What
 //! is not a number's is the amount inside a command.
 
-use super::Conversion;
 use super::scale::Scale;
 use crate::device::AxisReading;
 use ethercat_port::{AxisCommand, Limits, Quantity, Reason};
@@ -47,16 +46,6 @@ pub(crate) struct AxisScale {
     torque: Scale,
 }
 
-/// The conversion of each part of an axis ([`ethercat_port::axis_part`]) that has one.
-pub(crate) struct OfParts {
-    pub position: Conversion,
-    pub move_end: Conversion,
-    pub speed: Conversion,
-    pub torque: Conversion,
-    /// Of the speed and of the acceleration of the axis's moves.
-    pub move_setting: Conversion,
-}
-
 impl AxisScale {
     /// Of an axis whose positions keep counting.
     pub fn counting(scale: Scale) -> AxisScale {
@@ -71,17 +60,6 @@ impl AxisScale {
 
     pub fn scale(&self) -> &Scale {
         &self.scale
-    }
-
-    /// What each part of the axis takes of the scale.
-    pub fn of_parts(&self) -> OfParts {
-        OfParts {
-            position: Conversion::Scale(self.scale.clone()),
-            move_end: Conversion::Scale(self.scale.clone()),
-            speed: Conversion::Scale(self.scale.clone()),
-            torque: Conversion::Scale(self.torque.clone()),
-            move_setting: Conversion::Scale(self.scale.magnitude()),
-        }
     }
 
     /// An amount in units as the drive takes it through `scale`: the nearest whole number of

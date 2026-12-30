@@ -8,7 +8,7 @@ use common::{families, machine, on_simulated_devices_at, serves};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_grpc::proto;
 use ethercat_grpc::proto::machine_client::MachineClient;
-use ethercat_port::{Description, Origin, Reading, Reason, TargetId, TargetInfo, TargetKind, Value};
+use ethercat_port::{Description, Reading, Reason, TargetId, TargetInfo, TargetKind, Value};
 use ethercat_server::{ExtraServices, RunError, SimulatedRing, run};
 use std::net::TcpListener;
 use std::sync::mpsc;
@@ -20,18 +20,7 @@ struct Broken;
 
 impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
-        TargetInfo {
-            name: "Broken".into(),
-            kind: TargetKind::Number,
-            writable: false,
-            origin: Origin::Virtual,
-            device: None,
-            features: Vec::new(),
-            limits: Vec::new(),
-            unit: None,
-            fault_codes: &[],
-            part_of: None,
-        }
+        TargetInfo::new("Broken", TargetKind::Number)
     }
 
     fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {

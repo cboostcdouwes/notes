@@ -3771,3 +3771,48 @@ replace the running server with the new version. Do all tests, the freeze is onl
 package with the shared axis driver and the [scripts](machine-test-2026-12-30-third-test/steps/), tried on the simulated machine but for killing the server and switching a supply.
 **Custom conversions (the user, through the session that wrote the simplifications):** "the light bars may need a calibration curve and a mapping for 0->100%, 1000->35%". That session builds them on top of "One kind of
 number", before "Machine file read directly", so that the scale's keys in the file change once. "A level is inverted or not" is not merged.
+
+**Merged into the draft (2026-12-30): "A call has an answer, a follow has readings" and "One record per target".** Ported by an agent, checked by Claude: suite 1189 passed, 0 failed, 4 ignored; `machine.proto` the same,
+the port without `wait_at_most` and `Waited` and with `TargetInfo::new`. Of 68 deliberate faults 67 are found, some by 16 new tests; the last has no effect that can be seen. Kept where the prototypes dropped it: a
+group that names an abstraction is refused, an abstraction's stop after a rejection goes ahead of waiting commands, the driver's own limits hold after a conversion. Changed for clients: a command that an abstraction
+turns into no commands is answered at once. Not run on a real ring.
+
+**Third machine test (2026-12-30, 16:37 to 16:55 UTC, run by the session on the abstractions with the user at the machine; [results](machine-test-2026-12-30-third-test/results.md)).** The shared axis driver moved the
+machine for the first time; tests 1, 3, 4 and 5 passed.
+- Not run, the flipper's stretch: "The current flipper limits are good, I tested them." Not possible, a drive's supply off and on: "I don't think I can disable the drive's supply without unplugging cables."
+- The recording of the drives (89 749 periods, with the safety circuit opened in a move) replays with the present draft without a difference.
+- Read from it: the 62 first moves after a homing went from 0, outside the drive's limits of 5 to 1206 mm, to inside them; all were taken, and the drive's warning bit was never set. So the remark in the deploy README to set
+  the limit to 0 is gone.
+- While the circuit was open the sled's drive got Disable Voltage; after the safety reset it came up on the first `Enable`.
+- The way back to 0.0.5 in the deploy README, the drive's supply off and on, is not possible. In its place: 0x2400 to 0 over the panel before the new server stops, done on the way back at 17:05 UTC (it read 3, then 0;
+  0.0.5 came up at the first start). If it is forgotten, the drive holds 0.0.5 to the
+  limits 0.0.5 itself writes at its start (0x607D, 0 to 1207 mm), which its own check refuses moves outside of.
+
+**Merged into the draft (2026-12-30): one ILR1040 driver.** Built by an agent, read and checked by Claude: suite 1190 passed, 0 failed, 4 ignored; every deliberate fault found; all 4841 recorded samples decode as the
+manual lays them out. For clients of PolyMX's machine `Distance<n>` keeps its number and now states the unit `mm`; new are `Distance<n>.SSC.1`, `.SSC.2`, `.below_range` and `.above_range`. 0.0.5's `GetDistance` answers as
+before. The settings written to the terminal at the start are the same.
+
+**0.0.5 back on the machine, and the bench run repeated (2026-12-30, by the session on the abstractions).** 0.0.5 runs on the machine since 17:05 UTC, with the user's yes. The recording of the second start replays with the
+present draft without a difference. On the bench control came back after each of five failures of the supply or the cable, with a set-up only where the supply was off; a late frame, caused by pausing the process, ended the
+process, and the next start was in control 0.8 s later ([RESULTS.md](split-architecture.draft/crates/polymx-demos/RESULTS.md)).
+
+**Merged into the draft (2026-12-30): each simulated drive answers the recorded start-up as the machine's drive did.** The user's second condition for the shared object dictionary of the simulated drives, built by the session on
+the simplifications. The test found one difference: the sled's drive refuses a write to 0x1C33:01 as read-only, the simulated one took it; it refuses it now, so a simulated start logs that warning as the machine does. Suite 1192
+passed, 0 failed, 4 ignored; without the repair the test fails.
+
+**Merged into the draft (2026-12-30): the accepted changes of the two interfaces.** One `Outcome` and `Rejection` as shown to the user, `DeviceReply`, `REASON_QUEUE_FULL`, N3 out, a sentence per refusal in the port, N9's three
+functions in `ethercat-server`, `Follow`'s comment. Built by an agent, read and checked by Claude: suite 1205 passed, 0 failed, 4 ignored; the Python client's 15 tests pass; every one of 29 deliberate faults found, seven of them by new
+tests. Changed by Claude: the sentence for an open safety circuit no longer names an E-stop, since the port knows no such thing and on PolyMX `SafetyEthercatSafe` opens the circuit too; `Follow`'s comment names the one case in
+which a change is lost, a server that falls behind its own cycle. 0.0.5's clients keep every status code and get the port's sentences as text; no client in the PolyMX repositories reads the text, but for one test
+(`client/tests/test_sled_fault_reset.py`), which did not match before either. Open: the interface's version is still 0.1.0, so a client built before this passes the check and misreads the answers.
+
+**Order of the next merges, corrected (2026-12-30):** "One kind of number" first, then "Conditions and codes as numbers with names", since the second is built on the first. The first is being ported by an agent, with the user's
+condition: a target that takes whole numbers refuses 40.5, and a fault code above 2147483647 keeps its value.
+
+**Merged into the draft (2026-12-30): `move_profile` as a sequence.** Decided by the user ("Maybe" section: take it, before the review), built by the session on the simplifications, checked by Claude: suite 1210 passed, 0 failed, 4
+ignored; on a simulated sled moves with two changes, both ways and with a hold, went as stated. One difference, seen by the user: after a hold an axis that braked past several changes goes on at the last one, where it could
+be stopped with `failed`. Found while checking: two of the patch's nine deliberate faults went unnoticed, and so did three more; the draft's test for two changes passed in one period had the axis pass them in two. Now 21 of 21 are found.
+Left out: the patch's test of a rule the draft already tests, and a check of `count` that had no effect. The recordings of the machine can't tell anything about it: they hold the commands to the drives, not the
+function block. So a slow move with changes on the machine is open.
+**The rest of "Maybe" (the user, through that session):** take the one log task for dropped changes and missed deadlines, and the stock server that runs any machine file, "now and not later"; drop the polling mailbox thread, whole periods in the port,
+a scale attached by name, and the display group in the port.

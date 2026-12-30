@@ -9,8 +9,8 @@ Quotes are your words, from [`device-support-growth.rounds.md`](device-support-g
 
 ## Not put to you before they were built
 
-Your decisions (2026-12-30): N3 and N4 go; N7 and N10 are open; the others are accepted, N9 with the functions that one crate alone uses moved there
-(`cycle_times`, `not_answering`, `is_condition` to `ethercat-server`).
+Your decisions (2026-12-30): N3 and N4 go, and are out; N7 and N10 are open; the others are accepted, N9 with the functions that one crate alone uses moved there
+(`cycle_times`, `not_answering`, `is_condition` to `ethercat-server`, done).
 
 | Nr | Interface | Change | Reason | Without it |
 |---|---|---|---|---|
@@ -40,13 +40,16 @@ Your decisions (2026-12-30): N3 and N4 go; N7 and N10 are open; the others are a
 | G7 | The feature `RELATIVE_POSITIONING`: only an axis that lists it takes `MoveBy` | "Treat it the same as a hold" (2026-12-29) |
 | G8 | The feature `HOLD`: only an axis that lists it takes `hold` and `resume` | "They're not a hardware feature for the ECOMODUL" (2026-12-30) |
 | G9 | A group stops at its first rejection: `REASON_EARLIER_OF_GROUP_REJECTED` | "Build the group that stops at its first rejection" (2026-12-24) |
-| G10 | `Outcomes.rejected_command`: which command of the call was rejected | "Only which command" (2026-12-28, question 3) |
+| G10 | `Rejection.command`: which command of the call was rejected | "Only which command" (2026-12-28, question 3) |
 | G11 | `Refusal.function_block` is a name, was a number | "Name over gRPC" (2026-12-28, question 2) |
 | G12 | `Rejection.not_reached` with the enum `NotReached`, in place of `REASON_RING_MISMATCH` and `REASON_NOT_EXCHANGING` | The reason on every refused command after a loss of control: "The decision is accepted, go ahead." ([fallback](failure-fallback.md)); one list of causes from the simplifications of 2026-12-30 |
 | G13 | `Target.display_group` | "Do it." (2026-12-28) |
 | G14 | A safety block's state is the enum `BlockState`, was a number | "Could do, if it's not too much extra code." (2026-12-28; it was 132 lines together with G13) |
 | G15 | `ReadRegister` and `WriteRegister`, with three messages, on a server started for debugging | "I'm thinking also register writes", "Writes, but not the EEPROM" (2026-12-28, questions 23 and 26) |
 | G16 | `part_of` also ties the two lights to the light lift. No new field | "Yes, queue it behind the debug interface." (2026-12-28) |
+| G17 | One `Outcome` for a `Command` call: the cycle, and the rejection if there was one. `Outcomes` and `NotGiven` are gone; a full queue is `REASON_QUEUE_FULL` | "Accepted.", and on the exact messages "This seems right for now." (2026-12-30) |
+| G18 | `Rejection.explanation`: the reason in a sentence for a person | The same decision |
+| G19 | One `DeviceReply` for the four debug calls, in place of `ObjectReply` and `RegisterReply` | "Accepted." (2026-12-30) |
 
 ## Port: from your decisions
 
@@ -63,3 +66,5 @@ The port has the same changes, except G10, G11, G13 and G16, which the front end
 | P7 | `bus.in_control`, and `NotReached::AskedFor` for a function block that asks for the start state | The [fallback](failure-fallback.md); "It would probably be good to have this facility" |
 | P8 | `Transfer`, `EEPROM_INTERFACE_REGISTERS` and `MailboxError::EepromInterface` | G15 |
 | P9 | Four of an axis's conditions are gone: three of speed changes, and safe torque off | G6; safe torque off is a part (G3), so that "unknown" can be told |
+| P10 | `Reason`, `AxisRefusal` and `NotReached` display as a sentence and are errors; an `AxisRefusal` becomes a `Reason` with `?` | "This seems like a single line of `thiserror`: `#[from]`"; on a sentence per refusal in the port: "yes" (2026-12-30) |
+| P11 | `TargetInfo::new(name, kind)` | "put the function in the port if the TargetInfo definition would get smeared out otherwise": it was written out in nine places |

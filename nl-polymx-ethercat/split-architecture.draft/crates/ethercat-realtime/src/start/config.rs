@@ -7,12 +7,10 @@
 //! used, because that start fails.
 
 use super::bind::{Binder, Signal};
-use crate::conversion::{Attached, AxisMode, Converted, Convertible};
-use crate::device::{DeviceSlot, Factory, Homing, Local};
-use crate::cycle::io::{
-    Axis, Binding, Input, Io, Limited, Output,
-    Owner,
-};
+use crate::conversion::{Attached, AxisMode, Convertible};
+use crate::device::{DeviceSlot, Factory, Homing};
+use crate::cycle::io::{Axis, Input, Io, Limited, Output};
+use crate::cycle::target::{AxisRecord, MOVE_SETTINGS, Owner, READ_PARTS, Target};
 use crate::conversion::{Conversion, Scale};
 use derive_setters::Setters;
 use ethercat_port::{
@@ -98,31 +96,6 @@ impl Refusal {
 pub(crate) type CycleFunction = Box<dyn FnOnce(Io) -> Box<dyn FnMut(&Io)> + Send>;
 pub(crate) type CommandFunction = Box<dyn FnMut(&Io, &Command) -> Result<(), Refusal> + Send>;
 
-/// The two parts of an axis that hold the speed and the acceleration of its moves
-/// ([`ethercat_port::axis_part`]). The cycle keeps them, so an axis has them whatever its
-/// driver.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct MoveSettings {
-    pub axis: TargetId,
-    pub speed: TargetId,
-    pub acceleration: TargetId,
-}
-
-/// The parts an axis's reading is published as beside the axis's own state
-/// ([`ethercat_port::axis_part`]). The cycle makes them, so an axis has them whatever its
-/// driver.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct AxisParts {
-    pub position: TargetId,
-    pub speed: TargetId,
-    pub torque: TargetId,
-    pub move_end: TargetId,
-    pub held: TargetId,
-    pub fault_code: TargetId,
-    pub safe_torque_off: TargetId,
-    pub referenced: TargetId,
-}
-
 /// The cycle's own targets, the first of every machine: [`ethercat_port::bus_target`].
 pub(crate) const EXCHANGE_FAILED: usize = 0;
 pub(crate) const FAILED_EXCHANGES: usize = 1;
@@ -168,26 +141,8 @@ pub struct Config {
     pub(crate) devices: Vec<DeviceSlot>,
     /// The first ring position a device can still be added at.
     next_position: u16,
-    /// Per target, in description order.
-    pub(crate) targets: Vec<TargetInfo>,
-    pub(crate) initial: Vec<Value>,
-    pub(crate) bindings: Vec<Binding>,
-    /// The conversions attached to targets.
-    pub(crate) conversions: Vec<Converted>,
-    /// The limits the machine stated for targets, each in the unit its target is shown in.
-    pub(crate) stated: Vec<(TargetId, Quantity, Limits)>,
-    /// What the machine stated for axes beyond conversion and limits.
-    pub(crate) axes: Vec<(TargetId, AxisSetup)>,
-    /// Per axis of a device, its two settings.
-    pub(crate) move_settings: Vec<MoveSettings>,
-    /// Per axis of a device, the parts its reading is published as.
-    pub(crate) axis_parts: Vec<(TargetId, AxisParts)>,
-    /// Virtual numbers held to the limits of an axis's quantity: the signal, the axis, the
-    /// quantity.
-    pub(crate) limited_as: Vec<(TargetId, TargetId, Quantity)>,
-    /// The targets a whole number's handle was given out for: none of them gets a scale
-    /// afterwards, which would leave that handle on a signal of another kind.
-    whole_number_handles: Vec<TargetId>,
+    /// In description order.
+    pub(crate) targets: Vec<Target>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -204,35 +159,16 @@ impl Config {
         if period.is_zero() {
             errors.push("the period must be above 0".to_owned());
         }
+        let cycles_own = CYCLES_OWN.iter().map(|(name, first, unit)| {
+            let info = TargetInfo::new(*name, TargetKind::of(first));
+            Target::new(TargetInfo { unit: unit.map(str::to_owned), ..info }, *first, Owner::Reading)
+        });
         Config {
             name: name.to_owned(),
             period,
             devices: Vec::new(),
             next_position: 0,
-            targets: CYCLES_OWN
-                .iter()
-                .map(|(name, first, unit)| TargetInfo {
-                    name: (*name).to_owned(),
-                    kind: TargetKind::of(first),
-                    writable: false,
-                    origin: Origin::Virtual,
-                    device: None,
-                    features: Vec::new(),
-                    limits: Vec::new(),
-                    unit: unit.map(str::to_owned),
-                    fault_codes: &[],
-                    part_of: None,
-                })
-                .collect(),
-            initial: CYCLES_OWN.iter().map(|(_, first, _)| *first).collect(),
-            bindings: vec![Binding { owner: Owner::Reading, local: 0 }; CYCLES_OWN.len()],
-            conversions: Vec::new(),
-            axes: Vec::new(),
-            move_settings: Vec::new(),
-            axis_parts: Vec::new(),
-            limited_as: Vec::new(),
-            whole_number_handles: Vec::new(),
-            stated: Vec::new(),
+            targets: cycles_own.collect(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
             every_command: Vec::new(),
@@ -280,7 +216,7 @@ impl Config {
             taken: vec![false; signals.len()],
             signals: &signals,
             targets: &mut self.targets,
-            initial: &mut self.initial,
+            slot: self.devices.len(),
             own: Vec::new(),
         };
         match factory.bind(model, config, &mut binder) {
@@ -296,19 +232,11 @@ impl Config {
                 binder.condition(device_condition::NOT_ANSWERING);
                 let not_answering = binder.own[own.len()];
                 self.errors.extend(unused);
-                self.bindings.extend((0..own.len()).map(|local| Binding {
-                    owner: Owner::Device(self.devices.len()),
-                    local: local as Local,
-                }));
                 // The cycle states it: the driver knows nothing of it.
-                self.bindings.push(Binding { owner: Owner::Reading, local: 0 });
-                for axis in own.iter().copied() {
-                    if self.targets[usize::from(axis)].kind == TargetKind::Axis {
-                        let parts = self.axis_parts(axis, position);
-                        self.axis_parts.push((axis, parts));
-                        let [speed, acceleration] = [axis_part::MOVE_SPEED, axis_part::MOVE_ACCELERATION]
-                            .map(|part| self.move_setting(axis, position, part));
-                        self.move_settings.push(MoveSettings { axis, speed, acceleration });
+                self.targets[usize::from(not_answering)].owner = Owner::Reading;
+                for target in &own {
+                    if self.targets[usize::from(*target)].info.kind == TargetKind::Axis {
+                        self.add_axis_record(*target);
                     }
                 }
                 let model = model.to_owned();
@@ -327,73 +255,44 @@ impl Config {
             Err(error) => {
                 // What a failed bind declared is dropped, so later errors name real targets.
                 self.targets.truncate(declared);
-                self.initial.truncate(declared);
                 self.errors.push(format!("{at}: {error}"));
             }
         }
     }
 
-    /// Declares the parts an axis's reading is published as. The start gives each its unit, once
-    /// it knows the axis's. The table of the drive's fault codes goes to the part that reports
-    /// the code.
-    fn axis_parts(&mut self, axis: TargetId, position: u16) -> AxisParts {
-        let fault_codes = std::mem::take(&mut self.targets[usize::from(axis)].fault_codes);
-        let none = Value::Decimal(None);
-        let mut part = |part: &str, first: Value, codes| {
-            let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
-            self.targets.push(TargetInfo {
-                name,
-                kind: TargetKind::of(&first),
-                writable: false,
-                origin: Origin::Wired,
-                device: Some(position),
-                features: Vec::new(),
-                limits: Vec::new(),
-                unit: None,
-                fault_codes: codes,
-                part_of: Some(axis),
-            });
-            self.initial.push(first);
-            self.bindings.push(Binding {
-                owner: Owner::Reading,
-                local: 0,
-            });
-            (self.targets.len() - 1) as TargetId
-        };
-        AxisParts {
-            position: part(axis_part::POSITION, none, &[]),
-            speed: part(axis_part::SPEED, none, &[]),
-            torque: part(axis_part::TORQUE, none, &[]),
-            move_end: part(axis_part::MOVE_END, none, &[]),
-            held: part(axis_part::HELD, Value::Digital(false), &[]),
-            fault_code: part(axis_part::FAULT_CODE, Value::Number(0), fault_codes),
-            safe_torque_off: part(axis_part::SAFE_TORQUE_OFF, Value::Digital(false), &[]),
-            referenced: part(axis_part::REFERENCED, Value::Digital(false), &[]),
-        }
+    /// Adds a target no device takes the writes of.
+    pub(crate) fn add(&mut self, info: TargetInfo, first: Value) -> TargetId {
+        self.targets.push(Target::new(info, first, Owner::Reading));
+        (self.targets.len() - 1) as TargetId
     }
 
-    /// Declares one of an axis's [`MoveSettings`]. The start gives it its limits and its first
-    /// value, once it knows the axis's.
-    fn move_setting(&mut self, axis: TargetId, position: u16, part: &str) -> TargetId {
-        let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
-        self.targets.push(TargetInfo {
-            name,
-            kind: TargetKind::Decimal,
-            writable: true,
-            origin: Origin::Virtual,
-            device: Some(position),
-            features: Vec::new(),
-            limits: Vec::new(),
-            unit: None,
-            fault_codes: &[],
+    /// Gives a device's axis its record, and adds its parts: what its reading is published as,
+    /// and the settings of its moves. The start settles each, once it knows the axis's unit and
+    /// limits. The table of the drive's fault codes goes to the part that reports the code.
+    fn add_axis_record(&mut self, axis: TargetId) {
+        let record = AxisRecord::new(self.targets.len() as TargetId);
+        let nothing_read = record.shown();
+        let of = &mut self.targets[usize::from(axis)];
+        of.axis = Some(Box::new(record));
+        let fault_codes = std::mem::take(&mut of.info.fault_codes);
+        let (whole, device) = (of.info.name.clone(), of.info.device);
+        let described = |part: &str, kind| TargetInfo {
+            device,
             part_of: Some(axis),
-        });
-        self.initial.push(Value::Number(0));
-        self.bindings.push(Binding {
-            owner: Owner::Reading,
-            local: 0,
-        });
-        (self.targets.len() - 1) as TargetId
+            ..TargetInfo::new(format!("{whole}.{part}"), kind)
+        };
+        for part in &READ_PARTS {
+            let first = part.reading(&nothing_read, None).value;
+            let fault_codes = if part.name == axis_part::FAULT_CODE { fault_codes } else { &[] };
+            let info = described(part.name, TargetKind::of(&first));
+            self.add(TargetInfo { origin: Origin::Wired, fault_codes, ..info }, first);
+        }
+        for setting in &MOVE_SETTINGS {
+            // A value with decimals; it holds the drive's whole number, as any target holds its
+            // device's value.
+            let info = described(setting.name, TargetKind::Decimal);
+            self.add(TargetInfo { writable: true, ..info }, Value::Number(0));
+        }
     }
 
     /// Lets the machine start on a ring that holds devices nothing declares, for a test bench or
@@ -426,8 +325,8 @@ impl Config {
     }
 
     /// Every target declared so far: the devices' signals and conditions, the virtual signals.
-    pub fn targets(&self) -> &[TargetInfo] {
-        &self.targets
+    pub fn targets(&self) -> impl ExactSizeIterator<Item = &TargetInfo> {
+        self.targets.iter().map(|target| &target.info)
     }
 
     // -- handles --
@@ -446,13 +345,13 @@ impl Config {
 
     pub fn number_input(&mut self, name: &str) -> Input<i32> {
         let target = self.resolve(name, Some((TargetKind::Number, false)));
-        self.whole_number_handles.push(target);
+        self.targets[usize::from(target)].has_whole_number_handle = true;
         Input(target, PhantomData)
     }
 
     pub fn number_output(&mut self, name: &str) -> Output<i32> {
         let target = self.resolve(name, Some((TargetKind::Number, true)));
-        self.whole_number_handles.push(target);
+        self.targets[usize::from(target)].has_whole_number_handle = true;
         Output(target, PhantomData)
     }
 
@@ -475,11 +374,11 @@ impl Config {
 
     /// The target named `name`, which has to be of the kind and as writable as `wanted`.
     fn resolve(&mut self, name: &str, wanted: Option<(TargetKind, bool)>) -> TargetId {
-        let Some(id) = self.targets.iter().position(|target| target.name == name) else {
+        let Some(id) = self.targets().position(|target| target.name == name) else {
             self.errors.push(format!("no target named {name}"));
             return 0;
         };
-        let found = (self.targets[id].kind, self.targets[id].writable);
+        let found = (self.targets[id].info.kind, self.targets[id].info.writable);
         if let Some(wanted) = wanted
             && wanted != found
         {
@@ -501,12 +400,11 @@ impl Config {
     /// The signal is named, not given by a handle: a whole number's handle of it would be left
     /// on a signal that is none, so where one was given out before, the start reports it.
     pub fn scale(&mut self, name: &str, scale: Scale) {
-        let Some(at) = self.targets.iter().position(|target| target.name == name) else {
+        let Some(of) = self.targets.iter_mut().find(|target| target.info.name == name) else {
             self.errors.push(format!("no target named {name}"));
             return;
         };
-        let target = at as TargetId;
-        let kind = self.targets[at].kind;
+        let kind = of.info.kind;
         if kind != TargetKind::Number {
             self.errors.push(format!(
                 "{name} is a {}: only a whole number gets a scale by its name",
@@ -514,24 +412,19 @@ impl Config {
             ));
             return;
         }
-        if !matches!(self.bindings[at].owner, Owner::Device(_)) {
+        if !of.is_of_a_device() {
             self.errors.push(format!("{name}: only a device's signal takes a conversion"));
             return;
         }
-        if self.whole_number_handles.contains(&target) {
+        if of.has_whole_number_handle {
             self.errors.push(format!(
                 "{name}: it was taken as a whole number before it got its scale, which makes it a \
                  value with decimals"
             ));
             return;
         }
-        let info = &mut self.targets[at];
-        info.kind = TargetKind::Decimal;
-        info.unit = Some(scale.unit().to_owned());
-        self.conversions.push(Converted {
-            target,
-            conversion: Conversion::Scale(scale),
-        });
+        of.info.kind = TargetKind::Decimal;
+        of.convert(Conversion::Scale(scale));
     }
 
     /// Attaches a conversion to a device's signal: to a level one of the machine's own or
@@ -541,21 +434,19 @@ impl Config {
     /// its description shows the conversion's unit and limits; the signal's driver keeps the
     /// device's values.
     pub fn convert<C, H: Convertible<C>>(&mut self, handle: H, conversion: C) {
-        let Attached { converted, unit } = handle.attach(conversion);
-        let target = usize::from(converted.target);
-        let name = &self.targets[target].name;
-        if !matches!(self.bindings[target].owner, Owner::Device(_)) {
+        let Attached { target, conversion } = handle.attach(conversion);
+        let of = &mut self.targets[usize::from(target)];
+        let name = &of.info.name;
+        if !of.is_of_a_device() {
             self.errors
                 .push(format!("{name}: only a device's signal takes a conversion"));
             return;
         }
-        if self.conversions.iter().any(|other| other.target == converted.target) {
+        if of.converted {
             self.errors.push(format!("{name} already has a conversion"));
             return;
         }
-        let info = &mut self.targets[target];
-        info.unit = unit.or(info.unit.take());
-        self.conversions.push(converted);
+        of.convert(conversion);
     }
 
     // -- axes --
@@ -564,18 +455,15 @@ impl Config {
     /// configured has the default of each.
     // Provisional name.
     pub fn configure(&mut self, axis: Axis, setup: AxisSetup) {
-        let target = axis.target();
-        let name = &self.targets[usize::from(target)].name;
-        if !matches!(self.bindings[usize::from(target)].owner, Owner::Device(_)) {
-            self.errors
-                .push(format!("{name}: only a device's axis is configured"));
-            return;
+        let of = &mut self.targets[usize::from(axis.id())];
+        let name = &of.info.name;
+        match &mut of.axis {
+            None => self.errors.push(format!("{name}: only a device's axis is configured")),
+            Some(record) if record.setup.is_some() => {
+                self.errors.push(format!("{name}: it is configured twice"));
+            }
+            Some(record) => record.setup = Some(setup),
         }
-        if self.axes.iter().any(|(of, _)| *of == target) {
-            self.errors.push(format!("{name}: it is configured twice"));
-            return;
-        }
-        self.axes.push((target, setup));
     }
 
     // -- limits --
@@ -596,7 +484,7 @@ impl Config {
     /// number can still get its scale afterwards; the limits are then in the scale's unit.
     pub fn limit_value(&mut self, name: &str, limits: Limits) {
         let target = self.resolve(name, None);
-        let info = &self.targets[usize::from(target)];
+        let info = &self.targets[usize::from(target)].info;
         let named = info.name == name;
         let a_number = matches!(info.kind, TargetKind::Number | TargetKind::Decimal);
         if named && !(a_number && info.writable) {
@@ -609,14 +497,14 @@ impl Config {
     }
 
     fn state_limits(&mut self, target: TargetId, quantity: Quantity, limits: Limits) {
-        let name = &self.targets[usize::from(target)].name;
-        let of_a_device = matches!(self.bindings[usize::from(target)].owner, Owner::Device(_));
-        if !of_a_device && quantity != Quantity::Value {
+        let of = &mut self.targets[usize::from(target)];
+        let name = &of.info.name;
+        if !of.is_of_a_device() && quantity != Quantity::Value {
             self.errors
                 .push(format!("{name}: a virtual signal has limits of its value only"));
             return;
         }
-        if self.stated.iter().any(|(of, what, _)| (*of, *what) == (target, quantity)) {
+        if of.stated.iter().any(|(what, _)| *what == quantity) {
             self.errors
                 .push(format!("{name}: limits of its {quantity:?} are stated twice"));
             return;
@@ -625,7 +513,7 @@ impl Config {
             self.errors.push(format!("{name}: a limit of its {quantity:?} is no finite number"));
             return;
         }
-        self.stated.push((target, quantity, limits));
+        of.stated.push((quantity, limits));
     }
 
     /// Holds a virtual signal's value to the limits of one quantity of an axis, as they are
@@ -633,7 +521,7 @@ impl Config {
     /// is given. What is written to it is held to them; the value it starts with is not, since
     /// nobody gave it.
     pub fn limit_as<H: Limited>(&mut self, signal: H, axis: Axis, quantity: Quantity) {
-        self.limited_as.push((signal.target(), axis.id(), quantity));
+        self.targets[usize::from(signal.target())].limited_as.push((axis.id(), quantity));
     }
 
     // -- function blocks --

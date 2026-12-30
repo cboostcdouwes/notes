@@ -67,13 +67,6 @@ enum Kind {
     Float32,
 }
 
-/// A 32-bit count of a measurement, or `None` for one of the profile's substitute values and
-/// for a count that is not permitted (tables B.8 and B.9).
-pub(crate) fn measured_count(count: i32) -> Option<i32> {
-    let (lowest, highest) = Kind::Int32.limits();
-    Some(count).filter(|count| (lowest..=highest).contains(count))
-}
-
 /// The highest value a floating point measurement can have, and the lowest with a minus
 /// (table B.8).
 const FLOAT_LIMIT: f32 = 1.701_411_8e38;
@@ -81,7 +74,7 @@ const FLOAT_LIMIT: f32 = 1.701_411_8e38;
 /// What the octets of a measurement say.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Sent {
-    /// A measurement, in its unit.
+    /// A measurement, in the unit it is given in.
     Measured(f64),
     /// The substitute value for a measurement below the sensor's range (table B.9, "out of
     /// range (-)").
@@ -90,6 +83,16 @@ enum Sent {
     AboveRange,
     /// The substitute value for no measurement data, or a value that is not permitted.
     Nothing,
+}
+
+/// An amount times ten to a power. A power below 0 divides: that gives the nearest number to the
+/// decimal value, multiplying by the inverse of a power of ten does not.
+fn times_ten_to_the(power: i32, amount: f64) -> f64 {
+    let size = 10f64.powi(power.abs());
+    match power {
+        0.. => amount * size,
+        _ => amount / size,
+    }
 }
 
 impl Kind {
@@ -122,7 +125,10 @@ impl Kind {
     /// measurement itself. A value outside the limits of table B.8 is no measurement: one of
     /// the two substitute values of table B.9 that tell on which side of the sensor's range
     /// it lies, or nothing.
-    fn read(self, octets: &[u8], scale: i8) -> Sent {
+    ///
+    /// `to_unit` is the [`MeasurementUnit::power_from_device_unit`]. It is added to the scale and
+    /// the sum applied once: applied one after the other, two powers of ten round twice.
+    fn read(self, octets: &[u8], scale: i8, to_unit: i8) -> Sent {
         let count = match self {
             Kind::Int16 => i32::from(i16::from_be_bytes([octets[0], octets[1]])),
             Kind::Int32 => i32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]),
@@ -130,7 +136,9 @@ impl Kind {
                 let bits = u32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]);
                 let value = f32::from_bits(bits);
                 return match bits {
-                    _ if value.abs() <= FLOAT_LIMIT => Sent::Measured(f64::from(value)),
+                    _ if value.abs() <= FLOAT_LIMIT => {
+                        Sent::Measured(times_ten_to_the(to_unit.into(), value.into()))
+                    }
                     FLOAT_BELOW_RANGE_FIRST..=FLOAT_BELOW_RANGE_LAST => Sent::BelowRange,
                     FLOAT_ABOVE_RANGE_FIRST..=FLOAT_ABOVE_RANGE_LAST => Sent::AboveRange,
                     _ => Sent::Nothing,
@@ -139,15 +147,14 @@ impl Kind {
         };
         let (lowest, highest) = self.limits();
         let (below, above) = self.out_of_range();
-        let power = 10f64.powi(i32::from(scale.unsigned_abs()));
         match count {
             _ if count == below => Sent::BelowRange,
             _ if count == above => Sent::AboveRange,
             _ if !(lowest..=highest).contains(&count) => Sent::Nothing,
-            // Dividing by a power of ten gives the nearest number to the decimal value;
-            // multiplying by its inverse does not.
-            _ if scale < 0 => Sent::Measured(f64::from(count) / power),
-            _ => Sent::Measured(f64::from(count) * power),
+            _ => {
+                let power = i32::from(scale) + i32::from(to_unit);
+                Sent::Measured(times_ten_to_the(power, count.into()))
+            }
         }
     }
 }
@@ -305,6 +312,15 @@ const ABOVE_RANGES: [&str; CHANNELS] =
 const CONTROL: &str = "CSC";
 const CONTROLS: [&str; 4] = ["CSC1", "CSC2", "CSC3", "CSC4"];
 
+/// The unit a measurement is given in: the device's own, or a power of ten of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeasurementUnit {
+    pub name: &'static str,
+    /// How many of this unit make one of the device's own, as a power of ten: 3 for millimeters
+    /// from a device that measures in meters, 0 for the device's own unit.
+    pub power_from_device_unit: i8,
+}
+
 /// A device that follows the Smart Sensor Profile, as its maker's description states it.
 ///
 /// Its signals, per sensor channel: the measurement, the switching signals, the uncertainty
@@ -325,9 +341,9 @@ pub struct ProfileSensor {
     /// Whether the option bit of each sensor channel is the uncertainty flag (function class
     /// 0x8017, B.9). Without it the bit is the maker's own and no signal.
     pub uncertainty: bool,
-    /// The unit of each sensor channel's measurement, in the order of the channels. A channel
-    /// beyond the list has none.
-    pub units: &'static [&'static str],
+    /// The unit each sensor channel's measurement is given in, in the order of the channels. A
+    /// channel beyond the list is given in the device's own unit, with none stated.
+    pub units: &'static [MeasurementUnit],
 }
 
 /// The conditions a measurement comes with: below the range, above it.
@@ -373,7 +389,7 @@ impl IoLinkSensor for ProfileSensor {
                 signals.push(Signal {
                     name: if single { MEASUREMENT } else { MEASUREMENTS[channel] },
                     kind: SignalKind::Measurement,
-                    unit: self.units.get(channel).copied(),
+                    unit: self.units.get(channel).map(|unit| unit.name),
                 });
             }
             for switch in 0..shape.switching {
@@ -426,10 +442,11 @@ impl IoLinkSensor for ProfileSensor {
             }
         };
         for channel in 0..shape.channels {
+            let to_unit = self.units.get(channel).map_or(0, |unit| unit.power_from_device_unit);
             let sent = shape.measurement.map(|kind| {
                 let octets = &process_data[channel * shape.stride()..];
                 // A floating point measurement has no scale octet, and takes none.
-                kind.read(octets, octets[kind.octets()] as i8)
+                kind.read(octets, octets[kind.octets()] as i8, to_unit)
             });
             if let Some(sent) = sent {
                 set(Value::Decimal(match sent {

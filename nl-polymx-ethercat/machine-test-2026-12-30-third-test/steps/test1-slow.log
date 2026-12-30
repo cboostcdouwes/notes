@@ -1,0 +1,42 @@
+16:41:09.102 the safety circuit is closed
+16:41:15.133 ---- 1: the lights at 1 mm/s.
+16:41:15.153 LightLift "reset_fault" applied 
+16:41:15.873 LightLift "enable" applied 
+16:41:16.134 Light1 not_homed 39.75 at 0/s | Light2 not_homed 39.75 at 0/s | Sled disabled 5.01 at 0/s
+16:41:16.173 LightLift "home" applied 
+16:41:17.549 LightLift homed in 1.4 s: Light1 idle 16.12 at 1536.0/s | Light2 idle 39.75 at 0/s | Sled disabled 5.01 at 0/s
+16:41:17.563 LightLift {"move_to": {"position": 3000}} applied 
+16:41:22.780 there in 5.2 s: Light1 idle 3000.0 at 0/s | Light2 idle 5000.12 at 0/s | Sled disabled 5.01 at 0/s
+16:41:22.793 LightLift {"move_to": {"position": 8000}} applied 
+16:41:24.793 moving: Light1 moving 4820.88 at 1024.0/s | Light2 moving 6820.62 at 1024.0/s | Sled disabled 5.01 at 0/s
+16:41:24.813 LightLift "stop" applied 
+16:41:24.973 stop took 0.18 s and 163.74
+16:41:25.974 a second later: Light1 idle 4996.62 at 0/s | Light2 idle 6996.38 at 0/s | Sled disabled 5.01 at 0/s
+16:41:25.993 LightLift {"move_to": {"position": 1000}} applied 
+16:41:30.255 there in 4.3 s: Light1 idle 999.88 at 0/s | Light2 idle 2999.88 at 0/s | Sled disabled 5.01 at 0/s
+16:41:30.255 ready: Light1 idle 999.88 at 0/s | Light2 idle 2999.88 at 0/s | Sled disabled 5.01 at 0/s
+16:41:31.285 ---- 1: the sled at 50 mm/s.
+16:41:31.303 Sled "enable" applied 
+16:41:31.353 Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled not_homed 5.01 at 0/s
+16:41:31.383 Sled "home" applied 
+16:41:33.061 Sled homed in 1.7 s: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle -0.01 at 0/s
+16:41:33.073 Sled {"move_to": {"position": 5}} applied 
+16:41:33.405 there in 0.3 s: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 5.0 at 0.05/s
+16:41:33.423 Sled {"move_to": {"position": 100}} applied 
+16:41:35.534 there in 2.1 s: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 100.0 at 0.01/s
+16:41:35.553 Sled {"move_to": {"position": 300}} applied 
+16:41:37.053 moving: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled moving 170.18 at 49.92/s
+16:41:37.073 Sled "stop" applied 
+16:41:37.183 stop took 0.13 s and 2.56
+16:41:38.183 a second later: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 172.74 at 0/s
+16:41:38.203 Sled {"move_to": {"position": 400}} applied 
+16:41:39.703 moving: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled moving 243.43 at 49.28/s
+16:41:39.723 Sled "hold" applied 
+16:41:39.853 hold took 0.15 s and 2.06
+16:41:40.853 a second later: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 245.49 at 0/s
+16:41:40.873 Sled "resume" applied 
+16:41:44.168 resumed to Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 400.0 at 0/s
+16:41:44.183 Sled {"move_to": {"position": 5}} applied 
+16:41:52.286 there in 8.1 s: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 5.0 at 0/s
+16:41:52.286 ready: Light1 idle 1000.0 at 0/s | Light2 idle 3000.0 at 0/s | Sled idle 5.0 at 0/s
+ended 0

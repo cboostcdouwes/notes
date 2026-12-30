@@ -216,14 +216,12 @@ fn serving(
         .map_err(io("starting the runtime of the gRPC interface"))?;
     runtime.block_on(async {
         let asked_to_end = asked_to_end().map_err(io("listening for the signals that end the server"))?;
-        // A client that follows nothing is sent nothing; its messages end with the realtime part.
-        let mut watching = clients.client();
-        let realtime_ended = async move { while watching.next().await.is_some() {} };
+        let watched = clients.clone();
         let mut ended_unasked = false;
         let until = async {
             tokio::select! {
                 () = asked_to_end => {}
-                () = realtime_ended => ended_unasked = true,
+                () = watched.ended() => ended_unasked = true,
             }
         };
         println!("gRPC interface on {listening_on}");

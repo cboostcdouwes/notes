@@ -287,7 +287,7 @@ struct GivenCommands {
 async fn commands(State(panel): State<Arc<Panel>>, Json(given): Json<GivenCommands>) -> Response {
     let group = given.commands.iter().map(GivenCommand::message).collect();
     match panel.machine.command(group).await {
-        Ok(outcomes) => Json(json::outcomes(&outcomes)).into_response(),
+        Ok(outcome) => Json(json::outcome(&outcome)).into_response(),
         Err(status) => unanswered(&status),
     }
 }
@@ -370,7 +370,7 @@ struct Object {
 async fn read_object(State(panel): State<Arc<Panel>>, Json(object): Json<Object>) -> Response {
     let asked = ObjectRequest { device: object.device, index: object.index, subindex: object.subindex };
     match panel.machine.read_object(asked).await {
-        Ok(reply) => Json(json::object_reply(&reply)).into_response(),
+        Ok(reply) => Json(json::device_reply(&reply)).into_response(),
         Err(status) => unanswered(&status),
     }
 }
@@ -378,7 +378,7 @@ async fn read_object(State(panel): State<Arc<Panel>>, Json(object): Json<Object>
 async fn write_object(State(panel): State<Arc<Panel>>, Json(object): Json<Object>) -> Response {
     let Object { device, index, subindex, data } = object;
     match panel.machine.write_object(ObjectWrite { device, index, subindex, data }).await {
-        Ok(reply) => Json(json::object_reply(&reply)).into_response(),
+        Ok(reply) => Json(json::device_reply(&reply)).into_response(),
         Err(status) => unanswered(&status),
     }
 }

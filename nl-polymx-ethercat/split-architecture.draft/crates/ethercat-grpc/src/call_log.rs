@@ -109,14 +109,15 @@ pub(crate) struct CommandsLine<'a> {
 }
 
 impl CommandsLine<'_> {
-    pub fn answered(mut self, answer: &Result<Response<proto::Outcomes>, Status>) {
+    pub fn answered(mut self, answer: &Result<Response<proto::Outcome>, Status>) {
         match answer {
             Err(status) => self.reason = Some(format!("{:?}", status.message())),
             Ok(answer) => {
                 let answer = answer.get_ref();
-                self.reason = reason(answer);
-                self.rejected_command = answer.rejected_command;
-                self.period = Some(answer.period);
+                let rejection = answer.rejection.as_ref();
+                self.reason = rejection.map(reason);
+                self.rejected_command = rejection.and_then(|rejection| rejection.command);
+                self.period = answer.period;
             }
         }
     }
@@ -127,19 +128,10 @@ impl CommandsLine<'_> {
     }
 }
 
-/// Why the commands of a call were not applied, as its answer says; `None` where they were.
-fn reason(answer: &proto::Outcomes) -> Option<String> {
-    use proto::{not_given, outcome, outcomes::Is};
-    match &answer.is {
-        Some(Is::Outcome(proto::Outcome { is: Some(outcome::Is::Applied(_)) })) => None,
-        Some(
-            Is::Outcome(proto::Outcome { is: Some(outcome::Is::Rejected(proto::Rejection { why: Some(why) })) })
-            | Is::NotGiven(proto::NotGiven {
-                why: Some(not_given::Why::Rejected(proto::Rejection { why: Some(why) })),
-            }),
-        ) => Some(format!("{why:?}")),
-        other => Some(format!("{other:?}")),
-    }
+/// Why a call was rejected, by the interface's names, which do not change as a sentence does.
+fn reason(rejection: &proto::Rejection) -> String {
+    let named = rejection.why.as_ref().map(|why| format!("{why:?}"));
+    named.unwrap_or_else(|| rejection.explanation.clone())
 }
 
 impl Drop for CommandsLine<'_> {
@@ -175,8 +167,7 @@ impl Drop for CommandsLine<'_> {
                     position = position.as_ref().map(tracing::field::display),
                     reason = self.reason.as_ref().map(tracing::field::display),
                     rejected_target = rejected_command.map(|command| command.target.as_str()),
-                    // 0 where they were not given.
-                    period = self.period.filter(|period| *period > 0),
+                    period = self.period,
                     held_back,
                     next_held_back,
                     "{what}"
@@ -194,6 +185,7 @@ impl Drop for CommandsLine<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethercat_frontend::Answer;
     use ethercat_port::{AxisRefusal, Origin, Outcome, Reason};
     use ethercat_testkit::log_lines::{LogLine, ReadLog};
     use std::time::Duration;
@@ -210,16 +202,11 @@ mod tests {
 
     fn target(name: &str, kind: TargetKind, device: Option<u16>, part_of: Option<TargetId>) -> TargetInfo {
         TargetInfo {
-            name: name.into(),
-            kind,
             writable: true,
             origin: if device.is_some() { Origin::Wired } else { Origin::Virtual },
             device,
-            features: vec![],
-            limits: vec![],
-            unit: None,
-            fault_codes: &[],
             part_of,
+            ..TargetInfo::new(name, kind)
         }
     }
 
@@ -252,17 +239,13 @@ mod tests {
         proto::Value { is: Some(proto::value::Is::AxisCommand(command)) }
     }
 
-    fn answer(outcome: Outcome, rejected_command: Option<u32>) -> Result<Response<proto::Outcomes>, Status> {
-        let outcome = convert::outcome(outcome, &machine());
-        Ok(Response::new(proto::Outcomes {
-            is: Some(proto::outcomes::Is::Outcome(outcome)),
-            period: 7,
-            rejected_command,
-        }))
+    fn answer(outcome: Outcome, rejected_command: Option<usize>) -> Result<Response<proto::Outcome>, Status> {
+        let answer = Answer { outcome, period: 7, rejected_command };
+        Ok(Response::new(convert::outcome(answer, &machine())))
     }
 
     /// Writes the line of a call that gives these commands and is answered with this.
-    fn call(log: &CallLog, commands: &[(&str, proto::Value)], answer: &Result<Response<proto::Outcomes>, Status>) {
+    fn call(log: &CallLog, commands: &[(&str, proto::Value)], answer: &Result<Response<proto::Outcome>, Status>) {
         let command = |(target, value): &(&str, proto::Value)| {
             proto::TargetValue { target: (*target).to_owned(), value: Some(*value) }
         };
@@ -271,7 +254,7 @@ mod tests {
     }
 
     /// The one line a call leaves in a log of its own.
-    fn line_of(commands: &[(&str, proto::Value)], answer: &Result<Response<proto::Outcomes>, Status>) -> LogLine {
+    fn line_of(commands: &[(&str, proto::Value)], answer: &Result<Response<proto::Outcome>, Status>) -> LogLine {
         let written = ReadLog::start();
         call(&CallLog::default(), commands, answer);
         match &written.lines()[..] {

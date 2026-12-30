@@ -5,12 +5,15 @@ use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
 use ethercat_devices_beckhoff::{Channel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{ClientLimits, Clients, start};
 use ethercat_grpc::proto::machine_client::MachineClient;
-use ethercat_grpc::proto::{self, axis_command, outcome, outcomes, rejection, value};
+use ethercat_grpc::proto::{self, axis_command, rejection, value};
 use ethercat_grpc::{ServiceOptions, VERSION_KEY, service, version};
 use ethercat_machine_file::Families;
 use ethercat_port::axis_part::{MOVE_END, MOVE_SPEED, POSITION};
 use ethercat_port::bus_target::FAILED_EXCHANGES;
-use ethercat_port::{EEPROM_INTERFACE_REGISTERS, Limits, Quantity};
+use ethercat_port::{
+    AxisRefusal, Capacities, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, State, TargetInfo,
+    TargetKind, Value,
+};
 use ethercat_realtime::functions::utility;
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
@@ -18,6 +21,7 @@ use ethercat_realtime::{
 };
 use ethercat_testkit::{ring, wait_until_in_control};
 use hyper_util::rt::TokioIo;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::DuplexStream;
 use tokio::sync::mpsc;
@@ -155,15 +159,17 @@ fn one(target: &str, value: proto::Value) -> proto::Commands {
     proto::Commands { commands: vec![to(target, value)] }
 }
 
-fn applied() -> Option<outcomes::Is> {
-    let applied = outcome::Is::Applied(proto::Nothing {});
-    Some(outcomes::Is::Outcome(proto::Outcome { is: Some(applied) }))
+/// What came of commands a client of the server's version gave.
+async fn outcome(client: &mut Client, commands: proto::Commands) -> proto::Outcome {
+    client.command(current(commands)).await.expect("the call is answered").into_inner()
 }
 
-/// What came of commands a client of the server's version gave.
-async fn commanded(client: &mut Client, commands: proto::Commands) -> Option<outcomes::Is> {
-    client.command(current(commands)).await.expect("the call is answered").into_inner().is
+/// Why commands a client of the server's version gave were rejected, or [`APPLIED`].
+async fn commanded(client: &mut Client, commands: proto::Commands) -> Option<rejection::Why> {
+    outcome(client, commands).await.rejection.map(|rejection| rejection.why.expect("a reason"))
 }
+
+const APPLIED: Option<rejection::Why> = None;
 
 fn names(targets: &[&str]) -> Vec<String> {
     targets.iter().map(|name| (*name).to_owned()).collect()
@@ -248,9 +254,9 @@ async fn hello_says_whether_the_version_in_the_call_may_command() {
 #[tokio::test]
 async fn a_command_is_answered_as_applied_when_the_ring_has_it() {
     let (mut client, cycle, sim) = lamps().await;
-    let answer = client.command(current(one("Lamp2", digital(true)))).await.unwrap().into_inner();
-    assert_eq!(answer.is, applied());
-    assert!(answer.period > 0);
+    let answer = outcome(&mut client, one("Lamp2", digital(true))).await;
+    assert_eq!(answer.rejection, None);
+    assert!(answer.period.is_some_and(|period| period > 0), "{answer:?}");
     assert_eq!(lit(&sim), 0b0100);
     stop(cycle);
 }
@@ -259,12 +265,10 @@ async fn a_command_is_answered_as_applied_when_the_ring_has_it() {
 async fn a_command_the_cycle_rejects_is_answered_with_its_reason() {
     let (mut client, cycle, sim) = lamps().await;
     let number = proto::Value { is: Some(value::Is::Number(1)) };
+    let answer = outcome(&mut client, one("Lamp0", number)).await;
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
-    let rejected = outcome::Is::Rejected(proto::Rejection { why: Some(wrong_kind) });
-    assert_eq!(
-        commanded(&mut client, one("Lamp0", number)).await,
-        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(rejected) }))
-    );
+    assert_eq!(answer.rejection.and_then(|rejection| rejection.why), Some(wrong_kind));
+    assert!(answer.period.is_some_and(|period| period > 0), "a cycle rejected it");
     assert_eq!(lit(&sim), 0);
     stop(cycle);
 }
@@ -273,7 +277,7 @@ async fn a_command_the_cycle_rejects_is_answered_with_its_reason() {
 async fn commands_of_one_call_are_given_together_and_answered_once() {
     let (mut client, cycle, sim) = lamps().await;
     let both = proto::Commands { commands: vec![to("Lamp0", digital(true)), to("Lamp3", digital(true))] };
-    assert_eq!(commanded(&mut client, both).await, applied());
+    assert_eq!(commanded(&mut client, both).await, APPLIED);
     assert_eq!(lit(&sim), 0b1001);
     stop(cycle);
 }
@@ -284,11 +288,7 @@ async fn a_call_stops_at_its_first_rejected_command_and_is_answered_with_that_re
     let number = proto::Value { is: Some(value::Is::Number(1)) };
     let group = proto::Commands { commands: vec![to("Lamp0", number), to("Lamp3", digital(true))] };
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
-    let rejected = outcome::Is::Rejected(proto::Rejection { why: Some(wrong_kind) });
-    assert_eq!(
-        commanded(&mut client, group).await,
-        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(rejected) }))
-    );
+    assert_eq!(commanded(&mut client, group).await, Some(wrong_kind));
     assert_eq!(lit(&sim), 0, "the lamp after the rejected command was not switched on");
     stop(cycle);
 }
@@ -298,11 +298,10 @@ async fn a_rejected_call_tells_the_place_of_the_command_it_is_for_and_an_applied
     let (mut client, cycle, sim) = lamps().await;
     let number = proto::Value { is: Some(value::Is::Number(1)) };
     let group = vec![to("Lamp0", digital(true)), to("Lamp1", number), to("Lamp3", digital(true))];
-    let rejected = client.command(current(proto::Commands { commands: group })).await.unwrap().into_inner();
-    assert_eq!(rejected.rejected_command, Some(1));
+    let rejected = outcome(&mut client, proto::Commands { commands: group }).await.rejection.expect("rejected");
+    assert_eq!(rejected.command, Some(1));
     assert_eq!(lit(&sim), 0b0001, "the command before the rejected one stays applied");
-    let alone = client.command(current(one("Lamp3", digital(true)))).await.unwrap().into_inner();
-    assert_eq!((alone.is, alone.rejected_command), (applied(), None));
+    assert_eq!(outcome(&mut client, one("Lamp3", digital(true))).await.rejection, None);
     stop(cycle);
 }
 
@@ -313,13 +312,12 @@ async fn a_command_a_function_block_refuses_is_answered_with_the_blocks_name() {
     let described = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
     assert_eq!(described.function_blocks, BLOCKS);
     let [first, second] = ONE_AT_A_TIME;
-    assert_eq!(commanded(&mut client, one(first, digital(true))).await, applied());
-    let refused = match commanded(&mut client, one(second, digital(true))).await {
-        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(outcome::Is::Rejected(rejection)) })) => rejection.why,
-        other => panic!("not rejected: {other:?}"),
-    };
-    let Some(rejection::Why::Refused(refusal)) = refused else { panic!("not refused by a block: {refused:?}") };
+    assert_eq!(commanded(&mut client, one(first, digital(true))).await, APPLIED);
+    let rejected = outcome(&mut client, one(second, digital(true))).await.rejection.expect("rejected");
+    let Some(rejection::Why::Refused(refusal)) = rejected.why else { panic!("not refused by a block: {rejected:?}") };
     assert_eq!(refusal.function_block, BLOCKS[1]);
+    assert!(rejected.explanation.contains(BLOCKS[1]), "{}", rejected.explanation);
+    assert!(rejected.explanation.contains(&refusal.why), "{}", rejected.explanation);
     assert_eq!(lit(&sim), 0b0010);
     stop(cycle);
 }
@@ -347,18 +345,13 @@ async fn a_value_that_is_a_reading_is_not_given_and_answered_as_the_wrong_kind()
     let (mut client, cycle, sim) = lamps().await;
     let measured = proto::Value { is: Some(value::Is::Axis(proto::AxisState::Idle.into())) };
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
-    let not_given = proto::NotGiven {
-        why: Some(proto::not_given::Why::Rejected(proto::Rejection { why: Some(wrong_kind) })),
-    };
-    assert_eq!(
-        commanded(&mut client, one("Lamp0", measured.clone())).await,
-        Some(outcomes::Is::NotGiven(not_given))
-    );
+    let alone = outcome(&mut client, one("Lamp0", measured.clone())).await;
+    assert_eq!(alone.rejection.and_then(|rejection| rejection.why), Some(wrong_kind));
+    assert_eq!(alone.period, None);
     // In a group, the answer says which command it is, and the one before it is not given.
     let group = proto::Commands { commands: vec![to("Lamp0", digital(true)), to("Lamp1", measured)] };
-    let answer = client.command(current(group)).await.unwrap().into_inner();
-    assert!(matches!(answer.is, Some(outcomes::Is::NotGiven(_))));
-    assert_eq!(answer.rejected_command, Some(1));
+    let answer = outcome(&mut client, group).await;
+    assert_eq!((answer.period, answer.rejection.and_then(|rejection| rejection.command)), (None, Some(1)));
     assert_eq!(lit(&sim), 0);
     stop(cycle);
 }
@@ -370,7 +363,7 @@ async fn a_call_naming_a_target_the_machine_lacks_fails_as_not_found_and_gives_n
     let refused = client.command(current(with_a_stranger)).await.unwrap_err();
     assert_eq!(refused.code(), Code::NotFound);
     // A later command has reached the ring, and the refused call's lamp is still off.
-    assert_eq!(commanded(&mut client, one("Lamp1", digital(true))).await, applied());
+    assert_eq!(commanded(&mut client, one("Lamp1", digital(true))).await, APPLIED);
     assert_eq!(lit(&sim), 0b0010);
     stop(cycle);
 }
@@ -382,7 +375,7 @@ async fn a_command_without_a_version_or_of_an_incompatible_one_fails_and_gives_n
     assert_eq!(without.code(), Code::FailedPrecondition);
     let incompatible = client.command(of_version("999.0.0", one("Lamp0", digital(true)))).await.unwrap_err();
     assert_eq!(incompatible.code(), Code::FailedPrecondition);
-    assert_eq!(commanded(&mut client, one("Lamp1", digital(true))).await, applied());
+    assert_eq!(commanded(&mut client, one("Lamp1", digital(true))).await, APPLIED);
     assert_eq!(lit(&sim), 0b0010);
     stop(cycle);
 }
@@ -420,7 +413,7 @@ async fn a_caller_that_leaves_before_the_outcome_cancels_nothing() {
 #[tokio::test]
 async fn a_read_gives_the_readings_asked_for_in_the_order_asked() {
     let (mut client, cycle, _sim) = lamps().await;
-    let lit = client.command(current(one("Lamp1", digital(true)))).await.unwrap().into_inner();
+    let lit = outcome(&mut client, one("Lamp1", digital(true))).await;
     let asked = proto::TargetNames { targets: names(&["Lamp1", "Lamp0"]) };
     let readings = client.read(asked).await.unwrap().into_inner().readings;
     let level = |told: &proto::Told| told.reading.clone().and_then(|reading| reading.value).and_then(|value| value.is);
@@ -429,7 +422,7 @@ async fn a_read_gives_the_readings_asked_for_in_the_order_asked() {
     assert_eq!(level(&readings[1]), Some(value::Is::Digital(false)));
     // Both are of one cycle, which is not before the one that lit the lamp.
     assert_eq!(readings[0].period, readings[1].period);
-    assert!(readings[0].period >= lit.period);
+    assert!(readings[0].period >= lit.period.expect("a cycle lit it"));
     assert!(readings[0].reading.as_ref().unwrap().fresh_at.is_some());
     stop(cycle);
 }
@@ -445,27 +438,45 @@ async fn a_read_or_a_follow_of_a_target_the_machine_lacks_fails_as_not_found() {
 }
 
 #[tokio::test]
-async fn a_call_that_names_more_targets_than_the_machine_has_is_an_invalid_argument() {
-    let (mut client, cycle, _sim) = lamps().await;
-    let all = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner().targets;
-    let names = |count: usize| vec!["Lamp0".to_owned(); count];
-    assert!(client.read(proto::TargetNames { targets: names(all.len()) }).await.is_ok());
-    let read = client.read(proto::TargetNames { targets: names(all.len() + 1) }).await;
-    assert_eq!(read.unwrap_err().code(), Code::InvalidArgument);
-    let follow = proto::FollowRequest { targets: names(all.len() + 1), at_most_every_ms: 0 };
-    assert_eq!(client.follow(follow).await.unwrap_err().code(), Code::InvalidArgument);
-    stop(cycle);
-}
-
-#[tokio::test]
 async fn a_call_with_more_commands_than_the_queue_holds_is_answered_before_its_commands_are_looked_at() {
     let (mut client, cycle, _sim) = lamps().await;
     // A target the machine lacks fails the call where it is looked at.
     let nowhere = proto::TargetValue { target: "Nowhere".to_owned(), value: None };
-    let answer = commanded(&mut client, proto::Commands { commands: vec![nowhere; 100_000] }).await;
-    let full = proto::not_given::Why::QueueFull(proto::Nothing {});
-    assert_eq!(answer, Some(outcomes::Is::NotGiven(proto::NotGiven { why: Some(full) })));
+    let answer = outcome(&mut client, proto::Commands { commands: vec![nowhere; 100_000] }).await;
+    let rejection = answer.rejection.expect("rejected");
+    assert_eq!(rejection.why, Some(rejection::Why::Reason(proto::Reason::QueueFull.into())));
+    // It is for the whole call, and no cycle was given any of it.
+    assert_eq!((rejection.command, answer.period), (None, None));
     stop(cycle);
+}
+
+#[tokio::test]
+async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_given_and_answered_with_the_full_queue() {
+    let switch = TargetInfo { writable: true, ..TargetInfo::new("Switch", TargetKind::Digital) };
+    let description = Description {
+        machine: String::new(),
+        simulated: true,
+        boot_id: 0,
+        fingerprint: 0,
+        period: PERIOD,
+        targets: vec![switch],
+        devices: vec![],
+        functions: vec![],
+        ring_mismatches: vec![],
+    };
+    let readings = [Reading { value: Value::Digital(false), fresh_at: Some(0) }];
+    let initial = State { period: 0, at: Instant::now(), control_loss: None, readings: readings.into() };
+    // The cycle's end, held and never read: what is queued stays queued.
+    let (port, _cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+    let clients = start(port, Vec::new(), ClientLimits::default().queue_wait(Duration::ZERO)).unwrap();
+    clients.give(&vec![(0, Value::Digital(true)); clients.most_commands_together()]).await.unwrap();
+
+    let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
+    let answered = tokio::time::timeout(Duration::from_secs(10), outcome(&mut client, one("Switch", digital(true))));
+    let answer = answered.await.expect("answered without room in the queue");
+    let full = rejection::Why::Reason(proto::Reason::QueueFull.into());
+    assert_eq!(answer.rejection.and_then(|rejection| rejection.why), Some(full));
+    assert_eq!(answer.period, None);
 }
 
 #[tokio::test]
@@ -484,7 +495,7 @@ async fn a_follow_gives_the_present_reading_and_then_every_change_of_what_it_fol
     assert_eq!((target.as_str(), present), ("Lamp0", Some(value::Is::Digital(false))));
     // A lamp nobody follows changes in between.
     for (lamp, level) in [("Lamp0", true), ("Lamp1", true), ("Lamp0", false)] {
-        assert_eq!(commanded(&mut client, one(lamp, digital(level))).await, applied());
+        assert_eq!(commanded(&mut client, one(lamp, digital(level))).await, APPLIED);
     }
     for level in [true, false] {
         let (target, value, _) = told(&mut follow).await;
@@ -504,7 +515,7 @@ async fn a_follow_with_a_least_time_gives_the_latest_value_when_the_time_is_over
     assert_eq!(present, Some(value::Is::Digital(false)));
     // On, off, on, well within the time.
     for level in [true, false, true] {
-        assert_eq!(commanded(&mut client, one("Lamp2", digital(level))).await, applied());
+        assert_eq!(commanded(&mut client, one("Lamp2", digital(level))).await, APPLIED);
     }
     let (_, latest, second) = told(&mut follow).await;
     assert_eq!(latest, Some(value::Is::Digital(true)));
@@ -522,7 +533,7 @@ async fn a_follow_whose_caller_does_not_read_is_ended_by_the_server() {
     let mut follow = following(&mut follower, &["Lamp0"], 0).await;
     let changes = 60;
     for change in 0..changes {
-        assert_eq!(commanded(&mut other, one("Lamp0", digital(change % 2 == 0))).await, applied());
+        assert_eq!(commanded(&mut other, one("Lamp0", digital(change % 2 == 0))).await, APPLIED);
     }
     let mut read = 0;
     let ended = loop {
@@ -535,7 +546,7 @@ async fn a_follow_whose_caller_does_not_read_is_ended_by_the_server() {
     assert_eq!(ended.code(), Code::Aborted);
     assert!(read < changes, "every change was kept for a caller that did not read");
     // No other caller is touched.
-    assert_eq!(commanded(&mut other, one("Lamp1", digital(true))).await, applied());
+    assert_eq!(commanded(&mut other, one("Lamp1", digital(true))).await, APPLIED);
     stop(cycle);
 }
 
@@ -573,9 +584,9 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     let mut follow = following(&mut client, &["Light1"], 0).await;
     shows(&mut follow, proto::AxisState::Disabled).await;
     let nothing = proto::Nothing {};
-    assert_eq!(commanded(&mut client, one("Light1", axis(axis_command::Is::Enable(nothing)))).await, applied());
+    assert_eq!(commanded(&mut client, one("Light1", axis(axis_command::Is::Enable(nothing)))).await, APPLIED);
     shows(&mut follow, proto::AxisState::NotHomed).await;
-    assert_eq!(commanded(&mut client, one("Light1", axis(axis_command::Is::Home(nothing)))).await, applied());
+    assert_eq!(commanded(&mut client, one("Light1", axis(axis_command::Is::Home(nothing)))).await, APPLIED);
     shows(&mut follow, proto::AxisState::Homing).await;
     shows(&mut follow, proto::AxisState::Idle).await;
     // A move at the client's own speed: the write to the axis's setting and the move, together.
@@ -585,7 +596,7 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     let at_its_speed = proto::Commands {
         commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],
     };
-    assert_eq!(commanded(&mut client, at_its_speed).await, applied());
+    assert_eq!(commanded(&mut client, at_its_speed).await, APPLIED);
     shows(&mut follow, proto::AxisState::Moving).await;
     assert_eq!(measured(&mut client, "Light1", MOVE_END).await, Some(there));
     shows(&mut follow, proto::AxisState::Idle).await;
@@ -597,12 +608,9 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
 async fn an_axis_command_the_axis_does_not_take_now_is_answered_with_the_axis_refusal() {
     let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
     let home = axis(axis_command::Is::Home(proto::Nothing {}));
-    let not_enabled = rejection::Why::Axis(proto::AxisRefusal::NotEnabled.into());
-    let rejected = outcome::Is::Rejected(proto::Rejection { why: Some(not_enabled) });
-    assert_eq!(
-        commanded(&mut client, one("Light1", home)).await,
-        Some(outcomes::Is::Outcome(proto::Outcome { is: Some(rejected) }))
-    );
+    let rejected = outcome(&mut client, one("Light1", home)).await.rejection.expect("rejected");
+    assert_eq!(rejected.why, Some(rejection::Why::Axis(proto::AxisRefusal::NotEnabled.into())));
+    assert_eq!(rejected.explanation, AxisRefusal::NotEnabled.to_string());
     stop(cycle);
 }
 
@@ -621,7 +629,7 @@ fn for_debugging() -> ServiceOptions {
 
 #[tokio::test]
 async fn a_server_started_for_debugging_says_so_and_reads_what_a_caller_wrote_to_an_object() {
-    use proto::object_reply::Is;
+    use proto::device_reply::Is;
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     assert!(client.describe(proto::DescribeRequest {}).await.unwrap().into_inner().object_access);
     let wanted = 123_456i32.to_le_bytes().to_vec();
@@ -648,14 +656,14 @@ fn an_object_read_under_way_holds_no_thread_of_the_runtime() {
         tokio::task::spawn_blocking(|| ()).await.unwrap();
         assert!(begun.elapsed() < device_answers_after / 2, "{:?}", begun.elapsed());
         let read = read.await.unwrap().unwrap().into_inner();
-        assert!(matches!(read.is, Some(proto::object_reply::Is::Data(_))), "{read:?}");
+        assert!(matches!(read.is, Some(proto::device_reply::Is::Data(_))), "{read:?}");
         stop(cycle);
     });
 }
 
 #[tokio::test]
 async fn an_object_the_device_lacks_is_answered_with_the_devices_abort_code() {
-    use proto::object_reply::Is;
+    use proto::device_reply::Is;
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     let missing = proto::ObjectRequest { device: LIGHTS_DRIVE, index: 0x1234, subindex: 0 };
     let read = client.read_object(missing).await.unwrap().into_inner();
@@ -670,7 +678,7 @@ async fn an_object_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     let nowhere = proto::ObjectRequest { device: 7, ..KEPT };
     let read = client.read_object(nowhere).await.unwrap().into_inner();
-    assert!(matches!(read.is, Some(proto::object_reply::Is::Failure(_))), "{read:?}");
+    assert!(matches!(read.is, Some(proto::device_reply::Is::Failure(_))), "{read:?}");
     stop(cycle);
 }
 
@@ -711,7 +719,7 @@ fn written_to(register: &proto::RegisterRequest, data: Vec<u8>) -> proto::Regist
 
 #[tokio::test]
 async fn a_server_started_for_debugging_reads_what_a_caller_wrote_to_a_register() {
-    use proto::register_reply::Is;
+    use proto::device_reply::Is;
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     let (register, wanted) = (beside_the_eeprom(2), vec![0x34, 0x12]);
     let written = client.write_register(current(written_to(&register, wanted.clone()))).await.unwrap().into_inner();
@@ -723,7 +731,7 @@ async fn a_server_started_for_debugging_reads_what_a_caller_wrote_to_a_register(
 
 #[tokio::test]
 async fn a_register_write_that_reaches_the_eeprom_interface_is_answered_as_a_failure_and_writes_nothing() {
-    use proto::register_reply::Is;
+    use proto::device_reply::Is;
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     let eeprom = proto::RegisterRequest { address: (*EEPROM_INTERFACE_REGISTERS.start()).into(), ..beside_the_eeprom(2) };
     let written = client.write_register(current(written_to(&eeprom, vec![0xFF; 2]))).await.unwrap().into_inner();
@@ -738,7 +746,7 @@ async fn a_register_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     let nowhere = proto::RegisterRequest { device: 7, ..beside_the_eeprom(2) };
     let read = client.read_register(nowhere).await.unwrap().into_inner();
-    assert!(matches!(read.is, Some(proto::register_reply::Is::Failure(_))), "{read:?}");
+    assert!(matches!(read.is, Some(proto::device_reply::Is::Failure(_))), "{read:?}");
     stop(cycle);
 }
 
@@ -754,7 +762,7 @@ async fn a_server_not_started_for_debugging_refuses_register_access() {
 
 #[tokio::test]
 async fn a_register_write_without_a_compatible_version_fails_and_writes_nothing() {
-    use proto::register_reply::Is;
+    use proto::device_reply::Is;
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
     let register = beside_the_eeprom(2);
     let without = client.write_register(written_to(&register, vec![1; 2])).await.unwrap_err();

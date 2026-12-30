@@ -1,0 +1,21 @@
+16:47:02 ok   hello (2 ms): Hello(compatible=True, detail='API 0.0.5', api_version='0.0.5', client_api_version='0.0.5', server_version='0.1.0', client_version='0.0.5', machine='polymx', boot_id='11867404815139062006', lease_ms=2
+16:47:06 ok   outputs (3957 ms): True
+16:47:07 ok   lamps (880 ms): True
+16:47:08 ok   ! sled home (1700 ms): SledStatus(state=<SledState.IDLE: 1>, position_mm=0, speed_mm_s=0, torque=-989, held=False, safe_torque_off=False, fault_code=None, fault_text='')
+16:47:10 ok   ! sled to 300 (1933 ms): True
+16:47:11 FAIL hold and resume (1105 ms): <_InactiveRpcError of RPC that terminated with:
+	status = StatusCode.ABORTED
+	details = "the axis is already homing or moving"
+	debug_error_string = "ABORTED:the axis is already homing or moving"
+>
+16:47:11 FAIL stop (10 ms): <_InactiveRpcError of RPC that terminated with:
+	status = StatusCode.ABORTED
+	details = "the axis is already homing or moving"
+	debug_error_string = "ABORTED:the axis is already homing or moving"
+>
+16:47:11 FAIL ! sled to 100 (9 ms): <_InactiveRpcError of RPC that terminated with:
+	status = StatusCode.ABORTED
+	details = "the axis is already homing or moving"
+	debug_error_string = "ABORTED:the axis is already homing or moving"
+>
+a step the next ones need failed

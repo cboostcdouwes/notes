@@ -108,18 +108,7 @@ mod tests {
     use std::time::Duration;
 
     fn target(name: &str, kind: TargetKind) -> TargetInfo {
-        TargetInfo {
-            name: name.into(),
-            kind,
-            writable: true,
-            origin: Origin::Wired,
-            device: None,
-            features: vec![],
-            limits: vec![],
-            unit: None,
-            fault_codes: &[],
-            part_of: None,
-        }
+        TargetInfo { writable: true, origin: Origin::Wired, ..TargetInfo::new(name, kind) }
     }
 
     /// A machine with a guard block and its bypass, a valve in a group, and a lamp in none.

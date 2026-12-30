@@ -7,11 +7,12 @@
 //! What the rest of the crate uses of it:
 //!
 //! - The configuration takes a conversion for a signal through [`Convertible`].
-//! - The start asks a [`Conversion`] for the limits on its two sides, and an axis's
-//!   ([`AxisScale`]) for the conversion of each of the axis's parts.
+//! - The start asks a [`Conversion`], or an axis's [`AxisScale`], for the limits on its two
+//!   sides.
 //! - The cycle calls [`Conversion::from_device`] on every read of a converted target and
-//!   [`Conversion::to_device`] on every write before it reaches the driver, and reads a whole
-//!   axis for a function block through [`AxisScale::reading`].
+//!   [`Conversion::to_device`] on every write before it reaches the driver. An axis's commands
+//!   go through [`AxisScale::command`], and its whole reading, for its parts and for a function
+//!   block, through [`AxisScale::reading`].
 //!
 //! A level takes a conversion the machine may write itself ([`DigitalConversion`]). Every
 //! numeric value takes a [`Scale`]: a device's whole number, which it makes a value with
@@ -62,13 +63,10 @@ pub(crate) enum Conversion {
     /// as a value with decimals while the device and the target's reading keep the whole
     /// number.
     Scale(Scale),
-    /// Of an axis's own target: of the amounts in its commands.
-    Axis(AxisScale),
 }
 
 impl Conversion {
-    /// A reading of the device, as function blocks and clients see it. An axis's own reading
-    /// is its state, which no scale changes.
+    /// A reading of the device, as function blocks and clients see it.
     pub fn from_device(&self, value: Value) -> Value {
         match (self, value) {
             (Conversion::Level(conversion), Value::Digital(level)) => {
@@ -98,9 +96,6 @@ impl Conversion {
                     false => return Err(Reason::OutOfRange),
                 }
             }
-            (Conversion::Axis(scale), Value::AxisCommand(command)) => {
-                Value::AxisCommand(scale.command(command)?)
-            }
             (_, other) => other,
         })
     }
@@ -113,7 +108,6 @@ impl Conversion {
                 let shown = device.iter().map(|(of, limits)| (*of, scale.shown_limits(*limits)));
                 shown.collect()
             }
-            Conversion::Axis(scale) => scale.shown_limits(device),
             Conversion::Level(_) => device.to_vec(),
         }
     }
@@ -127,16 +121,9 @@ impl Conversion {
                 let device = stated.iter().map(|(of, limits)| (*of, scale.device_limits(*limits)));
                 device.collect()
             }
-            Conversion::Axis(scale) => scale.device_limits(stated),
             Conversion::Level(_) => stated.to_vec(),
         }
     }
-}
-
-/// A conversion attached to a target, as the configuration holds it until the start.
-pub(crate) struct Converted {
-    pub target: TargetId,
-    pub conversion: Conversion,
 }
 
 mod sealed {
@@ -159,19 +146,12 @@ pub trait Convertible<C>: sealed::Handle + Copy {
 /// What [`Convertible::attach`] hands the configuration.
 #[doc(hidden)]
 pub struct Attached {
-    pub(crate) converted: Converted,
-    /// The unit the description shows, where the conversion gives one.
-    pub(crate) unit: Option<String>,
+    pub(crate) target: TargetId,
+    pub(crate) conversion: Conversion,
 }
 
 fn level(target: TargetId, conversion: impl DigitalConversion) -> Attached {
-    Attached {
-        converted: Converted {
-            target,
-            conversion: Conversion::Level(Box::new(conversion)),
-        },
-        unit: None,
-    }
+    Attached { target, conversion: Conversion::Level(Box::new(conversion)) }
 }
 
 impl<C: DigitalConversion> Convertible<C> for Input {
@@ -186,32 +166,22 @@ impl<C: DigitalConversion> Convertible<C> for Output {
     }
 }
 
-fn scaled(target: TargetId, scale: Scale, of: fn(Scale) -> Conversion) -> Attached {
-    Attached {
-        unit: Some(scale.unit().to_owned()),
-        converted: Converted {
-            target,
-            conversion: of(scale),
-        },
-    }
-}
-
 impl Convertible<Scale> for Input<f64> {
     fn attach(self, scale: Scale) -> Attached {
-        scaled(self.0, scale, Conversion::Scale)
+        Attached { target: self.0, conversion: Conversion::Scale(scale) }
     }
 }
 
 impl Convertible<Scale> for Axis {
     fn attach(self, scale: Scale) -> Attached {
-        scaled(self.0, scale, |scale| Conversion::Axis(AxisScale::counting(scale)))
+        Attached { target: self.0, conversion: Conversion::Scale(scale) }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_port::{AxisState, BlockStatus};
+    use ethercat_port::BlockStatus;
     use std::num::NonZeroI32;
 
     fn per_unit(device: i32) -> Scale {
@@ -247,24 +217,10 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_of_a_reversed_axis_take_the_factor_without_the_direction() {
-        let reversed = AxisScale::counting(per_unit(-8));
-        let of = reversed.of_parts();
-        assert_eq!(of.move_setting.to_device(Value::Decimal(Some(5.0))), Ok(Value::Number(40)));
-        assert_eq!(of.speed.from_device(Value::Decimal(Some(-16.0))), Value::Decimal(Some(2.0)));
-        // A torque reads in percent with the drive's decimals, turned round with the axis.
-        assert_eq!(of.torque.from_device(Value::Decimal(Some(-123.0))), Value::Decimal(Some(12.3)));
-        let unturned = AxisScale::counting(per_unit(8)).of_parts().torque;
-        assert_eq!(unturned.from_device(Value::Decimal(Some(-123.0))), Value::Decimal(Some(-12.3)));
-    }
-
-    #[test]
     fn a_value_that_is_no_number_passes_a_scale_as_it_is() {
         let scale = counts(1000);
         let block = Value::SafetyBlock(BlockStatus { state: 1, diag: 0 });
         assert_eq!(scale.from_device(block), block);
-        let axis = Conversion::Axis(AxisScale::counting(per_unit(1000)));
-        assert_eq!(axis.from_device(Value::Axis(AxisState::Idle)), Value::Axis(AxisState::Idle));
     }
 
     #[test]

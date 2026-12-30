@@ -4,11 +4,10 @@
 //! spells it, in lower case and without its enum's prefix: `KIND_SAFETY_BLOCK` is `safety_block`.
 
 use crate::machine::Machine;
-use crate::words;
 use ethercat_grpc::proto::{
-    self, AxisFeature, AxisState, BlockState, Description, Direction, Kind, Nothing, ObjectReply, Outcomes, Quantity,
-    Reason, Target, TargetValue, Told, Welcome, axis_command, not_given, object_reply, outcome,
-    outcomes, rejection, value,
+    self, AxisFeature, AxisRefusal, AxisState, BlockState, Description, DeviceReply, Direction, Kind, NotReached,
+    Nothing, Outcome, Quantity, Reason, Target, TargetValue, Told, Welcome, axis_command, device_reply, rejection,
+    value,
 };
 use ethercat_port::{axis_condition, axis_part, bus_target};
 use serde::Deserialize;
@@ -311,82 +310,46 @@ impl GivenCommand {
 }
 
 /// A rejection: who rejected it (`by`), the interface's name for the reason where it has one,
-/// and the whole of it in words.
+/// the function block where it is by one, and the server's sentence for it (`why`).
 fn rejection(rejection: &proto::Rejection) -> Value {
-    match &rejection.why {
+    let mut told = match &rejection.why {
         Some(rejection::Why::Refused(refusal)) => {
-            let block = &refusal.function_block;
-            json!({
-                "by": "function_block",
-                "function_block": block,
-                "why": format!("{block} refused it: {}", refusal.why),
-            })
+            json!({ "by": "function_block", "function_block": refusal.function_block })
         }
         Some(rejection::Why::Reason(number)) => {
             let reason = Reason::try_from(*number).unwrap_or(Reason::Unspecified);
-            json!({
-                "by": "cycle",
-                "reason": named(reason.as_str_name(), "REASON_"),
-                "why": words::reason(reason),
-            })
+            let by = if reason == Reason::QueueFull { "queue" } else { "cycle" };
+            json!({ "by": by, "reason": named(reason.as_str_name(), "REASON_") })
         }
         Some(rejection::Why::Axis(number)) => {
-            let refusal = proto::AxisRefusal::try_from(*number).unwrap_or(proto::AxisRefusal::Unspecified);
-            json!({
-                "by": "axis",
-                "reason": named(refusal.as_str_name(), "AXIS_REFUSAL_"),
-                "why": words::axis_refusal(refusal),
-            })
+            let refusal = AxisRefusal::try_from(*number).unwrap_or(AxisRefusal::Unspecified);
+            json!({ "by": "axis", "reason": named(refusal.as_str_name(), "AXIS_REFUSAL_") })
         }
         Some(rejection::Why::NotReached(number)) => {
-            let cause = proto::NotReached::try_from(*number).unwrap_or(proto::NotReached::Unspecified);
-            json!({
-                "by": "cycle",
-                "reason": named(cause.as_str_name(), "NOT_REACHED_"),
-                "why": words::not_reached(cause),
-            })
+            let cause = NotReached::try_from(*number).unwrap_or(NotReached::Unspecified);
+            json!({ "by": "cycle", "reason": named(cause.as_str_name(), "NOT_REACHED_") })
         }
-        Some(rejection::Why::Device(text)) => {
-            json!({ "by": "device", "why": format!("its device refused it: {text}") })
-        }
-        None => json!({ "by": "cycle", "why": "rejected without a reason" }),
+        Some(rejection::Why::Device(_)) => json!({ "by": "device" }),
+        None => json!({ "by": "cycle" }),
+    };
+    told["why"] = json!(rejection.explanation);
+    if let Some(place) = rejection.command {
+        told["rejected_command"] = json!(place);
     }
-}
-
-fn with(mut object: Value, key: &str, value: Value) -> Value {
-    object[key] = value;
-    object
+    told
 }
 
 /// What came of a group of commands. `outcome` is `applied`, `rejected` or `not_given`; of a
 /// rejection, `rejected_command` is the place in the group of the command it is for.
-pub fn outcomes(outcomes: &Outcomes) -> Value {
-    let period = json!(outcomes.period);
-    let answered = match &outcomes.is {
-        Some(outcomes::Is::Outcome(outcome)) => match &outcome.is {
-            Some(outcome::Is::Applied(_)) => json!({ "outcome": "applied" }),
-            Some(outcome::Is::Rejected(rejected)) => {
-                with(rejection(rejected), "outcome", json!("rejected"))
-            }
-            None => json!({ "outcome": "rejected", "by": "cycle", "why": "answered without an outcome" }),
-        },
-        Some(outcomes::Is::NotGiven(not_given)) => match &not_given.why {
-            Some(not_given::Why::Rejected(rejected)) => {
-                with(rejection(rejected), "outcome", json!("not_given"))
-            }
-            Some(not_given::Why::QueueFull(_)) | None => json!({
-                "outcome": "not_given",
-                "by": "queue",
-                "why": "the machine's command queue had no room in time",
-            }),
-        },
-        None => json!({ "outcome": "rejected", "by": "cycle", "why": "answered without an outcome" }),
-    };
-    let answered = match outcomes.rejected_command {
-        Some(place) => with(answered, "rejected_command", json!(place)),
-        None => answered,
-    };
-    with(answered, "period", period)
+pub fn outcome(outcome: &Outcome) -> Value {
+    let mut told = outcome.rejection.as_ref().map_or_else(|| json!({}), rejection);
+    told["outcome"] = json!(match (&outcome.rejection, outcome.period) {
+        (None, _) => "applied",
+        (Some(_), Some(_)) => "rejected",
+        (Some(_), None) => "not_given",
+    });
+    told["period"] = json!(outcome.period);
+    told
 }
 
 /// A status code's name as gRPC spells it, in lower case: `PermissionDenied` is `permission_denied`.
@@ -401,26 +364,39 @@ fn code_name(code: Code) -> String {
     name
 }
 
+/// Why the server did not carry a call out as asked, or was not reached, in a sentence for a
+/// person at the machine.
+fn why_failed(code: Code, message: &str, panel_version: &str) -> String {
+    match code {
+        Code::Unavailable | Code::DeadlineExceeded => "the machine's server does not answer".to_owned(),
+        Code::FailedPrecondition => format!(
+            "this panel speaks version {panel_version} of the interface, which may not command this server"
+        ),
+        Code::PermissionDenied => "the server was not started for debugging".to_owned(),
+        _ => message.to_owned(),
+    }
+}
+
 /// A call the server did not carry out, or that never reached it: `outcome` is `failed`, and
 /// `code` is the interface's name for why.
 pub fn failed(status: &Status) -> Value {
     json!({
         "outcome": "failed",
         "code": code_name(status.code()),
-        "why": words::failed_call(status.code(), status.message(), Machine::panel_version()),
+        "why": why_failed(status.code(), status.message(), Machine::panel_version()),
     })
 }
 
 /// What a device answered to a read or a write of one of its objects.
-pub fn object_reply(reply: &ObjectReply) -> Value {
+pub fn device_reply(reply: &DeviceReply) -> Value {
     match &reply.is {
-        Some(object_reply::Is::Data(data)) => json!({ "outcome": "done", "data": data }),
-        Some(object_reply::Is::Abort(code)) => json!({
+        Some(device_reply::Is::Data(data)) => json!({ "outcome": "done", "data": data }),
+        Some(device_reply::Is::Abort(code)) => json!({
             "outcome": "aborted",
             "abort": code,
             "why": format!("the device aborted the transfer with code {code:#010X}"),
         }),
-        Some(object_reply::Is::Failure(text)) => json!({ "outcome": "failed", "why": text }),
+        Some(device_reply::Is::Failure(text)) => json!({ "outcome": "failed", "why": text }),
         None => json!({ "outcome": "failed", "why": "answered without a reply" }),
     }
 }
@@ -552,7 +528,7 @@ mod tests {
 
     fn refused_by(block: &str) -> proto::Rejection {
         let refusal = proto::Refusal { function_block: block.into(), why: "no".into() };
-        proto::Rejection { why: Some(rejection::Why::Refused(refusal)) }
+        proto::Rejection { why: Some(rejection::Why::Refused(refusal)), ..Default::default() }
     }
 
     #[test]
@@ -562,11 +538,35 @@ mod tests {
 
     #[test]
     fn a_rejection_reaches_the_page_with_the_place_of_its_command_and_an_applied_group_with_none() {
-        let rejected = proto::Outcome { is: Some(outcome::Is::Rejected(refused_by("Guard"))) };
-        let of_the_third = Outcomes { is: Some(outcomes::Is::Outcome(rejected)), period: 9, rejected_command: Some(2) };
-        assert_eq!(outcomes(&of_the_third)["rejected_command"], 2);
-        let applied = proto::Outcome { is: Some(outcome::Is::Applied(proto::Nothing {})) };
-        let all = Outcomes { is: Some(outcomes::Is::Outcome(applied)), period: 9, rejected_command: None };
-        assert!(outcomes(&all).get("rejected_command").is_none());
+        let of_the_third = proto::Rejection { command: Some(2), ..refused_by("Guard") };
+        let rejected = outcome(&Outcome { period: Some(9), rejection: Some(of_the_third) });
+        assert_eq!((&rejected["outcome"], &rejected["rejected_command"]), (&json!("rejected"), &json!(2)));
+        let applied = outcome(&Outcome { period: Some(9), rejection: None });
+        assert_eq!(applied["outcome"], "applied");
+        assert!(applied.get("rejected_command").is_none());
+    }
+
+    #[test]
+    fn a_rejection_is_told_to_the_page_in_the_servers_own_sentence_whatever_its_reason() {
+        let sentence = "a sentence only this server says";
+        let of_each_sort = [
+            rejection::Why::Refused(proto::Refusal::default()),
+            rejection::Why::Reason(Reason::ReadOnly.into()),
+            rejection::Why::Axis(AxisRefusal::Busy.into()),
+            rejection::Why::Device(String::new()),
+            rejection::Why::NotReached(NotReached::NoFrame.into()),
+        ];
+        for why in of_each_sort {
+            let rejected = proto::Rejection { why: Some(why), explanation: sentence.to_owned(), command: None };
+            assert_eq!(rejection(&rejected)["why"], sentence, "{rejected:?}");
+        }
+    }
+
+    #[test]
+    fn commands_that_no_cycle_was_given_reach_the_page_as_not_given_with_the_reasons_name() {
+        let full = proto::Rejection { why: Some(rejection::Why::Reason(Reason::QueueFull.into())), ..Default::default() };
+        let told = outcome(&Outcome { period: None, rejection: Some(full) });
+        assert_eq!((&told["outcome"], &told["reason"]), (&json!("not_given"), &json!("queue_full")));
+        assert_eq!(told["period"], Value::Null);
     }
 }

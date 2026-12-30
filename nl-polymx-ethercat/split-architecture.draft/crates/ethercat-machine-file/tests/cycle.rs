@@ -710,14 +710,14 @@ fn the_time_an_exchange_took_is_told_for_that_period_only() {
 #[test]
 fn a_new_time_of_the_cycle_is_no_event() {
     let mut rig = slow_in_its_first_period();
-    rig.steps(5);
-    let times: Vec<String> = {
-        let described = &rig.port.description;
-        described.cycle_times().map(|time| described.targets[usize::from(time)].name.clone()).collect()
-    };
-    assert!(times.iter().any(|time| time == CYCLE_TIME));
-    for time in times {
-        assert!(rig.changes(&time).is_empty(), "{time}");
+    rig.step();
+    let first = microseconds(&rig, CYCLE_TIME);
+    rig.step();
+    assert_ne!(microseconds(&rig, CYCLE_TIME), first);
+    // The clamp has no values with decimals but the cycle's times.
+    for target in &rig.port.description.targets {
+        let changes = rig.changes(&target.name);
+        assert!(!changes.iter().any(|value| matches!(value, Value::Decimal(_))), "{}: {changes:?}", target.name);
     }
 }
 

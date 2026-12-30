@@ -1,73 +1,74 @@
-//! The ILR1040 laser distance sensor, as an IO-Link master needs it: its port settings, and what
-//! its bytes mean. Ported from 0.0.5's `drivers/ilr1040.rs` and the sensor's half of
-//! `drivers/el6224.rs`.
+//! The Micro-Epsilon ILR1040 laser distance sensor, as an IO-Link master needs it. It follows the
+//! IO-Link Smart Sensor Profile, which [`ProfileSensor`] decodes; here is what this sensor states
+//! about itself, and the quality, which is the maker's own.
 
-use crate::smart_sensor::measured_count;
+use crate::smart_sensor::{Input, MeasurementUnit, ProfileSensor};
 use crate::{IoLinkSensor, PortSettings, Signal, SignalKind};
 use ethercat_port::Value;
 
-/// What a master is told about a port this sensor is fitted to.
-pub(crate) const SETTINGS: PortSettings = PortSettings {
-    device_id: 8_019_003,
+/// The sensor as the profile describes one. Its own unit is the meter (the manual, page 5).
+///
+/// The identity is the one the fitted sensors report. The manual states another: vendor 1, device
+/// 1121043.
+const PROFILE_PART: ProfileSensor = ProfileSensor {
+    model: "ILR1040",
     vendor_id: 1062,
+    device_id: 8_019_003,
     version: 0x11,
     min_cycle_time: 40,
-    pd_in_length: 0x85,
-    pd_out_length: 0x02,
+    input: Input::Pdi48Msdc48_1,
+    output: None,
+    uncertainty: false,
+    units: &[MeasurementUnit {
+        name: "mm",
+        power_from_device_unit: 3,
+    }],
 };
 
-/// The octet of the process data that carries the quality: the last of the six.
-pub(crate) const STATUS_OCTET: usize = 5;
+/// The two bits of output process data the sensor declares, which are no structure of the
+/// profile. No signal sets them.
+const PD_OUT_LENGTH: u8 = 0x02;
 
-/// The quality within the status octet: two bits.
+/// Where the manual (page 5) has the quality: bits 2 and 3 of the last octet, beside the two
+/// switching signals.
+const QUALITY_OCTET: usize = 5;
 const QUALITY_SHIFT: u32 = 2;
 const QUALITY_BITS: u8 = 0b11;
 
-/// The model `ILR1040`.
+/// The sensor's own grade of its distance: 0 insufficient, 1 acceptable, 2 good, 3 excellent.
+const QUALITY: Signal = Signal {
+    name: "quality",
+    kind: SignalKind::Number,
+    unit: None,
+};
+
+/// The model `ILR1040`: the profile's signals, the distance first, then the quality.
 pub struct Ilr1040;
 
 impl IoLinkSensor for Ilr1040 {
     fn model(&self) -> &'static str {
-        "ILR1040"
+        PROFILE_PART.model
     }
 
     fn settings(&self) -> PortSettings {
-        SETTINGS
+        PortSettings {
+            pd_out_length: PD_OUT_LENGTH,
+            ..PROFILE_PART.settings()
+        }
     }
 
-    /// The distance, for which the 0.0.5 driver states no unit, and the sensor's own grade of
-    /// it: 0 insufficient, 1 acceptable, 2 good, 3 excellent.
     fn signals(&self) -> Vec<Signal> {
-        vec![
-            Signal {
-                name: "distance",
-                kind: SignalKind::Measurement,
-                unit: None,
-            },
-            Signal {
-                name: "quality",
-                kind: SignalKind::Number,
-                unit: None,
-            },
-        ]
+        let mut signals = PROFILE_PART.signals();
+        signals.push(QUALITY);
+        signals
     }
 
-    /// The 32-bit measurement, big-endian, at the start of the process data, and the quality
-    /// from bits 2-3 of the status octet.
-    ///
-    /// The distance is none where the sensor sends one of the Smart Sensor Profile's substitute
-    /// values, which its manual lists on page 5: below its range, above it, no measurement
-    /// data. Which of them it is, this model does not tell, as a
-    /// [`ProfileSensor`](crate::smart_sensor::ProfileSensor) does.
     fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        let distance = measured_count(i32::from_be_bytes([
-            process_data[0],
-            process_data[1],
-            process_data[2],
-            process_data[3],
-        ]));
-        values[0] = Value::Decimal(distance.map(f64::from));
-        let quality = (process_data[STATUS_OCTET] >> QUALITY_SHIFT) & QUALITY_BITS;
-        values[1] = Value::Number(quality.into());
+        let Some((quality, of_the_profile)) = values.split_last_mut() else {
+            return;
+        };
+        PROFILE_PART.decode(process_data, of_the_profile);
+        let grade = process_data[QUALITY_OCTET] >> QUALITY_SHIFT & QUALITY_BITS;
+        *quality = Value::Number(grade.into());
     }
 }

@@ -1,0 +1,284 @@
+diff -ruN --exclude target --exclude Cargo.lock startup-check.base/crates/ethercat-devices-axis/src/ecomodul/sim.rs startup-check/crates/ethercat-devices-axis/src/ecomodul/sim.rs
+--- startup-check.base/crates/ethercat-devices-axis/src/ecomodul/sim.rs	2026-12-30 10:34:53.184223464 +0100
++++ startup-check/crates/ethercat-devices-axis/src/ecomodul/sim.rs	2026-12-30 18:08:52.123504639 +0100
+@@ -15,7 +15,7 @@
+ //! - the module ships with empty mappings and assignments that count 8 over the two existing
+ //!   subindices (the bench unit), and refuses SAFE-OP while an assignment counts more PDOs than
+ //!   it has or names an empty one;
+-//! - the node IDs in 0x3000:01/02 are [`NODE_IDS`], and the axis switch 0x3001 refuses any other;
++//! - the node IDs in 0x3000:01/02 are [`NODE_IDS`] until a test sets others, and the axis switch 0x3001 refuses any other;
+ //! - while the axis switch selects axis 2, an SDO to axis 1's copy of a 0x6000-range object
+ //!   reaches axis 2's (manual 5.2.31.2: the switched axis is addressed with the normal object
+ //!   set), and axis 2's own copy stays where it is;
+@@ -375,6 +375,18 @@
+         }
+     }
+ 
++    /// Gives the axes other node IDs than [`NODE_IDS`].
++    pub fn set_node_ids(&mut self, ids: [u16; AXES]) {
++        for (sub, id) in (1..).zip(ids) {
++            self.objects.insert((0x3000, sub), id.to_le_bytes().to_vec());
++        }
++        self.objects.insert((0x3001, 0), vec![ids[0] as u8]);
++    }
++
++    fn node_ids(&self) -> [u16; AXES] {
++        [1, 2].map(|sub| self.object(0x3000, sub) as u16)
++    }
++
+     /// A module of another variant, which reports `count` axes in 0x3000:00.
+     pub fn set_axis_count(&mut self, count: u8) {
+         self.objects.insert((0x3000, 0), vec![count]);
+@@ -460,7 +472,7 @@
+     /// The axis the axis switch selects now.
+     fn selected(&self) -> usize {
+         let node = self.object(0x3001, 0) as u16;
+-        NODE_IDS
++        self.node_ids()
+             .iter()
+             .position(|id| *id == node)
+             .expect("the axis switch takes only node IDs")
+@@ -518,7 +530,7 @@
+             (0x608F, 1) => (1..=i32::MAX as u32).contains(&raw),
+             (0x2699, 1) => raw <= 16383,
+             (0x2699, 2) => raw <= 1023,
+-            (0x3001, 0) => NODE_IDS.contains(&(raw as u16)),
++            (0x3001, 0) => self.node_ids().contains(&(raw as u16)),
+             _ => true,
+         };
+         if within { Ok(()) } else { Err(ABORT_RANGE) }
+diff -ruN --exclude target --exclude Cargo.lock startup-check.base/crates/ethercat-devices-axis/src/ix7nh/sim.rs startup-check/crates/ethercat-devices-axis/src/ix7nh/sim.rs
+--- startup-check.base/crates/ethercat-devices-axis/src/ix7nh/sim.rs	2026-12-30 16:03:10.514040204 +0100
++++ startup-check/crates/ethercat-devices-axis/src/ix7nh/sim.rs	2026-12-30 18:08:52.122240652 +0100
+@@ -32,6 +32,9 @@
+ //! mode and a power stage that goes off do. Here [`SimIx7nh::keep_homing_attained`] asks for it. What a
+ //! setpoint does meanwhile was not measured; here the drive takes it and the bit stays high.
+ //!
++//! Measured on the machine's drive on 2026-12-30: the inputs' synchronization type (0x1C33:01) is
++//! read-only, the outputs' (0x1C32:01) is not.
++//!
+ //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
+ //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
+ //! and ends at position 0, the software position limits (0x607D), their function select
+@@ -48,7 +51,7 @@
+ //! power state and goes on with what the last frame told it, a move to its end included.
+ 
+ use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
+-use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice, SimulatedFamily};
++use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
+ use std::collections::BTreeMap;
+ use std::time::Duration;
+ 
+@@ -631,6 +634,9 @@
+         if let Some(abort) = self.refused.get(&key) {
+             return Err(*abort);
+         }
++        if key == (0x1C33, 1) {
++            return Err(ABORT_READ_ONLY);
++        }
+         if current.len() != data.len() {
+             return Err(ABORT_LENGTH);
+         }
+diff -ruN --exclude target --exclude Cargo.lock startup-check.base/crates/ethercat-devices-axis/tests/recorded/ecomodul.txt startup-check/crates/ethercat-devices-axis/tests/recorded/ecomodul.txt
+--- startup-check.base/crates/ethercat-devices-axis/tests/recorded/ecomodul.txt	1970-01-01 01:00:00.000000000 +0100
++++ startup-check/crates/ethercat-devices-axis/tests/recorded/ecomodul.txt	2026-12-30 18:08:23.192352615 +0100
+@@ -0,0 +1,80 @@
++sdo-read 3000 00 -> ok 02
++sdo-write 1600 00 00 -> ok
++sdo-write 1600 01 10004060 -> ok
++sdo-write 1600 02 20007a60 -> ok
++sdo-write 1600 03 08006060 -> ok
++sdo-write 1600 04 20008160 -> ok
++sdo-write 1600 05 20008360 -> ok
++sdo-write 1600 06 20008460 -> ok
++sdo-write 1600 07 2000ff60 -> ok
++sdo-write 1600 08 10007160 -> ok
++sdo-write 1600 00 08 -> ok
++sdo-write 1a00 00 00 -> ok
++sdo-write 1a00 01 10004160 -> ok
++sdo-write 1a00 02 08006160 -> ok
++sdo-write 1a00 03 20006460 -> ok
++sdo-write 1a00 04 20006c60 -> ok
++sdo-write 1a00 05 10003f60 -> ok
++sdo-write 1a00 00 05 -> ok
++sdo-write 1610 00 00 -> ok
++sdo-write 1610 01 10004068 -> ok
++sdo-write 1610 02 20007a68 -> ok
++sdo-write 1610 03 08006068 -> ok
++sdo-write 1610 04 20008168 -> ok
++sdo-write 1610 05 20008368 -> ok
++sdo-write 1610 06 20008468 -> ok
++sdo-write 1610 07 2000ff68 -> ok
++sdo-write 1610 08 10007168 -> ok
++sdo-write 1610 00 08 -> ok
++sdo-write 1a10 00 00 -> ok
++sdo-write 1a10 01 10004168 -> ok
++sdo-write 1a10 02 08006168 -> ok
++sdo-write 1a10 03 20006468 -> ok
++sdo-write 1a10 04 20006c68 -> ok
++sdo-write 1a10 05 10003f68 -> ok
++sdo-write 1a10 00 05 -> ok
++sdo-write 1c12 00 00 -> ok
++sdo-write 1c12 01 0016 -> ok
++sdo-write 1c12 02 1016 -> ok
++sdo-write 1c12 00 02 -> ok
++sdo-write 1c13 00 00 -> ok
++sdo-write 1c13 01 001a -> ok
++sdo-write 1c13 02 101a -> ok
++sdo-write 1c13 00 02 -> ok
++sdo-read 3000 01 -> ok 0100
++sdo-read 3000 02 -> ok 0200
++sdo-write 3001 00 01 -> ok
++sdo-write 608f 01 401f0000 -> ok
++sdo-read 608f 01 -> ok 401f0000
++sdo-write 607d 01 807af6ff -> ok
++sdo-write 607d 02 00000000 -> ok
++sdo-write 6098 00 12 -> ok
++sdo-write 6099 01 00102700 -> ok
++sdo-write 6099 02 00a00f00 -> ok
++sdo-write 609a 00 a8610000 -> ok
++sdo-write 605a 00 0500 -> ok
++sdo-read 605a 00 -> ok 0500
++sdo-write 3001 00 01 -> ok
++sdo-write 2169 01 03000000 -> ok
++sdo-write 2170 01 00000000 -> ok
++sdo-write 3001 00 01 -> ok
++sdo-write 688f 01 401f0000 -> ok
++sdo-read 688f 01 -> ok 401f0000
++sdo-write 687d 01 807af6ff -> ok
++sdo-write 687d 02 00000000 -> ok
++sdo-write 6898 00 12 -> ok
++sdo-write 6899 01 00102700 -> ok
++sdo-write 6899 02 00a00f00 -> ok
++sdo-write 689a 00 a8610000 -> ok
++sdo-write 685a 00 0500 -> ok
++sdo-read 685a 00 -> ok 0500
++sdo-write 3001 00 02 -> ok
++sdo-write 2169 01 30000000 -> ok
++sdo-write 2170 01 00000000 -> ok
++sdo-write 3001 00 01 -> ok
++sdo-read 2169 01 -> ok 03000000
++sdo-read 2170 01 -> ok 00000000
++sdo-write 3001 00 02 -> ok
++sdo-read 2169 01 -> ok 30000000
++sdo-read 2170 01 -> ok 00000000
++sdo-write 3001 00 01 -> ok
+diff -ruN --exclude target --exclude Cargo.lock startup-check.base/crates/ethercat-devices-axis/tests/recorded/ix7nh.txt startup-check/crates/ethercat-devices-axis/tests/recorded/ix7nh.txt
+--- startup-check.base/crates/ethercat-devices-axis/tests/recorded/ix7nh.txt	1970-01-01 01:00:00.000000000 +0100
++++ startup-check/crates/ethercat-devices-axis/tests/recorded/ix7nh.txt	2026-12-30 18:08:23.210352675 +0100
+@@ -0,0 +1,48 @@
++sdo-write 605d 00 0100 -> ok
++sdo-read 605d 00 -> ok 0100
++sdo-write 6060 00 06 -> ok
++sdo-write 6098 00 fd -> ok
++sdo-write 2409 00 e803 -> ok
++sdo-write 240a 00 e803 -> ok
++sdo-write 6099 01 2ba10700 -> ok
++sdo-write 6099 02 89130000 -> ok
++sdo-write 1600 00 00 -> ok
++sdo-write 1600 01 10004060 -> ok
++sdo-write 1600 02 20007a60 -> ok
++sdo-write 1600 03 20008160 -> ok
++sdo-write 1600 04 20008360 -> ok
++sdo-write 1600 05 20008460 -> ok
++sdo-write 1600 06 08006060 -> ok
++sdo-write 1600 07 2000ff60 -> ok
++sdo-write 1600 08 10007160 -> ok
++sdo-write 1600 00 08 -> ok
++sdo-write 1a00 00 00 -> ok
++sdo-write 1a00 01 10004160 -> ok
++sdo-write 1a00 02 20006c60 -> ok
++sdo-write 1a00 03 08006160 -> ok
++sdo-write 1a00 04 20006460 -> ok
++sdo-write 1a00 05 10007760 -> ok
++sdo-write 1a00 06 10003f60 -> ok
++sdo-write 1a00 07 2000fd60 -> ok
++sdo-write 1a00 00 07 -> ok
++sdo-write 1c12 00 00 -> ok
++sdo-write 1c12 01 0016 -> ok
++sdo-write 1c12 00 01 -> ok
++sdo-write 1c13 00 00 -> ok
++sdo-write 1c13 01 001a -> ok
++sdo-write 1c13 00 01 -> ok
++sdo-write 1c32 01 0000 -> ok
++sdo-write 1c33 01 0000 -> abort 06010002
++sdo-read 240b 00 -> ok 0000
++sdo-read 2200 00 -> ok 0000
++sdo-read 2201 00 -> ok 0000
++sdo-read 2202 00 -> ok 0300
++sdo-read 2203 00 -> ok 0400
++sdo-read 2204 00 -> ok 0500
++sdo-read 2205 00 -> ok 0600
++sdo-read 2422 00 -> ok 00040000
++sdo-write 6067 00 12270000 -> ok
++sdo-write 607d 01 b2130300 -> ok
++sdo-write 607d 02 1c28e602 -> ok
++sdo-write 2400 00 0300 -> ok
++sdo-write 6072 00 b80b -> ok
+diff -ruN --exclude target --exclude Cargo.lock startup-check.base/crates/ethercat-devices-axis/tests/recorded_startup.rs startup-check/crates/ethercat-devices-axis/tests/recorded_startup.rs
+--- startup-check.base/crates/ethercat-devices-axis/tests/recorded_startup.rs	1970-01-01 01:00:00.000000000 +0100
++++ startup-check/crates/ethercat-devices-axis/tests/recorded_startup.rs	2026-12-30 18:08:52.124491585 +0100
+@@ -0,0 +1,63 @@
++//! The start-up of each drive as the machine's drives answered it, asked again of the simulated
++//! ones. The recorded text is the only source: no code of the drivers or of the simulated drives
++//! reads or lays out these bytes.
++
++use ethercat_devices_axis::ecomodul::SimEcomodul;
++use ethercat_devices_axis::ix7nh::SimIx7nh;
++use ethercat_realtime::SimDevice;
++use std::collections::BTreeSet;
++
++fn bytes(hex: &str) -> Vec<u8> {
++    let pairs = hex.as_bytes().chunks(2);
++    pairs.map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()
++}
++
++/// Every recorded line the simulated drive answers in another way, with its answer. Of an object
++/// this start-up only reads, which holds what that one drive was set to, only the width counts.
++fn answered_otherwise(mut drive: impl SimDevice, recorded: &str) -> Vec<String> {
++    drive.enter_pre_op();
++    let mut others = Vec::new();
++    let mut written = BTreeSet::new();
++    for line in recorded.lines() {
++        let (asked, answer) = line.split_once(" -> ").unwrap();
++        let words: Vec<&str> = asked.split(' ').collect();
++        let number = |word: &str| u16::from_str_radix(word, 16).unwrap();
++        let (index, sub) = (number(words[1]), number(words[2]) as u8);
++        let given = match words[0] {
++            "sdo-read" => drive.sdo_read(index, sub),
++            "sdo-write" => drive.sdo_write(index, sub, &bytes(words[3])).map(|()| Vec::new()),
++            other => panic!("{other} is no request"),
++        };
++        let expected = match answer.split_once(' ') {
++            Some(("abort", code)) => Err(u32::from_str_radix(code, 16).unwrap()),
++            Some(("ok", data)) => Ok(bytes(data)),
++            _ => Ok(Vec::new()),
++        };
++        if words[0] == "sdo-write" {
++            written.insert((index, sub));
++        }
++        let widths = |answer: &Result<Vec<u8>, u32>| answer.as_ref().map(Vec::len).map_err(|abort| *abort);
++        let same = match written.contains(&(index, sub)) {
++            true => given == expected,
++            false => widths(&given) == widths(&expected),
++        };
++        if !same {
++            others.push(format!("{line}, simulated: {given:02x?}"));
++        }
++    }
++    others
++}
++
++#[test]
++fn the_simulated_ix7nh_answers_the_start_up_as_the_machines_drive_did() {
++    let others = answered_otherwise(SimIx7nh::new(), include_str!("recorded/ix7nh.txt"));
++    assert!(others.is_empty(), "{others:#?}");
++}
++
++#[test]
++fn the_simulated_ecomodul_answers_the_start_up_as_the_machines_drive_did() {
++    let mut drive = SimEcomodul::new();
++    drive.set_node_ids([1, 2]);
++    let others = answered_otherwise(drive, include_str!("recorded/ecomodul.txt"));
++    assert!(others.is_empty(), "{others:#?}");
++}

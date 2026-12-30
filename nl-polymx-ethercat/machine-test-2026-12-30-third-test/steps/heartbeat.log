@@ -1,0 +1,24 @@
+16:40:40.692 beats
+16:40:41.253 SafetyEthercatSafe applied
+16:52:52.523 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:53.073 longest pause 0.55
+16:52:53.073 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:53.624 longest pause 0.55
+16:52:53.624 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:54.174 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:54.725 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:55.275 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:55.825 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:56.376 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:56.926 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:57.477 longest pause 0.55
+16:52:57.477 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:58.027 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:58.584 longest pause 0.557
+16:52:58.584 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:59.134 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:52:59.685 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:53:00.235 {'code': 'unavailable', 'outcome': 'failed', 'why': "the machine's server does not answer"}
+16:53:05.786 longest pause 5.551
+16:53:05.787 {'code': 'cancelled', 'outcome': 'failed', 'why': 'Timeout expired'}
+16:53:07.140 SafetyEthercatSafe applied

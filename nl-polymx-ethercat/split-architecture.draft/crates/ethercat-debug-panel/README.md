@@ -146,7 +146,8 @@ without its enum's prefix.
   folded under and its parts, and the page's views in their order.
 - `GET /api/readings`: server-sent events. One `Follow` call per page.
 - `POST /api/commands`: `{"commands":[{"target":"Lamp","value":{"digital":true}}]}`, answered at
-  the group's outcome: `applied`, `rejected`, `not_given` or `failed`, with `by`, `reason` and `why`.
+  the group's outcome: `applied`, `rejected`, `not_given` or `failed`, with `by`, `reason` and `why`,
+  which of a rejection is the server's own sentence.
 - `POST /api/stand_in`: `{"page":1,"target":"Heartbeat","every_ms":100}`; 0 stops.
 - `POST /api/rate`: `{"page":1,"at_most_every_ms":50}`; the page's readings are followed anew.
 - `POST /api/object/read`, `/api/object/write`: `{"device":0,"index":24701,"subindex":2,"data":[1,0]}`.

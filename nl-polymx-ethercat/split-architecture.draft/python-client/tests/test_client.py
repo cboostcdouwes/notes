@@ -6,7 +6,8 @@ from importlib.metadata import version
 
 import pytest
 
-from ethercat_machine import INTERFACE_VERSION, MayNotCommand, NotWhole, Rejected, UnknownTarget, axis, connect, pb
+from ethercat_machine import (INTERFACE_VERSION, MayNotCommand, NotWhole, ObjectFailed, QueueFull, Rejected,
+                              UnknownTarget, axis, connect, pb)
 
 
 @pytest.fixture()
@@ -70,9 +71,36 @@ def test_a_rejection_in_a_group_names_its_command(machine):
         machine.command([(setting.name, most), (setting.name, most + 1), (setting.name, most)])
     assert (rejected.value.command, rejected.value.target) == (1, setting.name)
     assert rejected.value.reason == "out_of_range"
-    assert rejected.value.given
+    assert rejected.value.given and rejected.value.period > 0
     # The command before the rejected one stays applied.
     assert machine.read(setting.name)[setting.name].value == pytest.approx(most)
+
+
+def test_a_rejection_shows_its_target_and_the_servers_sentence(machine):
+    drive = targets(machine, pb.KIND_AXIS, virtual=False)[0].name
+    with pytest.raises(Rejected) as rejected:
+        machine.set(drive, axis("home"))
+    assert rejected.value.rejection.explanation
+    assert drive in str(rejected.value) and rejected.value.rejection.explanation in str(rejected.value)
+
+
+def test_a_rejection_of_commands_that_were_not_given_says_so(machine):
+    held = targets(machine, pb.KIND_DIGITAL, writable=True, virtual=True)[0].name
+    before = machine.read(held)[held].value
+    reading_only = pb.Value(axis=pb.AXIS_STATE_IDLE)
+    with pytest.raises(Rejected) as rejected:
+        machine.command([(held, not before), (held, reading_only)])
+    assert not rejected.value.given
+    assert (rejected.value.command, rejected.value.reason) == (1, "wrong_value_kind")
+    assert machine.read(held)[held].value is before
+
+
+def test_more_commands_than_the_queue_holds_raise_queue_full_and_give_none(machine):
+    held = targets(machine, pb.KIND_DIGITAL, writable=True, virtual=True)[0].name
+    before = machine.read(held)[held].value
+    with pytest.raises(QueueFull):
+        machine.command([(held, not before)] * 50_000)
+    assert machine.read(held)[held].value is before
 
 
 def test_a_followed_target_is_told_no_more_often_than_asked(machine):
@@ -105,6 +133,7 @@ def test_a_refusal_carries_its_function_blocks_name(machine, stated):
     assert rejected.value.function_block == block
     assert block in machine.description.function_blocks
     assert rejected.value.why
+    assert block in str(rejected.value)
 
 
 def test_a_client_of_an_incompatible_version_reads_and_may_not_command(address, machine):
@@ -139,6 +168,13 @@ def test_an_object_of_a_device_is_read_on_a_server_started_for_debugging(machine
     position, device = next((position, device) for position, device in enumerate(machine.description.devices))
     vendor = machine.read_object(position, 0x1018, 1)
     assert int.from_bytes(vendor, "little") == device.vendor
+
+
+def test_an_object_the_device_lacks_raises_the_devices_abort_code(machine):
+    drive = targets(machine, pb.KIND_AXIS, virtual=False)[0].device
+    with pytest.raises(ObjectFailed) as failed:
+        machine.read_object(drive, 0x1234, 0)
+    assert failed.value.abort and failed.value.failure is None
 
 
 def test_the_package_has_the_version_of_the_interface_it_was_built_from(machine):

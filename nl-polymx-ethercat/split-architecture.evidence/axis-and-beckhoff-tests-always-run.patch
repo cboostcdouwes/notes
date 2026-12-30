@@ -1,0 +1,45 @@
+--- a/crates/ethercat-devices-axis/Cargo.toml	2026-12-30 11:30:46.411467698 +0100
++++ b/crates/ethercat-devices-axis/Cargo.toml	2026-12-30 18:34:28.888333646 +0100
+@@ -21,15 +21,7 @@
+ [dev-dependencies]
+ toml.workspace = true
+ # The tests run the drives on a simulated ring.
+-ethercat-devices-axis = { path = ".", features = ["simulated-ring"] }
++ethercat-devices-axis = { path = ".", features = ["machine-file", "simulated-ring"] }
+ ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
+ ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
+ ethercat-testkit = { path = "../ethercat-testkit" }
+-
+-[[test]]
+-name = "ix7nh"
+-required-features = ["machine-file"]
+-
+-[[test]]
+-name = "ecomodul"
+-required-features = ["machine-file"]
+--- a/crates/ethercat-devices-beckhoff/Cargo.toml	2026-12-30 11:30:46.447520807 +0100
++++ b/crates/ethercat-devices-beckhoff/Cargo.toml	2026-12-30 18:34:28.888425172 +0100
+@@ -22,22 +22,6 @@
+ 
+ [dev-dependencies]
+ # The tests run every device on a simulated ring.
+-ethercat-devices-beckhoff = { path = ".", features = ["simulated-ring"] }
++ethercat-devices-beckhoff = { path = ".", features = ["machine-file", "iolink", "simulated-ring"] }
+ ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
+ ethercat-testkit = { path = "../ethercat-testkit" }
+-
+-[[test]]
+-name = "ek1960"
+-required-features = ["machine-file"]
+-
+-[[test]]
+-name = "terminal"
+-required-features = ["machine-file"]
+-
+-[[test]]
+-name = "el6224_profile"
+-required-features = ["machine-file", "iolink"]
+-
+-[[test]]
+-name = "el6224_ilr1040"
+-required-features = ["machine-file", "iolink"]

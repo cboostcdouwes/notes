@@ -6,7 +6,7 @@ use ethercat_frontend::{ClientLimits, start};
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::machine_server::SERVICE_NAME;
 use ethercat_grpc::proto;
-use ethercat_grpc::proto::{outcome, outcomes, value};
+use ethercat_grpc::proto::value;
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
@@ -216,9 +216,9 @@ async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
     assert!(!answer.is_finished(), "the command was answered before serving was told to end");
     served.stop.send(()).unwrap();
 
-    let answered = answer.await.unwrap().expect("the call is answered").into_inner().is;
-    let applied = outcome::Is::Applied(proto::Nothing {});
-    assert_eq!(answered, Some(outcomes::Is::Outcome(proto::Outcome { is: Some(applied) })));
+    let answered = answer.await.unwrap().expect("the call is answered").into_inner();
+    assert_eq!(answered.rejection, None);
+    assert!(answered.period.is_some(), "a cycle applied it");
     let ended = tokio::time::timeout(ENDS_WITHIN, served.serving).await;
     assert!(ended.expect("serving ended").unwrap().is_ok());
     end(served.cycle);

@@ -1,0 +1,25 @@
+16:53:19.761 ---- 6: what the server tells while a drive's supply is switched off and on.
+16:53:19.761 bus.in_control None -> True
+16:53:19.761 Light1 None -> error
+16:53:19.761 Light1.safe_torque_off None -> False
+16:53:19.761 Light1.fault_code None -> 21570
+16:53:19.761 Light2 None -> error
+16:53:19.761 Light2.safe_torque_off None -> False
+16:53:19.761 Light2.fault_code None -> 21570
+16:53:19.761 Sled None -> disabled
+16:53:19.761 Sled.safe_torque_off None -> True
+16:53:19.761 Sled.fault_code None -> 0
+16:53:19.761 EK1100@0.not_answering None -> False
+16:53:19.761 EL1008@1.not_answering None -> False
+16:53:19.761 EL1008@2.not_answering None -> False
+16:53:19.761 EL2008@3.not_answering None -> False
+16:53:19.761 EL2008@4.not_answering None -> False
+16:53:19.761 EL2008@5.not_answering None -> False
+16:53:19.761 EL4002@6.not_answering None -> False
+16:53:19.761 EL6224@7.not_answering None -> False
+16:53:19.761 EL1084@8.not_answering None -> False
+16:53:19.761 EK1960-0000@9.not_answering None -> False
+16:53:19.761 ECOMODUL@10.not_answering None -> False
+16:53:19.761 iX7NH@11.not_answering None -> False
+Terminated
+ended 143

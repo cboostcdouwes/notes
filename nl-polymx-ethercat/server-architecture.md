@@ -243,7 +243,7 @@ pub enum Outcome {
     Rejected(Reason),
 }
 
-pub enum Reason {
+pub enum Reason {                                          // each displays as a sentence for a person
     EarlierOfGroupRejected,                                // an earlier command of the same group was rejected
     Refused { function: FunctionId, why: &'static str },   // by a guard
     DevicesNotReached(NotReached),                         // no command reaches the devices now
@@ -457,27 +457,26 @@ in *The port* shows its threads.
 
 ```rust
 // Provisional names.
-let client = clients.client();                        // one client's connection to the pump
-client.follow(flipper_at_down, Duration::ZERO);       // its reading now, and every change
-client.follow(sled, Duration::from_millis(50));       // its reading, no more often than that
-let id = client.command(flipper_down, Value::Digital(true)).await?;
-while let Some(message) = client.next().await { /* the outcome of `id`, and the readings */ }
+let answer = clients.give(&[(flipper_down, Value::Digital(true))]).await?.answer().await;
+let mut every_change = clients.follow(&[flipper_at_down], Duration::ZERO);      // its reading now, and every change
+let mut now_and_then = clients.follow(&[sled], Duration::from_millis(50));      // its reading, no more often than that
+while let Some(told) = every_change.next().await { /* the target, its reading and the period */ }
 ```
 
-- **One pump thread** is the port's one reader. It keeps what each client asked for and gives each only that:
-  the outcomes of its own commands and the readings of the targets it follows. Following starts with the
+- **One pump thread** is the port's one reader. It gives each call the outcome of its commands, and each follow
+  the readings of its targets. Following starts with the
   present reading; after that a reading comes whenever it differs from the last one sent, but no more often
   than the client asked. With no time between readings every change comes, a position in every cycle it moves;
-  with a time, the latest value comes when the time is over. A client that stops reading is disconnected.
+  with a time, the latest value comes when the time is over. A follow whose readings are not read ends.
   When the port reports that it dropped changes, the pump writes one line to the log, at most one a second.
   The followers need nothing for it: at every update each is told what differs from what it was told last.
-- **A client handle** is one client's connection to the pump: it gives commands and receives what it asked for.
-  A transport holds one per connection, a machine's own services hold one, a test holds one.
+- **`Clients`** is the way to the machine for everything above the port: a transport, a machine's own services and a
+  test each hold one. A call has an answer and a follow has readings; no two of them share a queue.
 - **A command is submitted by its caller**, behind a lock that only threads above the port take, held for the
   submit alone. Several commands given together are a group: one cycle takes them together, in the order given, and stops at the first it rejects, so that no later one of the group reaches its target; the ones before it stay applied. A group has one outcome, which says which command of the call a rejection is for. Commands that are to be taken whatever becomes of the others are given one by one. When the port's queue is full
   the caller waits, woken by the pump at each published state, up to a time the machine configures; then the
-  command is not given and the client is told. Each client's own commands keep their order; between clients
-  that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
+  command is not given and the client is told. Commands given one after the other's return keep their order;
+  between callers that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
   leaves cancels no command it gave.
 - **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
   instance. That code turns one command into the machine's commands, checks what it can from limits and
@@ -531,11 +530,16 @@ Its proto file, `ethercat-grpc/proto/machine.proto`, is the source for every cal
 
 - **One service for every machine.** 0.0.5 has a service per device. Here a client names a target by its
   name, and what a machine has is in its description, which the client asks for.
-- **It carries what the client handle offers**: describe, read, command and follow.
+- **It carries what `Clients` offers**: describe, read, command and follow.
 - **A group of commands** is one call. One cycle takes it, in the order given, and it stops at its first
-  rejection. The answer says which command of the call the rejection is for. A command to a name the machine
-  does not have fails the call, and nothing of it is given.
-- **A refusal by a guard names its function block**, by the name the description lists.
+  rejection. The answer has the cycle that gave it, and the first rejection if there was one. Without a cycle
+  nothing of the call was given. A command to a name the machine does not have fails the call, and nothing of
+  it is given.
+- **A rejection says why three ways**: as a value a program compares, as a sentence for a person, and with the
+  place in the call of the command it is for. The sentences are the port's, so every client, 0.0.5's included, shows
+  the same one. One by a guard names its function block, by the name the description lists.
+- **A follow misses no change** where the client asks for no time between two readings, also not one of a
+  single cycle. With a time, what happens in between is not told.
 - **Who may command.** The client's version of the interface travels as call metadata. The calls that change
   something need a version that is compatible with the server's; every other call is open to every client.
 - **No sessions and no login.** Who reaches the interface is decided by the address the server listens on
@@ -547,7 +551,7 @@ Its proto file, `ethercat-grpc/proto/machine.proto`, is the source for every cal
   mailbox and so for every requester: it could change for good what the device is to the ring.
 - **A machine's `main` binds the address and calls `serve`**, which also serves gRPC reflection and ends the
   follows when the server ends. A machine's extra gRPC services are served on the same address: its `main`
-  gives `run` a function that makes them from the front end's client handle.
+  gives `run` a function that makes them from the front end's `Clients`.
 
 ## Clients that come with the server
 
@@ -1390,9 +1394,9 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   leave one of a sensor's signals out or give it another name.
 - **A sensor of the IO-Link Smart Sensor Profile tells which way it is out of range.** It has two conditions
   per measuring channel, below and above its range, from the profile's substitute values; the measurement
-  then reads as none. The ILR1040 has two models. The one carried over from 0.0.5 reads the
-  profile's substitute values as no distance, without telling which. The other reads the same sensor by the profile, to find out on the machine whether the profile
-  describes it; `ethercat-devices-iolink/src/ilr1040_profile.rs` says what to compare there.
+  then reads as none. A driver of one sensor states what its maker states about it, gives the measurement in the
+  sensor's unit or a power of ten of it, and adds what the profile does not have: the ILR1040 measures in meters, its driver gives
+  millimeters and adds the sensor's `quality`.
 - **A simulated device per model**, written from the device's manual and not from its driver, refuses what
   the real device refuses. See *Testing without hardware*.
 - **Adding a driver changes no code of the generic server.**

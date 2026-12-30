@@ -11,16 +11,17 @@ pub(crate) mod set_up_log;
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 use crate::cycle::Cycle;
-use crate::conversion::{AxisMode, AxisScale, Conversion, TORQUE_UNIT};
-use crate::cycle::io::{Core, Owner, SLOWS_DOWN_WITHIN, Target};
-use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
+use crate::conversion::{AxisMode, AxisScale, Conversion};
+use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN};
+use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target};
+use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use crate::runtime::ring_mail::ring_mail;
-use config::{CommandFunction, Config, CycleFunction, DisableWhileMoving};
+use config::Config;
 use ethercat_port::{
-    AxisFeature, Description, FunctionId, FunctionInfo, Limits, MailboxWake, NotReached, Origin,
-    Port, Quantity, Reading, State, TargetId, TargetInfo, TargetKind, Value, port,
+    AxisFeature, Description, Limits, MailboxWake, NotReached, Port, Quantity, Reading, State,
+    TargetInfo, TargetKind, Value, axis_part, port,
 };
 use tracing::Level;
 use set_up_log::SetUpLog;
@@ -54,15 +55,15 @@ pub struct Started<B: Bus> {
 fn axis_features(
     driver: &[AxisFeature],
     stated: Option<&[AxisFeature]>,
-) -> (Box<[AxisFeature]>, Vec<AxisFeature>) {
+) -> (Vec<AxisFeature>, Vec<AxisFeature>) {
     let missing = stated.unwrap_or_default().iter().filter(|feature| !driver.contains(feature));
-    (stated.unwrap_or(driver).into(), missing.copied().collect())
+    (stated.unwrap_or(driver).to_vec(), missing.copied().collect())
 }
 
 /// Everything [`build`] reports before it touches a bus: the configuration's problems, as
 /// [`StartError::Config`]. Nothing is started and no bus is needed.
 pub fn check(config: Config) -> Result<(), StartError> {
-    checked(config).map(drop)
+    settled(config).map(drop)
 }
 
 /// The description [`build`] would give, as far as it is known before a bus is touched: every
@@ -70,7 +71,8 @@ pub fn check(config: Config) -> Result<(), StartError> {
 /// tells is left out: no device is found, no mismatch is known, and the boot id is 0. Nothing
 /// is started and no bus is needed.
 pub fn described(config: Config) -> Result<Description, StartError> {
-    let Checked { name, period, targets, functions, .. } = checked(config)?;
+    let Config { name, period, targets, functions, .. } = settled(config)?;
+    let targets: Vec<TargetInfo> = targets.into_iter().map(|target| target.info).collect();
     Ok(Description {
         machine: name,
         simulated: false,
@@ -84,22 +86,6 @@ pub fn described(config: Config) -> Result<Description, StartError> {
     })
 }
 
-/// A configuration without problems, as far as the start has worked it out before it touches
-/// the bus.
-struct Checked {
-    name: String,
-    period: Duration,
-    declared: DeclaredRing,
-    /// As the description will show them.
-    targets: Vec<TargetInfo>,
-    /// What the cycle keeps per target.
-    kept: Vec<Target>,
-    functions: Vec<FunctionInfo>,
-    every_cycle: Vec<(FunctionId, CycleFunction)>,
-    every_command: Vec<(FunctionId, CommandFunction)>,
-    control_lost_after: Duration,
-}
-
 /// Builds the cycle without starting a thread, on the thread that will step it: reports the
 /// configuration's problems, checks the ring against the configured devices and, when it
 /// matches, takes the declared devices to OP through every device's startup. On a mismatch the
@@ -109,17 +95,19 @@ pub fn build<B: Bus>(
     mut bus: B,
     realtime: &RealtimeConfig,
 ) -> Result<Started<B>, StartError> {
-    let Checked {
+    let Config {
         name,
         period,
-        declared,
+        devices,
+        allow_undeclared,
         targets,
-        kept,
         functions,
         every_cycle,
         every_command,
         control_lost_after,
-    } = checked(config)?;
+        ..
+    } = settled(config)?;
+    let declared = DeclaredRing { devices, allow_undeclared };
 
     let mut log = SetUpLog::default();
     let ring = declared.set_up(&mut bus, &mut log).map_err(StartError::Bus)?;
@@ -127,16 +115,16 @@ pub fn build<B: Bus>(
     let ring_matches = ring_mismatches.is_empty();
     let found_at_the_start = discovered.len();
 
-    let reporting = targets.len();
+    let described: Vec<TargetInfo> = targets.iter().map(|target| target.info.clone()).collect();
     let description = Description {
         machine: name,
         simulated: bus.simulated(),
         boot_id: std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish(),
-        fingerprint: fingerprint(&targets),
+        fingerprint: fingerprint(&described),
         period,
-        targets,
+        targets: described,
         devices: discovered,
         functions,
         ring_mismatches,
@@ -148,7 +136,7 @@ pub fn build<B: Bus>(
     let mut core = Core {
         period: 0,
         slows_down_within: u32::try_from(slows_down_within).unwrap_or(u32::MAX),
-        targets: kept,
+        targets,
         devices,
         mail,
         not_reached: Some(match description.ring_mismatches.is_empty() {
@@ -159,8 +147,8 @@ pub fn build<B: Bus>(
         asked_by: None,
     };
     core.split_axes();
-    for target in 0..core.targets.len() {
-        core.targets[target].reported = core.shown(target as TargetId);
+    for target in &mut core.targets {
+        target.reported = target.shown();
     }
     let shown = core.targets.iter().map(|target| Reading {
         value: target.reported,
@@ -172,7 +160,7 @@ pub fn build<B: Bus>(
         control_loss: None,
         readings: shown.collect(),
     };
-    let capacities = realtime.capacities(reporting);
+    let capacities = realtime.capacities(core.targets.len());
     let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
     let mailbox = MailboxServer {
         mailbox: bus.mailbox(),
@@ -204,32 +192,12 @@ pub fn build<B: Bus>(
 }
 
 /// The part of the start that needs no bus: every problem of the configuration, or the
-/// configuration worked out as far as it goes without a ring.
-fn checked(config: Config) -> Result<Checked, StartError> {
-    let Config {
-        name,
-        period,
-        mut devices,
-        mut targets,
-        initial,
-        bindings,
-        functions,
-        every_cycle,
-        every_command,
-        conversions: attached,
-        stated,
-        axes,
-        move_settings,
-        axis_parts,
-        limited_as,
-        control_lost_after,
-        allow_undeclared,
-        mut errors,
-        ..
-    } = config;
-    errors.extend(problems_of_the_limit(control_lost_after, period));
+/// configuration with every target settled as far as it goes without a ring.
+fn settled(mut config: Config) -> Result<Config, StartError> {
+    let mut errors = std::mem::take(&mut config.errors);
+    errors.extend(problems_of_the_limit(config.control_lost_after, config.period));
     let mut names: BTreeMap<&str, usize> = BTreeMap::new();
-    for target in &targets {
+    for target in config.targets() {
         *names.entry(&target.name).or_default() += 1;
     }
     errors.extend(
@@ -239,313 +207,188 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             .map(|(name, count)| format!("{count} targets are named {name}")),
     );
 
-    // What the cycle keeps per target. The start fills each record in as it learns its part.
-    let mut kept: Vec<Target> = targets
-        .iter()
-        .zip(initial)
-        .zip(bindings)
-        .map(|((info, value), binding)| {
-            let always_known = info.origin == Origin::Virtual;
-            Target {
-                kind: info.kind,
-                writable: info.writable,
-                reading: Reading {
-                    value,
-                    fresh_at: always_known.then_some(0),
-                },
-                starts_with: value,
-                reported: value,
-                binding,
-                always_known,
-                limits: Box::default(),
-                conversion: None,
-                axis: (info.kind == TargetKind::Axis).then_some(AxisReading::INITIAL),
-                parts: None,
-                end: None,
-                features: Box::default(),
-                move_settings: None,
-                disable_while_moving: DisableWhileMoving::default(),
-                braking: None,
-            }
-        })
-        .collect();
-    for converted in attached {
-        let record = &mut kept[usize::from(converted.target)];
-        record.conversion = Some((converted.conversion, Box::default()));
-    }
-    // A device's axis without a scale is in its drive's units; its torque is in percent, as on
-    // every axis.
-    for (info, record) in targets.iter().zip(&mut kept) {
-        let of_a_device = matches!(record.binding.owner, Owner::Device(_));
-        if info.kind == TargetKind::Axis && of_a_device && record.conversion.is_none() {
-            let unscaled = Conversion::Axis(AxisScale::in_the_drives_units());
-            record.conversion = Some((unscaled, Box::default()));
-        }
-    }
-    // Per target, the homing and the position window its machine states, in the drive's units.
-    let mut homings: Vec<Option<Homing<u32>>> = targets.iter().map(|_| None).collect();
-    let mut windows: Vec<Option<u32>> = targets.iter().map(|_| None).collect();
-    for (target, setup) in &axes {
-        let index = usize::from(*target);
-        match setup.mode {
-            AxisMode::Linear => {}
-            // What whoever builds it has to settle:
-            // - Where a move around zero ends. How a drive counts turns decides from which turn
-            //   it takes a target: with the wrong one a move that is resumed, that replaces
-            //   another or that is given as a distance ends up to a whole turn off.
-            // - Who picks the way round a move goes, the drive or the server.
-            // - Turning at a speed: by its manual the iX7NH's Modulo function holds in profile
-            //   position mode only.
-            // - What refuses a drive that cannot do it: its driver ignores the turn it is told
-            //   (`TargetSetup::turn`) and leaves `Capabilities::wraps` false.
-            AxisMode::Rotary { .. } => {
-                todo!("{}: a rotary axis is not built yet", targets[index].name)
-            }
-        }
-        let conversion = match &kept[index].conversion {
-            Some((Conversion::Axis(scale), _)) => Some(scale),
-            _ => None,
-        };
-        let homing = setup.homing.map(|homing| in_device_units(conversion, homing));
-        let window = setup.position_window.map(|window| converted(conversion, window));
-        if matches!(homing, Some(None)) || matches!(window, Some(None)) {
-            errors.push(format!(
-                "{}: its homing or its position window is below zero, or beyond what the drive's \
-                 numbers hold",
-                targets[index].name
-            ));
-        }
-        homings[index] = homing.flatten();
-        windows[index] = window.flatten();
-    }
-    // Per target of a device: the limits the description shows, and the limits in the device's
-    // values, which the device is told and a converted value is checked against.
-    for slot in &mut devices {
+    let targets = &mut config.targets;
+    for slot in &mut config.devices {
         for (local, target) in slot.targets.iter().enumerate() {
-            let info = &mut targets[usize::from(*target)];
-            let stated: Vec<(Quantity, Limits)> = stated
-                .iter()
-                .filter(|(of, ..)| of == target)
-                .map(|(_, quantity, limits)| (*quantity, *limits))
-                .collect();
-            let declared = std::mem::take(&mut info.limits);
-            let (shown, device) = match &kept[usize::from(*target)].conversion {
-                Some((conversion, _)) => (
-                    narrowed(&conversion.shown_limits(&declared), &stated),
-                    narrowed(&declared, &conversion.device_limits(&stated)),
-                ),
-                None => {
-                    let both = narrowed(&declared, &stated);
-                    (both.clone(), both)
-                }
-            };
-            if let Some((quantity, _)) = shown.iter().chain(&device).find(|(_, l)| l.is_empty()) {
-                errors.push(format!(
-                    "{}: the limits of its {quantity:?} leave no value",
-                    info.name
-                ));
-            }
-            let inverted = info.kind == TargetKind::Digital
-                && !info.writable
-                && kept[usize::from(*target)].conversion.as_ref().is_some_and(|(conversion, _)| {
-                    conversion.from_device(Value::Digital(false)) == Value::Digital(true)
-                });
-            let setup = axes
-                .iter()
-                .find(|(of, _)| of == target)
-                .map(|(_, setup)| setup.clone())
-                .unwrap_or_default();
-            let keeps_reference = setup.keeps_reference;
-            let setup_in_device_values = TargetSetup {
-                limits: &device,
-                turn: None,
-                keeps_reference,
-                homing: homings[usize::from(*target)],
-                position_window: windows[usize::from(*target)],
-                inverted,
-            };
-            match slot.device.configure(local as Local, &setup_in_device_values) {
-                Ok(capabilities) => {
-                    if keeps_reference && !capabilities.keeps_reference {
-                        errors.push(format!(
-                            "{}: its driver does not keep a reference while the power stage is off",
-                            info.name
-                        ));
-                    }
-                    let stated = setup.features.as_deref();
-                    if stated.is_some_and(|stated| stated.is_empty()) {
-                        errors.push(format!("{}: its stated features name none", info.name));
-                    }
-                    let (has, missing) = axis_features(capabilities.features, stated);
-                    errors.extend(missing.iter().map(|feature| {
-                        format!("{}: its driver has no {feature:?}", info.name)
-                    }));
-                    info.features = has.to_vec();
-                    kept[usize::from(*target)].features = has;
-                    kept[usize::from(*target)].disable_while_moving = setup.disable_while_moving;
-                }
-                Err(problem) => errors.push(format!("{}: {problem}", info.name)),
-            }
-            let record = &mut kept[usize::from(*target)];
-            record.limits = shown.clone().into();
-            if let Some((_, limits)) = &mut record.conversion {
-                *limits = device.into();
-            }
-            info.limits = shown;
+            let target = &mut targets[usize::from(*target)];
+            let problems = settle_of_a_device(target, local as Local, &mut *slot.device);
+            errors.extend(problems.iter().map(|problem| format!("{}: {problem}", target.info.name)));
         }
     }
-    // A signal no device has: the limits the machine states for its value. An axis's setting
-    // gets its first value below, with the axis's limits.
-    let is_setting = |target: usize| {
-        let target = target as TargetId;
-        move_settings.iter().any(|of| of.speed == target || of.acceleration == target)
+    for index in 0..targets.len() {
+        if targets[index].is_of_a_device() {
+            continue;
+        }
+        let limited_as = targets[index].limited_as.iter();
+        let of_axes = limited_as.map(|(axis, quantity)| targets[usize::from(*axis)].limits_of(*quantity));
+        let of_axes: Vec<Limits> = of_axes.collect();
+        errors.extend(settle_without_a_device(&mut targets[index], &of_axes));
+    }
+    for index in 0..targets.len() {
+        let (target, after) = targets[index..].split_first_mut().expect("the index of a target");
+        if let Some(axis) = &target.axis {
+            // An axis's parts are declared after it.
+            let parts = &mut after[usize::from(axis.parts) - index - 1..];
+            errors.extend(settle_parts(target, &axis.scale, parts));
+        }
+    }
+    match errors.is_empty() {
+        true => Ok(config),
+        false => Err(StartError::Config(errors)),
+    }
+}
+
+/// Settles the limits of a device's target, those the description shows and those in the
+/// device's values, tells the driver what the machine states of the target, and takes what an
+/// axis can be used for. Gives what stands against it.
+fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device) -> Vec<String> {
+    let mut problems = Vec::new();
+    let setup = target.axis.as_ref().and_then(|axis| axis.setup.clone()).unwrap_or_default();
+    match setup.mode {
+        AxisMode::Linear => {}
+        // What whoever builds it has to settle:
+        // - Where a move around zero ends. How a drive counts turns decides from which turn
+        //   it takes a target: with the wrong one a move that is resumed, that replaces
+        //   another or that is given as a distance ends up to a whole turn off.
+        // - Who picks the way round a move goes, the drive or the server.
+        // - Turning at a speed: by its manual the iX7NH's Modulo function holds in profile
+        //   position mode only.
+        // - What refuses a drive that cannot do it: its driver ignores the turn it is told
+        //   (`TargetSetup::turn`) and leaves `Capabilities::wraps` false.
+        AxisMode::Rotary { .. } => {
+            todo!("{}: a rotary axis is not built yet", target.info.name)
+        }
+    }
+    let scale = target.axis.as_ref().map(|axis| &axis.scale);
+    let homing = scale.zip(setup.homing).map(|(scale, homing)| in_device_units(scale, homing));
+    let window = scale.zip(setup.position_window).map(|(scale, window)| converted(scale, window));
+    if matches!(homing, Some(None)) || matches!(window, Some(None)) {
+        problems.push(
+            "its homing or its position window is below zero, or beyond what the drive's \
+             numbers hold"
+                .to_owned(),
+        );
+    }
+
+    let declared = std::mem::take(&mut target.info.limits);
+    let (shown, of_device) = match (scale, &target.conversion) {
+        (Some(scale), _) => (scale.shown_limits(&declared), scale.device_limits(&target.stated)),
+        (None, Some(conversion)) => {
+            (conversion.shown_limits(&declared), conversion.device_limits(&target.stated))
+        }
+        (None, None) => (declared.clone(), target.stated.clone()),
     };
-    // What a signal is held to by an axis's limits ([`Config::limit_as`]).
-    let of_an_axis: Vec<(TargetId, Limits)> = limited_as
-        .iter()
-        .map(|(signal, axis, quantity)| {
-            let of_axis = kept[usize::from(*axis)].limits.iter().filter(|(of, _)| of == quantity);
-            let limits = of_axis.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits));
-            (*signal, limits)
-        })
-        .collect();
-    for (index, info) in targets.iter_mut().enumerate() {
-        let record = &mut kept[index];
-        if matches!(record.binding.owner, Owner::Device(_)) {
+    target.info.limits = narrowed(&shown, &target.stated);
+    target.device_limits = narrowed(&declared, &of_device);
+    let mut limits = target.info.limits.iter().chain(&target.device_limits);
+    if let Some((quantity, _)) = limits.find(|(_, limits)| limits.is_empty()) {
+        problems.push(format!("the limits of its {quantity:?} leave no value"));
+    }
+
+    let read_level = target.info.kind == TargetKind::Digital && !target.info.writable;
+    let setup_in_device_values = TargetSetup {
+        limits: &target.device_limits,
+        turn: None,
+        keeps_reference: setup.keeps_reference,
+        homing: homing.flatten(),
+        position_window: window.flatten(),
+        inverted: read_level
+            && target.converted_from_device(Value::Digital(false)) == Value::Digital(true),
+    };
+    let capabilities = match device.configure(local, &setup_in_device_values) {
+        Ok(capabilities) => capabilities,
+        Err(problem) => {
+            problems.push(problem);
+            return problems;
+        }
+    };
+    if setup.keeps_reference && !capabilities.keeps_reference {
+        problems.push("its driver does not keep a reference while the power stage is off".to_owned());
+    }
+    let stated = setup.features.as_deref();
+    if stated.is_some_and(|stated| stated.is_empty()) {
+        problems.push("its stated features name none".to_owned());
+    }
+    let (has, missing) = axis_features(capabilities.features, stated);
+    problems.extend(missing.iter().map(|feature| format!("its driver has no {feature:?}")));
+    target.info.features = has;
+    problems
+}
+
+/// Settles the limits of a target no device has: those the machine states for its value, and
+/// those `of_axes` that it is held to as well ([`Config::limit_as`]). Gives what stands against
+/// it.
+fn settle_without_a_device(target: &mut Target, of_axes: &[Limits]) -> Option<String> {
+    let stated: Vec<Limits> = target.stated.iter().map(|(_, limits)| *limits).collect();
+    if stated.is_empty() && of_axes.is_empty() {
+        return None;
+    }
+    // A first value is checked against what the machine stated for the signal itself.
+    let first_within = stated.into_iter().fold(Limits::UNBOUNDED, Limits::within);
+    let limits = of_axes.iter().copied().fold(first_within, Limits::within);
+    let first_is_within = match target.reading.value {
+        Value::Number(first) => first_within.contains(first.into()),
+        Value::Decimal(Some(first)) => first_within.contains(first),
+        _ => true,
+    };
+    target.info.limits = vec![(Quantity::Value, limits)];
+    // An axis's setting gets its first value with the axis's limits.
+    let is_setting = target.info.part_of.is_some();
+    let problem = match limits.is_empty() {
+        true => "its limits leave no value",
+        false if !first_is_within && !is_setting => "its first value is outside its limits",
+        false => return None,
+    };
+    Some(format!("{}: {problem}", target.info.name))
+}
+
+/// Settles an axis's parts, the first of `parts`. They are in the axis's unit: its speed per
+/// second, its acceleration per second squared. The position holds the travel as what it can
+/// read. The settings of an axis that takes moves start at the highest the machine states for
+/// the axis and are held to the axis's limits; on any other axis they are read-only and hold
+/// none. Gives what stands against them.
+fn settle_parts(axis: &Target, scale: &AxisScale, parts: &mut [Target]) -> Vec<String> {
+    let (read, settings) = parts.split_at_mut(READ_PARTS.len());
+    for (target, part) in read.iter_mut().zip(&READ_PARTS) {
+        target.info.unit = part.unit.on(&axis.info);
+        if part.name == axis_part::POSITION {
+            let travel = axis.info.limits.iter().filter(|(of, _)| *of == Quantity::Position);
+            target.info.limits = travel.map(|(_, limits)| (Quantity::Value, *limits)).collect();
+        }
+    }
+    let of_a_move = [AxisFeature::Positioning, AxisFeature::RelativePositioning];
+    let takes_moves = axis.info.features.iter().any(|feature| of_a_move.contains(feature));
+    // A speed and an acceleration of a move have no direction, whichever way round the axis
+    // counts.
+    let scale = scale.scale().magnitude();
+    let mut problems = Vec::new();
+    for (target, setting) in settings.iter_mut().zip(&MOVE_SETTINGS) {
+        target.info.unit = setting.unit.on(&axis.info);
+        target.info.writable = takes_moves;
+        let conversion = Conversion::Scale(scale.clone());
+        if !takes_moves {
+            target.conversion = Some(conversion);
             continue;
         }
-        let stated = stated.iter().filter(|(of, ..)| usize::from(*of) == index);
-        let of_an_axis = of_an_axis.iter().filter(|(of, _)| usize::from(*of) == index);
-        let stated: Vec<Limits> = stated.map(|(_, _, limits)| *limits).collect();
-        // A first value is checked against what the machine stated for the signal itself.
-        let first_within = stated.iter().copied().fold(Limits::UNBOUNDED, Limits::within);
-        let limits: Vec<Limits> =
-            stated.into_iter().chain(of_an_axis.map(|(_, limits)| *limits)).collect();
+        let of_axis = axis.limits_of(setting.quantity);
+        // The drive's number of a setting has 32 bits with a sign, and 0 is none: the lowest
+        // a setting takes is one of the drive's units.
+        let of_the_drive = scale.shown_limits(Limits::between(1, i32::MAX));
+        let limits = of_axis.within(of_the_drive).within(target.limits_of(Quantity::Value));
+        let mut problem = |problem| problems.push(format!("{}: {problem}", target.info.name));
         if limits.is_empty() {
-            continue;
+            problem("its limits leave no value");
         }
-        let limits = limits.into_iter().fold(Limits::UNBOUNDED, Limits::within);
-        let first_is_within = match record.reading.value {
-            Value::Number(first) => first_within.contains(first.into()),
-            Value::Decimal(Some(first)) => first_within.contains(first),
-            _ => true,
-        };
-        if limits.is_empty() {
-            errors.push(format!("{}: its limits leave no value", info.name));
-        } else if !first_is_within && !is_setting(index) {
-            errors.push(format!("{}: its first value is outside its limits", info.name));
+        let first = of_axis.max.and(limits.max).unwrap_or(0.0);
+        match conversion.to_device(Value::Decimal(Some(first))) {
+            Ok(first) => target.reading.value = first,
+            Err(_) => problem("its first value is beyond what the drive's numbers hold"),
         }
-        let limits = vec![(Quantity::Value, limits)];
-        record.limits = limits.clone().into();
-        info.limits = limits;
+        target.info.limits = vec![(Quantity::Value, limits)];
+        target.device_limits = vec![(Quantity::Value, scale.device_limits(limits))];
+        target.conversion = Some(conversion);
     }
-    // An axis that takes moves: its two settings start at the highest the machine states for
-    // the axis and are held to the axis's limits, in the unit the axis is shown in. On any
-    // other axis they are read-only and hold none. A setting is a value with decimals; it holds
-    // the drive's whole number, as any target holds its device's value.
-    for settings in &move_settings {
-        let axis = usize::from(settings.axis);
-        let of_a_move = [AxisFeature::Positioning, AxisFeature::RelativePositioning];
-        let takes_moves = kept[axis].features.iter().any(|feature| of_a_move.contains(feature));
-        let parts = [
-            (settings.speed, Quantity::Speed),
-            (settings.acceleration, Quantity::Acceleration),
-        ];
-        for (part, quantity) in parts {
-            let part = usize::from(part);
-            let setting = match &kept[axis].conversion {
-                Some((Conversion::Axis(scale), _)) => scale.of_parts().move_setting,
-                _ => unreachable!("every axis of a device has its conversion"),
-            };
-            if !takes_moves {
-                kept[part].writable = false;
-                targets[part].writable = false;
-                kept[part].conversion = Some((setting, Box::default()));
-                continue;
-            }
-            let of_axis = kept[axis].limits.iter().filter(|(of, _)| *of == quantity);
-            let of_axis = of_axis.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits));
-            // The drive's number of a setting has 32 bits with a sign, and 0 is none: the lowest
-            // a setting takes is one of the drive's units.
-            let of_the_drive = [(Quantity::Value, Limits::between(1, i32::MAX))];
-            let of_the_drive = setting.shown_limits(&of_the_drive);
-            let held = of_the_drive.iter().fold(of_axis, |held, (_, limits)| held.within(*limits));
-            let limits = kept[part].limits.iter().fold(held, |held, (_, own)| held.within(*own));
-            if limits.is_empty() {
-                errors.push(format!("{}: its limits leave no value", targets[part].name));
-            }
-            let first = match (of_axis.max, limits.max) {
-                (Some(_), Some(highest)) => highest,
-                _ => 0.0,
-            };
-            let limits = vec![(Quantity::Value, limits)];
-            // Under the axis's scale a setting takes the scale without its direction.
-            let device_limits = setting.device_limits(&limits);
-            let of_device = match setting.to_device(Value::Decimal(Some(first))) {
-                Ok(Value::Number(device)) => device,
-                _ => {
-                    errors.push(format!(
-                        "{}: its first value is beyond what the drive's numbers hold",
-                        targets[part].name
-                    ));
-                    0
-                }
-            };
-            kept[part].conversion = Some((setting, device_limits.into()));
-            kept[part].limits = limits.clone().into();
-            targets[part].limits = limits;
-            kept[part].reading.value = Value::Number(of_device);
-        }
-        if takes_moves {
-            kept[axis].move_settings = Some((settings.speed, settings.acceleration));
-        }
-    }
-    // An axis's parts and settings are in the axis's unit: its speed per second, its
-    // acceleration per second squared. The position holds the travel as what it can read.
-    for (axis, parts) in &axis_parts {
-        let axis = usize::from(*axis);
-        kept[axis].parts = Some(*parts);
-        // Under the axis's scale each amount is converted as any numeric target is.
-        if let Some((Conversion::Axis(scale), _)) = &kept[axis].conversion {
-            let of = scale.of_parts();
-            let converted = [
-                (parts.position, of.position),
-                (parts.move_end, of.move_end),
-                (parts.speed, of.speed),
-                (parts.torque, of.torque),
-            ];
-            for (part, conversion) in converted {
-                kept[usize::from(part)].conversion = Some((conversion, Box::default()));
-            }
-        }
-        let unit = targets[axis].unit.clone();
-        let per = |per: &str| unit.as_ref().map(|unit| format!("{unit}/{per}"));
-        targets[usize::from(parts.position)].unit = unit.clone();
-        targets[usize::from(parts.move_end)].unit = unit.clone();
-        targets[usize::from(parts.speed)].unit = per("s");
-        targets[usize::from(parts.torque)].unit = Some(TORQUE_UNIT.to_owned());
-        let travel = kept[axis].limits.iter().filter(|(of, _)| *of == Quantity::Position);
-        let travel: Vec<_> = travel.map(|(_, limits)| (Quantity::Value, *limits)).collect();
-        targets[usize::from(parts.position)].limits = travel;
-        for settings in move_settings.iter().filter(|of| usize::from(of.axis) == axis) {
-            targets[usize::from(settings.speed)].unit = per("s");
-            targets[usize::from(settings.acceleration)].unit = per("s²");
-        }
-    }
-    if !errors.is_empty() {
-        return Err(StartError::Config(errors));
-    }
-    Ok(Checked {
-        name,
-        period,
-        declared: DeclaredRing { devices, allow_undeclared },
-        targets,
-        kept,
-        functions,
-        every_cycle,
-        every_command,
-        control_lost_after,
-    })
+    problems
 }
 
 /// What stands against losing control of the machine this long after the last whole exchange.
@@ -579,23 +422,20 @@ fn problems_of_the_limit(limit: Duration, period: Duration) -> Vec<String> {
 
 /// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.
 /// `None` where the drive's number cannot hold it.
-fn converted(conversion: Option<&AxisScale>, amount: f64) -> Option<u32> {
-    let device = match conversion {
-        Some(conversion) => conversion.scale().magnitude().decimal_to_device(amount),
-        None => amount.round(),
-    };
+fn converted(scale: &AxisScale, amount: f64) -> Option<u32> {
+    let device = scale.scale().magnitude().decimal_to_device(amount);
     (0.0..=f64::from(u32::MAX)).contains(&device).then_some(device as u32)
 }
 
 /// A homing as its machine states it, in the drive's units.
-fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Homing<u32>> {
+fn in_device_units(scale: &AxisScale, homing: Homing) -> Option<Homing<u32>> {
     let rate = |rate: Option<f64>| match rate {
-        Some(rate) => converted(conversion, rate).map(Some),
+        Some(rate) => converted(scale, rate).map(Some),
         None => Some(None),
     };
     Some(Homing {
         method: homing.method,
-        switch_speed: converted(conversion, homing.switch_speed)?,
+        switch_speed: converted(scale, homing.switch_speed)?,
         zero_speed: rate(homing.zero_speed)?,
         acceleration: rate(homing.acceleration)?,
     })

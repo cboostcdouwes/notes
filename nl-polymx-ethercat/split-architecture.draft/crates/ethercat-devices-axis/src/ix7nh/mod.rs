@@ -260,10 +260,9 @@ impl Drive for Ix7nh {
             return Err("the axis was not configured before the start".into());
         };
         // The drive's software limits work only once it is homed (manual, 0x2400), so a homing run
-        // is not held to them. On PolyMX's sled an axis standing on a limit takes a move away from
-        // it. Not seen on a drive: a move into the limits from outside of them, where the axis
-        // stands after homing into a stopper that the limits keep it off, and that the drive
-        // raises no warning there (the manual lists SW_POS_LMT for a setting it finds wrong).
+        // is not held to them. On PolyMX's sled the drive takes a move away from a limit, and one
+        // into the limits from outside of them, where the axis stands after homing into a stopper
+        // that the limits keep it off. It raises no warning there.
         let limits: u16 = if setup.travel.is_some() { 3 } else { 0 };
         let mut settings = vec![
             // Halt is defined for options 1 and 2, not the factory value 0: the rig transmitted

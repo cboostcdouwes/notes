@@ -1421,6 +1421,71 @@ fn a_held_move_goes_on_at_the_speed_of_the_last_change_it_braked_past() {
 }
 
 #[test]
+fn a_held_move_back_makes_the_change_still_ahead_and_goes_on_at_the_last_of_those_it_braked_past() {
+    for (changes, hold_at, last) in [(&[(180, 50)][..], 330, 50), (&[(280, 200), (270, 50)][..], 290, 50)] {
+        let mut rig = with_speed_changes();
+        assert_eq!(command(&mut rig, move_to(400, 300)), Some(Outcome::Applied));
+        rig.step_until("the axis is at the far end", 2000, |rig| axis(rig).state == AxisState::Idle);
+        assert_eq!(move_with_changes(&mut rig, move_to(20, 300), changes), Some(Outcome::Applied));
+        rig.step_until("the axis is where it is held", 1000, |rig| axis(rig).position <= hold_at);
+        held_and_resumed(&mut rig);
+        rig.step_until("the last change is passed", 2000, |rig| axis(rig).position < 60);
+        assert!(axis(&rig).speed.abs() <= last, "{changes:?}: {}", axis(&rig).speed);
+        rig.step_until("the move ends", 2000, |rig| axis(rig).state == AxisState::Idle);
+        assert_eq!(axis(&rig).position, 20);
+        assert_eq!(rig.reading(&of_the_changes("failed")).value, Value::Digital(false), "{changes:?}");
+    }
+}
+
+#[test]
+fn a_move_after_a_change_that_was_rejected_is_refused_though_the_change_holds_an_older_value() {
+    let mut rig = with_speed_changes();
+    assert_eq!(move_with_changes(&mut rig, move_to(300, 50), &[(100, 200)]), Some(Outcome::Applied));
+    rig.step_until("the move ends", 2000, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(20, 300)), Some(Outcome::Applied));
+    rig.step_until("the axis is back", 2000, |rig| axis(rig).state == AxisState::Idle);
+
+    let too_fast = set(&mut rig, &of_the_changes("speed_1"), 1_000_000);
+    assert_eq!(too_fast, Some(Outcome::Rejected(Reason::OutOfRange)));
+    rig.send(&of_the_changes("count"), Value::Number(1));
+    let refused = command(&mut rig, move_to(300, 50));
+    assert!(matches!(refused, Some(Outcome::Rejected(Reason::Refused { .. }))), "{refused:?}");
+}
+
+#[test]
+fn a_move_a_function_block_gives_in_place_of_one_with_speed_changes_is_made_without_them() {
+    const DIVERT: &str = "Divert";
+    let mut machine = config(SLIDE);
+    let divert = machine.virtual_signal(DIVERT, false).client_writable();
+    let slide = machine.axis("Slide");
+    let mut diverted = false;
+    machine.on_cycle("Diverter", move |io| {
+        if io.read(divert) && !std::mem::replace(&mut diverted, true) {
+            io.set(slide, at_the_settings(250)).expect("the axis takes the move");
+        }
+    });
+    let mut rig = with_speed_changes_on(machine);
+    assert_eq!(move_with_changes(&mut rig, move_to(300, 50), &[(100, 200)]), Some(Outcome::Applied));
+    rig.step_until("the move is under way", 1000, |rig| axis(rig).position >= 20);
+    assert_eq!(rig.command(DIVERT, Value::Digital(true)), Some(Outcome::Applied));
+    let (_, after) = fastest_around_100(&mut rig);
+    assert_eq!(axis(&rig).position, 250);
+    assert!(after <= 50, "{after}");
+    assert_eq!(number(&rig, &of_the_changes("count")), 0);
+}
+
+#[test]
+fn an_axis_that_is_past_its_target_with_a_change_left_is_stopped_and_the_changes_fail() {
+    let mut rig = with_speed_changes();
+    assert_eq!(move_with_changes(&mut rig, move_to(300, 50), &[(100, 200)]), Some(Outcome::Applied));
+    rig.step_until("the move is under way", 1000, |rig| axis(rig).position >= 20);
+    drive(&rig, |drive| drive.set_position_uu(302 * UU_PER_MM));
+    rig.step_until("the axis stands", 500, |rig| axis(rig).state != AxisState::Moving);
+    assert_eq!(rig.edges(&of_the_changes("failed")), (1, 0));
+    assert_ne!(number(&rig, &setting(MOVE_SPEED)), 200);
+}
+
+#[test]
 fn a_speed_change_no_client_gave_a_speed_fits_no_move() {
     let mut rig = with_speed_changes();
     rig.send(&of_the_changes("at_1"), rig.number_for(&of_the_changes("at_1"), 100));
@@ -1493,23 +1558,43 @@ fn more_changes_than_a_move_can_have_are_refused() {
 
 #[test]
 fn an_axis_that_passes_two_changes_in_one_period_is_stopped_and_takes_no_move_until_it_is_homed() {
+    for held_before in [false, true] {
+        let mut rig = with_speed_changes();
+        let failed = of_the_changes("failed");
+        let outcome = move_with_changes(&mut rig, move_to(300, 50), &[(100, 20), (110, 200)]);
+        assert_eq!(outcome, Some(Outcome::Applied));
+        rig.step_until("the move is under way", 1000, |rig| axis(rig).position >= 20);
+        if held_before {
+            held_and_resumed(&mut rig);
+            rig.step_until("the move goes on", 200, |rig| axis(rig).speed >= 45);
+        }
+        drive(&rig, |drive| drive.set_position_uu(120 * UU_PER_MM));
+        rig.step_until("the move ends", 1000, |rig| axis(rig).state != AxisState::Moving);
+        rig.step();
+        assert!(axis(&rig).position < 300, "{held_before}");
+        assert_eq!(rig.edges(&failed), (1, 0), "{held_before}");
+        // The axis is not in a fault: the block has no way to put it in one.
+        assert_eq!(axis(&rig).state, AxisState::Idle);
+        let moved = command(&mut rig, move_to(300, 50));
+        assert!(matches!(moved, Some(Outcome::Rejected(Reason::Refused { .. }))), "{moved:?}");
+
+        assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+        rig.step_until("homing ends", 500, |rig| axis(rig).state == AxisState::Idle);
+        assert_eq!(rig.edges(&failed), (1, 1));
+        assert_eq!(command(&mut rig, move_to(300, 50)), Some(Outcome::Applied));
+    }
+}
+
+#[test]
+fn an_axis_that_passes_a_change_before_its_drive_took_the_one_before_is_stopped() {
     let mut rig = with_speed_changes();
-    let failed = of_the_changes("failed");
-    let outcome = move_with_changes(&mut rig, move_to(300, 400), &[(100, 50), (101, 200)]);
+    // At 400 mm/s the axis passes them in two periods, one after the other.
+    let outcome = move_with_changes(&mut rig, move_to(300, 400), &[(100, 390), (104, 380)]);
     assert_eq!(outcome, Some(Outcome::Applied));
     rig.step_until("the move ends", 1000, |rig| axis(rig).state != AxisState::Moving);
     rig.step();
     assert!(axis(&rig).position < 300);
-    assert_eq!(rig.edges(&failed), (1, 0));
-    // The axis is not in a fault: the block has no way to put it in one.
-    assert_eq!(axis(&rig).state, AxisState::Idle);
-    let moved = command(&mut rig, move_to(300, 50));
-    assert!(matches!(moved, Some(Outcome::Rejected(Reason::Refused { .. }))), "{moved:?}");
-
-    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    assert_eq!(rig.edges(&failed), (1, 1));
-    assert_eq!(command(&mut rig, move_to(300, 50)), Some(Outcome::Applied));
+    assert_eq!(rig.edges(&of_the_changes("failed")), (1, 0));
 }
 
 #[test]

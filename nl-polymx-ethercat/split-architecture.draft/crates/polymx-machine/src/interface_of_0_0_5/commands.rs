@@ -3,10 +3,10 @@
 use super::machine::MachineOf005;
 use super::session_metadata::refused;
 use super::sessions::{Authority, Place, Receipt};
-use ethercat_frontend::{Client, Message, NotGiven};
-use ethercat_port::{AxisRefusal, CommandId, Description, FunctionId, NotReached, Outcome, Reason, TargetId, Value};
+use ethercat_frontend::{GivenCommands, NotGiven, explanation};
+use ethercat_port::{AxisRefusal, CommandId, Description, Outcome, Reason, TargetId, Value};
 use std::time::Instant;
-use tonic::Status;
+use tonic::{Code, Status};
 
 /// The status 0.0.5's clients get for a refusal: 0.0.5's own code where it refuses for the same
 /// reason, and FAILED_PRECONDITION where it has no such refusal. After CANCELLED,
@@ -14,80 +14,38 @@ use tonic::Status;
 /// command for one that may have been carried out, and gives no other until its session is
 /// released: a refusal is never one of them.
 pub(super) fn refusal_status(reason: Reason, machine: &Description) -> Status {
-    let by_function = |function: FunctionId, why: &str| {
-        let function = machine.functions.get(usize::from(function));
-        let name = function.map_or("a function block", |function| function.name.as_str());
-        Status::failed_precondition(format!("{name}: {why}"))
+    let code = match reason {
+        Reason::OutOfRange | Reason::Axis(AxisRefusal::SpeedNotStated | AxisRefusal::AccelerationNotStated) => {
+            Code::InvalidArgument
+        }
+        Reason::Axis(AxisRefusal::Busy) => Code::Aborted,
+        _ => Code::FailedPrecondition,
     };
-    match reason {
-        Reason::OutOfRange => Status::invalid_argument("a value of the command is out of range"),
-        Reason::Axis(AxisRefusal::SpeedNotStated | AxisRefusal::AccelerationNotStated) => {
-            Status::invalid_argument("a move needs a speed and an acceleration above zero")
-        }
-        Reason::Axis(AxisRefusal::Busy) => Status::aborted("the axis is already homing or moving"),
-        Reason::Axis(refusal) => Status::failed_precondition(match refusal {
-            AxisRefusal::NotEnabled => "the axis's power stage is off",
-            AxisRefusal::NotHomed => "the axis has not been homed",
-            AxisRefusal::Faulted => "the drive is in a fault",
-            AxisRefusal::NotFaulted => "the drive has no fault to reset",
-            AxisRefusal::NoMove => "no move is under way",
-            AxisRefusal::NotHeld => "no move is held",
-            AxisRefusal::SafeTorqueOff => {
-                "the drive's safe-torque-off input is open: release the E-stop and reset the safety circuit"
-            }
-            _ => "the axis does not take this command now",
-        }),
-        Reason::Refused { function, why } => by_function(function, why),
-        Reason::DevicesNotReached(NotReached::AskedFor(function)) => {
-            by_function(function, "it holds the machine in its start state")
-        }
-        Reason::DevicesNotReached(cause) => Status::failed_precondition(match cause {
-            NotReached::RingMismatch => "the ring is not the one the machine file describes",
-            NotReached::ServerEnds => "the server is ending",
-            _ => "the server is not exchanging data with the devices",
-        }),
-        Reason::Device(why) => Status::failed_precondition(why),
-        other => Status::failed_precondition(format!("the machine refused the command: {other:?}")),
-    }
+    Status::new(code, explanation(reason, machine))
 }
 
-/// Commands that are in the queue, with the client their outcome comes to.
-pub(super) struct GivenCommands {
-    client: Client,
-    pub id: CommandId,
-}
-
-impl GivenCommands {
-    /// Waits until the devices have the commands.
-    pub async fn applied(mut self) -> Result<CommandId, Status> {
-        loop {
-            match self.client.next().await {
-                Some(Message::Outcome { id, outcome, .. }) if id == self.id => {
-                    return match outcome {
-                        Outcome::Applied => Ok(id),
-                        Outcome::Rejected(reason) => Err(refusal_status(reason, self.client.description())),
-                    };
-                }
-                Some(_) => {}
-                None => return Err(Status::unavailable("the realtime part ended before the outcome was known")),
-            }
-        }
+/// The status 0.0.5's clients get where commands were not given to the machine.
+fn not_given_status(why: NotGiven, machine: &Description) -> Status {
+    match why {
+        NotGiven::Rejected { reason, .. } => refusal_status(reason, machine),
+        NotGiven::QueueFull => Status::resource_exhausted(why.to_string()),
+        other => Status::unavailable(other.to_string()),
     }
 }
 
 impl MachineOf005 {
     /// Gives commands together, as one group where they are several.
     pub(super) async fn give(&self, commands: &[(TargetId, Value)]) -> Result<GivenCommands, Status> {
-        let client = self.clients.client();
-        let given = match commands {
-            [(target, value)] => client.command(*target, *value).await,
-            together => client.command_all(together).await,
-        };
-        match given {
-            Ok(id) => Ok(GivenCommands { client, id }),
-            Err(NotGiven::Rejected { reason, .. }) => Err(refusal_status(reason, self.clients.description())),
-            Err(NotGiven::QueueFull) => Err(Status::resource_exhausted("the command queue stayed full")),
-            Err(other) => Err(Status::unavailable(other.to_string())),
+        self.clients.give(commands).await.map_err(|why| not_given_status(why, self.clients.description()))
+    }
+
+    /// Waits until the devices have the commands.
+    pub(super) async fn applied(&self, given: GivenCommands) -> Result<CommandId, Status> {
+        let id = given.id;
+        let ended = || Status::unavailable("the realtime part ended before the outcome was known");
+        match given.answer().await.ok_or_else(ended)?.outcome {
+            Outcome::Applied => Ok(id),
+            Outcome::Rejected(reason) => Err(refusal_status(reason, self.clients.description())),
         }
     }
 
@@ -117,7 +75,7 @@ impl MachineOf005 {
         commands: &[(TargetId, Value)],
     ) -> Result<Receipt, Status> {
         self.renewed(authority)?;
-        let command = self.give(commands).await?.applied().await?;
+        let command = self.applied(self.give(commands).await?).await?;
         self.credited(authority, places, command)
     }
 }
@@ -125,8 +83,10 @@ impl MachineOf005 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethercat_port::FunctionInfo;
     use std::time::Duration;
-    use tonic::Code;
+
+    const BLOCKS: [&str; 2] = ["Interlock", "Guard"];
 
     fn machine() -> Description {
         Description {
@@ -137,9 +97,30 @@ mod tests {
             period: Duration::ZERO,
             targets: Vec::new(),
             devices: Vec::new(),
-            functions: Vec::new(),
+            functions: BLOCKS.map(|name| FunctionInfo { name: name.to_owned() }).into(),
             ring_mismatches: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_refusal_by_a_function_block_names_the_block_to_a_client_of_0_0_5() {
+        let refused = refusal_status(Reason::Refused { function: 1, why: "not now" }, &machine());
+        assert_eq!(refused.code(), Code::FailedPrecondition);
+        assert!(refused.message().contains(BLOCKS[1]), "{}", refused.message());
+    }
+
+    #[test]
+    fn a_refusal_that_0_0_5_has_too_has_the_status_code_it_has_there() {
+        for (reason, code) in [
+            (Reason::OutOfRange, Code::InvalidArgument),
+            (Reason::Axis(AxisRefusal::SpeedNotStated), Code::InvalidArgument),
+            (Reason::Axis(AxisRefusal::AccelerationNotStated), Code::InvalidArgument),
+            (Reason::Axis(AxisRefusal::Busy), Code::Aborted),
+            (Reason::Axis(AxisRefusal::NotHomed), Code::FailedPrecondition),
+        ] {
+            assert_eq!(refusal_status(reason, &machine()).code(), code, "{reason:?}");
+        }
+        assert_eq!(not_given_status(NotGiven::QueueFull, &machine()).code(), Code::ResourceExhausted);
     }
 
     #[test]

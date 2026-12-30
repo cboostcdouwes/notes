@@ -1,19 +1,21 @@
-//! A client's connection to the pump.
+//! What a client is given: the answer to a call's commands, and the readings of what it follows.
 
-use crate::pump::{Request, Shared, ToAbstraction};
+use crate::pump::{FollowRequest, Mail, Shared};
 use derive_setters::Setters;
 use ethercat_port::{CommandId, ControlLoss, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
-use tokio::sync::mpsc::Receiver;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, timeout_at};
 
 /// How long clients may keep things waiting.
 #[derive(Debug, Clone, PartialEq, Eq, Setters)]
 #[non_exhaustive]
 pub struct ClientLimits {
-    /// How many unread messages a client may have before it is disconnected.
+    /// How many readings a client may leave unread, of what it follows with one call, before
+    /// it is told no more of them.
     pub unread: usize,
     /// How long a command waits for room in the command queue before it is not given: a
     /// command must not take effect long after it was given.
@@ -29,27 +31,64 @@ impl Default for ClientLimits {
     }
 }
 
-/// What a client is sent: the outcome of its own command, and the readings of what it follows.
+/// What came of the commands of one call. Of a command to an abstraction: applied when every
+/// command it became was, else the first rejection. Of a group: applied when every command was,
+/// else the first rejection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answer {
+    pub outcome: Outcome,
+    pub period: u64,
+    /// Of a rejection: the place, in the call, of the command it is for. A command given alone
+    /// is at place 0, also where it is to an abstraction and one of the commands it became was
+    /// rejected.
+    pub rejected_command: Option<usize>,
+}
+
+/// The commands of one call, in the queue. Dropping this cancels none of them.
+#[derive(Debug)]
+pub struct GivenCommands {
+    /// Of two calls, the one whose commands went into the queue later has the higher id.
+    pub id: CommandId,
+    pub(crate) answer: oneshot::Receiver<Answer>,
+}
+
+impl GivenCommands {
+    /// What came of them. `None` where the realtime part ended before that was known.
+    pub async fn answer(self) -> Option<Answer> {
+        self.answer.await.ok()
+    }
+}
+
+/// A reading of a followed target, as it was in `period`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[non_exhaustive]
-pub enum Message {
-    /// Of what one call gave. Of a command to an abstraction: applied when every command it
-    /// became was, else the first rejection. Of a group: applied when every command was, else
-    /// the first rejection.
-    Outcome {
-        id: CommandId,
-        outcome: Outcome,
-        period: u64,
-        /// Of a rejection: the place, in the call that gave it, of the command it is for. A
-        /// command given alone is at place 0, also where it is to an abstraction and one of
-        /// the commands it became was rejected.
-        rejected_command: Option<usize>,
-    },
-    Reading {
-        target: TargetId,
-        reading: Reading,
-        period: u64,
-    },
+pub struct Told {
+    pub target: TargetId,
+    pub reading: Reading,
+    pub period: u64,
+}
+
+/// The readings of what a client follows with one call. Dropping this ends the follow.
+pub struct FollowedReadings {
+    told: mpsc::Receiver<Told>,
+    fell_behind: Arc<AtomicBool>,
+}
+
+impl FollowedReadings {
+    /// The next reading. `None` once too many were left unread, or the realtime part ended.
+    pub async fn next(&mut self) -> Option<Told> {
+        self.told.recv().await
+    }
+
+    /// As [`next`](Self::next), for a caller outside async code.
+    pub fn next_blocking(&mut self) -> Option<Told> {
+        self.told.blocking_recv()
+    }
+
+    /// Whether the readings ended because too many were left unread, not because the realtime
+    /// part ended.
+    pub fn fell_behind(&self) -> bool {
+        self.fell_behind.load(Ordering::Relaxed)
+    }
 }
 
 /// Why a command was not given to the machine. It did not take effect.
@@ -65,9 +104,6 @@ pub enum NotGiven {
     /// for this many commands together.
     #[error("the command queue stayed full")]
     QueueFull,
-    /// This client was disconnected for not reading its messages.
-    #[error("the client was disconnected")]
-    Disconnected,
     #[error("the realtime part ended")]
     Ended,
 }
@@ -146,11 +182,12 @@ impl DescribedMachine {
     }
 }
 
-/// Makes clients. A transport holds one and makes a client per connection.
+/// The way to the machine for everything above the port: a transport, a machine's own services
+/// and a test each hold one.
 #[derive(Clone)]
 pub struct Clients {
     pub(crate) shared: Arc<Shared>,
-    pub(crate) requests: Sender<Request>,
+    pub(crate) requests: Sender<FollowRequest>,
     pub(crate) described: DescribedMachine,
 }
 
@@ -206,120 +243,51 @@ impl Clients {
         self.shared.state().control_loss
     }
 
-    pub fn client(&self) -> Client {
-        let (mail, messages) = tokio::sync::mpsc::channel(self.shared.limits.unread.max(1));
-        let id = self.shared.next_client.fetch_add(1, Ordering::Relaxed);
-        let disconnected = Arc::new(AtomicBool::new(false));
-        // A send fails only once the pump has ended, which `messages` then shows.
-        let _ = self.requests.send(Request::Connect(id, mail, disconnected.clone()));
-        Client {
-            id,
-            shared: self.shared.clone(),
-            requests: self.requests.clone(),
-            disconnected,
-            messages,
-        }
-    }
-}
-
-/// One client's connection to the pump: it gives commands and receives what it asked for.
-pub struct Client {
-    id: u64,
-    shared: Arc<Shared>,
-    requests: Sender<Request>,
-    disconnected: Arc<AtomicBool>,
-    messages: Receiver<Message>,
-}
-
-impl Drop for Client {
-    /// A client that leaves cancels no command it gave.
-    fn drop(&mut self) {
-        let _ = self.requests.send(Request::Disconnect(self.id));
-    }
-}
-
-impl Client {
-    pub fn description(&self) -> &Arc<Description> {
-        &self.shared.description
-    }
-
-    /// The next message. `None` once the client was disconnected for not reading, or the
-    /// realtime part ended.
-    pub async fn next(&mut self) -> Option<Message> {
-        self.messages.recv().await
-    }
-
-    /// As [`next`](Self::next), for a caller outside async code.
-    pub fn next_blocking(&mut self) -> Option<Message> {
-        self.messages.blocking_recv()
-    }
-
-    /// Whether its messages ended because it did not read them in time, not because the
-    /// realtime part ended.
-    pub fn was_disconnected(&self) -> bool {
-        self.disconnected.load(Ordering::Relaxed)
-    }
-
-    /// Gives one command; its outcome comes as a message with the id returned.
-    pub async fn command(&self, target: TargetId, value: Value) -> Result<CommandId, NotGiven> {
-        let alone = |reason| NotGiven::Rejected { reason, command: 0 };
-        let (parts, front) = self.shared.parts(target, value).map_err(alone)?;
-        self.give(parts, front).await
-    }
-
-    /// Gives commands to targets of the machine as one group: one cycle takes them together, in
-    /// this order, and stops at the first it rejects, so that no later one reaches its target.
-    /// One outcome comes for all: applied when every one was, else the first rejection, with
-    /// the place of the command it is for.
-    pub async fn command_all(&self, commands: &[(TargetId, Value)]) -> Result<CommandId, NotGiven> {
-        let elsewhere = |(target, _): &(TargetId, Value)| !self.shared.of_the_machine(*target);
-        if let Some(command) = commands.iter().position(elsewhere) {
-            return Err(NotGiven::Rejected { reason: Reason::UnknownTarget, command });
-        }
-        self.give(commands.to_vec(), None).await
-    }
-
+    /// Gives the commands of one call. Several are a group, to targets of the machine: one cycle
+    /// takes them together, in this order, and stops at the first it rejects, so that no later
+    /// one reaches its target. An abstraction takes a command that is given alone.
+    ///
     /// Submits from the caller. While the queue is full it waits, woken by the pump at each
-    /// published state, when the cycle has emptied the queue, and also now and then while the
-    /// cycle publishes none.
-    async fn give(&self, parts: Vec<(TargetId, Value)>, front: Option<ToAbstraction>) -> Result<CommandId, NotGiven> {
+    /// published state, when the cycle has emptied the queue. Panics outside a tokio runtime
+    /// that has its timer enabled.
+    pub async fn give(&self, commands: &[(TargetId, Value)]) -> Result<GivenCommands, NotGiven> {
+        let (parts, front) = self.shared.parts(commands)?;
         let until = Instant::now() + self.shared.limits.queue_wait;
-        loop {
-            // Made before the try, so that a wake between the try and the wait is not missed.
-            let room = self.shared.room.notified();
-            if self.disconnected.load(Ordering::Relaxed) {
-                return Err(NotGiven::Disconnected);
+        let once_there_is_room = async {
+            loop {
+                // Made before the try, so that a wake between the try and the wait is not missed.
+                let room = self.shared.room.notified();
+                if let Some(given) = self.shared.try_submit(&parts, front)? {
+                    return Ok(given);
+                }
+                if parts.len() > self.shared.capacity || Instant::now() >= until {
+                    return Err(NotGiven::QueueFull);
+                }
+                room.await;
             }
-            if self.shared.ended.load(Ordering::Relaxed) {
-                return Err(NotGiven::Ended);
-            }
-            if let Some(id) = self.shared.try_submit(self.id, &parts, front, &self.requests) {
-                return Ok(id);
-            }
-            if parts.len() > self.shared.capacity || Instant::now() >= until {
-                return Err(NotGiven::QueueFull);
-            }
-            room.await;
-        }
+        };
+        timeout_at(until, once_there_is_room).await.unwrap_or(Err(NotGiven::QueueFull))
     }
 
-    /// From now on the target's reading comes as a message: at once, and then whenever it
-    /// differs from the last one sent, but no more often than `at_most_every`. With no time
-    /// between them every change comes, a position in every period it moves. With a time, the
-    /// latest value comes when the time is over, and what happened in between does not.
-    /// Following again changes the time.
-    pub fn follow(&self, target: TargetId, at_most_every: Duration) {
+    /// Follows these targets: the reading of each comes at once, and then whenever it differs
+    /// from the last one told. With `at_most_every` zero no change is missed, also one that lasts
+    /// a single period, unless the front end falls behind the cycle, which it logs. With a time,
+    /// two readings of a target are at least that far apart, and what happened in between is not
+    /// told: a change that came and went is missed. A target nobody has is left out.
+    pub fn follow(&self, targets: &[TargetId], at_most_every: Duration) -> FollowedReadings {
         let period = self.shared.description.period.as_nanos().max(1);
         let apart = u64::try_from(at_most_every.as_nanos().div_ceil(period)).unwrap_or(u64::MAX);
-        let _ = self.requests.send(Request::Follow(self.id, target, apart));
+        let (readings, told) = mpsc::channel(self.shared.limits.unread.max(1));
+        let fell_behind = Arc::new(AtomicBool::new(false));
+        let mail = Mail { readings, fell_behind: fell_behind.clone() };
+        // Fails only once the pump has ended, which `told` then shows.
+        let _ = self.requests.send(FollowRequest { targets: targets.into(), apart, mail });
+        FollowedReadings { told, fell_behind }
     }
 
-    pub fn unfollow(&self, target: TargetId) {
-        let _ = self.requests.send(Request::Unfollow(self.id, target));
-    }
-
-    /// The target's reading in the latest published state.
-    pub fn read(&self, target: TargetId) -> Option<Reading> {
-        self.shared.reading(target, &self.shared.state().readings)
+    /// Completes once the realtime part, or the front end itself, has ended.
+    pub async fn ended(&self) {
+        // Who follows nothing is told nothing, until its readings end.
+        self.follow(&[], Duration::ZERO).next().await;
     }
 }

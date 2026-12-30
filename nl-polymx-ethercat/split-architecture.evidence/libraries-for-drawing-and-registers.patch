@@ -1,0 +1,293 @@
+--- a/Cargo.lock	2026-12-30 14:18:31.914382291 +0100
++++ b/Cargo.lock	2026-12-30 18:34:45.978875294 +0100
+@@ -633,6 +633,7 @@
+  "ethercat-testkit",
+  "futures-util",
+  "http-body-util",
++ "roxmltree",
+  "serde",
+  "serde_json",
+  "tokio",
+@@ -1732,6 +1733,12 @@
+ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+ 
+ [[package]]
++name = "roxmltree"
++version = "0.20.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97"
++
++[[package]]
+ name = "rtrb"
+ version = "0.4.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+--- a/crates/ethercat-debug-panel/Cargo.toml	2026-12-30 13:39:36.131007815 +0100
++++ b/crates/ethercat-debug-panel/Cargo.toml	2026-12-30 18:34:45.826507970 +0100
+@@ -15,6 +15,8 @@
+ axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
+ serde.workspace = true
+ serde_json = "1"
++# Reads the machine's drawing.
++roxmltree = "0.20"
+ clap = { version = "4.6", features = ["derive"] }
+ futures-util = { version = "0.3", default-features = false }
+ tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
+--- a/crates/ethercat-debug-panel/src/schematic.rs	2026-12-28 14:21:06.065259065 +0100
++++ b/crates/ethercat-debug-panel/src/schematic.rs	2026-12-30 18:34:28.865451494 +0100
+@@ -51,8 +51,8 @@
+     OutsideReference(String),
+     /// A document type or an entity declaration, which can hide any of the above.
+     Declaration,
+-    /// A tag that does not end.
+-    Unfinished,
++    /// It is not well-formed.
++    NotXml(String),
+ }
+ 
+ impl fmt::Display for Refused {
+@@ -63,60 +63,17 @@
+             Refused::EventAttribute(name) => write!(f, "it has the event attribute {name}"),
+             Refused::OutsideReference(value) => write!(f, "it refers to {value}, outside the file"),
+             Refused::Declaration => write!(f, "it has a document type or an entity declaration"),
+-            Refused::Unfinished => write!(f, "a tag in it does not end"),
++            Refused::NotXml(problem) => write!(f, "it is not well-formed: {problem}"),
+         }
+     }
+ }
+ 
+-/// A name without its namespace prefix, in lower case.
+-fn local(name: &str) -> String {
+-    name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
+-}
+-
+ /// Whether a reference stays inside the file: a fragment, or an image the file carries itself.
+ fn stays_inside(value: &str) -> bool {
+     let value = value.trim();
+     value.starts_with('#') || value.to_ascii_lowercase().starts_with("data:image/")
+ }
+ 
+-/// The attributes of a tag's text after its name, as name and value.
+-fn attributes(mut rest: &str) -> Result<Vec<(String, String)>, Refused> {
+-    let mut found = Vec::new();
+-    loop {
+-        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
+-        if rest.is_empty() {
+-            return Ok(found);
+-        }
+-        let name_end = rest.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(rest.len());
+-        let (name, after) = rest.split_at(name_end);
+-        let after = after.trim_start();
+-        let Some(after) = after.strip_prefix('=') else {
+-            found.push((name.to_owned(), String::new()));
+-            rest = after;
+-            continue;
+-        };
+-        let after = after.trim_start();
+-        let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'').ok_or(Refused::Unfinished)?;
+-        let value_end = after[1..].find(quote).ok_or(Refused::Unfinished)?;
+-        found.push((name.to_owned(), after[1..=value_end].to_owned()));
+-        rest = &after[value_end + 2..];
+-    }
+-}
+-
+-/// Where a tag that starts at the start of `text` ends: its `>` outside any quoted value.
+-fn tag_end(text: &str) -> Option<usize> {
+-    let mut quote = None;
+-    for (at, c) in text.char_indices() {
+-        match (quote, c) {
+-            (None, '"' | '\'') => quote = Some(c),
+-            (Some(open), _) if open == c => quote = None,
+-            (None, '>') => return Some(at),
+-            _ => {}
+-        }
+-    }
+-    None
+-}
+-
+ impl Schematic {
+     /// Takes the file at `path` as a schematic, or says why not.
+     pub fn of_file(path: &Path) -> Result<Schematic, NotServed> {
+@@ -126,52 +83,33 @@
+ 
+     /// Takes `svg` as a schematic, or says why not.
+     pub fn read(svg: &str) -> Result<Schematic, Refused> {
+-        let mut rest = svg;
+-        let mut first = true;
++        let drawing = roxmltree::Document::parse(svg).map_err(|error| match error {
++            roxmltree::Error::DtdDetected => Refused::Declaration,
++            other => Refused::NotXml(other.to_string()),
++        })?;
++        if drawing.root_element().tag_name().name() != "svg" {
++            return Err(Refused::NotADrawing);
++        }
+         let mut targets: Vec<String> = Vec::new();
+-        while let Some(start) = rest.find('<') {
+-            rest = &rest[start..];
+-            let skipped = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
+-                .into_iter()
+-                .find(|(open, _)| rest.starts_with(open));
+-            if let Some((open, close)) = skipped {
+-                let end = rest[open.len()..].find(close).ok_or(Refused::Unfinished)?;
+-                rest = &rest[open.len() + end + close.len()..];
+-                continue;
+-            }
+-            if rest.starts_with("<!") {
+-                return Err(Refused::Declaration);
+-            }
+-            let end = tag_end(rest).ok_or(Refused::Unfinished)?;
+-            let tag = &rest[1..end];
+-            rest = &rest[end + 1..];
+-            if tag.starts_with('/') {
+-                continue;
+-            }
+-            let name_end = tag.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(tag.len());
+-            let name = local(&tag[..name_end]);
+-            if std::mem::take(&mut first) && name != "svg" {
+-                return Err(Refused::NotADrawing);
+-            }
++        for element in drawing.descendants().filter(roxmltree::Node::is_element) {
++            let name = element.tag_name().name().to_ascii_lowercase();
+             if REFUSED_ELEMENTS.contains(&name.as_str()) {
+                 return Err(Refused::Element(name));
+             }
+-            for (attribute, value) in attributes(&tag[name_end..])? {
+-                if attribute.to_ascii_lowercase().starts_with("on") {
+-                    return Err(Refused::EventAttribute(attribute));
++            for attribute in element.attributes() {
++                let (name, value) = (attribute.name().to_ascii_lowercase(), attribute.value().to_owned());
++                if name.starts_with("on") {
++                    return Err(Refused::EventAttribute(attribute.name().to_owned()));
+                 }
+-                if REFERENCES.contains(&local(&attribute).as_str()) && !stays_inside(&value) {
++                if REFERENCES.contains(&name.as_str()) && !stays_inside(&value) {
+                     return Err(Refused::OutsideReference(value));
+                 }
+-                if attribute == TARGET_ATTRIBUTE && !targets.contains(&value) {
++                if name == TARGET_ATTRIBUTE && !targets.contains(&value) {
+                     targets.push(value);
+                 }
+             }
+         }
+-        match first {
+-            true => Err(Refused::NotADrawing),
+-            false => Ok(Schematic { svg: svg.to_owned(), targets }),
+-        }
++        Ok(Schematic { svg: svg.to_owned(), targets })
+     }
+ 
+     /// The targets the drawing's elements name, each once, in the file's order.
+@@ -227,12 +165,12 @@
+     #[test]
+     fn a_file_whose_first_element_is_not_a_drawing_is_refused() {
+         assert_eq!(refused("<html><svg/></html>"), Refused::NotADrawing);
+-        assert_eq!(refused("no drawing at all"), Refused::NotADrawing);
++        assert!(matches!(refused("no drawing at all"), Refused::NotXml(_)));
+     }
+ 
+     #[test]
+     fn a_drawing_with_a_script_element_is_refused_whatever_its_case_or_prefix() {
+-        for script in ["<script>alert(1)</script>", "<SCRIPT/>", "<svg:script href='#a'/>"] {
++        for script in ["<script>alert(1)</script>", "<SCRIPT/>", "<s:script xmlns:s='http://www.w3.org/2000/svg' href='#a'/>"] {
+             let svg = format!("<svg>{script}</svg>");
+             assert_eq!(refused(&svg), Refused::Element("script".into()), "{script}");
+         }
+@@ -254,7 +192,7 @@
+     #[test]
+     fn a_reference_to_something_outside_the_file_is_refused() {
+         for outside in ["javascript:alert(1)", "https://example.org/a.svg#b", " other.svg"] {
+-            let svg = format!(r#"<svg><a xlink:href="{outside}"/></svg>"#);
++            let svg = format!(r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="{outside}"/></svg>"#);
+             assert_eq!(refused(&svg), Refused::OutsideReference(outside.into()), "{outside}");
+         }
+         assert!(Schematic::read(r#"<svg><image href="data:image/png;base64,AAAA"/></svg>"#).is_ok());
+@@ -274,6 +212,6 @@
+ 
+     #[test]
+     fn a_tag_that_does_not_end_is_refused() {
+-        assert_eq!(refused("<svg><rect width='1"), Refused::Unfinished);
++        assert!(matches!(refused("<svg><rect width='1"), Refused::NotXml(_)));
+     }
+ }
+--- a/crates/ethercat-realtime/src/bus/ethercrab.rs	2026-12-30 14:18:46.058155290 +0100
++++ b/crates/ethercat-realtime/src/bus/ethercrab.rs	2026-12-30 18:34:28.869760473 +0100
+@@ -308,25 +308,9 @@
+         address: u16,
+         data: &[u8],
+     ) -> Result<(), BusError> {
+-        // EtherCrab's register write takes a sized value; registers are 1, 2 or 4 bytes.
+-        macro_rules! write {
+-            ($len:literal) => {{
+-                let value: [u8; $len] = data.try_into().expect("matched on the length");
+-                with_device!(self, position, |device| block_on(
+-                    device.register_write(address, value)
+-                ))
+-                .map(|result| result.map(drop))
+-            }};
+-        }
+-        let written = match data.len() {
+-            1 => write!(1),
+-            2 => write!(2),
+-            4 => write!(4),
+-            other => return Err(BusError(format!("a register write of {other} bytes"))),
+-        };
+-        written
+-            .map_err(|_| BusError(format!("no device at position {position}")))?
+-            .map_err(error)
++        let device = with_device!(self, position, |device| device.configured_address())
++            .map_err(|_| BusError(format!("no device at position {position}")))?;
++        block_on(Command::fpwr(device, address).send_receive_slice(self.main, data)).map(drop).map_err(error)
+     }
+ 
+     fn map_process_data(&mut self) -> Result<(), BusError> {
+@@ -473,45 +457,16 @@
+         .map_err(mailbox_error)
+     }
+ 
+-    /// EtherCrab reads and writes a register as a value of a fixed size: 1, 2, 4 or 8 bytes
+-    /// are taken here, which covers every register of the controller's description.
+     fn register_read(&mut self, position: u16, address: u16, bytes: usize) -> Result<Vec<u8>, MailboxError> {
+-        macro_rules! read {
+-            ($len:literal) => {
+-                with_device!(self, position, |device| block_on(
+-                    device.register_read::<[u8; $len]>(address)
+-                ))?
+-                .map(|read| read.to_vec())
+-            };
+-        }
+-        let read = match bytes {
+-            1 => read!(1),
+-            2 => read!(2),
+-            4 => read!(4),
+-            8 => read!(8),
+-            other => return Err(MailboxError::Bus(format!("a register read of {other} bytes"))),
+-        };
+-        read.map_err(mailbox_error)
++        let device = with_device!(self, position, |device| device.configured_address())?;
++        let length = u16::try_from(bytes).map_err(|_| MailboxError::Bus(format!("a register read of {bytes} bytes")))?;
++        let read = block_on(Command::fprd(device, address).receive_slice(self.main, length)).map_err(mailbox_error)?;
++        Ok(read.to_vec())
+     }
+ 
+     fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), MailboxError> {
+-        macro_rules! write {
+-            ($len:literal) => {{
+-                let value: [u8; $len] = data.try_into().expect("matched on the length");
+-                with_device!(self, position, |device| block_on(
+-                    device.register_write(address, value)
+-                ))?
+-                .map(drop)
+-            }};
+-        }
+-        let written = match data.len() {
+-            1 => write!(1),
+-            2 => write!(2),
+-            4 => write!(4),
+-            8 => write!(8),
+-            other => return Err(MailboxError::Bus(format!("a register write of {other} bytes"))),
+-        };
+-        written.map_err(mailbox_error)
++        let device = with_device!(self, position, |device| device.configured_address())?;
++        block_on(Command::fpwr(device, address).send_receive_slice(self.main, data)).map(drop).map_err(mailbox_error)
+     }
+ 
+     fn sdo_write(

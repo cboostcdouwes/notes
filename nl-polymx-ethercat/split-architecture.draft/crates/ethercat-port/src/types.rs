@@ -45,20 +45,6 @@ impl Description {
         };
         self.functions.iter().find(signal_of).filter(|_| target.part_of.is_none())
     }
-
-    /// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are values with
-    /// decimals.
-    /// What they read depends on the clock.
-    pub fn cycle_times(&self) -> impl Iterator<Item = TargetId> + '_ {
-        let own = bus_target::ALL.iter().filter_map(|name| self.target(name));
-        own.filter(|target| self.targets[usize::from(*target)].kind == TargetKind::Decimal)
-    }
-
-    /// The condition [`device_condition::NOT_ANSWERING`] of every declared device.
-    pub fn not_answering(&self) -> impl Iterator<Item = TargetId> + '_ {
-        let targets = (0..).zip(&self.targets);
-        targets.filter(|(_, target)| target.not_answering_device().is_some()).map(|(id, _)| id)
-    }
 }
 
 /// What a device on the ring says it is.
@@ -100,25 +86,35 @@ pub struct TargetInfo {
 }
 
 impl TargetInfo {
+    /// A read-only target of the server's own state, with nothing else stated of it.
+    pub fn new(name: impl Into<String>, kind: TargetKind) -> TargetInfo {
+        TargetInfo {
+            name: name.into(),
+            kind,
+            writable: false,
+            origin: Origin::Virtual,
+            device: None,
+            features: Vec::new(),
+            limits: Vec::new(),
+            unit: None,
+            fault_codes: &[],
+            part_of: None,
+        }
+    }
+
     /// What a fault code of the target means; `None` for a code its driver doesn't know.
     pub fn fault(&self, code: u32) -> Option<&'static str> {
         let found = self.fault_codes.iter().find(|(of, _)| *of == code);
         found.map(|(_, text)| *text)
     }
 
-    /// Whether it is a condition: something that goes on about a device or one of its targets,
-    /// such as a fault, which a driver or a function block states as a level that is on while
-    /// it lasts.
-    pub fn is_condition(&self) -> bool {
-        let read_level = self.kind == TargetKind::Digital && !self.writable;
-        read_level && self.origin == Origin::Virtual && self.device.is_some()
-    }
-
     /// Of a device's condition [`device_condition::NOT_ANSWERING`] the device, as
     /// `<model>@<position>`; `None` for any other target.
     pub fn not_answering_device(&self) -> Option<&str> {
         let device = self.name.strip_suffix(device_condition::NOT_ANSWERING)?.strip_suffix('.')?;
-        Some(device).filter(|_| self.part_of.is_none() && self.is_condition())
+        // The machine can give a signal of a device such a name, and that one is wired.
+        let stated_of_a_device = self.device.is_some() && self.origin == Origin::Virtual;
+        Some(device).filter(|_| self.part_of.is_none() && stated_of_a_device)
     }
 
     pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {
@@ -574,21 +570,27 @@ pub struct ControlLoss {
 
 /// What keeps commands from the devices, and with them the machine from the server's control.
 // Provisional name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount, thiserror::Error)]
 pub enum NotReached {
-    /// The ring is not the one the machine describes ([`Description::ring_mismatches`]).
+    /// [`Description::ring_mismatches`] has the differences.
+    #[error("the ring does not match the machine's configuration")]
     RingMismatch,
     /// No exchange was whole since the start.
+    #[error("the server has not reached every device since it started")]
     NoExchangeYet,
     /// No frame came back from the ring.
+    #[error("the ring does not answer")]
     NoFrame,
     /// Frames came back, but not every device took part in them.
+    #[error("a device on the ring does not take part")]
     DevicesMissing,
     /// The exchanges were whole, but the server itself was late for one for too long.
+    #[error("the server was held up: give commands again")]
     ServerLate,
-    /// The server is ending.
+    #[error("the server is ending")]
     ServerEnds,
-    /// This function block asked for the start state.
+    /// This function block asked for the start state. The sentence does not name it.
+    #[error("the machine is held in its start state")]
     AskedFor(FunctionId),
 }
 
@@ -631,13 +633,17 @@ pub enum Outcome {
     Rejected(Reason),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
+/// Why a command was rejected. It displays as a sentence for a person at the machine who has to
+/// act on it. The sentence of a rejection by a function block does not name the block, whose
+/// name is in [`Description::functions`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount, thiserror::Error)]
 #[non_exhaustive]
 pub enum Reason {
-    /// A command of the same group, given before this one, was rejected: this one did not reach
-    /// its target.
+    /// This command did not reach its target.
+    #[error("an earlier command of the same group was rejected")]
     EarlierOfGroupRejected,
     /// A function called for every command refused it, with the function's own reason.
+    #[error("{why}")]
     Refused {
         function: FunctionId,
         why: &'static str,
@@ -646,51 +652,66 @@ pub enum Reason {
     /// to be at the values they start with, and the axes switched off, is what
     /// [`bus_target::IN_CONTROL`] tells.
     // Provisional name.
+    #[error(transparent)]
     DevicesNotReached(NotReached),
+    #[error("the machine has no such target")]
     UnknownTarget,
+    #[error("the target is read-only")]
     ReadOnly,
+    #[error("the target does not take this kind of value")]
     WrongValueKind,
+    #[error("the value is outside the target's limits")]
     OutOfRange,
-    /// The axis does not have this command: its driver does not take it, or the machine states
-    /// the commands the axis is used with and this is not one of them.
+    /// The axis's driver does not take the command, or the machine states the commands the axis
+    /// is used with and this is not one of them.
+    #[error("the axis does not have this command")]
     NoSuchCommand,
     /// The axis has the command and does not take it now.
-    Axis(AxisRefusal),
-    /// The device refused it, with the device's own reason.
+    #[error(transparent)]
+    Axis(#[from] AxisRefusal),
+    /// The device's own reason.
+    #[error("the device refused it: {0}")]
     Device(&'static str),
 }
 
 /// Why an axis does not take a command now. The same on every drive: a driver gives a reason
 /// of its own ([`Reason::Device`]) only for what no other drive has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray, thiserror::Error)]
 #[non_exhaustive]
 pub enum AxisRefusal {
     /// The power stage is off or still coming on.
+    #[error("the power stage is off: enable the axis first")]
     NotEnabled,
-    /// The axis has no reference.
+    #[error("the axis has no reference: home it first")]
     NotHomed,
     /// The drive is in a fault, or a move that failed left the axis in error.
+    #[error("the axis is in a fault, or gave up a command")]
     Faulted,
-    /// A fault reset where the drive reports no fault.
+    #[error("the drive reports no fault to reset")]
     NotFaulted,
     /// Something is queued, running or held.
+    #[error("the axis is busy with an earlier command")]
     Busy,
-    /// A hold where no move is queued or under way.
+    /// No move is queued either.
+    #[error("no move is under way to hold")]
     NoMove,
-    /// A resume where no move is held.
+    #[error("no move is held")]
     NotHeld,
-    /// The safety circuit keeps the torque off.
+    #[error("the safety circuit keeps the torque off: close it and reset it first")]
     SafeTorqueOff,
     /// The axis's [`axis_part::MOVE_SPEED`] holds no speed: the machine states no highest
     /// speed for the axis, and nothing was written to the setting.
+    #[error("the axis has no speed for its moves: write its move speed")]
     SpeedNotStated,
     /// The axis's [`axis_part::MOVE_ACCELERATION`] holds none, likewise.
+    #[error("the axis has no acceleration for its moves: write its move acceleration")]
     AccelerationNotStated,
     /// A move names a direction and the axis is not rotary.
     // Provisional name.
+    #[error("a direction is only for a rotary axis")]
     NotRotary,
-    /// The driver could not verify at the start how the drive is set up, so nothing that
-    /// moves the axis is taken.
+    /// Nothing that moves the axis is taken.
+    #[error("the driver could not verify the drive's setup at the start")]
     SetupUnverified,
 }
 
@@ -919,6 +940,39 @@ mod tests {
         assert_eq!(kinds(&AxisCommand::ONE_OF_EACH), <AxisCommand as strum::EnumCount>::COUNT);
         assert_eq!(kinds(&Reason::ONE_OF_EACH), <Reason as strum::EnumCount>::COUNT);
         assert_eq!(kinds(&NotReached::ONE_OF_EACH), <NotReached as strum::EnumCount>::COUNT);
+    }
+
+    #[test]
+    fn a_reason_that_holds_an_axis_refusal_or_a_cause_reads_as_that_one_does() {
+        for refusal in AxisRefusal::ALL {
+            assert_eq!(Reason::from(*refusal), Reason::Axis(*refusal));
+            assert_eq!(Reason::Axis(*refusal).to_string(), refusal.to_string());
+        }
+        for cause in NotReached::ONE_OF_EACH {
+            assert_eq!(Reason::DevicesNotReached(cause).to_string(), cause.to_string());
+        }
+    }
+
+    #[test]
+    fn every_reason_has_a_sentence_no_other_has() {
+        let axis = AxisRefusal::ALL.iter().map(|refusal| Reason::Axis(*refusal));
+        let not_reached = NotReached::ONE_OF_EACH.into_iter().map(Reason::DevicesNotReached);
+        let mut told = std::collections::HashMap::new();
+        for reason in Reason::ONE_OF_EACH.into_iter().chain(axis).chain(not_reached) {
+            let other = told.insert(reason.to_string(), reason);
+            assert!(other.is_none_or(|other| other == reason), "{reason:?} and {other:?}");
+        }
+        assert!(!told.contains_key(""));
+    }
+
+    #[test]
+    fn a_device_does_not_answer_where_the_server_states_it_and_not_where_a_wired_signal_has_that_name() {
+        let name = format!("EL2008@3.{}", device_condition::NOT_ANSWERING);
+        let of_the_device = TargetInfo { device: Some(3), ..TargetInfo::new(name, TargetKind::Digital) };
+        let stated = TargetInfo { origin: Origin::Virtual, ..of_the_device.clone() };
+        assert_eq!(stated.not_answering_device(), Some("EL2008@3"));
+        let wired = TargetInfo { origin: Origin::Wired, ..of_the_device };
+        assert_eq!(wired.not_answering_device(), None);
     }
 
     #[test]

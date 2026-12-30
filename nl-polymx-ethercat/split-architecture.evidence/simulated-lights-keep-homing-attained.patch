@@ -1,0 +1,134 @@
+--- a/crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-30 16:26:49.718143399 +0100
++++ b/crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-30 18:36:46.093770108 +0100
+@@ -9,7 +9,7 @@
+ 
+ pub use faults::ERRORS;
+ #[cfg(feature = "simulated-ring")]
+-pub use sim::{FAULT_RESET_HELD_FOR, SimEcomodul};
++pub use sim::{FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
+ 
+ use crate::axis::{Brake, Model};
+ use crate::cia402::HomingNumbers;
+--- a/crates/ethercat-devices-axis/src/ecomodul/sim.rs	2026-12-30 18:09:26.733856084 +0100
++++ b/crates/ethercat-devices-axis/src/ecomodul/sim.rs	2026-12-30 18:34:45.826779146 +0100
+@@ -30,7 +30,8 @@
+ //!   clear: the manual gives the mode its setpoint object and nothing more;
+ //! - a Quick Stop brakes on the profile deceleration in every mode;
+ //! - a mode is taken in the exchange that requests it, and a change of mode discards the
+-//!   Profile Position setpoint;
++//!   Profile Position setpoint. Not after a homing: the machine's module went on showing homing
++//!   mode with Homing Attained for 40 to 80 ms (2026-12-30), here for [`LEAVES_HOMING_AFTER`];
+ //! - a homing run takes [`SimEcomodul::homing_periods`] exchanges at the switch speed and ends
+ //!   at position 0; a failing run ends with the homing error bit after the same time;
+ //! - the software position limits (0x607D) are stored but not enforced;
+@@ -62,6 +63,8 @@
+ 
+ /// The module's axis count, as the 2-axis variant reports it in 0x3000:00.
+ const AXES: usize = 2;
++/// How long the module still shows homing mode, with its axis homed, once another is requested.
++pub const LEAVES_HOMING_AFTER: Duration = Duration::from_millis(80);
+ /// Axis n's node ID, which the axis switch 0x3001 takes.
+ pub const NODE_IDS: [u16; AXES] = [0x11, 0x12];
+ /// Axis n's CiA-402 objects lie at 0x6000 + (n - 1) * 0x800, its PDOs at 0x1600/0x1A00 +
+@@ -139,6 +142,8 @@
+     target_current: i16,
+     requested_mode: i8,
+     mode: i8,
++    /// How long another mode has been requested of an axis that shows it is homed.
++    leaving_homing: Duration,
+     position: f64,
+     /// In increments per second.
+     velocity: f64,
+@@ -168,6 +173,7 @@
+             target_current: 0,
+             requested_mode: 0,
+             mode: 0,
++            leaving_homing: Duration::ZERO,
+             position: 0.0,
+             velocity: 0.0,
+             trajectory: None,
+@@ -591,9 +597,16 @@
+         let controlword = axis.received;
+         let rising = controlword & !axis.controlword;
+         axis.controlword = controlword;
+-        if matches!(axis.requested_mode, 1 | 3 | 4 | 6) && axis.mode != axis.requested_mode {
+-            axis.mode = axis.requested_mode;
+-            axis.trajectory = None;
++        let asks_for_another = matches!(axis.requested_mode, 1 | 3 | 4 | 6) && axis.mode != axis.requested_mode;
++        let shows_homed = axis.mode == 6 && axis.homing_attained;
++        if asks_for_another && shows_homed && axis.leaving_homing < LEAVES_HOMING_AFTER {
++            axis.leaving_homing += period;
++        } else {
++            axis.leaving_homing = Duration::ZERO;
++            if asks_for_another {
++                axis.mode = axis.requested_mode;
++                axis.trajectory = None;
++            }
+         }
+         power_transition(axis, controlword, rising, ramp, period);
+         match axis.power {
+--- a/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-30 17:42:53.879826244 +0100
++++ b/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-30 18:36:29.921175094 +0100
+@@ -2,7 +2,7 @@
+ //! moving, stops, faults, machine file errors and a bus failure.
+ 
+ use ethercat_devices_beckhoff::{SimTerminal, Terminals};
+-use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, SimEcomodul};
++use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
+ use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
+ use ethercat_port::{
+     AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, Value,
+@@ -523,6 +523,20 @@
+ }
+ 
+ #[test]
++fn a_move_given_while_the_module_still_shows_the_homing_is_taken() {
++    let mut rig = started(|_| ());
++    enable(&mut rig, 1);
++    home(&mut rig, 1);
++    let id = rig.send(LIGHT[0], Value::AxisCommand(move_to(30_000)));
++    let homed_at = module(&rig, |m| m.position(1));
++    rig.steps(periods_of(&rig, LEAVES_HOMING_AFTER));
++    assert_eq!(module(&rig, |m| m.position(1)), homed_at, "the module left homing mode early");
++    rig.step_until("the move ends", 500, |rig| axis(rig, 1).state == AxisState::Idle);
++    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
++    assert_eq!(axis(&rig, 1).position, 30_000);
++}
++
++#[test]
+ fn a_home_before_enable_is_refused() {
+     let mut rig = started(|_| ());
+     assert_eq!(
+--- a/crates/ethercat-frontend/tests/abstraction.rs	2026-12-30 17:42:53.880907902 +0100
++++ b/crates/ethercat-frontend/tests/abstraction.rs	2026-12-30 18:37:09.477040860 +0100
+@@ -333,6 +333,9 @@
+ #[tokio::test]
+ async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone() {
+     let (mut operator, cycle, sim) = homed().await;
++    // A first move, since a light still shows homing mode for some periods after its homing.
++    assert_eq!(operator.lifts(move_to(1_000)).await, Outcome::Applied);
++    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
+     // The second light homes by itself, and takes no move for as long as it does.
+     let second = operator.light[1];
+     assert_eq!(operator.outcome(second, AxisCommand::Home).await, Outcome::Applied);
+@@ -342,7 +345,7 @@
+     // Its homing was not stopped: it has its reference again.
+     operator.shows(&[AxisState::Idle]).await;
+     let stopped_at = position(&sim, 1);
+-    assert!((1..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
++    assert!((1_001..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
+     stop(cycle);
+ }
+ 
+--- a/crates/polymx-machine/tests/machine.rs	2026-12-30 17:58:56.244261576 +0100
++++ b/crates/polymx-machine/tests/machine.rs	2026-12-30 18:38:37.286389333 +0100
+@@ -1743,6 +1743,9 @@
+ #[tokio::test]
+ async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped() {
+     let machine = with_the_lift().homed().await;
++    // A first move, since a light still shows homing mode for some periods after its homing.
++    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
++    machine.until("the lights stand at the first height", |machine| machine.stands_at(LIGHT_HEIGHT_UM.into()));
+     assert_eq!(machine.outcome(LIGHTS[1], AxisCommand::Disable).await, Outcome::Applied);
+     machine.until("the second light is off", |machine| machine.state(LIGHTS[1]) == AxisState::Disabled);
+     let top = machine.travel().max.unwrap() as i32;

@@ -28,8 +28,7 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
         # One group: one cycle takes both, in this order.
         machine.command([("Sled.move_speed", 200_000), ("Sled", axis("move_to", position=600_000))])
     except Rejected as rejected:
-        # Which command, and what the server said about it.
-        print(rejected.target, rejected.function_block, rejected.why, rejected.reason, rejected.axis)
+        print(rejected)                                # which command, and why in a sentence
 
     with machine.follow("Sled.position", at_most_every_ms=100) as positions:
         for told in positions:
@@ -59,12 +58,16 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
 - **A group stops at its first rejection.** `command` gives several commands to one cycle;
   `Rejected.command` and `.target` say which one was rejected, the ones before it stay applied,
   and `.given` is false where nothing of the call reached the machine. `set` is a group of one.
-- **Errors keep what the server said.** `Rejected.rejection` is the interface's message; its
-  function block, reason, axis refusal and device reason are also attributes. Any other failure
-  of a call is the `grpc.RpcError` it came as.
+- **Errors keep what the server said.** A `Rejected` shows the server's sentence for a person.
+  A program compares its `function_block`, `reason`, `axis`, `not_reached` and `device`, since the
+  sentence can change; `Rejected.rejection` is the interface's message with all of it. Any other
+  failure of a call is the `grpc.RpcError` it came as.
 - **The version decides who may command.** The package states the version of the interface it was
   built from with every call. A server that finds it incompatible still answers reads and
   follows; `Machine.may_command` is then false and a command raises `MayNotCommand`.
+- **A follow misses no change, unless it is given a time.** Without `at_most_every_ms` every
+  change is told, also one that lasts a single cycle. With it, what happens between two readings
+  is not told, so a short pulse can be missed.
 - **A follow runs until it is closed.** Leave its `with` block or call `close`. A program that
   does not read what it follows has the follow ended by the server.
 - **Objects and registers** of a device are read and written only on a server started for

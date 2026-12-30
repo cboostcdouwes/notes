@@ -19,18 +19,7 @@ const VALVE_FAULT_CODE: TargetId = 3;
 const ABSTRACTIONS: TargetId = 4;
 
 fn target(name: &str, part_of: Option<TargetId>) -> TargetInfo {
-    TargetInfo {
-        name: name.into(),
-        kind: TargetKind::Digital,
-        writable: false,
-        origin: Origin::Wired,
-        device: None,
-        features: vec![],
-        limits: vec![],
-        unit: None,
-        fault_codes: &[],
-        part_of,
-    }
+    TargetInfo { origin: Origin::Wired, part_of, ..TargetInfo::new(name, TargetKind::Digital) }
 }
 
 /// An abstraction that is made of targets and shown in a group, where it states one.

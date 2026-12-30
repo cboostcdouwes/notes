@@ -4,7 +4,7 @@
 //! machine as any client does: the cycle thread itself logs nothing.
 
 use crate::missed_deadlines::LOOKED_AT_EVERY;
-use ethercat_frontend::{Clients, LogAllowance, Message};
+use ethercat_frontend::{Clients, LogAllowance, Told};
 use ethercat_port::{Origin, Reading, TargetId, TargetInfo, TargetKind, Value, axis_condition, axis_part};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -27,7 +27,7 @@ impl LoggedAs {
     /// that no device has.
     fn of(target: &TargetInfo) -> Option<LoggedAs> {
         match target.kind {
-            _ if target.is_condition() => Some(LoggedAs::Condition),
+            _ if is_condition(target) => Some(LoggedAs::Condition),
             TargetKind::Axis => Some(LoggedAs::AxisState),
             TargetKind::SafetyBlock => Some(LoggedAs::SafetyBlock),
             TargetKind::Digital if target.writable && target.origin == Origin::Wired => Some(LoggedAs::Output),
@@ -35,6 +35,13 @@ impl LoggedAs {
             _ => None,
         }
     }
+}
+
+/// Whether it is a condition: something that goes on about a device or one of its targets, such
+/// as a fault, which a driver or a function block states as a level that is on while it lasts.
+fn is_condition(target: &TargetInfo) -> bool {
+    let read_level = target.kind == TargetKind::Digital && !target.writable;
+    read_level && target.origin == Origin::Virtual && target.device.is_some()
 }
 
 struct Followed {
@@ -132,25 +139,20 @@ impl MachineChanges {
 /// [`LogAllowance`] says.
 pub(crate) async fn log_machine_changes(clients: Clients) {
     let mut changes = MachineChanges::new(clients.clone());
+    let logged: Vec<TargetId> = changes.followed.keys().copied().collect();
     loop {
-        let mut client = clients.client();
-        for target in changes.followed.keys() {
-            client.follow(*target, Duration::ZERO);
-        }
+        let mut readings = clients.follow(&logged, Duration::ZERO);
         let mut looks = tokio::time::interval(LOOKED_AT_EVERY);
         loop {
             tokio::select! {
-                message = client.next() => match message {
-                    Some(Message::Reading { target, reading, period }) => {
-                        changes.read(target, reading, period, Instant::now());
-                    }
-                    Some(_) => {}
+                told = readings.next() => match told {
+                    Some(Told { target, reading, period }) => changes.read(target, reading, period, Instant::now()),
                     None => break,
                 },
                 _ = looks.tick() => changes.write_held_back(Instant::now()),
             }
         }
-        if !client.was_disconnected() {
+        if !readings.fell_behind() {
             return;
         }
         tracing::warn!(
@@ -218,16 +220,11 @@ mod tests {
     /// safety function block.
     fn machine(limits: ClientLimits) -> (Clients, Cycle) {
         let target = |id: TargetId, kind, writable, origin, device| TargetInfo {
-            name: NAMES[usize::from(id)].into(),
-            kind,
             writable,
             origin,
             device,
-            features: vec![],
-            limits: vec![],
-            unit: None,
             fault_codes: if id == FAULT_CODE { &[FAULT] } else { &[] },
-            part_of: None,
+            ..TargetInfo::new(NAMES[usize::from(id)], kind)
         };
         let (axis_at, terminal_at) = (Some(AXIS_AT), Some(1));
         let targets = vec![
@@ -292,6 +289,13 @@ mod tests {
     /// Of every line its target, its level and its value.
     fn told(lines: &[LogLine]) -> Vec<(&str, Level, &str)> {
         lines.iter().map(|line| (line.field("target").unwrap(), line.level, line.field("value").unwrap())).collect()
+    }
+
+    #[test]
+    fn a_level_of_a_device_that_a_client_writes_is_no_condition() {
+        let target = TargetInfo { origin: Origin::Virtual, device: Some(1), ..TargetInfo::new("Bypass", TargetKind::Digital) };
+        let [stated, written] = [false, true].map(|writable| TargetInfo { writable, ..target.clone() });
+        assert!(is_condition(&stated) && !is_condition(&written));
     }
 
     #[tokio::test]

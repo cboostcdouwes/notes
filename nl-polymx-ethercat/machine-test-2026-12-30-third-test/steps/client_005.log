@@ -1,0 +1,20 @@
+16:47:30 ok   hello (2 ms): Hello(compatible=True, detail='API 0.0.5', api_version='0.0.5', client_api_version='0.0.5', server_version='0.1.0', client_version='0.0.5', machine='polymx', boot_id='11867404815139062006', lease_ms=2
+16:47:34 ok   outputs (3972 ms): True
+16:47:35 ok   lamps (876 ms): True
+16:48:20 ok   ! sled home (45111 ms): SledStatus(state=<SledState.IDLE: 1>, position_mm=0, speed_mm_s=0, torque=-974, held=False, safe_torque_off=False, fault_code=None, fault_text='')
+16:48:22 ok   ! sled to 300 (1941 ms): True
+16:48:25 ok   hold and resume (2961 ms): SledStatus(state=<SledState.IDLE: 1>, position_mm=543, speed_mm_s=0, torque=41, held=True, safe_torque_off=False, fault_code=None, fault_text='')
+16:48:26 ok   stop (1248 ms): at 670, stands at 657 mm
+16:48:28 ok   ! sled to 100 (2399 ms): True
+16:48:32 ok   speed changes (3826 ms): True
+16:48:34 ok   lift home (2026 ms): LightLiftStatus(state=<LightLiftState.IDLE: 1>, height_um=40, fault_code=None, fault_text='', offset_um=2000)
+16:48:38 ok   lift to 10 mm (3468 ms): LightLiftStatus(state=<LightLiftState.IDLE: 1>, height_um=10000, fault_code=None, fault_text='', offset_um=2000)
+16:48:41 ok   lift stop (3000 ms): LightLiftStatus(state=<LightLiftState.IDLE: 1>, height_um=19987, fault_code=None, fault_text='', offset_um=2000)
+16:48:43 ok   sled back (2521 ms): True
+/tmp/claude-1000/s/312215487008/scratchpad/client-005/client/ethercat_client/supervision.py:503: RuntimeWarning: supervision loss: ownership transferred or expired; resources=((11, 0),)
+  self._notify(snapshot)
+16:48:56   ended at 287 mm  | first seen standing: (7.253620688978117, 1000, 0) | 11 s later: (10.990393717016559, 1000, 0)
+16:48:56 ok   session ends in a move (13164 ms): True
+16:49:02 ok   the next session commands (5406 ms): True
+16:49:02 ok   supervision (0 ms): SupervisionSnapshot(state=<SupervisionState.HOLDING: 'holding'>, boot_id='11867404815139062006', generation=2, ownership_revision=9888, desired_output_revision=9360, transmitted_output_revision=9360, 
+16:49:02 failed: 0

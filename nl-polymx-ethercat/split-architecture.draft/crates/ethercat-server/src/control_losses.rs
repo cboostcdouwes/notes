@@ -3,8 +3,8 @@
 //! logs nothing.
 
 use crate::missed_deadlines::LOOKED_AT_EVERY;
-use ethercat_frontend::Clients;
-use ethercat_port::{ControlLoss, Description, NotReached, TargetId, Value};
+use ethercat_frontend::{Clients, explanation};
+use ethercat_port::{ControlLoss, Description, NotReached, Reason, TargetId, Value};
 
 /// The last loss of control as it was last looked at.
 #[derive(Default)]
@@ -32,33 +32,25 @@ impl LastLoss {
 
 /// The declared devices that do not answer now, as `<model>@<position>`.
 fn not_answering(clients: &Clients) -> Vec<&str> {
-    let conditions: Vec<TargetId> = clients.description().not_answering().collect();
+    let targets = (0..).zip(&clients.description().targets);
+    let (conditions, devices): (Vec<TargetId>, Vec<&str>) =
+        targets.filter_map(|(id, target)| Some((id, target.not_answering_device()?))).unzip();
     let (_, readings) = clients.readings(&conditions);
-    let raised = conditions.iter().zip(readings).filter(|(_, reading)| {
+    let raised = devices.into_iter().zip(readings).filter(|(_, reading)| {
         reading.is_some_and(|reading| reading.value == Value::Digital(true))
     });
-    let targets = &clients.description().targets;
-    raised.filter_map(|(id, _)| targets[usize::from(*id)].not_answering_device()).collect()
+    raised.map(|(device, _)| device).collect()
 }
 
+/// The cause as a rejected command tells it, with the devices that do not answer where they are
+/// the cause.
 fn words(cause: NotReached, machine: &Description, not_answering: &[&str]) -> String {
+    let explained = explanation(Reason::DevicesNotReached(cause), machine);
     match cause {
-        NotReached::RingMismatch => "the ring is not the machine's".to_owned(),
-        NotReached::NoExchangeYet => "no exchange with the ring was whole since the start".to_owned(),
-        NotReached::NoFrame => "no frame came back from the ring".to_owned(),
         NotReached::DevicesMissing if !not_answering.is_empty() => {
-            format!("frames came back from the ring, but {} did not answer", not_answering.join(", "))
+            format!("{explained}: {}", not_answering.join(", "))
         }
-        NotReached::DevicesMissing => {
-            "frames came back from the ring without every device having taken part".to_owned()
-        }
-        NotReached::ServerLate => "the server itself was late for its exchange with the ring".to_owned(),
-        NotReached::AskedFor(function) => {
-            let block = machine.functions.get(usize::from(function));
-            let name = block.map_or("one that is not described", |block| block.name.as_str());
-            format!("the function block {name} asked for the start state")
-        }
-        NotReached::ServerEnds => "the server is ending".to_owned(),
+        _ => explained,
     }
 }
 
@@ -97,7 +89,10 @@ pub(crate) async fn log_control_losses(clients: Clients) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use ethercat_frontend::ClientLimits;
+    use ethercat_port::{Capacities, Reading, State, TargetInfo, TargetKind, device_condition};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     fn loss(count: u64, over: bool) -> ControlLoss {
         ControlLoss { count, cause: NotReached::NoFrame, lasted: Duration::ZERO, over }
@@ -136,5 +131,38 @@ mod tests {
         assert!(words(NotReached::AskedFor(1), &machine, &[]).contains("Heartbeat"));
         let missing = words(NotReached::DevicesMissing, &machine, &["EL2008@3", "EL1008@4"]);
         assert!(missing.contains("EL2008@3") && missing.contains("EL1008@4"));
+    }
+
+    #[test]
+    fn the_devices_that_do_not_answer_are_those_whose_condition_is_raised() {
+        let of_a_device = |device: &str, position| TargetInfo {
+            device: Some(position),
+            ..TargetInfo::new(format!("{device}.{}", device_condition::NOT_ANSWERING), TargetKind::Digital)
+        };
+        let description = Description {
+            machine: String::new(),
+            simulated: true,
+            boot_id: 0,
+            fingerprint: 0,
+            period: Duration::from_millis(1),
+            targets: vec![of_a_device("EL2008@3", 3), of_a_device("EL1008@4", 4), TargetInfo::new("Alive", TargetKind::Digital)],
+            devices: Vec::new(),
+            functions: Vec::new(),
+            ring_mismatches: Vec::new(),
+        };
+        let readings = [false, true, true].map(|level| Reading { value: Value::Digital(level), fresh_at: Some(0) });
+        let initial = State { period: 0, at: Instant::now(), control_loss: None, readings: readings.into() };
+        let (port, mut cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+        let clients = ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap();
+        let state = cycle.state_mut();
+        state.period = 1;
+        state.readings.copy_from_slice(&readings);
+        cycle.publish();
+        let until = Instant::now() + Duration::from_secs(20);
+        while clients.readings(&[]).0 < 1 {
+            assert!(Instant::now() < until, "the front end reads the period");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(not_answering(&clients), ["EL1008@4"]);
     }
 }

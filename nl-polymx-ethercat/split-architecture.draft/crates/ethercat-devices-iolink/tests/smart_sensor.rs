@@ -2,7 +2,7 @@
 //! tests are written out from the profile's annex C and tables B.8 and B.9.
 
 use ethercat_devices_iolink::smart_sensor::{
-    Input, Measured, Output, ProfileSensor, SimProfileSensor,
+    Input, Measured, MeasurementUnit, Output, ProfileSensor, SimProfileSensor,
 };
 use ethercat_devices_iolink::{IoLinkSensor, Signal, SignalKind, SimIoLinkSensor, pd_octets};
 use ethercat_port::Value;
@@ -48,7 +48,10 @@ fn sensor(input: Input, output: Option<Output>, uncertainty: bool) -> ProfileSen
         input,
         output,
         uncertainty,
-        units: &["mm", "K"],
+        units: &[
+            MeasurementUnit { name: "mm", power_from_device_unit: 0 },
+            MeasurementUnit { name: "K", power_from_device_unit: 0 },
+        ],
     }
 }
 
@@ -258,6 +261,52 @@ fn a_32_bit_value_within_the_limits_reads_and_every_other_reads_as_no_measuremen
         assert_eq!(read(substitute), [None], "{substitute:02X?}");
     }
     assert_eq!(read([0x7F, 0xFF, 0xFD, 0x01]), [None]);
+}
+
+// -- the unit a measurement is given in --
+
+/// A sensor whose first channel measures in another unit than it is given in.
+fn given_in(input: Input, units: &'static [MeasurementUnit]) -> ProfileSensor {
+    ProfileSensor { units, ..plain(input) }
+}
+
+/// From a device that measures in meters.
+const MILLIMETERS: &[MeasurementUnit] = &[MeasurementUnit { name: "mm", power_from_device_unit: 3 }];
+/// From a device that measures in micrometers.
+const MILLIMETERS_OF_MICROMETERS: &[MeasurementUnit] =
+    &[MeasurementUnit { name: "mm", power_from_device_unit: -3 }];
+
+#[test]
+fn a_measurement_is_given_in_the_stated_unit_and_each_channel_in_its_own() {
+    // The count 1234 with a scale of -2, twice.
+    let channels = [0x00, 0x00, 0x04, 0xD2, 0xFE, 0, 0x00, 0x00, 0x04, 0xD2, 0xFE, 0];
+    let read = |unit| measurements(&decoded(&given_in(Input::Pdi96Msdc48_2, unit), &channels));
+    assert_eq!(read(MILLIMETERS), [Some(12_340.0), Some(12.34)]);
+    assert_eq!(read(MILLIMETERS_OF_MICROMETERS), [Some(0.01234), Some(12.34)]);
+
+    // 1.5 as a floating point value.
+    let float = [0x3F, 0xC0, 0, 0, 0, 0];
+    let read = |unit| measurements(&decoded(&given_in(Input::Pdi48Msdcf1, unit), &float));
+    assert_eq!(read(MILLIMETERS), [Some(1500.0)]);
+    assert_eq!(read(MILLIMETERS_OF_MICROMETERS), [Some(0.0015)]);
+}
+
+#[test]
+fn an_integer_measurement_is_the_nearest_number_to_its_decimal_value_in_the_stated_unit() {
+    let highest = 2_147_482_880; // Table B.8.
+    let counts = [-highest..=-highest + 500, -500..=500, 1_500..=2_000, highest - 500..=highest];
+    for unit in [MILLIMETERS, MILLIMETERS_OF_MICROMETERS] {
+        let sensor = given_in(Input::Pdi48Int32Int8, unit);
+        for scale in -6i8..=3 {
+            let power = i32::from(scale) + i32::from(unit[0].power_from_device_unit);
+            for count in counts.iter().cloned().flatten() {
+                let [a, b, c, d] = i32::to_be_bytes(count);
+                let read = measurements(&decoded(&sensor, &[a, b, c, d, scale as u8, 0]));
+                let nearest: f64 = format!("{count}e{power}").parse().unwrap();
+                assert_eq!(read, [Some(nearest)], "{count} with a scale of {scale}");
+            }
+        }
+    }
 }
 
 // -- on which side of the sensor's range a measurement lies --

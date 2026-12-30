@@ -26,29 +26,31 @@ service Machine {
   // does not need the one cycle, or that wants its later commands given whatever becomes of
   // the earlier ones, sends them in calls of their own. Returns when the outcome is known. A
   // caller that leaves earlier cancels nothing.
-  rpc Command(Commands) returns (Outcomes);
+  rpc Command(Commands) returns (Outcome);
 
-  // The readings of targets in the latest cycle. This call and `Follow` fail with
-  // INVALID_ARGUMENT where they name more targets than the machine has.
+  // The readings of targets in the latest cycle.
   rpc Read(TargetNames) returns (Readings);
 
   // The readings of targets: at once, and then whenever one differs from what was last sent,
-  // but no more often than the caller asks, until the caller ends the call. A caller that does
+  // until the caller ends the call. No change is missed, also one that lasts a single cycle,
+  // unless the caller asks for a time between two readings (`FollowRequest.at_most_every_ms`):
+  // what happens in between is then not told. The exception is a server that falls behind its
+  // own cycle: it can miss a change that comes and goes, and logs how many. A caller that does
   // not read what it is sent has the call ended.
   rpc Follow(FollowRequest) returns (stream Told);
 
   // An object of a device's dictionary, read or written outside the cycle. Only on a server
   // started for debugging (`Description.object_access`); refused on any other.
-  rpc ReadObject(ObjectRequest) returns (ObjectReply);
-  rpc WriteObject(ObjectWrite) returns (ObjectReply);
+  rpc ReadObject(ObjectRequest) returns (DeviceReply);
+  rpc WriteObject(ObjectWrite) returns (DeviceReply);
 
   // Registers of a device's EtherCAT controller, read or written outside the cycle. On the
   // same servers as the objects. A write lasts until the device is restarted or the ring is
   // set up again, and can take a running machine down. One that would reach the registers of
   // the controller's EEPROM interface (0x0500 to 0x050F) is refused: it could change for good
   // what the device is to the ring.
-  rpc ReadRegister(RegisterRequest) returns (RegisterReply);
-  rpc WriteRegister(RegisterWrite) returns (RegisterReply);
+  rpc ReadRegister(RegisterRequest) returns (DeviceReply);
+  rpc WriteRegister(RegisterWrite) returns (DeviceReply);
 }
 
 // ---- description ----
@@ -265,12 +267,15 @@ message TargetValue {
   Value value = 2;
 }
 
+// What came of a `Command`.
 message Outcome {
-  oneof is {
-    // The device on the ring received it; for a virtual signal, it holds the value.
-    Nothing applied = 1;
-    Rejection rejected = 2;
-  }
+  // The cycle that gave the outcome. Absent where the commands were not given to one: none of
+  // them took effect.
+  optional uint64 period = 1;
+  // The call's first rejection. Absent when every command was applied: the device on the ring
+  // received it, which for an axis does not say that a move is done; a virtual signal holds the
+  // value.
+  optional Rejection rejection = 2;
 }
 
 message Rejection {
@@ -285,6 +290,12 @@ message Rejection {
     // No command reaches the devices now, for this cause.
     NotReached not_reached = 5;
   }
+  // The same in a sentence for a person.
+  string explanation = 6;
+  // The place in `Commands.commands`, counted from 0, of the command it is for; absent where it
+  // is for all of them. Of a command to an abstraction that is the command itself, whichever of
+  // the machine's commands it became was rejected.
+  optional uint32 command = 7;
 }
 
 message Refusal {
@@ -302,6 +313,8 @@ enum Reason {
   REASON_NO_SUCH_COMMAND = 5;
   // A command given before this one in the same call was rejected.
   REASON_EARLIER_OF_GROUP_REJECTED = 6;
+  // The command queue had no room for the call's commands within the time the machine allows.
+  REASON_QUEUE_FULL = 7;
 }
 
 // What keeps commands from the devices. While the target `bus.in_control` is off as well, the
@@ -341,17 +354,6 @@ enum AxisRefusal {
   AXIS_REFUSAL_SETUP_UNVERIFIED = 12;
 }
 
-// None of the call's commands was given to the machine, and none took effect.
-message NotGiven {
-  oneof why {
-    // Refused before anything was sent: a value no target takes as a command, an abstraction's
-    // own check, or an abstraction's target among the commands of a group.
-    Rejection rejected = 1;
-    // The command queue had no room within the time the machine allows.
-    Nothing queue_full = 2;
-  }
-}
-
 // ---- what a client does ----
 
 message HelloRequest {}
@@ -373,27 +375,12 @@ message Commands {
   repeated TargetValue commands = 1;
 }
 
-// What came of a `Command`.
-message Outcomes {
-  oneof is {
-    // Applied when every command was, else the first rejection. For an axis, applied says that
-    // the drive received the command, not that a move is done.
-    Outcome outcome = 1;
-    NotGiven not_given = 2;
-  }
-  // The cycle that gave the outcome; 0 where the commands were not given.
-  uint64 period = 3;
-  // Of a rejection, also of one for which nothing was given: the place in `Commands.commands`,
-  // counted from 0, of the command it is for. Of a command to an abstraction that is the
-  // command itself, whichever of the machine's commands it became was rejected.
-  optional uint32 rejected_command = 4;
-}
-
 message FollowRequest {
   repeated string targets = 1;
-  // The least time between two readings of one target, in milliseconds. 0: every change, and a
-  // position in every cycle it moves. With a time, the latest value comes when the time is
-  // over, and what happened in between does not.
+  // 0: no change is missed, also one that lasts a single cycle, and a position comes in every
+  // cycle it moves. Any other number: the least time between two readings of one target, in
+  // milliseconds. What happens in between is not told, so a change that comes and goes is
+  // missed; the latest value comes when the time is over.
   uint32 at_most_every_ms = 2;
 }
 
@@ -426,16 +413,6 @@ message ObjectWrite {
   bytes data = 4;
 }
 
-message ObjectReply {
-  oneof is {
-    // What was read; empty after a write.
-    bytes data = 1;
-    // The device's SDO abort code.
-    uint32 abort = 2;
-    string failure = 3;
-  }
-}
-
 message RegisterRequest {
   // Ring position.
   uint32 device = 1;
@@ -452,10 +429,13 @@ message RegisterWrite {
   bytes data = 3;
 }
 
-message RegisterReply {
+// What came of a read or a write of an object or of registers.
+message DeviceReply {
   oneof is {
     // What was read; empty after a write.
     bytes data = 1;
-    string failure = 2;
+    // The SDO abort code with which the device refused, of an object only.
+    uint32 abort = 2;
+    string failure = 3;
   }
 }

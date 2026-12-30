@@ -66,7 +66,7 @@ fn file(machine: &str) -> Config {
 fn set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
     let mut config = file(machine);
     for (light, setup) in LIGHT.into_iter().zip(setup) {
-        if config.targets().iter().any(|target| target.name == light) {
+        if config.targets().any(|target| target.name == light) {
             let axis = config.axis(light);
             config.configure(axis, setup);
         }
@@ -94,7 +94,7 @@ fn devices(machine: &str) -> Config {
 fn devices_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
     let mut config = set_up(machine, setup);
     for light in LIGHT {
-        if config.targets().iter().any(|target| target.name == light) {
+        if config.targets().any(|target| target.name == light) {
             state_speeds(&mut config, light, (1, 1));
         }
     }
@@ -110,7 +110,7 @@ fn config(machine: &str) -> Config {
 fn config_set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
     let mut config = devices_set_up(machine, setup);
     for light in LIGHT {
-        if config.targets().iter().any(|target| target.name == light) {
+        if config.targets().any(|target| target.name == light) {
             let axis = config.axis(light);
             config.limit(axis, Quantity::Position, TRAVEL);
         }

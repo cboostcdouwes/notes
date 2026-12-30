@@ -32,6 +32,9 @@
 //! mode and a power stage that goes off do. Here [`SimIx7nh::keep_homing_attained`] asks for it. What a
 //! setpoint does meanwhile was not measured; here the drive takes it and the bit stays high.
 //!
+//! Measured on the machine's drive on 2026-12-30: the inputs' synchronization type (0x1C33:01) is
+//! read-only, the outputs' (0x1C32:01) is not.
+//!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
 //! and ends at position 0, the software position limits (0x607D), their function select
@@ -48,7 +51,7 @@
 //! power state and goes on with what the last frame told it, a move to its end included.
 
 use super::{AxisConfig, BUS_NAME, Ix7nhFactory};
-use ethercat_realtime::{ABORT_NO_OBJECT, Identity, SimDevice, SimulatedFamily};
+use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -630,6 +633,9 @@ impl SimDevice for SimIx7nh {
         };
         if let Some(abort) = self.refused.get(&key) {
             return Err(*abort);
+        }
+        if key == (0x1C33, 1) {
+            return Err(ABORT_READ_ONLY);
         }
         if current.len() != data.len() {
             return Err(ABORT_LENGTH);

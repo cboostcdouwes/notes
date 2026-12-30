@@ -1,0 +1,14 @@
+16:50:38.782 ---- 3: the safety circuit opened by SafetyEthercatSafe while the sled and the lights move slowly.
+16:50:38.803 Sled {"move_to": {"position": 300}} applied 
+16:50:40.673 there in 1.9 s: Light1 idle 19998.25 at 0/s | Light2 idle 21997.12 at 0/s | Sled idle 300.0 at 0/s
+16:50:40.723 LightLift {"move_to": {"position": 40000}} applied 
+16:50:41.743 Sled {"move_to": {"position": 1000}} applied 
+16:50:44.243 moving: Light1 moving 27976.88 at 2048.0/s | Light2 moving 29975.25 at 2560.0/s | Sled moving 535.74 at 99.83/s
+16:50:44.263 SafetyEthercatSafe off applied
+16:50:44.263 0.02 closed, torque off, states: True False moving moving moving | Light1 moving 28077.0 at 2560.0/s | Light2 moving 30075.25 at 2560.0/s | Sled moving 537.73 at 99.3/s
+16:50:44.275 0.032 closed, torque off, states: False False moving moving moving | Light1 moving 28077.0 at 2560.0/s | Light2 moving 30075.25 at 2560.0/s | Sled moving 539.73 at 99.7/s
+16:50:44.316 0.073 closed, torque off, states: False False moving moving disabled | Light1 moving 28177.12 at 2560.0/s | Light2 moving 30175.38 at 2560.0/s | Sled disabled 543.74 at 96.98/s
+16:50:44.324 0.081 closed, torque off, states: False True moving moving disabled | Light1 moving 28177.12 at 2560.0/s | Light2 moving 30175.38 at 2560.0/s | Sled disabled 543.74 at 96.98/s
+16:50:44.405 0.162 closed, torque off, states: False True error error disabled | Light1 error 28360.88 at 0/s | Light2 error 30359.12 at 0/s | Sled disabled 545.05 at -0.0/s
+16:50:50.244 stand {'Light1': 384.0, 'Light2': 383.87, 'Sled': 9.31} further: Light1 error 28360.88 at 0/s | Light2 error 30359.12 at 0/s | Sled disabled 545.05 at 0/s
+16:50:50.245 ready: Light1 error 28360.88 at 0/s | Light2 error 30359.12 at 0/s | Sled disabled 545.05 at 0/s

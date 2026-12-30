@@ -4,8 +4,8 @@
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
-use ethercat_devices_iolink::SimIlr1040;
-use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven};
+use ethercat_devices_iolink::{SimDistance, SimIlr1040};
+use ethercat_frontend::{ClientLimits, Clients, NotGiven};
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::{
@@ -20,6 +20,7 @@ use ethercat_realtime::{
 };
 use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
 use std::num::{NonZeroI32, NonZeroU32};
+use std::time::Duration;
 use polymx_machine::{
     LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, LIGHTS_FEATURES, LIGHTS_MOVE_ACCELERATION_UM_S2, PERIOD_US, SLED,
     SLED_CLEAR_OF_THE_STOPPERS_MM, SLED_FEATURES,
@@ -538,8 +539,8 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
     let master = position(&rig, &distance(1));
     rig.sim.with_device::<SimEl6224, _>(master, |master| {
         let sensor = master.sensor::<SimIlr1040>(1);
-        sensor.distance = -4321;
-        sensor.status = QUALITY << 2;
+        sensor.distance = SimDistance::Millimeters(-4321);
+        sensor.quality = QUALITY;
     });
     assert_eq!(rig.command("FlipperUp", Value::Digital(true)), Some(Outcome::Applied));
     let refused = rig.command("FlipperDown", Value::Digital(true));
@@ -731,10 +732,10 @@ fn with_ejector() -> Rig {
     rig
 }
 
-fn set_distance(rig: &Rig, value: i32) {
+fn set_distance(rig: &Rig, millimeters: i32) {
     let master = position(rig, &distance(0));
     rig.sim.with_device::<SimEl6224, _>(master, |master| {
-        master.sensor::<SimIlr1040>(0).distance = value
+        master.sensor::<SimIlr1040>(0).distance = SimDistance::Millimeters(millimeters)
     });
 }
 
@@ -1361,10 +1362,9 @@ fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
 }
 
 /// The machine running in its own thread on its simulated ring, with the light lift above the
-/// port and a client of the front end.
+/// port.
 struct WithTheLift {
     clients: Clients,
-    client: Client,
     cycle: CycleThread,
     sim: SimHandle,
 }
@@ -1431,8 +1431,7 @@ fn with_the_lift() -> WithTheLift {
     let (port, cycle) = ethercat_realtime::start(config, bus, RealtimeConfig::default()).unwrap();
     wait_until_in_control(&sim);
     let clients = ethercat_frontend::start(port, lift, ClientLimits::default()).unwrap();
-    let client = clients.client();
-    WithTheLift { clients, client, cycle, sim }
+    WithTheLift { clients, cycle, sim }
 }
 
 impl WithTheLift {
@@ -1444,34 +1443,42 @@ impl WithTheLift {
         &self.clients.description().targets[usize::from(self.target(name))]
     }
 
-    /// The outcome of a command, also where the lift's own check refuses it at once.
-    async fn outcome(&mut self, name: &str, command: AxisCommand) -> Outcome {
-        let of = match self.client.command(self.target(name), Value::AxisCommand(command)).await {
-            Ok(id) => id,
-            Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
-            Err(other) => panic!("{other}"),
-        };
-        loop {
-            let message = self.client.next().await.expect("the client is connected");
-            if let Message::Outcome { id, outcome, .. } = message
-                && id == of
-            {
-                return outcome;
+    async fn outcome(&self, name: &str, command: AxisCommand) -> Outcome {
+        self.came_of(name, Value::AxisCommand(command)).await
+    }
+
+    async fn written(&self, name: &str, value: f64) -> Outcome {
+        self.came_of(name, Value::Decimal(Some(value))).await
+    }
+
+    /// What came of giving a target this value, also where the lift's own check refuses it at
+    /// once.
+    async fn came_of(&self, name: &str, value: Value) -> Outcome {
+        let answered = async {
+            match self.clients.give(&[(self.target(name), value)]).await {
+                Ok(given) => given.answer().await.expect("the machine runs").outcome,
+                Err(NotGiven::Rejected { reason, .. }) => Outcome::Rejected(reason),
+                Err(other) => panic!("{other}"),
             }
-        }
+        };
+        tokio::time::timeout(Duration::from_secs(60), answered).await.expect("it is answered")
+    }
+
+    fn read(&self, name: &str) -> Value {
+        self.clients.readings(&[self.target(name)]).1[0].expect("every target has a reading").value
     }
 
     fn state(&self, axis: &str) -> AxisState {
-        match self.client.read(self.target(axis)).map(|reading| reading.value) {
-            Some(Value::Axis(state)) => state,
+        match self.read(axis) {
+            Value::Axis(state) => state,
             other => panic!("{axis} reads {other:?}"),
         }
     }
 
     /// What a light's position part reads, or the lift's height.
     fn height(&self, of: &str) -> Option<f64> {
-        match self.client.read(self.target(&format!("{of}.{POSITION}"))).map(|reading| reading.value) {
-            Some(Value::Decimal(height)) => height,
+        match self.read(&format!("{of}.{POSITION}")) {
+            Value::Decimal(height) => height,
             other => panic!("the height of {of} reads {other:?}"),
         }
     }
@@ -1494,7 +1501,7 @@ impl WithTheLift {
     }
 
     /// Enables and homes both lights through the lift.
-    async fn homed(mut self) -> WithTheLift {
+    async fn homed(self) -> WithTheLift {
         assert_eq!(self.outcome(LIGHT_LIFT, AxisCommand::Enable).await, Outcome::Applied);
         self.until("the lift is powered", |machine| machine.state(LIGHT_LIFT) == AxisState::NotHomed);
         assert_eq!(self.outcome(LIGHT_LIFT, AxisCommand::Home).await, Outcome::Applied);
@@ -1512,27 +1519,9 @@ impl WithTheLift {
 
     /// What a written value with decimals reads.
     fn decimal(&self, name: &str) -> f64 {
-        match self.client.read(self.target(name)).map(|reading| reading.value) {
-            Some(Value::Decimal(Some(decimal))) => decimal,
+        match self.read(name) {
+            Value::Decimal(Some(decimal)) => decimal,
             other => panic!("{name} reads {other:?}"),
-        }
-    }
-
-    /// What came of writing a value with decimals, also where the lift's own check refuses it
-    /// at once.
-    async fn written(&mut self, name: &str, value: f64) -> Outcome {
-        let of = match self.client.command(self.target(name), Value::Decimal(Some(value))).await {
-            Ok(id) => id,
-            Err(NotGiven::Rejected { reason, .. }) => return Outcome::Rejected(reason),
-            Err(other) => panic!("{other}"),
-        };
-        loop {
-            let message = self.client.next().await.expect("the client is connected");
-            if let Message::Outcome { id, outcome, .. } = message
-                && id == of
-            {
-                return outcome;
-            }
         }
     }
 
@@ -1544,19 +1533,16 @@ impl WithTheLift {
 
 #[tokio::test]
 async fn a_connected_client_uses_the_lift_again_after_the_lights_module_lost_its_supply() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     let module = machine.described(LIGHTS[0]).device.unwrap();
     machine.sim.lose_supply(module);
     std::thread::sleep(2 * OUTPUTS_LET_GO_AFTER);
     machine.sim.return_supply(module);
     let refused = machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await;
     assert_eq!(refused, Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing)));
-    let in_control = machine.target(IN_CONTROL);
-    machine.until("the machine is in control again", |machine| {
-        machine.client.read(in_control).unwrap().value == Value::Digital(true)
-    });
+    machine.until("the machine is in control again", |machine| machine.read(IN_CONTROL) == Value::Digital(true));
     assert_eq!(machine.state(LIGHT_LIFT), AxisState::Disabled);
-    let mut machine = machine.homed().await;
+    let machine = machine.homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
     machine.until("the lift stands there", |machine| machine.stands_at(LIGHT_HEIGHT_UM.into()));
     machine.stop();
@@ -1663,7 +1649,7 @@ async fn the_lifts_move_settings_are_written_parts_of_the_lift_with_what_both_li
 
 #[tokio::test]
 async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
-    let mut machine = with_the_lift();
+    let machine = with_the_lift();
     for setting in MOVE_SETTINGS {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
         let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
@@ -1680,7 +1666,7 @@ async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
 
 #[tokio::test]
 async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_written_to_neither() {
-    let mut machine = with_the_lift();
+    let machine = with_the_lift();
     for setting in MOVE_SETTINGS {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
         let stood = LIGHTS.map(|light| machine.decimal(&format!("{light}.{setting}")));
@@ -1695,7 +1681,7 @@ async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_writte
 
 #[tokio::test]
 async fn a_light_takes_a_command_of_its_own_while_the_lift_exists() {
-    let mut machine = with_the_lift();
+    let machine = with_the_lift();
     assert_eq!(machine.outcome(LIGHTS[0], AxisCommand::Enable).await, Outcome::Applied);
     machine.until("the first light is powered", |machine| machine.state(LIGHTS[0]) != AxisState::Disabled);
     assert_eq!(machine.state(LIGHTS[1]), AxisState::Disabled);
@@ -1704,7 +1690,7 @@ async fn a_light_takes_a_command_of_its_own_while_the_lift_exists() {
 
 #[tokio::test]
 async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height_at_that_height_and_the_second_higher_by_its_offset() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
     let height = f64::from(LIGHT_HEIGHT_UM);
     machine.until("both lights stand at their heights", |machine| machine.stands_at(height));
@@ -1714,7 +1700,7 @@ async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height
 
 #[tokio::test]
 async fn a_move_by_a_distance_is_no_command_of_the_light_lift_and_no_light_moves() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     let stood_at = LIGHTS.map(|light| machine.height(light));
     let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM.into() };
     assert!(!machine.described(LIGHT_LIFT).features.contains(&by.feature().unwrap()));
@@ -1727,7 +1713,7 @@ async fn a_move_by_a_distance_is_no_command_of_the_light_lift_and_no_light_moves
 
 #[tokio::test]
 async fn a_height_outside_the_light_lifts_travel_is_refused_and_no_light_moves() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     let stood_at = LIGHTS.map(|light| machine.height(light));
     let above = machine.travel().max.unwrap() as i32 + 1;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(above)).await, Outcome::Rejected(Reason::OutOfRange));
@@ -1739,7 +1725,7 @@ async fn a_height_outside_the_light_lifts_travel_is_refused_and_no_light_moves()
 
 #[tokio::test]
 async fn a_fault_reset_of_the_light_lift_while_no_light_is_faulted_is_refused() {
-    let mut machine = with_the_lift();
+    let machine = with_the_lift();
     let none_faulted = Outcome::Rejected(Reason::Axis(AxisRefusal::NotFaulted));
     assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::ResetFault).await, none_faulted);
     machine.stop();
@@ -1747,7 +1733,7 @@ async fn a_fault_reset_of_the_light_lift_while_no_light_is_faulted_is_refused() 
 
 #[tokio::test]
 async fn the_light_lift_takes_no_speed_or_torque_to_follow() {
-    let mut machine = with_the_lift();
+    let machine = with_the_lift();
     let no_such = Outcome::Rejected(Reason::NoSuchCommand);
     assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Speed { speed: 1.0 }).await, no_such);
     assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Torque { torque: 1.0 }).await, no_such);
@@ -1756,7 +1742,7 @@ async fn the_light_lift_takes_no_speed_or_torque_to_follow() {
 
 #[tokio::test]
 async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     assert_eq!(machine.outcome(LIGHTS[1], AxisCommand::Disable).await, Outcome::Applied);
     machine.until("the second light is off", |machine| machine.state(LIGHTS[1]) == AxisState::Disabled);
     let top = machine.travel().max.unwrap() as i32;
@@ -1773,7 +1759,7 @@ async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped
 
 #[tokio::test]
 async fn the_light_lift_takes_no_hold_and_no_resume() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     for command in [AxisCommand::Hold, AxisCommand::Resume] {
         assert_eq!(machine.outcome(LIGHT_LIFT, command).await, Outcome::Rejected(Reason::NoSuchCommand));
     }
@@ -1782,7 +1768,7 @@ async fn the_light_lift_takes_no_hold_and_no_resume() {
 
 #[tokio::test]
 async fn a_cycle_that_is_stopped_while_the_lights_move_brakes_them_and_switches_them_off() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
     machine.until("the lights move", |machine| {
         LIGHTS.iter().all(|light| machine.height(light) > Some(f64::from(LIGHT_HEIGHT_UM / 10)))
@@ -1804,7 +1790,7 @@ async fn a_cycle_that_is_stopped_while_the_lights_move_brakes_them_and_switches_
 
 #[tokio::test]
 async fn a_fault_reset_of_the_light_lift_goes_to_the_faulted_light_only() {
-    let mut machine = with_the_lift().homed().await;
+    let machine = with_the_lift().homed().await;
     let drive = machine.described(LIGHTS[1]).device.expect("a light is on a drive");
     machine.sim.with_device::<SimEcomodul, _>(drive, |drive| drive.inject_fault(2, 0x7500));
     machine.until("the lift shows the fault", |machine| machine.state(LIGHT_LIFT) == AxisState::Error);

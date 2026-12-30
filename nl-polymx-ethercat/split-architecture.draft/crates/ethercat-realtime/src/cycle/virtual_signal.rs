@@ -1,9 +1,9 @@
 //! Virtual signals: signals no terminal backs, which function blocks and clients talk to each
 //! other through. To the cycle one is a target whose reading is the whole of it.
 
-use super::io::{Binding, Output, Owner, SignalValue};
+use super::io::{Output, SignalValue};
 use crate::start::config::Config;
-use ethercat_port::{Origin, TargetId, TargetInfo, TargetKind};
+use ethercat_port::{TargetId, TargetInfo, TargetKind};
 use std::marker::PhantomData;
 
 impl Config {
@@ -15,28 +15,11 @@ impl Config {
         name: &str,
         initial: T,
     ) -> NewVirtual<'_, T> {
-        let id = self.targets.len();
         let first = initial.value();
-        self.targets.push(TargetInfo {
-            name: name.to_owned(),
-            kind: TargetKind::of(&first),
-            writable: false,
-            origin: Origin::Virtual,
-            device: None,
-            features: Vec::new(),
-            limits: Vec::new(),
-            unit: None,
-            fault_codes: &[],
-            part_of: None,
-        });
-        self.initial.push(first);
-        self.bindings.push(Binding {
-            owner: Owner::Reading,
-            local: 0,
-        });
+        let id = self.add(TargetInfo::new(name, TargetKind::of(&first)), first);
         NewVirtual {
-            info: &mut self.targets[id],
-            handle: Output(id as TargetId, PhantomData),
+            info: &mut self.targets[usize::from(id)].info,
+            handle: Output(id, PhantomData),
         }
     }
 
@@ -45,7 +28,7 @@ impl Config {
     /// level named `<target>.<code>`, on while it lasts, described as a part of the target and
     /// with the target's device, so that whoever shows the target's conditions shows this one.
     pub fn condition_of(&mut self, target: TargetId, code: &str) -> Output {
-        let of = &self.targets[usize::from(target)];
+        let of = &self.targets[usize::from(target)].info;
         let (name, device) = (format!("{}.{code}", of.name), of.device);
         let condition = self.virtual_signal(&name, false);
         condition.info.device = device;

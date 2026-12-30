@@ -107,7 +107,8 @@ pub struct StatedRealtime {
 /// states nothing. The front end has the values for what is left out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct StatedClientLimits {
-    /// The file's `unread`: how many unread messages a client may have.
+    /// The file's `unread`: how many readings a client may leave unread of what it follows with
+    /// one call.
     pub unread: Option<usize>,
     /// The file's `queue_wait_ms`: how long a command waits for room in the command queue.
     pub queue_wait: Option<Duration>,
@@ -789,7 +790,7 @@ impl Machine {
             family.add(&mut config, device, &signals);
         }
         for signal in self.signals.iter().filter(|signal| signal.active_low) {
-            let declared = config.targets().iter().find(|target| target.name == signal.name);
+            let declared = config.targets().find(|target| target.name == signal.name);
             match declared.map(|target| (target.kind, target.writable)) {
                 Some((TargetKind::Digital, false)) => {
                     let input = config.input(&signal.name);
@@ -810,7 +811,7 @@ impl Machine {
         }
         for signal in &self.signals {
             let Some(setup) = &signal.setup else { continue };
-            let declared = config.targets().iter().find(|target| target.name == signal.name);
+            let declared = config.targets().find(|target| target.name == signal.name);
             match declared.map(|target| target.kind) {
                 Some(TargetKind::Axis) => {
                     let axis = config.axis(&signal.name);
@@ -827,7 +828,7 @@ impl Machine {
         }
         for signal in &self.signals {
             let name = &signal.name;
-            let declared = config.targets().iter().find(|target| target.name == *name);
+            let declared = config.targets().find(|target| target.name == *name);
             // Without it, the signal's device was not added, and the configuration holds that
             // problem.
             let Some((kind, writable)) = declared.map(|target| (target.kind, target.writable)) else {
@@ -852,7 +853,7 @@ impl Machine {
                 }
             }
             // As the signal is with its scale.
-            let declared = config.targets().iter().find(|target| target.name == *name);
+            let declared = config.targets().find(|target| target.name == *name);
             let kind = declared.map_or(kind, |target| target.kind);
             for (quantity, limits) in &signal.limits {
                 match (kind, quantity) {

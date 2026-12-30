@@ -7,7 +7,7 @@
 use derive_setters::Setters;
 use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
-use crate::cycle::io::Target;
+use crate::cycle::target::Target;
 use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value,
@@ -410,7 +410,9 @@ impl DeviceIo<'_> {
     /// cycle to keep. Marks it as arrived as [`set`](Self::set) does.
     pub fn set_axis(&mut self, axis: Local, reading: AxisReading) {
         self.set(axis, Value::Axis(reading.state));
-        self.targets[usize::from(self.own[usize::from(axis)])].axis = Some(reading);
+        if let Some(record) = &mut self.targets[usize::from(self.own[usize::from(axis)])].axis {
+            record.report(reading);
+        }
     }
 
     /// Marks a reading as arrived in this period without changing it. Decode and an SDO's

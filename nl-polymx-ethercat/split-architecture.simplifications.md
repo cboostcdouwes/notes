@@ -100,6 +100,15 @@ its comparison go once the simulated and the real ring no longer need comparing.
 
 ### Found last
 
+- **0.0.5's interface in a crate of its own:** approved by the user on 2026-12-30.
+- **The simulated drives use the shared object dictionary:** approved by the user on 2026-12-30 on two conditions. Only simulated devices use the dictionary, but driver and simulated device
+  share how a number, a mapping entry and (EK1960) a place in the process data are written. So:
+  1. A simulated device can override each refusal of the standard with what its manual or a measurement says. The copy `axis-coe` cannot yet for all of them.
+  2. Each simulated drive answers the recorded start-up as the machine's drive did, in a test that uses no shared code. Built on the draft:
+     [patch](split-architecture.evidence/simulated-drives-answer-the-recorded-start-up.patch). It found that the real iX7NH refuses a write to 0x1C33:01 (read-only), which
+     the simulated one took; repaired in the patch. It covers only what the server asks at its start.
+- **A level is inverted or not:** replaced by one `Conversion<T>`, see below the table.
+
 | Idea | What is unified or gone | Lines | Cost | Copy | Conflicts |
 |---|---|---|---|---|---:|
 | **A level is inverted or not** | The trait for conversions a machine writes itself. A pure function from level to level can only pass it on or invert it (the rest are constants), so a flag says all of it. `invert`, `scale` and `scale_axis` replace the generic `convert`, like `limit` and `limit_axis` | −54 / 0 | "A level takes `Inverted`, or one the machine writes itself" (`server-architecture.md`) | `core-levels` | 18 |
@@ -110,10 +119,26 @@ its comparison go once the simulated and the real ring no longer need comparing.
 calibration curve and a mapping for 0->100%, 1000->35%". Neither the draft nor `core-levels` can do this for a number: a scale is a ratio without an
 offset, and only a level takes a conversion the machine writes. In place of the idea, on the user's word a prototype
 of one `Conversion<T>` for levels (`bool`) and numbers (`f64`): `Inverted`, `Scale`, `Points` (straight between points, only rising or only falling), or one the
-machine writes. An axis takes only a `Scale`, because with a curve one speed would be another motor speed at each position. In the light bars' example
-0 to 1000 is the number sent to the terminal. It is built on the draft once "One kind of number" is merged.
+machine writes. An axis takes only a `Scale`, because with a curve one speed would be another motor speed at each position. The user's numbers were
+only an example: a light bar takes 0 to 10 V, so 0 to the highest count of the analog output, and is
+fully bright at 0 V and at 35 % at 10 V. In the draft, as in 0.0.5, the lights' percentage is one of the voltage: 100 % is the dimmest. With the points it becomes the
+brightness, and 0.0.5's layer has to keep giving its per-mille as a share of the voltage. The lights need no fallback: they are not `supervised` in 0.0.5's file, so its `fallback = 1000` is never used and the draft has none. The user (2026-12-30): full brightness when control is
+lost "causes no issues", "no special value needed". It is built on the draft once "One kind of number" is merged.
+
+### Before the review
+
+Decided by the user on 2026-12-30: provisional names are settled during the review; the version number of `machine.proto` is not raised; the five missing driver tests, the
+simulated lights that keep their homing and the two library replacements are taken (patches in the [evidence](split-architecture.evidence/)). Two tests counted on a light that moves at once
+after its homing; they make a first move now. Open: the tests that `cargo test -p` leaves out, `limit_as` on a device's signal, and the section on tests.
 
 ### Maybe
+
+Decided by the user on 2026-12-30:
+- **Take:** one log task for dropped changes and missed deadlines; the stock server that runs any machine file, now and not later: "a good quick way to start with a machine and a good example of the generic
+  nature of the design" (PolyMX keeps a program of its own while it serves 0.0.5's clients); `move_profile` as a sequence, before the review.
+- **`move_profile` as a sequence is built on the present draft:** [patch](split-architecture.evidence/speed-changes-of-a-move-as-a-sequence.patch), 51 lines fewer. The prototype had lost the refusal of a move
+  whose change was rejected; it is back. One difference: after a hold, an axis that passes several changes before its drive takes the resumed move goes on at the last one, where the draft could end in `failed`.
+- **Drop:** the mailbox thread that polls; whole periods ("not only because of the multiple changes but also because the pump thread is not hard realtime"); a scale attached by name; the display group in the port.
 
 | Idea | Lines | Why only maybe | Copy |
 |---|---|---|---|

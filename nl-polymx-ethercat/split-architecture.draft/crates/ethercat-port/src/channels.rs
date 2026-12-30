@@ -3,7 +3,6 @@ use crate::{MailboxEnd, Port, mailbox};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, Thread};
-use std::time::{Duration, Instant};
 
 /// Sizes of the bounded channels.
 #[derive(Debug, Clone, Copy)]
@@ -140,23 +139,6 @@ impl Updates {
     ///
     /// Always call it from the same thread: the cycle wakes the thread that called it first.
     pub fn wait(&mut self) -> Option<Update<'_>> {
-        self.newer(None).then(|| self.update())
-    }
-
-    /// As [`wait`](Self::wait), but blocks for no longer than `at_most`: for a reader that has
-    /// something to do also when the cycle publishes nothing.
-    pub fn wait_at_most(&mut self, at_most: Duration) -> Waited<'_> {
-        let until = Instant::now() + at_most;
-        match self.newer(Some(until)) {
-            true => Waited::Update(self.update()),
-            false if self.events.is_abandoned() => Waited::Ended,
-            false => Waited::Nothing,
-        }
-    }
-
-    /// Waits for a newer period, `until` that moment where one is given. Whether there is one:
-    /// without, the cycle has ended or the time is over.
-    fn newer(&mut self, until: Option<Instant>) -> bool {
         let reader = self.reader.get_or_init(thread::current);
         assert_eq!(
             reader.id(),
@@ -165,36 +147,19 @@ impl Updates {
         );
         while !self.state.update() {
             if self.events.is_abandoned() {
-                return false;
+                return None;
             }
             // A publish between `update` and `park` leaves the unpark token set, so this returns.
-            match until.map(|until| until.saturating_duration_since(Instant::now())) {
-                None => thread::park(),
-                Some(Duration::ZERO) => return false,
-                Some(left) => thread::park_timeout(left),
-            }
+            thread::park();
         }
-        true
-    }
-
-    fn update(&mut self) -> Update<'_> {
         // Counted after the state was taken: every event of the state's period is among them.
         let reported = self.events.slots();
-        Update {
+        Some(Update {
             state: self.state.output_buffer(),
             events: Events { queue: &mut self.events, left: reported },
             events_lost: self.lost.swap(0, Ordering::Relaxed),
-        }
+        })
     }
-}
-
-/// What came of [`Updates::wait_at_most`].
-pub enum Waited<'a> {
-    Update(Update<'a>),
-    /// The cycle published nothing in that time.
-    Nothing,
-    /// The cycle has ended and everything it published was read.
-    Ended,
 }
 
 /// The port at one moment: what the cycle had published and reported when

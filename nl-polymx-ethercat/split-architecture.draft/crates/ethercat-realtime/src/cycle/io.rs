@@ -1,14 +1,10 @@
 //! What a function block is called with: [`Io`] reads and sets any signal, wired or virtual,
 //! through the typed handles the configuration gave out.
 
-use crate::conversion::Conversion;
-use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAccess, drive_command};
+use super::target::{Owner, READ_PARTS, Target};
+use crate::device::{AxisReading, DeviceIo, DeviceSlot, MoveRates, SdoAccess, drive_command};
 use crate::runtime::device_mail::DeviceMail;
-use crate::start::config::{AxisParts, DisableWhileMoving};
-use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, FunctionId, Limits, NotReached, Quantity, Reading, Reason,
-    TargetId, TargetKind, Value,
-};
+use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, NotReached, Reason, TargetId, Value};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -134,124 +130,10 @@ impl Limited for Axis {
     }
 }
 
-/// Who takes what is written to a target.
-#[derive(Clone, Copy)]
-pub(crate) enum Owner {
-    Device(usize),
-    /// The reading is the whole of it: a virtual signal, the cycle's own `exchange_failed`.
-    Reading,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Binding {
-    pub owner: Owner,
-    pub local: Local,
-}
-
-/// What the cycle keeps about one target.
-pub(crate) struct Target {
-    pub kind: TargetKind,
-    /// Whether a client writes it.
-    pub writable: bool,
-    /// In the device's values. A converted target's is converted wherever it is read.
-    pub reading: Reading,
-    /// The value it starts with, in the device's values.
-    pub starts_with: Value,
-    /// The value the last change event or the description reported.
-    pub reported: Value,
-    pub binding: Binding,
-    /// Its value is the server's own state and so always known.
-    pub always_known: bool,
-    /// The limits of its quantities as the description shows them.
-    pub limits: Box<[(Quantity, Limits)]>,
-    /// Its conversion, with the limits its driver gets.
-    pub conversion: Option<(Conversion, Box<[(Quantity, Limits)]>)>,
-    /// What its axis's driver reported last, whole and in the device's values. `None` for a
-    /// target that is no axis.
-    pub axis: Option<AxisReading>,
-    /// The targets its axis's reading is published as, beside the axis's own state.
-    pub parts: Option<AxisParts>,
-    /// Where the last move its axis took ends, in the device's values: what
-    /// [`AxisReading::target`] shows.
-    pub end: Option<i32>,
-    /// What its axis can be used for.
-    pub features: Box<[AxisFeature]>,
-    /// The targets that hold the speed and the acceleration of its axis's moves
-    /// ([`ethercat_port::axis_part`]), where the axis takes moves.
-    pub move_settings: Option<(TargetId, TargetId)>,
-    /// What a `Disable` of its axis does while the axis moves or homes.
-    pub disable_while_moving: DisableWhileMoving,
-    /// Its axis was given a stop and still moves.
-    pub braking: Option<Braking>,
-}
-
-/// How an axis that was given a stop slows down.
-#[derive(Clone, Copy)]
-pub(crate) struct Braking {
-    /// The lowest speed it had since the stop, either way round, in the device's values.
-    slowest: u32,
-    /// For how many periods it has not been slower.
-    no_slower_for: u32,
-    /// It is switched off once it no longer moves, or no longer slows down.
-    then_off: bool,
-}
-
-impl Braking {
-    /// As the stop is given.
-    const BEGUN: Braking = Braking { slowest: u32::MAX, no_slower_for: 0, then_off: false };
-
-    /// The same after a period in which the axis had this `speed`.
-    fn after(self, speed: i32) -> Braking {
-        match speed.unsigned_abs() {
-            slower if slower < self.slowest => Braking { slowest: slower, no_slower_for: 0, ..self },
-            _ => Braking { no_slower_for: self.no_slower_for.saturating_add(1), ..self },
-        }
-    }
-}
-
 /// How long an axis that was given a stop may go on without slowing down before its power stage
 /// may be switched off in motion: its drive does not take the stop then. A gentle ramp takes as
 /// long as it takes.
 pub(crate) const SLOWS_DOWN_WITHIN: Duration = Duration::from_secs(1);
-
-impl Target {
-    /// A device's target as after a start, for a device whose driver begins anew. What the cycle
-    /// keeps itself stays as it is.
-    fn begin_anew(&mut self) {
-        // Every field is named, so that whoever adds one decides here what becomes of it.
-        let Target {
-            reading,
-            axis,
-            end,
-            braking,
-            starts_with,
-            binding,
-            kind: _,
-            writable: _,
-            reported: _,
-            always_known: _,
-            limits: _,
-            conversion: _,
-            parts: _,
-            features: _,
-            move_settings: _,
-            disable_while_moving: _,
-        } = self;
-        if !matches!(binding.owner, Owner::Device(_)) {
-            return;
-        }
-        *reading = Reading { value: *starts_with, fresh_at: None };
-        *axis = axis.map(|_| AxisReading::INITIAL);
-        *end = None;
-        *braking = None;
-    }
-
-    /// Its axis is given a stop and is then to be switched off.
-    fn stop_then_switch_off(&mut self) {
-        let braking = self.braking.unwrap_or(Braking::BEGUN);
-        self.braking = Some(Braking { then_off: true, ..braking });
-    }
-}
 
 /// Everything a function's [`Io`] reaches. The cycle borrows it for its own steps and lets go
 /// of it around every function call.
@@ -270,19 +152,6 @@ pub(crate) struct Core {
     pub running: FunctionId,
     /// The first function that asked for the start state since this period started.
     pub asked_by: Option<FunctionId>,
-}
-
-/// Whether every quantity of a value is within the limits stated for it.
-fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
-    let mut within = true;
-    value.quantities(|quantity, amount| {
-        let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
-        within &= of_quantity.into_iter().all(|(_, limits)| limits.contains(amount));
-    });
-    match within {
-        true => Ok(()),
-        false => Err(Reason::OutOfRange),
-    }
 }
 
 impl Core {
@@ -311,132 +180,32 @@ impl Core {
 
     /// Whether the device of a target answered when it was looked at last.
     fn answers(&self, target: TargetId) -> bool {
-        let Owner::Device(device) = self.targets[usize::from(target)].binding.owner else {
+        let Owner::Device { slot, .. } = self.targets[usize::from(target)].owner else {
             return true;
         };
-        let condition = self.devices[device].not_answering;
+        let condition = self.devices[slot].not_answering;
         self.targets[usize::from(condition)].reading.value == Value::Digital(false)
     }
 
-    /// A target's value as function blocks and clients see it.
-    pub fn shown(&self, target: TargetId) -> Value {
-        let value = self.targets[usize::from(target)].reading.value;
-        match &self.targets[usize::from(target)].conversion {
-            Some((conversion, _)) => conversion.from_device(value),
-            None => value,
-        }
-    }
-
-    /// What an axis's driver reported last, with where the axis's last move ends, in the
-    /// device's values. `None` for a target that is no axis.
-    fn axis_of_device(&self, axis: TargetId) -> Option<AxisReading> {
-        let of = &self.targets[usize::from(axis)];
-        of.axis.map(|reading| AxisReading {
-            target: of.end,
-            ..reading
-        })
-    }
-
-    /// An axis's whole reading as function blocks see it: in the axis's unit, each amount
-    /// with its decimals.
-    pub fn axis(&self, axis: TargetId) -> Option<AxisReading<f64>> {
-        let reading = self.axis_of_device(axis)?;
-        match &self.targets[usize::from(axis)].conversion {
-            Some((Conversion::Axis(scale), _)) => Some(scale.reading(reading)),
-            // Every axis of a device has its conversion.
-            _ => None,
-        }
-    }
-
-    /// Makes every axis's parts of what the axis reads now: its measured amounts, whether it
-    /// is held, whether it has its reference, its fault code, and whether its torque is kept off. Each part gets the device's
-    /// value, as any target holds it, and is converted where it is read. Each is as fresh as
-    /// the axis's reading, and a measured part holds none until an exchange carried one. The
-    /// safe-torque-off part is never fresh while the drive does not tell: unknown, not closed.
+    /// Makes every axis's parts of what the axis reads now.
     pub fn split_axes(&mut self) {
         for axis in 0..self.targets.len() {
-            let Some(parts) = self.targets[axis].parts else {
+            let Some(record) = &self.targets[axis].axis else {
                 continue;
             };
-            let Some(shown) = self.axis_of_device(axis as TargetId) else {
-                continue;
-            };
+            let (shown, first_part) = (record.shown(), usize::from(record.parts));
             let fresh_at = self.targets[axis].reading.fresh_at;
-            let measured = |amount: Option<i32>| {
-                Value::Decimal(amount.filter(|_| fresh_at.is_some()).map(f64::from))
-            };
-            let code = shown.fault_code.map_or(0, |code| code as i32);
-            let values = [
-                (parts.position, measured(Some(shown.position))),
-                (parts.speed, measured(Some(shown.speed))),
-                (parts.torque, measured(shown.torque)),
-                (parts.move_end, measured(shown.target)),
-                (parts.held, Value::Digital(shown.held)),
-                (parts.referenced, Value::Digital(shown.referenced)),
-                (parts.fault_code, Value::Number(code)),
-            ];
-            for (part, value) in values {
-                self.targets[usize::from(part)].reading = Reading { value, fresh_at };
+            for (target, part) in self.targets[first_part..].iter_mut().zip(&READ_PARTS) {
+                target.reading = part.reading(&shown, fresh_at);
             }
-            self.targets[usize::from(parts.safe_torque_off)].reading = Reading {
-                value: Value::Digital(shown.safe_torque_off == Some(true)),
-                fresh_at: shown.safe_torque_off.and(fresh_at),
-            };
         }
-    }
-
-    /// A value written to a target, as the target's owner takes it. A value that is not a
-    /// finite number is rejected, whoever gives it. A command its axis does not
-    /// have is rejected, and so is a move with a direction, which is for a rotary axis. A
-    /// value outside the target's limits is rejected; so is one its conversion refuses, and one
-    /// that is outside the limits of the target's driver once converted. A move by a distance
-    /// is held to the positions a move to where it ends is held to.
-    pub fn to_device(&self, target: TargetId, value: Value) -> Result<Value, Reason> {
-        if !value.is_finite() {
-            return Err(Reason::OutOfRange);
-        }
-        let of = &self.targets[usize::from(target)];
-        if let Value::AxisCommand(command) = &value
-            && command.feature().is_some_and(|feature| !of.features.contains(&feature))
-        {
-            return Err(Reason::NoSuchCommand);
-        }
-        if let Value::AxisCommand(AxisCommand::MoveTo { direction: Some(_), .. }) = value {
-            return Err(Reason::Axis(AxisRefusal::NotRotary));
-        }
-        within(&of.limits, &value)?;
-        if let Value::AxisCommand(by @ AxisCommand::MoveBy { .. }) = value {
-            let position = self.move_end(target, by).ok_or(Reason::OutOfRange)?;
-            let to_its_end = AxisCommand::MoveTo { position, direction: None };
-            within(&of.limits, &Value::AxisCommand(to_its_end))?;
-        }
-        let Some((conversion, device_limits)) = &of.conversion else {
-            return Ok(value);
-        };
-        let value = conversion.to_device(value)?;
-        within(device_limits, &value)?;
-        Ok(value)
-    }
-
-    /// Where a command would have an axis's move end, in the axis's unit: the position of a
-    /// move to one, and for a move by a distance that far from where the axis's last move
-    /// ends, or from where the axis stands where it has no such end, which is where the port
-    /// says such a move starts whichever drive makes it. `None` for a command that is no such
-    /// move, and for an end that is no finite number.
-    pub fn move_end(&self, axis: TargetId, command: AxisCommand) -> Option<f64> {
-        let end = match command {
-            AxisCommand::MoveTo { position, .. } => position,
-            AxisCommand::MoveBy { distance } => self.axis(axis)?.move_by_starts_at() + distance,
-            _ => return None,
-        };
-        Some(end).filter(|end| end.is_finite())
     }
 
     /// What a move of this axis is made with now: its two settings, which hold the device's
     /// values as any target does. A setting that holds none refuses the move.
     fn move_rates(&self, axis: TargetId) -> Result<MoveRates, Reason> {
-        let of = &self.targets[usize::from(axis)];
-        let (speed, acceleration) = of.move_settings.ok_or(Reason::NoSuchCommand)?;
+        let axis = self.targets[usize::from(axis)].axis.as_ref().ok_or(Reason::NoSuchCommand)?;
+        let [speed, acceleration] = axis.move_settings();
         // A setting of 0 is none: the machine stated no highest value to start it from, and
         // nothing was written to it.
         let set = |setting: TargetId| match self.targets[usize::from(setting)].reading.value {
@@ -449,54 +218,12 @@ impl Core {
         Ok(MoveRates { speed, acceleration })
     }
 
-    /// Forgets where an axis's last move ends once the axis is neither moving nor standing
-    /// ready: homing, switched off or in a fault, it is no longer on its way there.
+    /// Forgets where an axis's last move ends that is no longer on its way there.
     pub fn drop_abandoned_ends(&mut self) {
         for target in &mut self.targets {
-            if let Some(axis) = target.axis
-                && !matches!(axis.state, AxisState::Idle | AxisState::Moving)
-            {
-                target.end = None;
+            if let Some(axis) = &mut target.axis {
+                axis.drop_abandoned_end();
             }
-        }
-    }
-
-    /// Whether an axis moves or homes, by what its driver reported last.
-    fn in_motion(&self, axis: TargetId) -> bool {
-        let state = self.targets[usize::from(axis)].axis.map(|axis| axis.state);
-        matches!(state, Some(AxisState::Moving | AxisState::Homing))
-    }
-
-    /// What reaches an axis's driver of a command, by what the axis's machine states for a
-    /// `Disable` in motion ([`DisableWhileMoving`]): the command itself, the stop that goes
-    /// ahead of a disable, or `None` for a command that changes nothing because the axis is
-    /// already on its way to being switched off.
-    fn as_the_axis_takes_it(
-        &mut self,
-        axis: TargetId,
-        command: AxisCommand,
-    ) -> Result<Option<AxisCommand>, Reason> {
-        let moving = self.in_motion(axis);
-        let of = &mut self.targets[usize::from(axis)];
-        if of.braking.is_some_and(|braking| braking.then_off) {
-            return match command {
-                AxisCommand::Stop => Ok(Some(command)),
-                AxisCommand::Disable => Ok(None),
-                _ => Err(Reason::Axis(AxisRefusal::Busy)),
-            };
-        }
-        if command != AxisCommand::Disable || !moving {
-            return Ok(Some(command));
-        }
-        let stop_not_taken =
-            of.braking.is_some_and(|braking| braking.no_slower_for >= self.slows_down_within);
-        match of.disable_while_moving {
-            DisableWhileMoving::Refuse if !stop_not_taken => Err(Reason::Axis(AxisRefusal::Busy)),
-            DisableWhileMoving::StopFirst => {
-                of.stop_then_switch_off();
-                Ok(Some(AxisCommand::Stop))
-            }
-            DisableWhileMoving::Refuse | DisableWhileMoving::AtOnce => Ok(Some(command)),
         }
     }
 
@@ -508,37 +235,31 @@ impl Core {
     /// counts as moving on at the speed it read last. One whose drive does not answer has no
     /// stop yet: it is followed again once its drive does.
     pub fn switch_off_stopped_axes(&mut self) {
-        for axis in 0..self.targets.len() {
-            let axis = axis as TargetId;
-            let moves = self.in_motion(axis);
-            if moves && !self.answers(axis) {
-                continue;
-            }
-            let of = &mut self.targets[usize::from(axis)];
-            let Some(braking) = of.braking else {
+        for target in 0..self.targets.len() {
+            let Some(axis) = &self.targets[target].axis else {
                 continue;
             };
-            let braking = braking.after(of.axis.map_or(0, |axis| axis.speed));
-            of.braking = Some(braking).filter(|braking| moves || braking.then_off);
-            let done = !moves || braking.no_slower_for >= self.slows_down_within;
-            if done && braking.then_off {
+            let id = target as TargetId;
+            if axis.in_motion() && !self.answers(id) {
+                continue;
+            }
+            let slows_down_within = self.slows_down_within;
+            if self.targets[target].axis.as_mut().is_some_and(|axis| axis.brakes(slows_down_within)) {
                 // One that is refused leaves the axis to be switched off in the next period.
-                let _ = self.hand_over(axis, Value::AxisCommand(AxisCommand::Disable));
+                let _ = self.hand_over(id, Value::AxisCommand(AxisCommand::Disable));
             }
         }
     }
 
     /// Whether an axis is still to be switched off.
     pub fn switches_axes_off(&self) -> bool {
-        let to_be = |target: &Target| target.braking.is_some_and(|braking| braking.then_off);
-        self.targets.iter().any(to_be)
+        self.targets.iter().any(Target::is_to_be_switched_off)
     }
 
     /// Whether an axis whose drive answers still brakes before it is switched off. It ends: an
     /// axis that does not slow down is switched off too.
     pub fn brakes_an_axis(&self) -> bool {
-        let brakes = |target: &Target| target.braking.is_some_and(|braking| braking.then_off);
-        let mut axes = (0..).zip(&self.targets).filter(|(_, target)| brakes(target));
+        let mut axes = (0..).zip(&self.targets).filter(|(_, target)| target.is_to_be_switched_off());
         axes.any(|(axis, _)| self.answers(axis))
     }
 
@@ -547,15 +268,15 @@ impl Core {
     pub fn go_to_start_state(&mut self) {
         for target in 0..self.targets.len() {
             let of = &mut self.targets[target];
-            if !of.writable || !matches!(of.binding.owner, Owner::Device(_)) {
+            if !of.info.writable || !of.is_of_a_device() {
                 continue;
             }
-            let value = match of.kind {
-                TargetKind::Axis => {
-                    of.stop_then_switch_off();
+            let value = match &mut of.axis {
+                Some(axis) => {
+                    axis.stop_then_switch_off();
                     Value::AxisCommand(AxisCommand::Stop)
                 }
-                _ => of.starts_with,
+                None => of.starts_with,
             };
             self.hand_over(target as TargetId, value)
                 .expect("a device takes an output's first value and an axis's stop in every state");
@@ -567,31 +288,31 @@ impl Core {
     /// with it: while the machine is out of control and while exchanges fail a device takes
     /// only what its driver accepts without an exchange.
     pub fn takes_now(&self, target: TargetId, value: Value) -> Result<(), Reason> {
-        let Binding { owner, local } = self.targets[usize::from(target)].binding;
-        let Owner::Device(device) = owner else {
+        let of = &self.targets[usize::from(target)];
+        let Owner::Device { slot, local } = of.owner else {
             return Ok(());
         };
         let Some(why) = self.not_reached else {
             return Ok(());
         };
-        let value = self.to_device(target, value)?;
-        match self.devices[device].device.accepts_without_exchange(local, &value) {
+        let value = of.to_device(value)?;
+        match self.devices[slot].device.accepts_without_exchange(local, &value) {
             true => Ok(()),
             false => Err(Reason::DevicesNotReached(why)),
         }
     }
 
     /// Writes a value to a target's owner: a device's driver, or the reading itself. A value
-    /// [`to_device`](Self::to_device) rejects doesn't reach the owner, and an axis's command
-    /// reaches it as [`as_the_axis_takes_it`](Self::as_the_axis_takes_it) gives it.
+    /// [`Target::to_device`] rejects doesn't reach the owner, and an axis's command reaches it
+    /// as [`AxisRecord::takes`](super::target::AxisRecord::takes) gives it.
     pub fn write(&mut self, target: TargetId, value: Value) -> Result<(), Reason> {
-        let value = self.to_device(target, value)?;
-        let value = match value {
-            Value::AxisCommand(command) => match self.as_the_axis_takes_it(target, command)? {
+        let of = &mut self.targets[usize::from(target)];
+        let value = match (of.to_device(value)?, &mut of.axis) {
+            (Value::AxisCommand(command), Some(axis)) => match axis.takes(command, self.slows_down_within)? {
                 Some(taken) => Value::AxisCommand(taken),
                 None => return Ok(()),
             },
-            other => other,
+            (other, _) => other,
         };
         self.hand_over(target, value)
     }
@@ -604,12 +325,11 @@ impl Core {
             }
             _ => None,
         };
-        // In the device's values, as the command is by now.
-        let by_starts_at = self.axis_of_device(target).map(|axis| axis.move_by_starts_at());
-        let Binding { owner, local } = self.targets[usize::from(target)].binding;
-        match owner {
-            Owner::Device(device) => {
-                let slot = &mut self.devices[device];
+        let of = &self.targets[usize::from(target)];
+        let by_starts_at = of.axis.as_ref().map(|axis| axis.move_by_starts_at());
+        match of.owner {
+            Owner::Device { slot: index, local } => {
+                let slot = &mut self.devices[index];
                 let mut io = DeviceIo {
                     period: self.period,
                     decoding: false,
@@ -618,28 +338,18 @@ impl Core {
                     sdo: SdoAccess {
                         mail: &mut self.mail,
                         pending: &mut slot.sdo_pending,
-                        slot: device as u16,
+                        slot: index as u16,
                         position: slot.position,
                     },
                     move_rates,
                 };
                 slot.device.apply(local, value, &mut io)?;
                 // In the drive's units by now: whole numbers.
-                if let Ok(command) = drive_command(value) {
-                    let of = &mut self.targets[usize::from(target)];
-                    of.end = match command {
-                        AxisCommand::MoveTo { position, .. } => Some(position),
-                        AxisCommand::MoveBy { distance } => {
-                            by_starts_at.and_then(|from| from.checked_add(distance))
-                        }
-                        // A held move still ends where it was going.
-                        AxisCommand::Hold | AxisCommand::Resume => of.end,
-                        _ => None,
-                    };
-                    of.braking = match command {
-                        AxisCommand::Stop => Some(of.braking.unwrap_or(Braking::BEGUN)),
-                        _ => None,
-                    };
+                if let Ok(command) = drive_command(value)
+                    && let Some(axis) = &mut self.targets[usize::from(target)].axis
+                    && let Some(by_starts_at) = by_starts_at
+                {
+                    axis.took(command, by_starts_at);
                 }
                 Ok(())
             }
@@ -702,7 +412,7 @@ impl Io {
     /// `on_command` function is asked before the cycle looks whether the axis takes a move by a
     /// distance at all.
     pub fn move_end(&self, axis: Axis, command: AxisCommand) -> Option<f64> {
-        self.core.borrow().move_end(axis.0, command)
+        self.core.borrow().targets[usize::from(axis.0)].axis.as_ref()?.move_end(command)
     }
 
     /// The target's value, and whether it is known: its own state, or carried by this period's
@@ -710,8 +420,8 @@ impl Io {
     pub(super) fn value(&self, target: TargetId) -> (Value, bool) {
         let core = self.core.borrow();
         let of = &core.targets[usize::from(target)];
-        let known = of.always_known || of.reading.fresh_at == Some(core.period);
-        (core.shown(target), known)
+        let known = of.is_always_known() || of.reading.fresh_at == Some(core.period);
+        (of.shown(), known)
     }
 
     pub(super) fn write(&self, target: TargetId, value: Value) -> Result<(), Reason> {
@@ -779,8 +489,9 @@ impl Read for Axis {
     type Reading = Option<AxisReading<f64>>;
     fn read(self, io: &Io) -> Option<AxisReading<f64>> {
         let (_, known) = io.value(self.0);
-        let reading = io.core.borrow().axis(self.0);
-        reading.filter(|_| known)
+        let core = io.core.borrow();
+        let axis = core.targets[usize::from(self.0)].axis.as_ref();
+        axis.filter(|_| known).map(|axis| axis.shown())
     }
 }
 

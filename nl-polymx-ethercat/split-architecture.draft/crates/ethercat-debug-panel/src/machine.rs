@@ -2,8 +2,8 @@
 
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{
-    Commands, DescribeRequest, Description, FollowRequest, HelloRequest, ObjectReply, ObjectRequest,
-    ObjectWrite, Outcomes, Readings, TargetNames, TargetValue, Told, Welcome,
+    Commands, DescribeRequest, Description, DeviceReply, FollowRequest, HelloRequest, ObjectRequest,
+    ObjectWrite, Outcome, Readings, TargetNames, TargetValue, Told, Welcome,
 };
 use ethercat_grpc::{VERSION_KEY, version};
 use std::time::Duration;
@@ -67,7 +67,7 @@ impl Machine {
     }
 
     /// One group of commands. Answered at its outcome.
-    pub async fn command(&self, commands: Vec<TargetValue>) -> Result<Outcomes, Status> {
+    pub async fn command(&self, commands: Vec<TargetValue>) -> Result<Outcome, Status> {
         let given = Machine::versioned(Commands { commands });
         Ok(self.client.clone().command(given).await?.into_inner())
     }
@@ -88,11 +88,11 @@ impl Machine {
         Ok(self.client.clone().follow(asked).await?.into_inner())
     }
 
-    pub async fn read_object(&self, object: ObjectRequest) -> Result<ObjectReply, Status> {
+    pub async fn read_object(&self, object: ObjectRequest) -> Result<DeviceReply, Status> {
         Ok(self.client.clone().read_object(Machine::timed(object)).await?.into_inner())
     }
 
-    pub async fn write_object(&self, write: ObjectWrite) -> Result<ObjectReply, Status> {
+    pub async fn write_object(&self, write: ObjectWrite) -> Result<DeviceReply, Status> {
         Ok(self.client.clone().write_object(Machine::versioned(write)).await?.into_inner())
     }
 }

@@ -18,7 +18,7 @@ pub use light_lift::{LIGHT_LIFT, light_lift};
 use light_lift::LIGHT_LIFT_SECOND_HIGHER_BY;
 
 use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
-use ethercat_devices_iolink::{Ilr1040, Ilr1040ByProfile};
+use ethercat_devices_iolink::Ilr1040;
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory};
 use ethercat_machine_file::{Families, FunctionBlockTypes};
@@ -31,7 +31,7 @@ pub fn families() -> Families {
     Families::new()
         .family(Terminals)
         .family(Ek1960Factory)
-        .family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(Ilr1040ByProfile))
+        .family(El6224Factory::new().with_sensor(Ilr1040))
         .family(EcomodulFactory)
         .family(Ix7nhFactory)
 }

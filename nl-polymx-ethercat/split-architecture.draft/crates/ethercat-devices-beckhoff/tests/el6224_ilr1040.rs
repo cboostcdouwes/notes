@@ -3,9 +3,8 @@
 //! a failed exchange, and a sensor model defined here rather than in any crate.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
-use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
 use ethercat_devices_iolink::{
-    Ilr1040, Ilr1040ByProfile, IoLinkSensor, PortSettings, Signal, SignalKind, SimIlr1040,
+    Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimDistance, SimIlr1040,
     SimIoLinkSensor, SimulatedSensor, pd_octets,
 };
 use ethercat_port::{Origin, Value};
@@ -20,7 +19,6 @@ use std::time::Duration;
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 const DISTANCE: &str = include_str!("machines/distance.toml");
-const TWO_MODELS: &str = include_str!("machines/distance_two_models.toml");
 const MASTER: u16 = 1;
 /// The machine file's signals, by port.
 const SIGNALS: [&str; 3] = ["DistanceA", "DistanceB", "DistanceC"];
@@ -56,11 +54,15 @@ fn master<R>(rig: &Rig, f: impl FnOnce(&mut SimEl6224) -> R) -> R {
     rig.sim.with_device::<SimEl6224, _>(MASTER, f)
 }
 
-fn set_sensor(rig: &Rig, port: usize, distance: i32, status: u8) {
+fn set_sensor(rig: &Rig, port: usize, millimeters: i32, quality: u8) {
+    measure(rig, port, SimDistance::Millimeters(millimeters), quality);
+}
+
+fn measure(rig: &Rig, port: usize, distance: SimDistance, quality: u8) {
     master(rig, |master| {
         let sensor = master.sensor::<SimIlr1040>(port);
         sensor.distance = distance;
-        sensor.status = status;
+        sensor.quality = quality;
     });
 }
 
@@ -97,11 +99,6 @@ fn without_port_2() -> String {
     before.to_owned()
 }
 
-/// The status byte of an ILR1040 reporting this quality in bits 2-3.
-fn quality_bits(quality: u8) -> u8 {
-    quality << 2
-}
-
 /// Starts `machine` on the coupler and `master` and returns the error, with the simulated ring it
 /// would have run on.
 fn refused(machine: &str, master: SimEl6224, families: &Families) -> (StartError, SimHandle) {
@@ -125,7 +122,7 @@ fn refused_before_the_bus(machine: &str) {
 fn each_populated_port_reads_its_own_sensors_distance_and_quality() {
     let mut rig = started();
     for (port, _) in SIGNALS.iter().enumerate() {
-        set_sensor(&rig, port, 1000 + port as i32, quality_bits(port as u8 + 1));
+        set_sensor(&rig, port, 1000 + port as i32, port as u8 + 1);
     }
     rig.step();
     for (port, name) in SIGNALS.iter().enumerate() {
@@ -133,31 +130,6 @@ fn each_populated_port_reads_its_own_sensors_distance_and_quality() {
         assert_eq!(number(&rig, QUALITIES[port]), port as i32 + 1, "{name}");
         assert_eq!(rig.reading(name).fresh_at, rig.state.as_ref().map(|s| s.period));
     }
-}
-
-#[test]
-fn one_master_takes_an_ilr1040_by_either_model_and_both_read_one_distance_alike() {
-    let families = Families::new()
-        .family(Terminals)
-        .family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(Ilr1040ByProfile));
-    let sensors = vec![Ilr1040.simulated(), Ilr1040ByProfile.simulated()];
-    let mut rig = Rig::new(config(TWO_MODELS, &families), ring_with(SimEl6224::new(sensors)));
-    rig.step();
-
-    // The same count from both sensors, with a scale octet of 0 from the profile's.
-    let distance = 1234;
-    master(&rig, |master| {
-        master.sensor::<SimIlr1040>(0).distance = distance;
-        master.sensor::<SimProfileSensor>(1).channels[0].measured = Measured::Value(distance.into());
-    });
-    rig.step();
-    for name in ["DistanceA", "DistanceB"] {
-        assert_eq!(measurement(&rig, name), Some(distance.into()), "{name}");
-        assert!(!level(&rig, &format!("{name}.out_of_operation")), "{name}");
-    }
-    // What only the profile's model tells.
-    assert!(rig.port.description.target("DistanceA.below_range").is_none());
-    assert!(!level(&rig, "DistanceB.below_range"));
 }
 
 #[test]
@@ -178,12 +150,12 @@ fn a_sensors_further_signal_and_its_condition_are_named_after_it_and_described_a
 fn a_distance_with_a_scale_in_its_signals_table_reads_as_a_decimal_in_that_unit() {
     let first = "device = 1\nkind = \"decimal\"\nport = 0\n";
     assert!(DISTANCE.contains(first));
-    // Ten of the sensor's counts to the centimetre.
+    // Ten of the sensor's millimeters to the centimeter.
     let in_cm = format!("{first}unit = \"cm\"\nscale = {{ device = 10 }}\n");
     let machine = DISTANCE.replace(first, &in_cm);
     let mut rig = Rig::new(config(&machine, &families()), ring_with(ilr1040s(3)));
     for port in 0..2 {
-        set_sensor(&rig, port, 1234, quality_bits(1));
+        set_sensor(&rig, port, 1234, 1);
     }
     rig.step();
     assert_eq!(measurement(&rig, SIGNALS[0]), Some(123.4));
@@ -197,13 +169,13 @@ fn a_distance_with_a_scale_in_its_signals_table_reads_as_a_decimal_in_that_unit(
 fn a_port_out_of_operation_reads_no_measurement_while_the_others_keep_reading_and_comes_back() {
     let mut rig = started();
     for port in 0..3 {
-        set_sensor(&rig, port, 500, quality_bits(2));
+        set_sensor(&rig, port, 500, 2);
     }
     master(&rig, |master| master.unplug(1));
     rig.step();
     assert_eq!(measurement(&rig, "DistanceB"), None);
     assert!(rig.reading("DistanceB").fresh_at.is_some(), "the exchange carried the port");
-    set_sensor(&rig, 0, 501, quality_bits(2));
+    set_sensor(&rig, 0, 501, 2);
     rig.step();
     assert_eq!(measurement(&rig, "DistanceA"), Some(501.0));
     assert_eq!(measurement(&rig, "DistanceC"), Some(500.0));
@@ -219,11 +191,11 @@ fn a_port_out_of_operation_reads_no_measurement_while_the_others_keep_reading_an
 #[test]
 fn a_port_out_of_operation_keeps_its_last_quality_which_goes_stale() {
     let mut rig = started();
-    set_sensor(&rig, 1, 500, quality_bits(2));
+    set_sensor(&rig, 1, 500, 2);
     rig.step();
     let before = rig.reading(QUALITIES[1]);
     master(&rig, |master| master.unplug(1));
-    set_sensor(&rig, 1, 500, quality_bits(3));
+    set_sensor(&rig, 1, 500, 3);
     rig.steps(2);
     assert_eq!(rig.reading(QUALITIES[1]).value, before.value);
     assert_eq!(rig.reading(QUALITIES[1]).fresh_at, before.fresh_at);
@@ -241,35 +213,15 @@ fn a_populated_port_no_signal_reads_still_reports_out_of_operation() {
 }
 
 #[test]
-fn the_quality_reads_as_the_number_in_bits_2_and_3_of_the_status_octet() {
-    let mut rig = started();
-    for quality in 0..4u8 {
-        set_sensor(&rig, 0, 1, quality_bits(quality));
-        rig.step();
-        assert_eq!(number(&rig, QUALITIES[0]), i32::from(quality));
-    }
-}
-
-#[test]
-fn the_other_bits_of_the_status_octet_leave_the_quality_as_it_is() {
-    let mut rig = started();
-    for quality in [0, 3] {
-        set_sensor(&rig, 0, 1, quality_bits(quality) | !quality_bits(3));
-        rig.step();
-        assert_eq!(number(&rig, QUALITIES[0]), i32::from(quality));
-    }
-}
-
-#[test]
 fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
     let mut rig = started();
-    set_sensor(&rig, 0, 1, quality_bits(1));
+    set_sensor(&rig, 0, 1, 1);
     rig.step();
     rig.changes.clear();
-    set_sensor(&rig, 0, 2, quality_bits(1));
+    set_sensor(&rig, 0, 2, 1);
     rig.step();
     assert!(rig.changes.is_empty(), "{:?}", rig.changes);
-    set_sensor(&rig, 0, 2, quality_bits(2));
+    set_sensor(&rig, 0, 2, 2);
     rig.step();
     let quality = rig.port.description.target(QUALITIES[0]).unwrap();
     assert_eq!(rig.changes, [(quality, Value::Number(2))]);
@@ -278,19 +230,39 @@ fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
 #[test]
 fn a_negative_distance_reads_negative() {
     let mut rig = started();
-    set_sensor(&rig, 2, -1234, quality_bits(3));
+    set_sensor(&rig, 2, -1234, 3);
     rig.step();
     assert_eq!(measurement(&rig, "DistanceC"), Some(-1234.0));
 }
 
 #[test]
+fn a_sensor_without_a_distance_reads_none_with_its_quality_and_the_condition_of_the_side() {
+    let mut rig = started();
+    for (distance, sides) in [
+        (SimDistance::TooNear, [true, false]),
+        (SimDistance::TooFar, [false, true]),
+        (SimDistance::NoMeasurement, [false, false]),
+    ] {
+        measure(&rig, 0, distance, 2);
+        rig.step();
+        assert_eq!(measurement(&rig, SIGNALS[0]), None, "{distance:?}");
+        assert_eq!(number(&rig, QUALITIES[0]), 2, "{distance:?}");
+        let raised = ["below_range", "above_range"].map(|side| level(&rig, &format!("{}.{side}", SIGNALS[0])));
+        assert_eq!(raised, sides, "{distance:?}");
+    }
+    set_sensor(&rig, 0, -1234, 2);
+    rig.step();
+    assert_eq!(measurement(&rig, SIGNALS[0]), Some(-1234.0));
+}
+
+#[test]
 fn a_failed_exchange_leaves_the_readings_stale() {
     let mut rig = started();
-    set_sensor(&rig, 0, 700, quality_bits(2));
+    set_sensor(&rig, 0, 700, 2);
     rig.step();
     let before = rig.reading("DistanceA");
     rig.sim.set_failing(true);
-    set_sensor(&rig, 0, 800, quality_bits(0));
+    set_sensor(&rig, 0, 800, 0);
     rig.steps(3);
     assert_eq!(rig.reading("DistanceA").value, before.value);
     assert_eq!(rig.reading("DistanceA").fresh_at, before.fresh_at);
@@ -335,21 +307,6 @@ fn a_master_without_sensors_starts_whichever_process_data_it_assigns_at_power_on
         rig.step();
         assert_eq!(rig.sim.exchanges(), 1, "{at_power_on:x?}");
     }
-}
-
-#[test]
-fn a_distance_the_sensor_sends_a_substitute_value_for_is_none() {
-    let mut rig = started();
-    // The sensor's manual, page 5: below its range, above it, and no measurement data.
-    for substitute in [-2_147_483_640, 2_147_483_640, 2_147_483_644] {
-        set_sensor(&rig, 0, substitute, quality_bits(2));
-        rig.step();
-        assert_eq!(measurement(&rig, SIGNALS[0]), None, "{substitute}");
-        assert_eq!(number(&rig, QUALITIES[0]), 2);
-    }
-    set_sensor(&rig, 0, -1234, quality_bits(2));
-    rig.step();
-    assert_eq!(measurement(&rig, SIGNALS[0]), Some(-1234.0));
 }
 
 #[test]
@@ -656,7 +613,7 @@ fn mixed_ring() -> Vec<Box<dyn SimDevice>> {
 #[test]
 fn each_port_reads_the_model_fitted_to_it() {
     let mut rig = Rig::new(config(&mixed_machine(), &probe_families(PROBE)), mixed_ring());
-    set_sensor(&rig, 0, 1500, quality_bits(3));
+    set_sensor(&rig, 0, 1500, 3);
     master(&rig, |master| master.sensor::<SimProbe>(3).value = -77);
     rig.step();
     assert_eq!(measurement(&rig, "Laser"), Some(1500.0));
@@ -729,7 +686,7 @@ fn periods_with_readings_quality_changes_ports_dropping_out_and_failed_exchanges
     let mut allocations = 0;
     for period in 0..400u32 {
         let port = (period % 3) as usize;
-        set_sensor(&rig, port, period as i32 - 200, quality_bits((period % 4) as u8));
+        set_sensor(&rig, port, period as i32 - 200, (period % 4) as u8);
         match period % 50 {
             10 => master(&rig, |master| master.unplug(1)),
             20 => master(&rig, |master| master.plug(1)),
