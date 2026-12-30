@@ -32,10 +32,11 @@ pub enum Moment {
 
 /// What a device can do to itself during startup. Blocking; never available in a period.
 pub trait Startup {
-    /// Writes a line to the log, headed with the device's position and model. While the ring is
-    /// not whole a set-up that fails is tried again and again, and with each a driver begins
-    /// anew: a line it wrote in the try before is left out.
-    fn log(&mut self, level: log::Level, line: std::fmt::Arguments);
+    /// Writes a line to the log. It is written within the span `device`, which holds the
+    /// device's position and model: the line need not name them. While the ring is not whole a
+    /// set-up that fails is tried again and again, and with each a driver begins anew: a line it
+    /// wrote in the try before is left out.
+    fn log(&mut self, level: tracing::Level, line: std::fmt::Arguments);
     fn identity(&self) -> &Identity;
     fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError>;

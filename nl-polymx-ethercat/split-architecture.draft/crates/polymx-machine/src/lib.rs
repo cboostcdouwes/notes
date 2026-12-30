@@ -114,7 +114,8 @@ const SLED_ENCODER_OUTPUT_PULSES: i64 = 1024;
 
 /// What the sled and the lights offer of what their drives can do: moves. A speed or a torque a
 /// drive follows is held to no travel, and 0.0.5 gives its axes moves only.
-pub const MOVES_ONLY: [AxisFeature; 1] = [AxisFeature::Positioning];
+pub const SLED_FEATURES: [AxisFeature; 2] = [AxisFeature::Positioning, AxisFeature::Hold];
+pub const LIGHTS_FEATURES: [AxisFeature; 1] = [AxisFeature::Positioning];
 
 /// What a `Disable` of a light does while the light moves: 0.0.5 refuses it. The drive cuts
 /// the power at once and nothing brakes the light, and without an encoder the commanded
@@ -125,9 +126,9 @@ fn lights_disable_while_moving() -> Result<Value, String> {
     Value::try_from(LIGHTS_DISABLE_WHILE_MOVING).map_err(|error| error.to_string())
 }
 
-/// `MOVES_ONLY` as the machine file's `features`.
-fn moves_only() -> Result<Value, String> {
-    Value::try_from(MOVES_ONLY).map_err(|error| error.to_string())
+/// Features as the machine file's `features`.
+fn features(of: &[AxisFeature]) -> Result<Value, String> {
+    Value::try_from(of).map_err(|error| error.to_string())
 }
 
 /// The sled drive's table from 0.0.5's `axis.toml`.
@@ -223,7 +224,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let window = stated(um(integer(axis, "pos_window_uu")?), "pos_window_uu")?;
     Ok(vec![
         ("unit", AXIS_UNIT.into()),
-        ("features", moves_only()?),
+        ("features", features(&SLED_FEATURES)?),
         ("scale", scale(uu_per_mm, um_per_mm)),
         (
             "limits",
@@ -257,7 +258,7 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let per_revolution = integer(lift, "increments_per_revolution")?;
     Ok(vec![
         ("unit", AXIS_UNIT.into()),
-        ("features", moves_only()?),
+        ("features", features(&LIGHTS_FEATURES)?),
         ("scale", scale(-per_revolution, integer(lift, "um_per_revolution")?)),
         (
             "limits",

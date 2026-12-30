@@ -39,13 +39,13 @@ group = "Safety"
 [signal.SafetyReset]
 device = 1
 channel = 0
-kind = "digital_out"
+kind = "digital"
 output = true
 
 [signal.SafetyAck]
 device = 1
 channel = 7
-kind = "digital_out"
+kind = "digital"
 output = true
 
 [signal.FB_EStop_S11]

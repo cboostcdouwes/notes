@@ -1,11 +1,10 @@
 //! Function blocks every machine can use, as plain functions that add to a configuration.
 
 use crate::{
-    Axis, AxisReading, Config, DecimalOutput, Input, Io, NumberOutput, Output, Refusal, Virtual,
-    VirtualDecimal, VirtualNumber,
+    Axis, AxisReading, Config, Input, Io, Output, Refusal,
 };
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
+    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
     TargetKind, Value, axis_part,
 };
 use std::ops::RangeInclusive;
@@ -13,13 +12,13 @@ use std::time::Duration;
 
 /// At most one of the member outputs is on at a time: a command that switches a member on while
 /// another is on is refused. Switching from one member to another takes two commands: the first
-/// off, then the other on. The start refuses a [`fallback`] that switches a member on.
+/// off, then the other on. It checks clients' commands only: a [`fallback`] that switches a
+/// member on does so while another is on.
 pub fn mutually_exclusive(config: &mut Config, name: &str, members: &[&str]) {
     if members.len() < 2 {
         config.problem(format_args!("{name}: needs at least two members"));
     }
     let members: Vec<Output> = members.iter().map(|member| config.output(member)).collect();
-    config.never_on_together(&members, name);
     config.on_command(name, move |io, command| {
         let switches_member_on = command.value == Value::Digital(true)
             && members.iter().any(|member| member.id() == command.target);
@@ -58,13 +57,13 @@ pub fn held_guard(
     name: &str,
     require: &[(&str, bool)],
     refuse: &[&str],
-) -> Virtual {
+) -> Output {
     let require: Vec<(Requirement, bool)> = require
         .iter()
         .map(|(signal, level)| {
             let found = config.targets().iter().find(|target| target.name == *signal);
-            let requirement = match found.map(|target| target.kind) {
-                Some(TargetKind::DigitalOut) => Requirement::Output(config.output(signal)),
+            let requirement = match found.map(|target| target.writable) {
+                Some(true) => Requirement::Output(config.output(signal)),
                 _ => Requirement::Input(config.input(signal)),
             };
             (requirement, *level)
@@ -151,7 +150,7 @@ pub fn collision_protection(
     partly_under: RangeInclusive<f64>,
     lowers: &str,
     confirms_clear: &str,
-) -> Virtual {
+) -> Output {
     if partly_under.is_empty() {
         config.problem(format_args!(
             "{name}: partly under the actuator from {} to {}: it ends before it starts",
@@ -219,11 +218,11 @@ pub const MOVE_PROFILE_CHANGES: usize = 2;
 struct MoveProfileSignals {
     moved: Axis,
     /// The axis's [`axis_part::MOVE_SPEED`].
-    move_speed: DecimalOutput,
-    count: VirtualNumber,
-    at: [VirtualDecimal; MOVE_PROFILE_CHANGES],
-    speed: [VirtualDecimal; MOVE_PROFILE_CHANGES],
-    failed: Virtual,
+    move_speed: Output<f64>,
+    count: Output<i32>,
+    at: [Output<f64>; MOVE_PROFILE_CHANGES],
+    speed: [Output<f64>; MOVE_PROFILE_CHANGES],
+    failed: Output,
 }
 
 /// The move with speed changes that is under way.
@@ -248,9 +247,7 @@ struct ProfiledMove {
 /// change starts the ramp to its speed; the speed is reached later. When the move ends the
 /// setting holds again what it held when the move was given.
 ///
-/// The start refuses the block on an axis that does not offer moves, and on a rotary axis:
-/// the block tells a change as passed by comparing positions, and the replacement, given
-/// without a direction, would choose its way round anew.
+/// It goes by the order of a travel and works on no rotary axis; the start does not check this.
 ///
 /// What a client writes and reads, each a virtual signal, in the axis's unit:
 /// - `name.at_1`, `name.speed_1`, `name.at_2`, `name.speed_2`: the changes, in the order the
@@ -276,8 +273,6 @@ struct ProfiledMove {
 /// the axis goes on at the speed of the last one it braked past.
 pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     let moved = config.axis(axis);
-    config.will_use(moved, AxisFeature::Positioning, name);
-    config.will_go_by_travel_order(moved, name);
     // In the axis's unit, with decimals, as the axis's own positions and speeds are.
     let mut of_the_axis = |part: String, quantity: Quantity| {
         let signal = config.virtual_signal(&format!("{name}.{part}"), 0.0).client_writable();
@@ -472,7 +467,7 @@ impl MoveProfileSignals {
                     if armed > 0 && moving {
                         return Err(under_way);
                     }
-                    if let Value::Decimal(given) = value {
+                    if let Value::Decimal(Some(given)) = value {
                         *written = Some(given);
                     }
                     return Ok(());
@@ -562,7 +557,8 @@ pub enum FallbackTo {
 /// commands them.
 ///
 /// It has the last word over the blocks added before it, and none over a block added after it:
-/// add it last.
+/// add it last. The start does not check the fallbacks: an output whose fallback is outside its
+/// limits keeps what it has.
 pub fn fallback(
     config: &mut Config,
     name: &str,
@@ -575,42 +571,34 @@ pub fn fallback(
 
     enum Held {
         Level(Output, Option<bool>),
-        Number(NumberOutput, Option<i32>),
-        Decimal(DecimalOutput, Option<f64>),
+        Number(Output<i32>, Option<i32>),
+        Decimal(Output<f64>, Option<f64>),
     }
     let mut held = Vec::new();
     let mut supervised = Vec::new();
     for (output, to) in outputs {
         let declared = config.targets().iter().find(|target| target.name == *output);
-        match (declared.map(|target| target.kind), *to) {
-            (Some(TargetKind::DigitalOut), FallbackTo::Level(_) | FallbackTo::Hold) => {
+        match (declared.filter(|target| target.writable).map(|target| target.kind), *to) {
+            (Some(TargetKind::Digital), FallbackTo::Level(_) | FallbackTo::Hold) => {
                 let level = match to {
                     FallbackTo::Level(level) => Some(*level),
                     _ => None,
                 };
                 let output = config.output(output);
-                if level == Some(true) {
-                    config.will_switch_on(output, name);
-                }
                 supervised.push(output.id());
                 held.push(Held::Level(output, level));
             }
-            (Some(TargetKind::NumberOut), FallbackTo::Number(_) | FallbackTo::Hold) => {
+            (Some(TargetKind::Number), FallbackTo::Number(_) | FallbackTo::Hold) => {
                 let number = match to {
                     FallbackTo::Number(number) => Some(*number),
                     _ => None,
                 };
-                let named = *output;
-                let output = config.number_output(named);
-                if let Some(number) = number {
-                    let outside = format!("{name}: the fallback of {named}, {number}, is outside its limits");
-                    config.will_set(output, number, outside);
-                }
+                let output = config.number_output(output);
                 supervised.push(output.id());
                 held.push(Held::Number(output, number));
             }
             (
-                Some(TargetKind::DecimalOut),
+                Some(TargetKind::Decimal),
                 FallbackTo::Decimal(_) | FallbackTo::Number(_) | FallbackTo::Hold,
             ) => {
                 let value = match *to {
@@ -618,12 +606,7 @@ pub fn fallback(
                     FallbackTo::Number(whole) => Some(whole.into()),
                     _ => None,
                 };
-                let named = *output;
-                let output = config.decimal_output(named);
-                if let Some(value) = value {
-                    let outside = format!("{name}: the fallback of {named}, {value}, is outside its limits");
-                    config.will_set(output, value, outside);
-                }
+                let output = config.decimal_output(output);
                 supervised.push(output.id());
                 held.push(Held::Decimal(output, value));
             }
@@ -631,6 +614,9 @@ pub fn fallback(
                 "{name}: {output} is a {} and cannot fall back to {to:?}",
                 kind.name()
             )),
+            (None, _) if declared.is_some() => {
+                config.problem(format_args!("{name}: {output} is read-only and has no fallback"));
+            }
             // The handle's own problem names the missing output.
             (None, _) => drop(config.target(output)),
         }
@@ -666,8 +652,7 @@ pub fn fallback(
             for output in &held {
                 match *output {
                     Held::Level(output, Some(level)) => io.set(output, level),
-                    // The start checked the number against the output's limits; what is left
-                    // to refuse it is the device, which then keeps what it has.
+                    // An output keeps what it has where a number is outside its limits.
                     Held::Number(output, Some(number)) => drop(io.set(output, number)),
                     Held::Decimal(output, Some(value)) => drop(io.set(output, value)),
                     Held::Level(_, None) | Held::Number(_, None) | Held::Decimal(_, None) => {}

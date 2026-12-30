@@ -3,6 +3,7 @@
 
 use crate::control_losses::log_control_losses;
 use crate::missed_deadlines::log_missed_deadlines;
+use crate::written_log::write_log;
 use crate::{Arguments, SimulatedRing};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients};
@@ -33,6 +34,8 @@ pub enum RunError {
         what: &'static str,
         error: std::io::Error,
     },
+    #[error("which lines the log holds, in `RUST_LOG`: {0}")]
+    LogFilter(#[from] tracing_subscriber::filter::FromEnvError),
     #[error("{0}")]
     Serving(#[from] ServeError),
     #[error("the realtime part or the front end ended without being asked to")]
@@ -48,23 +51,6 @@ impl std::fmt::Debug for RunError {
 
 fn io(what: &'static str) -> impl FnOnce(std::io::Error) -> RunError {
     move |error| RunError::Io { what, error }
-}
-
-/// Prints what the realtime part logs, such as the devices it leaves in PRE-OP.
-struct PrintedLog;
-
-impl log::Log for PrintedLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Info
-    }
-
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            eprintln!("{}: {}", record.level(), record.args());
-        }
-    }
-
-    fn flush(&self) {}
 }
 
 /// Whether this build can run on a real ring.
@@ -134,10 +120,7 @@ pub fn run(
     extra_services: impl FnOnce(&Clients) -> ExtraServices,
     simulated: SimulatedRing,
 ) -> Result<(), RunError> {
-    // Fails only when a logger is installed already, which then prints instead.
-    if log::set_logger(&PrintedLog).is_ok() {
-        log::set_max_level(log::LevelFilter::Info);
-    }
+    write_log()?;
     if arguments.check {
         return Ok(check(config)?);
     }

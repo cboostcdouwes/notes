@@ -91,9 +91,11 @@ class Rejected(MachineError):
         #: A reason of the interface's `Reason`, or of its `AxisRefusal`, as its word.
         self.reason = _word(pb.Reason, rejection.reason) if why == "reason" else None
         self.axis = _word(pb.AxisRefusal, rejection.axis) if why == "axis" else None
+        #: What keeps commands from the devices now, as the word of the interface's `NotReached`.
+        self.not_reached = _word(pb.NotReached, rejection.not_reached) if why == "not_reached" else None
         #: A reason of the target's device alone.
         self.device = rejection.device if why == "device" else None
-        said = self.why or self.reason or self.axis or self.device
+        said = self.why or self.reason or self.axis or self.not_reached or self.device
         by = f" by {self.function_block}" if self.function_block else ""
         super().__init__(f"the command to {target} was rejected{by}: {said}")
 
@@ -109,8 +111,8 @@ class SafetyBlock:
 @dataclass(frozen=True)
 class Reading:
     target: str
-    #: A level is a bool, a whole number an int, a value with decimals a float, a measurement a
-    #: float or None while the sensor has none, an axis its state as a word, a safety block a
+    #: A level is a bool, a whole number an int, a value with decimals a float or None while
+    #: a sensor has no measurement, an axis its state as a word, a safety block a
     #: `SafetyBlock`.
     value: object
     #: The cycle of the last valid exchange that carried the value. None: it never was read,
@@ -144,7 +146,7 @@ def _plain(value: pb.Value) -> object:
     if which is None:
         return None
     held = getattr(value, which)
-    if which == "measurement":
+    if which == "decimal":
         return held.value if held.HasField("value") else None
     if which == "axis":
         return _word(pb.AxisState, held)
@@ -164,8 +166,8 @@ def _value(value: object, target: pb.Target) -> pb.Value:
     if isinstance(value, bool):
         return pb.Value(digital=value)
     if isinstance(value, (int, float)):
-        if target.kind == pb.KIND_DECIMAL_OUT:
-            return pb.Value(decimal=float(value))
+        if target.kind == pb.KIND_DECIMAL:
+            return pb.Value(decimal=pb.Decimal(value=float(value)))
         if isinstance(value, float) and not value.is_integer():
             raise NotWhole(f"{target.name} takes whole numbers, and {value!r} is none")
         return pb.Value(number=int(value))

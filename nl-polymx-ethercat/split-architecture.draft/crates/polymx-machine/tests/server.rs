@@ -78,6 +78,43 @@ fn a_file_that_cannot_be_read_ends_with_a_failure() {
     assert!(!checked("unreadable", "machine = ").success());
 }
 
+#[test]
+fn a_log_filter_that_cannot_be_read_ends_with_a_failure() {
+    let file = written("log_filter", &machine_file());
+    let filtered = |lines: &str| {
+        let mut check = Command::new(SERVER);
+        check.arg(&file).arg("--check").env("RUST_LOG", lines).stderr(Stdio::null());
+        check.status().unwrap().success()
+    };
+    assert!(filtered("warn"));
+    assert!(!filtered("[device"));
+}
+
+#[test]
+fn the_log_can_be_narrowed_to_the_lines_of_one_device() {
+    let file: toml::Table = machine_file().parse().unwrap();
+    let devices = file["device"].as_array().unwrap();
+    // The safety controller lists its mapping at every start, and the sled's drive writes lines too.
+    let safety = devices.iter().find(|device| device["model"].as_str() == Some("EK1960-0000")).unwrap();
+    let position = &safety["position"];
+    let mut server = Command::new(SERVER)
+        .arg(written("one_device", &machine_file()))
+        .args(["--sim", "--address", "127.0.0.1:0"])
+        .env("RUST_LOG", format!("off,[device{{position={position}}}]=info"))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The server prints its address once the ring is up.
+    BufReader::new(server.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
+    server.kill().unwrap();
+    let written = server.wait_with_output().unwrap().stderr;
+    let written = String::from_utf8(written).unwrap();
+    assert!(!written.is_empty());
+    let of_the_device = format!("position={position} ");
+    assert!(written.lines().all(|line| line.contains(&of_the_device)), "{written}");
+}
+
 /// The server on the simulated ring, and a client of it.
 struct Served {
     server: Child,

@@ -3,7 +3,7 @@
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, start};
 use ethercat_port::{
-    BusState, Capacities, Description, FunctionInfo, Origin, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
+    Capacities, Description, FunctionInfo, Origin, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
     Value, bus_target,
 };
 use std::sync::Arc;
@@ -21,7 +21,8 @@ const ABSTRACTIONS: TargetId = 4;
 fn target(name: &str, part_of: Option<TargetId>) -> TargetInfo {
     TargetInfo {
         name: name.into(),
-        kind: TargetKind::DigitalIn,
+        kind: TargetKind::Digital,
+        writable: false,
         origin: Origin::Wired,
         device: None,
         features: vec![],
@@ -72,7 +73,7 @@ fn clients_with_blocks(targets: Vec<TargetInfo>, blocks: &[&str], abstractions: 
     let initial = State {
         period: 0,
         at: Instant::now(),
-        bus: BusState::default(),
+        control_loss: None,
         readings: vec![reading; targets.len()].into(),
     };
     let description = Description {

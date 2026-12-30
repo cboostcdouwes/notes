@@ -45,6 +45,10 @@ impl<B: Bus> RingRestore<B> {
     /// that was asked for. A set-up brings the bus back, and every device's driver begins anew.
     pub fn take_answer(&mut self, at: Instant, bus: &mut Option<B>, core: &mut Core) {
         let Some(answer) = self.mail.answer() else {
+            // Nobody else can make the ring whole, and the machine is out of control or about to
+            // be. The panic ends the process, so that its supervisor starts the server again.
+            let gone = self.under_way && self.mail.abandoned();
+            assert!(!gone, "the mailbox thread ended while the ring was looked at or set up");
             return;
         };
         self.under_way = false;
@@ -66,8 +70,8 @@ impl<B: Bus> RingRestore<B> {
     }
 
     /// After that period's exchange: asks for the next look or set-up where the frame came back
-    /// and the ring is not whole. A set-up needs control of the machine to be `lost`, and takes
-    /// the bus along.
+    /// and the ring is not whole. A set-up needs control of the machine to be `lost` and every
+    /// axis to have braked, since it takes the power off the drives; it takes the bus along.
     pub fn after_exchange(
         &mut self,
         at: Instant,
@@ -88,7 +92,7 @@ impl<B: Bus> RingRestore<B> {
         let paused = |since: Instant| at.saturating_duration_since(since) >= LOOKS_APART;
         let task = if self.under_way {
             return;
-        } else if self.looks_with_everyone >= LOOKS_BEFORE_A_SET_UP && lost {
+        } else if self.looks_with_everyone >= LOOKS_BEFORE_A_SET_UP && lost && !core.brakes_an_axis() {
             RingTask::SetUp(bus.take())
         } else if self.answered.is_none_or(paused) {
             let answering = std::mem::take(&mut self.answering);

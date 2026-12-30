@@ -4,7 +4,7 @@
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Client, ClientLimits, Clients, Message, NotGiven, StartError, start};
 use ethercat_port::{
-    BusState, Capacities, CycleEnd, Description, Origin, Outcome, Port, Reading, Reason, State, TargetId,
+    Capacities, CycleEnd, Description, Origin, Outcome, Port, Reading, Reason, State, TargetId,
     TargetInfo, TargetKind, Value,
 };
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -15,10 +15,11 @@ const ON: Value = Value::Digital(true);
 const OFF: Value = Value::Digital(false);
 const INPUT: TargetId = 0;
 
-fn level(name: &str, kind: TargetKind) -> TargetInfo {
+fn level(name: &str, writable: bool) -> TargetInfo {
     TargetInfo {
         name: name.into(),
-        kind,
+        kind: TargetKind::Digital,
+        writable,
         origin: Origin::Wired,
         device: None,
         features: vec![],
@@ -50,7 +51,7 @@ fn machine_first_read_at(fresh_at: Option<u64>, targets: Vec<TargetInfo>) -> (Po
     let initial = State {
         period: 0,
         at: Instant::now(),
-        bus: BusState::default(),
+        control_loss: None,
         readings: readings.into(),
     };
     let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
@@ -63,7 +64,7 @@ fn one_input() -> (Port, CycleEnd) {
 }
 
 fn one_input_first_read_at(fresh_at: Option<u64>) -> (Port, CycleEnd) {
-    machine_first_read_at(fresh_at, vec![level("Input", TargetKind::DigitalIn)])
+    machine_first_read_at(fresh_at, vec![level("Input", false)])
 }
 
 fn publish(cycle: &mut CycleEnd, period: u64) {
@@ -177,7 +178,7 @@ async fn a_command_that_finds_no_room_is_not_given_also_when_the_cycle_publishes
 
 #[test]
 fn an_abstraction_with_the_name_of_another_target_is_reported_at_the_start() {
-    let (port, _cycle) = machine_of(vec![level("Pair", TargetKind::DigitalOut), level("Other", TargetKind::DigitalOut)]);
+    let (port, _cycle) = machine_of(vec![level("Pair", true), level("Other", true)]);
     let pair = Pair { at_work: Mutex::new(channel().0), go_on: Mutex::new(channel().1) };
     let started = start(port, vec![Box::new(pair)], ClientLimits::default());
     assert!(matches!(started, Err(StartError::NameTaken(_))));
@@ -197,7 +198,7 @@ struct Pair {
 
 impl FrontTarget for Pair {
     fn info(&self, _machine: &Description) -> TargetInfo {
-        level("Pair", TargetKind::DigitalOut)
+        level("Pair", true)
     }
 
     fn commands(
@@ -247,7 +248,7 @@ async fn with_the_pump_at_work(cycle_of: fn() -> (Port, CycleEnd)) -> (Clients, 
 }
 
 fn two_outputs() -> (Port, CycleEnd) {
-    machine_of(OUTPUTS.map(|_| level("Output", TargetKind::DigitalOut)).into())
+    machine_of(OUTPUTS.map(|_| level("Output", true)).into())
 }
 
 /// The client's next messages, as many as asked for, or a panic when one does not come.

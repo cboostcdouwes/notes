@@ -567,3 +567,63 @@ the output on; a client commanded it about every 0.2 s while the cable was out.
   pauses of the server are the only test of a short disturbance on a real ring.
 - The output's LED went off at each pull and stayed off for the 5 s after each short outage (seen by the user). How soon the terminal
   let go of it was not measured.
+
+## 2026-12-30, an hour undisturbed
+
+The same setup at 1 ms, the last 5 minutes with one busy loop per core; other work, builds among it, ran on the PC throughout. No loss of
+control was logged. The cycle missed 8 deadlines of 3.6 million; the longest delay was a wake-up 4.2 ms late, far below the limit of 80 ms.
+
+## 2026-12-30, frames dropped by the kernel for short times
+
+The draft with both steps of `failure-fallback.md`; EK1100 and EL2008, output held on. `bench-frame-drop/drop_frames.sh` in the notes had the
+kernel drop every sent frame while the link stayed up, 5 times for each stated time. The real drops were longer by the time `tc` takes,
+which was not measured. "Silent" is the time between two frames that came back.
+
+| Stated drop | Silent at 1 ms | Lost control at 1 ms | Silent at 10 ms | Lost control at 10 ms |
+|---|---|---|---|---|
+| 20 ms | 61 ms | 0 of 5 | 40 to 70 ms | 0 of 5 |
+| 50 ms | 91 ms | 5 of 5 | 70 to 100 ms | 4 of 5 |
+| 60 to 75 ms | 91 to 151 ms | 15 of 15 | 100 ms | 15 of 15 |
+| 85 and 100 ms | 121 to 151 ms | 10 of 10 | 130 to 160 ms | 10 of 10 |
+| 300 ms | 332 to 362 ms | 5 of 5 | 341 ms | 5 of 5 |
+
+- **The silence goes up in steps of 30 ms**, since the cycle waits that long for each lost frame before it sends the next. Two lost frames
+  in a row are survived, a third passes the limit of 80 ms.
+- In every case control was lost exactly when the silence was over 80 ms, and the first frame that came back then carried the output off.
+
+## 2026-12-30, the ring set up again on the draft itself, and a fault it showed
+
+EK1100 and EL2008 at 1 ms, output held on, a register of the EL2008 read about every 0.1 s during each outage. The EL2008 gets its supply
+through the EK1100, so it cannot be switched off alone.
+
+| What the user did | Set up again | From the first frame back to control | Output |
+|---|---|---|---|
+| The whole bench off and on, twice | yes, once each | 1.62 s and 1.77 s; the set-up itself kept the cycle's frames away for 1.12 s and 1.26 s | off until a new command |
+| The cable out and in | no | at once | off until a new command |
+| The whole bench off and on, the cable out about 0.5 s after the first frame, and in again | never | **never: no frame was sent any more** | stayed off |
+
+- In the first two cases both devices had their condition `not_answering`, from the first frame back to the set-up. A register read failed with "timeout: PDU" on
+  the silent ring, with "working counter expected 1, got 0" after that and with "the ring is being set up again" during the set-up; after it, it worked.
+- The longest cycle of an outage was 32 to 33 ms, of which 30 ms is the wait for a lost frame.
+- **The fault:** the log ended with "Failed to claim receiving frame 0: expected state Sent, but got None", "invalid PDU index 0" and "EtherCAT TX/RX on enp66s0 ended". By
+  the code: a frame came back after the 30 ms it is waited for, its place was free by then, and EtherCrab 0.7.1's loop ends with an error on that
+  (`std/unix/mod.rs`, `TxRxFut::poll`). Nothing starts the loop again, so the ring stays silent, while the server goes on to serve and to refuse
+  commands. The process did not end by itself.
+- Not known: which frame was late and why. Any frame later than 30 ms does the same, whether control was lost before or not.
+
+## 2026-12-30, one terminal lost while the rest goes on, caused through its registers
+
+The same setup and draft. The EL2008 was brought into the state by writing its registers through the debug access, since its supply cannot be switched alone.
+
+| What was written to the EL2008 | Noticed as | To control again |
+|---|---|---|
+| State SAFE-OP, or INIT (0x0120), once each | "without every device having taken part"; no condition, no name in the log | 1.63 s, after a set-up |
+| FMMUs off (0x060C, 0x061C), INIT, address 0 (0x0010): as after a power loss, assumed | `EL2008@1.not_answering` after 0.44 s, the EK1100's not; the log names the EL2008 | 1.40 and 1.55 s, after a set-up |
+| INIT and address 0, FMMUs left on | **nothing: in control, commands applied**, for the 30 s until the server was ended | none needed, by its view |
+| "RES" to 0x0040, a byte per frame | nothing happened | |
+
+- The third row is not something a power loss leaves behind. It shows what `exchange` cannot see: a device whose state read goes unanswered while its process data
+  still counts.
+- **The longest cycle, looks and set-up included, was 158 to 229 us** where no frame was lost. A set-up does not hold the cycle up.
+- `SIGTERM` at 0, 0.2, 0.5 and 0.8 s into a set-up: the process ended after 1.03, 0.82, 0.47 and 0.11 s, so it finishes the set-up first.
+- One start of about ten failed with "discovering the ring: timeout: PDU"; the next one, 4 s later, worked. Not looked into.

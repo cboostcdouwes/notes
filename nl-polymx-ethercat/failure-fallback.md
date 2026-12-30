@@ -261,7 +261,7 @@ C1's key in the machine file and its level are cheap to change while nothing is 
 11. Answered on the bench (2026-12-29, EK1100 and EL2008, a small program, not the draft): yes. 50 of 50 rounds undisturbed and four of four after the cable or the 24 V was out; about 0.7 s for a set-up. Not tried: drives, a device with a mailbox, one terminal lost alone.
 16. A machine's extra gRPC services (0.0.5's interface among them) hold a clone of the front end's `Clients` since 2026-12-29. C6 keeps that handle through a loss; a design that starts the front end anew would have to hand them a new one.
 17. A new reason for a refused command has to be added to the 0.0.5 layer too: `refusal_status` in `polymx-machine/src/interface_of_0_0_5/commands.rs` gives every reason a status code, and six codes make the old client block all later commands (`first-step-call-map.proposal.md`).
-14. A set-up resets every device: drives lose their power stage and every output drops for about 0.7 s, also on devices that were never lost. So it may only run when it is needed (the ring is not whole again by itself) and when every device is there again. The server can count the devices without resetting them; whether the count alone is enough on a real ring is not tried.
+14. A set-up resets every device: drives lose their power stage and every output drops for about 0.7 s, also on devices that were never lost. So it may only run when it is needed (the ring is not whole again by itself) and when every device is there again. The server can count the devices without resetting them; whether the count alone is enough on a real ring is not tried (built this way in step 2).
 12. Answered in round 2: a release after every loss, "I would say yes"; through a function block, "would be a good utility". Then: "Could a fallback be stateless, so it does not have to be acknowledged? That may not work for some drivers." C7 gives both.
 13. Answered in round 2: the server does not start in that state, "that would complicate startup".
 
@@ -340,9 +340,14 @@ Not done from the research's own checklist: a second independent check, on C7 an
 
 **Step 1 is built** (2026-12-30). Settled while building: the limit has to be longer than a period and a lost frame's
 wait together (`ethercat-realtime`), so at 10 ms it lies above 40 ms, the default works for periods below 40 ms, and
-no period of 50 ms or more starts. Commands in the very first period are refused. Open, for step 2: a drive that is
-alone off the ring for longer than the limit and 1 s more, and still moves when it returns, is switched off in motion
-and not braked first, since the server cannot tell which device is missing. Seen on the simulated drive.
+no period of 50 ms or more starts. Commands in the very first period are refused. On the bench (EK1100, EL2008, 1 and
+10 ms) the pauses, the cable and the server's end pass.
+
+**Step 2 is built** (2026-12-30), on the simulated ring only; how it behaves is in `server-architecture.md`, *When
+control is lost*. Settled while building: it runs on the mailbox thread; two looks half a second apart have to find
+as many devices as at the start; an axis whose drive answers brakes first; what a function block set during the
+outage is put back; each device that does not answer has a condition. A drive that was alone off the ring and still
+moves when it returns is braked first now, also where no set-up is needed.
 
 **A loss of control puts the machine back where it is after a start: nobody has commanded anything yet.**
 

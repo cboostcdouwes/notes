@@ -101,7 +101,7 @@ impl AxisScale {
             move_end: position(),
             speed: Conversion::Scale(self.scale.clone()),
             torque: Conversion::Scale(self.torque.clone()),
-            move_setting: Conversion::Counts { scale: self.scale.magnitude(), written: true },
+            move_setting: Conversion::Scale(self.scale.magnitude()),
         }
     }
 

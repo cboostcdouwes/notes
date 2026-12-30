@@ -44,11 +44,12 @@ impl Description {
         self.functions.iter().find(signal_of).filter(|_| target.part_of.is_none())
     }
 
-    /// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are measurements.
+    /// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are values with
+    /// decimals.
     /// What they read depends on the clock.
     pub fn cycle_times(&self) -> impl Iterator<Item = TargetId> + '_ {
         let own = bus_target::ALL.iter().filter_map(|name| self.target(name));
-        own.filter(|target| self.targets[usize::from(*target)].kind == TargetKind::Measurement)
+        own.filter(|target| self.targets[usize::from(*target)].kind == TargetKind::Decimal)
     }
 
     /// The condition [`device_condition::NOT_ANSWERING`] of every declared device.
@@ -71,6 +72,8 @@ pub struct Identity {
 pub struct TargetInfo {
     pub name: String,
     pub kind: TargetKind,
+    /// Whether a client writes it. A function block sets a virtual signal of its own either way.
+    pub writable: bool,
     pub origin: Origin,
     /// Ring position of the device that declared it; `None` for a virtual signal of the
     /// configuration and for the cycle's own. A condition a function block reports of a
@@ -83,8 +86,7 @@ pub struct TargetInfo {
     /// position of a rotary axis. An axis's are those of what it is commanded.
     pub limits: Vec<(Quantity, Limits)>,
     /// The unit of the target's values where its kind doesn't fix one: of an axis the unit of
-    /// the positions it is commanded, of a measurement, a number or a value with decimals its
-    /// own.
+    /// the positions it is commanded, of a number its own.
     pub unit: Option<String>,
     /// What the codes the target reports mean, by code: of an axis's
     /// [`axis_part::FAULT_CODE`], its drive's fault codes. Empty where there is no such table.
@@ -194,62 +196,53 @@ pub enum Origin {
     Virtual,
 }
 
-/// The closed set of capabilities a target can have.
+/// The type of a target's value. Whether a client writes it is
+/// [`TargetInfo::writable`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
 #[non_exhaustive]
 pub enum TargetKind {
-    DigitalIn,
-    DigitalOut,
+    /// A level.
+    Digital,
+    /// A whole number a function block keeps or a device's own number, such as an analog
+    /// terminal's counts.
+    Number,
+    /// A value with decimals in the target's unit: a measured quantity, or a device's number
+    /// through its scale, such as a brightness in percent.
+    Decimal,
     /// A positioning axis: takes [`Value::AxisCommand`] and reads as its state
     /// ([`Value::Axis`]). What else it reports are its parts ([`axis_part`]) and its conditions
     /// ([`axis_condition`]), each a target of its own.
     Axis,
-    /// A measured quantity. Read-only.
-    Measurement,
-    /// One function block of a safety controller's logic. Read-only.
+    /// One function block of a safety controller's logic.
     SafetyBlock,
-    /// A whole number a function block keeps or a device reports, such as an analog input's
-    /// counts. Read-only.
-    NumberIn,
-    /// A whole number a client gives the function blocks or a device, such as an analog
-    /// output's counts.
-    NumberOut,
-    /// A value with decimals a client gives the function blocks or a device, in the target's
-    /// unit: a device's number through its scale, such as a brightness in percent. The read
-    /// counterpart is [`TargetKind::Measurement`].
-    // Provisional name.
-    DecimalOut,
 }
 
 impl TargetKind {
-    pub fn writable(self) -> bool {
-        matches!(
-            self,
-            TargetKind::DigitalOut | TargetKind::Axis | TargetKind::NumberOut | TargetKind::DecimalOut
-        )
+    /// The kind of the target that holds this value, or takes it as a command.
+    pub fn of(value: &Value) -> TargetKind {
+        match value {
+            Value::Digital(_) => TargetKind::Digital,
+            Value::Number(_) => TargetKind::Number,
+            Value::Decimal(_) => TargetKind::Decimal,
+            Value::Axis(_) | Value::AxisCommand(_) => TargetKind::Axis,
+            Value::SafetyBlock(_) => TargetKind::SafetyBlock,
+        }
     }
 
     /// Whether a command with this value can be meant for a target of this kind.
     pub fn takes(self, value: &Value) -> bool {
-        matches!(
-            (self, value),
-            (TargetKind::DigitalOut, Value::Digital(_))
-                | (TargetKind::Axis, Value::AxisCommand(_))
-                | (TargetKind::NumberOut, Value::Number(_))
-                | (TargetKind::DecimalOut, Value::Decimal(_))
-        )
+        // An axis takes commands, not a state, and nobody writes that a value is absent.
+        let a_reading_only = matches!(value, Value::Axis(_) | Value::Decimal(None));
+        TargetKind::of(value) == self && !a_reading_only
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            TargetKind::DigitalIn => "digital_in",
-            TargetKind::DigitalOut => "digital_out",
+            TargetKind::Digital => "digital",
+            TargetKind::Number => "number",
+            TargetKind::Decimal => "decimal",
             TargetKind::Axis => "axis",
-            TargetKind::Measurement => "measurement",
             TargetKind::SafetyBlock => "safety_block",
-            TargetKind::NumberIn => "number_in",
-            TargetKind::NumberOut => "number_out",
-            TargetKind::DecimalOut => "decimal_out",
         }
     }
 }
@@ -269,16 +262,12 @@ pub enum Value {
     /// What an axis is told to do. Never a reading.
     AxisCommand(AxisCommand),
     /// In the target's unit, always a finite number. `None` while the sensor exchanges but
-    /// has no measurement.
-    Measurement(Option<f64>),
+    /// has no measurement; what is written is never absent.
+    Decimal(Option<f64>),
     SafetyBlock(BlockStatus),
     /// A whole number of a function block's or a device's own meaning, such as a terminal's
     /// counts.
     Number(i32),
-    /// A value with decimals that is written, in the target's unit, always a finite number: it
-    /// is never absent, and every change of it is an [`Event::Changed`].
-    // Provisional name.
-    Decimal(f64),
 }
 
 /// A safety function block as the safety logic reports it.
@@ -319,13 +308,14 @@ impl BlockState {
 }
 
 impl Value {
-    /// Whether going from `before` to this value is reported as an [`Event::Changed`]. Levels,
-    /// states, codes, numbers and written values with decimals are, and a measurement that
-    /// starts or stops being there; a measured quantity that moves every period (a position, a
-    /// speed, a distance) is not, and is read from the state.
-    pub fn changed(&self, before: &Value) -> bool {
+    /// Whether going from `before` to this value is reported as an [`Event::Changed`], for a
+    /// target a client writes (`writable`) or one it does not. Levels, states, codes, numbers
+    /// and written values with decimals are, and a measurement that starts or stops being
+    /// there; a measured quantity that moves every period (a position, a speed, a distance) is
+    /// not, and is read from the state.
+    pub fn changed(&self, before: &Value, writable: bool) -> bool {
         match (self, before) {
-            (Value::Measurement(now), Value::Measurement(before)) => {
+            (Value::Decimal(now), Value::Decimal(before)) if !writable => {
                 now.is_some() != before.is_some()
             }
             _ => self != before,
@@ -350,8 +340,7 @@ impl Value {
                 each(Quantity::Torque, torque);
             }
             Value::Number(number) => each(Quantity::Value, number.into()),
-            // A measurement is written where a virtual signal holds one.
-            Value::Decimal(value) | Value::Measurement(Some(value)) => each(Quantity::Value, value),
+            Value::Decimal(Some(value)) => each(Quantity::Value, value),
             _ => {}
         }
     }
@@ -360,8 +349,7 @@ impl Value {
     /// no command: the cycle rejects it whoever gives it.
     pub fn is_finite(&self) -> bool {
         match *self {
-            Value::Decimal(decimal) => decimal.is_finite(),
-            Value::Measurement(Some(measured)) => measured.is_finite(),
+            Value::Decimal(Some(decimal)) => decimal.is_finite(),
             Value::AxisCommand(command) => command.amount().is_none_or(f64::is_finite),
             _ => true,
         }
@@ -383,7 +371,7 @@ impl Value {
 
     pub fn decimal(self) -> Result<f64, Reason> {
         match self {
-            Value::Decimal(decimal) => Ok(decimal),
+            Value::Decimal(Some(decimal)) => Ok(decimal),
             _ => Err(Reason::WrongValueKind),
         }
     }
@@ -455,7 +443,7 @@ pub enum AxisCommand<Amount = f64> {
     Torque { torque: Amount },
     Stop,
     /// Brake to a standstill and keep the `MoveTo` or `MoveBy` under way for a `Resume`. A
-    /// `Stop` drops it.
+    /// `Stop` drops it. Only an axis with [`AxisFeature::Hold`] takes this and `Resume`.
     Hold,
     /// Go on with the held move, to the target it had, at the speed and the acceleration it had.
     Resume,
@@ -463,7 +451,7 @@ pub enum AxisCommand<Amount = f64> {
 }
 
 /// What an axis can be used for beyond what every axis takes: an enable, a disable, a home, a
-/// stop, a fault reset, and the hold and resume of a move.
+/// stop and a fault reset.
 // Provisional name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::VariantArray)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
@@ -478,6 +466,8 @@ pub enum AxisFeature {
     Torque,
     /// A move by a distance, which the drive makes itself.
     RelativePositioning,
+    /// The hold and the resume of a move.
+    Hold,
 }
 
 impl<Amount> AxisCommand<Amount> {
@@ -527,9 +517,8 @@ impl<Amount> AxisCommand<Amount> {
             | AxisCommand::Disable
             | AxisCommand::Home
             | AxisCommand::Stop
-            | AxisCommand::Hold
-            | AxisCommand::Resume
             | AxisCommand::ResetFault => None,
+            AxisCommand::Hold | AxisCommand::Resume => Some(AxisFeature::Hold),
             AxisCommand::MoveTo { .. } => Some(AxisFeature::Positioning),
             AxisCommand::MoveBy { .. } => Some(AxisFeature::RelativePositioning),
             AxisCommand::Speed { .. } => Some(AxisFeature::Speed),
@@ -552,38 +541,11 @@ pub struct State {
     pub period: u64,
     /// Monotonic time at the start of this period.
     pub at: Instant,
-    pub bus: BusState,
-    /// One per target, in [`Description::targets`] order.
-    pub readings: Box<[Reading]>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct BusState {
-    /// False while the ring mismatches the description or the last exchange failed.
-    pub exchanging: bool,
-    pub failed_exchanges: u64,
-    /// Periods whose deadline passed before the cycle got to them.
-    pub overruns: u64,
-    /// How long the cycle's functions took in the last period.
-    pub functions_took: Duration,
-    /// The longest they took in one period within the last second.
-    pub functions_longest: Duration,
-    /// How long the cycle worked in the period before this one, from its wake-up to the end of
-    /// publishing: a period's own end comes after its state is published.
-    pub cycle_took: Duration,
-    /// The longest it worked in one period within the last second.
-    pub cycle_longest: Duration,
-    /// How long after its planned time this period started.
-    pub woke_late: Duration,
-    /// The longest a period started after its planned time within the last second.
-    pub wake_late_longest: Duration,
-    /// How long this period's exchange with the ring took.
-    pub exchange_took: Duration,
-    /// The longest an exchange with the ring took within the last second.
-    pub exchange_longest: Duration,
     /// The last time control of the machine was lost ([`bus_target::IN_CONTROL`]). `None` before
     /// the first: the time from the start to the first whole exchange is none.
     pub control_loss: Option<ControlLoss>,
+    /// One per target, in [`Description::targets`] order.
+    pub readings: Box<[Reading]>,
 }
 
 /// A time in which the machine was held in its start state.
@@ -592,7 +554,7 @@ pub struct BusState {
 pub struct ControlLoss {
     /// How many there were since the start, with this one.
     pub count: u64,
-    pub cause: ControlLossCause,
+    pub cause: NotReached,
     /// From the last whole exchange before it to the period that is in control again, and until
     /// then to this period.
     pub lasted: Duration,
@@ -600,18 +562,24 @@ pub struct ControlLoss {
     pub over: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ControlLossCause {
-    /// No frame came back from the ring for too long.
+/// What keeps commands from the devices, and with them the machine from the server's control.
+// Provisional name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::EnumCount)]
+pub enum NotReached {
+    /// The ring is not the one the machine describes ([`Description::ring_mismatches`]).
+    RingMismatch,
+    /// No exchange was whole since the start.
+    NoExchangeYet,
+    /// No frame came back from the ring.
     NoFrame,
-    /// Frames came back, but not every device took part in them, for too long.
+    /// Frames came back, but not every device took part in them.
     DevicesMissing,
     /// The exchanges were whole, but the server itself was late for one for too long.
     ServerLate,
-    /// This function block asked for the start state.
-    AskedFor(FunctionId),
     /// The server is ending.
     ServerEnds,
+    /// This function block asked for the start state.
+    AskedFor(FunctionId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -649,7 +617,7 @@ pub enum Outcome {
     /// Carried by an exchange the devices acknowledged; for a virtual signal, written.
     Applied,
     /// Did not reach the outputs, or was taken back from them before an exchange was whole
-    /// ([`Reason::NotInControl`]).
+    /// ([`Reason::DevicesNotReached`]).
     Rejected(Reason),
 }
 
@@ -664,12 +632,11 @@ pub enum Reason {
         function: FunctionId,
         why: &'static str,
     },
-    RingMismatch,
-    NotExchanging,
-    /// The server had no control of the machine ([`bus_target::IN_CONTROL`]): the devices'
-    /// outputs are at the values they start with and the axes are switched off.
+    /// No command reaches the devices now. Whether that lasted long enough for their outputs
+    /// to be at the values they start with, and the axes switched off, is what
+    /// [`bus_target::IN_CONTROL`] tells.
     // Provisional name.
-    NotInControl,
+    DevicesNotReached(NotReached),
     UnknownTarget,
     ReadOnly,
     WrongValueKind,
@@ -736,10 +703,9 @@ impl Value {
         Value::Digital(true),
         Value::Axis(AxisState::Idle),
         Value::AxisCommand(AxisCommand::Stop),
-        Value::Measurement(Some(1.5)),
+        Value::Decimal(Some(1.5)),
         Value::SafetyBlock(BlockStatus { state: BlockState::Run.number(), diag: 2 }),
         Value::Number(-3),
-        Value::Decimal(37.5),
     ];
 }
 
@@ -771,9 +737,7 @@ impl Reason {
             function: 1,
             why: "refused",
         },
-        Reason::RingMismatch,
-        Reason::NotExchanging,
-        Reason::NotInControl,
+        Reason::DevicesNotReached(NotReached::NoFrame),
         Reason::UnknownTarget,
         Reason::ReadOnly,
         Reason::WrongValueKind,
@@ -781,6 +745,19 @@ impl Reason {
         Reason::NoSuchCommand,
         Reason::Axis(AxisRefusal::Busy),
         Reason::Device("refused by the device"),
+    ];
+}
+
+impl NotReached {
+    /// One cause of every kind.
+    pub const ONE_OF_EACH: [NotReached; <NotReached as strum::EnumCount>::COUNT] = [
+        NotReached::RingMismatch,
+        NotReached::NoExchangeYet,
+        NotReached::NoFrame,
+        NotReached::DevicesMissing,
+        NotReached::ServerLate,
+        NotReached::ServerEnds,
+        NotReached::AskedFor(1),
     ];
 }
 
@@ -802,7 +779,7 @@ pub mod axis_part {
     /// switched off or in a fault, and before its first move.
     pub const MOVE_END: &str = "move_end";
     /// A hold was asked for: true while the axis brakes for it and while it stands held. A
-    /// level.
+    /// level, never true on an axis without the feature.
     pub const HELD: &str = "held";
     /// The drive's fault code while it reports a fault and puts the code on the wire, else 0.
     /// A number; the description of this part says what the codes mean.
@@ -931,6 +908,7 @@ mod tests {
         assert_eq!(kinds(&Value::ONE_OF_EACH), <Value as strum::EnumCount>::COUNT);
         assert_eq!(kinds(&AxisCommand::ONE_OF_EACH), <AxisCommand as strum::EnumCount>::COUNT);
         assert_eq!(kinds(&Reason::ONE_OF_EACH), <Reason as strum::EnumCount>::COUNT);
+        assert_eq!(kinds(&NotReached::ONE_OF_EACH), <NotReached as strum::EnumCount>::COUNT);
     }
 
     #[test]
@@ -990,17 +968,17 @@ mod tests {
 
     #[test]
     fn every_change_of_a_written_value_with_decimals_is_reported_and_a_moving_measurement_is_not() {
-        assert!(Value::Decimal(37.5).changed(&Value::Decimal(37.4)));
-        assert!(!Value::Decimal(37.5).changed(&Value::Decimal(37.5)));
-        assert!(!Value::Measurement(Some(37.5)).changed(&Value::Measurement(Some(37.4))));
+        assert!(Value::Decimal(Some(37.5)).changed(&Value::Decimal(Some(37.4)), true));
+        assert!(!Value::Decimal(Some(37.5)).changed(&Value::Decimal(Some(37.5)), true));
+        assert!(!Value::Decimal(Some(37.5)).changed(&Value::Decimal(Some(37.4)), false));
     }
 
     #[test]
     fn a_value_that_is_not_a_finite_number_is_told_apart() {
         for no_number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(!Value::Decimal(no_number).is_finite(), "{no_number}");
+            assert!(!Value::Decimal(Some(no_number)).is_finite(), "{no_number}");
         }
-        assert!(Value::Decimal(0.1).is_finite());
+        assert!(Value::Decimal(Some(0.1)).is_finite());
         assert!(Value::Number(3).is_finite() && Value::Digital(true).is_finite());
         let follow = |speed| Value::AxisCommand(AxisCommand::Speed { speed });
         assert!(follow(1.5).is_finite() && !follow(f64::NAN).is_finite());

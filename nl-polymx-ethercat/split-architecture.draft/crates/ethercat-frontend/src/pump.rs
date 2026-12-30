@@ -366,7 +366,7 @@ impl Pump {
             let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
             let (now, readings) = (state.period, &state.readings);
             if let Some(dropped) = self.dropped_changes.to_tell(update.events_lost, Instant::now()) {
-                log::warn!(
+                tracing::warn!(
                     "the front end fell behind the cycle: {dropped} changes were dropped before it \
                      read them, up to period {now}"
                 );

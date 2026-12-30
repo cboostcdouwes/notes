@@ -8,7 +8,7 @@ use crate::bus::{Bus, BusMailbox, MailboxError};
 use crate::start::set_up_log::SetUpLog;
 use crate::start::{DeclaredRing, RingUp};
 use ethercat_port::{MailboxEnd, MailboxRequest, SdoReply, Transfer};
-use log::Level;
+use tracing::Level;
 use std::sync::mpsc::TryRecvError;
 
 /// Serves the transfers the port's mailbox asks for, the SDO transfers the devices ask for and
@@ -155,12 +155,12 @@ impl<B: Bus> MailboxServer<B> {
     /// the ring without a cycle that exchanges with it.
     fn set_up(&mut self, mut bus: B) -> RingAnswer<B> {
         self.log.line(
-            Level::Warn,
+            Level::WARN,
             format_args!("the ring did not become whole by itself: it is set up again, which resets every device on it"),
         );
         let error = match self.declared.set_up(&mut bus, &mut self.log) {
             Ok(RingUp { devices, mismatches, .. }) if mismatches.is_empty() => {
-                self.log.line(Level::Warn, format_args!("the ring is set up again"));
+                self.log.line(Level::WARN, format_args!("the ring is set up again"));
                 self.mailbox = bus.mailbox();
                 let (mail, end) = device_mail(devices.len(), self.ring.wake.clone());
                 self.devices = end;
@@ -170,7 +170,7 @@ impl<B: Bus> MailboxServer<B> {
             Err(error) => error,
         };
         self.log.line(
-            Level::Error,
+            Level::ERROR,
             format_args!("the ring could not be set up again, which is tried until it can: {error}"),
         );
         self.not_set_up = Some(bus);

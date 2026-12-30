@@ -72,9 +72,9 @@ impl MachineOf005 {
         let authority = authority(request)?;
         let mut receipt = self.sessions.close(&authority, Instant::now()).map_err(refused)?;
         let released = std::mem::take(&mut receipt.owns);
-        log::info!(
-            "0.0.5 session generation {} closed; its outputs and axes stay as they are: {released:?}",
-            receipt.generation
+        tracing::info!(
+            generation = receipt.generation,
+            "0.0.5 session closed; its outputs and axes stay as they are: {released:?}"
         );
         let reply = ReleaseResponse {
             released: outputs(&released),
@@ -163,7 +163,7 @@ impl Bus for MachineOf005 {
         let holding = holding.into_iter().map(place).collect::<Result<Vec<Place>, Status>>()?;
         let renewed = self.sessions.renew(&authority, Instant::now()).map_err(refused);
         let receipt = renewed.inspect_err(|refusal| {
-            log::warn!("0.0.5 session generation {}: heartbeat refused: {}", authority.generation, refusal.message());
+            tracing::warn!(generation = authority.generation, "0.0.5 session's heartbeat refused: {}", refusal.message());
         })?;
         let owns = &receipt.owns;
         let reply = HeartbeatResponse {
@@ -196,7 +196,7 @@ impl Bus for MachineOf005 {
             return Err(Status::failed_precondition("incompatible session API"));
         }
         let receipt = self.sessions.open(&id, Instant::now()).map_err(refused)?;
-        log::info!("0.0.5 session generation {} opened (session id {id})", receipt.generation);
+        tracing::info!(generation = receipt.generation, id, "0.0.5 session opened");
         let reply = OpenSessionResponse {
             boot_id: self.sessions.boot_id().to_owned(),
             generation: receipt.generation,

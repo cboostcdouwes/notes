@@ -16,6 +16,7 @@ use super::{
 };
 #[cfg(target_os = "linux")]
 use crate::runtime::priority::runs_realtime;
+use crate::runtime::or_end_the_process;
 use crate::runtime::priority::spawn_realtime;
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
@@ -194,28 +195,31 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
         if let Some(priority) = priority {
             async_io_thread_at(priority).map_err(BusError)?;
         }
+        #[cfg(unix)]
+        let frames = ethercrab::std::tx_rx_task(&interface, tx, rx)
+            .map_err(|error| BusError(format!("opening the interface {interface}: {error}")))?;
+        // EtherCrab's loop for a raw socket: it sends what is queued and takes what comes back,
+        // and a frame that never comes back leaves it waiting for the next one, so the ring
+        // exchanges again once frames return.
+        //
+        // It ends for good on a frame that comes back after `FRAME_WAITED_FOR`, whose place is
+        // free by then (EtherCrab's issue 403), and on one that cannot be sent. The storage is
+        // used up with it, so this process cannot reach the ring any more.
         spawn_realtime("ethercat-txrx", priority, move || {
-            // EtherCrab's loop for a raw socket: it sends what is queued and takes what comes
-            // back, and a frame that never comes back leaves it waiting for the next one, so
-            // the ring exchanges again once frames return.
-            #[cfg(unix)]
-            let result = match ethercrab::std::tx_rx_task(&interface, tx, rx) {
-                Ok(task) => block_on(task).map(drop).map_err(|error| error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            #[cfg(target_os = "windows")]
-            let result = ethercrab::std::tx_rx_task_blocking(
-                &interface,
-                tx,
-                rx,
-                ethercrab::std::TxRxTaskConfig { spinloop: false },
-            )
-            .map(drop)
-            .map_err(|error| error.to_string());
-            // Ending this thread stops frames; the cycle sees failed exchanges and reports them.
-            if let Err(error) = result {
-                log::error!("EtherCAT TX/RX on {interface} ended: {error}");
-            }
+            or_end_the_process(|| {
+                #[cfg(unix)]
+                let ended = block_on(frames).map(drop).map_err(|error| error.to_string());
+                #[cfg(target_os = "windows")]
+                let ended = ethercrab::std::tx_rx_task_blocking(
+                    &interface,
+                    tx,
+                    rx,
+                    ethercrab::std::TxRxTaskConfig { spinloop: false },
+                )
+                .map(drop)
+                .map_err(|error| error.to_string());
+                panic!("no frame is sent on {interface} any more: {ended:?}");
+            });
         })
         .map_err(BusError)?;
         Ok(EthercrabBus {
@@ -363,9 +367,9 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
         if self.logged_counters.replace((whole, first)) != Some((whole, first)) {
             match first {
                 Some(counter) if counter == whole => {
-                    log::info!("an exchange every device takes part in has working counter {whole}");
+                    tracing::info!("an exchange every device takes part in has working counter {whole}");
                 }
-                got => log::warn!(
+                got => tracing::warn!(
                     "the first exchange in OP came back with working counter {got:?}, where one \
                      every device takes part in has {whole}"
                 ),
@@ -538,6 +542,15 @@ mod tests {
     #[test]
     fn an_undeclared_device_has_no_group_index() {
         assert_eq!(group_index(&[3, 8], 5), None);
+    }
+
+    // The bus is opened once per process, so no other test of this one opens it.
+    #[test]
+    #[cfg(unix)]
+    fn an_interface_that_cannot_be_opened_is_an_error_that_names_it() {
+        let opened = super::EthercrabBus::open("no-such-if", None);
+        let error = opened.err().expect("there is no such interface");
+        assert!(error.to_string().contains("no-such-if"), "{error}");
     }
 
     /// A priority low enough to leave the computer's own realtime threads alone.

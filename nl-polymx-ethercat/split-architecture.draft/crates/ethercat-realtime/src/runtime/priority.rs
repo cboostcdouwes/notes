@@ -189,7 +189,7 @@ fn threads_of_this_process() -> Result<Vec<String>, String> {
 
 #[cfg(all(not(target_os = "linux"), any(feature = "ethercrab", test)))]
 fn set_fifo(_priority: i32) -> Result<(), String> {
-    log::warn!("realtime thread priority is Linux-only; running the thread without it");
+    tracing::warn!("realtime thread priority is Linux-only; running the thread without it");
     Ok(())
 }
 
@@ -197,7 +197,7 @@ fn set_fifo(_priority: i32) -> Result<(), String> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
     if config.lock_memory || config.core.is_some() || config.priority.is_some() {
-        log::warn!("realtime thread setup is Linux-only; running the cycle without it");
+        tracing::warn!("realtime thread setup is Linux-only; running the cycle without it");
     }
     Ok(())
 }

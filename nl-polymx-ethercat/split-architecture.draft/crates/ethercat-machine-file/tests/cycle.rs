@@ -10,7 +10,7 @@ use ethercat_port::bus_target::{
     FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST,
     WAKE_LATE_TIME,
 };
-use ethercat_port::{Limits, Origin, Outcome, Quantity, Reason, TargetKind, Value};
+use ethercat_port::{Limits, Origin, NotReached, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
 use ethercat_realtime::*;
 use ethercat_testkit::SteppedClock;
@@ -128,7 +128,7 @@ fn names_the_configuration_cant_resolve_are_all_reported_at_start() {
     let mut config = clamp();
     config.output("Nope");
     config.output("Closed");
-    config.measurement("Lamp");
+    config.decimal_input("Lamp");
     let problems = problems(config);
     assert_eq!(problems.len(), 3, "{problems:?}");
     assert!(problems[0].contains("Nope"));
@@ -270,11 +270,11 @@ fn after_a_failed_exchange_readings_age_and_commands_are_rejected() {
     let id = rig.send("Lamp", ON);
     rig.steps(2);
     assert_eq!(rig.reading("Closed").fresh_at, Some(2));
-    assert!(!rig.state.as_ref().unwrap().bus.exchanging);
-    assert_eq!(rig.state.as_ref().unwrap().bus.failed_exchanges, 3);
+    assert_eq!(rig.reading("bus.exchange_failed").value, ON);
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Number(3));
     assert_eq!(
         rig.outcome(id),
-        Some(Outcome::Rejected(Reason::NotExchanging))
+        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame)))
     );
 
     rig.sim.set_failing(false);
@@ -294,17 +294,16 @@ fn a_device_off_the_ring_fails_the_exchange_until_it_takes_part_again() {
     rig.step();
     let refused = rig.send("Lamp", ON);
     rig.steps(2);
-    let bus = rig.state.as_ref().unwrap().bus;
-    assert!(!bus.exchanging);
-    assert_eq!(bus.failed_exchanges, 3);
-    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::NotExchanging)));
+    assert_eq!(rig.reading("bus.exchange_failed").value, ON);
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Number(3));
+    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing))));
     // No device's inputs count while one did not take part.
     assert_eq!(rig.reading("Closed").fresh_at, Some(2));
 
     rig.sim.set_silent(EL2008, false);
     rig.step();
-    assert!(rig.state.as_ref().unwrap().bus.exchanging);
-    assert_eq!(rig.state.as_ref().unwrap().bus.failed_exchanges, 3);
+    assert_eq!(rig.reading("bus.exchange_failed").value, OFF);
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Number(3));
     assert_eq!(rig.changes("bus.exchange_failed"), [ON, OFF]);
     let taken = rig.send("Lamp", ON);
     rig.steps(2);
@@ -322,7 +321,7 @@ fn a_device_that_is_on_the_ring_still_gets_its_outputs_while_another_is_off_it()
     let exchanges = rig.sim.exchanges();
     rig.sim.set_silent(EL4002, true);
     rig.steps(3);
-    assert_eq!(rig.state.as_ref().unwrap().bus.failed_exchanges, 3);
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Number(3));
     assert_eq!(rig.sim.exchanges(), exchanges + 3, "the frames went round");
     assert_eq!(rig.sim.outputs(EL2008)[0] & LAMP, LAMP);
 }
@@ -361,11 +360,11 @@ fn a_ring_that_differs_from_the_description_reports_every_difference_and_rejects
     rig.steps(2);
     assert_eq!(
         rig.outcome(lamp),
-        Some(Outcome::Rejected(Reason::RingMismatch))
+        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch)))
     );
     assert_eq!(
         rig.outcome(guard),
-        Some(Outcome::Rejected(Reason::RingMismatch))
+        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch)))
     );
     assert_eq!(rig.sim.exchanges(), 0, "the ring stays in PRE-OP");
 }
@@ -463,7 +462,7 @@ fn allowing_undeclared_devices_leaves_another_device_at_a_declared_position_a_mi
     rig.steps(2);
     assert_eq!(
         rig.outcome(lamp),
-        Some(Outcome::Rejected(Reason::RingMismatch))
+        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch)))
     );
     assert_eq!(rig.sim.exchanges(), 0, "the ring stays in PRE-OP");
 }
@@ -521,7 +520,7 @@ fn slow_in_its_first_period() -> Rig {
 /// One of the cycle's own times, in microseconds.
 fn microseconds(rig: &Rig, name: &str) -> f64 {
     match rig.reading(name).value {
-        Value::Measurement(Some(time)) => time,
+        Value::Decimal(Some(time)) => time,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -598,7 +597,7 @@ fn a_cycle_that_is_not_told_the_time_takes_its_times_from_the_computers_clock() 
         cycle.step(WakeUp::ON_TIME);
         let time = port.description.target(name).unwrap();
         match port.updates.wait().unwrap().state.readings[usize::from(time)].value {
-            Value::Measurement(Some(time)) => time,
+            Value::Decimal(Some(time)) => time,
             other => panic!("{name} reads {other:?}"),
         }
     };
@@ -738,7 +737,7 @@ fn missed_periods_are_counted_in_the_state() {
     let mut rig = Rig::new(clamp());
     rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
     rig.read();
-    assert_eq!(rig.state.as_ref().unwrap().bus.overruns, 3);
+    assert_eq!(rig.reading("bus.overruns").value, Value::Number(3));
 }
 
 #[test]
@@ -1131,7 +1130,7 @@ fn a_functions_set_of_a_converted_output_is_converted() {
 
 #[test]
 fn active_low_on_a_signal_that_is_not_digital_is_a_configuration_problem() {
-    let text = CLAMP.replace("kind = \"number_out\"", "kind = \"number_out\"\nactive_low = true");
+    let text = CLAMP.replace("kind = \"number\"", "kind = \"number\"\nactive_low = true");
     let problems = binding_problems(&text);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("Light"), "{problems:?}");
@@ -1290,8 +1289,8 @@ fn a_virtual_signal_shows_to_a_client_as_an_output_when_writable_and_as_an_input
     let rig = Rig::new(config);
     let description = &rig.port.description;
     let target = |name: &str| &description.targets[usize::from(description.target(name).unwrap())];
-    assert_eq!(target("Writable").kind, TargetKind::DigitalOut);
-    assert_eq!(target("ReadOnly").kind, TargetKind::DigitalIn);
+    assert!(target("Writable").writable);
+    assert!(!target("ReadOnly").writable);
     for name in ["Writable", "ReadOnly", "bus.exchange_failed"] {
         assert_eq!(target(name).origin, Origin::Virtual, "{name}");
     }
@@ -1339,9 +1338,12 @@ fn a_number_shows_to_a_client_as_writable_or_not_and_refuses_a_write_or_a_level_
     config.virtual_signal("ReadOnly", 0).read_only();
     let mut rig = Rig::new(config);
     let description = &rig.port.description;
-    let kind = |name: &str| description.targets[usize::from(description.target(name).unwrap())].kind;
-    assert_eq!(kind("Writable"), TargetKind::NumberOut);
-    assert_eq!(kind("ReadOnly"), TargetKind::NumberIn);
+    let kind = |name: &str| {
+        let of = &description.targets[usize::from(description.target(name).unwrap())];
+        (of.kind, of.writable)
+    };
+    assert_eq!(kind("Writable"), (TargetKind::Number, true));
+    assert_eq!(kind("ReadOnly"), (TargetKind::Number, false));
     rig.step();
     let to_read_only = rig.send("ReadOnly", Value::Number(1));
     let a_level = rig.send("Writable", ON);
@@ -1408,17 +1410,20 @@ fn a_virtual_value_with_decimals_is_a_written_one_to_a_client_that_writes_it_and
     config.on_cycle("Halve", move |io| io.set(halved, io.read(given) / 2.0).unwrap());
     let mut rig = Rig::new(config);
     let description = &rig.port.description;
-    let kind = |name: &str| description.targets[usize::from(description.target(name).unwrap())].kind;
-    assert_eq!((kind("Given"), kind("Halved")), (TargetKind::DecimalOut, TargetKind::Measurement));
+    let kind = |name: &str| {
+        let of = &description.targets[usize::from(description.target(name).unwrap())];
+        (of.kind, of.writable)
+    };
+    assert_eq!((kind("Given"), kind("Halved")), ((TargetKind::Decimal, true), (TargetKind::Decimal, false)));
     rig.step();
-    assert_eq!(rig.reading("Halved").value, Value::Measurement(Some(0.75)));
-    let id = rig.send("Given", Value::Decimal(12.5));
-    let to_read_only = rig.send("Halved", Value::Decimal(1.0));
+    assert_eq!(rig.reading("Halved").value, Value::Decimal(Some(0.75)));
+    let id = rig.send("Given", Value::Decimal(Some(12.5)));
+    let to_read_only = rig.send("Halved", Value::Decimal(Some(1.0)));
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(rig.outcome(to_read_only), Some(Outcome::Rejected(Reason::ReadOnly)));
-    assert_eq!(rig.reading("Halved").value, Value::Measurement(Some(6.25)));
-    assert_eq!(rig.changes("Given"), [Value::Decimal(12.5)]);
+    assert_eq!(rig.reading("Halved").value, Value::Decimal(Some(6.25)));
+    assert_eq!(rig.changes("Given"), [Value::Decimal(Some(12.5))]);
 }
 
 #[test]
@@ -1433,12 +1438,12 @@ fn a_value_that_is_no_finite_number_is_rejected_to_a_client_and_refused_to_a_fun
             io.set(refused, io.set(given, no_number).is_err() && io.set(measured, no_number).is_err());
         });
         let mut rig = Rig::new(config);
-        let id = rig.send("Given", Value::Decimal(no_number));
+        let id = rig.send("Given", Value::Decimal(Some(no_number)));
         rig.steps(2);
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::OutOfRange)), "{no_number}");
         assert_eq!(rig.reading("Refused").value, ON, "{no_number}");
-        assert_eq!(rig.reading("Given").value, Value::Decimal(1.5));
-        assert_eq!(rig.reading("Measured").value, Value::Measurement(Some(2.5)));
+        assert_eq!(rig.reading("Given").value, Value::Decimal(Some(1.5)));
+        assert_eq!(rig.reading("Measured").value, Value::Decimal(Some(2.5)));
     }
 }
 
@@ -1452,7 +1457,7 @@ fn a_virtual_value_with_decimals_is_held_to_limits_with_decimals_whoever_writes_
     let refused = config.virtual_signal("Refused", false).read_only();
     config.on_cycle("Beyond", move |io| io.set(refused, io.set(measured, 37.6).is_err()));
     let mut rig = Rig::new(config);
-    let (at, beyond) = (rig.send("Given", Value::Decimal(37.5)), rig.send("Given", Value::Decimal(37.6)));
+    let (at, beyond) = (rig.send("Given", Value::Decimal(Some(37.5))), rig.send("Given", Value::Decimal(Some(37.6))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));

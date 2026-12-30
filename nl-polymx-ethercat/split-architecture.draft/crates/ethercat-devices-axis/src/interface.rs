@@ -2,7 +2,7 @@
 //! stating a condition's level, deriving the state the axis shows, and refusing a command.
 
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, Value,
 };
 use ethercat_realtime::{AxisReading, Binder, DeviceIo, Entry, Local};
 
@@ -18,7 +18,7 @@ pub(crate) fn declare_axis<W>(
     lowest_acceleration: u32,
     fault_codes: &'static [(u32, &'static str)],
 ) -> Result<Local, String> {
-    let axis = binder.target(entry, TargetKind::Axis, Value::Axis(AxisReading::INITIAL.state))?;
+    let axis = binder.output(entry, Value::Axis(AxisReading::INITIAL.state))?;
     let at_least = |min: u32| Limits {
         min: Some(min.into()),
         max: None,

@@ -44,10 +44,10 @@ pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, 
 pub use cycle::{Cycle, WakeUp};
 pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
 pub use cycle::io::{
-    Axis, DecimalOutput, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output, Read, Set,
+    Axis, Input, Io, Limited, Output, Read, Set, SignalValue,
 };
 pub use functions::sequence::{NextCycle, SequenceIo};
-pub use cycle::virtual_signal::{NewVirtual, Virtual, VirtualDecimal, VirtualNumber, VirtualValue};
+pub use cycle::virtual_signal::NewVirtual;
 pub use device::{
     AxisReading, Capabilities, CloneDevice, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod,
     Local, Moment, MoveRates, Side, Startup, SwitchReference, TargetSetup, drive_command,

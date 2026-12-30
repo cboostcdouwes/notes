@@ -129,9 +129,10 @@ impl State {
         }
         for (generation, owns) in expired {
             match owns.is_empty() {
-                true => log::info!("0.0.5 session generation {generation} expired"),
-                false => log::warn!(
-                    "0.0.5 session generation {generation} expired; its outputs and axes stay as they are: {owns:?}"
+                true => tracing::info!(generation, "0.0.5 session expired"),
+                false => tracing::warn!(
+                    generation,
+                    "0.0.5 session expired; its outputs and axes stay as they are: {owns:?}"
                 ),
             }
             self.end(generation);
@@ -242,7 +243,7 @@ impl Sessions {
         let sessions: Vec<u64> = state.sessions.keys().copied().collect();
         for generation in sessions {
             let owns = state.owned_by(generation);
-            log::warn!("0.0.5 session generation {generation} ended with the control of the machine: {owns:?}");
+            tracing::warn!(generation, "0.0.5 session ended with the control of the machine: {owns:?}");
             state.end(generation);
         }
     }

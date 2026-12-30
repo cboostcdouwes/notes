@@ -9,7 +9,7 @@ use ethercat_port::axis_part::{
     TORQUE,
 };
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, CommandId, Direction, Limits, Outcome,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, CommandId, Direction, Limits, NotReached, Outcome,
     Quantity, Reading, Reason, TargetInfo, TargetKind, Value, axis_condition,
 };
 use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
@@ -229,7 +229,7 @@ fn send(rig: &mut Rig, given: impl Into<Given>) -> (Vec<CommandId>, CommandId) {
     let written = rates.into_iter().flatten().map(|(part, rate)| {
         // A rate no setting's number holds is beyond every limit.
         let rate = i32::try_from(rate).unwrap_or(i32::MAX);
-        rig.send(&setting(part), Value::Decimal(rate.into()))
+        rig.send(&setting(part), Value::Decimal(Some(rate.into())))
     });
     let written = written.collect();
     (written, rig.send("Slide", Value::AxisCommand(given.command)))
@@ -895,18 +895,18 @@ fn an_axis_reads_as_its_state_and_what_else_it_reports_is_a_part_of_it() {
     assert_eq!(rig.reading("Slide").value, Value::Axis(AxisState::Idle));
     let slide = rig.port.description.target("Slide");
     let parts = [
-        (POSITION, TargetKind::Measurement),
-        (SPEED, TargetKind::Measurement),
-        (TORQUE, TargetKind::Measurement),
-        (MOVE_END, TargetKind::Measurement),
-        (HELD, TargetKind::DigitalIn),
-        (FAULT_CODE, TargetKind::NumberIn),
-        (SAFE_TORQUE_OFF, TargetKind::DigitalIn),
-        (REFERENCED, TargetKind::DigitalIn),
+        (POSITION, TargetKind::Decimal),
+        (SPEED, TargetKind::Decimal),
+        (TORQUE, TargetKind::Decimal),
+        (MOVE_END, TargetKind::Decimal),
+        (HELD, TargetKind::Digital),
+        (FAULT_CODE, TargetKind::Number),
+        (SAFE_TORQUE_OFF, TargetKind::Digital),
+        (REFERENCED, TargetKind::Digital),
     ];
     for (part, kind) in parts {
         let described = part_described(&rig, part);
-        assert_eq!((described.kind, described.part_of), (kind, slide), "{part}");
+        assert_eq!((described.kind, described.writable, described.part_of), (kind, false, slide), "{part}");
     }
 }
 
@@ -931,15 +931,15 @@ fn a_move_reports_its_state_and_its_end_as_events_and_its_position_in_the_state_
     let mut rig = homed();
     let (events, positions) = (rig.changes.len(), rig.changes(&format!("Slide.{POSITION}")).len());
     assert_eq!(command(&mut rig, move_to(120, 100)), Some(Outcome::Applied));
-    rig.step_until("the slide is on its way", 50, |rig| part(rig, POSITION).value != Value::Measurement(Some(0.0)));
+    rig.step_until("the slide is on its way", 50, |rig| part(rig, POSITION).value != Value::Decimal(Some(0.0)));
     let started: Vec<_> = rig.changes[events..].to_vec();
     rig.step_until("the move ends", 500, |rig| axis(rig).state == AxisState::Idle);
     assert_eq!(rig.changes(&format!("Slide.{POSITION}")).len(), positions);
-    assert_eq!(part(&rig, POSITION).value, Value::Measurement(Some(120.0)));
+    assert_eq!(part(&rig, POSITION).value, Value::Decimal(Some(120.0)));
     let description = &rig.port.description;
     let of = |name: &str| description.target(name).unwrap();
     assert!(started.contains(&(of("Slide"), Value::Axis(AxisState::Moving))), "{started:?}");
-    let end = (of(&format!("Slide.{MOVE_END}")), Value::Measurement(Some(120.0)));
+    let end = (of(&format!("Slide.{MOVE_END}")), Value::Decimal(Some(120.0)));
     assert!(started.contains(&end), "{started:?}");
 }
 
@@ -977,7 +977,7 @@ fn after_a_failed_exchange_an_axis_parts_keep_their_values_and_are_as_stale_as_t
 fn a_function_reads_a_part_of_an_axis_as_the_whole_axis_reads_in_the_same_period() {
     let mut config = devices(SLIDE);
     let slide = config.axis("Slide");
-    let position = config.measurement(&format!("Slide.{POSITION}"));
+    let position = config.decimal_input(&format!("Slide.{POSITION}"));
     let differed = config.virtual_signal("PartDiffered", false).read_only();
     config.on_cycle("Compare", move |io| {
         // The whole axis reads its position with the decimals the part has.
@@ -1003,7 +1003,7 @@ fn the_parts_of_a_scaled_axis_read_as_decimals_where_the_whole_axis_reads_whole_
     drive(&rig, |sim| sim.set_position_uu(at));
     rig.step();
     let position = part(&rig, POSITION).value;
-    assert_eq!(position, Value::Measurement(Some(f64::from(at) / f64::from(UU_PER_MM))));
+    assert_eq!(position, Value::Decimal(Some(f64::from(at) / f64::from(UU_PER_MM))));
     assert_eq!(axis(&rig).position, TRAVEL_MM.min.unwrap() as i32 + 1);
 }
 
@@ -1103,7 +1103,7 @@ fn a_move_given_before_the_drive_took_the_move_before_is_refused_as_busy() {
 fn number(rig: &Rig, name: &str) -> i32 {
     match rig.reading(name).value {
         Value::Number(number) => number,
-        Value::Decimal(decimal) => decimal.round() as i32,
+        Value::Decimal(Some(decimal)) => decimal.round() as i32,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -1274,7 +1274,7 @@ fn a_change_is_latched_by_the_drive_two_periods_after_the_reading_shows_the_axis
     assert_eq!(outcome, Some(Outcome::Applied));
     let position = format!("Slide.{POSITION}");
     rig.step_until("the axis is past the change", 5000, |rig| {
-        matches!(rig.reading(&position).value, Value::Measurement(Some(at)) if at >= 100.0)
+        matches!(rig.reading(&position).value, Value::Decimal(Some(at)) if at >= 100.0)
     });
     let changed_uu = (200 * UU_PER_MM).unsigned_abs();
     let mut periods = 0;
@@ -1929,12 +1929,12 @@ fn a_stop_during_a_bus_failure_is_taken_and_the_first_resumed_exchange_carries_i
     rig.sim.set_failing(true);
     rig.step();
     let refused = command(&mut rig, move_to(20, 100));
-    assert_eq!(refused, Some(Outcome::Rejected(Reason::NotExchanging)));
+    assert_eq!(refused, Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
     let stop = rig.send("Slide", Value::AxisCommand(AxisCommand::Stop));
     rig.steps(3);
     assert_ne!(
         rig.outcome(stop),
-        Some(Outcome::Rejected(Reason::NotExchanging))
+        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame)))
     );
 
     rig.sim.set_failing(false);
@@ -1982,7 +1982,7 @@ fn a_function_blocks_command_that_would_move_the_axis_is_refused_while_the_excha
     rig.step();
     rig.send("Goes", Value::Digital(true));
     rig.step();
-    assert_eq!(*answers.lock().unwrap(), [Err(Reason::NotExchanging)]);
+    assert_eq!(*answers.lock().unwrap(), [Err(Reason::DevicesNotReached(NotReached::NoFrame))]);
 }
 
 #[test]
@@ -2165,6 +2165,17 @@ fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_s
     let image = rig.sim.outputs(DRIVE);
     let deceleration = u32::from_le_bytes(image[14..18].try_into().unwrap());
     assert_eq!(i64::from(deceleration), ACCELERATION_MAX_MM * i64::from(UU_PER_MM));
+}
+
+#[test]
+fn a_homing_run_that_is_stopped_brakes_in_homing_mode() {
+    let mut rig = started_with(config(SLIDE), |_| ());
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the axis homes", 20, |rig| axis(rig).speed != 0);
+    assert_eq!(command(&mut rig, AxisCommand::Stop), Some(Outcome::Applied));
+    const HOMING: u8 = 6;
+    let mode = rig.sim.outputs(DRIVE)[18];
+    assert_eq!((drive(&rig, |drive| drive.halt_asked()), mode), (true, HOMING));
 }
 
 #[test]
@@ -2402,18 +2413,6 @@ fn on_a_rotary_axis_a_guard_sees_a_move_by_a_distance_end_at_a_place_of_the_turn
 }
 
 #[test]
-fn a_move_with_speed_changes_on_a_rotary_axis_stops_the_start() {
-    const BLOCK: &str = "TableProfile";
-    let mut config = table();
-    move_profile(&mut config, BLOCK, "Slide");
-    let (started, _) = start_attempt_on(config, |_| ());
-    let Err(StartError::Config(problems)) = started else {
-        panic!("the start does not fail on the configuration: {started:?}");
-    };
-    assert_eq!(problems.iter().filter(|problem| problem.contains(BLOCK)).count(), 1, "{problems:?}");
-}
-
-#[test]
 fn on_a_rotary_axis_the_shorter_way_back_crosses_zero_after_more_than_a_turn() {
     let mut rig = rotary();
     let on = |to| round(Direction::Positive, move_to(to, 300));
@@ -2571,6 +2570,18 @@ fn a_torque_accelerates_the_axis_is_read_back_and_a_stop_brakes_it() {
 }
 
 #[test]
+fn a_speed_given_while_a_torque_is_followed_is_taken_without_braking_first() {
+    let mut rig = homed();
+    assert_eq!(command(&mut rig, torque(5)), Some(Outcome::Applied));
+    rig.step_until("the axis is up to speed", 500, |rig| axis(rig).speed >= 50);
+    assert_eq!(command(&mut rig, speed(60)), Some(Outcome::Applied));
+    for _ in 0..5 {
+        assert!(axis(&rig).speed >= 50, "{}", axis(&rig).speed);
+        rig.step();
+    }
+}
+
+#[test]
 fn a_speed_or_a_torque_before_homing_is_refused() {
     let mut rig = started(|_| ());
     for setpoint in [speed(10), torque(10)] {
@@ -2658,7 +2669,7 @@ fn a_torque_is_commanded_in_percent_and_read_with_the_drives_decimals() {
     let steps = drive(&rig, |drive| drive.torque_steps());
     assert_eq!(steps, 50 * TORQUE_STEPS_PER_PERCENT);
     let read = rig.reading(&setting(TORQUE)).value;
-    assert_eq!(read, Value::Measurement(Some(steps as f64 / TORQUE_STEPS_PER_PERCENT as f64)));
+    assert_eq!(read, Value::Decimal(Some(steps as f64 / TORQUE_STEPS_PER_PERCENT as f64)));
     let description = &rig.port.description;
     let part = &description.targets[usize::from(description.target(&setting(TORQUE)).unwrap())];
     assert!(part.unit.as_deref().is_some_and(|unit| unit.starts_with('%')), "{:?}", part.unit);

@@ -1,6 +1,7 @@
 mod common;
 
 use common::{EL2008, clamp, clamp_ring};
+use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::{Command, EEPROM_INTERFACE_REGISTERS, MailboxError, SdoReply, Transfer, Value};
 use ethercat_realtime::*;
 use ethercat_testkit::wait_until_in_control;
@@ -200,6 +201,60 @@ fn a_slow_mailbox_request_doesnt_delay_a_period() {
     );
     cycle.stop();
     cycle.join();
+}
+
+/// Returns once a set-up of the ring is under way that takes `time`, for a terminal that lost its
+/// supply.
+fn wait_for_a_set_up(sim: &SimHandle, time: Duration) {
+    wait_until_in_control(sim);
+    sim.set_ups_take(time);
+    sim.lose_supply(EL2008);
+    std::thread::sleep(OUTPUTS_LET_GO_AFTER);
+    sim.return_supply(EL2008);
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        // While the ring is set up nothing is exchanged.
+        let exchanges = sim.exchanges();
+        std::thread::sleep(Duration::from_millis(20));
+        if sim.exchanges() == exchanges {
+            return;
+        }
+        assert!(Instant::now() < until, "no set-up began");
+    }
+}
+
+#[test]
+fn a_set_up_of_the_ring_doesnt_delay_a_period() {
+    let (mut port, cycle, sim) = started();
+    let set_ups = sim.set_ups();
+    wait_for_a_set_up(&sim, Duration::from_millis(500));
+    let begin = Instant::now();
+    let before = port.updates.wait().unwrap().state.period;
+    let mut during = before;
+    while during - before < 100 {
+        during = port.updates.wait().unwrap().state.period;
+    }
+    assert!(begin.elapsed() < Duration::from_millis(400), "100 periods took {:?}", begin.elapsed());
+    assert_eq!(sim.set_ups(), set_ups, "the set-up was over");
+    let in_control = usize::from(port.description.target(IN_CONTROL).unwrap());
+    let until = Instant::now() + Duration::from_secs(5);
+    while port.updates.wait().unwrap().state.readings[in_control].value != Value::Digital(true) {
+        assert!(Instant::now() < until, "not in control again");
+    }
+    assert_eq!(sim.set_ups(), set_ups + 1);
+    cycle.stop();
+    cycle.join();
+}
+
+#[test]
+fn a_cycle_that_is_stopped_while_the_ring_is_set_up_ends_all_the_same() {
+    let (_port, cycle, sim) = started();
+    wait_for_a_set_up(&sim, Duration::from_secs(30));
+    let stopped = Instant::now();
+    cycle.stop();
+    cycle.join();
+    // Docker kills a process ten seconds after it told it to end.
+    assert!(stopped.elapsed() < Duration::from_secs(6), "{:?}", stopped.elapsed());
 }
 
 #[test]

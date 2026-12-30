@@ -12,7 +12,7 @@ Status words:
 - **Open**: needs your decision.
 - **Decided, not built.**
 - **Not verified**: taken from a manual or the simulated device, never seen on hardware.
-- **Postponed**: by you, until something needs it.
+- **Postponed**: by you, until something needs it. All of it is in section 9.
 
 Paths without a folder in front are relative to `split-architecture.draft/crates/`.
 
@@ -79,11 +79,9 @@ Nothing open.
 ### Decided, not built
 
 - A move by a distance is such a feature already (`RelativePositioning`, 2026-12-29), stated by no driver.
-- **Hold as a stated feature** (you, 2026-12-29: a drive is not described as offering what its hardware does
-  not; "Wait for the test"). The ECOMODUL has no hold of its own, since each of its Halt options switches
-  the power stage off; the draft's driver brakes with Quick Stop and gives the remembered move again. After
-  the rig has shown the Quick Stop, hold becomes a feature an axis states, and the lights' driver leaves it
-  out. The iX7NH's Halt keeps the stage on, but its driver also resumes by giving the move again.
+- **To know**: hold is a stated feature since 2026-12-30, which the lights leave out ("they're not a hardware feature
+  for the ECOMODUL"). You had said to wait for the rig test of the ECOMODUL's Quick Stop. That test is still needed
+  for its stop, and its result does not change the hold.
 
 ### Where the two drivers differ through the interface
 
@@ -149,29 +147,6 @@ declares.
 
 - The PolyMX front end sending `Enable`.
 
-### Postponed
-
-- Going on at the speed of the last change passed, with a count of the changes missed, in place of giving up the
-  move, as an option of the machine (you, 2026-12-22). For a machine where one axis giving up a move stops the
-  whole machine.
-- An axis without a position reference, such as a conveyor. Today it is a linear axis with no stated travel
-  that follows a speed; both drivers still want a homed axis first, and the drive's position counter runs
-  full.
-- A homing chosen per command, for an axis that homes in two stages. `Home` takes no argument today.
-- A short process data mapping for a drive, until a machine runs into a limit.
-- A unit for speeds that differs from the position's, until a machine needs it.
-
-### Not in the draft
-
-Listed for you on 2026-12-17, none asked for:
-
-- In the port: a position given anew in every period (paths over several axes, gearing, cams, a gantry); a
-  move queued while one runs; a torque limit during a move; a deceleration of its own and jerk; a position
-  latched by the drive on an input's edge; setting the reference at runtime; more of the drive's readings
-  (following error, warnings, limit switches, temperature).
-- Beyond a command: an axis that is not one drive; two encoders on one axis; drive parameters changed at
-  runtime; torque in physical units.
-
 ### From the review's fixes (2026-12-29), for your decision
 
 - **Decided, not built** (you, 2026-12-29): an axis whose stop was not taken accepts a disable, also with
@@ -193,25 +168,17 @@ Listed for you on 2026-12-17, none asked for:
 - **Not verified**: anything but the six-octet input mapping on a master; that the ILR1040's process data has
   the shape of the smart sensor profile's 48-bit layout (its description file was not found); the profile's
   substitute values on any real sensor.
-- **Not built**: a device's parameters and events on the EL6224.
-  - Parameters go by ADS over EtherCAT only, which is out for now (you, 2026-12-18).
-  - Events: the master sets Device Diag (0xF101:0D) when a new message is in its diagnosis history (0x10F3).
+- **Not built**: a device's events on the EL6224.
+  - The master sets Device Diag (0xF101:0D) when a new message is in its diagnosis history (0x10F3).
     The bit is in a TxPDO the draft does not assign. A message is read by SDO and acknowledged by an SDO
     write to 0x10F3:03, which a driver can do.
   - What stops a decoder: three sources give three message lengths, and where the event code sits is not
     documented. One message read from the rig's terminal would settle it.
-- **Postponed**: a serial device behind a terminal, until one needs a driver.
 
 ## 5. The port
 
-- **Open, for later**: what a full events queue triggers beyond the log line that is built. You, 2026-12-23:
-  the fallback "will have to be designed later".
 - **To know**: there is no scaled whole number; a scale makes a value with decimals (you, 2026-12-29). A light
   value written for the old per-mille is not caught up to 100: 50 meant 5 % and now means 50 %.
-- **Postponed with the distributed clocks**: terminals that stamp several edges per period (EL1258, EL1259,
-  EL2258). `Event`'s values can take a field for an edge's time later. For when it is built: a driver must be
-  able to report an edge itself (a pulse within one period leaves the compared value unchanged), and
-  `RealtimeConfig::capacities` counts one change per target and period.
 
 ## 6. Front end and clients
 
@@ -221,8 +188,6 @@ The design run's log is `frontend.md`.
   (`first-step-call-map.proposal.md`, section 8). Before the switch `nl-polymx-automated-qc/flexcompose.release.yaml` has to ask for a slide speed
   within the sled's maximum, since the new server rejects what 0.0.5 lowers.
 - **Not verified**: the generic Python client (`python-client/`) on a real ring and on any Python but 3.14.
-- **Decided** (you, 2026-12-28): the heartbeat system as a whole, and whether another one replaces it, is
-  discussed with colleagues when the design is presented; little effort goes into it until then.
 - **Decided** (you, 2026-12-28): access to a production machine is settled by the address the server
   listens on, every address in development and the local one with SSH in production, set by the release
   process; the interface gets no login and the panel no watch-only mode.
@@ -235,15 +200,11 @@ The design run's log is `frontend.md`.
   connection closed by its own HTTP/2 library after about 150 s. The debug panel's pages share one
   connection, so by the code one page that stops reading would take the others with it; not tested.
 - **Open**: the interface version's value. A refusal's block went from a number to a name on the same field,
-  which breaks that message; the value is still 0.1.0.
-- **Open**: three things the port lacks for a layer with a port on both sides (the chat "Ethercat server
-  higher-level abstractions", 2026-12-23). Not needed by what was decided; kept in case such a layer returns.
+  which breaks that message, and on 2026-12-30 the kinds, the values and the refusal while the devices are not
+  reached changed too; the value is still 0.1.0.
 - **Limits of `serve`'s end**: a peer that stopped answering keeps its connection until the keepalive closes
   it; a call that needs longer than two seconds gets no answer.
 - **Not measured**: a client over a network through a switch, also with the network congested.
-- **Postponed** (you, 2026-12-23): behaviours in the front end, as an optional module, until a machine has
-  behaviour that computes; a client giving data of a kind the port does not have; a machine's own calls beside
-  the generic interface; a second front end such as ROS 2.
 
 ## 7. The debug interface
 
@@ -270,15 +231,25 @@ The design run's log is `frontend.md`.
   session's measurement under load (10 of 189 starts failed with EtherCrab's default of 10 ms, 0 of 181
   with 200 ms).
 - **Not verified on a ring**: what happens when control is lost (`server-architecture.md`, *When control is lost*;
-  built 2026-12-30). Names are provisional. Not built: the ring set up again in the same process (step 2 of
-  `failure-fallback.md`) and the devices' own stored settings (step 3).
-- **Open, small**: a drive that is alone off the ring for more than about a second, and still moves when it returns,
-  is switched off in motion and not braked first.
+  built 2026-12-30). Names are provisional. The first part passed on the bench without drives. Not built: the
+  devices' own stored settings (step 3 of `failure-fallback.md`).
+- **Not verified on a ring**: the ring set up again in the same process, built 2026-12-30. The real ring's code is
+  only compiled. To see on the bench: the EL2008's supply and the whole bench's off and on, and a cable out during a
+  set-up. Only the machine shows whether the drives take a second set-up while powered or just booted, and what it
+  does to a drive that kept its supply.
+- **Open, for your decision**: after a set-up every axis needs a home, also a light whose drive kept its supply and whose
+  signal states `keeps_reference`. Keeping the reference needs a sign from each drive that it did not restart, which
+  only the machine can confirm. Until then it stays as it is.
+- **To know**, about a set-up: a device without process data, such as a coupler alone, is not missed when it goes. Where
+  undeclared devices are allowed they have to be back too. After an exchange by the same model the description
+  still shows the identities of the start. An iX7NH replaced by one with other stored settings fails its first
+  set-up, restarts and succeeds at a later one, by the code.
+- **To know**: a panic in a driver's start-up during a set-up ends the server's process once the cycle notices, so
+  that Docker starts it again. Before, the server would have gone on without ever having its ring back.
 - **Not verified on the rig**: the working-counter check. On the bench (EK1100, EL9410, EL2008, 2026-12-29)
   the draft counted every exchange as failed from the moment the EL2008 dropped off, rejected all 79
-  commands after it, and stayed failed with the power back until a new start. A terminal that returns waits
-  for a restart of the server (you, 2026-12-29). A coupler without process data that goes silent adds
-  nothing to the counter; the terminals behind it show it.
+  commands after it. A coupler without process data that goes silent adds nothing to the counter; the
+  terminals behind it show it.
 - **Open, small**: `what_proc_tells_of_a_thread_...` (`ethercat-realtime/src/runtime/priority.rs`) fails in 2 to 5
   of 60 runs: it looks through `/proc` once, where the start's own check looks again.
 - **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
@@ -288,18 +259,66 @@ The design run's log is `frontend.md`.
 - **To know**, the feature `simulated-ring`: it is not additive. With it on, every family and every sensor
   model must offer a simulated device or the build fails, and a machine's crate has to pass the feature on to
   its device crates.
-- **Planned for the Gazebo work**: a simulated device has a second face, for what is wired to it (pins, a
-  measured distance, a drive's shaft). A model of the whole machine connects to those faces and replaces no
-  device ("Could the simulated devices supply a hardware interface instead so that it wouldn't have to be
-  replaced?"). Today's per-device methods that tests use to set inputs are its seed.
 - **Not verified**: a start of the real ring with more devices than the default of 16, on the bench. The
   number is the machine's to state (`EthercrabBus::<64>::with_max_devices(..)`): the real ring reserves
   about 232 bytes per possible device and group, part of it on the stack of the thread that starts the ring.
   Register access on the real bus is compiled only.
-- **Postponed**: timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX
-  thread is not pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.
 
-**Postponed option, not built or measured** (2026-12-24): where the cycle waits, as a setting of the machine.
+## 9. Parked questions
+
+For after the final review, or until something needs them.
+
+### Axes
+
+- Could an extra driver layer on the axes give them functionality their drives lack, as the drivers did
+  themselves before (you, 2026-12-30)? The two cases so far: a move by a distance, which the drivers emulated
+  until 2026-12-29, and hold, which the lights' driver emulated until 2026-12-30.
+- Going on at the speed of the last change passed, with a count of the changes missed, in place of giving up the
+  move, as an option of the machine (you, 2026-12-22). For a machine where one axis giving up a move stops the
+  whole machine.
+- An axis without a position reference, such as a conveyor. Today it is a linear axis with no stated travel
+  that follows a speed; both drivers still want a homed axis first, and the drive's position counter runs
+  full.
+- A homing chosen per command, for an axis that homes in two stages. `Home` takes no argument today.
+- A short process data mapping for a drive, until a machine runs into a limit.
+- A unit for speeds that differs from the position's, until a machine needs it.
+
+Not in the draft; listed for you on 2026-12-17, none asked for:
+
+- In the port: a position given anew in every period (paths over several axes, gearing, cams, a gantry); a
+  move queued while one runs; a torque limit during a move; a deceleration of its own and jerk; a position
+  latched by the drive on an input's edge; setting the reference at runtime; more of the drive's readings
+  (following error, warnings, limit switches, temperature).
+- Beyond a command: an axis that is not one drive; two encoders on one axis; drive parameters changed at
+  runtime; torque in physical units.
+
+### IO-Link and terminals
+
+- A serial device behind a terminal, until one needs a driver.
+- The parameters of an IO-Link device on the EL6224. They go by ADS over EtherCAT only, which is out for now
+  (you, 2026-12-18).
+- With the distributed clocks: terminals that stamp several edges per period (EL1258, EL1259, EL2258).
+  `Event`'s values can take a field for an edge's time later. For when it is built: a driver must be able
+  to report an edge itself (a pulse within one period leaves the compared value unchanged), and
+  `RealtimeConfig::capacities` counts one change per target and period.
+
+### Front end and clients
+
+- The heartbeat system as a whole, and whether another one replaces it, is discussed with colleagues when the
+  design is presented; little effort goes into it until then (you, 2026-12-28).
+- Behaviours in the front end, as an optional module, until a machine has behaviour that computes; a client
+  giving data of a kind the port does not have; a second front end such as ROS 2 (you, 2026-12-23).
+- A layer above the port for composition; you set it apart from function blocks on 2026-12-16
+  (`composition-layer.md`). Not answered anywhere.
+- Three things the port lacks for a layer with a port on both sides (the chat "Ethercat server higher-level
+  abstractions", 2026-12-23). Not needed by what was decided; kept in case such a layer returns.
+
+### The realtime part
+
+- Timing below 1 ms, distributed clocks, and two gaps of the draft's thread setup (the TX/RX thread is not
+  pinned to a core; nothing holds `/dev/cpu_dma_latency`). They are in `realtime-limits.md`.
+
+**Where the cycle waits, as a setting of the machine** (2026-12-24, not built or measured).
 You, as the session "Ethercat server higher-level abstractions" passed it on: "I mostly meant the wait
 location as a machine configuration option, some machines may find that potentially useful." The analysis is
 that session's, from `cycle/mod.rs`; its numbers are estimates.
@@ -334,12 +353,12 @@ coupler only.
   how long commands and functions take; with distributed clocks, a drive that acts on SYNC gains only when
   the second exchange arrives before the pulse. Function blocks would not change.
 
-## 9. Larger questions
+### Hardware and simulation
 
-From the review sheet (`old/split-design-discussion.md`), not answered anywhere:
-
-- A layer above the port for composition; you set it apart from function blocks on 2026-12-16
-  (`composition-layer.md`).
 - More, and more exotic, hardware. Other drives were checked against the interface from their manuals:
-  `other-drives-against-the-interface.notes.md`.
+  `other-drives-against-the-interface.notes.md`. Not answered anywhere.
 - Simulation beyond the devices (parked 2026-12-15).
+- Planned for the Gazebo work: a simulated device has a second face, for what is wired to it (pins, a
+  measured distance, a drive's shaft). A model of the whole machine connects to those faces and replaces no
+  device ("Could the simulated devices supply a hardware interface instead so that it wouldn't have to be
+  replaced?"). Today's per-device methods that tests use to set inputs are its seed.

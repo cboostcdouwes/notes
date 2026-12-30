@@ -1,11 +1,13 @@
-//! Invariant check, not a behaviour test: a period on the cycle thread doesn't allocate. The
-//! behaviour this protects, a period without latency spikes, can't be asserted reliably.
+//! Invariant check, not a behaviour test: a period on the cycle thread neither allocates nor
+//! frees memory. The behaviour this protects, a period without latency spikes, can't be asserted
+//! reliably.
 
 mod common;
 
-use common::{KEEP_CLOSED, Rig, clamp};
-use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, WakeUp};
+use common::{EL2008, KEEP_CLOSED, Rig, clamp};
+use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
 use ethercat_port::Value;
+use ethercat_port::bus_target::IN_CONTROL;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -13,18 +15,24 @@ struct Counting;
 
 thread_local! {
     static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+    /// Calls of the allocator, to allocate and to free.
+    static CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count_call() {
+    if COUNTING.with(Cell::get) {
+        CALLS.with(|count| count.set(count.get() + 1));
+    }
 }
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.with(Cell::get) {
-            ALLOCATIONS.with(|count| count.set(count.get() + 1));
-        }
+        count_call();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        count_call();
         unsafe { System.dealloc(ptr, layout) }
     }
 }
@@ -32,8 +40,40 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+/// One step of the cycle alone. The simulated bus's lock and recording aren't the cycle's.
+fn counted_step(rig: &mut Rig) {
+    COUNTING.with(|on| on.set(true));
+    rig.cycle.step(WakeUp::ON_TIME);
+    COUNTING.with(|on| on.set(false));
+}
+
 #[test]
-fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_control_doesnt_allocate() {
+fn a_period_in_which_the_ring_is_looked_at_or_set_up_again_neither_allocates_nor_frees() {
+    let mut rig = Rig::new(clamp());
+    rig.steps(2);
+    let set_ups = rig.sim.set_ups();
+    rig.sim.lose_supply(EL2008);
+    // Lost, back while the first set-ups fail, and set up again.
+    for period in 0..10_000 {
+        if period == 500 {
+            rig.sim.return_supply(EL2008);
+            rig.sim.fail_set_ups_at(Some(SetUpStep::Op));
+        }
+        if period == 5_000 {
+            rig.sim.fail_set_ups_at(None);
+        }
+        rig.mailbox.serve_pending();
+        rig.clock.pass(rig.port.description.period);
+        counted_step(&mut rig);
+        rig.read();
+    }
+    assert!(rig.sim.set_ups() > set_ups + 1, "a set-up failed and one succeeded");
+    assert_eq!(rig.reading(IN_CONTROL).value, Value::Digital(true));
+    assert_eq!(CALLS.with(Cell::get), 0);
+}
+
+#[test]
+fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_control_neither_allocates_nor_frees() {
     let mut config = clamp();
     let (closed, lamp) = (config.input("Closed"), config.output("Lamp"));
     let blink = config.virtual_signal("Blink", false).client_writable();
@@ -87,23 +127,20 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
                 })
                 .unwrap();
         }
-        // The simulated bus's lock and recording aren't the cycle's; only the step is measured.
         rig.sim.set_failing(round % 10 == 5);
         // The server is late in the period after the failed one, with commands that wait.
         if round % 10 == 6 {
             rig.stall(OUTPUTS_LET_GO_AFTER);
         }
-        COUNTING.with(|on| on.set(true));
-        rig.cycle.step(WakeUp::ON_TIME);
-        COUNTING.with(|on| on.set(false));
+        counted_step(&mut rig);
         rig.read();
     }
-    assert_eq!(ALLOCATIONS.with(Cell::get), 0);
+    assert_eq!(CALLS.with(Cell::get), 0);
     assert!(
         rig.outcomes.len() > 100,
         "the measured periods did real work"
     );
-    let losses = rig.state.as_ref().unwrap().bus.control_loss.unwrap().count;
+    let losses = rig.state.as_ref().unwrap().control_loss.unwrap().count;
     assert!(losses >= 5, "control was lost {losses} times");
     let blinked = rig.changes("Blinks").len();
     assert!(blinked > 10, "the sequence ran: {blinked} changes");

@@ -206,14 +206,18 @@ impl Factory for El6224Factory {
                 continue;
             }
             let (first, others) = port.signals.split_first().expect("fitted with a signal");
-            match binder.target(entry, first.kind.target(), first.kind.initial()) {
+            let declared = match first.kind.writable() {
+                true => binder.output(entry, first.kind.initial()),
+                false => binder.input(entry, first.kind.initial()),
+            };
+            match declared {
                 Ok(sensor) => {
                     port.wired[0] = Some(sensor);
                     for (wired, signal) in port.wired[1..].iter_mut().zip(others) {
-                        let part = signal.kind.target();
+                        let writable = signal.kind.writable();
                         *wired = Some(match signal.kind {
                             SignalKind::Condition => binder.condition_of(sensor, signal.name),
-                            _ => binder.part_of(sensor, signal.name, part, signal.kind.initial()),
+                            _ => binder.part_of(sensor, signal.name, writable, signal.kind.initial()),
                         });
                     }
                     for (target, signal) in port.wired.iter().zip(&port.signals) {
@@ -387,7 +391,7 @@ impl Device for El6224 {
                 };
                 match signal.kind {
                     SignalKind::Measurement if operating => io.set(target, *value),
-                    SignalKind::Measurement => io.set(target, Value::Measurement(None)),
+                    SignalKind::Measurement => io.set(target, Value::Decimal(None)),
                     // A level and a number have no "none": out of operation they keep their
                     // last reading and go stale.
                     SignalKind::DigitalIn | SignalKind::Number if operating => {

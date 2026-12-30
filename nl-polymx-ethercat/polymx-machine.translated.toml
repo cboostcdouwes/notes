@@ -193,7 +193,7 @@ at_index_pulse = false
 [signal.Sled]
 device = 11
 unit = "um"
-features = ["positioning"]
+features = ["positioning", "hold"]
 position_window = 247
 
 [signal.Sled.scale]

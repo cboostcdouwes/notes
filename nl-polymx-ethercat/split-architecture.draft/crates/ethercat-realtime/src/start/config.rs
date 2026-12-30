@@ -10,8 +10,8 @@ use super::bind::{Binder, Signal};
 use crate::conversion::{Attached, AxisMode, Converted, Convertible};
 use crate::device::{DeviceSlot, Factory, Homing, Local};
 use crate::cycle::io::{
-    Axis, Binding, DecimalOutput, Input, Io, Limited, Measured, NumberInput, NumberOutput, Output,
-    Owner, Set,
+    Axis, Binding, Input, Io, Limited, Output,
+    Owner,
 };
 use crate::conversion::{Conversion, Scale};
 use derive_setters::Setters;
@@ -19,6 +19,7 @@ use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
     TargetInfo, TargetKind, Value, axis_part, bus_target, device_condition,
 };
+use std::marker::PhantomData;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -135,11 +136,11 @@ pub(crate) const WAKE_LATE_LONGEST: usize = 8;
 pub(crate) const EXCHANGE_TIME: usize = 9;
 pub(crate) const EXCHANGE_LONGEST: usize = 10;
 pub(crate) const IN_CONTROL: usize = 11;
-/// In the order of the indexes above: name, kind, first value, unit.
-const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len()] = [
-    (bus_target::EXCHANGE_FAILED, TargetKind::DigitalIn, Value::Digital(false), None),
-    (bus_target::FAILED_EXCHANGES, TargetKind::NumberIn, Value::Number(0), None),
-    (bus_target::OVERRUNS, TargetKind::NumberIn, Value::Number(0), None),
+/// In the order of the indexes above: name, first value, unit.
+const CYCLES_OWN: [(&str, Value, Option<&str>); bus_target::ALL.len()] = [
+    (bus_target::EXCHANGE_FAILED, Value::Digital(false), None),
+    (bus_target::FAILED_EXCHANGES, Value::Number(0), None),
+    (bus_target::OVERRUNS, Value::Number(0), None),
     a_time(bus_target::FUNCTIONS_TIME),
     a_time(bus_target::FUNCTIONS_LONGEST),
     a_time(bus_target::CYCLE_TIME),
@@ -148,7 +149,7 @@ const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len(
     a_time(bus_target::WAKE_LATE_LONGEST),
     a_time(bus_target::EXCHANGE_TIME),
     a_time(bus_target::EXCHANGE_LONGEST),
-    (bus_target::IN_CONTROL, TargetKind::DigitalIn, Value::Digital(false), None),
+    (bus_target::IN_CONTROL, Value::Digital(false), None),
 ];
 
 /// How long after the last whole exchange control of the machine is lost, where the machine
@@ -156,8 +157,8 @@ const CYCLES_OWN: [(&str, TargetKind, Value, Option<&str>); bus_target::ALL.len(
 const CONTROL_LOST_AFTER: Duration = Duration::from_millis(80);
 
 /// One of the cycle's own times: a measurement in microseconds.
-const fn a_time(name: &str) -> (&str, TargetKind, Value, Option<&str>) {
-    (name, TargetKind::Measurement, Value::Measurement(Some(0.0)), Some("us"))
+const fn a_time(name: &str) -> (&str, Value, Option<&str>) {
+    (name, Value::Decimal(Some(0.0)), Some("us"))
 }
 
 pub struct Config {
@@ -184,24 +185,9 @@ pub struct Config {
     /// Virtual numbers held to the limits of an axis's quantity: the signal, the axis, the
     /// quantity.
     pub(crate) limited_as: Vec<(TargetId, TargetId, Quantity)>,
-    /// Values a function block sets on an output later ([`Config::will_set`]): the output, the
-    /// value, and the problem to report where the output's limits do not hold it.
-    pub(crate) set_later: Vec<(TargetId, f64, String)>,
     /// The targets a whole number's handle was given out for: none of them gets a scale
     /// afterwards, which would leave that handle on a signal of another kind.
     whole_number_handles: Vec<TargetId>,
-    /// What function blocks need their axes to offer ([`Config::will_use`]): the axis, the
-    /// feature, and the function block.
-    pub(crate) used_later: Vec<(TargetId, AxisFeature, String)>,
-    /// The axes function blocks go along by the order of their travel
-    /// ([`Config::will_go_by_travel_order`]), each with its function block.
-    pub(crate) by_travel_order: Vec<(TargetId, String)>,
-    /// Outputs of which at most one is on at a time ([`Config::never_on_together`]), each set
-    /// with the function block that keeps it.
-    pub(crate) never_on_together: Vec<(Vec<TargetId>, String)>,
-    /// Outputs function blocks switch on without a client's command
-    /// ([`Config::will_switch_on`]), each with its function block.
-    pub(crate) switched_on_later: Vec<(TargetId, String)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -225,9 +211,10 @@ impl Config {
             next_position: 0,
             targets: CYCLES_OWN
                 .iter()
-                .map(|(name, kind, _, unit)| TargetInfo {
+                .map(|(name, first, unit)| TargetInfo {
                     name: (*name).to_owned(),
-                    kind: *kind,
+                    kind: TargetKind::of(first),
+                    writable: false,
                     origin: Origin::Virtual,
                     device: None,
                     features: Vec::new(),
@@ -237,19 +224,14 @@ impl Config {
                     part_of: None,
                 })
                 .collect(),
-            initial: CYCLES_OWN.iter().map(|(_, _, first, _)| *first).collect(),
+            initial: CYCLES_OWN.iter().map(|(_, first, _)| *first).collect(),
             bindings: vec![Binding { owner: Owner::Reading, local: 0 }; CYCLES_OWN.len()],
             conversions: Vec::new(),
             axes: Vec::new(),
             move_settings: Vec::new(),
             axis_parts: Vec::new(),
             limited_as: Vec::new(),
-            set_later: Vec::new(),
             whole_number_handles: Vec::new(),
-            used_later: Vec::new(),
-            by_travel_order: Vec::new(),
-            never_on_together: Vec::new(),
-            switched_on_later: Vec::new(),
             stated: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
@@ -356,12 +338,13 @@ impl Config {
     /// the code.
     fn axis_parts(&mut self, axis: TargetId, position: u16) -> AxisParts {
         let fault_codes = std::mem::take(&mut self.targets[usize::from(axis)].fault_codes);
-        let none = Value::Measurement(None);
-        let mut part = |part: &str, kind: TargetKind, first: Value, codes| {
+        let none = Value::Decimal(None);
+        let mut part = |part: &str, first: Value, codes| {
             let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
             self.targets.push(TargetInfo {
                 name,
-                kind,
+                kind: TargetKind::of(&first),
+                writable: false,
                 origin: Origin::Wired,
                 device: Some(position),
                 features: Vec::new(),
@@ -378,14 +361,14 @@ impl Config {
             (self.targets.len() - 1) as TargetId
         };
         AxisParts {
-            position: part(axis_part::POSITION, TargetKind::Measurement, none, &[]),
-            speed: part(axis_part::SPEED, TargetKind::Measurement, none, &[]),
-            torque: part(axis_part::TORQUE, TargetKind::Measurement, none, &[]),
-            move_end: part(axis_part::MOVE_END, TargetKind::Measurement, none, &[]),
-            held: part(axis_part::HELD, TargetKind::DigitalIn, Value::Digital(false), &[]),
-            fault_code: part(axis_part::FAULT_CODE, TargetKind::NumberIn, Value::Number(0), fault_codes),
-            safe_torque_off: part(axis_part::SAFE_TORQUE_OFF, TargetKind::DigitalIn, Value::Digital(false), &[]),
-            referenced: part(axis_part::REFERENCED, TargetKind::DigitalIn, Value::Digital(false), &[]),
+            position: part(axis_part::POSITION, none, &[]),
+            speed: part(axis_part::SPEED, none, &[]),
+            torque: part(axis_part::TORQUE, none, &[]),
+            move_end: part(axis_part::MOVE_END, none, &[]),
+            held: part(axis_part::HELD, Value::Digital(false), &[]),
+            fault_code: part(axis_part::FAULT_CODE, Value::Number(0), fault_codes),
+            safe_torque_off: part(axis_part::SAFE_TORQUE_OFF, Value::Digital(false), &[]),
+            referenced: part(axis_part::REFERENCED, Value::Digital(false), &[]),
         }
     }
 
@@ -395,7 +378,8 @@ impl Config {
         let name = format!("{}.{part}", self.targets[usize::from(axis)].name);
         self.targets.push(TargetInfo {
             name,
-            kind: TargetKind::DecimalOut,
+            kind: TargetKind::Decimal,
+            writable: true,
             origin: Origin::Virtual,
             device: Some(position),
             features: Vec::new(),
@@ -449,37 +433,39 @@ impl Config {
     // -- handles --
 
     pub fn input(&mut self, name: &str) -> Input {
-        Input(self.resolve(name, Some(TargetKind::DigitalIn)))
+        Input(self.resolve(name, Some((TargetKind::Digital, false))), PhantomData)
     }
 
     pub fn output(&mut self, name: &str) -> Output {
-        Output(self.resolve(name, Some(TargetKind::DigitalOut)))
+        Output(self.resolve(name, Some((TargetKind::Digital, true))), PhantomData)
     }
 
     pub fn axis(&mut self, name: &str) -> Axis {
-        Axis(self.resolve(name, Some(TargetKind::Axis)))
+        Axis(self.resolve(name, Some((TargetKind::Axis, true))))
     }
 
-    pub fn measurement(&mut self, name: &str) -> Measured {
-        Measured(self.resolve(name, Some(TargetKind::Measurement)))
-    }
-
-    pub fn number_input(&mut self, name: &str) -> NumberInput {
-        let target = self.resolve(name, Some(TargetKind::NumberIn));
+    pub fn number_input(&mut self, name: &str) -> Input<i32> {
+        let target = self.resolve(name, Some((TargetKind::Number, false)));
         self.whole_number_handles.push(target);
-        NumberInput(target)
+        Input(target, PhantomData)
     }
 
-    pub fn number_output(&mut self, name: &str) -> NumberOutput {
-        let target = self.resolve(name, Some(TargetKind::NumberOut));
+    pub fn number_output(&mut self, name: &str) -> Output<i32> {
+        let target = self.resolve(name, Some((TargetKind::Number, true)));
         self.whole_number_handles.push(target);
-        NumberOutput(target)
+        Output(target, PhantomData)
+    }
+
+    /// A value with decimals that is only read: a measurement, a device's number that has its
+    /// scale ([`Config::scale`]), or a part of an axis such as its position.
+    pub fn decimal_input(&mut self, name: &str) -> Input<f64> {
+        Input(self.resolve(name, Some((TargetKind::Decimal, false))), PhantomData)
     }
 
     /// A value with decimals that is written: a device's number that has its scale
     /// ([`Config::scale`]), or the speed or the acceleration of an axis's moves.
-    pub fn decimal_output(&mut self, name: &str) -> DecimalOutput {
-        DecimalOutput(self.resolve(name, Some(TargetKind::DecimalOut)))
+    pub fn decimal_output(&mut self, name: &str) -> Output<f64> {
+        Output(self.resolve(name, Some((TargetKind::Decimal, true))), PhantomData)
     }
 
     /// Any target, to recognise it in a command.
@@ -487,20 +473,21 @@ impl Config {
         self.resolve(name, None)
     }
 
-    fn resolve(&mut self, name: &str, kind: Option<TargetKind>) -> TargetId {
+    /// The target named `name`, which has to be of the kind and as writable as `wanted`.
+    fn resolve(&mut self, name: &str, wanted: Option<(TargetKind, bool)>) -> TargetId {
         let Some(id) = self.targets.iter().position(|target| target.name == name) else {
             self.errors.push(format!("no target named {name}"));
             return 0;
         };
-        let found = self.targets[id].kind;
-        if let Some(kind) = kind
-            && kind != found
+        let found = (self.targets[id].kind, self.targets[id].writable);
+        if let Some(wanted) = wanted
+            && wanted != found
         {
-            self.errors.push(format!(
-                "{name} is a {}, not a {}",
-                found.name(),
-                kind.name()
-            ));
+            let told = |(kind, writable): (TargetKind, bool)| match writable {
+                true => format!("writable {}", kind.name()),
+                false => format!("read-only {}", kind.name()),
+            };
+            self.errors.push(format!("{name} is a {}, not a {}", told(found), told(wanted)));
         }
         id as TargetId
     }
@@ -508,9 +495,8 @@ impl Config {
     // -- conversions --
 
     /// Gives a device's whole number its scale, which makes it a value with decimals in the
-    /// scale's unit: one that is written ([`Config::decimal_output`]) where the number is, a
-    /// measurement ([`Config::measurement`]) where it is only read. The device keeps its whole
-    /// number; what is set is rounded to the nearest of them.
+    /// scale's unit ([`Config::decimal_input`], [`Config::decimal_output`]). The device keeps
+    /// its whole number; what is set is rounded to the nearest of them.
     ///
     /// The signal is named, not given by a handle: a whole number's handle of it would be left
     /// on a signal that is none, so where one was given out before, the start reports it.
@@ -520,17 +506,14 @@ impl Config {
             return;
         };
         let target = at as TargetId;
-        let written = match self.targets[at].kind {
-            TargetKind::NumberOut => true,
-            TargetKind::NumberIn => false,
-            other => {
-                self.errors.push(format!(
-                    "{name} is a {}: only a whole number gets a scale by its name",
-                    other.name()
-                ));
-                return;
-            }
-        };
+        let kind = self.targets[at].kind;
+        if kind != TargetKind::Number {
+            self.errors.push(format!(
+                "{name} is a {}: only a whole number gets a scale by its name",
+                kind.name()
+            ));
+            return;
+        }
         if !matches!(self.bindings[at].owner, Owner::Device(_)) {
             self.errors.push(format!("{name}: only a device's signal takes a conversion"));
             return;
@@ -543,14 +526,11 @@ impl Config {
             return;
         }
         let info = &mut self.targets[at];
-        info.kind = match written {
-            true => TargetKind::DecimalOut,
-            false => TargetKind::Measurement,
-        };
+        info.kind = TargetKind::Decimal;
         info.unit = Some(scale.unit().to_owned());
         self.conversions.push(Converted {
             target,
-            conversion: Conversion::Counts { scale, written },
+            conversion: Conversion::Scale(scale),
         });
     }
 
@@ -616,10 +596,11 @@ impl Config {
     /// number can still get its scale afterwards; the limits are then in the scale's unit.
     pub fn limit_value(&mut self, name: &str, limits: Limits) {
         let target = self.resolve(name, None);
-        let kind = self.targets[usize::from(target)].kind;
-        let named = self.targets[usize::from(target)].name == name;
-        if named && !matches!(kind, TargetKind::NumberOut | TargetKind::DecimalOut) {
-            self.errors.push(format!("{name}: a {} has no limits of its value to state", kind.name()));
+        let info = &self.targets[usize::from(target)];
+        let named = info.name == name;
+        let a_number = matches!(info.kind, TargetKind::Number | TargetKind::Decimal);
+        if named && !(a_number && info.writable) {
+            self.errors.push(format!("{name}: only a written number has limits of its value to state"));
             return;
         }
         if named {
@@ -653,52 +634,6 @@ impl Config {
     /// nobody gave it.
     pub fn limit_as<H: Limited>(&mut self, signal: H, axis: Axis, quantity: Quantity) {
         self.limited_as.push((signal.target(), axis.id(), quantity));
-    }
-
-    /// States a value a function block sets on an output while the machine runs, such as a
-    /// fallback: a whole number or a value with decimals, as the output takes. The start checks
-    /// it against the limits the description shows for the output, which are known only then,
-    /// and reports `problem` with every other problem of the configuration where they do not
-    /// hold it.
-    pub fn will_set<H>(&mut self, output: H, value: H::Value, problem: impl std::fmt::Display)
-    where
-        H: Limited + Set,
-        H::Value: Into<f64>,
-    {
-        self.set_later.push((output.target(), value.into(), problem.to_string()));
-    }
-
-    /// States a feature the function block `by` needs `axis` to offer for what it does while
-    /// the machine runs. The start checks it against what the axis offers, which is known only
-    /// then, and reports the block with every other problem of the configuration where the
-    /// axis does not offer it.
-    pub fn will_use(&mut self, axis: Axis, feature: AxisFeature, by: &str) {
-        self.used_later.push((axis.id(), feature, by.to_owned()));
-    }
-
-    /// States that the function block `by` tells where `axis` is on its way by comparing
-    /// positions, which holds only where positions keep counting. The start reports the block
-    /// with every other problem of the configuration where the machine states the axis as
-    /// rotary: its positions start over, and a move without a direction chooses its way round
-    /// anew each time it is given.
-    pub fn will_go_by_travel_order(&mut self, axis: Axis, by: &str) {
-        self.by_travel_order.push((axis.id(), by.to_owned()));
-    }
-
-    /// States that the function block `by` keeps at most one of `outputs` on at a time among
-    /// what clients command. The start reports a function block that
-    /// [switches one of them on](Self::will_switch_on) by itself, with every other problem of
-    /// the configuration: no command passes the block then, and another may be on.
-    pub fn never_on_together(&mut self, outputs: &[Output], by: &str) {
-        let outputs = outputs.iter().map(|output| output.id()).collect();
-        self.never_on_together.push((outputs, by.to_owned()));
-    }
-
-    /// States that the function block `by` switches `output` on without a client's command
-    /// while the machine runs, such as a fallback, for the check of
-    /// [`never_on_together`](Self::never_on_together).
-    pub fn will_switch_on(&mut self, output: Output, by: &str) {
-        self.switched_on_later.push((output.id(), by.to_owned()));
     }
 
     // -- function blocks --

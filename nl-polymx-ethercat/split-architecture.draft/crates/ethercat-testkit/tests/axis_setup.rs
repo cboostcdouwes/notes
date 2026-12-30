@@ -4,7 +4,7 @@
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity, Reason,
-    TargetKind, Value,
+    Value,
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
@@ -36,7 +36,7 @@ impl Factory for Having {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
-            binder.target(entry, TargetKind::Axis, Value::Axis(AxisState::NotHomed))?;
+            binder.output(entry, Value::Axis(AxisState::NotHomed))?;
         }
         Ok(Box::new(Having(self.0)))
     }
@@ -222,25 +222,6 @@ fn a_function_blocks_command_of_a_feature_the_axis_does_not_offer_is_rejected() 
 }
 
 #[test]
-fn a_function_block_that_needs_a_feature_its_axis_does_not_offer_stops_the_start() {
-    const BLOCK: &str = "Mover";
-    let needing = |stated: &[AxisSetup]| {
-        let mut config = stating(&[Positioning, Speed], stated, &HIGHEST);
-        let axis = config.axis(AXIS);
-        config.will_use(axis, Positioning, BLOCK);
-        match Rig::start(config, ring![SimPlain]).err() {
-            Some(StartError::Config(errors)) => {
-                errors.iter().filter(|error| error.contains(BLOCK) && error.contains(AXIS)).count()
-            }
-            Some(other) => panic!("the start fails with {other}"),
-            None => 0,
-        }
-    };
-    assert_eq!(needing(&[used_for(&[Speed])]), 1);
-    assert_eq!(needing(&[]), 0);
-}
-
-#[test]
 fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
     let mut rig = start(&[Positioning], &[]).unwrap();
     assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
@@ -248,15 +229,13 @@ fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
 }
 
 #[test]
-fn every_axis_can_be_switched_on_and_off_homed_stopped_held_and_reset_whatever_it_is_used_for() {
+fn every_axis_can_be_switched_on_and_off_homed_stopped_and_reset_whatever_it_is_used_for() {
     let mut rig = start(&[Speed], &[used_for(&[Speed])]).unwrap();
     let always = [
         AxisCommand::Enable,
         AxisCommand::Disable,
         AxisCommand::Home,
         AxisCommand::Stop,
-        AxisCommand::Hold,
-        AxisCommand::Resume,
         AxisCommand::ResetFault,
     ];
     for command in always {
@@ -299,7 +278,7 @@ fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written()
         let mut rig = start_stating(&[Positioning], &[], &[(stated, 100)]).unwrap();
         let refused = Some(Outcome::Rejected(Reason::Axis(refusal)));
         assert_eq!(outcome(&mut rig, MOVE_TO), refused, "{unset}");
-        assert_eq!(rig.command(&setting(unset), Value::Decimal(5.0)), Some(Outcome::Applied));
+        assert_eq!(rig.command(&setting(unset), Value::Decimal(Some(5.0))), Some(Outcome::Applied));
         assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied), "{unset}");
     }
 }
@@ -310,8 +289,8 @@ fn an_axis_that_takes_no_moves_has_its_two_settings_read_only() {
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {
         let description = &rig.port.description;
         let target = description.target(&setting(part)).expect("named after the axis");
-        assert_eq!(description.targets[usize::from(target)].kind, TargetKind::Measurement, "{part}");
-        let written = rig.command(&setting(part), Value::Decimal(5.0));
+        assert!(!description.targets[usize::from(target)].writable, "{part}");
+        let written = rig.command(&setting(part), Value::Decimal(Some(5.0)));
         assert_eq!(written, Some(Outcome::Rejected(Reason::ReadOnly)), "{part}");
     }
 }
@@ -341,5 +320,5 @@ fn a_function_reads_the_move_settings_of_an_axis_that_takes_no_moves() {
     config.on_cycle("Reads", move |io| io.set(seen, io.read(speed)).unwrap());
     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
     rig.step();
-    assert_eq!(rig.reading("SpeedSeen").value, Value::Measurement(Some(0.0)));
+    assert_eq!(rig.reading("SpeedSeen").value, Value::Decimal(Some(0.0)));
 }

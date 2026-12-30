@@ -155,7 +155,7 @@ impl ReadDevices {
                 signals.values().any(|signal| signal.place.0 == position && signal.used_as == used_as)
             };
             let measures = machine.targets.iter().any(|target| {
-                target.device == Some(position) && target.kind == TargetKind::Measurement && target.part_of.is_none()
+                target.device == Some(position) && target.kind == TargetKind::Decimal && !target.writable && target.part_of.is_none()
             });
             let capabilities = [
                 ("digital_input", used_as(SignalUse::Input)),

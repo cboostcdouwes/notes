@@ -17,7 +17,7 @@ ethercat-machine-file.workspace = true
 ethercat-frontend.workspace = true
 ethercat-grpc = { path = "../ethercat-grpc" }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
-log.workspace = true
+tracing-subscriber.workspace = true
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros"] }
 tonic = "0.12"
 

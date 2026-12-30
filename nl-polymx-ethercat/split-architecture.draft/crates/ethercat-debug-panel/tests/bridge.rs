@@ -207,7 +207,8 @@ async fn the_description_names_the_machine_and_says_this_program_may_command() {
     assert_eq!(description["machine"], LAMPS_MACHINE);
     assert_eq!(description["may_command"], true);
     assert_eq!(description["period_us"], PERIOD.as_micros() as u64);
-    assert_eq!(target(&description, LONE)["kind"], "digital_out");
+    let lone = target(&description, LONE);
+    assert_eq!((&lone["kind"], &lone["writable"]), (&json!("digital"), &json!(true)));
     assert_eq!(description["function_blocks"], json!([ONE_OF_TWO]));
     bench.end().await;
 }
@@ -275,7 +276,7 @@ async fn a_command_to_a_target_the_machine_lacks_is_answered_as_failed_with_the_
 #[tokio::test]
 async fn a_request_that_is_no_command_is_refused_and_changes_nothing() {
     let bench = Bench::lamps(PanelOptions::default());
-    let no_command = json!({ "commands": [{ "target": LONE, "value": { "measurement": 1.5 } }] });
+    let no_command = json!({ "commands": [{ "target": LONE, "value": { "axis": "idle" } }] });
     let (status, _) = bench.post("/api/commands", no_command).await;
     assert!(status.is_client_error(), "{status}");
     let read = bench.machine.read(vec![LONE.to_owned()]).await.unwrap();

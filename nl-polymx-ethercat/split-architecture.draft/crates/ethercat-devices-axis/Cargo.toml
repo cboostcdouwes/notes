@@ -16,7 +16,7 @@ ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercrab-wire.workspace = true
 serde = { workspace = true, optional = true }
-log.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 toml.workspace = true

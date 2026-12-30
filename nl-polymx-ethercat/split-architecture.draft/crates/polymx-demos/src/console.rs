@@ -10,6 +10,7 @@ use crate::{simulated_ring, wiring};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_machine_file::Machine;
 use ethercat_port::{
+    bus_target, State,
     Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, SdoReply,
     TargetId, TargetKind, Value,
 };
@@ -94,23 +95,6 @@ impl Arguments {
     }
 }
 
-/// Prints what the realtime part logs, such as the devices it leaves in PRE-OP.
-struct PrintedLog;
-
-impl log::Log for PrintedLog {
-    fn enabled(&self, metadata: &log::Metadata) -> bool {
-        metadata.level() <= log::Level::Info
-    }
-
-    fn log(&self, record: &log::Record) {
-        if self.enabled(record.metadata()) {
-            eprintln!("{}: {}", record.level(), record.args());
-        }
-    }
-
-    fn flush(&self) {}
-}
-
 static STOP: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
@@ -154,10 +138,8 @@ pub fn start_machine(
     machine: &Machine,
     config: Config,
 ) -> Result<(Port, CycleThread, Option<SimHandle>), Box<dyn Error>> {
-    // Fails only when a logger is installed already, which then prints instead.
-    if log::set_logger(&PrintedLog).is_ok() {
-        log::set_max_level(log::LevelFilter::Info);
-    }
+    // Fails only where the process has a log already, which then takes the lines.
+    let _ = tracing_subscriber::fmt().with_writer(std::io::stderr).try_init();
     let realtime = RealtimeConfig {
         priority: arguments.priority,
         lock_memory: arguments.priority.is_some(),
@@ -232,11 +214,20 @@ pub fn run(
     let mut reads: Vec<(String, Receiver<SdoReply>, u64)> = Vec::new();
     let mut last = None;
     let mut timing = Timing::default();
+    let count = |state: &State, of: &str| match description.target(of) {
+        Some(target) => state.readings[usize::from(target)].value.number().unwrap_or(0),
+        None => 0,
+    };
     // The state has the longest of the last second; this is the longest of the run.
-    let mut functions_longest = Duration::ZERO;
+    let mut functions_longest = 0.0_f64;
+    let functions = description.target(bus_target::FUNCTIONS_LONGEST);
     while let Some(update) = updates.wait() {
         timing.cycle(update.state.period, update.state.at);
-        functions_longest = functions_longest.max(update.state.bus.functions_longest);
+        if let Some(functions) = functions
+            && let Value::Decimal(Some(longest)) = update.state.readings[usize::from(functions)].value
+        {
+            functions_longest = functions_longest.max(longest);
+        }
         for event in update.events {
             match event {
                 Event::Outcome {
@@ -277,7 +268,11 @@ pub fn run(
             println!("cycle {period}: {text}: {answer} ({} cycles after it was sent)", period - sent);
             false
         });
-        last = Some((update.state.period, update.state.bus));
+        last = Some((
+            update.state.period,
+            count(update.state, bus_target::FAILED_EXCHANGES),
+            count(update.state, bus_target::OVERRUNS),
+        ));
 
         match &mut closing_left {
             Some(0) => break,
@@ -324,10 +319,9 @@ pub fn run(
 
     cycle.stop();
     cycle.join();
-    if let Some((period, bus)) = last {
+    if let Some((period, failed_exchanges, overruns)) = last {
         println!(
-            "{period} cycles; {} failed exchanges; {} cycles overrun; the cycle functions took at most {functions_longest:?}",
-            bus.failed_exchanges, bus.overruns
+            "{period} cycles; {failed_exchanges} failed exchanges; {overruns} cycles overrun; the cycle functions took at most {functions_longest} us"
         );
     }
     if let Some(mean) = timing.mean() {
@@ -395,7 +389,7 @@ impl Sender {
 /// Whether the target is an input a terminal reads, which only the field wiring sets.
 fn wired_input(description: &Description, target: TargetId) -> bool {
     let target = &description.targets[usize::from(target)];
-    target.kind == TargetKind::DigitalIn && target.origin == Origin::Wired
+    target.kind == TargetKind::Digital && !target.writable && target.origin == Origin::Wired
 }
 
 fn set_field_input(sim: &SimHandle, position: u16, channel: u8, level: bool) {
@@ -413,7 +407,8 @@ fn describe(description: &Description) {
             Some(position) => format!("ring position {position}"),
             None => "virtual".to_owned(),
         };
-        println!("  {:<20} {:<12} {place}", target.name, target.kind.name());
+        let access = if target.writable { "written" } else { "read" };
+        println!("  {:<20} {:<12} {access:<8} {place}", target.name, target.kind.name());
     }
     for function in &description.functions {
         println!("  function block {}", function.name);

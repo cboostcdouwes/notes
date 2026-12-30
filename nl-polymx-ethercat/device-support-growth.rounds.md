@@ -3484,3 +3484,34 @@ of about 1.7 s: every command meanwhile refused as `not_in_control`, the first f
 output off, and it stays off until a new command. `SIGTERM` with the cable out for 14 s: exit code 0 after 4.07 s, at both
 periods. A cable cannot make an outage below the limit (1.7 s is the shortest by hand), so a short one is only tested by
 pausing the server. The undisturbed hour at 1 ms runs until about 11:20.
+
+**The user (2026-12-30), for after the review:** "could an extra driver layer on the axes give them functionality that
+they lack, like was implemented directly in the drivers before?" Written down as `server-architecture.unsettled.md`
+section 9, "Parked questions". On "a bunch of other parked or postponed questions in the document, collect them there": moved
+there, with the old section 9 ("Larger questions") and the list of what is not in the draft. The point on a full events
+queue is removed as closed by your answer of 2026-12-28 ("Log line only").
+
+**From the session "Usage credits and reset times" (2026-12-30), simplifications for the draft, decided by the user there:**
+built and tested in a copy, `~/.cache/split-draft-simplify/` (`base` = the draft of 2026-12-30 09:50, `work` = the result, its run: 1194
+passed, 0 failed, 4 ignored). To be merged once step 2 of `failure-fallback.md` is built.
+- The rules of an axis's commands stand once, in `ethercat-devices-axis/src/commanded.rs`; a driver only makes its drive's steps.
+- Values: `TargetKind` is Digital, Number, Decimal, Axis or SafetyBlock, with `writable` beside it; `Value::Measurement` is gone.
+- Dropped, each now a line of documentation: the start's checks of `move_profile` on a rotary axis, of a fallback outside its output's
+  limits, and of a fallback that switches on a member of an interlock. This replaces the earlier wish to test the fallback at the
+  setup. PolyMX's fallback only switches off or holds, so it is not touched. The user: "I didn't know about the start checks, can
+  they be removed entirely?", then, on the three that session had kept: "I think `move_profile` doesn't have to have the rotary axis
+  check, just a single documentation line is fine. Same for the fallback checks."
+- `BusState` and `ControlLossCause` are gone; one enum `NotReached` says why devices are not reached.
+- Hold is a stated feature: the sled states it, the lights and the light lift do not. The user, on whether hold and resume should work
+  on both drives: "I don't think it should, they're not a hardware feature for the ECOMODUL." That it no longer waits for the rig
+  test is that session's reading, not the user's words (2026-12-29: "Wait for the test").
+- Pull requests, the user: "the 0.0.5 and new interfaces would be made as two separate pull requests simultaneously", then "I would
+  include the core in the 0.0.5 interface pull request, then stack the new interface on top of that PR."
+
+**Step 2 of the lasting failures built and the simplifications merged (2026-12-30).** Step 2 by an agent; Claude's own run 1236 passed,
+0 failed, 4 ignored (1204 before). Claude's reading found two faults and fixed them, each with a test: after a short dip of a
+terminal's supply the set-up took the power off the sled while it still braked; and a mailbox thread that had panicked left
+the server without its ring for good, where the process now ends and is started again. Then the simplifications: 13 conflicts in 7 files;
+1228 passed, 0 failed, 4 ignored (ten tests fewer by them). The Python client's 11 tests pass; the panel was driven in a browser: a
+value with decimals, a move, hold and resume of the sled, no hold on the lights. `polymx-machine.translated.toml` is made anew
+(the sled's `hold`). The simulated server and panel run this build. Not run: the bench and the machine.

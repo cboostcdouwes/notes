@@ -5,7 +5,7 @@
 
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, TargetKind,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason,
     Value,
 };
 use ethercat_realtime::{
@@ -58,7 +58,7 @@ impl Factory for MovingByItself {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
-            binder.target(entry, TargetKind::Axis, Value::Axis(AxisState::NotHomed))?;
+            binder.output(entry, Value::Axis(AxisState::NotHomed))?;
         }
         Ok(Box::new(self.clone()))
     }
@@ -174,11 +174,11 @@ fn the_move_is_made_with_the_axis_two_settings_and_refused_while_one_holds_none(
     assert_eq!(outcome(&mut rig, by(3)), unset);
     assert!(driver.taken.lock().unwrap().is_none());
 
-    let written = rig.command(&format!("{AXIS}.{MOVE_SPEED}"), Value::Decimal(7.0));
+    let written = rig.command(&format!("{AXIS}.{MOVE_SPEED}"), Value::Decimal(Some(7.0)));
     assert_eq!(written, Some(Outcome::Applied));
     assert_eq!(outcome(&mut rig, by(3)), Some(Outcome::Applied));
     let (_, rates) = driver.taken.lock().unwrap().expect("the driver took a move");
-    let Value::Decimal(acceleration) = rig.reading(&format!("{AXIS}.{MOVE_ACCELERATION}")).value else {
+    let Value::Decimal(Some(acceleration)) = rig.reading(&format!("{AXIS}.{MOVE_ACCELERATION}")).value else {
         panic!("the acceleration setting holds no value");
     };
     assert_eq!(rates.map(|rates| (rates.speed, f64::from(rates.acceleration))), Some((7, acceleration)));
@@ -275,7 +275,7 @@ fn an_axis_that_takes_no_other_move_than_by_a_distance_has_its_two_settings_to_w
     let mut rig = started(with(&only));
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {
         let setting = format!("{AXIS}.{part}");
-        assert_eq!(rig.command(&setting, Value::Decimal(5.0)), Some(Outcome::Applied), "{part}");
+        assert_eq!(rig.command(&setting, Value::Decimal(Some(5.0))), Some(Outcome::Applied), "{part}");
     }
     let to = AxisCommand::MoveTo { position: 1.0, direction: None };
     assert_eq!(outcome(&mut rig, to), Some(Outcome::Rejected(Reason::NoSuchCommand)));

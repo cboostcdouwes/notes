@@ -3,12 +3,12 @@
 //! `drivers/ek1960.rs`; the mapping logic is that file's, the edges (startup, readings,
 //! commands, conditions) are the device interface's.
 
-use ethercat_port::{BlockStatus, Reason, TargetKind, Value};
+use ethercat_port::{BlockStatus, Reason, Value};
 use ethercat_realtime::{
     Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment,
     Startup, TargetSetup,
 };
-use log::Level;
+use tracing::Level;
 
 /// The name the controller reports on the ring, which is also the model name a machine file
 /// writes.
@@ -267,12 +267,11 @@ fn layout(rx: &[Pdo], tx: &[Pdo], inputs: usize, outputs: usize) -> Result<Layou
 /// The log lines listing one direction's assigned PDOs as CoE holds them: each PDO's entry
 /// count, then every raw mapping value with what it decodes to.
 fn mapping_lines(direction: &str, pdos: &[Pdo]) -> Vec<String> {
-    let model = BUS_NAME;
     let mut lines = Vec::new();
     let mut bit_offset = 0;
     for pdo in pdos {
         lines.push(format!(
-            "{model}: {direction} PDO {:#06X}:00 = {}",
+            "{direction} PDO {:#06X}:00 = {}",
             pdo.index,
             pdo.mapping.len()
         ));
@@ -286,7 +285,7 @@ fn mapping_lines(direction: &str, pdos: &[Pdo]) -> Vec<String> {
                 ),
             };
             lines.push(format!(
-                "{model}: {direction} PDO {:#06X}:{subindex:02X} = {raw:#010X} ({content})",
+                "{direction} PDO {:#06X}:{subindex:02X} = {raw:#010X} ({content})",
                 pdo.index
             ));
             bit_offset += bits;
@@ -479,18 +478,18 @@ impl Factory for Ek1960Factory {
         }
         if trigger.is_some() {
             for target in 0..wired.len() {
-                let (part, kind, unknown) = match wired[target] {
+                let (part, unknown) = match wired[target] {
                     Wired::Block { block } => {
                         let unknown = Value::SafetyBlock(BlockStatus { state: 0, diag: 0 });
-                        (Wired::BlockAtStop { block }, TargetKind::SafetyBlock, unknown)
+                        (Wired::BlockAtStop { block }, unknown)
                     }
                     Wired::Input { channel } => {
                         let part = Wired::InputAtStop { channel, inverted: false };
-                        (part, TargetKind::DigitalIn, Value::Digital(false))
+                        (part, Value::Digital(false))
                     }
                     _ => continue,
                 };
-                let latched = binder.part_of(target as Local, AT_STOP, kind, unknown);
+                let latched = binder.part_of(target as Local, AT_STOP, false, unknown);
                 debug_assert_eq!(usize::from(latched), wired.len());
                 wired.push(part);
             }
@@ -550,11 +549,11 @@ fn bind_signal(
                 if wiring.stop_trigger {
                     return Err(entry.error("stop_trigger is for inputs"));
                 }
-                binder.target(entry, TargetKind::DigitalOut, Value::Digital(false))?;
+                binder.output(entry, Value::Digital(false))?;
                 wired.push(Wired::Output { channel });
                 Ok(None)
             } else {
-                binder.target(entry, TargetKind::DigitalIn, Value::Digital(false))?;
+                binder.input(entry, Value::Digital(false))?;
                 wired.push(Wired::Input { channel });
                 Ok(wiring.stop_trigger.then_some(Trigger { channel, inverted: false }))
             }
@@ -566,11 +565,7 @@ fn bind_signal(
             if wiring.stop_trigger {
                 return Err(entry.error("stop_trigger is for inputs"));
             }
-            binder.target(
-                entry,
-                TargetKind::SafetyBlock,
-                Value::SafetyBlock(BlockStatus { state: 0, diag: 0 }),
-            )?;
+            binder.input(entry, Value::SafetyBlock(BlockStatus { state: 0, diag: 0 }))?;
             let block = blocks.len();
             blocks.push(BlockSpec {
                 context: entry.error("function block"),
@@ -630,13 +625,12 @@ impl Ek1960 {
             .into_iter()
             .chain(mapping_lines("output", rx))
         {
-            bus.log(Level::Info, format_args!("{line}"));
+            bus.log(Level::INFO, format_args!("{line}"));
         }
         let layout = layout(rx, tx, self.inputs, self.outputs)?;
         self.block_fields = resolve_blocks(&inputs, &self.blocks)?;
-        bus.log(Level::Info, format_args!(
-            "{}: {} standard inputs at input bit {}, {} standard outputs at output bit {}",
-            BUS_NAME,
+        bus.log(Level::INFO, format_args!(
+            "{} standard inputs at input bit {}, {} standard outputs at output bit {}",
             layout.inputs.bits,
             layout.inputs.bit_offset,
             layout.outputs.bits,

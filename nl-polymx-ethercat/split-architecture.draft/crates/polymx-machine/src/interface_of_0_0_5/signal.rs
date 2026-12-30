@@ -27,7 +27,7 @@ impl MachineOf005 {
 
     pub(super) fn per_mille_of(&self, signal: &Signal) -> i32 {
         match self.reading(signal.target).value {
-            Value::Decimal(percent) => whole(percent * PER_MILLE_PER_PERCENT),
+            Value::Decimal(Some(percent)) => whole(percent * PER_MILLE_PER_PERCENT),
             _ => 0,
         }
     }
@@ -50,7 +50,7 @@ impl MachineOf005 {
         let was_on = self.level_of(output);
         let receipt = self.commanded(authority, &places, &commands).await?;
         if was_on != on {
-            log::info!("{name} set to {on} by 0.0.5 session generation {}", authority.generation);
+            tracing::info!(generation = authority.generation, "{name} set to {on} by a 0.0.5 session");
         }
         Ok(receipt)
     }
@@ -63,7 +63,7 @@ impl MachineOf005 {
         }
         let percent = f64::from(per_mille) / PER_MILLE_PER_PERCENT;
         let places: &[Place] = if output.credited { &[output.place] } else { &[] };
-        self.commanded(authority, places, &[(output.target, Value::Decimal(percent))]).await
+        self.commanded(authority, places, &[(output.target, Value::Decimal(Some(percent)))]).await
     }
 
     /// The level of an input, on every change.

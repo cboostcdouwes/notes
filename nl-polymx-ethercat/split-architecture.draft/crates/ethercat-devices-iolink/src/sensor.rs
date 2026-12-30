@@ -1,6 +1,6 @@
 //! What a master's driver needs of the device on one of its ports.
 
-use ethercat_port::{TargetKind, Value};
+use ethercat_port::Value;
 
 /// What a master is told about the device on a port, each value in IO-Link's own encoding. The
 /// master validates the identity against what the device reports and refuses a mismatch, which
@@ -34,7 +34,7 @@ pub fn pd_octets(pd_length: u8) -> usize {
 /// What one signal of a device is to a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalKind {
-    /// A measured quantity: [`Value::Measurement`].
+    /// A measured quantity: [`Value::Decimal`].
     Measurement,
     /// A number the device sends: [`Value::Number`].
     Number,
@@ -49,19 +49,15 @@ pub enum SignalKind {
 }
 
 impl SignalKind {
-    pub fn target(self) -> TargetKind {
-        match self {
-            SignalKind::Measurement => TargetKind::Measurement,
-            SignalKind::Number => TargetKind::NumberIn,
-            SignalKind::DigitalIn | SignalKind::Condition => TargetKind::DigitalIn,
-            SignalKind::DigitalOut => TargetKind::DigitalOut,
-        }
+    /// Whether the device takes it.
+    pub fn writable(self) -> bool {
+        self == SignalKind::DigitalOut
     }
 
     /// What a signal of this kind holds before the device said or was told anything.
     pub fn initial(self) -> Value {
         match self {
-            SignalKind::Measurement => Value::Measurement(None),
+            SignalKind::Measurement => Value::Decimal(None),
             SignalKind::Number => Value::Number(0),
             SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => {
                 Value::Digital(false)

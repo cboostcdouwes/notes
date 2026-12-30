@@ -192,7 +192,7 @@ impl Rig {
         let description = &self.port.description;
         let target = description.target(name).unwrap_or_else(|| panic!("no target named {name}"));
         match description.targets[usize::from(target)].kind {
-            TargetKind::DecimalOut => Value::Decimal(number.into()),
+            TargetKind::Decimal => Value::Decimal(Some(number.into())),
             _ => Value::Number(number),
         }
     }
@@ -208,7 +208,7 @@ impl Rig {
         };
         let part = |part: &str| self.reading(&format!("{name}.{part}")).value;
         let measured = |part_name: &str| match part(part_name) {
-            Value::Measurement(amount) => amount.map(|amount| amount.round() as i32),
+            Value::Decimal(amount) => amount.map(|amount| amount.round() as i32),
             other => panic!("{name}.{part_name} reads {other:?}"),
         };
         let code = match part(axis_part::FAULT_CODE) {
@@ -312,7 +312,7 @@ pub mod axis_rules {
     /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.
     fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
         let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
-        rig.send(&setting, Value::Decimal(speed.into()));
+        rig.send(&setting, Value::Decimal(Some(speed.into())));
         let to = AxisCommand::MoveTo {
             position: position.into(),
             direction: None,
@@ -453,18 +453,21 @@ pub mod axis_rules {
             rig.steps(periods(rig, time));
             rig.sim.set_failing(false);
         };
-        let off_the_ring = |rig: &mut Rig| {
+        let off_the_ring = |rig: &mut Rig, more: usize| {
             rig.sim.set_silent(drive.position, true);
-            rig.steps(periods(rig, OUTPUTS_LET_GO_AFTER));
+            rig.steps(periods(rig, OUTPUTS_LET_GO_AFTER) + more);
             rig.sim.set_silent(drive.position, false);
         };
         // Longer than any limit the start takes.
-        let ways: [(&str, bool, &dyn Fn(&mut Rig)); 5] = [
+        let ways: [(&str, bool, &dyn Fn(&mut Rig)); 6] = [
             ("no frame comes back", false, &|rig| silent(rig, OUTPUTS_LET_GO_AFTER)),
             ("no frame comes back until the drive is done", true, &|rig| silent(rig, FINISHES_WITHIN)),
             ("the server is late", false, &|rig| rig.stall(OUTPUTS_LET_GO_AFTER)),
             ("the server is late until the drive is done", true, &|rig| rig.stall(FINISHES_WITHIN)),
-            ("the drive is off the ring", false, &off_the_ring),
+            ("the drive is off the ring", false, &|rig| off_the_ring(rig, 0)),
+            ("the drive is off the ring for longer than a stop gets", false, &|rig| {
+                off_the_ring(rig, a_stop_is_not_taken_after(rig));
+            }),
         ];
         for (way, finishes, loses) in ways {
             let mut rig = moving();

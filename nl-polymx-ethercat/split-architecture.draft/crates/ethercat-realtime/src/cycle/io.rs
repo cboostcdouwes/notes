@@ -6,56 +6,109 @@ use crate::device::{AxisReading, DeviceIo, DeviceSlot, Local, MoveRates, SdoAcce
 use crate::runtime::device_mail::DeviceMail;
 use crate::start::config::{AxisParts, DisableWhileMoving};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, FunctionId, Limits, Quantity, Reading, Reason,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, FunctionId, Limits, NotReached, Quantity, Reading, Reason,
     TargetId, TargetKind, Value,
 };
 use std::cell::RefCell;
+use std::marker::PhantomData;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// A digital input, or any other read-only digital signal: a device's fault, the bus's
-/// `exchange_failed`, a virtual signal.
+/// A signal function blocks and clients only read: a level (`bool`), a whole number (`i32`) or a
+/// value with decimals (`f64`). A device's input, a fault, a measured distance, the bus's
+/// `exchange_failed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Input(pub(crate) TargetId);
+pub struct Input<T: SignalValue = bool>(pub(crate) TargetId, pub(crate) PhantomData<T>);
+
+/// A signal function blocks set, of the same types as an [`Input`]: a device's output, a
+/// setting of an axis, or a virtual signal, also one a client only reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Output(pub(crate) TargetId);
+pub struct Output<T: SignalValue = bool>(pub(crate) TargetId, pub(crate) PhantomData<T>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Axis(pub(crate) TargetId);
-/// A measured quantity, such as a distance sensor's reading.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Measured(pub(crate) TargetId);
-/// A whole number a device reports, or any other read-only whole number, such as a sensor's own
-/// grade of its measurement or an analog input's counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NumberInput(pub(crate) TargetId);
-/// A whole number a device takes, such as an analog output's counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NumberOutput(pub(crate) TargetId);
-/// A value with decimals that is written, in its signal's unit: a device's number through its
-/// scale, such as a brightness in percent, or the speed an axis's moves are made at.
-// Provisional name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DecimalOutput(pub(crate) TargetId);
-macro_rules! handle_id {
-    ($($handle:ident),*) => {$(
-        impl $handle {
-            /// The target behind the handle, to recognise it in a command.
-            pub fn id(self) -> TargetId {
-                self.0
-            }
-        }
-    )*};
+
+impl<T: SignalValue> Input<T> {
+    /// The target behind the handle, to recognise it in a command.
+    pub fn id(self) -> TargetId {
+        self.0
+    }
 }
-pub(super) use handle_id;
-handle_id!(
-    Input,
-    Output,
-    Axis,
-    Measured,
-    NumberInput,
-    NumberOutput,
-    DecimalOutput
-);
+
+impl<T: SignalValue> Output<T> {
+    /// The target behind the handle, to recognise it in a command.
+    pub fn id(self) -> TargetId {
+        self.0
+    }
+}
+
+impl Axis {
+    /// The target behind the handle, to recognise it in a command.
+    pub fn id(self) -> TargetId {
+        self.0
+    }
+}
+
+mod only_these {
+    pub trait Value {}
+    impl Value for bool {}
+    impl Value for i32 {}
+    impl Value for f64 {}
+}
+
+/// What a signal can hold: a level (`bool`), a whole number (`i32`) or a value with decimals
+/// (`f64`).
+pub trait SignalValue: only_these::Value + Copy {
+    /// What setting an [`Output`] returns: nothing for a level, which every signal takes, and
+    /// for a number whether it was taken.
+    type Done;
+    #[doc(hidden)]
+    fn value(self) -> Value;
+    /// `None` for a value of another type, and for a measurement that is absent.
+    #[doc(hidden)]
+    fn of(value: Value) -> Option<Self>;
+    #[doc(hidden)]
+    fn done(taken: Result<(), Reason>) -> Self::Done;
+}
+
+impl SignalValue for bool {
+    type Done = ();
+    fn value(self) -> Value {
+        Value::Digital(self)
+    }
+    fn of(value: Value) -> Option<bool> {
+        value.digital().ok()
+    }
+    fn done(taken: Result<(), Reason>) {
+        taken.expect("a signal takes either level in every state");
+    }
+}
+
+impl SignalValue for i32 {
+    type Done = Result<(), Reason>;
+    fn value(self) -> Value {
+        Value::Number(self)
+    }
+    fn of(value: Value) -> Option<i32> {
+        value.number().ok()
+    }
+    fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
+        taken
+    }
+}
+
+impl SignalValue for f64 {
+    type Done = Result<(), Reason>;
+    fn value(self) -> Value {
+        Value::Decimal(Some(self))
+    }
+    fn of(value: Value) -> Option<f64> {
+        value.decimal().ok()
+    }
+    fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
+        taken
+    }
+}
 
 /// A handle of a signal whose quantities a machine can state limits for: what is commanded.
 pub trait Limited: sealed::Handle + Copy {
@@ -63,13 +116,13 @@ pub trait Limited: sealed::Handle + Copy {
     fn target(self) -> TargetId;
 }
 
-impl Limited for NumberOutput {
+impl Limited for Output<i32> {
     fn target(self) -> TargetId {
         self.0
     }
 }
 
-impl Limited for DecimalOutput {
+impl Limited for Output<f64> {
     fn target(self) -> TargetId {
         self.0
     }
@@ -98,6 +151,8 @@ pub(crate) struct Binding {
 /// What the cycle keeps about one target.
 pub(crate) struct Target {
     pub kind: TargetKind,
+    /// Whether a client writes it.
+    pub writable: bool,
     /// In the device's values. A converted target's is converted wherever it is read.
     pub reading: Reading,
     /// The value it starts with, in the device's values.
@@ -174,6 +229,7 @@ impl Target {
             starts_with,
             binding,
             kind: _,
+            writable: _,
             reported: _,
             always_known: _,
             limits: _,
@@ -204,8 +260,6 @@ impl Target {
 /// of it around every function call.
 pub(crate) struct Core {
     pub period: u64,
-    /// Whether this period's exchange worked.
-    pub exchanging: bool,
     /// [`SLOWS_DOWN_WITHIN`] in periods.
     pub slows_down_within: u32,
     /// In description order.
@@ -213,9 +267,8 @@ pub(crate) struct Core {
     pub devices: Vec<DeviceSlot>,
     /// The devices' SDO transfers to the mailbox thread, and its answers.
     pub mail: DeviceMail,
-    /// Why devices take no command in this period; `None` while the machine is in control
-    /// ([`ethercat_port::bus_target::IN_CONTROL`]).
-    pub out_of_control: Option<Reason>,
+    /// What keeps commands from the devices in this period.
+    pub not_reached: Option<NotReached>,
     /// The function that is being called.
     pub running: FunctionId,
     /// The first function that asked for the start state since this period started.
@@ -313,7 +366,7 @@ impl Core {
             };
             let fresh_at = self.targets[axis].reading.fresh_at;
             let measured = |amount: Option<i32>| {
-                Value::Measurement(amount.filter(|_| fresh_at.is_some()).map(f64::from))
+                Value::Decimal(amount.filter(|_| fresh_at.is_some()).map(f64::from))
             };
             let code = shown.fault_code.map_or(0, |code| code as i32);
             let values = [
@@ -492,12 +545,20 @@ impl Core {
         self.targets.iter().any(to_be)
     }
 
+    /// Whether an axis whose drive answers still brakes before it is switched off. It ends: an
+    /// axis that does not slow down is switched off too.
+    pub fn brakes_an_axis(&self) -> bool {
+        let brakes = |target: &Target| target.braking.is_some_and(|braking| braking.then_off);
+        let mut axes = (0..).zip(&self.targets).filter(|(_, target)| brakes(target));
+        axes.any(|(axis, _)| self.answers(axis))
+    }
+
     /// Puts the devices where they are after a start, whatever was commanded: every output at
     /// the value it starts with, every axis stopped and switched off once it stands.
     pub fn go_to_start_state(&mut self) {
         for target in 0..self.targets.len() {
             let of = &mut self.targets[target];
-            if !of.kind.writable() || !matches!(of.binding.owner, Owner::Device(_)) {
+            if !of.writable || !matches!(of.binding.owner, Owner::Device(_)) {
                 continue;
             }
             let value = match of.kind {
@@ -521,15 +582,13 @@ impl Core {
         let Owner::Device(device) = owner else {
             return Ok(());
         };
-        let why = match self.out_of_control {
-            Some(why) => why,
-            None if self.exchanging => return Ok(()),
-            None => Reason::NotExchanging,
+        let Some(why) = self.not_reached else {
+            return Ok(());
         };
         let value = self.to_device(target, value)?;
         match self.devices[device].device.accepts_without_exchange(local, &value) {
             true => Ok(()),
-            false => Err(why),
+            false => Err(Reason::DevicesNotReached(why)),
         }
     }
 
@@ -697,44 +756,36 @@ pub trait Set: sealed::Handle + Copy {
     fn set(self, io: &Io, value: Self::Value) -> Self::Done;
 }
 
-impl sealed::Handle for Input {}
-impl sealed::Handle for Output {}
+impl<T: SignalValue> sealed::Handle for Input<T> {}
+impl<T: SignalValue> sealed::Handle for Output<T> {}
 impl sealed::Handle for Axis {}
-impl sealed::Handle for Measured {}
-impl sealed::Handle for NumberInput {}
-impl sealed::Handle for NumberOutput {}
-impl sealed::Handle for DecimalOutput {}
 
-pub(super) fn digital(value: Value) -> bool {
-    match value {
-        Value::Digital(level) => level,
-        _ => unreachable!("a digital handle on another kind of target"),
-    }
-}
-
-impl Read for Input {
-    /// `None` while the level is not known: no exchange carried it in this period.
-    type Reading = Option<bool>;
-    fn read(self, io: &Io) -> Option<bool> {
+impl<T: SignalValue> Read for Input<T> {
+    /// `None` while the value is not known: no exchange carried it in this period, or the
+    /// sensor has no measurement.
+    type Reading = Option<T>;
+    fn read(self, io: &Io) -> Option<T> {
         let (value, known) = io.value(self.0);
-        known.then(|| digital(value))
+        T::of(value).filter(|_| known)
     }
 }
 
-impl Read for Output {
-    /// The level the next exchange carries.
-    type Reading = bool;
-    fn read(self, io: &Io) -> bool {
-        digital(io.value(self.0).0)
+impl<T: SignalValue> Read for Output<T> {
+    /// What it was last set to: of a device's output what the next exchange carries, a number
+    /// as close as the device resolves it.
+    type Reading = T;
+    fn read(self, io: &Io) -> T {
+        T::of(io.value(self.0).0).expect("the start checked the type, and an output is never absent")
     }
 }
 
-impl Set for Output {
-    type Value = bool;
-    type Done = ();
-    fn set(self, io: &Io, level: bool) {
-        io.write(self.0, Value::Digital(level))
-            .expect("a device takes either level of a digital output in every state");
+impl<T: SignalValue> Set for Output<T> {
+    type Value = T;
+    /// The cycle refuses a number that is not finite and one outside the signal's limits, the
+    /// device one it cannot carry.
+    type Done = T::Done;
+    fn set(self, io: &Io, value: T) -> T::Done {
+        T::done(io.write(self.0, value.value()))
     }
 }
 
@@ -758,78 +809,5 @@ impl Set for Axis {
         let command = Value::AxisCommand(command);
         io.core.borrow().takes_now(self.0, command)?;
         io.write(self.0, command)
-    }
-}
-
-impl Read for Measured {
-    /// `None` while the quantity is not known: no exchange carried it in this period, or the
-    /// sensor has no measurement.
-    type Reading = Option<f64>;
-    fn read(self, io: &Io) -> Option<f64> {
-        match io.value(self.0) {
-            (Value::Measurement(measurement), known) => measurement.filter(|_| known),
-            _ => unreachable!("a measurement handle on another kind of target"),
-        }
-    }
-}
-
-pub(super) fn number(value: Value) -> i32 {
-    match value {
-        Value::Number(number) => number,
-        _ => unreachable!("a number's handle on another kind of target"),
-    }
-}
-
-impl Read for NumberInput {
-    /// `None` while the number is not known: no exchange carried it in this period.
-    type Reading = Option<i32>;
-    fn read(self, io: &Io) -> Option<i32> {
-        let (value, known) = io.value(self.0);
-        known.then(|| number(value))
-    }
-}
-
-impl Read for NumberOutput {
-    /// The number the next exchange carries.
-    type Reading = i32;
-    fn read(self, io: &Io) -> i32 {
-        number(io.value(self.0).0)
-    }
-}
-
-impl Set for NumberOutput {
-    type Value = i32;
-    /// The cycle refuses a number outside the output's limits, the device one it cannot carry.
-    type Done = Result<(), Reason>;
-    fn set(self, io: &Io, number: i32) -> Result<(), Reason> {
-        io.write(self.0, Value::Number(number))
-    }
-}
-
-/// A value with decimals that is always there. It is a measurement where no client writes it: a
-/// virtual signal only functions set, and a move setting of an axis that takes no moves.
-pub(super) fn decimal(value: Value) -> f64 {
-    match value {
-        Value::Decimal(value) | Value::Measurement(Some(value)) => value,
-        _ => unreachable!("a handle of a value with decimals on another kind of target"),
-    }
-}
-
-impl Read for DecimalOutput {
-    /// The value the next exchange carries, in the signal's unit: what was set, as close as
-    /// the device resolves it.
-    type Reading = f64;
-    fn read(self, io: &Io) -> f64 {
-        decimal(io.value(self.0).0)
-    }
-}
-
-impl Set for DecimalOutput {
-    type Value = f64;
-    /// The cycle refuses a value that is no finite number and one outside the signal's limits,
-    /// the device one it cannot carry.
-    type Done = Result<(), Reason>;
-    fn set(self, io: &Io, value: f64) -> Result<(), Reason> {
-        io.write(self.0, Value::Decimal(value))
     }
 }

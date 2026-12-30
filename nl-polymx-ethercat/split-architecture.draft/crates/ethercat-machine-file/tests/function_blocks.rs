@@ -6,7 +6,7 @@ mod common;
 use common::{CLAMP, Rig, clamp_ring, families};
 use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
 use ethercat_port::bus_target::IN_CONTROL;
-use ethercat_port::{Limits, Outcome, Quantity, Reason, Value};
+use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError};
 use serde::Deserialize;
 
@@ -304,12 +304,10 @@ fn a_heartbeat_written_at_the_level_it_has_does_not_revive() {
 
 #[test]
 fn a_fallback_its_output_cannot_take_stops_the_start() {
-    // A number for a level, a level for a number, counts beyond the terminal's range, an
-    // input, and a signal the machine lacks.
+    // A number for a level, a level for a number, an input, and a signal the machine lacks.
     for outputs in [
         "{ Close = 5 }",
         "{ Light = true }",
-        "{ Light = 40000 }",
         // The light takes whole counts.
         "{ Light = 0.5 }",
         "{ Closed = false }",
@@ -320,40 +318,20 @@ fn a_fallback_its_output_cannot_take_stops_the_start() {
 }
 
 /// The light's table in the clamp's file.
-const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number_out\"\nchannel = 1\n";
-
-/// The file with the light falling back to `DIMMED`, and more keys in the light's table.
-fn dimmed_with_light(keys: &str) -> String {
-    let file = fallback(&format!("{{ Light = {DIMMED} }}"));
-    assert!(file.contains(LIGHT));
-    file.replace(LIGHT, &format!("{LIGHT}{keys}"))
-}
+const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number\"\nchannel = 1\n";
 
 #[test]
-fn a_fallback_outside_the_limits_the_file_states_for_its_output_stops_the_start() {
-    assert!(!refused(&dimmed_with_light(&format!("limits.value = {{ max = {DIMMED} }}\n"))));
-    assert!(refused(&dimmed_with_light(&format!("limits.value = {{ max = {} }}\n", DIMMED - 1))));
-}
-
-#[test]
-fn a_fallback_outside_limits_stated_in_code_after_the_block_was_added_stops_the_start() {
-    let limited_to = |highest: i32| {
-        let types = FunctionBlockTypes::every_machines();
-        let mut config = config_with(&dimmed_with_light(""), &types);
-        let light = config.number_output("Light");
-        config.limit(light, Quantity::Value, Limits { min: None, max: Some(highest.into()) });
-        refused_at_the_start(config)
-    };
-    assert!(!limited_to(DIMMED));
-    assert!(limited_to(DIMMED - 1));
-}
-
-#[test]
-fn a_fallback_of_a_scaled_output_is_checked_in_the_outputs_unit() {
-    // 3000 counts per volt: the terminal's 16 bits hold 1000 counts and do not hold 1000 volts.
-    let in_volts = "unit = \"V\"\nscale = { device = 3000 }\n";
-    assert!(!refused(&fallback(&format!("{{ Light = {DIMMED} }}"))));
-    assert!(refused(&dimmed_with_light(in_volts)));
+fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
+    let limits = format!("limits.value = {{ max = {} }}
+", DIMMED - 1);
+    let file = fallback(&format!("{{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
+    let mut rig = started(&file);
+    rig.step();
+    let given = rig.send("Light", Value::Number(DIMMED - 1));
+    rig.steps(2);
+    assert_eq!(rig.outcome(given), Some(Outcome::Applied));
+    rig.steps(2 * QUIET_PERIODS as usize);
+    assert_eq!(rig.reading("Light").value, Value::Number(DIMMED - 1));
 }
 
 #[test]
@@ -363,17 +341,7 @@ fn a_scaled_output_falls_back_to_a_value_with_decimals_or_a_whole_one() {
         let file = fallback(&format!("{{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
         let mut rig = started(&file);
         rig.steps(2 * QUIET_PERIODS as usize);
-        assert_eq!(rig.reading("Light").value, Value::Decimal(volts), "{written}");
-    }
-}
-
-#[test]
-fn a_fallback_that_switches_a_member_of_an_interlock_on_stops_the_start() {
-    for (outputs, stops) in [("{ Close = true }", true), ("{ Close = false, Open = \"hold\", Lamp = true }", false)] {
-        let after = format!("{}\n{VALVES}", fallback(outputs));
-        let supervision = format!("[function.{SUPERVISION}]");
-        let before = fallback(outputs).replace(&supervision, &format!("{VALVES}\n{supervision}"));
-        assert_eq!([refused(&after), refused(&before)], [stops; 2], "{outputs}");
+        assert_eq!(rig.reading("Light").value, Value::Decimal(Some(volts)), "{written}");
     }
 }
 

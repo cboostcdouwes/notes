@@ -72,7 +72,7 @@ fn started() -> Rig {
 
 fn measurement(rig: &Rig, name: &str) -> Option<f64> {
     match rig.reading(name).value {
-        Value::Measurement(measurement) => measurement,
+        Value::Decimal(measurement) => measurement,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -176,7 +176,7 @@ fn a_sensors_further_signal_and_its_condition_are_named_after_it_and_described_a
 
 #[test]
 fn a_distance_with_a_scale_in_its_signals_table_reads_as_a_decimal_in_that_unit() {
-    let first = "device = 1\nkind = \"measurement\"\nport = 0\n";
+    let first = "device = 1\nkind = \"decimal\"\nport = 0\n";
     assert!(DISTANCE.contains(first));
     // Ten of the sensor's counts to the centimetre.
     let in_cm = format!("{first}unit = \"cm\"\nscale = {{ device = 10 }}\n");
@@ -466,7 +466,7 @@ impl IoLinkSensor for Probe {
     }
 
     fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        values[0] = Value::Measurement(Some(f64::from(i32::from_le_bytes([
+        values[0] = Value::Decimal(Some(f64::from(i32::from_le_bytes([
             process_data[0],
             process_data[1],
             process_data[2],

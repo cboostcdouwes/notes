@@ -790,16 +790,16 @@ impl Machine {
         }
         for signal in self.signals.iter().filter(|signal| signal.active_low) {
             let declared = config.targets().iter().find(|target| target.name == signal.name);
-            match declared.map(|target| target.kind) {
-                Some(TargetKind::DigitalIn) => {
+            match declared.map(|target| (target.kind, target.writable)) {
+                Some((TargetKind::Digital, false)) => {
                     let input = config.input(&signal.name);
                     config.convert(input, Inverted);
                 }
-                Some(TargetKind::DigitalOut) => {
+                Some((TargetKind::Digital, true)) => {
                     let output = config.output(&signal.name);
                     config.convert(output, Inverted);
                 }
-                Some(kind) => config.problem(format_args!(
+                Some((kind, _)) => config.problem(format_args!(
                     "{}: active_low is for a digital signal, not a {}",
                     signal.name,
                     kind.name()
@@ -830,7 +830,7 @@ impl Machine {
             let declared = config.targets().iter().find(|target| target.name == *name);
             // Without it, the signal's device was not added, and the configuration holds that
             // problem.
-            let Some(kind) = declared.map(|target| target.kind) else {
+            let Some((kind, writable)) = declared.map(|target| (target.kind, target.writable)) else {
                 continue;
             };
             if let Some(scale) = signal.scale.clone() {
@@ -839,14 +839,14 @@ impl Machine {
                         let axis = config.axis(name);
                         config.convert(axis, scale);
                     }
-                    TargetKind::Measurement => {
-                        let measurement = config.measurement(name);
+                    TargetKind::Decimal => {
+                        let measurement = config.decimal_input(name);
                         config.convert(measurement, scale);
                     }
                     // The scale makes it a value with decimals.
-                    TargetKind::NumberIn | TargetKind::NumberOut => config.scale(name, scale),
+                    TargetKind::Number => config.scale(name, scale),
                     kind => config.problem(format_args!(
-                        "{name}: a scale is for an axis, a measurement or a number, not a {}",
+                        "{name}: a scale is for an axis or a number, not a {}",
                         kind.name()
                     )),
                 }
@@ -856,7 +856,7 @@ impl Machine {
             let kind = declared.map_or(kind, |target| target.kind);
             for (quantity, limits) in &signal.limits {
                 match (kind, quantity) {
-                    (TargetKind::NumberOut | TargetKind::DecimalOut, Quantity::Value) => {
+                    (TargetKind::Number | TargetKind::Decimal, Quantity::Value) if writable => {
                         config.limit_value(name, *limits);
                     }
                     (TargetKind::Axis, quantity) if *quantity != Quantity::Value => {

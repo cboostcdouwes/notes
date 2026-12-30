@@ -1,7 +1,7 @@
 //! The interface's messages as the JSON the page gets, and the page's commands as messages.
 //!
 //! A name of the interface (a kind, a state, a quantity) reaches the page as the interface
-//! spells it, in lower case and without its enum's prefix: `KIND_DIGITAL_IN` is `digital_in`.
+//! spells it, in lower case and without its enum's prefix: `KIND_SAFETY_BLOCK` is `safety_block`.
 
 use crate::machine::Machine;
 use crate::words;
@@ -106,6 +106,7 @@ fn target(target: &Target, whole: Option<&str>, parts: &[&str]) -> Value {
     json!({
         "name": target.name,
         "kind": kind(target.kind),
+        "writable": target.writable,
         "virtual": target.r#virtual,
         "device": target.device,
         "features": target.features.iter().map(|number| feature(*number)).collect::<Vec<_>>(),
@@ -206,12 +207,11 @@ fn value(value: &proto::Value) -> Value {
     match &value.is {
         Some(value::Is::Digital(level)) => json!({ "digital": level }),
         Some(value::Is::Axis(state)) => json!({ "axis": axis_state(*state) }),
-        Some(value::Is::Measurement(measurement)) => json!({ "measurement": measurement.value }),
         Some(value::Is::SafetyBlock(block)) => {
             json!({ "safety_block": { "state": block_state(block.state), "diag": block.diag } })
         }
         Some(value::Is::Number(number)) => json!({ "number": number }),
-        Some(value::Is::Decimal(decimal)) => json!({ "decimal": decimal }),
+        Some(value::Is::Decimal(decimal)) => json!({ "decimal": decimal.value }),
         // A command is never a reading.
         Some(value::Is::AxisCommand(_)) | None => Value::Null,
     }
@@ -299,7 +299,7 @@ impl GivenCommand {
         let is = match self.value {
             Given::Digital(level) => value::Is::Digital(level),
             Given::Number(number) => value::Is::Number(number),
-            Given::Decimal(decimal) => value::Is::Decimal(decimal),
+            Given::Decimal(decimal) => value::Is::Decimal(proto::Decimal { value: Some(decimal) }),
             Given::AxisCommand(command) => value::Is::AxisCommand(command.message()),
         };
         TargetValue { target: self.target.clone(), value: Some(proto::Value { is: Some(is) }) }
@@ -332,6 +332,14 @@ fn rejection(rejection: &proto::Rejection) -> Value {
                 "by": "axis",
                 "reason": named(refusal.as_str_name(), "AXIS_REFUSAL_"),
                 "why": words::axis_refusal(refusal),
+            })
+        }
+        Some(rejection::Why::NotReached(number)) => {
+            let cause = proto::NotReached::try_from(*number).unwrap_or(proto::NotReached::Unspecified);
+            json!({
+                "by": "cycle",
+                "reason": named(cause.as_str_name(), "NOT_REACHED_"),
+                "why": words::not_reached(cause),
             })
         }
         Some(rejection::Why::Device(text)) => {
@@ -423,7 +431,7 @@ mod tests {
 
     #[test]
     fn a_name_of_the_interface_reaches_the_page_in_lower_case_without_its_enums_prefix() {
-        assert_eq!(kind(Kind::DigitalIn.into()), "digital_in");
+        assert_eq!(kind(Kind::SafetyBlock.into()), "safety_block");
         assert_eq!(axis_state(AxisState::NotHomed.into()), "not_homed");
         assert_eq!(quantity(Quantity::Acceleration.into()), "acceleration");
     }
@@ -465,7 +473,7 @@ mod tests {
 
     #[test]
     fn a_command_with_a_value_the_page_cannot_give_is_no_command() {
-        assert!(given(r#"{"target":"A","value":{"measurement":1.5}}"#).is_err());
+        assert!(given(r#"{"target":"A","value":{"axis":"idle"}}"#).is_err());
         assert!(given(r#"{"target":"A","value":{"digital":true},"extra":1}"#).is_err());
         assert!(given(r#"{"target":"A","value":{"axis_command":"fly"}}"#).is_err());
     }

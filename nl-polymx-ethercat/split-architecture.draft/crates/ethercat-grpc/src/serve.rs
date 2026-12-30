@@ -48,7 +48,7 @@ fn connections(listener: tokio::net::TcpListener) -> impl Stream<Item = io::Resu
                 Ok(connection) => return Some((Ok(connection), (listener, false))),
                 Err(error) => {
                     if !std::mem::replace(&mut failing, true) {
-                        log::warn!("a client's connection could not be taken: {error}");
+                        tracing::warn!("a client's connection could not be taken: {error}");
                     }
                     tokio::time::sleep(TAKES_NEXT_AFTER).await;
                 }

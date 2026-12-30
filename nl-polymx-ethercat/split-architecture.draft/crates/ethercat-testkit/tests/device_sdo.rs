@@ -2,10 +2,11 @@
 //! in a later period, one transfer at a time, the errors, and the mailbox thread carrying them
 //! out beside a running cycle thread.
 
-use ethercat_port::{Outcome, Reason, TargetKind, Value};
+use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, RealtimeConfig,
-    SDO_BYTES, SdoError, SdoRefused, Signal, SimBus, SimDevice, start,
+    SDO_BYTES, SdoError, SdoRefused, SetUpStep, Signal, SimBus, SimDevice, start,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring, wait_until_in_control};
 use std::time::{Duration, Instant};
@@ -54,16 +55,19 @@ impl Factory for Asker {
     }
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
-        let kinds = [
-            (TargetKind::NumberOut, NOTHING),
-            (TargetKind::NumberOut, NOTHING),
-            (TargetKind::DigitalOut, Value::Digital(false)),
-            (TargetKind::NumberIn, Value::Number(0)),
-            (TargetKind::NumberIn, Value::Number(0)),
-            (TargetKind::DigitalIn, Value::Digital(false)),
+        let written_and_first = [
+            (true, NOTHING),
+            (true, NOTHING),
+            (true, Value::Digital(false)),
+            (false, Value::Number(0)),
+            (false, Value::Number(0)),
+            (false, Value::Digital(false)),
         ];
-        for (entry, (kind, initial)) in binder.entries().into_iter().zip(kinds) {
-            binder.target(entry, kind, initial)?;
+        for (entry, (written, initial)) in binder.entries().into_iter().zip(written_and_first) {
+            match written {
+                true => binder.output(entry, initial)?,
+                false => binder.input(entry, initial)?,
+            };
         }
         Ok(Box::new(Asker))
     }
@@ -121,8 +125,9 @@ impl SimDevice for SimAsker {
         }
     }
 
+    /// One byte in, by which an exchange tells whether the device is there.
     fn image_sizes(&self) -> (usize, usize) {
-        (0, 0)
+        (1, 0)
     }
 
     fn sdo_read(&mut self, index: u16, _sub: u8) -> Result<Vec<u8>, u32> {
@@ -232,6 +237,33 @@ fn more_bytes_than_a_transfer_carries_are_not_taken() {
         Some(Outcome::Rejected(refused(SdoRefused::TooLong)))
     );
     assert_eq!(rig.command("Write", Value::Number(4)), Some(Outcome::Applied));
+}
+
+#[test]
+fn a_device_that_asked_while_its_ring_could_not_be_set_up_again_can_ask_once_it_is() {
+    let mut config = config();
+    let (in_control, read) = (config.input(IN_CONTROL), config.number_output("Read"));
+    config.on_cycle("ReadsInTheOutage", move |io| {
+        if io.read(in_control) == Some(false) {
+            let _ = io.set(read, 0);
+        }
+    });
+    let mut rig = Rig::new(config, ring![SimAsker { stored: 1234 }]);
+    rig.steps(2);
+    let tries = rig.sim.set_ups() + 1;
+    rig.sim.fail_set_ups_at(Some(SetUpStep::Op));
+    rig.sim.lose_supply(0);
+    rig.steps(10);
+    rig.sim.return_supply(0);
+    rig.step_until("a set-up fails", 3000, |rig| rig.sim.set_ups() == tries);
+    rig.steps(10);
+    rig.sim.fail_set_ups_at(None);
+    let in_control = |rig: &Rig| rig.reading(IN_CONTROL).value == Value::Digital(true);
+    rig.step_until("the ring is set up again", 3000, in_control);
+    rig.sim.with_device::<SimAsker, _>(0, |device| device.stored = 77);
+    assert_eq!(rig.command("Read", Value::Number(0)), Some(Outcome::Applied));
+    rig.step();
+    assert_eq!(rig.reading("Value").value, Value::Number(77));
 }
 
 #[test]

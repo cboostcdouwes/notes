@@ -98,7 +98,8 @@ optional module (*The front end*).
 
 ![](server-cycle.svg)
 
-Before step 1 the cycle looks whether it is still in control (*When control is lost*). Then:
+Before step 1 the cycle looks whether it is still in control (*When control is lost*). While the ring is set up
+again the cycle has no bus, and each exchange counts as failed. Then:
 
 1. Exchange with the ring.
 2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known. Then each
@@ -188,6 +189,7 @@ pub struct Description {
 pub struct TargetInfo {
     pub name: String,
     pub kind: TargetKind,
+    pub writable: bool,                 // whether a client writes it
     pub origin: Origin,                 // Wired or Virtual
     pub device: Option<u16>,            // ring position; None for a virtual signal
     pub features: Vec<AxisFeature>,     // of an axis: what it can be used for
@@ -199,19 +201,18 @@ pub struct TargetInfo {
 }
 
 pub enum TargetKind {
-    DigitalIn, DigitalOut, Axis, SafetyBlock,
-    NumberIn, NumberOut,                // a whole number, read or written
-    Measurement, DecimalOut,            // a value with decimals, read or written
+    Digital, Axis, SafetyBlock,
+    Number,                             // a whole number
+    Decimal,                            // a value with decimals: a measurement, or what a client writes
 }
 
 pub enum Value {
     Digital(bool),
     Axis(AxisState),                    // an axis's state; its other readings are parts of the axis
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
-    Measurement(Option<f64>),           // None: the sensor exchanges but has no measurement
+    Decimal(Option<f64>),               // None: the sensor exchanges but has no measurement; never for a written one
     SafetyBlock(BlockStatus),           // its state as the safety logic numbers it, and its diagnosis word
     Number(i32),                        // a terminal's counts, a number a device reports or a virtual signal holds
-    Decimal(f64),                       // a written value with decimals: always there, every change an event
 }
 
 pub struct Command {
@@ -223,23 +224,8 @@ pub struct Command {
 pub struct State {
     pub period: u64,                    // counts cycles since the start
     pub at: Instant,
-    pub bus: BusState,
+    pub control_loss: Option<ControlLoss>,   // the last one: how many there were, its cause, how long it lasted
     pub readings: Box<[Reading]>,       // one per target, in Description::targets order
-}
-
-pub struct BusState {
-    pub exchanging: bool,               // false on a ring mismatch or after a failed exchange
-    pub failed_exchanges: u64,
-    pub overruns: u64,                  // periods whose deadline passed before the cycle got to them
-    // The cycle's own times, each as the last period's and as the longest within the last second.
-    pub functions_took: Duration,       // what the cycle functions took
-    pub functions_longest: Duration,
-    pub cycle_took: Duration,           // what the cycle worked, from its wake-up to the end of publishing,
-    pub cycle_longest: Duration,        // in the period before this one
-    pub woke_late: Duration,            // how long after its planned time the period started
-    pub wake_late_longest: Duration,
-    pub exchange_took: Duration,        // what the exchange with the ring took
-    pub exchange_longest: Duration,
 }
 
 pub struct Reading {
@@ -260,9 +246,7 @@ pub enum Outcome {
 pub enum Reason {
     EarlierOfGroupRejected,                                // an earlier command of the same group was rejected
     Refused { function: FunctionId, why: &'static str },   // by a guard
-    RingMismatch,
-    NotExchanging,
-    NotInControl,                                          // *When control is lost*
+    DevicesNotReached(NotReached),                         // no command reaches the devices now
     UnknownTarget,
     ReadOnly,
     WrongValueKind,
@@ -271,12 +255,22 @@ pub enum Reason {
     Axis(AxisRefusal),                                     // the axis has it and does not take it now
     Device(&'static str),                                  // a reason of this device alone
 }
+
+pub enum NotReached {                                      // also the cause of a loss of control
+    RingMismatch,
+    NoExchangeYet,
+    NoFrame,                                               // no frame came back from the ring
+    DevicesMissing,                                        // frames came back, not every device took part
+    ServerLate,
+    ServerEnds,
+    AskedFor(FunctionId),                                  // a function block asked for the start state
+}
 ```
 
 What the ring and the cycle are doing is also a set of targets of the cycle's own, which every machine has
 and which are named `bus.<...>`; `bus_target` in `ethercat-port/src/types.rs` lists them. They are a level
-for whether the server is in control, one for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times as
-measurements in microseconds. A client and a function block read and follow them like any target.
+for whether the server is in control, one for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times
+in microseconds. A client and a function block read and follow them like any target.
 
 - Each time is there twice: as the last period's, and as the longest within the last second. A client that
   samples sees only some of the last-period values; the longest shows a slow period for a second and then
@@ -391,7 +385,7 @@ pub struct Limits {
 | Number of a device, written (an analog output's counts) | Its value | What may be commanded |
 | Value with decimals, written (a brightness in percent) | Its value | What may be commanded |
 | Axis | Position, speed, acceleration and torque, each on its own | What may be commanded |
-| Measurement | The measured value | What the sensor can measure |
+| Value with decimals, read (a measurement) | Its value | What the sensor can measure |
 
 - Limits have two sources. A driver declares what its device fixes, in the device's values: such as
   an analog terminal's range. The machine states what its mechanics fix, on the signal
@@ -427,7 +421,7 @@ What each channel does when the other side is slow or gone:
 | Commands | Bounded queue, one writer, one reader. A cycle takes every command that is queued when its command step starts, so the queue's size is the most commands one cycle handles, and commands submitted together are taken together | A full queue: the front end has more than one cycle takes. Submitting returns "full" to the front end, which still has the command and submits it for the next cycle |
 | State | Latest value; the cycle never waits, the reader always gets one whole cycle | The reader skips cycles; it never sees half of one |
 | Events | Bounded queue, its size calculated: what a period can bring, times the periods the machine allows the front end to leave unprocessed; a slot is reserved for the outcome of every command taken | A full queue is an error: the front end fell further behind than the machine allows. An outcome always has its slot. A change that finds only reserved slots is dropped and counted. While there is no room for an outcome of every queued command, no command is taken |
-| Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected |
+| Mailbox | Bounded requests, served one at a time off the cycle | The request is refused as "full"; the cycle is unaffected. While the ring is set up again, and between two tries of it, a request gets an error |
 
 For the port as a whole:
 
@@ -488,7 +482,7 @@ while let Some(message) = client.next().await { /* the outcome of `id`, and the 
 - **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
   instance. That code turns one command into the machine's commands, checks what it can from limits and
   readings before anything is sent, and sends what the abstraction states when one part was rejected: the
-  light lift stops the light that started, and after a hold it holds the light the command did not reach.
+  light lift stops the light that started.
   Abstractions are not realtime code: they can become complex, and nothing in them needs the cycle. A function
   block cannot use one.
 - **An abstraction is a target of the front end's own** (`FrontTarget` in `ethercat-frontend/src/targets.rs`).
@@ -662,9 +656,9 @@ after a stall carries them already:
 That is done once. Nothing old is left to return, so nothing has to be released: when an exchange is whole again,
 each output and each axis waits for its next command. A disturbance shorter than the limit changes nothing.
 
-Until then a command to a device is refused with `NotInControl`, except an axis's `Stop` and `Disable`. Virtual
-signals take commands as always. Function blocks go on, in every period and at their place in it, and what they
-set on an output stands. They read the level `bus.in_control`, which is off before the first whole exchange too,
+Until then a command to a device is refused with `DevicesNotReached` and the cause, except an axis's `Stop` and
+`Disable`. Virtual signals take commands as always. Function blocks go on, in every period and at their place in it, and what
+they set on an output stands, until a set-up of the ring (below). They read the level `bus.in_control`, which is off before the first whole exchange too,
 so that a start and a return look the same. What a machine wants beyond the rule is a function block's: cooling
 water that opens, a sequence that begins anew, a signal to another controller.
 
@@ -676,9 +670,32 @@ keeps it off.
 and is off and an exchange has carried the outputs, or a stated time has passed, and then stops.
 
 **Who is told.** A client by the level and by the reason of each refused command; a person by a log line when
-control is lost and one when it is back, with the cause and how long it lasted
-(`ethercat-server/src/control_losses.rs`). The cause is one of `ControlLossCause` in
-`ethercat-port/src/types.rs`.
+control is lost and one when it is back, with the cause, the devices that do not answer and how long it lasted
+(`ethercat-server/src/control_losses.rs`).
+
+**Who is missing.** While exchanges come back incomplete the server asks every declared device by its address, off
+the cycle. One that does not answer has the condition `<model>@<position>.not_answering`. On a silent ring none is
+raised. After a set-up that failed the addresses are those of the last try, and the devices named can be the wrong
+ones.
+
+**The ring is set up again by itself where that is what is missing.** A terminal or a drive that lost its supply comes
+back without its address and its settings, so the ring does not become whole by itself. The server then does what a
+start does, in the same process, while the cycle goes on and clients stay connected.
+
+- **It resets every device on the ring.** Outputs drop and drives lose their power stage for as long as it takes,
+  also on devices that were never lost. So it runs only while control is lost, frames come back, and two looks in a
+  row found as many devices as at the start (`ethercat-realtime/src/cycle/ring_restore.rs`). An axis whose
+  drive answers has braked and is switched off before. After a cable that was out or a stall the ring is whole by itself, and none runs.
+- **Every driver begins anew.** A set-up works with a copy of the devices as the configuration left them, so nothing
+  from before is kept: no held move, no pending transfer and no reference, also not one stated with
+  `keeps_reference`.
+- **Every target of a device is back at its start value**, shown and on the device alike. What a function block
+  set once during the outage is gone; one that sets in every period sets it again. Virtual signals and the settings
+  of an axis's moves keep what was written.
+- **One that fails is tried again**, without a limit, and leaves the server out of control and serving. A device of
+  another model in the place of one is never driven: the log says what is there and what was expected.
+- **An axis that moves and whose drive does not answer** is braked once its drive answers again, and then switched
+  off.
 
 **While the ring is silent only the devices act.** A simple output terminal switches off. What the drives of the
 PolyMX machine do is not known.
@@ -848,10 +865,10 @@ impl Config {
     pub fn input(&mut self, name: &str) -> Input;
     pub fn output(&mut self, name: &str) -> Output;
     pub fn axis(&mut self, name: &str) -> Axis;
-    pub fn measurement(&mut self, name: &str) -> Measured;
-    pub fn number_input(&mut self, name: &str) -> NumberInput;      // also an analog input's counts
-    pub fn number_output(&mut self, name: &str) -> NumberOutput;    // an analog output's counts
-    pub fn decimal_output(&mut self, name: &str) -> DecimalOutput;  // a scaled analog output, a move setting
+    pub fn number_input(&mut self, name: &str) -> Input<i32>;      // also an analog input's counts
+    pub fn number_output(&mut self, name: &str) -> Output<i32>;    // an analog output's counts
+    pub fn decimal_input(&mut self, name: &str) -> Input<f64>;     // a measurement
+    pub fn decimal_output(&mut self, name: &str) -> Output<f64>;   // a scaled analog output, a move setting
     pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
 }
 
@@ -873,9 +890,9 @@ impl SequenceIo {
 | Digital output | `bool` | `bool` |
 | Number of a device, read | `Option<i32>` | |
 | Number of a device, written | `i32` | `i32` |
+| Value with decimals, read (a measurement) | `Option<f64>` | |
 | Value with decimals, written | `f64` | `f64` |
 | Axis | `Option<AxisReading>`: the whole axis in one read | `AxisCommand` |
-| Measurement | `Option<f64>` | |
 | Virtual signal | its value | a value of its kind |
 
 **Every cycle:** the green lamp is on while a pallet is at input A.
@@ -906,7 +923,7 @@ the request. Its guard rejects a second request while one is pending.
 
 ```rust
 fn ejector(config: &mut Config) {
-    let sensor = config.measurement("Distance0");
+    let sensor = config.decimal_input("Distance0");
     let valve = config.output("AirValve");
     let request = config.virtual_signal("Eject", false).client_writable();
 
@@ -982,14 +999,13 @@ A block that names a signal the machine lacks is reported with every other probl
 before the bus is touched. A block can state more for that check (`ethercat-realtime/src/start/config.rs`
 and `cycle/virtual_signal.rs`):
 
-- a feature it needs an axis to offer (`will_use`), so that a block on an axis that takes no moves stops the
-  start and does not fail at its first move;
-- a number it will set on an output (`will_set`), which is checked against the output's limits;
 - that a virtual number is held to an axis's limits of one quantity (`limit_as`);
-- that it compares positions in the order of the travel (`will_go_by_travel_order`), which stops the start
-  on a rotary axis;
 - a condition of one of the machine's targets (`condition_of`): a read-only level named `<target>.<code>`
   and described as a part of that target, so that whoever shows the target's conditions shows this one.
+
+Whether a block fits its axis or its outputs is not checked. A `move_profile` on an axis that takes no moves
+fails at its first move, and one on a rotary axis goes wrong. A `fallback` value outside its output's limits
+leaves the output as it is, without a sign.
 
 A guard's reason that names a signal of the machine is put together then (`Refusal::naming`), never in the
 cycle. A guard that holds an axis to positions asks where a move would end (`io.move_end`), so that its rule
@@ -1029,18 +1045,18 @@ partly_under = { from = 500, to = 1200 }     # where the axis is partly under it
 
 A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
 other, and how two function blocks do. It is on or off, or holds a whole number or a value with decimals. Its kind follows from its
-initial value. One with decimals that only function blocks set is a measurement to a client.
+initial value.
 
 ```rust
 // Settled names: virtual_signal, client_writable. The rest is provisional.
 impl Config {
-    pub fn virtual_signal<T: VirtualValue>(&mut self, name: &str, initial: T)
-        -> NewVirtual<'_, T::Handle>;             // T: bool, i32 or f64
+    pub fn virtual_signal<T: SignalValue>(&mut self, name: &str, initial: T)
+        -> NewVirtual<'_, T>;                     // T: bool, i32 or f64
 }
 
-impl<H> NewVirtual<'_, H> {
-    pub fn read_only(self) -> H;                  // functions set it; a client's write is rejected
-    pub fn client_writable(self) -> H;            // a client's write is a command
+impl<T: SignalValue> NewVirtual<'_, T> {
+    pub fn read_only(self) -> Output<T>;          // functions set it; a client's write is rejected
+    pub fn client_writable(self) -> Output<T>;    // a client's write is a command
 }
 
 let service = config.virtual_signal("Service", false).client_writable();
@@ -1051,9 +1067,9 @@ let ejected = config.virtual_signal("Ejected", 0).read_only();
 - A function reads and sets every virtual signal.
 - A client reads and watches every virtual signal. It can write one only when it was made client-writable; that
   write is a command like any other and passes the guards.
-- To a client, a client-writable virtual signal looks like an output and a read-only one like an input, each
-  marked as virtual.
-- After a restart of the server every virtual signal is back at its initial value.
+- A client sees of each that it is virtual and whether it can write it.
+- After a restart of the server every virtual signal is back at its initial value. A set-up of the ring while the
+  server runs changes none.
 
 A guard that a client switches on and off, here to keep every client from moving the flipper, is a
 client-writable virtual signal plus a guard that reads it:
@@ -1251,8 +1267,8 @@ for every key; this section says what kinds of table there are and who defines t
 ## 13. The device interface
 
 A driver is the code for one device model. In 0.0.5 the handlers and the cycle both call a driver, so each
-driver locks its own state. Here only the cycle thread calls it, and the cycle knows nothing about what it
-drives: it names no model.
+driver locks its own state. Here one thread at a time has it: the thread that sets the ring up, then the cycle
+thread. The cycle knows nothing about what it drives: it names no model.
 
 A device family is a crate with a factory for its models:
 
@@ -1284,13 +1300,13 @@ pub trait Factory: Send + Sync + 'static {
 The device it binds is what the cycle calls:
 
 ```rust
-pub trait Device: Send + 'static {
+pub trait Device: Clone + Send + 'static {      // a set-up of the ring starts from a copy
     /// Once per target, before the bus is touched: what the machine states about the target, in
     /// the device's values. The answer is what the device can do itself.
     fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String>;
 
-    /// At three moments of the ring's start: in PRE-OP, with the process image laid out, and in OP
-    /// before the first cycle. May block. `bus` reads and writes the device's own objects.
+    /// At three moments of every set-up of the ring, at the start or later: in PRE-OP, with the
+    /// process image laid out, and in OP. May block. `bus` reads and writes the device's own objects.
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String>;
 
     /// Every cycle after a good exchange: input bytes to readings and conditions, which it sets
@@ -1331,7 +1347,10 @@ pub struct Capabilities {
 Every method but `decode` has a default, so an input terminal writes `decode` and nothing else.
 
 - **One thread.** A driver is one object on the cycle thread. `decode`, `sdo_done`, `apply` and `encode` must
-  not allocate or block.
+  not allocate or block. `startup` may, since it runs before the cycle or on the mailbox thread.
+- **A driver begins anew with every set-up of the ring** (*When control is lost*). The device as the
+  configuration left it is copied for it, so a driver has nothing to reset. What it writes to the log in `startup`
+  goes through `bus.log`, which writes a line once however often the set-up is tried.
 - **Its device's values only.** A driver reads and writes the level on the wire and the drive's own units.
   What a value means is the machine's, as a conversion. See *Conversions*.
 - **Names are not the driver's.** A device declares one target per signal wired to it, and the conditions it
@@ -1344,13 +1363,13 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   reference or what it uses the axis for; the driver answers its capabilities. Where they do not meet, the start
   reports it. A command an axis lacks is rejected with the same reason on every drive.
 - **SDO while the cycle runs.** A driver asks without waiting and gets the answer in a later cycle; the
-  mailbox thread carries the transfer out. One transfer per device at a time. A driver has no part that runs
-  on the mailbox thread. See the picture in *The port*.
+  mailbox thread carries the transfer out. One transfer per device at a time. See the picture in *The port*.
 - **What that SDO path does not do**, accepted as it is: devices that ask again as soon as they are answered
   keep a front end's requests waiting; a device that does not answer delays the other transfers by the bus's
-  mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told.
+  mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told,
+  until the ring has to be looked at: the server then ends.
 - **An IO-Link sensor's driver runs in the realtime part too**, behind the driver of its master. A sensor
-  states its signals; a measurement is a floating point number or none. A machine wires one signal to the
+  states its signals; a measurement is a value with decimals or none. A machine wires one signal to the
   sensor's port and so names the sensor: the sensor's first signal is that target, and each further one, such
   as a sensor's own grade of its reading, is a part of it under the sensor's name for it. A machine cannot
   leave one of a sensor's signals out or give it another name.
@@ -1394,10 +1413,10 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 
 | Part | Kind | Holds |
 |---|---|---|
-| `position` | Measurement | Where the axis is, in its unit |
-| `speed` | Measurement | How fast it goes, in its unit per second |
-| `torque` | Measurement | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
-| `move_end` | Measurement | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
+| `position` | Value with decimals | Where the axis is, in its unit |
+| `speed` | Value with decimals | How fast it goes, in its unit per second |
+| `torque` | Value with decimals | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
+| `move_end` | Value with decimals | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
 | `held` | Level | A hold was asked for |
 | `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
 | `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
@@ -1405,7 +1424,7 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 | `move_speed`, `move_acceleration` | Value with decimals, written | The two settings of its moves |
 
 - A client reads or follows what it needs: the state at every change, the position at a rate of its own.
-- A moving axis sends no event per cycle: a measurement's value is read from the state.
+- A moving axis sends no event per cycle: a value with decimals that no client writes is read from the state.
 - The cycle makes the parts, so every drive has them. A driver still reports one whole reading, and a
   function block still reads the whole axis in one call (`io.read(axis)`).
 
@@ -1495,14 +1514,20 @@ An axis that has a setup in the file is not configured in code as well: the star
   drive has is stated by that drive's number. When a mechanical stop counts as found is a key of the axis's
   signal that its drive's driver defines, as are the switches an axis is wired to on the lights' drive;
   the drive's table refuses them.
-- **Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold and resume a
-  move.** A hold brakes the axis and keeps its move; a resume goes on to the same
-  target. A homing and a followed speed or torque cannot be held: a hold is refused there, as where nothing
-  is under way. The other commands belong to a feature, which a drive may lack:
-  `Positioning` (`MoveTo`), `RelativePositioning` (`MoveBy`), `Speed` and `Torque`. An axis offers the features its driver has, or of
-  those the ones its machine states (`features`). The start refuses a stated feature the driver lacks, a list
-  that names none, and a function block that needs a feature its axis does not offer. A command of a feature
-  an axis does not offer is rejected by the cycle before the driver sees it, the same way on every drive.
+- **Every axis can be enabled, disabled, homed, stopped, and reset after a fault.** The other commands belong to a
+  feature, which a drive may lack: `Positioning` (`MoveTo`), `RelativePositioning` (`MoveBy`), `Speed`,
+  `Torque` and `Hold` (`Hold` and `Resume`). An axis offers the features its driver has, or of those the ones its
+  machine states (`features`). The start refuses a stated feature the driver lacks and a list that names none. A
+  command of a feature an axis does not offer is rejected by the cycle before the driver sees it, the same way on
+  every drive.
+- **A driver states only what its drive does itself.** The lights' drive has no halt that keeps its power stage on, so
+  the lights and the light lift take no hold; the sled does.
+- **A hold brakes the axis and keeps its move; a resume goes on to the same target.** A homing and a followed speed
+  or torque cannot be held: a hold is refused there, as where nothing is under way.
+- **What an axis was told to do is kept in one place for every drive**
+  (`ethercat-devices-axis/src/commanded.rs`): which commands it takes now, what waits, its reference, a held move and
+  the deadlines. A driver makes only the steps of its drive's handshake, so both drives refuse a command for the
+  same reason, in the same order.
 - **A followed speed or torque is held to no travel.** Only a move is checked against the axis's position
   limits. A machine whose axis has ends therefore leaves following out of the axis's features: PolyMX's
   three axes offer moves only, as in 0.0.5.
@@ -1519,8 +1544,8 @@ An axis that has a setup in the file is not configured in code as well: the star
   again to the same end at another speed. The points and speeds are signals a client writes
   (`<name>.at_1`, `.speed_1`, `.at_2`, `.speed_2`, `.count`), held to the axis's limits, and they belong to the
   next move only. A change the axis cannot follow stops it and raises `<name>.failed` until a homing has succeeded.
-  0.0.5 had this as a command inside the sled's driver; PolyMX adds the block for its sled. On a rotary axis
-  the start refuses the block.
+  0.0.5 had this as a command inside the sled's driver; PolyMX adds the block for its sled. It works on no rotary
+  axis, which nothing checks.
 - **Two kinds of `Error`.** A fault of the drive ends with `ResetFault`. A command the axis gave up ends with
   `Home`; `ResetFault` is refused there, as the drive has no fault.
 - **A command the drive does not take in time is given up**, with the condition `command_not_taken`. Its outcome
@@ -1536,7 +1561,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   the same one again is refused while the first waits. Nothing reaches the drive then. The first
   exchange that works carries the stop or the disable, and not the interrupted move. An outage past the limit
   stops every axis and switches it off (*When control is lost*).
-- **A fault takes the reference**, also one the machine states as kept.
+- **A fault takes the reference**, also one the machine states as kept. So does a set-up of the ring.
 - **A fault reset sent while the drive still reacts to the fault** waits until the drive is in the fault state, for at
   most 1 s; then it counts as not taken.
 - **A kept reference is the machine's to state**, and a driver that cannot keep one stops the start: a drive
@@ -1591,7 +1616,7 @@ pub trait Bus: Send + 'static {
     /// `declared` positions take part in anything after it.
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError>;
 
-    // Start only, blocking.
+    // For a set-up of the ring only, blocking.
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
     fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
         -> Result<(), MailboxError>;
@@ -1623,6 +1648,9 @@ pub trait Bus: Send + 'static {
 
 /// Access to a device outside the cycle. Blocking.
 pub trait BusMailbox: Send + 'static {
+    /// How many devices are on the ring now, also those without an address. Changes nothing there.
+    fn count_devices(&mut self) -> Result<usize, MailboxError>;
+
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
     fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
         -> Result<(), MailboxError>;
@@ -1635,9 +1663,10 @@ pub trait BusMailbox: Send + 'static {
 }
 ```
 
-- The start is a fixed order: discover (the ring is in PRE-OP and the mailbox usable), lay out the process
-  image from what the devices then declare, SAFE-OP, OP.
-- SDO and register access through the bus is for the start only and may block.
+- A set-up of the ring is a fixed order: discover (every device is reset, the ring is in PRE-OP and the mailbox
+  usable), lay out the process image from what the devices then declare, SAFE-OP, OP. The start makes the first
+  one. The mailbox thread makes any later one, with the bus handed over by the cycle until it succeeds.
+- SDO and register access through the bus is for a set-up only and may block.
 - One exchange per cycle moves the whole ring's process data. An exchange that not every device acknowledged is
   an error. It must not allocate.
 - Access to a device's objects and registers while the cycle runs goes through a separate handle, used by
@@ -1671,7 +1700,7 @@ have inputs and which have outputs (`expected_working_counter` in `ethercat-real
 out once when the process image is laid out). An exchange that comes back with another value, or in which a
 device answers from another state than operational, is a failed exchange: it is counted, the cycle's own
 target for it is raised, and commands are rejected as while the ring does not exchange. A device that lost
-its supply and returns is not set up again while the server runs; the ring stays failed until a restart.
+its supply and returns takes part again after a set-up of the ring (*When control is lost*).
 
 **The thread that sends and receives.** On a real ring one thread of its own sends the frames and takes them
 back, with EtherCrab's loop for a raw socket (`ethercat-realtime/src/bus/ethercrab.rs`). That loop waits on a
@@ -1751,6 +1780,9 @@ assert!(matches!(
 Time passes for a simulated device that hears nothing, in a failed exchange and in a stall: a simulated terminal
 lets go of its outputs after the time a real one does, and a simulated drive goes on with its move. The second is an
 assumption, the worse of the possible cases.
+
+A test can take a device's supply away and give it back, alone or with every device behind it, put another device in
+its place, and make a set-up of the ring fail at a step (`SimHandle` in `ethercat-realtime/src/bus/sim.rs`).
 
 What else the tests rest on:
 

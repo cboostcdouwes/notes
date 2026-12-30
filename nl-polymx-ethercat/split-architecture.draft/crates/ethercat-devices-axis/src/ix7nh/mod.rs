@@ -15,20 +15,20 @@ use crate::cia402::{
     self, ACKNOWLEDGE, HOMING_ERROR, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, FAULT_RESET, HALT, HOMING,
     PROFILE_POSITION, SHUTDOWN, START, TARGET_REACHED, towards_operation, with_motion,
 };
-use crate::interface::{Refused, accepts_without_exchange, declare_axis, derive_state, state};
+use crate::commanded::{Commanded, Doing, Motion, Move, Setpoint, Shown, Steps};
+use crate::interface::{Refused, accepts_without_exchange, declare_axis, state};
 use crate::limits::{highest, highest_acceleration, most_torque, travel};
-use crate::power::PowerStage;
-use crate::given_up::{Deadline, GIVEN_UP, periods, state_given_up};
+use crate::given_up::{GIVEN_UP, periods, state_given_up};
 use startup::{ApplyResult, SdoKind, SdoWrite};
 use ethercat_port::{
-    AxisFeature, AxisRefusal, AxisState, Limits, Quantity, Reason, Value, axis_condition,
+    AxisFeature, Limits, Quantity, Reason, Value, axis_condition,
 };
 use ethercat_realtime::{
     AxisReading, Binder, Capabilities, Device, DeviceIo, DriveCommand, Factory, Homing,
     HomingMethod, Identity, Local, Moment, MoveRates, Side, Startup, TargetSetup, drive_command,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
-use log::Level;
+use tracing::Level;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
@@ -202,41 +202,12 @@ impl AxisConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-struct MoveParams {
-    position_uu: i32,
-    speed_uu: u32,
-    accel_uu: u32,
-}
-
-/// A move that was paused: where it goes, at the speed and acceleration it had last.
-#[derive(Debug, Clone, Copy)]
-struct HeldMove {
-    target: MoveParams,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Pending {
-    Home,
-    Move(MoveParams),
-    Follow(Setpoint),
-}
-
-/// What the axis follows from period to period, in the drive's values: a speed in Cyclic
-/// Synchronous Velocity mode, a torque in Cyclic Synchronous Torque mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Setpoint {
-    Speed(i32),
-    Torque(i16),
-}
-
-impl Setpoint {
-    /// The mode of operation (0x6060) that follows it.
-    fn mode(self) -> i8 {
-        match self {
-            Setpoint::Speed(_) => CYCLIC_VELOCITY,
-            Setpoint::Torque(_) => CYCLIC_TORQUE,
-        }
+/// The mode of operation (0x6060) that follows a setpoint: a speed in Cyclic Synchronous
+/// Velocity mode, a torque in Cyclic Synchronous Torque mode.
+fn mode_of(setpoint: Setpoint) -> i8 {
+    match setpoint {
+        Setpoint::Speed(_) => CYCLIC_VELOCITY,
+        Setpoint::Torque(_) => CYCLIC_TORQUE,
     }
 }
 
@@ -247,11 +218,11 @@ const CYCLIC_TORQUE: i8 = 10;
 /// Mirrors the CiA-402 walk validated on the test rig: home once via the configured homing
 /// method, then drive Profile Position moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    /// At Operation Enabled with nothing in progress, or not yet at Operation Enabled.
-    Init,
+enum Step {
     HomingArm,
-    HomingStart,
+    /// `cleared` once Homing Attained (statusword bit 12) has been seen low during this run, so
+    /// a stale latched-high value can't look like an instant completion.
+    HomingStart { cleared: bool },
     HomingFinish,
     SwitchToPp,
     PpSettle(u8),
@@ -262,98 +233,53 @@ enum Phase {
     /// Waiting for the drive to show the mode of the setpoint it is to follow, at a setpoint
     /// of zero and with a latched Halt still held.
     FollowArm,
-    /// Following `Inner::follow`, given anew by commands.
     Following,
-    /// Ramping to a stop, holding controlword bit 8 (Halt). The counter is only a backstop;
-    /// the phase normally ends as soon as the axis reports standstill.
-    Halting(u32),
+}
+
+impl Steps for Step {
+    fn first(motion: Motion) -> Step {
+        match motion {
+            Motion::Home => Step::HomingArm,
+            Motion::Move(_) => Step::PpSettle(5),
+            Motion::Follow(_) => Step::FollowArm,
+        }
+    }
+
+    /// Drop the setpoint bit and see the acknowledge low before the next rising edge: Change
+    /// Set Immediately (manual 5.4.1).
+    fn replacing() -> Step {
+        Step::PpWaitAckLow
+    }
+
+    fn takes_a_replacement(self) -> bool {
+        self == Step::PpMoving
+    }
+
+    /// The new setpoint goes out with its mode, so that the axis does not brake in between.
+    fn followed_by_the_other_kind(self) -> Step {
+        self
+    }
+
+    fn waits_for_drive(self) -> bool {
+        match self {
+            Step::HomingArm
+            | Step::HomingStart { cleared: false }
+            | Step::SwitchToPp
+            | Step::PpWaitAckLow
+            | Step::PpSendSetpoint
+            | Step::PpDropSetpoint
+            | Step::FollowArm => true,
+            Step::HomingStart { cleared: true }
+            | Step::HomingFinish
+            | Step::PpSettle(_)
+            | Step::PpMoving
+            | Step::Following => false,
+        }
+    }
 }
 
 /// Diagnostic deadline only. Expiry must never release Halt while velocity is nonzero.
 const HALT_DEADLINE: Duration = Duration::from_secs(3);
-
-/// How long a homing error at the start of a homing run can still be the last run's.
-const STALE_HOMING_ERROR: Duration = Duration::from_secs(1);
-
-impl Inner {
-    /// Whether the phase ends only when the drive answers what it was sent.
-    fn waits_for_drive(&self) -> bool {
-        match self.phase {
-            Phase::HomingArm
-            | Phase::SwitchToPp
-            | Phase::PpWaitAckLow
-            | Phase::PpSendSetpoint
-            | Phase::PpDropSetpoint
-            | Phase::FollowArm => true,
-            Phase::HomingStart => !self.homing_cleared,
-            Phase::Init
-            | Phase::HomingFinish
-            | Phase::PpSettle(_)
-            | Phase::PpMoving
-            | Phase::Following
-            | Phase::Halting(_) => false,
-        }
-    }
-
-    /// How far a position is from the move's target. On an axis whose position starts over
-    /// the target counts from any turn.
-    fn off_target(&self, position: i32) -> u64 {
-        let off = i64::from(position) - i64::from(self.target_position);
-        match self.turn {
-            Some(turn) => {
-                let within = off.rem_euclid(turn.into());
-                within.min(i64::from(turn) - within).unsigned_abs()
-            }
-            None => off.unsigned_abs(),
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct Inner {
-    phase: Phase,
-    /// Off holds the drive in Switch on Disabled. `operational` is whether the drive was in
-    /// Operation Enabled at the last exchange.
-    power: PowerStage,
-    /// Halt goes with every word sent at Operation Enabled, until a homing run, a move or a
-    /// followed setpoint starts. Set wherever the drive may still hold the setpoint of a move
-    /// that is over: after a stop, after the axis was out of Operation Enabled, and after a
-    /// homing run.
-    halt_latched: bool,
-    held_move: Option<HeldMove>,
-    /// The setpoint the axis follows, or is about to.
-    follow: Option<Setpoint>,
-    /// The stop under way ends a followed setpoint: it brakes at a speed of zero in Cyclic
-    /// Synchronous Velocity mode, which needs no Halt function in that mode.
-    follow_brake: bool,
-    /// A command that was given up stays Error after Halt; only an explicit Home clears it.
-    /// Holds the condition code that says why.
-    given_up: Option<&'static str>,
-    position_actual: i32,
-    /// One turn in UU where the machine states the axis as rotary: the drive's
-    /// Modulo Factor, after which its position starts over.
-    turn: Option<i32>,
-    command_deadline: Deadline,
-    enable_deadline: Deadline,
-    /// [`HALT_DEADLINE`] and [`STALE_HOMING_ERROR`] in periods of the machine's cycle.
-    halt_periods: u32,
-    stale_homing_error_periods: u32,
-    homed: bool,
-    /// The machine states that the reference holds while the power stage is off.
-    keeps_reference: bool,
-    pending: Option<Pending>,
-    target_position: i32,
-    velocity: u32,
-    accel: u32,
-    /// Set once `homing_attained` (statusword bit 12) has been observed low during the
-    /// current HomingStart, so a stale latched-high value can't look like an instant completion.
-    homing_cleared: bool,
-    /// Periods left in which a homing error can still be the last run's: the drive clears it
-    /// once it processes the start of this one. 0 once the error was seen low.
-    stale_homing_error: u32,
-    /// The last homing run failed.
-    homing_failed: bool,
-}
 
 /// The axis is the device's only signal; its conditions are declared after it, in this order.
 const AXIS: Local = 0;
@@ -465,15 +391,22 @@ struct Ix7nh {
     /// The most torque the axis may make either way round, in 0.1% of rated torque: the drive's
     /// Maximum Torque.
     most_torque: u16,
-    /// The highest acceleration the machine states for the axis, in UU/s²: what a stop during a
-    /// homing run or before the first move brakes at.
-    highest_acceleration: u32,
-    inner: Inner,
+    /// Its setup is verified once the Halt option read back as written at the start.
+    commanded: Commanded<Step>,
+    /// Halt goes with every word sent at Operation Enabled, until a homing run, a move or a
+    /// followed setpoint starts. Set wherever the drive may still hold the setpoint of a move
+    /// that is over: after a stop, after the axis was out of Operation Enabled, and after a
+    /// homing run.
+    halt_latched: bool,
+    /// Periods a stop has left until its Halt is reported as unconfirmed, and how many that are
+    /// at its start.
+    halt_periods_left: u32,
+    halt_periods: u32,
+    /// One turn in UU where the machine states the axis as rotary: the drive's
+    /// Modulo Factor, after which its position starts over.
+    turn: Option<i32>,
     /// The reading as last published.
     status: AxisReading,
-    /// The Halt option read back as written at the start. Without, nothing that moves the axis
-    /// is taken.
-    halt_option_verified: bool,
     /// The drive reported a fault in the last decoded statusword.
     drive_fault: bool,
     input_bytes: usize,
@@ -495,34 +428,13 @@ impl Ix7nh {
             position_window: 0,
             travel: None,
             most_torque: MAXIMUM_TORQUE_AT_POWER_ON,
-            highest_acceleration: 0,
-            inner: Inner {
-                phase: Phase::Init,
-                power: PowerStage::new(period),
-                halt_latched: false,
-                held_move: None,
-                follow: None,
-                follow_brake: false,
-                given_up: None,
-                position_actual: 0,
-                turn: None,
-                command_deadline: Deadline::of_a_command(period),
-                enable_deadline: Deadline::of_an_enable(period),
-                halt_periods: periods(HALT_DEADLINE, period),
-                stale_homing_error_periods: periods(STALE_HOMING_ERROR, period),
-                homed: false,
-                keeps_reference: false,
-                pending: None,
-                target_position: 0,
-                velocity: 0,
-                accel: 0,
-                homing_cleared: false,
-                stale_homing_error: 0,
-                homing_failed: false,
-            },
+            commanded: Commanded::new(period),
+            halt_latched: false,
+            halt_periods_left: periods(HALT_DEADLINE, period),
+            halt_periods: periods(HALT_DEADLINE, period),
+            turn: None,
             config,
             status: AxisReading::INITIAL,
-            halt_option_verified: false,
             drive_fault: false,
             input_bytes: INPUT_BYTES[0],
             state: None,
@@ -532,355 +444,140 @@ impl Ix7nh {
         }
     }
 
+    /// What the drive shows that decides which commands the axis takes.
+    fn shown(&self) -> Shown {
+        Shown {
+            fault: self.drive_fault,
+            speed: self.status.speed,
+            circuit_open: self.status.safe_torque_off == Some(true),
+        }
+    }
+
     /// One command of the port: done, or refused with why. Every command has its own answer.
     fn command(&mut self, command: DriveCommand, rates: Option<MoveRates>) -> Result<(), Refused> {
-        let switches = matches!(
-            command,
-            DriveCommand::Enable | DriveCommand::Disable | DriveCommand::Stop | DriveCommand::ResetFault
-        );
-        // With the safety circuit open the stage is off, and the circuit is what says why: "not
-        // enabled" sends an operator to a command that is not missing.
-        let circuit_open = self.status.safe_torque_off == Some(true);
-        if !self.inner.power.enabled && !switches {
-            let why = match (self.drive_fault, circuit_open) {
-                (true, _) => AxisRefusal::Faulted,
-                (false, true) => AxisRefusal::SafeTorqueOff,
-                (false, false) => AxisRefusal::NotEnabled,
-            };
-            return Err(why.into());
-        }
-        match command {
-            // The drive takes no power command while the circuit is open, so an enable would
-            // only run into its deadline.
-            DriveCommand::Enable if circuit_open && !self.drive_fault => {
-                return Err(AxisRefusal::SafeTorqueOff.into());
-            }
-            DriveCommand::Enable => self.inner.power.enable(self.drive_fault)?,
-            DriveCommand::Disable => self.disable(),
-            DriveCommand::Home => self.home()?,
-            DriveCommand::MoveTo { position, .. } => {
-                let rates = rates.ok_or(Reason::NoSuchCommand)?;
-                self.accept_move(position, rates.speed, rates.acceleration)?
-            }
-            DriveCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand.into()),
-            DriveCommand::Speed { speed } => self.follow(Setpoint::Speed(speed))?,
-            DriveCommand::Torque { torque } => {
-                let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
-                self.follow(Setpoint::Torque(torque))?
-            }
-            DriveCommand::Stop => self.stop(),
-            DriveCommand::Hold => self.hold()?,
-            DriveCommand::Resume => self.resume()?,
-            DriveCommand::ResetFault => self.reset_fault()?,
-        }
-        Ok(())
-    }
-
-    /// Switch the power stage off at once, abandoning anything queued, running or held. The
-    /// axis is not braked first. Its reference goes as on any other way out of Operation
-    /// Enabled.
-    fn disable(&mut self) {
-        let inner = &mut self.inner;
-        inner.power.off();
-        inner.pending = None;
-        inner.follow = None;
-        lose_operation_enable(inner);
-        self.status.held = false;
-        if self.status.state != AxisState::Error {
-            self.status.state = AxisState::Disabled;
-        }
-    }
-
-    /// Request one fault reset only at standstill; never restore an interrupted move.
-    ///
-    /// Only a fault the drive itself reports qualifies. An Error left by a failed continuous
-    /// profile has no drive fault behind it and is recovered by a home, not by a reset.
-    fn reset_fault(&mut self) -> Result<(), AxisRefusal> {
-        let inner = &mut self.inner;
-        inner.power.reset_fault(self.drive_fault, self.status.speed)?;
-        inner.pending = None;
-        inner.held_move = None;
-        inner.homed = false;
-        Ok(())
-    }
-
-    fn home(&mut self) -> Result<(), AxisRefusal> {
-        if !self.halt_option_verified {
-            return Err(AxisRefusal::SetupUnverified);
-        }
-        // Ahead of every state check: an axis with no torque is not busy or unhomed, it is
-        // switched off at the safety circuit, and reporting one of those sends an operator
-        // looking for a stuck command.
-        if self.status.safe_torque_off == Some(true) {
-            return Err(AxisRefusal::SafeTorqueOff);
-        }
-        let inner = &mut self.inner;
-        if inner.held_move.is_some() {
-            return Err(AxisRefusal::Busy);
-        }
-        if self.status.state == AxisState::Error
-            && (inner.given_up.is_none() || self.drive_fault)
-        {
-            return Err(AxisRefusal::Faulted);
-        }
-        if inner.pending.is_some() || inner.phase != Phase::Init {
-            return Err(AxisRefusal::Busy);
-        }
-        // Nothing is queued behind a power stage that is still coming on.
-        if !inner.power.operational {
-            return Err(AxisRefusal::NotEnabled);
-        }
-        inner.given_up = None;
-        inner.pending = Some(Pending::Home);
-        // Reflect the accepted command at once, so a client that reads right after it doesn't
-        // see a stale Idle/NotHomed and conclude nothing is happening.
-        self.status.state = AxisState::Homing;
-        Ok(())
-    }
-
-    /// A move from standstill, or one that replaces the move under way: to the same target at
-    /// another speed, or to another target. The drive takes the replacement while it moves
-    /// (Change Set Immediately, manual 5.4.1). One given before the drive has taken the move
-    /// before it is refused as busy; its giver can give it again in a later period.
-    fn accept_move(
-        &mut self,
-        position_uu: i32,
-        speed_uu: u32,
-        accel_uu: u32,
-    ) -> Result<(), Refused> {
-        // After the argument checks, because a request the axis could never accept is a
-        // caller's bug whatever the safety circuit is doing.
-        if self.status.safe_torque_off == Some(true) {
-            return Err(AxisRefusal::SafeTorqueOff.into());
-        }
-        let inner = &mut self.inner;
-        if inner.held_move.is_some() {
-            return Err(AxisRefusal::Busy.into());
-        }
-        if inner.given_up.is_some() || self.status.state == AxisState::Error {
-            return Err(AxisRefusal::Faulted.into());
-        }
-        if !inner.power.operational {
-            return Err(AxisRefusal::NotEnabled.into());
-        }
-        if !inner.homed {
-            return Err(AxisRefusal::NotHomed.into());
-        }
-        if !self.halt_option_verified {
-            return Err(AxisRefusal::SetupUnverified.into());
-        }
-        let replaces = inner.phase == Phase::PpMoving;
-        if inner.pending.is_some() || !(replaces || inner.phase == Phase::Init) {
-            return Err(AxisRefusal::Busy.into());
-        }
         // The position of a rotary axis reads outside one turn: the drive's Modulo function is
         // not active.
-        if inner.turn.is_some_and(|turn| !(0..turn).contains(&inner.position_actual)) {
-            return Err(Reason::Device("modulo_inactive").into());
-        }
-        let params = MoveParams {
-            position_uu,
-            speed_uu,
-            accel_uu,
-        };
-        if replaces {
-            inner.target_position = params.position_uu;
-            inner.velocity = params.speed_uu;
-            inner.accel = params.accel_uu;
-            // Drop the setpoint bit and see the acknowledge low before the next rising edge.
-            inner.phase = Phase::PpWaitAckLow;
-        } else {
-            inner.pending = Some(Pending::Move(params));
-        }
-        self.status.state = AxisState::Moving;
-        Ok(())
-    }
-
-    /// Follow a speed or a torque from now on, or replace the one followed. Taken at standstill
-    /// and while a setpoint is followed; a move must be stopped first.
-    fn follow(&mut self, setpoint: Setpoint) -> Result<(), AxisRefusal> {
-        if self.status.safe_torque_off == Some(true) {
-            return Err(AxisRefusal::SafeTorqueOff);
-        }
-        let inner = &mut self.inner;
-        if inner.held_move.is_some() {
-            return Err(AxisRefusal::Busy);
-        }
-        if inner.given_up.is_some() || self.status.state == AxisState::Error {
-            return Err(AxisRefusal::Faulted);
-        }
-        if !inner.power.operational {
-            return Err(AxisRefusal::NotEnabled);
-        }
-        if !inner.homed {
-            return Err(AxisRefusal::NotHomed);
-        }
-        if !self.halt_option_verified {
-            return Err(AxisRefusal::SetupUnverified);
-        }
-        match (inner.phase, inner.pending) {
-            (Phase::FollowArm | Phase::Following, _) => inner.follow = Some(setpoint),
-            (Phase::Init, None | Some(Pending::Follow(_))) => {
-                inner.pending = Some(Pending::Follow(setpoint));
+        let modulo_inactive = self.turn.is_some_and(|turn| !(0..turn).contains(&self.status.position));
+        let taken = self.commanded.command(command, self.shown(), || match command {
+            DriveCommand::MoveTo { .. } if modulo_inactive => Err(Reason::Device("modulo_inactive")),
+            DriveCommand::MoveTo { position, .. } => {
+                let MoveRates { speed, acceleration } = rates.ok_or(Reason::NoSuchCommand)?;
+                Ok(Motion::Move(Move { position, speed, acceleration }))
             }
-            _ => return Err(AxisRefusal::Busy),
-        }
-        self.status.state = AxisState::Moving;
-        Ok(())
+            DriveCommand::Speed { speed } => Ok(Motion::Follow(Setpoint::Speed(speed))),
+            DriveCommand::Torque { torque } => {
+                let torque = i16::try_from(torque).map_err(|_| Reason::OutOfRange)?;
+                Ok(Motion::Follow(Setpoint::Torque(torque)))
+            }
+            _ => Err(Reason::NoSuchCommand),
+        });
+        self.show();
+        taken
     }
 
-    /// Abort whatever is in progress: a queued command, a homing run, a move, or a setpoint
-    /// that is followed.
-    ///
-    /// Homing stops because controlword bit 4 (Homing Start) is only asserted while the
-    /// homing phases run. A profile move needs more: its setpoint is already latched in the
-    /// drive and the trajectory would run to the target regardless, so bit 8 (Halt) is held
-    /// until the axis reports standstill.
-    ///
-    /// An aborted home leaves the position reference undefined, so the axis returns to
-    /// NotHomed. An aborted move keeps it. Always succeeds; with nothing in flight it is a
-    /// no-op, so a function can call it every period.
-    fn stop(&mut self) {
-        self.inner.held_move = None;
-        self.status.held = false;
-        request_halt(&mut self.inner);
+    /// Brings the reading up to what the axis was told and is making.
+    fn show(&mut self) {
+        self.status.state = self.commanded.state(self.shown());
+        self.status.held = self.commanded.is_held();
+        self.status.referenced = self.commanded.homed;
     }
 
-    /// Pause a move while retaining its target, speed and acceleration. Homing cannot be
-    /// resumed.
-    fn hold(&mut self) -> Result<(), AxisRefusal> {
-        let inner = &mut self.inner;
-        if inner.given_up.is_some() || self.status.state == AxisState::Error {
-            return Err(AxisRefusal::Faulted);
+    /// How far the axis is from the move's target. On an axis whose position starts over the
+    /// target counts from any turn.
+    fn off_target(&self) -> u64 {
+        let off = i64::from(self.status.position) - i64::from(self.commanded.sent.position);
+        match self.turn {
+            Some(turn) => {
+                let within = off.rem_euclid(turn.into());
+                within.min(i64::from(turn) - within).unsigned_abs()
+            }
+            None => off.unsigned_abs(),
         }
-        if inner.held_move.is_some() {
-            return Ok(());
-        }
-        let target = match inner.pending {
-            Some(Pending::Move(target)) => target,
-            None if matches!(
-                inner.phase,
-                Phase::PpSettle(_)
-                    | Phase::PpWaitAckLow
-                    | Phase::PpSendSetpoint
-                    | Phase::PpDropSetpoint
-                    | Phase::PpMoving
-            ) =>
-            {
-                MoveParams {
-                    position_uu: inner.target_position,
-                    speed_uu: inner.velocity,
-                    accel_uu: inner.accel,
+    }
+
+    /// One period at Operation Enabled: starts what waits, or advances what is under way.
+    fn advance(&mut self, statusword: u16) {
+        let target_reached = statusword & TARGET_REACHED != 0;
+        // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
+        let setpoint_ack = statusword & ACKNOWLEDGE != 0;
+        let homing_attained = setpoint_ack;
+        let homing_error = statusword & HOMING_ERROR != 0;
+        // Target Reached alone may still describe the previous halted trajectory.
+        let move_complete = target_reached
+            && self.status.speed == 0
+            && self.off_target() <= u64::from(self.position_window);
+        let commanded = &mut self.commanded;
+        commanded.start_next();
+        let (motion, step) = match commanded.doing {
+            Doing::Nothing => return,
+            // Halt is held until the axis stands, also past its deadline: that must not resume
+            // a latched trajectory.
+            Doing::Stopping(_) if self.status.speed == 0 => return commanded.finished(),
+            Doing::Stopping(_) => {
+                self.halt_periods_left = self.halt_periods_left.saturating_sub(1);
+                return;
+            }
+            Doing::Making(motion, step) => (motion, step),
+        };
+        let next = match step {
+            Step::HomingArm => {
+                commanded.homing_error(homing_error, false);
+                match self.mode_display == HOMING {
+                    true => {
+                        self.halt_latched = false;
+                        Step::HomingStart { cleared: false }
+                    }
+                    false => step,
                 }
             }
-            _ => return Err(AxisRefusal::NoMove),
+            // Leaves the axis unhomed, and in Halt until it stands.
+            Step::HomingStart { .. } if commanded.homing_error(homing_error, true) => {
+                return commanded.stop();
+            }
+            // Bit 12 latches high from a previous homing/PP handshake and only clears once the
+            // drive processes this homing operation's start edge. Require seeing it go low
+            // before accepting it going high again.
+            Step::HomingStart { cleared } => {
+                let cleared = cleared || !homing_attained;
+                match cleared && homing_attained && target_reached {
+                    true => Step::HomingFinish,
+                    false => Step::HomingStart { cleared },
+                }
+            }
+            // Drop bit 4 for one cycle, then request PP mode.
+            Step::HomingFinish => {
+                self.halt_latched = true;
+                Step::SwitchToPp
+            }
+            Step::SwitchToPp if self.mode_display == PROFILE_POSITION => return commanded.finished(),
+            // iX7NH V1.7 section 5.4.1, Change Immediately: bit 4 rising with bit 5 starts a
+            // replacement PP command while still moving.
+            Step::PpSettle(0) => Step::PpWaitAckLow,
+            Step::PpSettle(n) => Step::PpSettle(n - 1),
+            // Halt is kept during preparation and released with the setpoint's edge.
+            Step::PpWaitAckLow if !setpoint_ack => {
+                self.halt_latched = false;
+                Step::PpSendSetpoint
+            }
+            Step::PpSendSetpoint if setpoint_ack => Step::PpDropSetpoint,
+            Step::PpDropSetpoint if !setpoint_ack => Step::PpMoving,
+            Step::PpMoving if move_complete => return commanded.finished(),
+            // Halt is released only in the setpoint's own mode: there a positioning that was
+            // halted earlier has nothing to resume.
+            Step::FollowArm if matches!(motion, Motion::Follow(to) if self.mode_display == mode_of(to)) => {
+                self.halt_latched = false;
+                Step::Following
+            }
+            Step::SwitchToPp
+            | Step::PpWaitAckLow
+            | Step::PpSendSetpoint
+            | Step::PpDropSetpoint
+            | Step::PpMoving
+            | Step::FollowArm
+            | Step::Following => step,
         };
-        inner.held_move = Some(HeldMove { target });
-        request_halt(inner);
-        self.status.held = true;
-        self.status.state = AxisState::Moving;
-        Ok(())
+        commanded.go_on(next);
     }
-
-    /// Explicitly resume only after the held move reaches standstill.
-    fn resume(&mut self) -> Result<(), AxisRefusal> {
-        // The held target is already gone if the circuit opened while it was saved, so this
-        // is the answer for a circuit that is open right now.
-        if self.status.safe_torque_off == Some(true) {
-            return Err(AxisRefusal::SafeTorqueOff);
-        }
-        let inner = &mut self.inner;
-        if inner.given_up.is_some() || self.status.state == AxisState::Error {
-            return Err(AxisRefusal::Faulted);
-        }
-        if inner.phase != Phase::Init || inner.pending.is_some() {
-            return Err(AxisRefusal::Busy);
-        }
-        if !inner.homed {
-            return Err(AxisRefusal::NotHomed);
-        }
-        let HeldMove { target } = inner.held_move.take().ok_or(AxisRefusal::NotHeld)?;
-        inner.pending = Some(Pending::Move(target));
-        self.status.held = false;
-        self.status.state = AxisState::Moving;
-        Ok(())
-    }
-}
-
-fn request_halt(inner: &mut Inner) {
-    if inner.pending.is_none() && inner.phase == Phase::Init {
-        return;
-    }
-    if matches!(inner.pending, Some(Pending::Home))
-        || matches!(
-            inner.phase,
-            Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp
-        )
-    {
-        inner.homed = false;
-    }
-    if matches!(inner.phase, Phase::FollowArm | Phase::Following) {
-        inner.follow_brake = true;
-    }
-    inner.follow = None;
-    inner.pending = None;
-    inner.halt_latched = true;
-    if !matches!(inner.phase, Phase::Halting(_)) {
-        inner.phase = Phase::Halting(inner.halt_periods);
-    }
-}
-
-/// Retains Halt; only an explicit home recovers. `code` is the condition that says why.
-fn give_up(inner: &mut Inner, code: &'static str) -> Phase {
-    inner.given_up = Some(code);
-    inner.held_move = None;
-    request_halt(inner);
-    inner.phase
-}
-
-/// Advance the PP handshake. iX7NH V1.7 section 5.4.1, Change Immediately: bit 4 rising with
-/// bit 5 starts a replacement PP command while still moving.
-fn advance_pp_phase(
-    inner: &mut Inner,
-    ack: bool,
-    reached: bool,
-    position: i32,
-    velocity: i32,
-    window: u32,
-) -> Phase {
-    match inner.phase {
-        Phase::PpSettle(0) => Phase::PpWaitAckLow,
-        Phase::PpSettle(n) => Phase::PpSettle(n - 1),
-        Phase::PpWaitAckLow => replacement_start(inner, ack),
-        Phase::PpSendSetpoint if ack => Phase::PpDropSetpoint,
-        Phase::PpSendSetpoint => Phase::PpSendSetpoint,
-        Phase::PpDropSetpoint if !ack => Phase::PpMoving,
-        Phase::PpDropSetpoint => Phase::PpDropSetpoint,
-        Phase::PpMoving
-            if move_complete(reached, velocity, inner.off_target(position), window) =>
-        {
-            Phase::Init
-        }
-        phase => phase,
-    }
-}
-
-/// Out of Operation Enabled whatever was queued or running is abandoned, and the reference is
-/// gone unless the machine states that it holds; an interrupted homing run leaves none either
-/// way. The drive may still hold an abandoned move's setpoint, so Halt is there once the stage
-/// is on again.
-fn lose_operation_enable(inner: &mut Inner) {
-    inner.halt_latched = true;
-    inner.held_move = None;
-    inner.pending = None;
-    let homing = matches!(
-        inner.phase,
-        Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp
-    );
-    if homing || !inner.keeps_reference {
-        inner.homed = false;
-    }
-    inner.phase = Phase::Init;
 }
 
 /// Bit 31 of Digital Inputs (0x60FD): high while the drive's safe-torque-off input is not
@@ -893,54 +590,6 @@ const STO_INPUT_OPEN: u32 = 1 << 31;
 fn sto_input_open(inputs: &[u8]) -> Option<bool> {
     let word: [u8; 4] = inputs.get(15..19)?.try_into().ok()?;
     Some(u32::from_le_bytes(word) & STO_INPUT_OPEN != 0)
-}
-
-/// Keep Halt during preparation; release it atomically with the replacement edge.
-fn replacement_start(inner: &mut Inner, setpoint_ack: bool) -> Phase {
-    if setpoint_ack {
-        Phase::PpWaitAckLow
-    } else {
-        inner.halt_latched = false;
-        Phase::PpSendSetpoint
-    }
-}
-
-// Target Reached alone may still describe the previous halted trajectory.
-fn move_complete(reached: bool, velocity: i32, off_target: u64, window: u32) -> bool {
-    reached && velocity == 0 && off_target <= u64::from(window)
-}
-
-fn next_halt_phase(remaining: u32, velocity_actual: i32) -> Phase {
-    if velocity_actual == 0 {
-        Phase::Init
-    } else {
-        Phase::Halting(remaining.saturating_sub(1))
-    }
-}
-
-fn reported_state(drive_fault: bool, inner: &Inner) -> AxisState {
-    // A handshake failure requests a controlled Halt; it stays Moving until raw velocity
-    // confirms standstill, then exposes the latched Error.
-    let profile_fault_at_rest =
-        inner.given_up.is_some() && !matches!(inner.phase, Phase::Halting(_));
-    let busy = match inner.phase {
-        Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish | Phase::SwitchToPp => {
-            Some(AxisState::Homing)
-        }
-        Phase::PpSettle(_)
-        | Phase::PpWaitAckLow
-        | Phase::PpSendSetpoint
-        | Phase::PpDropSetpoint
-        | Phase::PpMoving
-        // Under a setpoint the axis takes no move, also while the setpoint is zero.
-        | Phase::FollowArm
-        | Phase::Following
-        // Still decelerating under Halt, so still Moving.
-        | Phase::Halting(_) => Some(AxisState::Moving),
-        Phase::Init => None,
-    };
-    let powered = inner.power.enabled && inner.power.operational;
-    derive_state(drive_fault || profile_fault_at_rest, busy, powered, inner.homed)
 }
 
 fn sdo<const N: usize>(
@@ -977,12 +626,12 @@ fn keep(bus: &mut dyn Startup, write: &SdoWrite) -> Result<bool, String> {
         )
     })?;
     match applied {
-        ApplyResult::Unchanged => bus.log(Level::Info, format_args!(
+        ApplyResult::Unchanged => bus.log(Level::INFO, format_args!(
             "{:#06x} already reports {}; no write/save performed. Live readback cannot verify \
              persistence or power-on activation ({})",
             write.index, write.value, write.note
         )),
-        ApplyResult::Changed => bus.log(Level::Warn, format_args!(
+        ApplyResult::Changed => bus.log(Level::WARN, format_args!(
             "DRIVE POWER CYCLE REQUIRED: saved {:#06x} = {} ({})",
             write.index, write.value, write.note
         )),
@@ -1018,7 +667,7 @@ fn restarted(bus: &mut dyn Startup, what: &str) -> String {
 /// log names every write the drive did not take.
 fn tolerated(bus: &mut dyn Startup, index: u16, sub: u8, bytes: &[u8], what: &str) {
     if let Err(error) = bus.sdo_write(index, sub, bytes) {
-        bus.log(Level::Warn, format_args!("{what} ({index:#06x}:{sub:02x}) refused by the drive: {error}"));
+        bus.log(Level::WARN, format_args!("{what} ({index:#06x}:{sub:02x}) refused by the drive: {error}"));
     }
 }
 
@@ -1029,14 +678,13 @@ impl Ix7nh {
         // transmitted Halt with option 0 yet ran to target. Option 1 uses the same profile
         // deceleration carried by the cyclic PDO. Never admit motion when writing or reading
         // back this setting fails.
-        self.halt_option_verified = false;
         let written = bus.sdo_write(0x605d, 0, &1i16.to_le_bytes());
         let readback = startup::read(bus, 0x605d, 0, SdoKind::I16);
-        self.halt_option_verified = written.is_ok() && readback == Ok(1);
-        if self.halt_option_verified {
-            bus.log(Level::Info, format_args!("axis Halt option 0x605D:00 verified as 1 (profile deceleration)"));
+        self.commanded.setup_verified = written.is_ok() && readback == Ok(1);
+        if self.commanded.setup_verified {
+            bus.log(Level::INFO, format_args!("axis Halt option 0x605D:00 verified as 1 (profile deceleration)"));
         } else {
-            bus.log(Level::Error, format_args!("axis motion blocked: Halt option 0x605D:00 write={written:?}, readback={readback:?}; expected 1"));
+            bus.log(Level::ERROR, format_args!("axis motion blocked: Halt option 0x605D:00 write={written:?}, readback={readback:?}; expected 1"));
         }
 
         // Start in Homing mode. Once homing completes the mode switches to PP via the PDO.
@@ -1060,7 +708,7 @@ impl Ix7nh {
             (2, homing.zero_speed, "zero"),
         ] {
             if let Err(error) = bus.sdo_write(0x6099, sub, &speed.to_le_bytes()) {
-                bus.log(Level::Warn, format_args!(
+                bus.log(Level::WARN, format_args!(
                     "homing {what} speed (0x6099:{sub:02x}) refused by the drive: {error}. \
                      Homing will use the drive's stored speed, not the configured {speed} UU/s"
                 ));
@@ -1105,7 +753,7 @@ impl Ix7nh {
         let alarm_mapped = match bus.sdo_write(0x1A00, 6, &0x603F_0010u32.to_le_bytes()) {
             Ok(()) => true,
             Err(error) => {
-                bus.log(Level::Warn, format_args!(
+                bus.log(Level::WARN, format_args!(
                     "the drive refused 0x1A00:06 (Error Code 0x603F): {error}; a drive fault \
                      will be reported without its alarm code"
                 ));
@@ -1119,7 +767,7 @@ impl Ix7nh {
             && match bus.sdo_write(0x1A00, 7, &0x60FD_0020u32.to_le_bytes()) {
                 Ok(()) => true,
                 Err(error) => {
-                    bus.log(Level::Warn, format_args!(
+                    bus.log(Level::WARN, format_args!(
                         "the drive refused 0x1A00:07 (Digital Inputs 0x60FD): {error}; the \
                          safe-torque-off state will be reported as unknown"
                     ));
@@ -1135,7 +783,7 @@ impl Ix7nh {
             match bus.sdo_write(0x1A00, 0, &declared.to_le_bytes()) {
                 Ok(()) => break,
                 Err(error) if declared > 5 => {
-                    bus.log(Level::Warn, format_args!("the drive refused a {declared}-entry TxPDO count: {error}; declaring one entry fewer"));
+                    bus.log(Level::WARN, format_args!("the drive refused a {declared}-entry TxPDO count: {error}; declaring one entry fewer"));
                     // The abandoned entry is cleared as well as uncounted.
                     let _ = bus.sdo_write(0x1A00, declared, &0u32.to_le_bytes());
                     declared -= 1;
@@ -1199,7 +847,7 @@ impl Ix7nh {
     /// turn as its factor, and off for every other axis. A change restarts the drive and stops
     /// the start: until the drive has restarted its position runs as before.
     fn modulo(&self, bus: &mut dyn Startup) -> Result<(), String> {
-        let turn = self.inner.turn;
+        let turn = self.turn;
         let mode = if turn.is_some() { MODULO_ABSOLUTE } else { 0 };
         let mut changed = keep(bus, &kept(0x240B, SdoKind::U16, mode, "Modulo function"))?;
         if let Some(turn) = turn {
@@ -1227,9 +875,9 @@ impl Ix7nh {
                     false => Ok(false),
                 });
             match freed {
-                Ok(true) => bus.log(Level::Info, format_args!("DI#{input}: limit function taken off, no switch is wired")),
+                Ok(true) => bus.log(Level::INFO, format_args!("DI#{input}: limit function taken off, no switch is wired")),
                 Ok(false) => {}
-                Err(error) => bus.log(Level::Warn, format_args!(
+                Err(error) => bus.log(Level::WARN, format_args!(
                     "DI#{input} ({:#06x}) could not be freed of a limit function: {error}",
                     free.index
                 )),
@@ -1245,8 +893,9 @@ impl Ix7nh {
 }
 
 /// What the axis can be used for.
-static FEATURES: [AxisFeature; 3] = [
+static FEATURES: [AxisFeature; 4] = [
     AxisFeature::Positioning,
+    AxisFeature::Hold,
     AxisFeature::Speed,
     AxisFeature::Torque,
 ];
@@ -1263,7 +912,7 @@ impl Device for Ix7nh {
                     "one turn of {turn} UU is above the drive's Modulo Factor of {MODULO_FACTOR_MAX}"
                 ));
             }
-            self.inner.turn = Some(turn.get() as i32);
+            self.turn = Some(turn.get() as i32);
             capabilities.wraps = true;
         }
         self.reference = Some(Reference::of(setup.homing, self.stopper)?);
@@ -1274,9 +923,8 @@ impl Device for Ix7nh {
         self.most_torque = most.ok_or("the axis has no torque limits")?;
         // Refused where it is not a 32-bit speed.
         highest(setup.limits, Quantity::Speed, "speed")?;
-        self.highest_acceleration = highest_acceleration(setup.limits)?;
-        self.inner.accel = self.highest_acceleration;
-        self.inner.keeps_reference = setup.keeps_reference;
+        self.commanded.state_highest_acceleration(highest_acceleration(setup.limits)?);
+        self.commanded.keeps_reference = setup.keeps_reference;
         capabilities.keeps_reference = true;
         capabilities.features = &FEATURES;
         Ok(capabilities)
@@ -1305,7 +953,7 @@ impl Device for Ix7nh {
                 Ok(())
             }
             Moment::Op => {
-                bus.log(Level::Info, format_args!(
+                bus.log(Level::INFO, format_args!(
                     "axis input image is {} B (13 without the alarm code, 15 without safe \
                      torque off, 19 complete)",
                     self.input_bytes
@@ -1334,171 +982,51 @@ impl Device for Ix7nh {
         let drive_state = DriveState::from_statusword(statusword);
         let fault = drive_state.is_some_and(DriveState::is_fault);
         let enabled = drive_state == Some(DriveState::OperationEnabled);
-        self.inner.power.observe(fault, enabled);
+        self.commanded.observe(fault, enabled);
         // Only a stage that is to be on has come on: a drive that still shows Operation Enabled
         // after a `Disable` is on its way down.
-        self.inner.power.operational = self.inner.power.to_be_on() && enabled;
-        let target_reached = statusword & TARGET_REACHED != 0;
-        // Bit 12 is the setpoint acknowledge in PP and homing attained in HM.
-        let setpoint_ack = statusword & ACKNOWLEDGE != 0;
-        let homing_attained = setpoint_ack;
-
+        self.commanded.power.operational = self.commanded.power.to_be_on() && enabled;
         self.drive_fault = fault;
-        state(io, DRIVE_FAULT, fault);
-        let inner = &mut self.inner;
-        inner.position_actual = position_actual;
-        state(io, POWER_LOST, inner.power.power_lost);
+        self.mode_display = mode_display;
+        self.status = AxisReading {
+            position: position_actual,
+            speed: velocity_actual,
+            target: None,
+            torque: Some(i32::from(torque_actual)),
+            fault_code: alarm.filter(|code| fault && *code != 0).map(u32::from),
+            safe_torque_off: sto_open,
+            ..self.status
+        };
 
         // An open circuit ends whatever ran, as a stop does: the latch is what halts the axis
         // again once its stage is back on, until a home or a move replaces what was stopped.
         // `encode` takes the stage off for as long as the circuit is open.
         if sto_open == Some(true) && enabled {
-            inner.held_move = None;
-            request_halt(inner);
+            self.commanded.stop();
         }
+        let stopping = matches!(self.commanded.doing, Doing::Stopping(_));
+        // The drive may still hold the setpoint of what was stopped or lost.
+        self.halt_latched |= !enabled || stopping;
+        if !stopping {
+            self.halt_periods_left = self.halt_periods;
+        }
+        if enabled {
+            self.advance(statusword);
+        }
+        self.commanded.waited();
+        self.show();
 
-        let followed = matches!(inner.phase, Phase::FollowArm | Phase::Following);
-        if !enabled {
-            lose_operation_enable(inner);
-            inner.homed &= !fault;
-        } else {
-            if inner.phase == Phase::Init {
-                match inner.pending.take() {
-                    Some(Pending::Home) => {
-                        // What a stop of the homing run brakes at.
-                        inner.accel = self.highest_acceleration;
-                        inner.phase = Phase::HomingArm;
-                        inner.homing_cleared = false;
-                        inner.stale_homing_error = inner.stale_homing_error_periods;
-                        inner.homing_failed = false;
-                    }
-                    Some(Pending::Move(params)) => {
-                        inner.target_position = params.position_uu;
-                        inner.velocity = params.speed_uu;
-                        inner.accel = params.accel_uu;
-                        inner.phase = Phase::PpSettle(5);
-                    }
-                    Some(Pending::Follow(setpoint)) => {
-                        inner.follow = Some(setpoint);
-                        inner.phase = Phase::FollowArm;
-                    }
-                    None => {}
-                }
-            }
-
-            inner.phase = match inner.phase {
-                Phase::HomingArm => {
-                    if mode_display == 6 {
-                        inner.halt_latched = false;
-                        Phase::HomingStart
-                    } else {
-                        Phase::HomingArm
-                    }
-                }
-                Phase::HomingStart => {
-                    // Bit 12 latches high from a previous homing/PP handshake and only clears
-                    // once the drive processes this homing operation's start edge. Require
-                    // seeing it go low before accepting it going high again.
-                    if !homing_attained {
-                        inner.homing_cleared = true;
-                    }
-                    let homing_error = statusword & HOMING_ERROR != 0;
-                    inner.stale_homing_error = match homing_error {
-                        true => inner.stale_homing_error.saturating_sub(1),
-                        false => 0,
-                    };
-                    if homing_error && inner.stale_homing_error == 0 {
-                        inner.homing_failed = true;
-                        // Leaves the axis unhomed, and in Halt until it stands.
-                        request_halt(inner);
-                        inner.phase
-                    } else if inner.homing_cleared && homing_attained && target_reached {
-                        Phase::HomingFinish
-                    } else {
-                        Phase::HomingStart
-                    }
-                }
-                // Drop bit 4 for one cycle, then request PP mode.
-                Phase::HomingFinish => {
-                    inner.halt_latched = true;
-                    Phase::SwitchToPp
-                }
-                Phase::SwitchToPp => {
-                    if mode_display == 1 {
-                        inner.homed = true;
-                        Phase::Init
-                    } else {
-                        Phase::SwitchToPp
-                    }
-                }
-                Phase::PpSettle(_)
-                | Phase::PpWaitAckLow
-                | Phase::PpSendSetpoint
-                | Phase::PpDropSetpoint
-                | Phase::PpMoving => advance_pp_phase(
-                    inner,
-                    setpoint_ack,
-                    target_reached,
-                    position_actual,
-                    velocity_actual,
-                    self.position_window,
-                ),
-                // Halt is released only in the setpoint's own mode: there a positioning that
-                // was halted earlier has nothing to resume.
-                Phase::FollowArm => match inner.follow {
-                    Some(setpoint) if mode_display == setpoint.mode() => {
-                        inner.halt_latched = false;
-                        Phase::Following
-                    }
-                    _ => Phase::FollowArm,
-                },
-                Phase::Following => Phase::Following,
-                // Reaching the diagnostic deadline must not resume a latched trajectory.
-                Phase::Halting(n) => next_halt_phase(n, velocity_actual),
-                Phase::Init => Phase::Init,
-            };
-        }
-        let inner = &mut self.inner;
-        if inner.enable_deadline.passed(inner.power.coming_on()) {
-            inner.power.give_up_enable();
-        }
-        if inner.command_deadline.passed(inner.waits_for_drive()) {
-            inner.phase = give_up(inner, axis_condition::COMMAND_NOT_TAKEN);
-        }
-        if !matches!(inner.phase, Phase::Halting(_)) {
-            inner.follow_brake = false;
-        }
-        if followed && !matches!(inner.phase, Phase::FollowArm | Phase::Following) {
-            // However the setpoint ended, the drive comes back to positioning under Halt: a
-            // positioning that was halted before the setpoint must not resume.
-            inner.follow = None;
-            inner.halt_latched = true;
-        }
-
+        let commanded = &self.commanded;
+        let still_stopping = matches!(commanded.doing, Doing::Stopping(_));
+        state(io, DRIVE_FAULT, fault);
+        state(io, POWER_LOST, commanded.power.power_lost);
         // Past the deadline and still moving: Halt stays, and new motion is refused.
-        state(
-            io,
-            HALT_UNCONFIRMED,
-            matches!(inner.phase, Phase::Halting(0)),
-        );
-        state(io, HOMING_FAILED, inner.homing_failed);
-        state_given_up(io, FIRST_GIVEN_UP, inner.given_up, inner.power.command_not_taken());
-
-        self.status = AxisReading {
-            state: reported_state(fault, inner),
-            position: position_actual,
-            speed: velocity_actual,
-            target: None,
-            torque: Some(i32::from(torque_actual)),
-            held: inner.held_move.is_some(),
-            fault_code: alarm.filter(|code| fault && *code != 0).map(u32::from),
-            safe_torque_off: sto_open,
-            referenced: inner.homed,
-        };
+        state(io, HALT_UNCONFIRMED, still_stopping && self.halt_periods_left == 0);
+        state(io, HOMING_FAILED, commanded.homing_failed);
+        state_given_up(io, FIRST_GIVEN_UP, commanded.given_up, commanded.power.command_not_taken());
         io.set_axis(AXIS, self.status);
 
         self.state = drive_state;
-        self.mode_display = mode_display;
         self.seen = true;
         self.decoded = true;
     }
@@ -1517,10 +1045,10 @@ impl Device for Ix7nh {
         if !self.seen {
             return;
         }
-        let inner = &mut self.inner;
+        let commanded = &mut self.commanded;
         let circuit_open = self.status.safe_torque_off == Some(true);
         // Walk the CiA-402 state machine, or hold the drive off it.
-        let mut controlword = match inner.power.to_be_on() {
+        let mut controlword = match commanded.power.to_be_on() {
             false => DISABLE_VOLTAGE,
             // A drive fault stays latched: only an asked-for reset below sends Fault Reset.
             true => match self.state {
@@ -1537,56 +1065,58 @@ impl Device for Ix7nh {
         // A reset is judged on fresh inputs; a period without them repeats the bit as it last
         // went out.
         let reset = match self.decoded {
-            true => inner.power.send_reset(self.state),
-            false => inner.power.reset_under_way(),
+            true => commanded.power.send_reset(self.state),
+            false => commanded.power.reset_under_way(),
         };
         if reset {
             controlword |= FAULT_RESET;
         }
         self.decoded = false;
-        let mut motion = match inner.phase {
-            Phase::HomingStart => START,
-            Phase::PpSendSetpoint => START | CHANGE_IMMEDIATELY,
-            // Halt: decelerate to standstill per the halt option code, without leaving
-            // Operation Enabled the way a Quick Stop would.
-            Phase::Halting(_) => HALT,
+        let mut motion = match commanded.doing {
+            Doing::Making(_, Step::HomingStart { .. }) => START,
+            Doing::Making(_, Step::PpSendSetpoint) => START | CHANGE_IMMEDIATELY,
             _ => 0,
         };
+        // Halt: decelerate to standstill per the halt option code, without leaving Operation
+        // Enabled the way a Quick Stop would.
+        self.halt_latched |= matches!(commanded.doing, Doing::Stopping(_));
         // The latch outlasts a stay outside Operation Enabled: Halt is back once the stage is
         // on again with the safety circuit closed, and stays until the next motion starts.
-        if inner.halt_latched {
+        if self.halt_latched {
             motion |= HALT;
         }
-        if inner.power.to_be_on() {
+        if commanded.power.to_be_on() {
             controlword = with_motion(controlword, motion, self.state, self.status.safe_torque_off);
         }
 
         // Mode byte in the PDO: homing while homing, the mode of a followed setpoint, and
         // Profile Position otherwise. A halted homing run stays in its mode.
-        let mode_out = match (inner.phase, inner.follow) {
-            (Phase::HomingArm | Phase::HomingStart | Phase::HomingFinish, _) => HOMING,
-            (Phase::SwitchToPp, _) => PROFILE_POSITION,
-            (Phase::FollowArm | Phase::Following, Some(setpoint)) => setpoint.mode(),
-            (Phase::Halting(_), _) if inner.follow_brake => CYCLIC_VELOCITY,
+        let mode_out = match commanded.doing {
+            Doing::Making(_, Step::SwitchToPp) => PROFILE_POSITION,
+            Doing::Making(Motion::Home, _) => HOMING,
+            Doing::Making(Motion::Follow(setpoint), _) => mode_of(setpoint),
+            // A followed setpoint is braked at a speed of zero in Cyclic Synchronous Velocity
+            // mode, which needs no Halt function in that mode.
+            Doing::Stopping(Motion::Follow(_)) => CYCLIC_VELOCITY,
             // Halt goes out only once the drive shows Operation Enabled, an exchange after it
             // got there. In homing mode it goes to no position meanwhile.
             _ if self.state != Some(DriveState::OperationEnabled) => HOMING,
-            _ if inner.halt_latched && !inner.homed && self.mode_display == HOMING => HOMING,
+            _ if self.halt_latched && !commanded.homed && self.mode_display == HOMING => HOMING,
             _ => PROFILE_POSITION,
         };
         // Zero before the drive shows the setpoint's mode, and while a stop brakes.
-        let (target_velocity, target_torque) = match (inner.phase, inner.follow) {
-            (Phase::Following, Some(Setpoint::Speed(speed))) => (speed, 0),
-            (Phase::Following, Some(Setpoint::Torque(torque))) => (0, torque),
+        let (target_velocity, target_torque) = match commanded.doing {
+            Doing::Making(Motion::Follow(setpoint), Step::Following) => setpoint.values(),
             _ => (0, 0),
         };
 
+        let Move { position, speed, acceleration } = commanded.sent;
         let image = Outputs {
             controlword,
-            target_position: inner.target_position,
-            profile_velocity: inner.velocity,
-            profile_acceleration: inner.accel,
-            profile_deceleration: inner.accel,
+            target_position: position,
+            profile_velocity: speed,
+            profile_acceleration: acceleration,
+            profile_deceleration: acceleration,
             mode: mode_out,
             target_velocity,
             target_torque,
@@ -1680,7 +1210,6 @@ mod tests {
             encoder_output_pulses: None,
         };
         let mut drive = Ix7nh::new(config, None, Duration::from_millis(10));
-        drive.inner.power.enabled = true;
         let by = DriveCommand::MoveBy { distance: 10 };
         assert_eq!(drive.command(by, None), Err(Reason::NoSuchCommand.into()));
     }

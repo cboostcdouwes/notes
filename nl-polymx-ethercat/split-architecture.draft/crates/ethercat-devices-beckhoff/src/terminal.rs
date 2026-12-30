@@ -1,7 +1,7 @@
 //! Terminals with plain bit or word process data under their default mapping. One row per
 //! model; the code below knows no model.
 
-use ethercat_port::{Limits, Quantity, Reason, TargetKind, Value};
+use ethercat_port::{Limits, Quantity, Reason, Value};
 use ethercat_realtime::{Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup};
 
 #[cfg(feature = "simulated-ring")]
@@ -177,13 +177,13 @@ impl Factory for Terminals {
                     Err(entry.error(format_args!("a {model} has no channels")))
                 }
                 Shape::DigitalIn => {
-                    binder.target(entry, TargetKind::DigitalIn, Value::Digital(false))
+                    binder.input(entry, Value::Digital(false))
                 }
                 Shape::DigitalOut => {
-                    binder.target(entry, TargetKind::DigitalOut, Value::Digital(false))
+                    binder.output(entry, Value::Digital(false))
                 }
                 Shape::AnalogOut { counts: (min, max) } => {
-                    let declared = binder.target(entry, TargetKind::NumberOut, Value::Number(0));
+                    let declared = binder.output(entry, Value::Number(0));
                     if let Ok(target) = declared {
                         let counts = Limits::between(min, max);
                         binder.limit(target, Quantity::Value, counts);

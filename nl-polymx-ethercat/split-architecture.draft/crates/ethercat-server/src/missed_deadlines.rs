@@ -43,13 +43,13 @@ pub(crate) async fn log_missed_deadlines(clients: Clients) {
         };
         let time = |(target, reading): (&TargetId, &Option<Reading>)| {
             let of = &description.targets[usize::from(*target)];
-            let Some(Reading { value: Value::Measurement(Some(time)), .. }) = reading else {
+            let Some(Reading { value: Value::Decimal(Some(time)), .. }) = reading else {
                 return None;
             };
             Some(format!("{} {time} {}", of.name, of.unit.as_deref().unwrap_or_default()))
         };
         let times: Vec<String> = read.iter().zip(&readings).filter_map(time).collect();
-        log::warn!(
+        tracing::warn!(
             "the cycle missed {missed} deadlines in the {LOOKED_AT_EVERY:?} before period {period} \
              ({counted} since the start); {}",
             times.join(", ")

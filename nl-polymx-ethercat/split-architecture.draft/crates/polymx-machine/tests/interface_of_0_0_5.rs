@@ -250,6 +250,7 @@ fn owned<T>(answer: &Response<T>) -> BTreeSet<String> {
     owned.split(',').filter(|place| !place.is_empty()).map(str::to_owned).collect()
 }
 
+#[track_caller]
 fn code<T: std::fmt::Debug>(answer: Result<Response<T>, Status>) -> Code {
     answer.expect_err("refused").code()
 }
@@ -717,7 +718,7 @@ async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_cli
     served.lift_is(light_lift::State::Idle).await;
     assert_eq!(served.lift_state().await.position_um, Some(3000));
     let second = format!("{}.{}", LIGHTS[1], axis_part::POSITION);
-    assert_eq!(served.reads(&second), Value::Measurement(Some((3000 + offset) as f64)));
+    assert_eq!(served.reads(&second), Value::Decimal(Some((3000 + offset) as f64)));
 
     served.lift().disable(session.request(light_lift::Empty {})).await.unwrap();
     served.lift_is(light_lift::State::Disabled).await;
@@ -927,20 +928,22 @@ async fn a_read_answers_each_section_for_itself() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_read_that_takes_too_long_is_given_up_and_one_during_another_is_refused() {
-    let served = Arc::new(served().await);
+    let served = served().await;
     served.sim.set_mailbox_delay(Duration::from_millis(400));
     let request = |timeout_ms| diagnostics::ReadRequest {
         device: device_of(&served.file, SLED).into(),
         sections: vec!["cia402.halt-option".to_owned()],
         timeout_ms,
     };
-    let slow = tokio::spawn({
-        let (served, request) = (served.clone(), request(1000));
-        async move { served.diagnostics().read(request).await }
-    });
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(code(served.diagnostics().read(request(1000)).await), Code::ResourceExhausted);
-    assert_eq!(sections(slow.await.unwrap().unwrap().into_inner())[0].1, diagnostics::Status::Ok);
+    let (mut first, mut second) = (served.diagnostics(), served.diagnostics());
+    // Whichever comes first is under way for as long as the mailbox takes.
+    let answers = tokio::join!(first.read(request(1000)), second.read(request(1000)));
+    let (read, refused) = match answers {
+        (Ok(read), refused) | (refused, Ok(read)) => (read, refused),
+        both => panic!("neither was read: {both:?}"),
+    };
+    assert_eq!(code(refused), Code::ResourceExhausted);
+    assert_eq!(sections(read.into_inner())[0].1, diagnostics::Status::Ok);
     assert_eq!(code(served.diagnostics().read(request(50)).await), Code::DeadlineExceeded);
 }
 

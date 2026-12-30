@@ -17,10 +17,10 @@ use crate::runtime::mailbox::MailboxServer;
 use crate::runtime::ring_mail::ring_mail;
 use config::{CommandFunction, Config, CycleFunction, DisableWhileMoving};
 use ethercat_port::{
-    AxisFeature, BusState, Description, FunctionId, FunctionInfo, Limits, MailboxWake, Origin,
-    Port, Quantity, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
+    AxisFeature, Description, FunctionId, FunctionInfo, Limits, MailboxWake, NotReached, Origin,
+    Port, Quantity, Reading, State, TargetId, TargetInfo, TargetKind, Value, port,
 };
-use log::Level;
+use tracing::Level;
 use set_up_log::SetUpLog;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
@@ -144,12 +144,14 @@ pub fn build<B: Bus>(
     let slows_down_within = SLOWS_DOWN_WITHIN.as_nanos().div_ceil(period.as_nanos().max(1));
     let mut core = Core {
         period: 0,
-        exchanging: false,
         slows_down_within: u32::try_from(slows_down_within).unwrap_or(u32::MAX),
         targets: kept,
         devices,
         mail,
-        out_of_control: Some(Reason::NotInControl),
+        not_reached: Some(match description.ring_mismatches.is_empty() {
+            true => NotReached::NoExchangeYet,
+            false => NotReached::RingMismatch,
+        }),
         running: 0,
         asked_by: None,
     };
@@ -164,7 +166,7 @@ pub fn build<B: Bus>(
     let first = State {
         period: 0,
         at: Instant::now(),
-        bus: BusState::default(),
+        control_loss: None,
         readings: shown.collect(),
     };
     let capacities = realtime.capacities(reporting);
@@ -217,11 +219,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         move_settings,
         axis_parts,
         limited_as,
-        set_later,
-        used_later,
-        by_travel_order,
-        never_on_together,
-        switched_on_later,
         control_lost_after,
         allow_undeclared,
         mut errors,
@@ -248,6 +245,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             let always_known = info.origin == Origin::Virtual;
             Target {
                 kind: info.kind,
+                writable: info.writable,
                 reading: Reading {
                     value,
                     fresh_at: always_known.then_some(0),
@@ -356,7 +354,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 ));
             }
             let turn = device_turns[usize::from(*target)];
-            let inverted = info.kind == TargetKind::DigitalIn
+            let inverted = info.kind == TargetKind::Digital
+                && !info.writable
                 && kept[usize::from(*target)].conversion.as_ref().is_some_and(|(conversion, _)| {
                     conversion.from_device(Value::Digital(false)) == Value::Digital(true)
                 });
@@ -448,7 +447,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         let limits = limits.into_iter().fold(Limits::UNBOUNDED, Limits::within);
         let first_is_within = match record.reading.value {
             Value::Number(first) => first_within.contains(first.into()),
-            Value::Decimal(first) | Value::Measurement(Some(first)) => first_within.contains(first),
+            Value::Decimal(Some(first)) => first_within.contains(first),
             _ => true,
         };
         if limits.is_empty() {
@@ -479,13 +478,9 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 _ => unreachable!("every axis of a device has its conversion"),
             };
             if !takes_moves {
-                kept[part].kind = TargetKind::Measurement;
-                targets[part].kind = TargetKind::Measurement;
-                let read_only = match setting {
-                    Conversion::Counts { scale, .. } => Conversion::Counts { scale, written: false },
-                    other => other,
-                };
-                kept[part].conversion = Some((read_only, Box::default()));
+                kept[part].writable = false;
+                targets[part].writable = false;
+                kept[part].conversion = Some((setting, Box::default()));
                 continue;
             }
             let of_axis = kept[axis].limits.iter().filter(|(of, _)| *of == quantity);
@@ -506,7 +501,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             let limits = vec![(Quantity::Value, limits)];
             // Under the axis's scale a setting takes the scale without its direction.
             let device_limits = setting.device_limits(&limits);
-            let of_device = match setting.to_device(Value::Decimal(first), None) {
+            let of_device = match setting.to_device(Value::Decimal(Some(first)), None) {
                 Ok(Value::Number(device)) => device,
                 _ => {
                     errors.push(format!(
@@ -523,35 +518,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         }
         if takes_moves {
             kept[axis].move_settings = Some((settings.speed, settings.acceleration));
-        }
-    }
-    // Every target has its limits now: what a function block sets later has to be within them.
-    for (output, number, problem) in set_later {
-        let limits = kept[usize::from(output)].limits.iter();
-        let mut of_its_value = limits.filter(|(quantity, _)| *quantity == Quantity::Value);
-        if of_its_value.any(|(_, limits)| !limits.contains(number)) {
-            errors.push(problem);
-        }
-    }
-    // Every axis has its features now: what a function block uses has to be among them.
-    for (axis, feature, by) in used_later {
-        let axis = usize::from(axis);
-        if !kept[axis].features.contains(&feature) {
-            errors.push(format!("{by}: {} does not offer {feature:?}", targets[axis].name));
-        }
-    }
-    // A function block that goes by the order of a travel has no rotary axis.
-    for (axis, by) in by_travel_order {
-        if device_turns[usize::from(axis)].is_some() {
-            let name = &targets[usize::from(axis)].name;
-            errors.push(format!("{by}: {name} is rotary, and the block goes by the order of a travel"));
-        }
-    }
-    // What a function block switches on unasked could meet another member that is on.
-    for (output, by) in switched_on_later {
-        for (_, name) in never_on_together.iter().filter(|(members, _)| members.contains(&output)) {
-            let output = &targets[usize::from(output)].name;
-            errors.push(format!("{by}: it switches {output} on, which {name} holds off while another is on"));
         }
     }
     // An axis's parts and settings are in the axis's unit: its speed per second, its
@@ -659,7 +625,6 @@ fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Hom
 struct BusStartup<'a, B: Bus> {
     bus: &'a mut B,
     position: u16,
-    model: &'a str,
     identity: &'a Identity,
     mapped: bool,
     log: &'a mut SetUpLog,
@@ -667,7 +632,7 @@ struct BusStartup<'a, B: Bus> {
 
 impl<B: Bus> Startup for BusStartup<'_, B> {
     fn log(&mut self, level: Level, line: std::fmt::Arguments) {
-        self.log.line(level, format_args!("position {} ({}): {line}", self.position, self.model));
+        self.log.line_of(Some(self.position), level, line);
     }
 
     fn identity(&self) -> &Identity {
@@ -735,7 +700,7 @@ impl DeclaredRing {
         let undeclared = undeclared(&devices, &discovered);
         if self.allow_undeclared {
             for device in &undeclared {
-                log.line(Level::Warn, format_args!("{device}; it stays in PRE-OP"));
+                log.line(Level::WARN, format_args!("{device}; it stays in PRE-OP"));
             }
         } else {
             mismatches.extend(undeclared);
@@ -757,10 +722,13 @@ fn bring_up<B: Bus>(
 ) -> Result<(), String> {
     let mut call = |bus: &mut B, slots: &mut [DeviceSlot], moment: Moment| {
         for slot in slots.iter_mut() {
+            // At the level that is always written, so that a warning has it where the log starts
+            // at warnings.
+            let _device =
+                tracing::error_span!("device", position = slot.position, model = slot.model).entered();
             let mut startup = BusStartup {
                 bus,
                 position: slot.position,
-                model: &slot.model,
                 identity: &discovered[usize::from(slot.position)],
                 mapped: moment != Moment::PreOp,
                 log,
@@ -840,7 +808,7 @@ fn undeclared(declared: &[DeviceSlot], discovered: &[Identity]) -> Vec<String> {
         .collect()
 }
 
-/// FNV-1a over the interface: names and kinds. Calibration changes don't lock clients out.
+/// FNV-1a over the interface: names, kinds and who writes. Calibration changes don't lock clients out.
 fn fingerprint(targets: &[TargetInfo]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for target in targets {
@@ -849,7 +817,7 @@ fn fingerprint(targets: &[TargetInfo]) -> u64 {
             .bytes()
             .chain([0])
             .chain(target.kind.name().bytes())
-            .chain([0])
+            .chain([target.writable.into()])
             .chain(target.unit.as_deref().unwrap_or("").bytes())
             .chain([0])
         {

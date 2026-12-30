@@ -5,7 +5,7 @@ use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, SimEcomodul};
 use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, Value,
     axis_condition,
 };
 use ethercat_machine_file::Families;
@@ -167,7 +167,7 @@ fn move_to(position: i32) -> AxisCommand {
 /// Writes one of an axis's two settings.
 fn set(rig: &mut Rig, axis: usize, part: &str, number: u32) -> Option<Outcome> {
     let setting = format!("{}.{part}", LIGHT[axis - 1]);
-    rig.command(&setting, Value::Decimal(number.into()))
+    rig.command(&setting, Value::Decimal(Some(number.into())))
 }
 
 fn enable(rig: &mut Rig, number: usize) {
@@ -692,18 +692,11 @@ fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touch
 }
 
 #[test]
-fn a_held_move_stands_powered_until_resumed_and_then_reaches_its_target() {
+fn a_light_takes_no_hold_and_no_resume_since_its_drive_has_none() {
     let mut rig = moving();
-    assert_eq!(command(&mut rig, 1, AxisCommand::Hold), Some(Outcome::Applied));
-    rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
-    assert!(axis(&rig, 1).held);
-    let held_at = module(&rig, |m| m.position(1));
-    rig.steps(50);
-    assert_eq!(module(&rig, |m| m.position(1)), held_at);
-    assert!(module(&rig, |m| m.powered(1)));
-    moved(&mut rig, 1, AxisCommand::Resume);
-    assert_eq!(module(&rig, |m| m.position(1)), 300_000);
-    assert!(!axis(&rig, 1).held);
+    for lacked in [AxisCommand::Hold, AxisCommand::Resume] {
+        assert_eq!(command(&mut rig, 1, lacked), Some(Outcome::Rejected(Reason::NoSuchCommand)));
+    }
 }
 
 #[test]
@@ -1036,7 +1029,7 @@ fn a_command_that_would_move_the_axis_is_refused_while_the_exchange_fails() {
     rig.step();
     assert_eq!(
         command(&mut rig, 1, move_to(400_000)),
-        Some(Outcome::Rejected(Reason::NotExchanging))
+        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame)))
     );
 }
 
@@ -1056,12 +1049,12 @@ fn stops_given_again_and_again_while_exchanges_fail_keep_no_other_command_waitin
         rig.step();
         match rig.outcome(again) {
             None => waiting.push(again),
-            refused => assert_eq!(refused, Some(Outcome::Rejected(Reason::NotExchanging))),
+            refused => assert_eq!(refused, Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame)))),
         }
     }
     assert_eq!(rig.command("Seen", Value::Digital(true)), Some(Outcome::Applied));
     // The first waited until control was lost, and the one given in that period since.
-    assert_eq!(rig.outcome(first), Some(Outcome::Rejected(Reason::NotInControl)));
+    assert_eq!(rig.outcome(first), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
     let [last] = waiting[..] else { panic!("{} wait", waiting.len()) };
     rig.sim.set_failing(false);
     rig.steps(2);
@@ -1275,8 +1268,8 @@ fn with_move_profile() -> Rig {
 /// client does: in one group. Its ramp makes the axis brake over many periods, so a hold
 /// shortly before the change stands past it.
 fn with_one_speed_change(rig: &mut Rig) -> Option<Outcome> {
-    let number = |number: u32| Value::Decimal(number.into());
-    rig.send(&format!("{PROFILE}.at_1"), Value::Decimal(CHANGE_AT.into()));
+    let number = |number: u32| Value::Decimal(Some(number.into()));
+    rig.send(&format!("{PROFILE}.at_1"), Value::Decimal(Some(CHANGE_AT.into())));
     rig.send(&format!("{PROFILE}.speed_1"), number(FAST));
     rig.send(&format!("{PROFILE}.count"), Value::Number(1));
     rig.send(&format!("{}.{MOVE_SPEED}", LIGHT[0]), number(SLOW));
@@ -1304,25 +1297,6 @@ fn a_move_with_a_speed_change_changes_speed_as_it_passes_it_and_reaches_its_targ
     assert_eq!(module(&rig, |m| m.position(1)), 60_000);
     assert!(before <= SLOW as i32, "{before}");
     assert!(after > 2 * SLOW as i32, "{after}");
-}
-
-#[test]
-fn a_speed_change_the_axis_brakes_past_into_a_hold_is_made_after_the_resume() {
-    let mut rig = with_move_profile();
-    assert_eq!(with_one_speed_change(&mut rig), Some(Outcome::Applied));
-    rig.step_until("axis 1 is about to pass the change", 2000, |rig| {
-        axis(rig, 1).position > CHANGE_AT - 1_000
-    });
-    assert_eq!(command(&mut rig, 1, AxisCommand::Hold), Some(Outcome::Applied));
-    assert!(axis(&rig, 1).position < CHANGE_AT, "the hold came after the change");
-    rig.step_until("axis 1 stands", 500, |rig| axis(rig, 1).state == AxisState::Idle);
-    assert!(axis(&rig, 1).position > CHANGE_AT, "it stood before the change");
-
-    assert_eq!(command(&mut rig, 1, AxisCommand::Resume), Some(Outcome::Applied));
-    let (_, after) = fastest_around_the_change(&mut rig);
-    assert_eq!(module(&rig, |m| m.position(1)), 60_000);
-    assert!(after > 2 * SLOW as i32, "{after}");
-    assert_eq!(rig.reading(&format!("{PROFILE}.failed")).value, Value::Digital(false));
 }
 
 /// More periods than a drive gets to take a command, and than it gets to switch on.

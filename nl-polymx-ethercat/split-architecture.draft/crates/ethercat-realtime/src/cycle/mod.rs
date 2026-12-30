@@ -16,7 +16,7 @@ use crate::start::config::{
     Refusal, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
 };
 use ethercat_port::{
-    BusState, Command, CommandId, ControlLoss, ControlLossCause, CycleEnd, FunctionId, Outcome,
+    Command, CommandId, ControlLoss, CycleEnd, FunctionId, NotReached, Outcome,
     Reading, Reason, Taken, TargetId, Value,
 };
 use io::{Core, Io, Owner};
@@ -43,7 +43,8 @@ pub struct Cycle<B: Bus> {
     pending: Vec<Pending>,
     period: u64,
     ring_matches: bool,
-    bus_state: BusState,
+    /// The last loss of control, as the state publishes it.
+    control_loss: Option<ControlLoss>,
     /// How long after the last whole exchange control of the machine is lost.
     control_lost_after: Duration,
     /// When the last period whose exchange was whole started.
@@ -52,6 +53,8 @@ pub struct Cycle<B: Bus> {
     exchanged: Result<(), ExchangeError>,
     /// What held the machine in its start state in the last period.
     held: HeldBy,
+    /// Why there was no whole exchange for too long, for as long as there is none.
+    no_exchange_because: NotReached,
     /// When the last period with a whole exchange before the last loss of control started.
     lost_since: Instant,
     /// The cycle is to end: it holds the machine in its start state until then.
@@ -91,9 +94,6 @@ struct HeldBy {
     /// A function asked for it in the period before.
     a_function: bool,
 }
-
-/// Why a command is refused while a function asks for the start state.
-const START_STATE_ASKED_FOR: &str = "it holds the machine in its start state";
 
 /// The longest of the times noted in the periods of the last second.
 struct LongestOfASecond {
@@ -168,12 +168,13 @@ impl<B: Bus> Cycle<B> {
             pending: Vec::with_capacity(outcomes),
             period: 0,
             ring_matches,
-            bus_state: BusState::default(),
+            control_loss: None,
             control_lost_after,
             last_whole: None,
             exchanged: Ok(()),
             // Everything has the value it starts with: a start does not put it there.
             held: HeldBy { no_whole_exchange: true, ..HeldBy::default() },
+            no_exchange_because: NotReached::NoExchangeYet,
             lost_since: Instant::now(),
             ends: false,
             at_rest: false,
@@ -209,10 +210,13 @@ impl<B: Bus> Cycle<B> {
         self.period += 1;
         let period = self.period;
         let at = (self.clock)();
-        self.bus_state.overruns += woke.missed;
-        self.bus_state.woke_late = woke.late;
-        self.bus_state.wake_late_longest = self.wake_late_longest.note(period, woke.late);
-        self.core.borrow_mut().period = period;
+        {
+            let core = &mut *self.core.borrow_mut();
+            core.period = period;
+            count(core, OVERRUNS, woke.missed);
+            time(core, WAKE_LATE_TIME, woke.late);
+            time(core, WAKE_LATE_LONGEST, self.wake_late_longest.note(period, woke.late));
+        }
 
         if self.ring_matches {
             self.look_at_control(period, at);
@@ -230,8 +234,9 @@ impl<B: Bus> Cycle<B> {
         self.publish(period, at);
         // Known only now, so the next period's state tells it.
         let took = (self.clock)().saturating_duration_since(at);
-        self.bus_state.cycle_took = took;
-        self.bus_state.cycle_longest = self.cycle_longest.note(period, took);
+        let core = &mut *self.core.borrow_mut();
+        time(core, CYCLE_TIME, took);
+        time(core, CYCLE_LONGEST, self.cycle_longest.note(period, took));
     }
 
     /// Before the exchange: whether the server controls the machine in this period. In the first
@@ -248,34 +253,37 @@ impl<B: Bus> Cycle<B> {
         };
         let before = std::mem::replace(&mut self.held, held);
 
-        core.out_of_control = match asked_by {
-            _ if held.no_whole_exchange || held.the_end => Some(Reason::NotInControl),
-            Some(function) => Some(Reason::Refused { function, why: START_STATE_ASKED_FOR }),
-            None => None,
+        let exchange_lost = held.no_whole_exchange && !before.no_whole_exchange;
+        if exchange_lost {
+            self.no_exchange_because = match self.exchanged {
+                Ok(()) => NotReached::ServerLate,
+                Err(error) => why_failed(error),
+            };
+        }
+        core.not_reached = match asked_by {
+            _ if held.no_whole_exchange => Some(self.no_exchange_because),
+            _ if held.the_end => Some(NotReached::ServerEnds),
+            asked_by => asked_by.map(NotReached::AskedFor),
         };
-        let in_control = core.out_of_control.is_none();
+        let in_control = core.not_reached.is_none();
         core.targets[IN_CONTROL].reading.value = Value::Digital(in_control);
 
-        let begins = if held.no_whole_exchange && !before.no_whole_exchange {
-            Some(match self.exchanged {
-                Ok(()) => ControlLossCause::ServerLate,
-                Err(ExchangeError::Incomplete) => ControlLossCause::DevicesMissing,
-                Err(ExchangeError::NoResponse | ExchangeError::Bus) => ControlLossCause::NoFrame,
-            })
+        let begins = if exchange_lost {
+            Some(self.no_exchange_because)
         } else if held.the_end && !before.the_end {
-            Some(ControlLossCause::ServerEnds)
+            Some(NotReached::ServerEnds)
         } else {
-            asked_by.filter(|_| !before.a_function).map(ControlLossCause::AskedFor)
+            asked_by.filter(|_| !before.a_function).map(NotReached::AskedFor)
         };
-        let last = &mut self.bus_state.control_loss;
-        if let (Some(cause), Some(why)) = (begins, core.out_of_control) {
+        let last = &mut self.control_loss;
+        if let (Some(cause), Some(why)) = (begins, core.not_reached) {
             let count = last.map_or(0, |loss| loss.count) + 1;
             *last = Some(ControlLoss { count, cause, lasted: Duration::ZERO, over: false });
             self.lost_since = self.last_whole.unwrap_or(at);
             core.go_to_start_state();
             encode(core, &mut self.bus);
             for pending in self.pending.drain(..) {
-                self.port.outcome(pending.id, Outcome::Rejected(why), period);
+                self.port.outcome(pending.id, Outcome::Rejected(Reason::DevicesNotReached(why)), period);
             }
         }
         if let Some(loss) = last.as_mut().filter(|loss| !loss.over) {
@@ -294,22 +302,21 @@ impl<B: Bus> Cycle<B> {
             Some(bus) => bus.exchange(),
             None => Err(ExchangeError::Incomplete),
         };
-        let failed = self.exchanged.is_err();
         let took = (self.clock)().saturating_duration_since(started);
-        self.bus_state.exchange_took = took;
-        self.bus_state.exchange_longest = self.exchange_longest.note(period, took);
-        core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
-        self.bus_state.exchanging = !failed;
-        core.exchanging = !failed;
+        time(core, EXCHANGE_TIME, took);
+        time(core, EXCHANGE_LONGEST, self.exchange_longest.note(period, took));
+        core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(self.exchanged.is_err());
         if !self.ends {
             let lost = self.held.no_whole_exchange;
             let ring = &mut self.ring_restore;
             ring.after_exchange(started, self.exchanged, lost, &mut self.bus, core);
         }
-        let Some(bus) = self.bus.as_mut().filter(|_| !failed) else {
-            self.bus_state.failed_exchanges += 1;
+        if let Err(error) = self.exchanged {
+            count(core, FAILED_EXCHANGES, 1);
+            core.not_reached.get_or_insert(why_failed(error));
             return;
-        };
+        }
+        let bus = self.bus.as_mut().expect("the exchange was made on it");
         self.last_whole = Some(started);
         self.at_rest = self.held.the_end && !switches_axes_off;
 
@@ -400,13 +407,13 @@ impl<B: Bus> Cycle<B> {
     /// in the order added, and then goes to its target.
     fn apply(&mut self, command: &Command) -> Result<Carried, Reason> {
         if !self.ring_matches {
-            return Err(Reason::RingMismatch);
+            return Err(Reason::DevicesNotReached(NotReached::RingMismatch));
         }
         let owner = {
             let core = self.core.borrow();
             let of = core.targets.get(usize::from(command.target));
             let of = of.ok_or(Reason::UnknownTarget)?;
-            if !of.kind.writable() {
+            if !of.writable {
                 return Err(Reason::ReadOnly);
             }
             if !of.kind.takes(&command.value) {
@@ -416,8 +423,11 @@ impl<B: Bus> Cycle<B> {
             // What is waiting for an exchange is not taken a second time: nothing would change,
             // and every outcome that waits takes a place from the commands after it.
             let waits = |pending: &Pending| (pending.target, pending.value) == (command.target, command.value);
-            if !core.exchanging && self.pending.iter().any(waits) {
-                return Err(Reason::NotExchanging);
+            if let Err(error) = self.exchanged
+                && self.pending.iter().any(waits)
+            {
+                let why = core.not_reached.unwrap_or(why_failed(error));
+                return Err(Reason::DevicesNotReached(why));
             }
             of.binding.owner
         };
@@ -445,8 +455,9 @@ impl<B: Bus> Cycle<B> {
             on_cycle(&self.io);
         }
         let took = (self.clock)().saturating_duration_since(started);
-        self.bus_state.functions_took = took;
-        self.bus_state.functions_longest = self.functions_longest.note(self.period, took);
+        let core = &mut *self.core.borrow_mut();
+        time(core, FUNCTIONS_TIME, took);
+        time(core, FUNCTIONS_LONGEST, self.functions_longest.note(self.period, took));
     }
 
     /// Step 6: the state, and a change event for every target whose value changed as
@@ -456,32 +467,13 @@ impl<B: Bus> Cycle<B> {
         let core = &mut *self.core.borrow_mut();
         // What this period's commands and functions did to an axis, such as a new move's end.
         core.split_axes();
-        let bus = self.bus_state;
-        for (target, count) in [(FAILED_EXCHANGES, bus.failed_exchanges), (OVERRUNS, bus.overruns)] {
-            let shown = i32::try_from(count).unwrap_or(i32::MAX);
-            core.targets[target].reading.value = Value::Number(shown);
-        }
-        let times = [
-            (FUNCTIONS_TIME, bus.functions_took),
-            (FUNCTIONS_LONGEST, bus.functions_longest),
-            (CYCLE_TIME, bus.cycle_took),
-            (CYCLE_LONGEST, bus.cycle_longest),
-            (WAKE_LATE_TIME, bus.woke_late),
-            (WAKE_LATE_LONGEST, bus.wake_late_longest),
-            (EXCHANGE_TIME, bus.exchange_took),
-            (EXCHANGE_LONGEST, bus.exchange_longest),
-        ];
-        for (target, time) in times {
-            let microseconds = time.as_micros() as f64;
-            core.targets[target].reading.value = Value::Measurement(Some(microseconds));
-        }
         for target in 0..core.targets.len() {
             let shown = core.shown(target as TargetId);
             let of = &mut core.targets[target];
             if of.always_known {
                 of.reading.fresh_at = Some(period);
             }
-            if shown.changed(&of.reported) {
+            if shown.changed(&of.reported, of.writable) {
                 self.port.changed(target as TargetId, shown, period);
             }
             of.reported = shown;
@@ -489,7 +481,7 @@ impl<B: Bus> Cycle<B> {
         let state = self.port.state_mut();
         state.period = period;
         state.at = at;
-        state.bus = self.bus_state;
+        state.control_loss = self.control_loss;
         for (slot, of) in state.readings.iter_mut().zip(&core.targets) {
             *slot = Reading {
                 value: of.reported,
@@ -498,6 +490,26 @@ impl<B: Bus> Cycle<B> {
         }
         self.port.publish();
     }
+}
+
+/// Why an exchange that failed carried no command to every device.
+fn why_failed(error: ExchangeError) -> NotReached {
+    match error {
+        ExchangeError::Incomplete => NotReached::DevicesMissing,
+        ExchangeError::NoResponse | ExchangeError::Bus => NotReached::NoFrame,
+    }
+}
+
+/// Adds to one of the cycle's own counts, which stops at the largest its number holds.
+fn count(core: &mut Core, own: usize, more: u64) {
+    if let Value::Number(counted) = &mut core.targets[own].reading.value {
+        *counted = counted.saturating_add(i32::try_from(more).unwrap_or(i32::MAX));
+    }
+}
+
+/// Sets one of the cycle's own times.
+fn time(core: &mut Core, own: usize, took: Duration) {
+    core.targets[own].reading.value = Value::Decimal(Some(took.as_micros() as f64));
 }
 
 /// Step 5: the outputs for the next exchange. Without a bus there is none to come: once the ring

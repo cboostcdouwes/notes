@@ -8,13 +8,16 @@ use common::{EL2008, EL4002, Rig, clamp, clamp_ring};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::device_condition::NOT_ANSWERING;
-use ethercat_port::{MailboxError, Outcome, Reason, SdoReply, Value};
-use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, SetUpStep};
+use ethercat_port::{MailboxError, NotReached, Outcome, Reason, SdoReply, Value};
+use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 const ON: Value = Value::Digital(true);
 const OFF: Value = Value::Digital(false);
+/// Why a command to a device is refused while one is missing.
+const MISSING: Reason = Reason::DevicesNotReached(NotReached::DevicesMissing);
 /// Longer than an output terminal keeps its outputs without a frame, and than any limit for the
 /// loss of control, in the clamp's periods of a millisecond.
 const LOST: usize = OUTPUTS_LET_GO_AFTER.as_millis() as usize + 1;
@@ -132,6 +135,20 @@ fn a_disturbance_shorter_than_control_lasts_brings_no_set_up() {
 }
 
 #[test]
+fn while_frames_come_and_go_the_ring_is_not_set_up_again() {
+    let mut rig = started(clamp());
+    loses_its_supply(&mut rig, EL2008);
+    for _ in 0..20 {
+        rig.sim.set_failing(true);
+        rig.steps(LOST);
+        rig.sim.set_failing(false);
+        rig.steps(400);
+    }
+    assert_eq!(rig.sim.set_ups(), THE_STARTS);
+    until_in_control(&mut rig);
+}
+
+#[test]
 fn while_a_device_is_still_missing_there_is_no_set_up_and_the_others_get_what_functions_set() {
     let mut config = clamp();
     let (in_control_is, lamp) = (config.input(IN_CONTROL), config.output("Lamp"));
@@ -155,7 +172,7 @@ fn after_a_set_up_every_output_is_at_its_start_value_until_its_next_command() {
     loses_its_supply(&mut rig, EL2008);
     let refused = rig.send("Lamp", ON);
     until_in_control(&mut rig);
-    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::NotInControl)));
+    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(MISSING)));
     for _ in 0..LOST {
         rig.step();
         // Also the light's, whose terminal kept its supply.
@@ -230,7 +247,7 @@ fn a_set_up_that_fails_is_tried_again_until_it_succeeds_and_the_server_serves_me
             applied(&mut rig, "Note", Value::Number(note));
             let refused = rig.send("Lamp", ON);
             rig.step();
-            assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::NotInControl)));
+            assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(MISSING)));
         }
         let tries = rig.sim.set_ups() - THE_STARTS;
         let seconds = (9 * SET_UP_WITHIN / 1000) as u64;
@@ -264,8 +281,7 @@ fn another_device_in_the_place_of_one_is_not_driven() {
     let mut rig = started(config);
     rig.sim.lose_supply(EL2008);
     rig.steps(LOST);
-    // As many outputs in as many bytes: only its identity tells.
-    rig.sim.replace_device(EL2008, Box::new(SimTerminal::new("EL2809")));
+    rig.sim.replace_device(EL2008, Box::new(SimTerminal::new("EL4002")));
     for _ in 0..4 * SET_UP_WITHIN {
         rig.step();
         assert!(!in_control(&rig));
@@ -282,11 +298,12 @@ fn another_device_in_the_place_of_one_is_not_driven() {
 fn about_to_be_set_up(config: Config) -> Rig {
     let mut rig = started(config);
     loses_its_supply(&mut rig, EL2008);
-    let mut exchanges = rig.sim.exchanges();
     for _ in 0..SET_UP_WITHIN {
         rig.step();
+        let exchanges = rig.sim.exchanges();
+        rig.step_with_the_mailbox_busy();
         // The mailbox thread has the bus.
-        if std::mem::replace(&mut exchanges, rig.sim.exchanges()) == rig.sim.exchanges() {
+        if rig.sim.exchanges() == exchanges {
             return rig;
         }
     }
@@ -308,7 +325,7 @@ fn the_cycle_goes_on_while_the_ring_is_set_up() {
         rig.step_with_the_mailbox_busy();
     }
     assert_eq!(rig.outcome(note), Some(Outcome::Applied));
-    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::NotInControl)));
+    assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(MISSING)));
     assert_eq!(rig.reading("Counted").value, Value::Number(before + long as i32));
     until_in_control(&mut rig);
 }
@@ -384,9 +401,9 @@ fn on_a_silent_ring_no_device_is_told_as_the_missing_one() {
 
 #[test]
 fn a_ring_with_a_device_nothing_declares_is_set_up_again_once_that_one_is_there_too() {
-    let mut config = common::devices(&common::clamp_without_its_coupler());
-    config.allow_undeclared_devices();
-    let mut rig = Rig::start(config, clamp_ring(), &Default::default()).unwrap();
+    let file = common::clamp_without_its_coupler()
+        .replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
+    let mut rig = Rig::start(common::devices(&file), clamp_ring(), &Default::default()).unwrap();
     rig.steps(2);
     rig.sim.lose_supply(0);
     loses_its_supply(&mut rig, EL2008);
@@ -404,8 +421,22 @@ fn the_time_control_was_gone_runs_from_the_loss_over_the_set_up_to_its_return() 
     loses_its_supply(&mut rig, EL2008);
     until_in_control(&mut rig);
     let state = rig.state.as_ref().unwrap();
-    let loss = state.bus.control_loss.unwrap();
+    let loss = state.control_loss.unwrap();
     assert!(loss.over && loss.count == 1);
     assert_eq!(loss.lasted, period * (state.period - before) as u32);
     assert!(loss.lasted > Duration::from_millis(LOST as u64));
+}
+
+/// The cycle thread ends the process on a panic, and a started server finds the ring whole.
+#[test]
+fn a_cycle_whose_mailbox_thread_is_gone_ends_once_the_ring_has_to_be_looked_at() {
+    let mut rig = started(clamp());
+    drop(rig.mailbox);
+    let mut goes_on = || {
+        let steps = || (0..5).for_each(|_| rig.cycle.step(WakeUp::ON_TIME));
+        catch_unwind(AssertUnwindSafe(steps)).is_ok()
+    };
+    assert!(goes_on());
+    rig.sim.lose_supply(EL2008);
+    assert!(!goes_on());
 }

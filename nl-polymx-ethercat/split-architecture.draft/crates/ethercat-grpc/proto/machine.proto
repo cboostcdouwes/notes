@@ -80,6 +80,7 @@ message Description {
 
 message Target {
   string name = 1;
+  // The type of its value.
   Kind kind = 2;
   // True where no terminal backs the value: always known, never stale.
   bool virtual = 3;
@@ -98,21 +99,20 @@ message Target {
   // The group a display shows the target in, where it has one. A part without a group of its
   // own has that of the nearest target above it that has one. It means nothing to the machine.
   optional string display_group = 10;
+  // Whether a client writes it. A command to any other target is rejected.
+  bool writable = 11;
 }
 
 enum Kind {
   KIND_UNSPECIFIED = 0;
-  KIND_DIGITAL_IN = 1;
-  KIND_DIGITAL_OUT = 2;
-  KIND_AXIS = 3;
-  KIND_MEASUREMENT = 4;
-  KIND_SAFETY_BLOCK = 5;
+  KIND_DIGITAL = 1;
   // A whole number, such as an analog terminal's counts.
-  KIND_NUMBER_IN = 6;
-  KIND_NUMBER_OUT = 7;
-  // A value with decimals that is written, in the target's unit: a device's number through
-  // its scale. Its read counterpart is a measurement.
-  KIND_DECIMAL_OUT = 8;
+  KIND_NUMBER = 2;
+  // A value with decimals in the target's unit: a measured quantity, or a device's number
+  // through its scale.
+  KIND_DECIMAL = 3;
+  KIND_AXIS = 4;
+  KIND_SAFETY_BLOCK = 5;
 }
 
 enum AxisFeature {
@@ -122,6 +122,8 @@ enum AxisFeature {
   AXIS_FEATURE_TORQUE = 3;
   // The axis takes a move by a distance (`MoveBy`): its drive makes such a move itself.
   AXIS_FEATURE_RELATIVE_POSITIONING = 4;
+  // The axis takes `hold` and `resume`.
+  AXIS_FEATURE_HOLD = 5;
 }
 
 // The bounds of one quantity, both included, in the target's unit. A side that is absent is not bounded.
@@ -161,17 +163,16 @@ message Value {
     // which the description lists with `part_of` naming the axis.
     AxisState axis = 2;
     AxisCommand axis_command = 3;
-    Measurement measurement = 4;
+    // What is written reads back as close to what was set as its device resolves, so not
+    // always as the same number.
+    Decimal decimal = 4;
     SafetyBlock safety_block = 5;
     sint32 number = 6;
-    // A value with decimals that is written. It reads back as close to what was set as its
-    // device resolves, so not always as the same number.
-    double decimal = 7;
   }
 }
 
-// Absent while the sensor exchanges but has no measurement.
-message Measurement {
+// Absent while a sensor exchanges but has no measurement. A command gives it always.
+message Decimal {
   optional double value = 1;
 }
 
@@ -279,6 +280,8 @@ message Rejection {
     AxisRefusal axis = 3;
     // A reason of this device alone.
     string device = 4;
+    // No command reaches the devices now, for this cause.
+    NotReached not_reached = 5;
   }
 }
 
@@ -290,19 +293,32 @@ message Refusal {
 
 enum Reason {
   REASON_UNSPECIFIED = 0;
-  REASON_RING_MISMATCH = 1;
-  REASON_NOT_EXCHANGING = 2;
-  REASON_UNKNOWN_TARGET = 3;
-  REASON_READ_ONLY = 4;
-  REASON_WRONG_VALUE_KIND = 5;
-  REASON_OUT_OF_RANGE = 6;
-  REASON_NO_SUCH_COMMAND = 7;
+  REASON_UNKNOWN_TARGET = 1;
+  REASON_READ_ONLY = 2;
+  REASON_WRONG_VALUE_KIND = 3;
+  REASON_OUT_OF_RANGE = 4;
+  REASON_NO_SUCH_COMMAND = 5;
   // A command given before this one in the same call was rejected.
-  REASON_EARLIER_OF_GROUP_REJECTED = 8;
-  // The server had no control of the machine, which the target `bus.in_control` tells: the
-  // devices' outputs are at the values they start with and the axes are switched off. The
-  // command is to be given again once the target is on.
-  REASON_NOT_IN_CONTROL = 9;
+  REASON_EARLIER_OF_GROUP_REJECTED = 6;
+}
+
+// What keeps commands from the devices. While the target `bus.in_control` is off as well, the
+// devices' outputs are at the values they start with and the axes are switched off. The command
+// is to be given again once the target is on. Where a function block holds the machine in its
+// start state, the rejection is that block's refusal.
+enum NotReached {
+  NOT_REACHED_UNSPECIFIED = 0;
+  // The ring is not the one the machine describes.
+  NOT_REACHED_RING_MISMATCH = 1;
+  // No exchange with the ring was whole since the start.
+  NOT_REACHED_NO_EXCHANGE_YET = 2;
+  // No frame came back from the ring.
+  NOT_REACHED_NO_FRAME = 3;
+  // Frames came back, but not every device took part in them.
+  NOT_REACHED_DEVICES_MISSING = 4;
+  // The server itself was late for an exchange for too long.
+  NOT_REACHED_SERVER_LATE = 5;
+  NOT_REACHED_SERVER_ENDS = 6;
 }
 
 enum AxisRefusal {

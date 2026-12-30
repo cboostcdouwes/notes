@@ -18,7 +18,7 @@ ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink", optional = true }
 serde = { workspace = true, optional = true }
-log.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 # The tests run every device on a simulated ring.

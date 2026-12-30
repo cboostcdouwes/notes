@@ -25,14 +25,11 @@ pub(crate) fn write(
 /// What a target is to a client.
 fn kind(of: TargetKind) -> &'static str {
     match of {
-        TargetKind::DigitalIn => "level, read",
-        TargetKind::DigitalOut => "level, written",
+        TargetKind::Digital => "level",
+        TargetKind::Number => "whole number",
+        TargetKind::Decimal => "value with decimals",
         TargetKind::Axis => "axis",
-        TargetKind::Measurement => "measurement (a value with decimals, read)",
         TargetKind::SafetyBlock => "safety block",
-        TargetKind::NumberIn => "whole number, read",
-        TargetKind::NumberOut => "whole number, written",
-        TargetKind::DecimalOut => "value with decimals, written",
         _ => "of a kind this document has no word for",
     }
 }
@@ -114,6 +111,7 @@ mod tests {
         TargetInfo {
             name: name.into(),
             kind,
+            writable: true,
             origin: Origin::Wired,
             device: None,
             features: vec![],
@@ -126,7 +124,7 @@ mod tests {
 
     /// A machine with a guard block and its bypass, a valve in a group, and a lamp in none.
     fn described() -> DescribedMachine {
-        let mut valve = target("Valve", TargetKind::NumberOut);
+        let mut valve = target("Valve", TargetKind::Number);
         valve.limits = vec![(Quantity::Value, Limits::between(0, 40))];
         valve.unit = Some("bar".into());
         let description = Description {
@@ -134,7 +132,7 @@ mod tests {
             boot_id: 0,
             fingerprint: 0,
             period: Duration::from_millis(1),
-            targets: vec![valve, target("Lamp", TargetKind::DigitalOut), target("Guard.bypass", TargetKind::DigitalOut)],
+            targets: vec![valve, target("Lamp", TargetKind::Digital), target("Guard.bypass", TargetKind::Digital)],
             devices: vec![],
             functions: vec![FunctionInfo { name: "Guard".into() }, FunctionInfo { name: "Interlock".into() }],
             ring_mismatches: vec![],

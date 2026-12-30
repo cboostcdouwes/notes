@@ -101,10 +101,11 @@ fn interlocked_with(file: &Machine, output: &str) -> Vec<String> {
 fn signals(machine: &Description, file: &Machine) -> BTreeMap<String, Signal> {
     let of = |signal: &ethercat_machine_file::Signal| {
         let target = machine.target(&signal.name)?;
-        let used_as = match machine.targets[usize::from(target)].kind {
-            TargetKind::DigitalIn => SignalUse::Input,
-            TargetKind::DigitalOut => SignalUse::Output,
-            TargetKind::DecimalOut => SignalUse::PerMille,
+        let info = &machine.targets[usize::from(target)];
+        let used_as = match (info.kind, info.writable) {
+            (TargetKind::Digital, false) => SignalUse::Input,
+            (TargetKind::Digital, true) => SignalUse::Output,
+            (TargetKind::Decimal, true) => SignalUse::PerMille,
             _ => return None,
         };
         let channel = signal.config.get("channel")?.as_integer()?;
@@ -199,7 +200,7 @@ pub(super) fn level(reading: &Reading) -> bool {
 
 pub(super) fn measured(reading: &Reading) -> Option<f64> {
     match reading.value {
-        Value::Measurement(amount) => amount,
+        Value::Decimal(amount) => amount,
         _ => None,
     }
 }

@@ -81,6 +81,11 @@ impl<B> RingMail<B> {
     pub fn answer(&mut self) -> Option<RingAnswer<B>> {
         self.answers.pop().ok()
     }
+
+    /// Whether the mailbox thread is gone.
+    pub fn abandoned(&self) -> bool {
+        self.answers.is_abandoned()
+    }
 }
 
 impl<B> RingMailEnd<B> {

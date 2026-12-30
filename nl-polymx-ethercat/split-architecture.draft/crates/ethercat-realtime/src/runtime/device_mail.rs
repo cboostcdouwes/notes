@@ -110,9 +110,9 @@ impl DeviceMailEnd {
             }
             Err(MailboxError::Abort(code)) => Err(SdoError::Abort(code)),
             Err(error) => {
-                log::warn!(
-                    "position {}: SDO {:#06X}:{:02X} for its driver: {error}",
-                    transfer.position,
+                tracing::warn!(
+                    position = transfer.position,
+                    "SDO {:#06X}:{:02X} for the device's driver: {error}",
                     transfer.index,
                     transfer.sub
                 );

@@ -4,7 +4,7 @@ use ethercat_bus_recorder::{
     Call, Difference, Kind, Recording, Step, Trace, TraceHandle, Until, compare, polymx,
 };
 use ethercat_devices_beckhoff::SimEk1960;
-use ethercat_port::{AxisCommand, Command, Event, Port, Reading, TargetId, Value};
+use ethercat_port::{AxisCommand, Command, Event, Port, Reading, TargetId, Value, bus_target};
 use ethercat_realtime::{
     Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started,
     WakeUp, build,
@@ -280,8 +280,6 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         let of_the_clock = |event: &Event| matches!(event, Event::Changed { target, .. } if timed.contains(target));
         published.push(Published {
             readings,
-            exchanging: update.state.bus.exchanging,
-            failed_exchanges: update.state.bus.failed_exchanges,
             events: update.events.filter(|event| !of_the_clock(event)).collect(),
         });
     }
@@ -291,8 +289,6 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
 #[derive(Debug, PartialEq)]
 struct Published {
     readings: Vec<Reading>,
-    exchanging: bool,
-    failed_exchanges: u64,
     events: Vec<Event>,
 }
 
@@ -322,10 +318,9 @@ fn the_cycle_publishes_the_same_through_the_wrapper_as_on_the_plain_bus() {
     let changed = |event: &Event| matches!(event, Event::Changed { .. });
     let events = || on_plain.iter().flat_map(|published| &published.events);
     assert!(events().any(outcome) && events().any(changed));
-    assert_ne!(
-        on_plain.last().map(|published| published.failed_exchanges),
-        Some(0)
-    );
+    let failed = port.description.target(bus_target::EXCHANGE_FAILED).unwrap();
+    let failed = |event: &Event| matches!(event, Event::Changed { target, .. } if *target == failed);
+    assert!(events().any(failed));
 }
 
 #[test]

@@ -78,7 +78,8 @@ be kept, with versions on both sides.
 
 ![](server-cycle.svg)
 
-Every period the cycle thread does six steps, always in this order (*One cycle*):
+Every period the cycle thread first looks whether it is still in control of the machine (below). Then it does six
+steps, always in this order (*One cycle*):
 
 1. **Exchange.** One process-data exchange with the whole ring.
 2. **Decode.** Each driver reads its device's input bytes and updates its readings. If the exchange failed,
@@ -97,6 +98,31 @@ Two timing facts follow from the order:
   set wins.
 
 The cycle runs whether or not any client is connected, and function blocks with it.
+
+**When control is lost** (*When control is lost*). The server is in control while its exchanges with the ring are
+whole, which means that every device took part. A cable that is out, a missing device and a server that stalls all
+look the same: the last whole exchange is too long ago. The machine file can state the limit
+(`control_lost_after_ms`). When it passes, the machine goes back to where it is after a start, with nobody having
+commanded anything:
+
+- every device's output goes to its start value, and every axis is stopped, and switched off once it stands;
+- commands that wait for their exchange are refused, and so are new ones to a device, as `DevicesNotReached` with
+  the cause. An axis still takes `Stop` and `Disable`;
+- function blocks go on, and what they set on an output stands until the ring is set up again. They and
+  clients can read `bus.in_control`.
+
+**The ring is set up again by itself** where a device lost its supply, since such a device comes back without its
+address and settings. The server does what a start does, while the cycle goes on and clients stay connected. This
+resets every device, also those that were never lost: outputs drop, drives lose their power stage, and every axis
+has to be homed again. It runs only while control is lost and as many devices are back as at the start, and is tried
+until it succeeds. After a cable was out or the server stalled,
+the ring is whole without it. A device that does not answer
+meanwhile has a condition, `<model>@<position>.not_answering`. **Not yet run on a real ring.**
+
+When exchanges are whole again, each output and axis waits for its next command. An outage shorter than the limit
+changes nothing. A function block can ask for the same state, and the server's end goes through it too. While the
+ring is silent only the devices themselves can act: an output terminal switches off by itself, and what PolyMX's
+drives do is not known.
 
 ## 3. A command, end to end
 
@@ -126,9 +152,9 @@ events: while there is no room for an outcome of every queued command, the cycle
 `ethercat-realtime/src/cycle/mod.rs`; the settled document gives no order):
 
 1. **General checks**, the same for every target. The ring must match the configuration
-   (`RingMismatch`). The target must exist (`UnknownTarget`), be writable (`ReadOnly`) and take this kind of
-   value (`WrongValueKind`). While the ring is not exchanging, the driver is asked whether it can take the
-   value anyway, and if not the command is rejected with `NotExchanging`.
+   (`DevicesNotReached`, cause `RingMismatch`). The target must exist (`UnknownTarget`), be writable (`ReadOnly`) and take this kind of
+   value (`WrongValueKind`). After a failed exchange, or while control is lost, a device's target is refused
+   (`DevicesNotReached`, whose cause `NotReached` lists), except an axis's `Stop` and `Disable`.
 2. **The guards**, every `on_command` function in the order added. The first refusal ends the command, with
    the guard's name and reason.
 3. **The core** (`Core::to_device` in `cycle/io.rs`). It applies these checks and the conversion:
@@ -154,10 +180,10 @@ reason. It arrives as an event, and the front end routes it to the client that s
   does not mean that a move is done: that shows in the axis's state.
 - A rejection, and a write to a virtual signal, is answered in the cycle that took the command. A device's
   target is answered one period later, in the cycle whose exchange carried the value. While exchanges fail,
-  that outcome waits.
+  that outcome waits; when control is lost the command is refused.
 - A cycle function that sets the target again later does not change the outcome.
 
-A guard is the only part of a machine's code that rejects a command. A cycle function that overrules clients
+Of a machine's code only a guard rejects a command, and a function block that asks for the start state. A cycle function that overrules clients
 on a target therefore comes with a guard on that target, so that clients are told (*Function blocks*, the
 rules).
 
@@ -171,7 +197,7 @@ crate. It has five channels. How the threads use them, with the front end still 
 
 | Channel | Direction | Mechanism |
 |---|---|---|
-| Description | up, once | Fixed after the start: every target with its name, kind, limits, unit, device and an axis's features; the devices; the function blocks; the boot id; differences between the ring and the configuration |
+| Description | up, once | Fixed after the start: every target with its name, kind, whether a client can write it, limits, unit, device and an axis's features; the devices; the function blocks; the boot id; differences between the ring and the configuration |
 | Commands | down | Bounded queue, one writer, one reader; submitting never blocks; a cycle takes everything queued |
 | State | up, every period | Latest value: the reader gets one whole period and may skip periods |
 | Events | up | Bounded queue: outcomes and changes, in order. An outcome always has a reserved slot; a dropped change is counted |
@@ -184,24 +210,25 @@ The rules that make it safe:
 - Loss is always visible. A full queue returns `Full`, a skipped period shows in the period number, and a
   dropped change is counted in `events_lost`. Outcomes are never dropped.
 - Targets are numbers. Names are resolved once against the description.
-- Values are a closed set (`Value`), and a target's kind fixes which it takes and reports.
+- Values are a closed set (`Value`), and a target's kind fixes which it reports: a level, an axis, a safety block, a
+  whole number or a value with decimals. Whether a client can write the target stands beside the kind.
 - The two full queues mean different things. A full command queue makes the front end wait a cycle. A full
   event queue is an error: the front end fell further behind than the machine allows. Dropped changes are counted
-  and logged. **Open**: what else that error triggers (unsettled, *The port*).
+  and logged, and nothing more happens.
 
 **What a command is.** One write of one value to one target, with one outcome. For an axis, that value is one of
 the axis's commands. What holds for every drive is done in the realtime crate, so that no driver implements it
 again: conversions, limits, an axis's features. A machine cannot add a kind of target
 without changing the port.
 
-**Changes.** A changed value is an event, except for a measurement, such as an axis's position, which is read
-from the state. One target can have several changes in one period, in order.
+**Changes.** A changed value is an event, except for a value with decimals that no client writes, such as an axis's
+position, which is read from the state. One target can have several changes in one period, in order.
 
 **Parts.** A target can be a part of another: the description states it (`part_of`), and its name is
 `<whole>.<part>`. An axis is the main case (section 7). Others are a sensor's further signals, such as
 `Distance0.quality`, and a safety block's copy latched at the last stop, `<block>.at_stop`.
 
-**The cycle's own targets.** Failed exchanges, overruns and the cycle's times are targets named `bus.<name>` on
+**The cycle's own targets.** Whether the server is in control, failed exchanges, overruns and the cycle's times are targets named `bus.<name>` on
 every machine, read and followed like any other (`bus_target` in `ethercat-port/src/types.rs`). The times tell how
 long the function blocks, the exchange and the whole cycle took, and how late the cycle woke. Missed deadlines are
 also logged, at most once a second and never by the cycle thread.
@@ -248,7 +275,7 @@ decides who reaches it. Commanding needs a client version that is compatible wit
 **Clients that go quiet.** The generic server does nothing when a client disconnects or stalls: outputs keep
 their values. A machine that wants supervision adds a `fallback` function block with a heartbeat signal, which
 covers a stalled front end too (*A client that goes quiet* shows how such a block is made). The heartbeat system
-as a whole is to be discussed with colleagues before more is built on it.
+as a whole is parked until it is discussed with colleagues.
 
 **Abstractions.** 0.0.5's gRPC handlers do machine logic, such as the light lift's two axes as one. In the split
 design that is code of the machine's crate above the port. An abstraction implements `FrontTarget`, and clients
@@ -258,20 +285,22 @@ axis for clients:
 - It states which of the machine's targets it is made of (`made_of`), here `Light1` and `Light2`. Clients get
   those described as its parts, and can still command each on its own.
 - One command to an abstraction becomes several to the machine. It checks what it can from limits and readings
-  before it sends anything, and stops what started when another part was rejected.
+  before it sends anything, and states what to send when one part was rejected: the lift stops the light that
+  started.
 - Its readings are a period or more old, and it does nothing while it stalls. **Nothing in it may protect the
   machine**: that is a guard's or a cycle function's job.
 - What it needs from the machine file is a table of its own, `[abstraction.<name>]`: for the lift, how much higher
   the second light goes than the first.
 - A function block cannot use an abstraction.
 
-**The switch from 0.0.5 takes two steps**, and has not begun. First the new back end behind 0.0.5's gRPC interface, so
-that today's clients keep working: PolyMX's services are then a layer on the handle. Then clients move to the new
-interface. `first-step-call-map.proposal.md` places every call of 0.0.5 and has the user's answers. What today's
-application notices in the first step:
+**The switch from 0.0.5 takes two steps.** First the new back end behind 0.0.5's gRPC interface, so that today's
+clients keep working: PolyMX's services are then a layer on the handle, served beside the new interface on the same
+address. Then clients move to the new interface. The first step's layer is built and tested against the simulated
+ring, but not on a real one; `first-step-call-map.proposal.md` has every call. What today's application notices in
+the first step:
 
 - No client owns an output, and nothing falls back when a client goes quiet. The layer still keeps sessions, so
-  that a client is told of a server restart or a dead connection.
+  that a client is told of a server restart, a dead connection or a loss of control.
 - A speed above the maximum is rejected. The production release file asks for one and has to be corrected first.
 - `SledVacuum` and `SledRelease` switch each other off, which 0.0.5 does not do.
 - Setting the lift's offset and reading the fault history are refused. The diagnostics stay.
@@ -328,8 +357,10 @@ A client can lift all three with `<block>.bypass`, for a machine whose input can
 axis shows the condition `protection_bypassed`. It stays on when clients go quiet. PolyMX's stretch is
 provisional.
 
-**Before the start** a block can state what it needs, such as a feature of an axis or a number it will set, so
-that a mistake stops the start and not a move (*What a function block states before the start*).
+**The start does not check whether a block fits.** It reports a signal the machine lacks. But `move_profile` on an
+axis that takes no moves fails only at its first move, on a rotary axis it goes wrong, and a `fallback` value
+outside its output's limits leaves the output as it is, without a sign (*What a function block states before the
+start*).
 
 **Virtual signals** connect clients and function blocks (*Virtual signals*). A virtual signal is a value no
 terminal backs. It is read-only for clients, or client-writable, in which case a client's write is a command
@@ -349,8 +380,13 @@ on something else, such as no travel past a position while the flipper is up.
 **Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
 function to a signal: inverted for a level, a scale for a number, a measurement or an axis. Function blocks and
 clients see the converted value under the signal's one name, so a guard and a client never disagree. A scale can
-also turn the direction round. Torque is in percent of rated torque on every axis. An axis behind a linkage is not a conversion but function blocks with virtual
+also turn the direction round. An axis behind a linkage is not a conversion but function blocks with virtual
 signals.
+
+**A scale makes a device's whole number a value with decimals**, and so changes its type for every client. What is
+set is rounded to the device's nearest step: a light set to 37.5 % reads back as 37.5011. A client therefore waits
+for its command's outcome and not for the same number. The two lights are in percent, where 0.0.5 has per-mille, and
+torque is in percent of rated torque on every axis.
 
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
 the machine states what its mechanics fix, in the signal's unit. The cycle checks both in one place. A value
@@ -365,11 +401,13 @@ so a drive is exchanged for another by editing the machine file.
   `Sled.position` and `Sled.referenced` (*Axes* has the table). A client follows the state at every change and the
   position at a rate of its own. A driver still reports one whole reading, and a function block still reads the
   whole axis in one call.
-- **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault, and can hold
-  and resume a move. The other commands belong to a feature (`AxisFeature`), such as positioning or following a
-  speed. An axis has its driver's features, or of those the ones its machine states with `features` in the
-  machine file. A command of a feature it lacks is rejected with the same reason on every drive, and the start
-  refuses a drive that lacks a feature the machine states.
+- **One command set.** Every axis can be enabled, disabled, homed, stopped, and reset after a fault. The other
+  commands belong to a feature (`AxisFeature`), such as positioning, following a speed, or hold and resume. A driver
+  states only what its drive does itself: the sled takes a hold, the lights and the light lift do not. The machine
+  can narrow the features with `features` in the machine file. A command of a feature an axis lacks is rejected with
+  the same reason on every drive.
+- **What an axis was told is kept in one place for every drive** (`ethercat-devices-axis/src/commanded.rs`), so both
+  drives refuse a command for the same reason.
 - **A followed speed or torque is held to no travel**; only a move is. A machine whose axis has ends has to leave
   following out of `features` itself, as PolyMX does for its three axes.
 - **A move carries no speed of its own.** Speed and acceleration are two parts a client writes
@@ -380,19 +418,20 @@ so a drive is exchanged for another by editing the machine file.
   move before it is rejected as busy.
 - **The machine states what depends on its mechanics**, once and in the axis's unit: travel, highest speed and
   acceleration, homing, position window. They are keys of the axis's signal in the machine file and reach the
-  driver in the drive's units. Commanded values are whole numbers, so the unit is also their resolution.
+  driver in the drive's units. An axis's amounts have decimals, read and commanded; homing speeds and the position
+  window are whole numbers.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
 - **The power stage waits for `Enable`**: after the start, a `Disable`, a fault or a loss of power.
 - **A `Disable` during a move** does what the machine states (`disable_while_moving`): stop first, which is the
-  default, refuse, or switch off at once. PolyMX's lights state refuse, as in 0.0.5. The cycle carries it out.
+  default, refuse, or switch off at once. PolyMX's lights state refuse, as in 0.0.5. An axis that was told to stop
+  and does not slow down can be switched off all the same.
 - **A command can fail after it was `Applied`.** When a drive does not take it in time, the axis gives it up and
   raises a condition that says so. After a homing, a move
   or a followed setpoint the axis reads `Error` until it is homed; after an `Enable` it stays off until the next
   one.
 - **While the safety circuit keeps the torque off**, an `Enable` or a move is refused. The iX7NH's power stage then
   stays off until an `Enable` given after the circuit closed (measured on the machine, issue 114 of 0.0.5).
-- **While exchanges fail** an axis takes only `Stop` and `Disable`.
 - **A move by a distance** is a feature of its own, only for a drive that makes such a move itself. Neither built
   driver states it, so a client of PolyMX's axes works out the position and gives a move to it.
 - **A rotary axis** starts its position over after every turn, and only a drive that can do that has one. A move
@@ -405,13 +444,12 @@ so a drive is exchanged for another by editing the machine file.
 
 Who writes a driver reads [drivers-and-bus-overview.md](drivers-and-bus-overview.md) next. What everyone needs:
 
-- **Only its driver knows what a device's bytes mean.** A driver runs on the cycle thread alone, so it needs no
+- **Only its driver knows what a device's bytes mean.** One thread at a time has a driver, so it needs no
   locks. Adding one changes no code of the generic server.
 - **What the machine states must meet what the drive can do.** Where the drive cannot, the start reports it.
 - **The bus is one interface with two implementations**: the real ring through EtherCrab, and a simulated ring.
 - **An exchange counts as failed unless every device took part.** After a cable was out the ring exchanges again by
-  itself, and an output takes its last commanded level without a new command. A device that lost its supply is not
-  set up again: the ring stays failed until the server restarts.
+  itself; after a device lost its supply the server sets the ring up again (section 2).
 
 **A device's objects and registers, for clients**: read and written only on a server started with a debug flag, so
 not in production. A write to the registers of a device's EEPROM interface is always refused, because it could
@@ -429,7 +467,8 @@ change the device for good.
 4. Add the function blocks the file names. They come last, so that a `fallback` block has the last word.
 5. Make the machine's abstractions.
 6. Call `run`, the same for every machine. It opens the real or the simulated ring, starts the realtime part and
-   the front end, serves gRPC, and stops all of it when the process is asked to end or the cycle thread ends.
+   the front end, and serves gRPC, a machine's extra services included. When the process is asked to end, it takes
+   the machine to its start state and stops all of it.
 
 Steps 1 to 5 do not touch the bus, so without hardware a machine file can be checked (`--check`) and the
 description clients get can be written as a document (`--describe`, a cargo feature).
@@ -443,7 +482,7 @@ code states what is behaviour (*The machine file* has the format):
 | `[signal.<name>]` | One signal: its device and wiring, and its mechanics: unit, scale, limits, an axis's setup |
 | `[function.<name>]` | One function block of an existing type, with the signals it works on |
 | `[abstraction.<name>]` | What one of the machine's abstractions needs to know; only the machine's code reads it |
-| `[realtime]`, `[clients]` | Queue sizes and client limits, where the defaults do not suit |
+| `[realtime]`, `[clients]` | Queue sizes, when control is lost, and client limits, where the defaults do not suit |
 
 The realtime part depends on no file format and only sees the configuration, so a test can build one in code. The
 file's keys for a device are the field names of its driver's configuration type. An unknown key is refused.
@@ -481,6 +520,7 @@ likely to surprise someone who knows 0.0.5:
 - `[[interlock]]` becomes a function block, named in the machine file, that can span several terminals.
 - Sessions and leases go from the server; the first step's layer keeps sessions for today's clients only. No output
   falls back when a client goes quiet, unless the machine has a `fallback` block.
+- After a loss of control every output is back at its start value and every axis is off, until commanded again.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
 - A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
 - `Sled.MoveProfile` leaves the driver and becomes a function block.
@@ -495,14 +535,12 @@ them above:
 
 | Area | Where |
 |---|---|
-| What a full event queue triggers | unsettled, *The port* |
-| Logging of conditions such as a drive fault; the heartbeat system | unsettled, *Front end and clients* |
-| What is left of the first step: the inputs at a stop, reuse of 0.0.5's session code, small proposals | `first-step-call-map.proposal.md`, *Still open* |
-| An output watchdog that expires unnoticed | unsettled, *The realtime part* |
-| Whether the sled keeps its reference; torque in mNm | unsettled, *The machine file* |
-| Failures and who notices them; the stop record; diagnostics; a stop path from machine protection to the hardware | *TODO* in the settled document |
-| Axis behaviour: where drives differ, what is open, what has no place yet | unsettled, *Axes* |
-| Converting 0.0.5 step by step | *TODO* in the settled document |
+| Axes: what is open, what is decided and not built, where the drives differ | unsettled, *Axes* |
+| Logging of conditions such as a drive fault; the interface version | unsettled, *Front end and clients* |
+| Whether an axis can keep its reference through a new set-up of the ring; recovery on a real ring | unsettled, *The realtime part* |
+| What is left to verify on hardware | unsettled, *Not verified* in each section |
+| What waits until after the final review, the heartbeat system included | unsettled, *Parked questions* |
+| A stop path from machine protection to the hardware; the stop record; diagnostics; converting 0.0.5 step by step | *TODO* in the settled document |
 
 ## Upkeep
 
@@ -511,5 +549,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-29, after the call-in about values with decimals (`open-points.proposals.md`, section 15, not decided and
-not in this guide).
+on 2026-12-30, after the call-in about the new set-up of the ring. The draft's code was not read for it.

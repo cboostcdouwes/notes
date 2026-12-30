@@ -10,7 +10,7 @@ use ethercat_realtime::{Config, Scale, StartError, build, SimBus};
 use std::num::{NonZeroI32, NonZeroU32};
 
 /// The light's table in the clamp's file.
-const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number_out\"\nchannel = 1\n";
+const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number\"\nchannel = 1\n";
 /// The terminal's counts per volt, as this test's machine has it.
 const COUNTS_PER_VOLT: i32 = 3000;
 
@@ -48,12 +48,12 @@ fn problems(config: Config) -> Vec<String> {
 fn a_number_with_a_scale_is_a_value_with_decimals_in_its_unit_and_reaches_the_device_scaled() {
     let mut rig = Rig::new(devices(&in_volts()));
     rig.step();
-    let id = rig.send("Light", Value::Decimal(7.5));
+    let id = rig.send("Light", Value::Decimal(Some(7.5)));
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(f64::from(counts(&rig)), 7.5 * f64::from(COUNTS_PER_VOLT));
-    assert_eq!(light(&rig).kind, TargetKind::DecimalOut);
-    assert_eq!(rig.reading("Light").value, Value::Decimal(7.5));
+    assert_eq!((light(&rig).kind, light(&rig).writable), (TargetKind::Decimal, true));
+    assert_eq!(rig.reading("Light").value, Value::Decimal(Some(7.5)));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
 }
 
@@ -65,7 +65,7 @@ fn the_devices_range_is_described_in_the_scales_unit_and_a_value_beyond_it_is_re
     let shown = Limits::between(in_counts.min.unwrap(), highest);
     assert_eq!(light(&rig).limits_of(Quantity::Value), Some(shown));
     rig.step();
-    let beyond = rig.send("Light", Value::Decimal(highest + 0.01));
+    let beyond = rig.send("Light", Value::Decimal(Some(highest + 0.01)));
     rig.steps(2);
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
 }
@@ -78,7 +78,7 @@ fn a_scale_with_a_negative_device_turns_a_number_and_its_range_round() {
     assert_eq!(range.max, Some(0.0));
     assert!(range.min.unwrap() < 0.0, "{range:?}");
     rig.step();
-    let id = rig.send("Light", Value::Decimal(-7.0));
+    let id = rig.send("Light", Value::Decimal(Some(-7.0)));
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(counts(&rig), 7 * COUNTS_PER_VOLT);
@@ -90,7 +90,7 @@ fn limits_in_a_signals_table_are_in_the_signals_unit() {
     let mut rig = Rig::new(devices(&with_light(&keys)));
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Decimal(5.0)), rig.send("Light", Value::Decimal(5.01)));
+    let (at, above) = (rig.send("Light", Value::Decimal(Some(5.0))), rig.send("Light", Value::Decimal(Some(5.01))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -106,7 +106,7 @@ fn limits_in_the_file_are_in_the_unit_of_a_scale_given_in_code_after_the_load() 
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Decimal(5.0)), rig.send("Light", Value::Decimal(5.01)));
+    let (at, above) = (rig.send("Light", Value::Decimal(Some(5.0))), rig.send("Light", Value::Decimal(Some(5.01))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -238,7 +238,7 @@ fn a_limit_in_the_file_may_have_decimals() {
     let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 4.5 }}\n");
     let mut rig = Rig::new(devices(&with_light(&keys)));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Decimal(4.5)), rig.send("Light", Value::Decimal(4.6)));
+    let (at, above) = (rig.send("Light", Value::Decimal(Some(4.5))), rig.send("Light", Value::Decimal(Some(4.6))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));

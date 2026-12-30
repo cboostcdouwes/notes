@@ -66,7 +66,7 @@ impl IoLinkSensor for Ilr1040 {
             process_data[2],
             process_data[3],
         ]));
-        values[0] = Value::Measurement(distance.map(f64::from));
+        values[0] = Value::Decimal(distance.map(f64::from));
         let quality = (process_data[STATUS_OCTET] >> QUALITY_SHIFT) & QUALITY_BITS;
         values[1] = Value::Number(quality.into());
     }

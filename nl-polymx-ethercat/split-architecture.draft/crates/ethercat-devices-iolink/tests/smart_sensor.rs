@@ -68,7 +68,7 @@ fn measurements(values: &[Value]) -> Vec<Option<f64>> {
     values
         .iter()
         .filter_map(|value| match value {
-            Value::Measurement(measurement) => Some(*measurement),
+            Value::Decimal(measurement) => Some(*measurement),
             _ => None,
         })
         .collect()

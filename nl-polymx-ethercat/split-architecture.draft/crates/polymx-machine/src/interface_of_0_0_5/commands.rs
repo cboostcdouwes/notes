@@ -4,7 +4,7 @@ use super::machine::MachineOf005;
 use super::session_metadata::refused;
 use super::sessions::{Authority, Place, Receipt};
 use ethercat_frontend::{Client, Message, NotGiven};
-use ethercat_port::{AxisRefusal, CommandId, Description, Outcome, Reason, TargetId, Value};
+use ethercat_port::{AxisRefusal, CommandId, Description, FunctionId, NotReached, Outcome, Reason, TargetId, Value};
 use std::time::Instant;
 use tonic::Status;
 
@@ -14,6 +14,11 @@ use tonic::Status;
 /// command for one that may have been carried out, and gives no other until its session is
 /// released: a refusal is never one of them.
 pub(super) fn refusal_status(reason: Reason, machine: &Description) -> Status {
+    let by_function = |function: FunctionId, why: &str| {
+        let function = machine.functions.get(usize::from(function));
+        let name = function.map_or("a function block", |function| function.name.as_str());
+        Status::failed_precondition(format!("{name}: {why}"))
+    };
     match reason {
         Reason::OutOfRange => Status::invalid_argument("a value of the command is out of range"),
         Reason::Axis(AxisRefusal::SpeedNotStated | AxisRefusal::AccelerationNotStated) => {
@@ -32,15 +37,15 @@ pub(super) fn refusal_status(reason: Reason, machine: &Description) -> Status {
             }
             _ => "the axis does not take this command now",
         }),
-        Reason::Refused { function, why } => {
-            let function = machine.functions.get(usize::from(function));
-            let name = function.map_or("a function block", |function| function.name.as_str());
-            Status::failed_precondition(format!("{name}: {why}"))
+        Reason::Refused { function, why } => by_function(function, why),
+        Reason::DevicesNotReached(NotReached::AskedFor(function)) => {
+            by_function(function, "it holds the machine in its start state")
         }
-        Reason::NotExchanging => Status::failed_precondition("the server is not exchanging data with the devices"),
-        Reason::NotInControl => Status::failed_precondition(
-            "the server has no control of the machine: its outputs and axes were switched off",
-        ),
+        Reason::DevicesNotReached(cause) => Status::failed_precondition(match cause {
+            NotReached::RingMismatch => "the ring is not the one the machine file describes",
+            NotReached::ServerEnds => "the server is ending",
+            _ => "the server is not exchanging data with the devices",
+        }),
         Reason::Device(why) => Status::failed_precondition(why),
         other => Status::failed_precondition(format!("the machine refused the command: {other:?}")),
     }

@@ -2,7 +2,7 @@
 
 use crate::pump::{Request, Shared, ToAbstraction};
 use derive_setters::Setters;
-use ethercat_port::{BusState, CommandId, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
+use ethercat_port::{CommandId, ControlLoss, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -201,9 +201,9 @@ impl Clients {
         (state.period, targets.iter().map(of).collect())
     }
 
-    /// What the ring and the cycle were doing in the latest published state.
-    pub fn bus_state(&self) -> BusState {
-        self.shared.state().bus
+    /// The last time control of the machine was lost, as the latest published state tells it.
+    pub fn control_loss(&self) -> Option<ControlLoss> {
+        self.shared.state().control_loss
     }
 
     pub fn client(&self) -> Client {

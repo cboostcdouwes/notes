@@ -11,7 +11,7 @@
       [bus/ethercrab.rs](split-architecture.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))
       — a lost terminal is noticed and its commands rejected (bench, 2026-12-29;
       [results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
-- [x] Draft: a terminal whose power returns waits for a restart of the server (decided 2026-12-29; same results)
+- [x] Draft: a terminal whose power returns takes part again without a restart (built 2026-12-30; replaces the decision of 2026-12-29)
 - [ ] Draft's real bus: report an SDO abort as `MailboxError::Abort`, not `Bus` text
 - [x] `#[non_exhaustive]` on the two values of `Event`, and the rule "several changes of one target in one
       period" (2026-12-24)
@@ -154,7 +154,7 @@
 - [ ] Calibration curve
 - [ ] A driver for a serial device behind a terminal (when one is needed)
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)
-- [ ] Where the cycle waits (exchange first or last), as a setting of the machine ([what is not settled](server-architecture.unsettled.md), section 8)
+- [ ] Where the cycle waits (exchange first or last), as a setting of the machine ([parked questions](server-architecture.unsettled.md#9-parked-questions))
 - [ ] Realtime setup of an industrial PC ([realtime-limits.md](realtime-limits.md))
 - [x] Debug panel usability pass: schematic first, pins, one-click switching, axes moved by the travel bar and by dragging (2026-12-28)
 - [ ] Debug panel: the rest of your usability points ("some more I forgot right now"); a watch-only lock, offered; `Esc` doing two things; the narrow layout of the widget beside the view
@@ -186,13 +186,16 @@
 - [x] The tests of the cycle's times take a clock they control (2026-12-29)
 - [ ] Three tests still depend on real time or a thread's speed: `ethercat-frontend/tests/abstraction.rs`, two in `ethercat-machine-file/tests/runtime.rs`
 - [x] `server-architecture.md` is up to date with the builds of 2026-12-28 and 29 (its state before is `old/server-architecture.2026-12-28.md`)
-- [ ] After the rig test of the ECOMODUL's Quick Stop: hold as a stated feature of an axis, left out by the lights' driver (you, 2026-12-29)
+- [x] Hold is a stated feature of an axis, left out by the lights' driver (2026-12-30); the rig test of the ECOMODUL's Quick Stop is still needed for its stop
 - [x] The fault reset is held until the drive leaves its fault, up to a time limit; the EEPROM time limit is 200 ms (2026-12-29)
 - [x] iX7NH on the rig: how long its fault reset must be held: one 10 ms cycle is enough (2026-12-30, AL-17 only: 81 of 81 cleared, the statusword leaves Fault 2 cycles after the reset starts; 200 ms is no faster). Method: safety circuit open, bit 14 of 0x2034 set over SDO raises AL-17, bit cleared again before the reset
 - [x] Built (2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
 - [x] Lasting failures, step 1: the core's rule, `bus.in_control`, a block's asking, the server's end (2026-12-30)
 - [ ] The bench run of step 1 (EK1100, EL2008): the paused process, the cable and the server's end pass (2026-12-30); the undisturbed hour is to come
-- [ ] Step 2: the ring set up again in the same process, with clients connected (being built, 2026-12-30)
+- [x] Step 2: the ring set up again in the same process, with clients connected (built 2026-12-30, simulated ring only)
+- [ ] The bench run of step 2 (EK1100, EL2008): each supply off and on, a cable out during a set-up (you at the bench); then with the drives on the machine
+- [x] The simplifications of `~/.cache/split-draft-simplify/` are merged (2026-12-30, [record](device-support-growth.rounds.md))
+- [ ] The gRPC interface's version: still 0.1.0 after changes that break it
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
 - [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
@@ -200,5 +203,5 @@
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
 - [ ] Build with the fallback: an axis whose stop was not taken accepts a disable, also where disables are refused while moving (you, 2026-12-29)
 - [x] The 0.0.5 layer ends its sessions when control is lost (2026-12-30)
-- [ ] With step 2 of the lasting failures: a simulated device that lost its supply returns without its set-up, and devices behind a lost one are cut off (test utilities, you, 2026-12-30)
+- [x] With step 2 of the lasting failures: a simulated device that lost its supply returns without its set-up, and devices behind a lost one are cut off (test utilities, you, 2026-12-30)
 - [x] A device's emergency message can make EtherCrab panic during an object read: not guarded against, as unlikely (2026-12-30); known in `server-architecture.unsettled.md`, section 3

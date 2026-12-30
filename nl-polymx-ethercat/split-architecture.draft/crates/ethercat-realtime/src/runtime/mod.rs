@@ -91,6 +91,15 @@ impl CycleThread {
     }
 }
 
+/// Runs what the ring's exchange cannot go on without, and ends the process where it panics: the
+/// devices' watchdogs then take the outputs to their safe state, and the supervisor starts the
+/// server again.
+pub(crate) fn or_end_the_process(body: impl FnOnce()) {
+    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).is_err() {
+        std::process::abort();
+    }
+}
+
 /// Starts the cycle thread, which builds the cycle from the configuration, and the mailbox
 /// thread. Returns once the ring is up and the thread is set up, or with why not.
 pub fn start<B: Bus>(
@@ -123,9 +132,7 @@ pub fn start<B: Bus>(
                     return;
                 }
             };
-            // A panic on the cycle thread ends the process: the devices' watchdogs then take the
-            // outputs to their safe state, and the supervisor restarts the server.
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            or_end_the_process(|| {
                 let mut pacer = Pacer::new(period, Instant::now());
                 let mut end_by: Option<Instant> = None;
                 loop {
@@ -141,10 +148,7 @@ pub fn start<B: Bus>(
                     let late = pacer.late(Instant::now());
                     cycle.step(WakeUp { missed, late });
                 }
-            }));
-            if ran.is_err() {
-                std::process::abort();
-            }
+            });
         })
         .map_err(|error| StartError::Realtime(format!("spawning the cycle thread: {error}")))?;
 

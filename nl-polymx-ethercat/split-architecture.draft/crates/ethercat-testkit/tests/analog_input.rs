@@ -37,7 +37,7 @@ impl Factory for GaugeFactory {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
-            let counts = binder.target(entry, TargetKind::NumberIn, Value::Number(0))?;
+            let counts = binder.input(entry, Value::Number(0))?;
             binder.limit(counts, Quantity::Value, RANGE);
         }
         Ok(Box::new(Gauge))
@@ -122,7 +122,7 @@ fn an_analog_input_is_described_with_the_range_its_device_states() {
     let rig = gauge();
     let description = &rig.port.description;
     let level = &description.targets[usize::from(description.target(LEVEL).unwrap())];
-    assert_eq!(level.kind, TargetKind::NumberIn);
+    assert_eq!((level.kind, level.writable), (TargetKind::Number, false));
     assert_eq!(level.limits_of(Quantity::Value), Some(RANGE));
 }
 
@@ -131,14 +131,14 @@ fn an_analog_input_with_a_scale_is_a_measurement_in_its_unit_for_a_client_and_a_
     let mut config = Config::new("gauge", Duration::from_millis(1));
     config.device(0, MODEL, GaugeFactory, (), vec![Signal::new(LEVEL, ())]);
     config.scale(LEVEL, Scale::new(NonZeroI32::new(1000).unwrap(), "bar"));
-    let level = config.measurement(LEVEL);
+    let level = config.decimal_input(LEVEL);
     let seen = config.virtual_signal(SEEN, false).read_only();
     config.on_cycle(SEEN, move |io| io.set(seen, io.read(level) == Some(1.234)));
     let mut rig = Rig::new(config, ring![SimGauge { counts: MARK }]);
     let description = &rig.port.description;
     let described = &description.targets[usize::from(description.target(LEVEL).unwrap())];
-    assert_eq!((described.kind, described.unit.as_deref()), (TargetKind::Measurement, Some("bar")));
+    assert_eq!((described.kind, described.unit.as_deref()), (TargetKind::Decimal, Some("bar")));
     rig.step();
-    assert_eq!(rig.reading(LEVEL).value, Value::Measurement(Some(1.234)));
+    assert_eq!(rig.reading(LEVEL).value, Value::Decimal(Some(1.234)));
     assert_eq!(rig.reading(SEEN).value, Value::Digital(true));
 }

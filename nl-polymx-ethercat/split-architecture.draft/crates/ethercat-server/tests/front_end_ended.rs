@@ -21,7 +21,8 @@ impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             name: "Broken".into(),
-            kind: TargetKind::DigitalIn,
+            kind: TargetKind::Digital,
+            writable: false,
             origin: Origin::Virtual,
             device: None,
             features: Vec::new(),

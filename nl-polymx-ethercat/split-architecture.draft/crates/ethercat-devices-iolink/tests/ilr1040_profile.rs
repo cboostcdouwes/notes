@@ -40,9 +40,9 @@ fn the_profile_model_is_a_measurement_with_two_switching_signals_and_the_two_ran
 fn the_profile_model_reads_the_count_the_other_model_reads_times_ten_to_the_power_of_the_scale_octet() {
     let (count, scale) = (123_456, -3);
     let octets = sent(count, scale, 0);
-    assert_eq!(decoded(&Ilr1040, &octets)[0], Value::Measurement(Some(f64::from(count))));
+    assert_eq!(decoded(&Ilr1040, &octets)[0], Value::Decimal(Some(f64::from(count))));
     let by_profile = f64::from(count) / 10f64.powi(i32::from(-scale));
-    assert_eq!(decoded(&Ilr1040ByProfile, &octets)[0], Value::Measurement(Some(by_profile)));
+    assert_eq!(decoded(&Ilr1040ByProfile, &octets)[0], Value::Decimal(Some(by_profile)));
 }
 
 #[test]
@@ -60,9 +60,9 @@ fn a_value_the_profile_sends_for_out_of_range_is_a_condition_of_the_profile_mode
     for (count, below, above) in [(-2_147_483_640, true, false), (2_147_483_640, false, true)] {
         let octets = sent(count, 0, 0);
         let by_profile = decoded(&Ilr1040ByProfile, &octets);
-        assert_eq!(by_profile[0], Value::Measurement(None), "{count}");
+        assert_eq!(by_profile[0], Value::Decimal(None), "{count}");
         assert_eq!(by_profile[3..], [Value::Digital(below), Value::Digital(above)], "{count}");
-        assert_eq!(decoded(&Ilr1040, &octets)[0], Value::Measurement(None), "{count}");
+        assert_eq!(decoded(&Ilr1040, &octets)[0], Value::Decimal(None), "{count}");
     }
 }
 
@@ -75,5 +75,5 @@ fn the_profile_models_simulated_sensor_is_an_ilr1040_to_the_master() {
 
     let mut octets = vec![0xFF; simulated.process_data_bytes()];
     simulated.exchange(Duration::from_millis(1), &[], &mut octets);
-    assert_eq!(decoded(&Ilr1040ByProfile, &octets)[0], Value::Measurement(Some(0.0)));
+    assert_eq!(decoded(&Ilr1040ByProfile, &octets)[0], Value::Decimal(Some(0.0)));
 }

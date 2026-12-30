@@ -196,7 +196,7 @@ async fn the_description_names_every_target_with_its_kind_and_the_interfaces_ver
     assert!(!description.object_access);
     for lamp in ["Lamp0", "Lamp1", "Lamp2", "Lamp3"] {
         let target = description.targets.iter().find(|target| target.name == lamp).expect(lamp);
-        assert_eq!(target.kind(), proto::Kind::DigitalOut);
+        assert_eq!((target.kind(), target.writable), (proto::Kind::Digital, true));
         assert_eq!((target.r#virtual, target.device), (false, Some(OUTPUTS.into())));
     }
     assert_eq!(description.devices.len(), 2);
@@ -345,7 +345,7 @@ async fn the_count_of_failed_exchanges_reaches_a_client_as_a_reading() {
 #[tokio::test]
 async fn a_value_that_is_a_reading_is_not_given_and_answered_as_the_wrong_kind() {
     let (mut client, cycle, sim) = lamps().await;
-    let measured = proto::Value { is: Some(value::Is::Measurement(proto::Measurement { value: Some(1.0) })) };
+    let measured = proto::Value { is: Some(value::Is::Axis(proto::AxisState::Idle.into())) };
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
     let not_given = proto::NotGiven {
         why: Some(proto::not_given::Why::Rejected(proto::Rejection { why: Some(wrong_kind) })),
@@ -562,7 +562,7 @@ async fn measured(client: &mut Client, axis: &str, part: &str) -> Option<f64> {
     let readings = client.read(asked).await.unwrap().into_inner().readings;
     let value = readings[0].reading.clone().and_then(|reading| reading.value).and_then(|value| value.is);
     match value {
-        Some(value::Is::Measurement(measurement)) => measurement.value,
+        Some(value::Is::Decimal(measured)) => measured.value,
         other => panic!("{axis}.{part} reads {other:?}"),
     }
 }
@@ -580,7 +580,7 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     shows(&mut follow, proto::AxisState::Idle).await;
     // A move at the client's own speed: the write to the axis's setting and the move, together.
     let there = 2_000.0;
-    let speed = proto::Value { is: Some(value::Is::Decimal(10_000.0)) };
+    let speed = proto::Value { is: Some(value::Is::Decimal(proto::Decimal { value: Some(10_000.0) })) };
     let moved = axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None }));
     let at_its_speed = proto::Commands {
         commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],

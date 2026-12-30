@@ -45,7 +45,7 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
   uses, so that a misspelt one fails at its start and not at its first use. A name given to a
   later call is checked the same way before anything is sent.
 - **Values are plain.** A level is a `bool`, a whole number an `int`, a value with decimals a
-  `float`, a measurement a `float` or `None`, an axis its state as a word, a safety block a
+  `float` or, while a sensor has no measurement, `None`, an axis its state as a word, a safety block a
   `SafetyBlock`. A number that is given goes by the kind the description states for its target: a
   target of values with decimals takes `40` and `40.0` alike, and a target of whole numbers
   raises `NotWhole` for `40.5`. A value with decimals reads back as close to what was set as its

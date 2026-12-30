@@ -1,22 +1,29 @@
 //! What came of a call, in words a person at the machine can act on.
 
-use ethercat_grpc::proto::{AxisRefusal, Reason};
+use ethercat_grpc::proto::{AxisRefusal, NotReached, Reason};
 use tonic::Code;
 
 pub fn reason(reason: Reason) -> &'static str {
     match reason {
         Reason::Unspecified => "rejected for a reason this panel does not know",
-        Reason::RingMismatch => "the ring does not match the machine's configuration",
-        Reason::NotExchanging => "the ring is not exchanging",
         Reason::UnknownTarget => "the machine has no such target",
         Reason::ReadOnly => "the target is read-only",
         Reason::WrongValueKind => "the target does not take this kind of value",
         Reason::OutOfRange => "outside the target's limits",
         Reason::NoSuchCommand => "the axis does not have this command",
-        Reason::NotInControl => {
-            "the server has no control of the machine, whose outputs and axes are off: give the command again once it has"
-        }
         Reason::EarlierOfGroupRejected => "an earlier command of the same group was rejected",
+    }
+}
+
+pub fn not_reached(cause: NotReached) -> &'static str {
+    match cause {
+        NotReached::Unspecified => "no command reaches the devices, for a cause this panel does not know",
+        NotReached::RingMismatch => "the ring does not match the machine's configuration",
+        NotReached::NoExchangeYet => "the server has not reached every device since it started",
+        NotReached::NoFrame => "the ring does not answer",
+        NotReached::DevicesMissing => "a device on the ring does not take part",
+        NotReached::ServerLate => "the server was held up: give the command again",
+        NotReached::ServerEnds => "the server is ending",
     }
 }
 

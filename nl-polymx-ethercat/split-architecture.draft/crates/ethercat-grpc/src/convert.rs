@@ -42,6 +42,7 @@ fn target(info: &port::TargetInfo, of: &port::Description) -> proto::Target {
     proto::Target {
         name: info.name.clone(),
         kind: kind(info.kind).into(),
+        writable: info.writable,
         r#virtual: match info.origin {
             port::Origin::Wired => false,
             port::Origin::Virtual => true,
@@ -67,14 +68,11 @@ fn device(identity: &port::Identity) -> proto::Device {
 
 fn kind(of: port::TargetKind) -> proto::Kind {
     match of {
-        port::TargetKind::DigitalIn => proto::Kind::DigitalIn,
-        port::TargetKind::DigitalOut => proto::Kind::DigitalOut,
+        port::TargetKind::Digital => proto::Kind::Digital,
+        port::TargetKind::Number => proto::Kind::Number,
+        port::TargetKind::Decimal => proto::Kind::Decimal,
         port::TargetKind::Axis => proto::Kind::Axis,
-        port::TargetKind::Measurement => proto::Kind::Measurement,
         port::TargetKind::SafetyBlock => proto::Kind::SafetyBlock,
-        port::TargetKind::NumberIn => proto::Kind::NumberIn,
-        port::TargetKind::NumberOut => proto::Kind::NumberOut,
-        port::TargetKind::DecimalOut => proto::Kind::DecimalOut,
         _ => proto::Kind::Unspecified,
     }
 }
@@ -85,6 +83,7 @@ fn axis_feature(of: port::AxisFeature) -> proto::AxisFeature {
         port::AxisFeature::Speed => proto::AxisFeature::Speed,
         port::AxisFeature::Torque => proto::AxisFeature::Torque,
         port::AxisFeature::RelativePositioning => proto::AxisFeature::RelativePositioning,
+        port::AxisFeature::Hold => proto::AxisFeature::Hold,
         _ => proto::AxisFeature::Unspecified,
     }
 }
@@ -113,13 +112,12 @@ fn value(of: port::Value) -> proto::Value {
         port::Value::Digital(level) => Some(Is::Digital(level)),
         port::Value::Axis(state) => Some(Is::Axis(axis_state(state).into())),
         port::Value::AxisCommand(command) => Some(Is::AxisCommand(axis_command(command))),
-        port::Value::Measurement(value) => Some(Is::Measurement(proto::Measurement { value })),
+        port::Value::Decimal(value) => Some(Is::Decimal(proto::Decimal { value })),
         port::Value::SafetyBlock(block) => Some(Is::SafetyBlock(proto::SafetyBlock {
             state: block_state(block.state),
             diag: block.diag.into(),
         })),
         port::Value::Number(number) => Some(Is::Number(number)),
-        port::Value::Decimal(decimal) => Some(Is::Decimal(decimal)),
         _ => None,
     };
     proto::Value { is }
@@ -194,19 +192,29 @@ pub(crate) fn outcome(of: port::Outcome, machine: &port::Description) -> proto::
 pub(crate) fn rejection(reason: port::Reason, machine: &port::Description) -> proto::Rejection {
     use proto::rejection::Why;
     let plain = |reason: proto::Reason| Why::Reason(reason.into());
+    let refused = |function: port::FunctionId, why: &str| {
+        let named = machine.functions.get(usize::from(function));
+        Why::Refused(proto::Refusal {
+            // A place the machine has no block at is told as the place.
+            function_block: named.map_or_else(|| function.to_string(), |block| block.name.clone()),
+            why: why.to_owned(),
+        })
+    };
+    let not_reached = |cause: proto::NotReached| Why::NotReached(cause.into());
     let why = match reason {
-        port::Reason::Refused { function, why } => {
-            let named = machine.functions.get(usize::from(function));
-            Why::Refused(proto::Refusal {
-                // A place the machine has no block at is told as the place.
-                function_block: named.map_or_else(|| function.to_string(), |block| block.name.clone()),
-                why: why.to_owned(),
-            })
-        }
+        port::Reason::Refused { function, why } => refused(function, why),
+        port::Reason::DevicesNotReached(cause) => match cause {
+            port::NotReached::RingMismatch => not_reached(proto::NotReached::RingMismatch),
+            port::NotReached::NoExchangeYet => not_reached(proto::NotReached::NoExchangeYet),
+            port::NotReached::NoFrame => not_reached(proto::NotReached::NoFrame),
+            port::NotReached::DevicesMissing => not_reached(proto::NotReached::DevicesMissing),
+            port::NotReached::ServerLate => not_reached(proto::NotReached::ServerLate),
+            port::NotReached::ServerEnds => not_reached(proto::NotReached::ServerEnds),
+            port::NotReached::AskedFor(function) => {
+                refused(function, "it holds the machine in its start state")
+            }
+        },
         port::Reason::EarlierOfGroupRejected => plain(proto::Reason::EarlierOfGroupRejected),
-        port::Reason::RingMismatch => plain(proto::Reason::RingMismatch),
-        port::Reason::NotExchanging => plain(proto::Reason::NotExchanging),
-        port::Reason::NotInControl => plain(proto::Reason::NotInControl),
         port::Reason::UnknownTarget => plain(proto::Reason::UnknownTarget),
         port::Reason::ReadOnly => plain(proto::Reason::ReadOnly),
         port::Reason::WrongValueKind => plain(proto::Reason::WrongValueKind),
@@ -254,10 +262,10 @@ pub(crate) fn command_value(of: Option<proto::Value>) -> Result<port::Value, Not
         None => Err(NotACommand::Malformed("value")),
         Some(Is::Digital(level)) => Ok(port::Value::Digital(level)),
         Some(Is::Number(number)) => Ok(port::Value::Number(number)),
-        Some(Is::Decimal(decimal)) => Ok(port::Value::Decimal(decimal)),
+        Some(Is::Decimal(decimal)) => Ok(port::Value::Decimal(decimal.value)),
         Some(Is::AxisCommand(command)) => Ok(port::Value::AxisCommand(port_axis_command(command)?)),
         // What a target reports is never what it is told.
-        Some(Is::Axis(_) | Is::Measurement(_) | Is::SafetyBlock(_)) => {
+        Some(Is::Axis(_) | Is::SafetyBlock(_)) => {
             Err(NotACommand::Rejected(port::Reason::WrongValueKind))
         }
     }
@@ -398,9 +406,9 @@ mod tests {
 
     #[test]
     fn a_reading_given_as_a_command_is_rejected_as_the_wrong_kind_of_value() {
-        let measured = value(port::Value::Measurement(Some(1.5)));
+        let read = value(port::Value::Axis(port::AxisState::Idle));
         assert_eq!(
-            command_value(Some(measured)),
+            command_value(Some(read)),
             Err(NotACommand::Rejected(port::Reason::WrongValueKind))
         );
     }

@@ -48,6 +48,7 @@ impl FrontTarget for Lift {
         TargetInfo {
             name: "Lift".into(),
             kind: TargetKind::Axis,
+            writable: true,
             origin: Origin::Virtual,
             device: None,
             features: Vec::new(),
@@ -128,7 +129,8 @@ impl FrontTarget for LiftHeight {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             name: format!("Lift.{}", axis_part::POSITION),
-            kind: TargetKind::Measurement,
+            kind: TargetKind::Decimal,
+            writable: false,
             origin: Origin::Virtual,
             device: None,
             features: Vec::new(),
@@ -351,7 +353,7 @@ async fn an_abstractions_part_is_described_as_its_part_and_reads_from_the_machin
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     let read = operator.client.read(height).expect("the lift's height is a target");
-    assert_eq!(read.value, Value::Measurement(Some(20_000.0)));
+    assert_eq!(read.value, Value::Decimal(Some(20_000.0)));
     stop(cycle);
 }
 
@@ -430,7 +432,7 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     pump_reads(&clients, 4 * u64::from(apart));
     stop(cycle);
     let mut told = Vec::new();
-    while let Some(Message::Reading { reading: Reading { value: Value::Measurement(at), .. }, period, .. }) =
+    while let Some(Message::Reading { reading: Reading { value: Value::Decimal(at), .. }, period, .. }) =
         watches.next().await
     {
         told.push((at.expect("the light's position is known"), period));
@@ -449,7 +451,8 @@ impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             name: "Broken".into(),
-            kind: TargetKind::DigitalIn,
+            kind: TargetKind::Digital,
+            writable: false,
             origin: Origin::Virtual,
             device: None,
             features: Vec::new(),

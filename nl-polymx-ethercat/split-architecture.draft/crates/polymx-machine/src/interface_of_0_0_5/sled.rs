@@ -90,15 +90,15 @@ impl MachineOf005 {
             let count = i32::try_from(changes.len()).ok().filter(|_| changes.len() <= profile.changes.len());
             let count = count.ok_or_else(|| Status::invalid_argument("more speed changes than a move takes"))?;
             for (change, (at, speed)) in changes.iter().zip(profile.changes) {
-                commands.push((at, Value::Decimal(um(change.position_mm))));
-                commands.push((speed, Value::Decimal(um(change.speed_mm_s))));
+                commands.push((at, Value::Decimal(Some(um(change.position_mm)))));
+                commands.push((speed, Value::Decimal(Some(um(change.speed_mm_s)))));
             }
             commands.push((profile.count, Value::Number(count)));
         }
         let position = um(to.position_mm);
         commands.extend([
-            (sled.move_speed, Value::Decimal(um(to.speed_mm_s))),
-            (sled.move_acceleration, Value::Decimal(um(to.acceleration_mm_s2))),
+            (sled.move_speed, Value::Decimal(Some(um(to.speed_mm_s)))),
+            (sled.move_acceleration, Value::Decimal(Some(um(to.acceleration_mm_s2)))),
             sled.homed.command(AxisCommand::MoveTo { position, direction: None }),
         ]);
         self.sled_commanded(authority, &commands).await

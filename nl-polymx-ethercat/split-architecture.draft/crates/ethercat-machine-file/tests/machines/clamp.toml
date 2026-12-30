@@ -44,5 +44,5 @@ channel = 7
 
 [signal.Light]
 device = 3
-kind = "number_out"
+kind = "number"
 channel = 1

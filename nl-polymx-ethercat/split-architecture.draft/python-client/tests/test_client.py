@@ -38,7 +38,7 @@ def test_a_name_the_machine_lacks_fails_the_connect(address, machine):
 
 def test_a_set_is_applied_and_read_back(machine):
     # A level no terminal backs: the machine holds what it was given.
-    held = targets(machine, pb.KIND_DIGITAL_OUT, virtual=True)[0].name
+    held = targets(machine, pb.KIND_DIGITAL, writable=True, virtual=True)[0].name
     for level in (True, False):
         applied_in = machine.set(held, level)
         reading = machine.read(held)[held]
@@ -47,7 +47,7 @@ def test_a_set_is_applied_and_read_back(machine):
 
 
 def test_a_value_with_decimals_takes_a_whole_number_and_a_float_alike(machine):
-    written = next(target for target in targets(machine, pb.KIND_DECIMAL_OUT)
+    written = next(target for target in targets(machine, pb.KIND_DECIMAL, writable=True)
                    if (highest(target) or 0) >= 41 and not target.HasField("part_of"))
     for value in (40, 40.0, 40.5):
         machine.set(written.name, value)
@@ -56,7 +56,7 @@ def test_a_value_with_decimals_takes_a_whole_number_and_a_float_alike(machine):
 
 
 def test_a_target_of_whole_numbers_takes_a_whole_float_and_refuses_decimals_before_sending(machine):
-    count = next(target for target in targets(machine, pb.KIND_NUMBER_OUT) if highest(target))
+    count = next(target for target in targets(machine, pb.KIND_NUMBER, writable=True) if highest(target))
     # Applied, not rejected as the wrong kind.
     machine.set(count.name, 1.0)
     with pytest.raises(NotWhole):
@@ -64,7 +64,7 @@ def test_a_target_of_whole_numbers_takes_a_whole_float_and_refuses_decimals_befo
 
 
 def test_a_rejection_in_a_group_names_its_command(machine):
-    setting = next(target for target in targets(machine, pb.KIND_DECIMAL_OUT) if highest(target))
+    setting = next(target for target in targets(machine, pb.KIND_DECIMAL, writable=True) if highest(target))
     most = highest(setting)
     with pytest.raises(Rejected) as rejected:
         machine.command([(setting.name, most), (setting.name, most + 1), (setting.name, most)])
@@ -77,7 +77,7 @@ def test_a_rejection_in_a_group_names_its_command(machine):
 
 def test_a_followed_target_is_told_no_more_often_than_asked(machine):
     # The cycle's own measurements move in nearly every cycle.
-    moving = [target.name for target in targets(machine, pb.KIND_MEASUREMENT, virtual=True)
+    moving = [target.name for target in targets(machine, pb.KIND_DECIMAL, writable=False, virtual=True)
               if not target.HasField("device")]
     period_ms = machine.description.period_us / 1000
     apart_ms = round(10 * period_ms)
@@ -109,7 +109,7 @@ def test_a_refusal_carries_its_function_blocks_name(machine, stated):
 
 def test_a_client_of_an_incompatible_version_reads_and_may_not_command(address, machine):
     major, rest = INTERFACE_VERSION.split(".", 1)
-    held = targets(machine, pb.KIND_DIGITAL_OUT, virtual=True)[0].name
+    held = targets(machine, pb.KIND_DIGITAL, writable=True, virtual=True)[0].name
     before = machine.read(held)[held].value
     with connect(address, interface_version=f"{int(major) + 1}.{rest}") as other:
         assert not other.may_command

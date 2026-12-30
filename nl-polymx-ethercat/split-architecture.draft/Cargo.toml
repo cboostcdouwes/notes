@@ -18,7 +18,10 @@ rtrb = "0.4.1"
 triple_buffer = "9.0.1"
 serde = { version = "1.0", features = ["derive"] }
 toml = { version = "0.8", features = ["preserve_order"] }
-log = "0.4"
+# Without `attributes`: no function is traced as a whole.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+# Without colours: a server's log is read as a file or through a container's log.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "tracing-log"] }
 derive_setters = "0.1.9"
 thiserror = "2"
 ethercrab-wire = "0.3"

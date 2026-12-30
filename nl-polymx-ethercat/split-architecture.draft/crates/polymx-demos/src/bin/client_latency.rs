@@ -264,7 +264,7 @@ fn number(told: &proto::Told) -> Result<i64, String> {
 /// A measured time; 0 while the cycle has none yet.
 fn microseconds(told: &proto::Told) -> Result<f64, String> {
     match value(told) {
-        Some(value::Is::Measurement(measured)) => Ok(measured.value.unwrap_or(0.0)),
+        Some(value::Is::Decimal(measured)) => Ok(measured.value.unwrap_or(0.0)),
         other => Err(format!("{} is not a measurement: {other:?}", told.target)),
     }
 }

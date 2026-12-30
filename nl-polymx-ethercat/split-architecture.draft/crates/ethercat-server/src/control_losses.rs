@@ -4,7 +4,7 @@
 
 use crate::missed_deadlines::LOOKED_AT_EVERY;
 use ethercat_frontend::Clients;
-use ethercat_port::{ControlLoss, ControlLossCause, Description, TargetId, Value};
+use ethercat_port::{ControlLoss, Description, NotReached, TargetId, Value};
 
 /// The last loss of control as it was last looked at.
 #[derive(Default)]
@@ -41,22 +41,24 @@ fn not_answering(clients: &Clients) -> Vec<&str> {
     raised.filter_map(|(id, _)| targets[usize::from(*id)].not_answering_device()).collect()
 }
 
-fn words(cause: ControlLossCause, machine: &Description, not_answering: &[&str]) -> String {
+fn words(cause: NotReached, machine: &Description, not_answering: &[&str]) -> String {
     match cause {
-        ControlLossCause::NoFrame => "no frame came back from the ring".to_owned(),
-        ControlLossCause::DevicesMissing if !not_answering.is_empty() => {
+        NotReached::RingMismatch => "the ring is not the machine's".to_owned(),
+        NotReached::NoExchangeYet => "no exchange with the ring was whole since the start".to_owned(),
+        NotReached::NoFrame => "no frame came back from the ring".to_owned(),
+        NotReached::DevicesMissing if !not_answering.is_empty() => {
             format!("frames came back from the ring, but {} did not answer", not_answering.join(", "))
         }
-        ControlLossCause::DevicesMissing => {
+        NotReached::DevicesMissing => {
             "frames came back from the ring without every device having taken part".to_owned()
         }
-        ControlLossCause::ServerLate => "the server itself was late for its exchange with the ring".to_owned(),
-        ControlLossCause::AskedFor(function) => {
+        NotReached::ServerLate => "the server itself was late for its exchange with the ring".to_owned(),
+        NotReached::AskedFor(function) => {
             let block = machine.functions.get(usize::from(function));
             let name = block.map_or("one that is not described", |block| block.name.as_str());
             format!("the function block {name} asked for the start state")
         }
-        ControlLossCause::ServerEnds => "the server is ending".to_owned(),
+        NotReached::ServerEnds => "the server is ending".to_owned(),
     }
 }
 
@@ -68,7 +70,7 @@ pub(crate) async fn log_control_losses(clients: Clients) {
     let mut looks = tokio::time::interval(LOOKED_AT_EVERY);
     loop {
         looks.tick().await;
-        let Some(loss) = clients.bus_state().control_loss else {
+        let Some(loss) = clients.control_loss() else {
             continue;
         };
         let ToTell { lost, back } = last.look_at(&loss);
@@ -77,14 +79,14 @@ pub(crate) async fn log_control_losses(clients: Clients) {
                 1 => String::new(),
                 times => format!(", the last of {times} times in the {LOOKED_AT_EVERY:?} before"),
             };
-            log::warn!(
+            tracing::warn!(
                 "control of the machine is lost: {}{times}; its outputs go to the values they start \
                  with, and its axes are stopped and switched off",
                 words(loss.cause, clients.description(), &not_answering(&clients))
             );
         }
         if back {
-            log::warn!(
+            tracing::warn!(
                 "control of the machine is back after {} ms; its outputs and axes wait for new commands",
                 loss.lasted.as_millis()
             );
@@ -98,7 +100,7 @@ mod tests {
     use std::time::Duration;
 
     fn loss(count: u64, over: bool) -> ControlLoss {
-        ControlLoss { count, cause: ControlLossCause::NoFrame, lasted: Duration::ZERO, over }
+        ControlLoss { count, cause: NotReached::NoFrame, lasted: Duration::ZERO, over }
     }
 
     #[test]
@@ -130,8 +132,8 @@ mod tests {
             functions: blocks.into(),
             ring_mismatches: Vec::new(),
         };
-        assert!(words(ControlLossCause::AskedFor(1), &machine, &[]).contains("Heartbeat"));
-        let missing = words(ControlLossCause::DevicesMissing, &machine, &["EL2008@3", "EL1008@4"]);
+        assert!(words(NotReached::AskedFor(1), &machine, &[]).contains("Heartbeat"));
+        let missing = words(NotReached::DevicesMissing, &machine, &["EL2008@3", "EL1008@4"]);
         assert!(missing.contains("EL2008@3") && missing.contains("EL1008@4"));
     }
 }

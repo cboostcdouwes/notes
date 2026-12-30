@@ -10,7 +10,7 @@ use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Signal<W> {
     pub name: String,
-    /// When given, the name of the kind the device must declare for the signal.
+    /// When given, the name of the kind of value the device must declare for the signal.
     pub kind: Option<String>,
     pub wiring: W,
 }
@@ -88,13 +88,20 @@ impl<'a, W> Binder<'a, W> {
             .collect()
     }
 
-    /// Declares the target of one entry. Every entry needs exactly one.
-    pub fn target(
-        &mut self,
-        entry: Entry<W>,
-        kind: TargetKind,
-        initial: Value,
-    ) -> Result<Local, String> {
+    /// Declares the target of one entry, which clients only read. Its kind is that of
+    /// `initial`. Every entry needs exactly one target.
+    pub fn input(&mut self, entry: Entry<W>, initial: Value) -> Result<Local, String> {
+        self.target(entry, false, initial)
+    }
+
+    /// Declares the target of one entry, which clients write: an output or an axis. Its kind
+    /// is that of `initial`. Every entry needs exactly one target.
+    pub fn output(&mut self, entry: Entry<W>, initial: Value) -> Result<Local, String> {
+        self.target(entry, true, initial)
+    }
+
+    fn target(&mut self, entry: Entry<W>, writable: bool, initial: Value) -> Result<Local, String> {
+        let kind = TargetKind::of(&initial);
         let signal = &self.signals[entry.index];
         if self.taken[entry.index] {
             return Err(entry.error("declared twice"));
@@ -112,6 +119,7 @@ impl<'a, W> Binder<'a, W> {
             TargetInfo {
                 name: signal.name.clone(),
                 kind,
+                writable,
                 origin: Origin::Wired,
                 device: Some(self.position),
                 features: Vec::new(),
@@ -127,13 +135,15 @@ impl<'a, W> Binder<'a, W> {
     /// Declares a further target of the device as a part of one it declared: named
     /// `<whole>.<part>` and described as belonging to it. For what a signal of the configuration
     /// brings with it beyond its own target, such as a sensor's grade of its measurement.
-    pub fn part_of(&mut self, whole: Local, part: &str, kind: TargetKind, initial: Value) -> Local {
+    /// `writable` says whether clients write it.
+    pub fn part_of(&mut self, whole: Local, part: &str, writable: bool, initial: Value) -> Local {
         let of = self.own[usize::from(whole)];
         let name = format!("{}.{part}", self.targets[usize::from(of)].name);
         self.declare(
             TargetInfo {
                 name,
-                kind,
+                kind: TargetKind::of(&initial),
+                writable,
                 origin: Origin::Wired,
                 device: Some(self.position),
                 features: Vec::new(),
@@ -166,7 +176,7 @@ impl<'a, W> Binder<'a, W> {
     }
 
     /// Declares a condition of the device as a whole: something it reports as going on, such as
-    /// a fault. Clients and functions read it as a digital input that is always known, true
+    /// a fault. Clients and functions read it as a level that is always known, true
     /// while it lasts, named after the device and `code`. `code` may name a piece of the device
     /// that has no target of its own, such as an axis nothing is wired to.
     pub fn condition(&mut self, code: &str) -> Local {
@@ -186,7 +196,8 @@ impl<'a, W> Binder<'a, W> {
         self.declare(
             TargetInfo {
                 name,
-                kind: TargetKind::DigitalIn,
+                kind: TargetKind::Digital,
+                writable: false,
                 origin: Origin::Virtual,
                 device: Some(self.position),
                 features: Vec::new(),
