@@ -705,6 +705,7 @@ fn a_stop_brakes_with_quick_stop_stays_powered_and_does_not_resume() {
     rig.sim.record();
     assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
     rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
+    rig.step();
     let quick_stops = rig
         .sim
         .recorded()
@@ -958,6 +959,7 @@ fn a_reset_without_a_fault_is_refused() {
 #[test]
 fn failed_exchanges_keep_the_readings_and_the_outputs_as_they_were() {
     let mut rig = homed();
+    rig.step();
     let carried = rig.sim.outputs(MODULE);
     let fresh = rig.reading(LIGHT[0]).fresh_at;
     rig.sim.set_failing(true);

@@ -1540,10 +1540,11 @@ An axis that has a setup in the file is not configured in code as well: the star
   the lights and the light lift take no hold; the sled does.
 - **A hold brakes the axis and keeps its move; a resume goes on to the same target.** A homing and a followed speed
   or torque cannot be held: a hold is refused there, as where nothing is under way.
-- **What an axis was told to do is kept in one place for every drive**
-  (`ethercat-devices-axis/src/commanded.rs`): which commands it takes now, what waits, its reference, a held move and
-  the deadlines. A driver makes only the steps of its drive's handshake, so both drives refuse a command for the
-  same reason, in the same order.
+- **An axis behaves the same on every CiA 402 drive** (`ethercat-devices-axis/src/axis.rs`): which commands it takes
+  now, the steps of the handshake with the drive, its reference, a held move, the power stage and the deadlines. What a
+  model does its own way is a table of values there (`Model`): how it brakes, its modes, units and highest values, and
+  the numbers of its homing methods. A model's own module holds that table, the objects written at the start, and its
+  part of the machine file.
 - **A followed speed or torque is held to no travel.** Only a move is checked against the axis's position
   limits. A machine whose axis has ends therefore leaves following out of the axis's features: PolyMX's
   three axes offer moves only, as in 0.0.5.
@@ -1571,7 +1572,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   until it is homed. It gets 10 s to switch its power stage on, because a drive that was just powered, or that
   searches its commutation, takes seconds. After that the stage stays off until the next `Enable`, so it does not
   come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
-  has no deadline. A stop the ECOMODUL does not slow down for is given up on in the same way after 1 s: the axis
+  has no deadline. A stop the axis does not slow down for is given up on in the same way after 1 s: the axis
   goes on reading `Moving`, with the condition, until it stands.
 - **While exchanges fail or control is lost, an axis takes only `Stop` and `Disable`**, from a client and from a function block, and
   the same one again is refused while the first waits. Nothing reaches the drive then. The first
@@ -1592,10 +1593,10 @@ An axis that has a setup in the file is not configured in code as well: the star
   driver declares and writes no torque limit.
 - **The bits that command motion reach a CiA 402 drive only while it shows Operation Enabled and its
   safe-torque-off input is not known to be open.** Those are the controlword's bits for a start, for a
-  setpoint that replaces at once, and for a halt. One function decides it, in the code the CiA 402 drivers
-  share (`with_motion` in `ethercat-devices-axis/src/cia402.rs`); a driver that cannot read that input keeps
-  the first half of the rule. While the input is open and the drive is not in a fault, the iX7NH's driver
-  sends Shutdown, so that the power stage is off when the safety circuit closes. The stage then stays off
+  setpoint that replaces at once, and for a halt. One function decides it for every drive (`controlword` in
+  `ethercat-devices-axis/src/axis.rs`); for a drive that does not report that input only the first half of the rule
+  holds. While the input is open and the drive is not in a fault, a drive that is on is sent
+  Shutdown, so that the power stage is off when the safety circuit closes. The stage then stays off
   until an `Enable`, and an `Enable` or a motion command given while the circuit is open is refused with the
   safe-torque-off reason. Both rest on a measurement on one iX7NH, which the manual does not state: with the
   input open, a halt holds the drive in its power state, and a drive that is still enabled when the input
@@ -1607,8 +1608,7 @@ An axis that has a setup in the file is not configured in code as well: the star
   on 2 of 14 resets of one period, and on every reset held for 200 ms. A drive that stays in its fault for
   as long as a step of a command may take has not taken the reset: the bit is cleared and the axis's
   condition `command_not_taken` is raised until the next reset or `Enable`. A second reset given while one
-  is under way is refused as busy. The rule is in the code both drivers share
-  (`ethercat-devices-axis/src/power.rs`). The sled's drive
+  is under way is refused as busy. The sled's drive
   needs the bit for one period of 10 ms only, by a measurement on the machine with one alarm, and takes no harm
   from a longer one.
 - **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as

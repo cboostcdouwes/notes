@@ -5,15 +5,11 @@
 
 #![forbid(unsafe_code)]
 
+mod axis;
 mod cia402;
-// Provisional name.
-mod commanded;
-mod given_up;
-// Provisional name.
-mod interface;
-// Provisional name.
+mod drive;
 mod limits;
-// Provisional name.
-mod power;
+mod objects;
+mod process_data;
 pub mod ecomodul;
 pub mod ix7nh;

@@ -2,7 +2,10 @@
 //! statusword, the controlword's commands, the bits both words have in every mode, and the
 //! modes of operation every drive has, the numbers of its homing methods.
 
-use ethercat_realtime::{HomingMethod, Side, SwitchReference};
+use ethercat_realtime::HomingMethod;
+use ethercat_realtime::Side::{self, Negative, Positive};
+use ethercat_realtime::SwitchReference::{IndexPulse, Passing};
+use std::ops::RangeInclusive;
 
 /// Controlword commands (CiA-402).
 pub(crate) const DISABLE_VOLTAGE: u16 = 0x00;
@@ -30,142 +33,120 @@ pub(crate) const HALT: u16 = 1 << 8;
 pub(crate) const PROFILE_POSITION: i8 = 1;
 pub(crate) const HOMING: i8 = 6;
 
-/// What CiA 402 adds to a homing method's number (0x6098) for the same method without the
-/// index pulse.
-const WITHOUT_INDEX_PULSE: i8 = 16;
+/// How a drive numbers its homing methods (0x6098), beside CiA 402's own [`METHODS`].
+#[derive(Debug)]
+pub(crate) struct HomingNumbers {
+    /// The drive's number for one of CiA 402's, where it has that method.
+    pub of_standard: fn(i8) -> Option<i8>,
+    /// Its numbers for driving into a stop, which the standard has no method for: into the
+    /// negative and the positive one with the index pulse, then without.
+    pub of_stops: [i8; 4],
+    /// The numbers of the methods that are the drive's own.
+    pub own: RangeInclusive<i8>,
+}
 
-/// CiA 402's number (0x6098) for a homing method, or `None` for one the standard has none for.
-pub(crate) fn homing_number(method: HomingMethod) -> Option<i8> {
-    use Side::{Negative, Positive};
-    let at_switch = |with_index_pulse: i8, reference: SwitchReference| match reference {
-        SwitchReference::IndexPulse(_) => with_index_pulse,
-        SwitchReference::Passing(_) => with_index_pulse + WITHOUT_INDEX_PULSE,
+const STOPS: [HomingMethod; 4] = [
+    HomingMethod::Stop { at: Negative, at_index_pulse: true },
+    HomingMethod::Stop { at: Positive, at_index_pulse: true },
+    HomingMethod::Stop { at: Negative, at_index_pulse: false },
+    HomingMethod::Stop { at: Positive, at_index_pulse: false },
+];
+
+const fn limit_switch(at: Side) -> HomingMethod {
+    HomingMethod::LimitSwitch { at, at_index_pulse: true }
+}
+
+const fn to_end(on_side: Side, side: Side) -> HomingMethod {
+    HomingMethod::HomeSwitchToEnd { on_side, reference: IndexPulse(side) }
+}
+
+const fn in_travel(search_towards: Side, stretch_end: Side, side: Side) -> HomingMethod {
+    HomingMethod::HomeSwitchInTravel { search_towards, stretch_end, reference: IndexPulse(side) }
+}
+
+/// CiA 402's homing methods at a switch with the index pulse, by their number from 1 on. The same
+/// methods without the index pulse are 16 further.
+const AT_A_SWITCH: [HomingMethod; 14] = [
+    limit_switch(Negative),
+    limit_switch(Positive),
+    to_end(Positive, Negative),
+    to_end(Positive, Positive),
+    to_end(Negative, Positive),
+    to_end(Negative, Negative),
+    in_travel(Positive, Negative, Negative),
+    // 8, 9, 12 and 13 are placed by the pattern of the others: see `refuse_unverified`.
+    in_travel(Positive, Negative, Positive),
+    in_travel(Positive, Positive, Negative),
+    in_travel(Positive, Positive, Positive),
+    in_travel(Negative, Positive, Positive),
+    in_travel(Negative, Positive, Negative),
+    in_travel(Negative, Negative, Positive),
+    in_travel(Negative, Negative, Negative),
+];
+
+fn without_index_pulse(method: HomingMethod) -> HomingMethod {
+    use HomingMethod::{HomeSwitchInTravel, HomeSwitchToEnd, LimitSwitch};
+    let passing = |reference| match reference {
+        IndexPulse(side) | Passing(side) => Passing(side),
     };
-    let side_of = |reference: SwitchReference| match reference {
-        SwitchReference::IndexPulse(side) | SwitchReference::Passing(side) => side,
-    };
-    Some(match method {
-        HomingMethod::Here => 35,
-        HomingMethod::IndexPulse { towards: Negative } => 33,
-        HomingMethod::IndexPulse { towards: Positive } => 34,
-        HomingMethod::LimitSwitch { at, at_index_pulse } => {
-            let with_index_pulse = match at {
-                Negative => 1,
-                Positive => 2,
-            };
-            match at_index_pulse {
-                true => with_index_pulse,
-                false => with_index_pulse + WITHOUT_INDEX_PULSE,
-            }
+    match method {
+        LimitSwitch { at, .. } => LimitSwitch { at, at_index_pulse: false },
+        HomeSwitchToEnd { on_side, reference } => HomeSwitchToEnd { on_side, reference: passing(reference) },
+        HomeSwitchInTravel { search_towards, stretch_end, reference } => {
+            HomeSwitchInTravel { search_towards, stretch_end, reference: passing(reference) }
         }
-        HomingMethod::HomeSwitchToEnd { on_side, reference } => {
-            let with_index_pulse = match (on_side, side_of(reference)) {
-                (Positive, Negative) => 3,
-                (Positive, Positive) => 4,
-                (Negative, Positive) => 5,
-                (Negative, Negative) => 6,
-            };
-            at_switch(with_index_pulse, reference)
-        }
-        HomingMethod::HomeSwitchInTravel {
-            search_towards,
-            stretch_end,
-            reference,
-        } => {
-            // 8, 9, 12 and 13 are placed by the pattern of the others: see `refuse_unverified`.
-            let with_index_pulse = match (search_towards, stretch_end, side_of(reference)) {
-                (Positive, Negative, Negative) => 7,
-                (Positive, Negative, Positive) => 8,
-                (Positive, Positive, Negative) => 9,
-                (Positive, Positive, Positive) => 10,
-                (Negative, Positive, Positive) => 11,
-                (Negative, Positive, Negative) => 12,
-                (Negative, Negative, Positive) => 13,
-                (Negative, Negative, Negative) => 14,
-            };
-            at_switch(with_index_pulse, reference)
-        }
-        HomingMethod::Stop { .. } | HomingMethod::DriveSpecific(_) => return None,
-    })
+        other => other,
+    }
+}
+
+/// CiA 402's homing methods with their numbers.
+fn standard_methods() -> impl Iterator<Item = (i8, HomingMethod)> {
+    let at_a_switch = (1..).zip(AT_A_SWITCH);
+    let without = (17..).zip(AT_A_SWITCH.map(without_index_pulse));
+    let others = [
+        (33, HomingMethod::IndexPulse { towards: Negative }),
+        (34, HomingMethod::IndexPulse { towards: Positive }),
+        (35, HomingMethod::Here),
+    ];
+    at_a_switch.chain(without).chain(others)
+}
+
+impl HomingNumbers {
+    /// Every method the drive has that has a name, with the drive's number.
+    fn named(&self) -> impl Iterator<Item = (i8, HomingMethod)> {
+        let standard = standard_methods().filter_map(|(number, method)| Some(((self.of_standard)(number)?, method)));
+        standard.chain(self.of_stops.into_iter().zip(STOPS))
+    }
+
+    /// The method the drive has under `number`: under its name where it has one.
+    pub fn method(&self, number: i8) -> HomingMethod {
+        let named = self.named().find(|(of, _)| *of == number);
+        named.map_or(HomingMethod::DriveSpecific(number), |(_, method)| method)
+    }
+
+    /// The drive's number for a method, or why it takes none.
+    pub fn number(&self, method: HomingMethod) -> Result<i8, String> {
+        refuse_unverified(method)?;
+        let number = match method {
+            HomingMethod::DriveSpecific(number) => Some(number).filter(|number| self.own.contains(number)),
+            method => self.named().find(|(_, named)| *named == method).map(|(number, _)| number),
+        };
+        number.ok_or_else(|| format!("{method:?} is no homing method the drive has"))
+    }
 }
 
 /// Refuses a homing method whose number is not certain. The iX7NH's and the ECOMODUL's manuals
 /// do not tell 8 from 9 nor 12 from 13, nor these without the index pulse: a wrong one leaves
 /// the reference at another point. Remove a method here once a drive has shown its reference.
-pub(crate) fn refuse_unverified(method: HomingMethod) -> Result<(), String> {
+fn refuse_unverified(method: HomingMethod) -> Result<(), String> {
     match method {
-        HomingMethod::HomeSwitchInTravel {
-            stretch_end,
-            reference: SwitchReference::IndexPulse(side) | SwitchReference::Passing(side),
-            ..
-        } if side != stretch_end => Err(format!(
-            "{method:?}: its number is not verified on a drive, see `refuse_unverified`"
-        )),
+        HomingMethod::HomeSwitchInTravel { stretch_end, reference: IndexPulse(side) | Passing(side), .. }
+            if side != stretch_end =>
+        {
+            Err(format!("{method:?}: its number is not verified on a drive, see `refuse_unverified`"))
+        }
         _ => Ok(()),
     }
-}
-
-/// Whether a homing method drives the axis into a mechanical stop, which a drive then has to
-/// be told how to notice.
-pub(crate) fn drives_into_a_stop(method: HomingMethod) -> bool {
-    matches!(method, HomingMethod::Stop { .. })
-}
-
-/// The method a drive has under `number`: the named method that `number_of` gives this number,
-/// or the number as a method of the drive's own where no named one has it.
-pub(crate) fn method_numbered(number: i8, number_of: impl Fn(HomingMethod) -> Option<i8>) -> HomingMethod {
-    let mut named = named_homing_methods().into_iter();
-    named
-        .find(|method| number_of(*method) == Some(number))
-        .unwrap_or(HomingMethod::DriveSpecific(number))
-}
-
-/// A method under its name: one stated by a number of the drive that a named method has is
-/// that method. What a method needs is decided from this.
-pub(crate) fn by_its_name(method: HomingMethod, number_of: impl Fn(HomingMethod) -> Option<i8>) -> HomingMethod {
-    match method {
-        HomingMethod::DriveSpecific(number) => method_numbered(number, number_of),
-        named => named,
-    }
-}
-
-/// Every homing method that has a name.
-pub(crate) fn named_homing_methods() -> Vec<HomingMethod> {
-    const SIDES: [Side; 2] = [Side::Negative, Side::Positive];
-    let mut methods = vec![HomingMethod::Here];
-    for side in SIDES {
-        methods.push(HomingMethod::IndexPulse { towards: side });
-        for at_index_pulse in [true, false] {
-            methods.push(HomingMethod::LimitSwitch {
-                at: side,
-                at_index_pulse,
-            });
-            methods.push(HomingMethod::Stop {
-                at: side,
-                at_index_pulse,
-            });
-        }
-        for reference_side in SIDES {
-            let references = [
-                SwitchReference::IndexPulse(reference_side),
-                SwitchReference::Passing(reference_side),
-            ];
-            for reference in references {
-                methods.push(HomingMethod::HomeSwitchToEnd {
-                    on_side: side,
-                    reference,
-                });
-                for stretch_end in SIDES {
-                    methods.push(HomingMethod::HomeSwitchInTravel {
-                        search_towards: side,
-                        stretch_end,
-                        reference,
-                    });
-                }
-            }
-        }
-    }
-    methods
 }
 
 /// The CiA-402 state an axis reports in its statusword.
@@ -216,126 +197,32 @@ pub(crate) fn towards_operation(state: DriveState) -> Option<u16> {
     }
 }
 
-/// The controlword bits that command motion: a start, a setpoint that replaces at once, a halt.
-const MOTION: u16 = START | CHANGE_IMMEDIATELY | HALT;
-
-/// `command`, a word that walks or holds the power states, with the `motion` bits where the
-/// drive shows Operation Enabled and its safe-torque-off input is not known to be open, and
-/// with none of them otherwise. A driver that cannot read the input gives `None` for it.
-///
-/// The bits mean something only in Operation Enabled, and the drives' manuals define the power
-/// commands without them. With its safe-torque-off input open an iX7NH does act on one outside
-/// its meaning: Halt keeps the drive in the power state it is in, against Shutdown too. That is
-/// measured on one drive and not in its manual; `ix7nh::sim` names the record.
-pub(crate) fn with_motion(
-    command: u16,
-    motion: u16,
-    state: Option<DriveState>,
-    safe_torque_off: Option<bool>,
-) -> u16 {
-    match state {
-        Some(DriveState::OperationEnabled) if safe_torque_off != Some(true) => {
-            command | (motion & MOTION)
-        }
-        _ => command & !MOTION,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const EVERY_STATE: [DriveState; 8] = [
-        DriveState::NotReadyToSwitchOn,
-        DriveState::SwitchOnDisabled,
-        DriveState::ReadyToSwitchOn,
-        DriveState::SwitchedOn,
-        DriveState::OperationEnabled,
-        DriveState::QuickStopActive,
-        DriveState::FaultReactionActive,
-        DriveState::Fault,
-    ];
-
-    /// A safe-torque-off input that is closed, and one the driver cannot read.
-    const NOT_OPEN: [Option<bool>; 2] = [Some(false), None];
-    const EVERY_MOTION: [u16; 3] = [START, START | CHANGE_IMMEDIATELY, HALT];
-
-    #[test]
-    fn the_bits_that_command_motion_are_sent_only_in_operation_enabled() {
-        for (motion, safe_torque_off) in EVERY_MOTION.into_iter().flat_map(|motion| NOT_OPEN.map(|input| (motion, input))) {
-            for state in EVERY_STATE.map(Some).into_iter().chain([None]) {
-                let walk = state.and_then(towards_operation).unwrap_or(SHUTDOWN);
-                let sent = with_motion(walk, motion, state, safe_torque_off);
-                let expected = match state {
-                    Some(DriveState::OperationEnabled) => walk | motion,
-                    _ => walk,
-                };
-                assert_eq!(sent, expected, "{motion:#06x} in {state:?}, {safe_torque_off:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn no_bit_that_commands_motion_is_sent_while_the_safe_torque_off_input_is_open() {
-        for motion in EVERY_MOTION {
-            for state in EVERY_STATE.map(Some).into_iter().chain([None]) {
-                for command in [SHUTDOWN, ENABLE_OPERATION] {
-                    let sent = with_motion(command | motion, motion, state, Some(true));
-                    assert_eq!(sent, command, "{motion:#06x} in {state:?}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_fault_reset_is_sent_in_any_state_beside_the_motion_bits() {
-        for (state, safe_torque_off) in EVERY_STATE.into_iter().flat_map(|state| [Some(true), Some(false), None].map(|input| (state, input))) {
-            let sent = with_motion(DISABLE_VOLTAGE | FAULT_RESET, HALT, Some(state), safe_torque_off);
-            assert_eq!(sent & FAULT_RESET, FAULT_RESET, "{state:?}, {safe_torque_off:?}");
-        }
-    }
+    const STANDARD: HomingNumbers = HomingNumbers { of_standard: Some, of_stops: [-1, -2, -3, -4], own: -6..=-1 };
 
     #[test]
     fn a_homing_method_whose_number_is_not_verified_is_refused() {
-        let refused = |method: &HomingMethod| refuse_unverified(*method).is_err();
-        let methods = named_homing_methods().into_iter().filter(refused);
-        let mut numbers: Vec<i8> = methods.filter_map(homing_number).collect();
-        numbers.sort();
-        assert_eq!(numbers, [8, 9, 12, 13, 24, 25, 28, 29]);
+        let refused = STANDARD.named().filter(|(_, method)| STANDARD.number(*method).is_err());
+        assert_eq!(refused.map(|(number, _)| number).collect::<Vec<_>>(), [8, 9, 12, 13, 24, 25, 28, 29]);
     }
 
     #[test]
-    fn every_kind_of_homing_method_but_a_drives_own_is_among_the_named_ones() {
-        let mut kinds = Vec::new();
-        for method in named_homing_methods() {
-            let kind = std::mem::discriminant(&method);
-            if !kinds.contains(&kind) {
-                kinds.push(kind);
-            }
+    fn a_method_has_one_number_and_a_number_one_method() {
+        let named: Vec<_> = STANDARD.named().collect();
+        for (at, (number, method)) in named.iter().enumerate() {
+            assert!(named[..at].iter().all(|(other, of)| other != number && of != method), "{number}");
         }
-        let a_drives_own = std::mem::discriminant(&HomingMethod::DriveSpecific(0));
-        assert!(!kinds.contains(&a_drives_own));
-        assert_eq!(kinds.len() + 1, HomingMethod::KINDS);
     }
 
     #[test]
-    fn a_number_that_a_named_method_has_reads_back_as_that_method() {
-        let standard = |method| homing_number(method);
-        let on_a_limit_switch = HomingMethod::LimitSwitch {
-            at: Side::Negative,
-            at_index_pulse: true,
-        };
-        let number = homing_number(on_a_limit_switch).unwrap();
-        assert_eq!(method_numbered(number, standard), on_a_limit_switch);
-        assert_eq!(by_its_name(HomingMethod::DriveSpecific(number), standard), on_a_limit_switch);
-        assert_eq!(method_numbered(-99, standard), HomingMethod::DriveSpecific(-99));
-    }
-
-    #[test]
-    fn no_two_homing_methods_have_the_same_number() {
-        let numbers: Vec<i8> = named_homing_methods().into_iter().filter_map(homing_number).collect();
-        for (at, number) in numbers.iter().enumerate() {
-            assert!(!numbers[..at].contains(number), "{number} twice");
+    fn a_drives_own_method_is_one_of_its_own_numbers() {
+        assert_eq!(STANDARD.method(-6), HomingMethod::DriveSpecific(-6));
+        assert_eq!(STANDARD.number(HomingMethod::DriveSpecific(-6)), Ok(-6));
+        for lacked in [-7, 35] {
+            assert!(STANDARD.number(HomingMethod::DriveSpecific(lacked)).is_err(), "{lacked}");
         }
     }
 

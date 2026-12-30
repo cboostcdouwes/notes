@@ -106,6 +106,13 @@ its comparison go once the simulated and the real ring no longer need comparing.
 | **The simulated drives use the shared object dictionary** | The CoE module and the simulated CiA 402 drive were built apart, so together they still had two dictionaries, two sets of typed reads and writes, and two checks of a mapping | −89 / 0 | A mapping can no longer be changed after PRE-OP in the simulation, as on a device | `axis-coe` | 7 |
 | **0.0.5's interface in a crate of its own** | PolyMX's own Rust 2 476 → 28 lines; the crate has 2 447. It can be reviewed by its tests and the call map, and deleted whole once 0.0.5's clients are gone | 0 / 0 | One crate more. Not in all-10 | `crate-of-0.0.5` | 23 |
 
+**Requirement from the user (2026-12-30), on "A level is inverted or not":** custom conversions stay possible, "as for instance the light bars may need a
+calibration curve and a mapping for 0->100%, 1000->35%". Neither the draft nor `core-levels` can do this for a number: a scale is a ratio without an
+offset, and only a level takes a conversion the machine writes. In place of the idea, on the user's word a prototype
+of one `Conversion<T>` for levels (`bool`) and numbers (`f64`): `Inverted`, `Scale`, `Points` (straight between points, only rising or only falling), or one the
+machine writes. An axis takes only a `Scale`, because with a curve one speed would be another motor speed at each position. In the light bars' example
+0 to 1000 is the number sent to the terminal. It is built on the draft once "One kind of number" is merged.
+
 ### Maybe
 
 | Idea | Lines | Why only maybe | Copy |

@@ -11,7 +11,7 @@
 - [x] Decided (user, 2026-12-30): record the drives' images and commands for the [check of the one axis state machine](split-architecture.simplifications.md)
 - [ ] Choose from the [libraries for the draft](split-architecture.libraries.md) (2026-12-30): two worth taking, about 100 lines
 - [x] First test of the draft on the machine (2026-12-30; [log](machine-test-2026-12-30/)); its nine points worked off, see the rounds file's end
-- [ ] Second test on the machine (2026-12-30, [logs](machine-test-2026-12-30-second-test/), results at the rounds file's end); left: a drive's supply off and on, a distance sensor covered and unplugged
+- [ ] Second test on the machine (2026-12-30, [logs](machine-test-2026-12-30-second-test/), results at the rounds file's end); left: a drive's supply off and on
 - [x] The new end of homing tried on the machine (2026-12-30): 143 of 143 moves taken, the bit cleared 9 times; logs and recordings in [the second test](machine-test-2026-12-30-second-test/)
 - [ ] After the refactor's pull requests, in one of its own (user, 2026-12-30): `zero_speed_um_s` 2000 in place of 100 in 0.0.5's `light-lift.toml` (tried on the machine, 2026-12-30: 9.4 s from 40 mm, was 23.6 s by calculation)
 - [ ] Decide: 0.0.5 has the same fault without a deadline, the first move after a homing never starts (8 of 64 with its order of commands, 2026-12-30); repair it there, or leave it to the new server
@@ -19,16 +19,23 @@
 - [x] The panel gives several commands in one group (2026-12-30, **Together**)
 - [x] A test run with the bus recorder on, with a hold and a resume of the sled (2026-12-30, [recording](machine-test-2026-12-30-second-test/recordings/)); copy the longer one after the last machine test
 - [x] Port the prototype of the one axis state machine to the current draft (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
+- [x] The shared axis driver merged into the draft (2026-12-30), with tests added for the rules that lost theirs with the old drivers
+- [ ] Third machine test (2026-12-30, run by the session on the abstractions, [scripts](machine-test-2026-12-30-third-test/steps/)): the shared axis driver moves the machine for the first time; the present version ready to go back to
+- [ ] Conversions a machine writes itself and a scale by points, on top of "One kind of number" and before "Machine file read directly" (user, 2026-12-30; built by the session that wrote the simplifications)
 - [x] Replay the machine's recording with the ported axis driver (2026-12-30, [result](split-architecture.simplifications.md))
 - [x] Port the new end of homing to the shared axis driver (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
 - [x] Replay the longer recording with the shared axis driver (2026-12-30: same images in the same order, [result](split-architecture.simplifications.md))
-- [ ] `no_output_leaves_its_start_value_after_a_loss_of_control_without_a_command` (`ethercat-machine-file/tests/control_lost.rs`) fails now and then: a command just before a device loses its supply is answered after 500 ms, when control is lost, and the test looks after 3 periods. The server is right; let the test wait until every command has its outcome
-- [ ] User, with the split session: decide per idea what it changes in `machine.proto` and `ethercat-port` ([table](split-architecture.simplifications.md)), before it is merged; "Machine file read directly" is accepted (2026-12-30)
-- [ ] User: approve or reject the [changes made in the two interfaces](interface-changes.md) since 2026-12-24; N1 to N12 were not put to them before
+- [x] `no_output_leaves_its_start_value_after_a_loss_of_control_without_a_command` (`ethercat-machine-file/tests/control_lost.rs`) fails now and then: a command just before a device loses its supply is answered after 500 ms, when control is lost, and the test looks after 3 periods. The server is right; let the test wait until every command has its outcome (done 2026-12-30)
+- [x] User, with the split session: decide per idea what it changes in `machine.proto` and `ethercat-port` ([table](split-architecture.simplifications.md)), before it is merged; "Machine file read directly" is accepted (2026-12-30)
+- [x] User: the messages of the single `Outcome` and the sentence per refusal in the port are accepted (2026-12-30)
+- [ ] User: decide N7 (`bus.in_control` as a number with the cause, `State.control_loss` gone) and N10 (no `#[non_exhaustive]` on the port's enums, the lists gone)
+- [ ] Build what was decided on the interfaces: N3 out, N9's three functions to `ethercat-server`, a comment on `Follow` that tells when no change is missed
+- [x] User: the [changes made in the two interfaces](interface-changes.md) since 2026-12-24 are decided but for N7 and N10 (2026-12-30)
 - [ ] Simulated ECOMODUL: keep Homing Attained high for some periods after the mode change, as the drive does, with a test that a move is taken in that time
 - [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30, after the machine test
 - [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 (the recorder as decided there); conditions in the [report](split-architecture.simplifications.md)
 - [ ] Recorder: put the recording of the drives and its replay in a third pull request of their own; remove the recording of the ring and its comparison once the simulated and the real ring no longer need comparing
+- [ ] Conversion of a number with an offset or a calibration curve, for the light bars (user, 2026-12-30); prototype of one `Conversion<T>` in a scratch copy once "One kind of number" is merged ([report](split-architecture.simplifications.md))
 - [ ] User: decide on the sections "Found last", "Maybe" and "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
@@ -201,10 +208,12 @@
 - [x] The draft logs through `tracing`, filtered by `RUST_LOG` (you, 2026-12-30)
 - [x] Proper logging for the refactor (you, 2026-12-28): conditions, axis states, outputs, what function blocks state, and commands (2026-12-30)
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
-- [ ] At the rig: try `ILR1040-smart-sensor-profile` on one port beside the present decoder
+- [x] `ILR1040-smart-sensor-profile` tried on the bytes of the machine's three sensors (2026-12-30, end of the [rounds file](device-support-growth.rounds.md))
+- [ ] One ILR1040 model in millimeters, on the generic profile driver, with the `quality` added (user, 2026-12-30); being built
+- [x] The distance sensors covered while their bytes were read (2026-12-30): too near and no measurement decoded right, too far not seen
 - [ ] Review: extra gRPC services and the whole 0.0.5 layer, with the draft ([as built](first-step-call-map.proposal.md#8-as-built-2026-12-29))
 - [x] Which `io.proto` the 0.0.5 layer serves: that of `deploy/test-machine` (you, 2026-12-29)
-- [ ] 0.0.5 layer: run with a client on a real ring
+- [ ] 0.0.5 layer: its own Python client gives commands on the machine (every call that only reads works there, 2026-12-30)
 - [x] The 0.0.5 layer: all services (2026-12-29)
 - [x] First step: a temporary stub for `Supervision` in the 0.0.5 layer; its machine file kept by hand (2026-12-29)
 - [x] The walk-through's three builds are in: 1005 passed, 0 failed, 1 ignored (2026-12-29)
@@ -231,7 +240,7 @@
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
 - [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
-- [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003)
+- [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003); the machine's sensors give the draft's (2026-12-30)
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
 - [x] An axis whose stop was not taken accepts a disable, also where disables are refused while moving (built with the fallback, 2026-12-30)
 - [x] The 0.0.5 layer ends its sessions when control is lost (2026-12-30)

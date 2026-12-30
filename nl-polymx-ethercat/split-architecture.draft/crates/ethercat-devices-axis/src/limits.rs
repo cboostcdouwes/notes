@@ -9,12 +9,9 @@ fn whole<T: TryFrom<i64>>(bound: f64) -> Option<T> {
     T::try_from(bound as i64).ok().filter(|_| bound.fract() == 0.0)
 }
 
-/// The travel limits as a drive takes them, in the axis's `unit`, or `None` for an axis without
+/// The travel limits as a drive takes them, or `None` for an axis without
 /// any: one whose position limits the machine did not state.
-pub(crate) fn travel(
-    limits: &[(Quantity, Limits)],
-    unit: &str,
-) -> Result<Option<(i32, i32)>, String> {
+pub(crate) fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>, String> {
     let stated = limits.iter().find(|(quantity, _)| *quantity == Quantity::Position);
     let (min, max) = match stated.map(|(_, limits)| (limits.min, limits.max)) {
         None | Some((None, None)) => return Ok(None),
@@ -24,7 +21,7 @@ pub(crate) fn travel(
     match (whole::<i32>(min), whole::<i32>(max)) {
         (Some(min), Some(max)) if min < max => Ok(Some((min, max))),
         _ => Err(format!(
-            "position limits {min}..={max} {unit} must be two 32-bit positions, the lower first"
+            "position limits {min}..={max} must be two 32-bit positions, the lower first"
         )),
     }
 }
@@ -77,14 +74,14 @@ mod tests {
 
     #[test]
     fn an_axis_whose_position_limits_the_machine_did_not_state_has_no_travel_limits() {
-        assert_eq!(travel(&[], "inc"), Ok(None));
-        assert_eq!(travel(&stated(Quantity::Position, None, None), "inc"), Ok(None));
-        assert_eq!(travel(&stated(Quantity::Speed, Some(1.0), Some(9.0)), "inc"), Ok(None));
+        assert_eq!(travel(&[]), Ok(None));
+        assert_eq!(travel(&stated(Quantity::Position, None, None)), Ok(None));
+        assert_eq!(travel(&stated(Quantity::Speed, Some(1.0), Some(9.0))), Ok(None));
     }
 
     #[test]
     fn travel_limits_are_two_32_bit_positions_the_lower_first() {
-        let travel = |min, max| travel(&stated(Quantity::Position, min, max), "inc");
+        let travel = |min, max| travel(&stated(Quantity::Position, min, max));
         assert_eq!(travel(Some(-5.0), Some(9.0)), Ok(Some((-5, 9))));
         assert!(travel(Some(9.0), Some(-5.0)).is_err());
         assert!(travel(Some(9.0), Some(9.0)).is_err());
@@ -93,8 +90,8 @@ mod tests {
 
     #[test]
     fn a_position_limit_on_one_side_only_is_refused() {
-        assert!(travel(&stated(Quantity::Position, Some(0.0), None), "inc").is_err());
-        assert!(travel(&stated(Quantity::Position, None, Some(0.0)), "inc").is_err());
+        assert!(travel(&stated(Quantity::Position, Some(0.0), None)).is_err());
+        assert!(travel(&stated(Quantity::Position, None, Some(0.0))).is_err());
     }
 
     #[test]

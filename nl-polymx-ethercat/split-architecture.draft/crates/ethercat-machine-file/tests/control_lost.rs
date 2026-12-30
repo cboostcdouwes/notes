@@ -539,15 +539,14 @@ proptest! {
         for _ in 0..3 {
             lamp.step(&mut rig)?;
         }
+        // Every command gets its one outcome; the rig refuses a second. One given just before a
+        // device was lost waits for it until control is lost, and is in control until then.
+        let unanswered = |rig: &Rig, lamp: &Lamp| lamp.commands.iter().any(|(id, _)| rig.outcome(*id).is_none());
         let mut waited = 0;
-        while rig.reading(IN_CONTROL).value == OFF {
+        while rig.reading(IN_CONTROL).value == OFF || unanswered(&rig, &lamp) {
             lamp.step(&mut rig)?;
             waited += 1;
-            prop_assert!(waited < SET_UP_WITHIN, "not in control again");
-        }
-        // Every command has its one outcome; the rig refuses a second.
-        for (id, _) in &lamp.commands {
-            prop_assert!(rig.outcome(*id).is_some());
+            prop_assert!(waited < SET_UP_WITHIN, "not in control again, or a command without an outcome");
         }
     }
 }

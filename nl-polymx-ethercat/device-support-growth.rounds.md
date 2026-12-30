@@ -3711,3 +3711,63 @@ the user before it is built, also where an approved simplification needs one.
   of the one axis state machine.
 - "Make the overview.", of every change in the two since the interface was accepted: [`interface-changes.md`](interface-changes.md).
 - "I think the speed change of the lights would come in a separate PR after the refactor PRs."
+
+**The shared axis driver merged into the draft (2026-12-30).** The patch of the session that wrote the simplifications, checked in a copy first. Its suite: 1157 passed. Both recordings of the
+machine: every command gets the same answer, the lights are sent the same, the sled the same in the same order with 286 of 881 changes one period earlier. Deliberate faults in the new code showed that
+rules had lost their only test with the old drivers' own tests: 14 of the first 28 were not found, among them the numbers of the homing methods, a stop the drive does not take, and a homing error left from the
+run before. Tests are added for them, and for five more found the same way, such as that a move ends only within its window. Of 38 faults 37 are found now; the
+last changes nothing but how long a homing error in the first period takes to show.
+The test of a loss of control that failed now and then waits until every command has its outcome. `machine.proto` and `ethercat-port` are not changed.
+Suite of the draft: 1175 passed, 0 failed, 4 ignored.
+**Changed for clients:** the sled no longer has the condition `halt_unconfirmed`, raised when a stop had not ended after 1 s. Now, as on the lights, a stop after which the axis does not get slower for
+1 s raises `command_not_taken`, and the axis has to be homed again.
+
+**The user on the changes the simplifications make in the two interfaces (2026-12-30):**
+- "Refusals and states carry their own words": the advice was to take the single `Outcome` and `DeviceReply` and to keep the enums. "Accepted."
+- "Conditions and codes as numbers with names": "Accepted."
+- `wait_at_most` out of the port, the front end times that wait itself: "Accepted."
+- One record per target, with `TargetInfo::new` left out of the port: "Accepted, but put the function in the port if the TargetInfo definition would get smeared out otherwise." It would: the server's code writes
+  the whole struct in nine places, six of them in the realtime crate, so the function goes in the port.
+- On the conversion of an axis's refusal to a `Reason`: "This seems like a single line of `thiserror`: `#[from]`". It is, once both enums are `thiserror` errors with a sentence per value; today neither is.
+- "One kind of number": "accepted, as long as the integer precision is respected for device counts in all cases". A decimal holds every 32-bit whole number exactly. The copy does not meet the condition yet: it rounds 40.5
+  silently for a target that takes whole numbers, and it casts a fault code above 2147483647 to a negative number.
+- Which of N1 to N12 in [`interface-changes.md`](interface-changes.md) are rejected: not answered yet, but for N4.
+
+**The ILR1040 on the machine (2026-12-30; the user: "Can the new ILR driver be tested on the machine?").** Read through the running server, without a restart: the terminal's input objects 0x6000, 0x6010 and 0x6020,
+40 samples per port, all three sensors with something in range.
+- The two models set a port up the same and differ in the decoding alone, so `ILR1040-smart-sensor-profile` can be judged on bytes read this way. Its decoding ran over the 120 samples in a copy.
+- The last octets were `fd 0c`, `fd 0c`, `fd 08`: the scale octet is -3, the switching signals are low, the quality is 3, 3 and 2. The manual's page 5 says the same ([review](split-architecture.review.md)).
+- The running model reads 1718, 1464 and 1694, the new one 1.718, 1.464 and 1.694 on the same samples.
+- The new model has no `quality`, which 0.0.5's `GetDistance` answers with. On PolyMX it cannot replace the present one as it is.
+- The terminal's 0x9000 block gives vendor 1062 and device 8019003 for all three sensors, the numbers in the draft; the manual's 1/1121043 are not those of the fitted sensors.
+- Then the user held an object under each sensor ("I can go put a reflective object under the sensor, just start a watch for it."), every change of the bytes recorded
+  ([recording](machine-test-2026-12-30-second-test/distance-sensors-covered.txt): time, port, octets, port status):
+  - Both models decode the same distance from every sample, and none from the 24 without one.
+  - 23 times "no measurement data" (`7ffffffc`), on all three sensors, at the object's edge.
+  - "Too near" (`80000008`) once, on port 2, for 2.2 s after 13, 12, 11 and 10 mm: the new model raises `below_range`, the present one gives no distance and no reason.
+  - Five times, for 34 to 71 ms, a distance beyond anything under the sensor: 1605, 1833 and 1849 on port 1 with 1464 behind the object, 2443 on port 0, 2639 on port 2. Four had quality 0, the 1833 had quality 2.
+  - Not seen: "too far", and a sensor unplugged.
+
+**The user on the interfaces, second part (2026-12-30):** "Outcome accepted, and make one ILR1040 driver in millimeters. I will not pull the plug, the hardware is considered fixed and will not change for now."
+- The messages of the single `Outcome`, with `Rejection.explanation` and `Rejection.command`: "This seems right for now."
+- A sentence per refusal in the port, so that `#[from]` works: "yes".
+- "N3 is rejected, it's unnecessary and adds bloat."
+- N7: ""a loss shorter than a reader's interval goes unseen" any client can set a zero interval, so not a reason. Can the two be unified? Maybe the watch function should go back to being two separate functions so
+  that this misunderstanding cannot happen again. Or make a good doc comment." The reader meant was the log's own task, which looks at the published state now and then instead of following the target.
+  The overview was wrong too: the 0.0.5 layer follows `bus.in_control` at every change and does not use `State.control_loss`. Proposed, not decided: `bus.in_control` becomes a number with names, 0 for in
+  control and else the cause, and `State.control_loss` goes. One `Follow` with a better comment, as it was joined at the user's request of 2026-12-23.
+- N10: "explain". Found on the way: the lists exist because the port's enums are `#[non_exhaustive]`, which keeps the compiler from telling a forgotten conversion. Proposed, not decided: without that attribute the
+  compiler finds it, and the lists go.
+- "The rest is accepted as suggested including the N9 move."
+- One ILR1040 driver: "Do it. Is that an extension over the generic driver?" It is: the generic profile driver, with the quality and millimeters added.
+- Through the session on the abstractions: "No hardware changes will be made, including unplugging. The current hardware is considered frozen."
+
+**0.0.5's own Python client against the new server on the machine (2026-12-30, 16:25 UTC, safety circuit open, reading only).** The client of `deploy/test-machine`, from the development PC: 68 signals, the
+distances, sled, lift, safety blocks and stop, bus status, the diagnostics of all 12 devices and six streams answer. `faults()` is refused, as the new server keeps no history of faults. No commands were given.
+The bus in the 2.5 h since the start: 0 failed exchanges, 0 overruns, the longest cycle 104 us of 10 ms in the last second.
+
+**The third machine test goes to the session on the abstractions (the user, 2026-12-30):** "Run the tests in this session, I will continue working on the interface in the main session." Through that session also: "Yes,
+replace the running server with the new version. Do all tests, the freeze is only for the machine." and "The safety circuit can be opened by disabling SafetyEthercatSafe". Handed over with the state, the
+package with the shared axis driver and the [scripts](machine-test-2026-12-30-third-test/steps/), tried on the simulated machine but for killing the server and switching a supply.
+**Custom conversions (the user, through the session that wrote the simplifications):** "the light bars may need a calibration curve and a mapping for 0->100%, 1000->35%". That session builds them on top of "One kind of
+number", before "Machine file read directly", so that the scale's keys in the file change once. "A level is inverted or not" is not merged.

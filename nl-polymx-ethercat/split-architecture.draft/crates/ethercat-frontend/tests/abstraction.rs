@@ -371,16 +371,16 @@ async fn what_an_abstractions_own_check_refuses_is_not_given() {
 #[tokio::test]
 async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone() {
     let (mut operator, cycle, sim) = homed().await;
-    // The second light is on a move of its own, given to it directly.
+    // The second light homes by itself, and takes no move for as long as it does.
     let second = operator.light[1];
-    assert_eq!(operator.outcome(second, move_to(60_000)).await, Outcome::Applied);
-    operator.shows(&[AxisState::Moving]).await;
+    assert_eq!(operator.outcome(second, AxisCommand::Home).await, Outcome::Applied);
+    operator.shows(&[AxisState::Homing]).await;
     let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
     assert_eq!(operator.lifts(move_to(200_000)).await, busy);
+    // Its homing was not stopped: it has its reference again.
     operator.shows(&[AxisState::Idle]).await;
     let stopped_at = position(&sim, 1);
     assert!((1..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
-    assert_eq!(position(&sim, 2), 60_000);
     stop(cycle);
 }
 

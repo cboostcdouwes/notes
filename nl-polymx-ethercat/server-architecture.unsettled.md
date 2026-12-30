@@ -75,7 +75,7 @@ Nothing open.
 
 ### Where the two drivers differ through the interface
 
-- Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`. The iX7NH's own: `halt_unconfirmed`.
+- Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`.
 - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
 - The iX7NH needs a position window and a zero search speed; the ECOMODUL needs a homing acceleration and
   has no position window.
@@ -125,8 +125,13 @@ declares.
   pulse. Neither drive manual tells them apart; the draft places them by the pattern of 7, 10, 11 and 14. The
   start refuses them (`refuse_unverified` in `ethercat-devices-axis/src/cia402.rs`) until a drive has shown
   where its reference is.
-- Failed homing: whether the drive clears its homing error when the next run starts. The iX7NH driver waits up
-  to a second for that; the ECOMODUL driver takes an error left from the last run as a new one.
+- Failed homing: whether the drive clears its homing error when the next run starts. The axis waits up to a second for
+  that.
+- The code the two drives share (`ethercat-devices-axis/src/axis.rs`, 2026-12-30) has not moved the machine yet. On the two
+  recordings of the machine it answers every command as the drivers before it did. The lights are sent the same; the sled is sent the
+  same in the same order, about a third of it one period earlier. First slowly, with the version now on the machine ready to go back to.
+- No recording holds a followed speed or torque, a drive's supply off and on, or the safety circuit opened in a move. None of
+  these was tried with 0.0.5 either (you, 2026-12-30: no reason to wait with the shared code).
 - iX7NH: that Fault Reaction Active is rightly counted as a fault. No test states it.
 
 ### From the review's fixes (2026-12-29), for your decision
@@ -139,13 +144,13 @@ declares.
 
 ## 4. IO-Link and measurements
 
-- **To try on the rig** (you, 2026-12-28): the model `ILR1040-smart-sensor-profile` on one port beside the
-  present decoder on the others; its doc comment says what to compare. The present decoder, carried over
-  from 0.0.5, reads every value as a distance, so the range conditions built for profile sensors add nothing
-  on PolyMX until the profile is confirmed.
-- **Not verified**: anything but the six-octet input mapping on a master; that the ILR1040's process data has
-  the shape of the smart sensor profile's 48-bit layout (its description file was not found); the profile's
-  substitute values on any real sensor.
+- **Tried on the machine** (2026-12-30): the ILR1040's six octets have the layout of the model `ILR1040-smart-sensor-profile`, with
+  the scale octet -3, as its manual says. The present decoder, carried over from 0.0.5, gives the count alone, in mm.
+- **Decided, being built** (you, 2026-12-30): one ILR1040 model in millimeters, on the generic profile driver, with the sensor's
+  `quality` added, which 0.0.5's `GetDistance` answers with.
+- **Seen on the machine**: at an object's edge the ILR1040 gives, for 34 to 71 ms, distances beyond anything under it, mostly but
+  not always with quality 0.
+- **Not verified**: the value the ILR1040 sends when something is too far; any input mapping on a master but the six-octet one.
 - **Not built**: a device's events on the EL6224.
   - The master sets Device Diag (0xF101:0D) when a new message is in its diagnosis history (0x10F3).
     The bit is in a TxPDO the draft does not assign. A message is read by SDO and acknowledged by an SDO

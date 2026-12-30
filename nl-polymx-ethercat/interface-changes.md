@@ -9,6 +9,9 @@ Quotes are your words, from [`device-support-growth.rounds.md`](device-support-g
 
 ## Not put to you before they were built
 
+Your decisions (2026-12-30): N3 and N4 go; N7 and N10 are open; the others are accepted, N9 with the functions that one crate alone uses moved there
+(`cycle_times`, `not_answering`, `is_condition` to `ethercat-server`).
+
 | Nr | Interface | Change | Reason | Without it |
 |---|---|---|---|---|
 | N1 | both | `Description.simulated` | The panel shows that no real machine is behind it | You, afterwards: "I suppose it's alright" |
@@ -17,7 +20,7 @@ Quotes are your words, from [`device-support-growth.rounds.md`](device-support-g
 | N4 | port | `Updates::wait_at_most`, with the enum `Waited` | Review finding: a command that waits for room in the full queue waited longer than `queue_wait` when the cycle published nothing | The front end times its own wait with tokio's timer; the port needs nothing. The simplification "A call has an answer, a follow has readings" does it so |
 | N5 | port | `Update.events` ends at the events reported when the update was taken. No new name | Review finding: a client that starts to follow could get an older value after the present one | The fault comes back |
 | N6 | port | `WakesWhenDropped` | Review finding: the mailbox thread could sleep on after its last user was gone | The fault comes back, unless the thread looks by itself every few ms |
-| N7 | port | `State.control_loss`, with the struct `ControlLoss` (count, cause, duration, over) | The log line at a loss and a return, which you accepted with the [fallback](failure-fallback.md); the 0.0.5 layer ends its sessions at it. Not in gRPC | The level `bus.in_control` alone: a loss shorter than a reader's interval goes unseen, and the log has no cause |
+| N7 | port | `State.control_loss`, with the struct `ControlLoss` (count, cause, duration, over) | The log line at a loss and a return, which you accepted with the [fallback](failure-fallback.md). Not in gRPC. The log is its only user; the 0.0.5 layer follows `bus.in_control` | The log follows `bus.in_control` at every change and misses nothing, but has no cause to tell |
 | N8 | port, seen by clients | A level per device, `<model>@<position>.not_answering` | You decided that a lost device is reported clearly; that it became a target was not put to you | The log alone names the device |
 | N9 | port | Five functions that look something up in the description: `function_block_of`, `cycle_times`, `not_answering`, `is_condition`, `not_answering_device` | Used by the front end and the server's log, and by some tests | Each can live in the crate that uses it; the two used by two crates would be there twice |
 | N10 | port | `ALL` on six enums, `ONE_OF_EACH` on four, and the library `strum` | Tests check with them that the gRPC crate and the 0.0.5 layer convert every value | A value added to the port could be forgotten in a conversion without a failing test |
