@@ -3447,3 +3447,40 @@ Claude's own run with the 0.0.5 layer in (2026-12-29): 1169 passed, 0 failed, 4 
 **The user (2026-12-29)**, on issue #114 in `redesign-fixes.md`: "Remove this issue, it was not found during the
 redesign." Its row is removed.
 On the row about the fault reset that is too short for the lights' drive, found by the same review chat: "yes", removed too.
+
+**What happens when control is lost, step 1 built (2026-12-30).** By an agent: 1169 to 1204 passed, 0 failed, 4 ignored;
+Claude's own run follows. Realtime crate +338 -71 lines outside tests. `server-architecture.md` has a section "When
+control is lost" in place of a TODO heading. Tests let time pass for simulated devices that hear nothing.
+Claude's own run of it (2026-12-30): 1204 passed, 0 failed, 4 ignored. The simulated server and panel run this build.
+
+**From the #114 review chat (2026-12-30), measured on the machine with 0.0.5:** the sled's drive clears a fault with one
+10 ms cycle of the reset bit, 81 of 81 tries (alarm AL-17 only), two cycles after the reset starts; holding it does no
+harm. The lights' drive with the reset held until it leaves its fault (PR #119): 50 of 50, and once after a real safety
+stop. After a mailbox alarm the next SDO read on the sled's drive failed once with a decoding error in every trial.
+
+**From the #114 review chat (2026-12-30), read, not run:** the sled's drive cannot cause EtherCrab's panic (its emergency messages all carry 0xFF00); 0.0.5 can reach it with the lights' drive only while it starts.
+
+**The user (2026-12-30):** on EtherCrab's panic: "How likely is this actually, and is it worth the extra code now?" On
+bench runs: "Yes, any session may always run bench tests, just wait until the interface is available. If it's not
+connected ask, because it may be unpowered." On the 0.0.5 layer ending its sessions when control is lost: "Probably
+yes, that would match the previous behavior." Both passed to the abstractions session.
+
+**From the session "Production risks in redesign-fixes.md" (2026-12-30):** that file has a matrix of severity against
+chance at its top, and the row on the sled's old target no longer covers a safety stop. Claude updated its row on a
+silent ring to what is built, and added one: outputs that come on again by themselves after a stall (High, unlikely).
+The row on a stall was narrowed on that session's remark and after reading `sessions.rs` (deploy/test-machine): 0.0.5
+applies the fallback of an expired lease before the first frame after a stall, so only some outputs come on again.
+
+**Step 1 on the bench, first part (2026-12-30, by the abstractions session, EK1100 and EL2008, 1 ms and 10 ms):** pauses
+of 20 to 75 ms change nothing; from 85 ms the output goes off and stays off, with one line for the loss ("the server
+itself was late") and one for the return. On the wire the first frame after a pause of 100 and 300 ms already carries
+the output off, 18 of 18. A `SIGTERM` with the output on ends the process in 0.02 to 0.06 s with the output off. The
+undisturbed hour runs; the cable tests wait for the user. The 0.0.5 layer now ends its sessions when `bus.in_control`
+goes off. Found: `polymx-server` refuses a machine file without the two lights, since the light lift asks for them.
+Claude starts step 2, the ring set up again in the same process.
+
+**Step 1 on the bench, the cable (2026-12-30, by the abstractions session, EK1100 and EL2008, 1 ms and 10 ms):** five outages
+of about 1.7 s: every command meanwhile refused as `not_in_control`, the first frame after each return carries the
+output off, and it stays off until a new command. `SIGTERM` with the cable out for 14 s: exit code 0 after 4.07 s, at both
+periods. A cable cannot make an outage below the limit (1.7 s is the shortest by hand), so a short one is only tested by
+pausing the server. The undisturbed hour at 1 ms runs until about 11:20.

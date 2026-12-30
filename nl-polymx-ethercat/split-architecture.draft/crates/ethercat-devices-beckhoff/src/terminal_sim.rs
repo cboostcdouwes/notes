@@ -4,8 +4,7 @@
 //! stays operational, and takes the outputs of the next frame. An analog one goes to its
 //! default value, which is 0 as it is delivered (EL40xx manual, 0x80n0:05 and :13).
 
-use super::{BECKHOFF, NoConfig, ROWS, Row, Shape, Terminals};
-use super::MAX_OUTPUT_BYTES;
+use super::{BECKHOFF, MAX_OUTPUT_BYTES, NoConfig, ROWS, Row, Shape, Terminals};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, Identity, OUTPUTS_LET_GO_AFTER, SimDevice, SimulatedFamily,
 };
@@ -71,6 +70,14 @@ impl SimDevice for SimTerminal {
             (0x1018, 3) => Ok(identity.revision.to_le_bytes().to_vec()),
             _ => Err(ABORT_NO_OBJECT),
         }
+    }
+
+    fn enter_pre_op(&mut self) {
+        self.outputs = [0; MAX_OUTPUT_BYTES];
+    }
+
+    fn lose_supply(&mut self) {
+        self.outputs = [0; MAX_OUTPUT_BYTES];
     }
 
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], _period: Duration) {

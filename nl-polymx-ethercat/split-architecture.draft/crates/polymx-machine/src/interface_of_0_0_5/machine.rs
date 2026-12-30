@@ -14,6 +14,7 @@ use ethercat_port::axis_part;
 use ethercat_port::{AxisState, Description, Reading, TargetId, TargetKind, Value};
 use ethercat_realtime::functions::utility::MOVE_PROFILE_CHANGES;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// How a client of 0.0.5 reads or sets a signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +67,7 @@ pub(super) struct LightLift {
 
 pub(super) struct MachineOf005 {
     pub clients: Clients,
-    pub sessions: Sessions,
+    pub sessions: Arc<Sessions>,
     /// By name.
     pub signals: BTreeMap<String, Signal>,
     pub sled: Option<Sled>,
@@ -163,8 +164,10 @@ impl MachineOf005 {
     pub fn new(clients: Clients, file: &Machine) -> MachineOf005 {
         let machine = clients.description().clone();
         let signals = signals(&machine, file);
+        let sessions = Arc::new(Sessions::new(machine.boot_id.to_string()));
+        sessions.end_at_each_control_loss(&clients);
         MachineOf005 {
-            sessions: Sessions::new(machine.boot_id.to_string()),
+            sessions,
             sled: sled(&machine),
             light_lift: light_lift(&machine, file),
             safety: SafetyController::of(&clients, file, &signals),

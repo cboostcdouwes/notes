@@ -537,3 +537,33 @@ time limits, but 200 ms for the EEPROM. An exchange counts as whole at working c
 - **Frames:** the many tries that timed out used up none of the 16 frames for good: the later set-ups worked.
 - **Not tried:** the draft itself, drives and other devices with a mailbox, a terminal that drops off alone, and an SDO in
   progress when the ring is set up again.
+
+## 2026-12-30, a paused server and the loss of control
+
+EK1100 and EL2008, the draft with the first step of `failure-fallback.md`, `--priority 80`, the output held on; `SIGSTOP`
+to the process, then `SIGCONT`; a listener on the interface saw the sent frames. At 1 ms and at 10 ms alike:
+
+| Paused for | Times at each period | Output | In the log |
+|---|---|---|---|
+| 20 to 75 ms | 25 | stays on | no loss of control |
+| 85 to 100 ms | 15 | off, and stays off until a new command | lost, "the server itself was late", then back |
+| 300 and 1000 ms | 8 | the same | the same |
+
+- **The first frame after a pause of 100 or 300 ms already carries the output off** (18 of 18); after 60 ms it carries it on.
+- `SIGTERM` with the output on: the process ended after 0.02 to 0.06 s, and the last frames carried the output off.
+- Read back over gRPC and from the frames; nobody looked at the LED.
+
+## 2026-12-30, the network cable out and the loss of control
+
+The setup of "a paused server and the loss of control", at 1 ms and at 10 ms. The cable was pulled by hand while a client held
+the output on; a client commanded it about every 0.2 s while the cable was out.
+
+- **Out for about 1.7 s, 5 times:** every command meanwhile was refused as `not_in_control` (8 each time). The log said "no frame came back
+  from the ring", then that control was back after 1.7 to 1.8 s. The first frame that went out again carried the output off, and it stayed
+  off for the 5 s until a new command.
+- **Out for longer, once at each period:** all 49 commands were refused. `SIGTERM` after 14 s, with the cable still out: the process ended after
+  4.07 s, both times. A new server started once the cable was back.
+- **An outage below the limit cannot be made with the cable:** the shortest was 1.7 s, most likely the link's own setting up. The
+  pauses of the server are the only test of a short disturbance on a real ring.
+- The output's LED went off at each pull and stayed off for the 5 s after each short outage (seen by the user). How soon the terminal
+  let go of it was not measured.

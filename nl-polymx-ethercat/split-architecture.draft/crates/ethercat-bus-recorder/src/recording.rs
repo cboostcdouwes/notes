@@ -217,6 +217,16 @@ impl<B: Bus> Bus for Recording<B> {
 }
 
 impl<M: BusMailbox> BusMailbox for RecordingMailbox<M> {
+    // Not recorded, as the register reads below: with these the server looks who is on a ring
+    // that is not whole.
+    fn count_devices(&mut self) -> Result<usize, MailboxError> {
+        self.inner.count_devices()
+    }
+
+    fn register_read(&mut self, position: u16, address: u16, bytes: usize) -> Result<Vec<u8>, MailboxError> {
+        self.inner.register_read(position, address, bytes)
+    }
+
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
         let result = self.inner.sdo_read(position, index, sub);
         let call = Call::MailboxSdoRead {
@@ -513,6 +523,10 @@ mod tests {
     }
 
     impl BusMailbox for Told {
+        fn count_devices(&mut self) -> Result<usize, MailboxError> {
+            Ok(1)
+        }
+
         fn sdo_read(
             &mut self,
             position: u16,

@@ -98,6 +98,8 @@ optional module (*The front end*).
 
 ![](server-cycle.svg)
 
+Before step 1 the cycle looks whether it is still in control (*When control is lost*). Then:
+
 1. Exchange with the ring.
 2. Decode the inputs into the drivers. A failed exchange leaves the affected readings not known. Then each
    driver gets the answer to its SDO transfer, where one came.
@@ -124,7 +126,8 @@ the cycle sends the value with its next exchange, up to 10 ms later. Here the an
 - That cycle takes it in step 3. A rejection is published in step 6 of the same cycle, and so is a write to
   a virtual signal.
 - A value for a device leaves with the exchange of the next cycle. When the devices acknowledged that
-  exchange, that cycle publishes the outcome: applied. While exchanges fail the outcome waits.
+  exchange, that cycle publishes the outcome: applied. While exchanges fail the outcome waits, until control
+  is lost: then the command is refused.
 - The front end answers its client from the outcome.
 
 **Applied** means that the device on the ring received the value, or that the virtual signal holds it.
@@ -259,6 +262,7 @@ pub enum Reason {
     Refused { function: FunctionId, why: &'static str },   // by a guard
     RingMismatch,
     NotExchanging,
+    NotInControl,                                          // *When control is lost*
     UnknownTarget,
     ReadOnly,
     WrongValueKind,
@@ -271,7 +275,7 @@ pub enum Reason {
 
 What the ring and the cycle are doing is also a set of targets of the cycle's own, which every machine has
 and which are named `bus.<...>`; `bus_target` in `ethercat-port/src/types.rs` lists them. They are a level
-for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times as
+for whether the server is in control, one for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times as
 measurements in microseconds. A client and a function block read and follow them like any target.
 
 - Each time is there twice: as the last period's, and as the longest within the last second. A client that
@@ -638,7 +642,46 @@ supervision(&mut config, &[("FlipperVacuum", false)]);
 
 ## TODO: section about a stop path from machine protection to the hardware
 
-## TODO: section about failures and who notices them
+## When control is lost
+
+The server is in control while its exchanges with the ring are whole. A cable that is out, a device that is gone
+and a server that is late all show as the same thing: the last whole exchange is too long ago. The limit is
+`control_lost_after_ms` in the machine file's `[realtime]` table; its default is in
+`ethercat-realtime/src/start/config.rs`. It has to be shorter than the time after which an output terminal lets
+go of its outputs by itself, or an output would drop and come back within the limit without a command. It has to
+be long enough that one lost frame does not pass it. The start refuses any other.
+
+**A loss of control puts the machine back where it is after a start: nobody has commanded anything yet.** In the
+period in which the limit is passed the cycle does three things, before the exchange, so that the first frame
+after a stall carries them already:
+
+- every output of a device goes to the value it starts with;
+- every axis is stopped, and switched off once it stands;
+- every command that waits for its exchange is refused.
+
+That is done once. Nothing old is left to return, so nothing has to be released: when an exchange is whole again,
+each output and each axis waits for its next command. A disturbance shorter than the limit changes nothing.
+
+Until then a command to a device is refused with `NotInControl`, except an axis's `Stop` and `Disable`. Virtual
+signals take commands as always. Function blocks go on, in every period and at their place in it, and what they
+set on an output stands. They read the level `bus.in_control`, which is off before the first whole exchange too,
+so that a start and a return look the same. What a machine wants beyond the rule is a function block's: cooling
+water that opens, a sequence that begins anew, a signal to another controller.
+
+**A function block can ask for the same state** (`Io::ask_for_start_state`), in every period in which it wants it.
+A command is then refused with that block's name. A block must not ask because `bus.in_control` is off: its asking
+keeps it off.
+
+**The server's end** is the third way into it: the cycle goes to the start state, runs on until every axis stands
+and is off and an exchange has carried the outputs, or a stated time has passed, and then stops.
+
+**Who is told.** A client by the level and by the reason of each refused command; a person by a log line when
+control is lost and one when it is back, with the cause and how long it lasted
+(`ethercat-server/src/control_losses.rs`). The cause is one of `ControlLossCause` in
+`ethercat-port/src/types.rs`.
+
+**While the ring is silent only the devices act.** A simple output terminal switches off. What the drives of the
+PolyMX machine do is not known.
 
 ## TODO: section about the stop record
 
@@ -690,8 +733,8 @@ code back.
    file that must have the last word, the fallback for clients that go quiet, has it.
 5. Makes the machine's abstractions for the front end, where it has any.
 6. Calls `run`, which is the same for every machine: it opens the real or the simulated bus, starts the
-   realtime part and the front end, serves the gRPC interface, and stops all of it when the process is asked
-   to end.
+   realtime part and the front end, serves the gRPC interface, and when the process is asked to end takes the
+   machine to its start state and stops all of it.
 
 PolyMX's `main`, as it is in the trial (`polymx-machine/src/main.rs`):
 
@@ -743,11 +786,13 @@ machine's description and exits.
   server built without the feature `simulated-ring` holds no simulated device and refuses `--sim`.
 - The address decides who reaches the interface, which has no login. Its default reaches the computer
   itself only; which address a machine listens on in production is its release's to set.
-- `run` prints what the server logs. A task beside the cycle writes a line when the cycle missed deadlines,
-  at most one a second, with their count and the cycle's times as they then read; the cycle thread itself
+- `run` prints what the server logs. Two tasks beside the cycle write lines: one when control is lost and
+  when it is back (*When control is lost*), and one when the cycle missed deadlines, at most one a
+  second, with their count and the cycle's times as they then read; the cycle thread itself
   logs nothing.
 - When the process is asked to end, the gRPC interface first takes no new call and ends its follows while
-  the cycle still runs, so a command that was given gets its answer; then the cycle is stopped. `run`'s
+  the cycle still runs, so a command that was given gets its answer; then the cycle takes the
+  machine to its start state and stops (*When control is lost*). `run`'s
   comment has the whole order (`ethercat-server/src/running.rs`).
 
 ### A ring that does not match the configuration
@@ -905,7 +950,8 @@ The rules:
   last `set` in a cycle wins, so a function that must have the last word is added last. The configuration code
   reads in the order it runs.
 - **Rejection.** A guard that rejects a command ends that command. The client gets the guard's name and its
-  reason as the command's outcome. Nothing else of a machine's code rejects a command. The cycle itself and
+  reason as the command's outcome. Of a machine's code only a function block that
+  asks for the start state rejects one besides. The cycle itself and
   the device can: see `Reason` in *The port*.
 - **A cycle function does not change a command's outcome.** What it sets after the command stands, and the
   command is still answered as applied. A function block that overrules clients on a target therefore adds a
@@ -1161,7 +1207,7 @@ pub struct Ek1960Config {
 ```
 
 - A function block of a type that exists already is named in the file, with the signals it works on: `[function.<name>]` with `type` and the type's keys. The types come from a list `main` builds, as the device families do; the generic server's own are those of `FunctionBlockTypes::every_machines` (`ethercat-machine-file/src/lib.rs`). A block the machine writes itself is code.
-- Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes, `[clients]` for the client limits. `group` on a signal or on a device is a display group (*The front end*).
+- Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes and for when control is lost, `[clients]` for the client limits. `group` on a signal or on a device is a display group (*The front end*).
 - What one of the machine's abstractions needs from the file is a table of that abstraction, `[abstraction.<name>]`. The loader hands it to the machine's code as it is written; no generic code reads it.
 
 ### The machine file's format
@@ -1178,7 +1224,7 @@ for every key; this section says what kinds of table there are and who defines t
 | `[signal.<name>]` | One signal: its device, how it is wired to it, and what the machine's mechanics make of it | The device and the display group: the loader. The wiring: the device's driver. The mechanics: the generic server, the same for every device |
 | `[function.<name>]` | One function block of a type that exists already, with the signals it works on | `type`: the loader. The rest: the function block type |
 | `[abstraction.<name>]` | What one abstraction of the machine's front end needs to know | The machine's own code, which also tells the names it has, so that a table for none of them stops the start |
-| `[realtime]`, `[clients]` | The queue sizes and the client limits, where the machine wants others than the defaults | The generic server |
+| `[realtime]`, `[clients]` | The queue sizes, when control is lost, and the client limits, where the machine wants others than the defaults | The generic server |
 
 **A signal's mechanics** are the keys every device's signals share:
 
@@ -1257,7 +1303,7 @@ pub trait Device: Send + 'static {
     /// A command, or a function block's set, for one of its targets: taken, or refused with a reason.
     fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason>;
 
-    /// Whether this command is taken although the last exchange failed.
+    /// Whether this command is taken although the last exchange failed, or control is lost.
     fn accepts_without_exchange(&self, target: Local, value: &Value) -> bool;
 
     /// Every cycle: its state to output bytes for the next exchange.
@@ -1466,7 +1512,8 @@ An axis that has a setup in the file is not configured in code as well: the star
   stage goes off at once. Left out, the axis is stopped first. The cycle carries it out, so no driver
   implements it. While such a stop runs the axis takes a `Stop` and a `Disable`, which change nothing, and
   rejects every other command as busy. An axis without a brake that is switched off in motion runs on and
-  loses its reference: PolyMX's lights state `refuse`, which is what 0.0.5 does for them.
+  loses its reference: PolyMX's lights state `refuse`, which is what 0.0.5 does for them. An
+  axis that was told to stop and has not become slower for 1 s takes a `Disable` also there.
 - **A move that changes its speed on the way is a function block, not a command.** `move_profile`
   (`functions/utility.rs`) reads the axis every cycle and, when its position passes a point, gives the move
   again to the same end at another speed. The points and speeds are signals a client writes
@@ -1485,9 +1532,10 @@ An axis that has a setup in the file is not configured in code as well: the star
   come on unexpectedly, for instance once a safety circuit is closed again. How long a homing or a move takes
   has no deadline. A stop the ECOMODUL does not slow down for is given up on in the same way after 1 s: the axis
   goes on reading `Moving`, with the condition, until it stands.
-- **While exchanges fail, an axis takes only `Stop` and `Disable`**, from a client and from a function block, and
+- **While exchanges fail or control is lost, an axis takes only `Stop` and `Disable`**, from a client and from a function block, and
   the same one again is refused while the first waits. Nothing reaches the drive then. The first
-  exchange that works carries the stop or the disable, and not the interrupted move.
+  exchange that works carries the stop or the disable, and not the interrupted move. An outage past the limit
+  stops every axis and switches it off (*When control is lost*).
 - **A fault takes the reference**, also one the machine states as kept.
 - **A fault reset sent while the drive still reacts to the fault** waits until the drive is in the fault state, for at
   most 1 s; then it counts as not taken.
@@ -1519,7 +1567,9 @@ An axis that has a setup in the file is not configured in code as well: the star
   as long as a step of a command may take has not taken the reset: the bit is cleared and the axis's
   condition `command_not_taken` is raised until the next reset or `Enable`. A second reset given while one
   is under way is refused as busy. The rule is in the code both drivers share
-  (`ethercat-devices-axis/src/power.rs`); how long the sled's drive needs the bit is not measured.
+  (`ethercat-devices-axis/src/power.rs`). The sled's drive
+  needs the bit for one period of 10 ms only, by a measurement on the machine with one alarm, and takes no harm
+  from a longer one.
 - **One set of reasons and conditions.** Why an axis does not take a command now, and what it reports as
   going on, such as a fault or lost power, have the same names on every drive. A drive adds a name of its own
   only for what it alone has.
@@ -1630,7 +1680,9 @@ that helper thread come up at the cycle's priority and checks from `/proc` that 
 (`ethercat-realtime/src/runtime/priority.rs`, `runs_realtime`); a helper at the default priority stalls the
 exchange for milliseconds on a busy computer, so the start refuses to run that way. A frame that does not
 come back fails that exchange and no later one: after a cable was out the ring exchanges again by itself,
-and an output then takes its last commanded level.
+and an
+output then has its last commanded level, or its start value where the outage passed the limit (*When control is
+lost*).
 
 ## 16. Where each piece of 0.0.5 goes
 
@@ -1695,6 +1747,10 @@ assert!(matches!(
     Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
 ));
 ```
+
+Time passes for a simulated device that hears nothing, in a failed exchange and in a stall: a simulated terminal
+lets go of its outputs after the time a real one does, and a simulated drive goes on with its move. The second is an
+assumption, the worse of the possible cases.
 
 What else the tests rest on:
 

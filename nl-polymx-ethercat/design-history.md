@@ -158,3 +158,9 @@ Records: `decisions.md`; `device-support-growth.rounds.md` (below: *rounds*, wit
 | 0.0.5's nine services run on the client handle, beside the new interface, as a module of PolyMX's crate with its own sessions | The user asked for the whole layer in one go, reviewed with the draft. It credits outputs to sessions and commands nothing by itself | `first-step-call-map.proposal.md`, section 8; `polymx-machine/src/interface_of_0_0_5/` |
 | A safety controller with a stop trigger also keeps its standard inputs as they were at the stop, each as a part `at_stop` | 0.0.5's stop record has them ("to see what triggered a stop"). The alternative, the layer reading them when it sees the stop, is a period or more late | `first-step-call-map.proposal.md`, G8; `ethercat-devices-beckhoff/src/ek1960.rs` |
 | A loss of control (a silent ring, a lost terminal, a stall) puts the machine back where it is after a start; function blocks read a level for anything else and can ask for that state | The user: all failures behave the same, nothing returns without a new command; no example was found that needs a fallback value per signal | `failure-fallback.md`, *Decision* |
+
+## 2026-12-30
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| The sessions of 0.0.5's interface end when the server loses control of the machine | The outputs go to their start values then, and 0.0.5's clients learn of that only by a session that is gone. The user: "that would match the previous behavior" | `first-step-call-map.proposal.md`, section 8; `polymx-machine/src/interface_of_0_0_5/sessions.rs` |

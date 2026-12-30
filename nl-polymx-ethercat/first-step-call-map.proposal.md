@@ -405,6 +405,9 @@ What the build settled:
 - **The inputs at a stop** (G8): the EK1960's driver latches them, in the period of the stop. On a controller
   with a stop trigger every standard input has a part `<input>.at_stop`. This changes the generic driver.
 - **The sessions** (G1) are code of the layer's own (`sessions.rs`), not 0.0.5's file.
+- **Every session ends when the server loses control of the machine** (`bus.in_control`; built 2026-12-30, you:
+  "Probably yes, that would match the previous behavior."). Its client's next heartbeat is refused, so it reports
+  its outputs as lost, as after a restart of 0.0.5. A stalled server ends them too, where 0.0.5 does nothing.
 - **`Home`** (G3) waits for the power stage at most as long as `homing.rs` states, then refuses with
   `FAILED_PRECONDITION`. A `Stop`, or a `Disable` of the lift, through this interface ends the wait with
   `ABORTED`. A stop given through the new interface does not.

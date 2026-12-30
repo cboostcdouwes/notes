@@ -17,8 +17,9 @@ use crate::conversion::{Conversion, Scale};
 use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
-    TargetInfo, TargetKind, Value, axis_part, bus_target,
+    TargetInfo, TargetKind, Value, axis_part, bus_target, device_condition,
 };
+use std::sync::Arc;
 use std::time::Duration;
 
 /// What holds for an axis because of how the machine is built, as its machine states it with
@@ -56,14 +57,16 @@ pub struct AxisSetup {
 
 /// What a `Disable` does that is given while its axis moves or homes: a fact of how the axis is
 /// built, since a power stage switched off in motion lets an axis without a brake run on and
-/// lose its reference. The cycle carries it out, whatever the axis's driver.
+/// lose its reference. The cycle carries it out, whatever the axis's driver. When control of the
+/// machine is lost every axis is stopped first and then switched off, whatever is stated here.
 // Provisional names.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 pub enum DisableWhileMoving {
     /// The command is rejected as [`AxisRefusal::Busy`](ethercat_port::AxisRefusal): whoever
-    /// gave it stops the axis first.
+    /// gave it stops the axis first. An axis that has not slowed down for its stop within a
+    /// second takes it, and is switched off in motion.
     Refuse,
     /// The axis is stopped, and its power stage is switched off once it no longer moves. Until
     /// then the axis takes a `Stop` and a `Disable`, which change nothing, and rejects every
@@ -307,12 +310,16 @@ impl Config {
                         format!("{at}: the device has no use for the signal {}", signal.name)
                     })
                     .collect();
-                let own = binder.own;
+                let own = binder.own.clone();
+                binder.condition(device_condition::NOT_ANSWERING);
+                let not_answering = binder.own[own.len()];
                 self.errors.extend(unused);
                 self.bindings.extend((0..own.len()).map(|local| Binding {
                     owner: Owner::Device(self.devices.len()),
                     local: local as Local,
                 }));
+                // The cycle states it: the driver knows nothing of it.
+                self.bindings.push(Binding { owner: Owner::Reading, local: 0 });
                 for axis in own.iter().copied() {
                     if self.targets[usize::from(axis)].kind == TargetKind::Axis {
                         let parts = self.axis_parts(axis, position);
@@ -326,9 +333,10 @@ impl Config {
                 self.devices.push(DeviceSlot {
                     position,
                     model: model.clone(),
-                    is: Box::new(move |found| factory.is(&model, found)),
+                    is: Arc::new(move |found| factory.is(&model, found)),
                     device,
                     targets: own.into(),
+                    not_answering,
                     inputs: Box::new([]),
                     outputs: Box::new([]),
                     sdo_pending: false,

@@ -6,9 +6,10 @@
 //!
 //! - `cycle`: in every period, on the cycle thread. One period, what a function block is called
 //!   with, the conversions.
-//! - `start`: once, before the first period. The configuration, binding, and the way from a
-//!   configuration to a cycle.
-//! - `runtime`: the threads. The cycle thread's pacing, the mailbox thread, the queue between
+//! - `start`: before the first period. The configuration, binding, and the way from a
+//!   configuration to a cycle. Of it the set-up of the ring runs again, on the mailbox thread,
+//!   when a device returned that lost its supply.
+//! - `runtime`: the threads. The cycle thread's pacing, the mailbox thread, the queues between
 //!   the two, thread priorities.
 //! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
 //! - `device`: what a device's driver implements and is given, at the start and in a period.
@@ -34,7 +35,9 @@ mod start;
 #[cfg(feature = "ethercrab")]
 pub use bus::ethercrab::EthercrabBus;
 #[cfg(feature = "simulated-ring")]
-pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SimBus, SimDevice, SimHandle, SimMailbox};
+pub use bus::sim::{
+    ABORT_NO_OBJECT, ABORT_READ_ONLY, SetUpStep, SimBus, SimDevice, SimHandle, SimMailbox,
+};
 #[cfg(feature = "simulated-ring")]
 pub use device_sim::SimulatedFamily;
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
@@ -46,7 +49,7 @@ pub use cycle::io::{
 pub use functions::sequence::{NextCycle, SequenceIo};
 pub use cycle::virtual_signal::{NewVirtual, Virtual, VirtualDecimal, VirtualNumber, VirtualValue};
 pub use device::{
-    AxisReading, Capabilities, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod,
+    AxisReading, Capabilities, CloneDevice, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod,
     Local, Moment, MoveRates, Side, Startup, SwitchReference, TargetSetup, drive_command,
 };
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};

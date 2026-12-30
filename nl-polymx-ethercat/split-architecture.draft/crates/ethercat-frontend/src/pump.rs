@@ -217,7 +217,8 @@ pub fn described(
 ) -> Result<DescribedMachine, StartError> {
     let description = Arc::new(with_abstractions(machine, targets)?);
     let of_the_cycle = |target: &TargetInfo| {
-        bus_target::ALL.contains(&target.name.as_str()).then(|| CYCLE_DISPLAY_GROUP.to_owned())
+        let own = bus_target::ALL.contains(&target.name.as_str());
+        (own || target.not_answering_device().is_some()).then(|| CYCLE_DISPLAY_GROUP.to_owned())
     };
     let of_its_block = |target: &TargetInfo| machine.function_block_of(target).map(|block| block.name.clone());
     let of_the_machine = |target: &TargetInfo| of_the_cycle(target).or_else(|| of_its_block(target));

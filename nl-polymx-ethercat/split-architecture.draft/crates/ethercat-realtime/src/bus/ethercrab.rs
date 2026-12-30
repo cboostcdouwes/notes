@@ -20,8 +20,8 @@ use crate::runtime::priority::spawn_realtime;
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
-    DefaultLock, MainDevice, MainDeviceConfig, PduStorage, SubDeviceGroup, Timeouts,
-    std::ethercat_now,
+    Command, DefaultLock, MainDevice, MainDeviceConfig, PduStorage, RegisterAddress,
+    SubDeviceGroup, Timeouts, std::ethercat_now,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -146,6 +146,9 @@ pub struct EthercrabBus<const MAX_DEVICES: usize = DEFAULT_MAX_DEVICES> {
     /// The working counter of an exchange every declared device took part in. Known once the
     /// process image is laid out.
     expected_working_counter: u16,
+    /// The expected working counter and that of the first exchange in OP, as they were logged
+    /// last.
+    logged_counters: Option<(u16, Option<u16>)>,
 }
 
 pub struct EthercrabMailbox<const MAX_DEVICES: usize> {
@@ -220,6 +223,7 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
             group: Group::Undiscovered,
             indexes: Vec::new(),
             expected_working_counter: 0,
+            logged_counters: None,
         })
     }
 
@@ -352,17 +356,20 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
             Ok((group, first.map(|response| response.working_counter)))
         })
         .map_err(error)?;
-        // Said once at the start, where logging is allowed: the cycle counts an exchange with
-        // another working counter as failed and cannot say what it got.
+        // Said here, where logging is allowed: the cycle counts an exchange with another working
+        // counter as failed and cannot say what it got. Not said again where a further set-up
+        // of the ring finds the same.
         let whole = self.expected_working_counter;
-        match first {
-            Some(counter) if counter == whole => {
-                log::info!("an exchange every device takes part in has working counter {whole}");
+        if self.logged_counters.replace((whole, first)) != Some((whole, first)) {
+            match first {
+                Some(counter) if counter == whole => {
+                    log::info!("an exchange every device takes part in has working counter {whole}");
+                }
+                got => log::warn!(
+                    "the first exchange in OP came back with working counter {got:?}, where one \
+                     every device takes part in has {whole}"
+                ),
             }
-            got => log::warn!(
-                "the first exchange in OP came back with working counter {got:?}, where one \
-                 every device takes part in has {whole}"
-            ),
         }
         self.group = Group::Op(Arc::new(group));
         Ok(())
@@ -439,6 +446,17 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
 }
 
 impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
+    /// Every device a broadcast read passes adds 1 to its working counter. EtherCrab gives that
+    /// counter out only where it is not the one asked for, so none is asked for.
+    fn count_devices(&mut self) -> Result<usize, MailboxError> {
+        let read = Command::brd(RegisterAddress::Type.into()).with_wkc(0);
+        match block_on(read.receive::<u8>(self.main)) {
+            Ok(_) => Ok(0),
+            Err(ethercrab::error::Error::WorkingCounter { received, .. }) => Ok(received.into()),
+            Err(error) => Err(MailboxError::Bus(error.to_string())),
+        }
+    }
+
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
         with_device!(self, position, |device| block_on(
             device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)

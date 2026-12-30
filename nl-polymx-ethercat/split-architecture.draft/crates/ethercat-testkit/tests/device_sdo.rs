@@ -30,6 +30,7 @@ const BUS: i32 = -2;
 const NOTHING: Value = Value::Number(-1);
 
 /// A device that asks for a transfer when it is told to, and shows the answer on its readings.
+#[derive(Clone)]
 struct Asker;
 
 /// The signals, in the order the device declares them.

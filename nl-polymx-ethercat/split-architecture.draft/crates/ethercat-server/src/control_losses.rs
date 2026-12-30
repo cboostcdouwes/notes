@@ -2,13 +2,9 @@
 //! written beside the cycle, by a task that reads the published state: the cycle thread itself
 //! logs nothing.
 
+use crate::missed_deadlines::LOOKED_AT_EVERY;
 use ethercat_frontend::Clients;
-use ethercat_port::{ControlLoss, ControlLossCause, Description};
-use std::time::Duration;
-
-/// How often the last loss of control is looked at. No more than one pair of lines is written
-/// in this time, however often control was lost.
-const LOOKED_AT_EVERY: Duration = Duration::from_secs(1);
+use ethercat_port::{ControlLoss, ControlLossCause, Description, TargetId, Value};
 
 /// The last loss of control as it was last looked at.
 #[derive(Default)]
@@ -27,16 +23,30 @@ struct ToTell {
 }
 
 impl LastLoss {
-    fn to_tell(&mut self, loss: &ControlLoss) -> ToTell {
+    fn look_at(&mut self, loss: &ControlLoss) -> ToTell {
         let before = std::mem::replace(self, LastLoss { count: loss.count, over: loss.over });
         let lost = loss.count - before.count;
         ToTell { lost, back: loss.over && (lost > 0 || !before.over) }
     }
 }
 
-fn words(cause: ControlLossCause, machine: &Description) -> String {
+/// The declared devices that do not answer now, as `<model>@<position>`.
+fn not_answering(clients: &Clients) -> Vec<&str> {
+    let conditions: Vec<TargetId> = clients.description().not_answering().collect();
+    let (_, readings) = clients.readings(&conditions);
+    let raised = conditions.iter().zip(readings).filter(|(_, reading)| {
+        reading.is_some_and(|reading| reading.value == Value::Digital(true))
+    });
+    let targets = &clients.description().targets;
+    raised.filter_map(|(id, _)| targets[usize::from(*id)].not_answering_device()).collect()
+}
+
+fn words(cause: ControlLossCause, machine: &Description, not_answering: &[&str]) -> String {
     match cause {
         ControlLossCause::NoFrame => "no frame came back from the ring".to_owned(),
+        ControlLossCause::DevicesMissing if !not_answering.is_empty() => {
+            format!("frames came back from the ring, but {} did not answer", not_answering.join(", "))
+        }
         ControlLossCause::DevicesMissing => {
             "frames came back from the ring without every device having taken part".to_owned()
         }
@@ -51,7 +61,8 @@ fn words(cause: ControlLossCause, machine: &Description) -> String {
 }
 
 /// Writes a line when control of the machine was lost since the last look, with the cause of
-/// the last time, and one when it is back, with how long it was gone. Never completes.
+/// the last time, and one when it is back, with how long it was gone: one pair of lines per
+/// look at most, however often control was lost. Never completes.
 pub(crate) async fn log_control_losses(clients: Clients) {
     let mut last = LastLoss::default();
     let mut looks = tokio::time::interval(LOOKED_AT_EVERY);
@@ -60,7 +71,7 @@ pub(crate) async fn log_control_losses(clients: Clients) {
         let Some(loss) = clients.bus_state().control_loss else {
             continue;
         };
-        let ToTell { lost, back } = last.to_tell(&loss);
+        let ToTell { lost, back } = last.look_at(&loss);
         if lost > 0 {
             let times = match lost {
                 1 => String::new(),
@@ -69,13 +80,13 @@ pub(crate) async fn log_control_losses(clients: Clients) {
             log::warn!(
                 "control of the machine is lost: {}{times}; its outputs go to the values they start \
                  with, and its axes are stopped and switched off",
-                words(loss.cause, clients.description())
+                words(loss.cause, clients.description(), &not_answering(&clients))
             );
         }
         if back {
             log::warn!(
-                "control of the machine is back after {:?}; its outputs and axes wait for new commands",
-                loss.lasted
+                "control of the machine is back after {} ms; its outputs and axes wait for new commands",
+                loss.lasted.as_millis()
             );
         }
     }
@@ -84,6 +95,7 @@ pub(crate) async fn log_control_losses(clients: Clients) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     fn loss(count: u64, over: bool) -> ControlLoss {
         ControlLoss { count, cause: ControlLossCause::NoFrame, lasted: Duration::ZERO, over }
@@ -92,21 +104,21 @@ mod tests {
     #[test]
     fn a_loss_that_lasts_over_several_looks_is_told_once_and_so_is_its_end() {
         let mut last = LastLoss::default();
-        assert_eq!(last.to_tell(&loss(1, false)), ToTell { lost: 1, back: false });
-        assert_eq!(last.to_tell(&loss(1, false)), ToTell { lost: 0, back: false });
-        assert_eq!(last.to_tell(&loss(1, true)), ToTell { lost: 0, back: true });
-        assert_eq!(last.to_tell(&loss(1, true)), ToTell { lost: 0, back: false });
+        assert_eq!(last.look_at(&loss(1, false)), ToTell { lost: 1, back: false });
+        assert_eq!(last.look_at(&loss(1, false)), ToTell { lost: 0, back: false });
+        assert_eq!(last.look_at(&loss(1, true)), ToTell { lost: 0, back: true });
+        assert_eq!(last.look_at(&loss(1, true)), ToTell { lost: 0, back: false });
     }
 
     #[test]
     fn losses_that_came_and_went_between_two_looks_are_told_together() {
         let mut last = LastLoss::default();
-        assert_eq!(last.to_tell(&loss(3, true)), ToTell { lost: 3, back: true });
-        assert_eq!(last.to_tell(&loss(4, true)), ToTell { lost: 1, back: true });
+        assert_eq!(last.look_at(&loss(3, true)), ToTell { lost: 3, back: true });
+        assert_eq!(last.look_at(&loss(4, true)), ToTell { lost: 1, back: true });
     }
 
     #[test]
-    fn a_loss_by_a_function_block_is_told_with_the_blocks_name() {
+    fn a_loss_is_told_with_the_function_block_or_the_devices_that_caused_it() {
         let blocks = ["Interlock", "Heartbeat"].map(|name| ethercat_port::FunctionInfo { name: name.into() });
         let machine = Description {
             machine: String::new(),
@@ -118,6 +130,8 @@ mod tests {
             functions: blocks.into(),
             ring_mismatches: Vec::new(),
         };
-        assert!(words(ControlLossCause::AskedFor(1), &machine).contains("Heartbeat"));
+        assert!(words(ControlLossCause::AskedFor(1), &machine, &[]).contains("Heartbeat"));
+        let missing = words(ControlLossCause::DevicesMissing, &machine, &["EL2008@3", "EL1008@4"]);
+        assert!(missing.contains("EL2008@3") && missing.contains("EL1008@4"));
     }
 }

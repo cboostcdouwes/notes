@@ -72,7 +72,8 @@ pub enum NotGiven {
     Ended,
 }
 
-/// The group the cycle's own targets ([`ethercat_port::bus_target`]) are shown in.
+/// The group the cycle's own targets ([`ethercat_port::bus_target`]) are shown in, and what it
+/// states about each device ([`ethercat_port::device_condition`]).
 pub const CYCLE_DISPLAY_GROUP: &str = "Ring and cycle";
 
 /// A machine as clients are told of it: the description they get, and the group each target is
@@ -131,8 +132,8 @@ impl DescribedMachine {
     /// group stated for the target itself, else that of the nearest target above it that has
     /// one, else the group given for its device.
     ///
-    /// Stated for a target itself: the cycle's own targets are in [`CYCLE_DISPLAY_GROUP`], a
-    /// function block's signals in the group named after the block, and an abstraction in the
+    /// Stated for a target itself: the cycle's own targets and every device's condition of not
+    /// answering are in [`CYCLE_DISPLAY_GROUP`], a function block's signals in the group named after the block, and an abstraction in the
     /// group it states, unless [`DescribedMachine::with_display_groups`] gave another.
     pub fn display_group(&self, target: TargetId) -> Option<&str> {
         let stated = |at: TargetId| self.display_groups.get(usize::from(at))?.as_deref();

@@ -28,7 +28,7 @@ use ethercat_realtime::{
     HomingMethod, Identity, Local, Moment, MoveRates, Side, Startup, TargetSetup, drive_command,
 };
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireSized, EtherCrabWireWrite};
-use log::{error, info, warn};
+use log::Level;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
@@ -309,7 +309,7 @@ impl Inner {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Inner {
     phase: Phase,
     /// Off holds the drive in Switch on Disabled. `operational` is whether the drive was in
@@ -450,6 +450,7 @@ impl Reference {
     }
 }
 
+#[derive(Clone)]
 struct Ix7nh {
     config: AxisConfig,
     /// From the axis's signal: when a stopper homing method counts the stopper as found.
@@ -976,15 +977,15 @@ fn keep(bus: &mut dyn Startup, write: &SdoWrite) -> Result<bool, String> {
         )
     })?;
     match applied {
-        ApplyResult::Unchanged => info!(
+        ApplyResult::Unchanged => bus.log(Level::Info, format_args!(
             "{:#06x} already reports {}; no write/save performed. Live readback cannot verify \
              persistence or power-on activation ({})",
             write.index, write.value, write.note
-        ),
-        ApplyResult::Changed => warn!(
+        )),
+        ApplyResult::Changed => bus.log(Level::Warn, format_args!(
             "DRIVE POWER CYCLE REQUIRED: saved {:#06x} = {} ({})",
             write.index, write.value, write.note
-        ),
+        )),
     }
     Ok(applied == ApplyResult::Changed)
 }
@@ -1017,7 +1018,7 @@ fn restarted(bus: &mut dyn Startup, what: &str) -> String {
 /// log names every write the drive did not take.
 fn tolerated(bus: &mut dyn Startup, index: u16, sub: u8, bytes: &[u8], what: &str) {
     if let Err(error) = bus.sdo_write(index, sub, bytes) {
-        warn!("{what} ({index:#06x}:{sub:02x}) refused by the drive: {error}");
+        bus.log(Level::Warn, format_args!("{what} ({index:#06x}:{sub:02x}) refused by the drive: {error}"));
     }
 }
 
@@ -1033,9 +1034,9 @@ impl Ix7nh {
         let readback = startup::read(bus, 0x605d, 0, SdoKind::I16);
         self.halt_option_verified = written.is_ok() && readback == Ok(1);
         if self.halt_option_verified {
-            info!("axis Halt option 0x605D:00 verified as 1 (profile deceleration)");
+            bus.log(Level::Info, format_args!("axis Halt option 0x605D:00 verified as 1 (profile deceleration)"));
         } else {
-            error!("axis motion blocked: Halt option 0x605D:00 write={written:?}, readback={readback:?}; expected 1");
+            bus.log(Level::Error, format_args!("axis motion blocked: Halt option 0x605D:00 write={written:?}, readback={readback:?}; expected 1"));
         }
 
         // Start in Homing mode. Once homing completes the mode switches to PP via the PDO.
@@ -1059,10 +1060,10 @@ impl Ix7nh {
             (2, homing.zero_speed, "zero"),
         ] {
             if let Err(error) = bus.sdo_write(0x6099, sub, &speed.to_le_bytes()) {
-                warn!(
+                bus.log(Level::Warn, format_args!(
                     "homing {what} speed (0x6099:{sub:02x}) refused by the drive: {error}. \
                      Homing will use the drive's stored speed, not the configured {speed} UU/s"
-                );
+                ));
             }
         }
 
@@ -1104,10 +1105,10 @@ impl Ix7nh {
         let alarm_mapped = match bus.sdo_write(0x1A00, 6, &0x603F_0010u32.to_le_bytes()) {
             Ok(()) => true,
             Err(error) => {
-                warn!(
+                bus.log(Level::Warn, format_args!(
                     "the drive refused 0x1A00:06 (Error Code 0x603F): {error}; a drive fault \
                      will be reported without its alarm code"
-                );
+                ));
                 false
             }
         };
@@ -1118,10 +1119,10 @@ impl Ix7nh {
             && match bus.sdo_write(0x1A00, 7, &0x60FD_0020u32.to_le_bytes()) {
                 Ok(()) => true,
                 Err(error) => {
-                    warn!(
+                    bus.log(Level::Warn, format_args!(
                         "the drive refused 0x1A00:07 (Digital Inputs 0x60FD): {error}; the \
                          safe-torque-off state will be reported as unknown"
-                    );
+                    ));
                     false
                 }
             };
@@ -1134,7 +1135,7 @@ impl Ix7nh {
             match bus.sdo_write(0x1A00, 0, &declared.to_le_bytes()) {
                 Ok(()) => break,
                 Err(error) if declared > 5 => {
-                    warn!("the drive refused a {declared}-entry TxPDO count: {error}; declaring one entry fewer");
+                    bus.log(Level::Warn, format_args!("the drive refused a {declared}-entry TxPDO count: {error}; declaring one entry fewer"));
                     // The abandoned entry is cleared as well as uncounted.
                     let _ = bus.sdo_write(0x1A00, declared, &0u32.to_le_bytes());
                     declared -= 1;
@@ -1226,12 +1227,12 @@ impl Ix7nh {
                     false => Ok(false),
                 });
             match freed {
-                Ok(true) => info!("DI#{input}: limit function taken off, no switch is wired"),
+                Ok(true) => bus.log(Level::Info, format_args!("DI#{input}: limit function taken off, no switch is wired")),
                 Ok(false) => {}
-                Err(error) => warn!(
+                Err(error) => bus.log(Level::Warn, format_args!(
                     "DI#{input} ({:#06x}) could not be freed of a limit function: {error}",
                     free.index
-                ),
+                )),
             }
         }
         for (input, selection) in self.config.limit_switches() {
@@ -1304,11 +1305,11 @@ impl Device for Ix7nh {
                 Ok(())
             }
             Moment::Op => {
-                info!(
+                bus.log(Level::Info, format_args!(
                     "axis input image is {} B (13 without the alarm code, 15 without safe \
                      torque off, 19 complete)",
                     self.input_bytes
-                );
+                ));
                 Ok(())
             }
             _ => Ok(()),

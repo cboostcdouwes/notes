@@ -71,13 +71,15 @@ pub enum ExchangeError {
 /// The ring is brought up in steps, so each device can configure itself at the step it needs:
 /// [`discover`](Bus::discover) leaves it in PRE-OP with mailbox access,
 /// [`map_process_data`](Bus::map_process_data) lays out the process image from what the devices
-/// then declare, [`go_safe_op`](Bus::go_safe_op) and [`go_op`](Bus::go_op) follow.
+/// then declare, [`go_safe_op`](Bus::go_safe_op) and [`go_op`](Bus::go_op) follow. The steps can
+/// be gone through again from `discover` on, from whatever step the ring is at.
 pub trait Bus: Send + 'static {
     type Mailbox: BusMailbox;
 
-    /// What is on the ring, in ring order. Leaves the ring in PRE-OP. Only the devices at the
-    /// `declared` positions take part in anything after it. Every other device stays in PRE-OP
-    /// and every later call that names its position finds no device there.
+    /// What is on the ring, in ring order. Resets every device on it, gives each its address
+    /// and leaves the ring in PRE-OP. Only the devices at the `declared` positions take part in
+    /// anything after it. Every other device stays in PRE-OP and every later call that names its
+    /// position finds no device there.
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError>;
 
     /// Startup only, blocking.
@@ -125,13 +127,18 @@ pub trait Bus: Send + 'static {
     /// Sets the outputs for the next exchange.
     fn write_outputs(&mut self, position: u16, from: &[u8]);
 
-    /// SDO access for the mailbox thread, usable while the cycle runs.
+    /// SDO access for the mailbox thread, usable while the cycle runs and until the ring is
+    /// set up again.
     fn mailbox(&self) -> Self::Mailbox;
 }
 
 /// Access to a device outside the cycle: its objects (SDO) and the registers of its EtherCAT
 /// controller. Blocking.
 pub trait BusMailbox: Send + 'static {
+    /// How many devices are on the ring now, also those that have no address. Nothing on the
+    /// ring changes by it. An error where no frame came back.
+    fn count_devices(&mut self) -> Result<usize, MailboxError>;
+
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
 
     fn sdo_write(

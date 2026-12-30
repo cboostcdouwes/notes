@@ -818,6 +818,27 @@ impl SimDevice for SimEcomodul {
         Ok(())
     }
 
+    /// The power stages go off.
+    fn enter_pre_op(&mut self) {
+        for axis in &mut self.axes {
+            axis.controlword = 0;
+            axis.received = 0;
+            if axis.power != Power::Fault {
+                axis.power = Power::SwitchOnDisabled;
+                axis.stop_dead();
+            }
+        }
+    }
+
+    /// Every object has its factory value, faults are gone, each position counts from 0 where
+    /// the axis stands, and no axis has a reference.
+    fn lose_supply(&mut self) {
+        let SimEcomodul { objects, switched, axes, .. } = SimEcomodul::new();
+        self.objects = objects;
+        self.switched = switched;
+        self.axes = axes;
+    }
+
     /// An assignment the module cannot lay out is refused.
     fn enter_safe_op(&mut self) -> Result<(), String> {
         let (Some(outputs), Some(inputs)) = (self.mapped(RX_ASSIGN), self.mapped(TX_ASSIGN))

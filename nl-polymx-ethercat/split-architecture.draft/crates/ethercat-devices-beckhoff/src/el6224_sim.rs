@@ -197,6 +197,25 @@ struct Port {
     outputs_mapping: Mapping,
 }
 
+impl Port {
+    /// Port `n` after power-on.
+    fn powered_on(n: usize, sensor: Option<Box<dyn SimIoLinkSensor>>, plugged: bool) -> Port {
+        Port {
+            sensor,
+            plugged,
+            settings: Settings::default(),
+            status: DISABLED,
+            process_data: [0; MAX_PROCESS_DATA],
+            outputs: [0; MAX_PROCESS_DATA],
+            inputs_mapping: own_entries(n),
+            outputs_mapping: Mapping {
+                count: 0,
+                entries: [0; PORT_PDO_ENTRIES],
+            },
+        }
+    }
+}
+
 /// Where one run of input bytes comes from.
 #[derive(Debug, Clone, Copy)]
 enum Segment {
@@ -209,6 +228,7 @@ enum Segment {
 pub struct SimEl6224 {
     ports: Vec<Port>,
     inputs: Assignment,
+    inputs_at_power_on: Assignment,
     outputs: Assignment,
     safe_op: bool,
     /// The input image, fixed when the master enters SAFE-OP.
@@ -230,35 +250,19 @@ impl SimEl6224 {
     pub fn on_ports(sensors: Vec<(usize, Box<dyn SimIoLinkSensor>)>) -> SimEl6224 {
         let mut sensors: Vec<_> = sensors.into_iter().map(|(port, sensor)| (port, Some(sensor))).collect();
         let all: Vec<Port> = (0..PORTS)
-            .map(|n| Port {
-                sensor: sensors
-                    .iter_mut()
-                    .find(|(port, _)| *port == n)
-                    .and_then(|(_, sensor)| sensor.take()),
-                plugged: true,
-                settings: Settings::default(),
-                status: DISABLED,
-                process_data: [0; MAX_PROCESS_DATA],
-                outputs: [0; MAX_PROCESS_DATA],
-                inputs_mapping: own_entries(n),
-                outputs_mapping: Mapping {
-                    count: 0,
-                    entries: [0; PORT_PDO_ENTRIES],
-                },
+            .map(|n| {
+                let sensor = sensors.iter_mut().find(|(port, _)| *port == n);
+                Port::powered_on(n, sensor.and_then(|(_, sensor)| sensor.take()), true)
             })
             .collect();
         let mut inputs = vec![0; 1 + PORTS];
         inputs[0] = STATUS_PDO;
+        let inputs = Assignment { count: 1, pdos: inputs };
         SimEl6224 {
             ports: all,
-            inputs: Assignment {
-                count: 1,
-                pdos: inputs,
-            },
-            outputs: Assignment {
-                count: 0,
-                pdos: vec![0; PORTS],
-            },
+            inputs: inputs.clone(),
+            inputs_at_power_on: inputs,
+            outputs: no_outputs(),
             safe_op: false,
             layout: Vec::new(),
             outputs_layout: Vec::new(),
@@ -269,8 +273,9 @@ impl SimEl6224 {
     /// The input PDOs the master assigns at power-on, as a newer one does with every port's
     /// (EL6224 v3.5.0, p. 88: five or six of them).
     pub fn assign_at_power_on(&mut self, pdos: &[u16]) {
-        self.inputs.pdos[..pdos.len()].copy_from_slice(pdos);
-        self.inputs.count = pdos.len() as u8;
+        self.inputs_at_power_on.pdos[..pdos.len()].copy_from_slice(pdos);
+        self.inputs_at_power_on.count = pdos.len() as u8;
+        self.inputs = self.inputs_at_power_on.clone();
     }
 
     /// The master refuses this write.
@@ -383,6 +388,11 @@ impl SimEl6224 {
     }
 }
 
+/// The assignment of output PDOs at power-on.
+fn no_outputs() -> Assignment {
+    Assignment { count: 0, pdos: vec![0; PORTS] }
+}
+
 /// Port `n`'s TxPDO at power-on: its own input object's three subindices.
 fn own_entries(n: usize) -> Mapping {
     let index = u32::from(PORT_INPUTS) + 0x10 * n as u32;
@@ -493,6 +503,23 @@ impl SimDevice for SimEl6224 {
             0x1008 | 0x1018 | STATUS_PDO | PORT_STATUS => Err(ABORT_READ_ONLY),
             _ => Err(ABORT_NO_OBJECT),
         }
+    }
+
+    fn enter_pre_op(&mut self) {
+        self.safe_op = false;
+        for port in &mut self.ports {
+            port.outputs = [0; MAX_PROCESS_DATA];
+        }
+    }
+
+    /// The sensors lose their supply with the master; what they measure is the world's.
+    fn lose_supply(&mut self) {
+        for (n, port) in self.ports.iter_mut().enumerate() {
+            *port = Port::powered_on(n, port.sensor.take(), port.plugged);
+        }
+        self.inputs = self.inputs_at_power_on.clone();
+        self.outputs = no_outputs();
+        self.safe_op = false;
     }
 
     fn enter_safe_op(&mut self) -> Result<(), String> {

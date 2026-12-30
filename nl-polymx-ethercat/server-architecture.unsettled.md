@@ -115,8 +115,16 @@ declares.
   sled, standing on a limit after homing into the stopper, takes a move away from it, and that the drive
   raises no warning.
 - That either drive keeps counting through a disable and through safe torque off (`keeps_reference`).
-- The held fault reset with the draft's driver. On the lights' drive the behaviour is verified on the machine
-  with a copy of the 0.0.5 server (you, 2026-12-29); the sled's drive was not measured.
+- The held fault reset with the draft's driver. Verified on the machine with 0.0.5: the lights' drive cleared 50 of 50
+  resets held until it left its fault, the sled's drive 81 of 81 of one period, for one alarm (2026-12-30).
+- **Open, from the library's source**: an emergency message of a device that arrives in place of the answer to an
+  object read or write breaks EtherCrab 0.7.1 (`src/mailbox/coe/mod.rs`, `mailbox_write_read`). Three bits of the
+  message's error code decide how: with 1 to 4 there it panics (`assert_ne!(.., CoeService::Emergency)`), else the read
+  fails with a decoding error, which is what was seen on the sled's drive after an alarm (0.0.5, 2026-12-30). The lights'
+  drive's code for an opened safety circuit, 0x5442, has a 2 there. In the draft such a panic ends the mailbox thread,
+  and with it every later object access, or the start. The sled's
+  drive cannot cause the panic: its manual (4.6) gives every such message the code 0xFF00. Whether the lights' drive
+  sends such messages at all is not known.
 - The sled drive's encoder output, to which the laser scanner is wired ("it is very important", you,
   2026-12-23): that the software reset makes a saved value active, and what the drive's side of the ring does
   meanwhile. A changed modulo setting goes the same way.
@@ -261,28 +269,16 @@ The design run's log is `frontend.md`.
 - **Not verified on the rig**: the EEPROM time limit of 200 ms at the ring's start, taken from a review
   session's measurement under load (10 of 189 starts failed with EtherCrab's default of 10 ms, 0 of 181
   with 200 ms).
-- **Decided, being built** (you, 2026-12-29: "The decision is accepted, go ahead."): `failure-fallback.md`, *Decision*. A
-  loss of control puts the machine back where it is after a start. Step 1 is the rule itself; the ring set up again in
-  the same process and the devices' own settings follow.
+- **Not verified on a ring**: what happens when control is lost (`server-architecture.md`, *When control is lost*;
+  built 2026-12-30). Names are provisional. Not built: the ring set up again in the same process (step 2 of
+  `failure-fallback.md`) and the devices' own stored settings (step 3).
+- **Open, small**: a drive that is alone off the ring for more than about a second, and still moves when it returns,
+  is switched off in motion and not braked first.
 - **Not verified on the rig**: the working-counter check. On the bench (EK1100, EL9410, EL2008, 2026-12-29)
   the draft counted every exchange as failed from the moment the EL2008 dropped off, rejected all 79
   commands after it, and stayed failed with the power back until a new start. A terminal that returns waits
   for a restart of the server (you, 2026-12-29). A coupler without process data that goes silent adds
   nothing to the counter; the terminals behind it show it.
-- **Open** (your suggestion, passed on by the bench session on 2026-12-29): say clearly that a terminal was
-  lost and the server needs a restart; clients see only `NotExchanging`, as for a pulled cable. The bus
-  already tells the two apart (`ExchangeError`: no frame comes back, or frames come back incomplete).
-  Proposed, not decided: one more level among the cycle's own targets, `bus.device_lost`, raised once
-  exchanges have come back incomplete for a second without a break and lowered by a whole exchange, and one
-  log line when it is raised that says a restart is needed.
-- **Open, found on the bench** (same session): a device whose output watchdog expired, after the server was
-  paused for 300 ms, stays in OP, so nothing but the overruns shows that its outputs were off for a while.
-  - **Decided, not built** (you, 2026-12-29): the cycle raises an error when it missed more than a certain
-    number of periods in a row.
-  - **Open**: that number, and how the error is raised and handled. The EL2008's watchdog takes 100 ms, so
-    at 1 ms a number below 100 raises it for every stall that lets the watchdog expire.
-    Without a link each exchange waits about 30 ms for its frame (seen on the bench, 2026-12-29), so at 1 ms
-    a number below about 30 also raises it for a pulled cable, beside the failed exchange.
 - **Open, small**: `what_proc_tells_of_a_thread_...` (`ethercat-realtime/src/runtime/priority.rs`) fails in 2 to 5
   of 60 runs: it looks through `/proc` once, where the start's own check looks again.
 - **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:

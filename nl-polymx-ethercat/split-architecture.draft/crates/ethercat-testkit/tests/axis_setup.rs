@@ -19,6 +19,7 @@ const MODEL: &str = "PLAIN";
 const AXIS: &str = "Table";
 
 /// An axis driver that has these features and nothing else of what the machine states.
+#[derive(Clone)]
 struct Having(&'static [AxisFeature]);
 
 impl Factory for Having {

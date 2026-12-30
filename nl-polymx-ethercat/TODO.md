@@ -76,7 +76,7 @@
 - [ ] Crate names: `ethercat` is a reserved name, so the crates are renamed at some point
 - [ ] End-to-end client latency through a real output and input (needs the EL1008; [the output alone](split-architecture.draft/crates/polymx-demos/RESULTS.md))
 - [ ] gRPC latency from another computer through a switch, also with the network congested ([spike](grpc-latency.spike/RESULTS.md)); needs two computers
-- [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
+- [ ] Rig: the flipper hand-over under 0.0.5 and under the split server ([test](flipper-handover-performance-test.md)); postponed by you on 2026-12-30; the 0.0.5 run can go once the machine is free ([script](flipper-handover-test/handover.py)), the split server's needs the front end
 - [ ] Rig: record more full cycles ([recorder](flipper-handover-test/record_cycle.py), reads only; ask before connecting, it was stopped on 2026-12-23 because extra clients might cause a problem), then put the [measured times](flipper-handover-performance-test.md#appendix-measured-times) in `estimate_savings.py`
 - [ ] Rig: `RobotGripperPressed` never came on in two recorded robot grips (2026-12-23): check press depth, sensor, wiring and `active_low`
 - [ ] QC application: may the sled's blow-off minimum run while the robot moves away from the sled pickup, as it does at the flipper? ([estimate](flipper-handover-performance-test.md#appendix-expected-savings-in-the-whole-cycle): up to 1 s per plate)
@@ -188,15 +188,17 @@
 - [x] `server-architecture.md` is up to date with the builds of 2026-12-28 and 29 (its state before is `old/server-architecture.2026-12-28.md`)
 - [ ] After the rig test of the ECOMODUL's Quick Stop: hold as a stated feature of an axis, left out by the lights' driver (you, 2026-12-29)
 - [x] The fault reset is held until the drive leaves its fault, up to a time limit; the EEPROM time limit is 200 ms (2026-12-29)
-- [ ] iX7NH on the rig: how long its fault reset must be held (0.0.5 sends one 10 ms cycle; the ECOMODUL needed 40 ms, fix/lift-fault-reset). Untried method, needs approval: safety circuit open, set bit 14 of 0x2034 over SDO (an open circuit then raises AL-17), restore the original value, time the reset; no motion, never send "save" (0x1010), about 100 trials (each alarm is an EEPROM write)
+- [x] iX7NH on the rig: how long its fault reset must be held: one 10 ms cycle is enough (2026-12-30, AL-17 only: 81 of 81 cleared, the statusword leaves Fault 2 cycles after the reset starts; 200 ms is no faster). Method: safety circuit open, bit 14 of 0x2034 set over SDO raises AL-17, bit cleared again before the reset
 - [x] Built (2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
-- [ ] Lasting failures (`failure-fallback.md`, decided 2026-12-29): step 1, the core's rule, its level, a block's asking and the server's end, is being built
-- [ ] Step 2: the ring set up again in the same process, with clients connected
+- [x] Lasting failures, step 1: the core's rule, `bus.in_control`, a block's asking, the server's end (2026-12-30)
+- [ ] The bench run of step 1 (EK1100, EL2008): the paused process, the cable and the server's end pass (2026-12-30); the undisturbed hour is to come
+- [ ] Step 2: the ring set up again in the same process, with clients connected (being built, 2026-12-30)
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
 - [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
 - [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003)
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
 - [ ] Build with the fallback: an axis whose stop was not taken accepts a disable, also where disables are refused while moving (you, 2026-12-29)
-- [ ] After step 1 of the lasting failures: the 0.0.5 layer ends its sessions when control is lost, as a restart of 0.0.5 does, so that its nodes hear that an output dropped (suggested by the abstractions session, which would build it; your word pending, 2026-12-29)
+- [x] The 0.0.5 layer ends its sessions when control is lost (2026-12-30)
 - [ ] With step 2 of the lasting failures: a simulated device that lost its supply returns without its set-up, and devices behind a lost one are cut off (test utilities, you, 2026-12-30)
+- [x] A device's emergency message can make EtherCrab panic during an object read: not guarded against, as unlikely (2026-12-30); known in `server-architecture.unsettled.md`, section 3

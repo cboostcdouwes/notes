@@ -1,11 +1,14 @@
 //! 0.0.5's sessions. A client opens one, keeps it with heartbeats and commands, and is credited
 //! with the outputs and axes it commanded last. Nothing below this interface knows of them: a
-//! session that ends leaves its outputs and axes as they are.
+//! session that ends leaves its outputs and axes as they are. Every session ends when the server
+//! loses control of the machine, since nothing a client commanded is in effect after that.
 
+use super::machine::level;
 use crate::QUIET_MS;
-use ethercat_port::CommandId;
+use ethercat_frontend::{Clients, Message};
+use ethercat_port::{CommandId, bus_target};
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// An output's or an axis's place, as 0.0.5 names what a session owns: the device's ring
@@ -231,6 +234,35 @@ impl Sessions {
         let owns = state.owned_by(generation);
         state.end(generation);
         Ok(Receipt { owns, ..state.receipt(generation) })
+    }
+
+    /// Ends every session because the server lost control of the machine.
+    fn end_with_control(&self, now: Instant) {
+        let mut state = self.at(now);
+        let sessions: Vec<u64> = state.sessions.keys().copied().collect();
+        for generation in sessions {
+            let owns = state.owned_by(generation);
+            log::warn!("0.0.5 session generation {generation} ended with the control of the machine: {owns:?}");
+            state.end(generation);
+        }
+    }
+
+    /// Ends the sessions at each loss of control from now on, on a thread of its own that ends
+    /// with the realtime part.
+    pub fn end_at_each_control_loss(self: &Arc<Self>, clients: &Clients) {
+        let in_control = clients.description().target(bus_target::IN_CONTROL).expect("every machine has it");
+        let mut client = clients.client();
+        client.follow(in_control, Duration::ZERO);
+        let sessions = self.clone();
+        let watching = move || {
+            while let Some(message) = client.next_blocking() {
+                if matches!(&message, Message::Reading { reading, .. } if !level(reading)) {
+                    sessions.end_with_control(Instant::now());
+                }
+            }
+        };
+        let thread = std::thread::Builder::new().name("control losses".into());
+        thread.spawn(watching).expect("the system starts a thread");
     }
 
     pub fn all(&self, now: Instant) -> Vec<SessionShown> {

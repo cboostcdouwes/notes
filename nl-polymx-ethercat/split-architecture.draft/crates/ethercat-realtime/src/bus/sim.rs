@@ -39,6 +39,15 @@ pub trait SimDevice: Send + Any {
     /// A write to one of the device's EtherCAT registers.
     fn register_write(&mut self, _address: u16, _data: &[u8]) {}
 
+    /// The ring resets the device, with which every set-up of the ring begins: it lets go of
+    /// what it drives. The rest of its state stays. Assumed of every device, not seen on a bench.
+    fn enter_pre_op(&mut self) {}
+
+    /// The device loses its supply: what it drives goes off, and it comes back in the state it
+    /// has after power-on. What the world around it does to it, such as a level on an input,
+    /// stays. Assumed of every device from what its manual says of power-on.
+    fn lose_supply(&mut self) {}
+
     /// The ring asks for SAFE-OP. A real device that refuses names why.
     fn enter_safe_op(&mut self) -> Result<(), String> {
         Ok(())
@@ -68,6 +77,33 @@ pub struct SimMailbox {
     world: Arc<Mutex<World>>,
 }
 
+/// A step of the ring's set-up, for a test that has it fail there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetUpStep {
+    Discovery,
+    ProcessData,
+    SafeOp,
+    Op,
+}
+
+/// Whether a device has its supply, and what the ring gave it.
+///
+/// Seen on a bench, of an EL2008 whose supply was taken away and put back
+/// (`polymx-demos/RESULTS.md`, "a terminal that drops off the ring"): frames go on to come back,
+/// the terminal takes no part in the exchanges any more, also not with its supply back, and a
+/// new set-up of the ring finds it. Assumed: that it is the address that is missing then, so
+/// that it is counted on the ring and does not answer by its address, and that a drive does the
+/// same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Supply {
+    /// On, with the address and the set-up the ring gave it.
+    On,
+    /// Off. No frame reaches it.
+    Lost,
+    /// On again, without its address and its set-up.
+    Back,
+}
+
 struct World {
     devices: Vec<Box<dyn SimDevice>>,
     /// Per ring position: the device takes part in the start-up and the exchanges. A device
@@ -87,6 +123,12 @@ struct World {
     /// Per ring position: the device takes no part in the exchanges for now, as one that is
     /// off the ring.
     silent: Vec<bool>,
+    /// Per ring position.
+    supply: Vec<Supply>,
+    /// How often the ring's set-up began.
+    set_ups: u64,
+    set_ups_fail_at: Option<SetUpStep>,
+    set_ups_take: Duration,
     /// The working counter of an exchange every declared device took part in. Known once the
     /// process image is laid out.
     expected_working_counter: u16,
@@ -107,6 +149,10 @@ impl SimBus {
         let world = World {
             declared: vec![true; devices.len()],
             silent: vec![false; devices.len()],
+            supply: vec![Supply::On; devices.len()],
+            set_ups: 0,
+            set_ups_fail_at: None,
+            set_ups_take: Duration::ZERO,
             expected_working_counter: 0,
             registers: vec![BTreeMap::new(); devices.len()],
             devices,
@@ -141,11 +187,30 @@ impl World {
         }
     }
 
-    /// The device at a ring position, unless the position is empty or its device stays in PRE-OP.
-    fn device(&mut self, position: u16) -> Option<&mut Box<dyn SimDevice>> {
+    /// The device at a ring position as it is reached by its address.
+    fn device(&mut self, position: u16) -> Result<&mut Box<dyn SimDevice>, MailboxError> {
         let position = usize::from(position);
-        let declared = self.declared.get(position).copied().unwrap_or(false);
-        self.devices.get_mut(position).filter(|_| declared)
+        // A position that is empty, or whose device stays in PRE-OP.
+        if !self.declared.get(position).copied().unwrap_or(false) {
+            return Err(MailboxError::NoSuchDevice);
+        }
+        if self.failing || !self.is_on_the_ring(position) || self.supply[position] == Supply::Back {
+            return Err(MailboxError::Bus(format!("position {position} does not answer")));
+        }
+        Ok(&mut self.devices[position])
+    }
+
+    /// Whether frames reach the device at a position.
+    fn is_on_the_ring(&self, position: usize) -> bool {
+        !self.silent[position] && self.supply[position] != Supply::Lost
+    }
+
+    /// An error where a test has the ring's set-up fail at this step.
+    fn reach(&self, step: SetUpStep) -> Result<(), BusError> {
+        match self.failing || self.set_ups_fail_at == Some(step) {
+            true => Err(BusError(format!("the simulated ring fails at {step:?}"))),
+            false => Ok(()),
+        }
     }
 }
 
@@ -159,19 +224,30 @@ impl Bus for SimBus {
     type Mailbox = SimMailbox;
 
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
+        // The time passes without holding the world the cycle needs.
+        let takes = lock(&self.world).set_ups_take;
+        std::thread::sleep(takes);
         let world = &mut *lock(&self.world);
+        world.set_ups += 1;
+        world.operational = false;
+        world.reach(SetUpStep::Discovery)?;
         for (position, takes_part) in (0..).zip(&mut world.declared) {
             *takes_part = declared.contains(&position);
         }
-        Ok(world.devices.iter().map(|d| d.identity()).collect())
+        let mut found = Vec::new();
+        for position in 0..world.devices.len() {
+            if !world.is_on_the_ring(position) {
+                continue;
+            }
+            world.supply[position] = Supply::On;
+            world.devices[position].enter_pre_op();
+            found.push(world.devices[position].identity());
+        }
+        Ok(found)
     }
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        lock(&self.world)
-            .device(position)
-            .ok_or(MailboxError::NoSuchDevice)?
-            .sdo_read(index, sub)
-            .map_err(MailboxError::Abort)
+        lock(&self.world).device(position)?.sdo_read(index, sub).map_err(MailboxError::Abort)
     }
 
     fn sdo_write(
@@ -182,7 +258,7 @@ impl Bus for SimBus {
         data: &[u8],
     ) -> Result<(), MailboxError> {
         let world = &mut *lock(&self.world);
-        let device = world.device(position).ok_or(MailboxError::NoSuchDevice)?;
+        let device = world.device(position)?;
         let result = device.sdo_write(index, sub, data).map_err(MailboxError::Abort);
         world.sdo_writes.push((position, index, sub, data.to_vec(), result.is_ok()));
         result
@@ -196,13 +272,14 @@ impl Bus for SimBus {
     ) -> Result<(), BusError> {
         lock(&self.world)
             .device(position)
-            .ok_or_else(|| BusError(format!("no device at position {position}")))?
+            .map_err(|error| BusError(format!("position {position}: {error}")))?
             .register_write(address, data);
         Ok(())
     }
 
     fn map_process_data(&mut self) -> Result<(), BusError> {
         let world = &mut *lock(&self.world);
+        world.reach(SetUpStep::ProcessData)?;
         for (position, device) in world.devices.iter().enumerate() {
             let (inputs, outputs) = device.image_sizes();
             world.inputs[position] = vec![0; inputs];
@@ -217,6 +294,7 @@ impl Bus for SimBus {
 
     fn go_safe_op(&mut self) -> Result<(), BusError> {
         let world = &mut *lock(&self.world);
+        world.reach(SetUpStep::SafeOp)?;
         for (position, device) in world.devices.iter_mut().enumerate() {
             if !world.declared[position] {
                 continue;
@@ -232,7 +310,9 @@ impl Bus for SimBus {
     }
 
     fn go_op(&mut self) -> Result<(), BusError> {
-        lock(&self.world).operational = true;
+        let world = &mut *lock(&self.world);
+        world.reach(SetUpStep::Op)?;
+        world.operational = true;
         Ok(())
     }
 
@@ -264,7 +344,7 @@ impl Bus for SimBus {
             if !world.declared[position] {
                 continue;
             }
-            if world.silent[position] {
+            if world.silent[position] || world.supply[position] != Supply::On {
                 device.without_a_frame(world.period);
                 continue;
             }
@@ -303,10 +383,18 @@ impl Bus for SimBus {
 }
 
 impl BusMailbox for SimMailbox {
+    fn count_devices(&mut self) -> Result<usize, MailboxError> {
+        let world = lock(&self.world);
+        if world.failing {
+            return Err(MailboxError::Bus("no frame came back".into()));
+        }
+        Ok((0..world.devices.len()).filter(|position| world.is_on_the_ring(*position)).count())
+    }
+
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
         let (reply, delay) = {
             let world = &mut *lock(&self.world);
-            let device = world.device(position).ok_or(MailboxError::NoSuchDevice)?;
+            let device = world.device(position)?;
             (
                 device.sdo_read(index, sub).map_err(MailboxError::Abort),
                 world.mailbox_delay,
@@ -326,7 +414,7 @@ impl BusMailbox for SimMailbox {
     ) -> Result<(), MailboxError> {
         let (reply, delay) = {
             let world = &mut *lock(&self.world);
-            let device = world.device(position).ok_or(MailboxError::NoSuchDevice)?;
+            let device = world.device(position)?;
             let reply = device.sdo_write(index, sub, data).map_err(MailboxError::Abort);
             world.sdo_writes.push((position, index, sub, data.to_vec(), reply.is_ok()));
             (reply, world.mailbox_delay)
@@ -337,7 +425,7 @@ impl BusMailbox for SimMailbox {
 
     fn register_read(&mut self, position: u16, address: u16, bytes: usize) -> Result<Vec<u8>, MailboxError> {
         let world = &mut *lock(&self.world);
-        world.device(position).ok_or(MailboxError::NoSuchDevice)?;
+        world.device(position)?;
         let written = &world.registers[usize::from(position)];
         let at = |offset: usize| u16::try_from(usize::from(address) + offset).ok();
         let byte = |offset| at(offset).and_then(|address| written.get(&address)).copied().unwrap_or(0);
@@ -346,7 +434,7 @@ impl BusMailbox for SimMailbox {
 
     fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), MailboxError> {
         let world = &mut *lock(&self.world);
-        world.device(position).ok_or(MailboxError::NoSuchDevice)?.register_write(address, data);
+        world.device(position)?.register_write(address, data);
         let written = &mut world.registers[usize::from(position)];
         for (offset, byte) in data.iter().enumerate() {
             if let Ok(address) = u16::try_from(usize::from(address) + offset) {
@@ -383,7 +471,8 @@ impl SimHandle {
         lock(&self.world).max_devices = devices;
     }
 
-    /// Makes every exchange fail, as a pulled cable would, until set back.
+    /// Makes every exchange and everything else that needs a frame fail, as a pulled cable
+    /// would, until set back.
     pub fn set_failing(&self, failing: bool) {
         lock(&self.world).failing = failing;
     }
@@ -399,10 +488,55 @@ impl SimHandle {
 
     /// Takes the device at `position` off the ring until set back: the frame still comes back,
     /// without that device having taken part. The device does what it does without a frame and
-    /// answers as before once it is back; what a real device needs after it lost its supply is
-    /// not simulated.
+    /// answers as before once it is back, as one behind a cable that was pulled. One that loses
+    /// its supply needs [`lose_supply`](Self::lose_supply).
     pub fn set_silent(&self, position: u16, silent: bool) {
         lock(&self.world).silent[usize::from(position)] = silent;
+    }
+
+    /// Takes every device behind `position` off the ring until set back, as those behind a
+    /// device that lost its supply are: the device before it returns the frame. They keep their
+    /// state. Assumed, not seen on a bench.
+    pub fn cut_off_behind(&self, position: u16, cut_off: bool) {
+        lock(&self.world).silent[usize::from(position) + 1..].fill(cut_off);
+    }
+
+    /// Takes the supply of the device at `position` away. It is off the ring, and comes back
+    /// with [`return_supply`](Self::return_supply) as it is after power-on.
+    pub fn lose_supply(&self, position: u16) {
+        let world = &mut *lock(&self.world);
+        world.supply[usize::from(position)] = Supply::Lost;
+        world.devices[usize::from(position)].lose_supply();
+    }
+
+    /// Gives the device at `position` its supply back. It is on the ring again without its
+    /// address and its set-up: it takes no part in the exchanges and does not answer by its
+    /// address until the ring is set up again.
+    pub fn return_supply(&self, position: u16) {
+        lock(&self.world).supply[usize::from(position)] = Supply::Back;
+    }
+
+    /// Puts another device in the place of the one at `position`, which nothing set up yet.
+    pub fn replace_device(&self, position: u16, device: Box<dyn SimDevice>) {
+        let world = &mut *lock(&self.world);
+        world.devices[usize::from(position)] = device;
+        world.supply[usize::from(position)] = Supply::Back;
+    }
+
+    /// Makes every set-up of the ring fail at a step until set back, as a device that is not
+    /// ready for it does.
+    pub fn fail_set_ups_at(&self, step: Option<SetUpStep>) {
+        lock(&self.world).set_ups_fail_at = step;
+    }
+
+    /// How long the discovery of the ring takes from now on.
+    pub fn set_ups_take(&self, time: Duration) {
+        lock(&self.world).set_ups_take = time;
+    }
+
+    /// How often a set-up of the ring began, the start's counted.
+    pub fn set_ups(&self) -> u64 {
+        lock(&self.world).set_ups
     }
 
     /// The working counter of an exchange every declared device takes part in, once the ring

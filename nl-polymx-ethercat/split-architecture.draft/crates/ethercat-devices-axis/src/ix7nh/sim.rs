@@ -22,9 +22,9 @@
 //! does not always leave Operation Enabled in the same exchange in which the input opens; here
 //! it does.
 //!
-//! Not measured: how long this drive needs the Fault Reset bit. It clears a fault here in the
-//! exchange in which the bit rises, as CiA-402 states the transition; the ECOMODUL needed the bit
-//! for about 100 ms.
+//! Measured on one drive on 2026-12-30, for one alarm: one period of 10 ms of the Fault Reset bit
+//! clears a fault, two periods after the bit is set. Here it clears in the exchange in which the
+//! bit rises.
 //!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
@@ -84,6 +84,8 @@ struct Trajectory {
 
 pub struct SimIx7nh {
     objects: BTreeMap<(u16, u8), Vec<u8>>,
+    /// What the objects written since power-on without saving them hold again after the next.
+    at_power_on: BTreeMap<(u16, u8), Vec<u8>>,
     /// Writes a test makes the drive refuse, with the abort code.
     refused: BTreeMap<(u16, u8), u32>,
     /// The highest TxPDO count the drive accepts.
@@ -216,6 +218,7 @@ impl SimIx7nh {
         }
         SimIx7nh {
             objects,
+            at_power_on: BTreeMap::new(),
             refused: BTreeMap::new(),
             max_tx_entries: MAPPING_ENTRIES,
             saved: Vec::new(),
@@ -659,10 +662,14 @@ impl SimDevice for SimIx7nh {
                 }
             }
         }
-        if index != 0x240E && self.u32_object(0x240E, 0) == 1 {
+        let saves = index != 0x240E && self.u32_object(0x240E, 0) == 1;
+        let before = self.objects.insert(key, data.to_vec());
+        if saves {
             self.saved.push(key);
+            self.at_power_on.remove(&key);
+        } else if let Some(before) = before {
+            self.at_power_on.entry(key).or_insert(before);
         }
-        self.objects.insert(key, data.to_vec());
         if index == 0x2700 && (self.u32_object(0x2700, 0), self.u32_object(0x2701, 0)) == (9, 1) {
             self.restarts += 1;
             self.power_cycle();
@@ -677,6 +684,35 @@ impl SimDevice for SimIx7nh {
             SM3_ACTIVATE => self.sm3_active = active,
             _ => {}
         }
+    }
+
+    /// The reset clears the sync managers, and the power stage goes off.
+    fn enter_pre_op(&mut self) {
+        self.sm2_active = false;
+        self.sm3_active = false;
+        self.controlword = 0;
+        if !matches!(self.power, Power::Fault | Power::FaultReaction) {
+            self.drop_power();
+        }
+    }
+
+    /// A fault is gone, the position counts from 0 where the axis stands, and there is no
+    /// reference.
+    fn lose_supply(&mut self) {
+        self.objects.append(&mut self.at_power_on);
+        self.power_cycle();
+        self.drop_power();
+        self.enter_pre_op();
+        self.alarm = 0;
+        self.position = 0.0;
+        self.trajectory = None;
+        self.setpoint_ack = false;
+        self.mode_display = 0;
+        self.homing_attained = false;
+        self.homing_error = false;
+        self.circuit_closed_while_enabled = false;
+        self.held_in_switched_on = false;
+        self.torque = 0;
     }
 
     /// The SII doesn't enable the process data sync managers, so a master that doesn't

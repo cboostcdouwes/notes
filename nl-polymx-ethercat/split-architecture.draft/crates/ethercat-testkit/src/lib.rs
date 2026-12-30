@@ -9,8 +9,8 @@ use ethercat_port::{
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
-    AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, SimMailbox,
-    StartError, Started, WakeUp, build,
+    AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, StartError,
+    Started, WakeUp, build,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -48,7 +48,7 @@ pub struct Rig {
     /// [`stall`](Rig::stall).
     pub clock: SteppedClock,
     /// Carries out what was asked of the mailbox before every step, on the stepping thread.
-    pub mailbox: MailboxServer<SimMailbox>,
+    pub mailbox: MailboxServer<SimBus>,
     pub port: Port,
     pub sim: SimHandle,
     pub state: Option<State>,

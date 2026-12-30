@@ -223,8 +223,10 @@ async fn each_device_is_described_at_its_place_in_the_ring_with_the_targets_it_c
     for lamp in [LEFT, RIGHT, LONE] {
         assert_eq!(target(&description, lamp)["device"], OUTPUTS, "{lamp}");
     }
-    let on_the_coupler = description["targets"].as_array().unwrap().iter().filter(|target| target["device"] == 0);
-    assert_eq!(on_the_coupler.count(), 0);
+    let named_after_the_coupler = |target: &&Value| target["name"].as_str().unwrap().starts_with(COUPLER);
+    for target in description["targets"].as_array().unwrap() {
+        assert_eq!(target["device"] == 0, named_after_the_coupler(&target), "{target}");
+    }
     bench.end().await;
 }
 

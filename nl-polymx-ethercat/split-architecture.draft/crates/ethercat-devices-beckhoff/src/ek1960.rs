@@ -8,7 +8,7 @@ use ethercat_realtime::{
     Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment,
     Startup, TargetSetup,
 };
-use log::info;
+use log::Level;
 
 /// The name the controller reports on the ring, which is also the model name a machine file
 /// writes.
@@ -590,6 +590,7 @@ fn bind_signal(
 /// The standard signals are bits the logic reads (resets, acknowledgements, mode requests) and
 /// bits it reports, and which bit means what is set in the TwinSAFE project. The safe I/O is
 /// driven by the safety logic, never by this server.
+#[derive(Clone)]
 struct Ek1960 {
     /// Declared in the configuration; startup refuses a device that maps a different count.
     inputs: usize,
@@ -621,7 +622,7 @@ struct Ek1960 {
 impl Ek1960 {
     /// Take on the mapping startup read: list every entry, check the standard signals against
     /// the declared counts and the blocks against their entries.
-    fn adopt(&mut self, rx: &[Pdo], tx: &[Pdo]) -> Result<(), String> {
+    fn adopt(&mut self, rx: &[Pdo], tx: &[Pdo], bus: &mut dyn Startup) -> Result<(), String> {
         let inputs = entries(tx);
         let outputs = entries(rx);
         // Listed before the check, so a refused mapping is in the log to correct against.
@@ -629,18 +630,18 @@ impl Ek1960 {
             .into_iter()
             .chain(mapping_lines("output", rx))
         {
-            info!("{line}");
+            bus.log(Level::Info, format_args!("{line}"));
         }
         let layout = layout(rx, tx, self.inputs, self.outputs)?;
         self.block_fields = resolve_blocks(&inputs, &self.blocks)?;
-        info!(
+        bus.log(Level::Info, format_args!(
             "{}: {} standard inputs at input bit {}, {} standard outputs at output bit {}",
             BUS_NAME,
             layout.inputs.bits,
             layout.inputs.bit_offset,
             layout.outputs.bits,
             layout.outputs.bit_offset
-        );
+        ));
         self.layout = layout;
         self.mapped = (image_bytes(&inputs), image_bytes(&outputs));
         Ok(())
@@ -684,7 +685,7 @@ impl Device for Ek1960 {
             Moment::PreOp => {
                 let rx = read_pdos(bus, RX_PDO_ASSIGNMENT)?;
                 let tx = read_pdos(bus, TX_PDO_ASSIGNMENT)?;
-                self.adopt(&rx, &tx)
+                self.adopt(&rx, &tx, bus)
             }
             Moment::BeforeSafeOp => {
                 let granted = bus.image_sizes();

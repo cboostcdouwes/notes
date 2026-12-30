@@ -10,7 +10,7 @@ use ethercat_devices_iolink::SimIlr1040;
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::ServiceOptions;
 use ethercat_machine_file::Machine;
-use ethercat_port::{Quantity, Value, axis_part};
+use ethercat_port::{Quantity, Value, axis_part, bus_target};
 use ethercat_realtime::{CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
 use ethercat_testkit::wait_until_in_control;
 use polymx_machine::interface_of_0_0_5::api_version;
@@ -327,6 +327,30 @@ async fn a_released_session_tells_what_it_owned_and_leaves_it_as_it_is() {
     assert!(served.bus().get_sessions(bus::Empty {}).await.unwrap().into_inner().sessions.is_empty());
     // As a client does that did not see the first answer.
     assert!(served.bus().close(session.request(bus::Empty {})).await.unwrap().into_inner().released.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_is_back() {
+    let served = served().await;
+    let (owner, idle) = (Session::quiet(&served).await, Session::quiet(&served).await);
+    served.switch(&owner, io::Output::SledVacuum, true).await.unwrap();
+    let in_control = |is: bool| served.reads(bus_target::IN_CONTROL) == Value::Digital(is);
+    let sessions = || async { served.bus().get_sessions(bus::Empty {}).await.unwrap().into_inner().sessions.len() };
+    served.sim.set_failing(true);
+    until("control is lost", || async { in_control(false) }).await;
+    until("the sessions ended", || async { sessions().await == 0 }).await;
+    for session in [&owner, &idle] {
+        let heartbeat = session.request(bus::HeartbeatRequest::default());
+        assert_eq!(code(served.bus().heartbeat(heartbeat).await), Code::FailedPrecondition);
+    }
+
+    let new = Session::kept(&served).await;
+    assert_eq!(code(served.switch(&new, io::Output::SledVacuum, true).await), Code::FailedPrecondition);
+    served.sim.set_failing(false);
+    until("control is back", || async { in_control(true) }).await;
+    assert_eq!(served.reads("SledVacuum"), Value::Digital(false));
+    let on = served.switch(&new, io::Output::SledVacuum, true).await.unwrap();
+    assert!(owned(&on).contains(&served.place("SledVacuum")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

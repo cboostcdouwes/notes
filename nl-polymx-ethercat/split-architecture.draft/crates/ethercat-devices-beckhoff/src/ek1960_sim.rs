@@ -199,6 +199,14 @@ impl SimDevice for SimEk1960 {
         Err(ABORT_READ_ONLY)
     }
 
+    fn enter_pre_op(&mut self) {
+        self.received.fill(0);
+    }
+
+    fn lose_supply(&mut self) {
+        self.received.fill(0);
+    }
+
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], _period: Duration) {
         self.received.copy_from_slice(outputs);
         inputs.fill(0);

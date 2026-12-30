@@ -338,6 +338,12 @@ Checklist:
 Reviewed by the user on 2026-12-29 ("The decision is accepted, go ahead."). The time is configurable, on their word.
 Not done from the research's own checklist: a second independent check, on C7 and what followed it.
 
+**Step 1 is built** (2026-12-30). Settled while building: the limit has to be longer than a period and a lost frame's
+wait together (`ethercat-realtime`), so at 10 ms it lies above 40 ms, the default works for periods below 40 ms, and
+no period of 50 ms or more starts. Commands in the very first period are refused. Open, for step 2: a drive that is
+alone off the ring for longer than the limit and 1 s more, and still moves when it returns, is switched off in motion
+and not braked first, since the server cannot tell which device is missing. Seen on the simulated drive.
+
 **A loss of control puts the machine back where it is after a start: nobody has commanded anything yet.**
 
 **In the cycle**, on every machine, without configuration. At the start of a period the core looks how long ago the

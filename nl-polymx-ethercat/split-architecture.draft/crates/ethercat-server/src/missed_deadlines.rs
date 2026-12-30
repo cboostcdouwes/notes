@@ -5,9 +5,9 @@ use ethercat_frontend::Clients;
 use ethercat_port::{Reading, TargetId, Value, bus_target};
 use std::time::Duration;
 
-/// How often the cycle's count of missed deadlines is looked at. No more than one line is
-/// written in this time, however many were missed.
-const LOOKED_AT_EVERY: Duration = Duration::from_secs(1);
+/// How often the cycle's count of missed deadlines and its last loss of control are looked at.
+/// No more than one line is written of the deadlines in this time, however many were missed.
+pub(crate) const LOOKED_AT_EVERY: Duration = Duration::from_secs(1);
 
 /// The cycle's count of missed deadlines as it was last looked at.
 #[derive(Default)]

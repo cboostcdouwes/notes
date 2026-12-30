@@ -50,6 +50,12 @@ impl Description {
         let own = bus_target::ALL.iter().filter_map(|name| self.target(name));
         own.filter(|target| self.targets[usize::from(*target)].kind == TargetKind::Measurement)
     }
+
+    /// The condition [`device_condition::NOT_ANSWERING`] of every declared device.
+    pub fn not_answering(&self) -> impl Iterator<Item = TargetId> + '_ {
+        let targets = (0..).zip(&self.targets);
+        targets.filter(|(_, target)| target.not_answering_device().is_some()).map(|(id, _)| id)
+    }
 }
 
 /// What a device on the ring says it is.
@@ -94,6 +100,13 @@ impl TargetInfo {
     pub fn fault(&self, code: u32) -> Option<&'static str> {
         let found = self.fault_codes.iter().find(|(of, _)| *of == code);
         found.map(|(_, text)| *text)
+    }
+
+    /// Of a device's condition [`device_condition::NOT_ANSWERING`] the device, as
+    /// `<model>@<position>`; `None` for any other target.
+    pub fn not_answering_device(&self) -> Option<&str> {
+        let device = self.name.strip_suffix(device_condition::NOT_ANSWERING)?.strip_suffix('.')?;
+        Some(device).filter(|_| self.part_of.is_none() && self.origin == Origin::Virtual && self.device.is_some())
     }
 
     pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {
@@ -888,6 +901,16 @@ pub mod axis_condition {
     /// followed setpoint until the axis is homed, an `Enable` until the next one, a fault reset
     /// until the next one or an `Enable`.
     pub const COMMAND_NOT_TAKEN: &str = "command_not_taken";
+}
+
+/// The codes of the conditions every device on the ring has, whatever its model: the signal
+/// named `<model>@<position>.<code>`. The cycle states them, not the device's driver.
+pub mod device_condition {
+    /// Exchanges are incomplete and the device does not answer by the address the set-up of the
+    /// ring gave it: it is off the ring, or it lost its supply and with it the address. While no
+    /// frame comes back at all it stays as it was.
+    // Provisional name.
+    pub const NOT_ANSWERING: &str = "not_answering";
 }
 
 #[cfg(test)]

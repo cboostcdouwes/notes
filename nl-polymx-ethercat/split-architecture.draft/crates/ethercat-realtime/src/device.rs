@@ -13,6 +13,7 @@ use ethercat_port::{
     AxisCommand, AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value,
 };
 use std::num::NonZeroU32;
+use std::sync::Arc;
 
 /// A device's own number for one of its targets: the order it declared them in.
 pub type Local = u16;
@@ -31,6 +32,10 @@ pub enum Moment {
 
 /// What a device can do to itself during startup. Blocking; never available in a period.
 pub trait Startup {
+    /// Writes a line to the log, headed with the device's position and model. While the ring is
+    /// not whole a set-up that fails is tried again and again, and with each a driver begins
+    /// anew: a line it wrote in the try before is left out.
+    fn log(&mut self, level: log::Level, line: std::fmt::Arguments);
     fn identity(&self) -> &Identity;
     fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError>;
@@ -53,9 +58,27 @@ pub trait Startup {
     }
 }
 
-pub trait Device: Send + 'static {
-    /// Called once per [`Moment`], in ring order. An `Err` stops the start and is reported with
-    /// the device's position and model.
+/// A copy of a driver. A driver that is [`Clone`] has it.
+pub trait CloneDevice {
+    fn clone_device(&self) -> Box<dyn Device>;
+}
+
+impl<D: Device + Clone> CloneDevice for D {
+    fn clone_device(&self) -> Box<dyn Device> {
+        Box::new(self.clone())
+    }
+}
+
+/// A device's driver.
+///
+/// It is copied after its last [`configure`](Self::configure), and every set-up of the ring, the
+/// first and each later one, is made with a new copy: what a driver holds from a period or from
+/// a [`startup`](Self::startup) is gone after the next set-up, which reset the device as well.
+/// What drivers share, such as in an `Arc`, is not copied and has to stay as it is.
+pub trait Device: CloneDevice + Send + 'static {
+    /// Called once per [`Moment`], in ring order. An `Err` ends the set-up of the ring, which
+    /// stops the start and is tried again later on, and is reported with the device's position
+    /// and model.
     ///
     /// The cycle hands decode and encode the bytes the ring granted, whatever their number. A
     /// device that can't work with every size checks it at [`Moment::BeforeSafeOp`], for
@@ -456,15 +479,24 @@ impl DeviceIo<'_> {
     }
 }
 
+impl Clone for Box<dyn Device> {
+    fn clone(&self) -> Self {
+        self.as_ref().clone_device()
+    }
+}
+
 /// A bound device with what the cycle keeps for it.
+#[derive(Clone)]
 pub(crate) struct DeviceSlot {
     pub position: u16,
     pub model: String,
     /// Whether what the ring reports at the device's position is its model.
-    pub is: Box<dyn Fn(&Identity) -> bool + Send>,
+    pub is: Arc<dyn Fn(&Identity) -> bool + Send + Sync>,
     pub device: Box<dyn Device>,
     /// The device's targets, by its own numbering.
     pub targets: Box<[TargetId]>,
+    /// The device's condition [`ethercat_port::device_condition::NOT_ANSWERING`].
+    pub not_answering: TargetId,
     pub inputs: Box<[u8]>,
     pub outputs: Box<[u8]>,
     /// Whether the device's SDO transfer has no answer yet.

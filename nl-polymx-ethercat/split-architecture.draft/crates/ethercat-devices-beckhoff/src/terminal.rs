@@ -213,6 +213,7 @@ impl Factory for Terminals {
 /// Output bytes of the largest row.
 const MAX_OUTPUT_BYTES: usize = 4;
 
+#[derive(Clone)]
 struct Terminal {
     shape: Shape,
     sizes: (usize, usize),

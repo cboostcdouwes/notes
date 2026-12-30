@@ -62,25 +62,22 @@ pub(crate) struct DeviceMail {
 pub(crate) struct DeviceMailEnd {
     transfers: rtrb::Consumer<Transfer>,
     answers: rtrb::Producer<Answer>,
-    /// The mailbox thread makes itself the thread the cycle's end wakes.
-    pub wake: MailboxWake,
 }
 
-/// Queues for `devices` devices, each with at most one transfer under way.
-pub(crate) fn device_mail(devices: usize) -> (DeviceMail, DeviceMailEnd) {
+/// Queues for `devices` devices, each with at most one transfer under way. `wake` wakes the
+/// mailbox thread.
+pub(crate) fn device_mail(devices: usize, wake: MailboxWake) -> (DeviceMail, DeviceMailEnd) {
     let (transfers_in, transfers_out) = rtrb::RingBuffer::new(devices.max(1));
     let (answers_in, answers_out) = rtrb::RingBuffer::new(devices.max(1));
-    let wake = MailboxWake::default();
     (
         DeviceMail {
             transfers: transfers_in,
             answers: answers_out,
-            wake: wake.clone(),
+            wake,
         },
         DeviceMailEnd {
             transfers: transfers_out,
             answers: answers_in,
-            wake,
         },
     )
 }
@@ -98,21 +95,9 @@ impl DeviceMail {
     }
 }
 
-impl Drop for DeviceMail {
-    /// The mailbox thread then sees that the cycle is gone.
-    fn drop(&mut self) {
-        self.wake.wake();
-    }
-}
-
 impl DeviceMailEnd {
     pub fn transfer(&mut self) -> Option<Transfer> {
         self.transfers.pop().ok()
-    }
-
-    /// Whether the cycle is gone.
-    pub fn abandoned(&self) -> bool {
-        self.transfers.is_abandoned()
     }
 
     pub fn answer(&mut self, transfer: &Transfer, read: Result<Vec<u8>, MailboxError>) {

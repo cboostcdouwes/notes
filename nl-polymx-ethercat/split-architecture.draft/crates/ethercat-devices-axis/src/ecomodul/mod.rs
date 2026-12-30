@@ -30,7 +30,7 @@ use ethercat_realtime::{
     AxisReading, Binder, Capabilities, Device, DeviceIo, DriveCommand, Factory, Homing,
     HomingMethod, Identity, Local, Moment, MoveRates, Side, Startup, TargetSetup, drive_command,
 };
-use log::{error, info};
+use log::Level;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -1304,7 +1304,7 @@ struct Wired {
 }
 
 /// One axis: what it reported, its motion control if it has a signal, and its target.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Axis {
     /// `None` until the axis's process data has been read at least once, and while the image
     /// is too short to hold it.
@@ -1331,6 +1331,7 @@ struct Axis {
     command: Command,
 }
 
+#[derive(Clone)]
 struct Ecomodul {
     axes: [Axis; AXES],
     /// Process data bytes `(inputs, outputs)` the ring granted. The driver works with any
@@ -1388,11 +1389,11 @@ impl Ecomodul {
         // 8 over two existing subindices, so the count is rewritten rather than trusted.
         write_assignment(bus, 0x1C12, 0x1600)?;
         write_assignment(bus, 0x1C13, 0x1A00)?;
-        info!(
+        bus.log(Level::Info, format_args!(
             "ECOMODUL: mapped {AXES} axes, {} B out and {} B in",
             AXES * RX_BYTES,
             AXES * TX_BYTES
-        );
+        ));
 
         let configs = self
             .axes
@@ -1553,11 +1554,11 @@ fn configure_axis(
     let readback = read::<i16>(bus, 0x605A + offset, 0);
     let stop_verified = written.is_ok() && readback == Ok(QUICK_STOP_STAYS_ENABLED);
     if !stop_verified {
-        error!(
+        bus.log(Level::Error, format_args!(
             "ECOMODUL axis {} motion blocked: Quick Stop option 0x605A write={written:?}, \
              readback={readback:?}; expected {QUICK_STOP_STAYS_ENABLED}",
             axis + 1
-        );
+        ));
     }
     Ok(scale_verified && stop_verified)
 }
@@ -1572,12 +1573,12 @@ fn set_scale(bus: &mut dyn Startup, axis: usize, increments_per_revolution: u32)
     let increments = read::<u32>(bus, index, 1);
     let verified = written.is_ok() && increments == Ok(increments_per_revolution);
     if !verified {
-        error!(
+        bus.log(Level::Error, format_args!(
             "ECOMODUL axis {} motion blocked: position scale 0x{index:04X} write={written:?}, \
              increments={increments:?}; expected {increments_per_revolution} increments per \
              revolution",
             axis + 1
-        );
+        ));
     }
     verified
 }
@@ -1588,10 +1589,10 @@ fn set_scale(bus: &mut dyn Startup, axis: usize, increments_per_revolution: u32)
 fn write_inputs(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) {
     for (index, value) in [(0x2169, inputs.functions()), (0x2170, inputs.polarity())] {
         if let Err(error) = bus.sdo_write(index, 1, &value.to_le_bytes()) {
-            error!(
+            bus.log(Level::Error, format_args!(
                 "ECOMODUL axis {}: writing 0x{index:04X}:01 = {value:#010x} failed: {error:?}",
                 axis + 1
-            );
+            ));
         }
     }
 }
@@ -1602,13 +1603,13 @@ fn inputs_verified(bus: &mut dyn Startup, axis: usize, inputs: &InputSwitches) -
     let polarity = read::<u32>(bus, 0x2170, 1);
     let verified = functions == Ok(inputs.functions()) && polarity == Ok(inputs.polarity());
     if !verified {
-        error!(
+        bus.log(Level::Error, format_args!(
             "ECOMODUL axis {} motion blocked: input functions 0x2169:01={functions:?}, \
              polarity 0x2170:01={polarity:?}; expected {:#010x} and {:#010x}",
             axis + 1,
             inputs.functions(),
             inputs.polarity()
-        );
+        ));
     }
     verified
 }
@@ -1670,10 +1671,10 @@ impl Device for Ecomodul {
             Moment::Op => {
                 // The image the module actually granted; a short one leaves an axis unread
                 // rather than panicking, so say so where it can be seen.
-                info!(
+                bus.log(Level::Info, format_args!(
                     "ECOMODUL in OP: {} B out, {} B in",
                     self.image.1, self.image.0
-                );
+                ));
                 Ok(())
             }
             _ => Ok(()),

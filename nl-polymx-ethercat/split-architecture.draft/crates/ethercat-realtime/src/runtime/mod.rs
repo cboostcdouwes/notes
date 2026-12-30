@@ -1,10 +1,11 @@
 //! The threads around [`Cycle`](crate::Cycle): the cycle thread with its pacing, start and stop,
-//! and below this module the mailbox thread, the queue between the two, and the threads'
+//! and below this module the mailbox thread, the queues between the two, and the threads'
 //! priorities.
 
 pub(crate) mod device_mail;
 pub(crate) mod mailbox;
 pub(crate) mod priority;
+pub(crate) mod ring_mail;
 
 use crate::bus::Bus;
 use crate::cycle::WakeUp;

@@ -4,10 +4,12 @@
 //! or block.
 
 pub(crate) mod io;
+mod ring_restore;
 pub(crate) mod virtual_signal;
 
 use crate::bus::{Bus, ExchangeError};
 use crate::device::{DeviceIo, SdoAccess};
+use crate::runtime::ring_mail::RingMail;
 use crate::start::config::{
     CYCLE_LONGEST, CYCLE_TIME, CommandFunction, CycleFunction, EXCHANGE_FAILED, EXCHANGE_LONGEST,
     EXCHANGE_TIME, FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, IN_CONTROL, OVERRUNS,
@@ -18,6 +20,7 @@ use ethercat_port::{
     Reading, Reason, Taken, TargetId, Value,
 };
 use io::{Core, Io, Owner};
+use ring_restore::RingRestore;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -25,7 +28,9 @@ use std::time::{Duration, Instant};
 
 /// Stays on the thread that built it: a sequence's future is not required to be `Send`.
 pub struct Cycle<B: Bus> {
-    bus: B,
+    /// `None` while the ring is being set up again: the mailbox thread has it then.
+    bus: Option<B>,
+    ring_restore: RingRestore<B>,
     port: CycleEnd,
     /// The readings and the devices, shared with the `Io` of every function.
     core: Rc<RefCell<Core>>,
@@ -136,6 +141,7 @@ impl<B: Bus> Cycle<B> {
     /// most commands that can wait for their exchange at once.
     pub(crate) fn new(
         bus: B,
+        ring_mail: RingMail<B>,
         port: CycleEnd,
         core: Core,
         every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -145,13 +151,15 @@ impl<B: Bus> Cycle<B> {
         every: Duration,
         control_lost_after: Duration,
     ) -> Cycle<B> {
+        let ring_restore = RingRestore::new(ring_mail, core.devices.len());
         let core = Rc::new(RefCell::new(core));
         let started = every_cycle.into_iter();
         let every_cycle = started
             .map(|(id, start)| (id, start(Io { core: core.clone() })))
             .collect();
         Cycle {
-            bus,
+            bus: Some(bus),
+            ring_restore,
             port,
             io: Io { core: core.clone() },
             core,
@@ -280,8 +288,12 @@ impl<B: Bus> Cycle<B> {
     /// `fresh_at` where it was. `started` is when the period started, which is with the exchange.
     fn exchange(&mut self, period: u64, started: Instant) {
         let core = &mut *self.core.borrow_mut();
+        self.ring_restore.take_answer(started, &mut self.bus, core);
         let switches_axes_off = core.switches_axes_off();
-        self.exchanged = self.bus.exchange();
+        self.exchanged = match &mut self.bus {
+            Some(bus) => bus.exchange(),
+            None => Err(ExchangeError::Incomplete),
+        };
         let failed = self.exchanged.is_err();
         let took = (self.clock)().saturating_duration_since(started);
         self.bus_state.exchange_took = took;
@@ -289,15 +301,20 @@ impl<B: Bus> Cycle<B> {
         core.targets[EXCHANGE_FAILED].reading.value = Value::Digital(failed);
         self.bus_state.exchanging = !failed;
         core.exchanging = !failed;
-        if failed {
+        if !self.ends {
+            let lost = self.held.no_whole_exchange;
+            let ring = &mut self.ring_restore;
+            ring.after_exchange(started, self.exchanged, lost, &mut self.bus, core);
+        }
+        let Some(bus) = self.bus.as_mut().filter(|_| !failed) else {
             self.bus_state.failed_exchanges += 1;
             return;
-        }
+        };
         self.last_whole = Some(started);
         self.at_rest = self.held.the_end && !switches_axes_off;
 
         for (index, slot) in core.devices.iter_mut().enumerate() {
-            self.bus.read_inputs(slot.position, &mut slot.inputs);
+            bus.read_inputs(slot.position, &mut slot.inputs);
             let mut io = DeviceIo {
                 period,
                 decoding: true,
@@ -483,8 +500,12 @@ impl<B: Bus> Cycle<B> {
     }
 }
 
-/// Step 5: the outputs for the next exchange.
-fn encode<B: Bus>(core: &mut Core, bus: &mut B) {
+/// Step 5: the outputs for the next exchange. Without a bus there is none to come: once the ring
+/// is set up again the drivers are other ones.
+fn encode<B: Bus>(core: &mut Core, bus: &mut Option<B>) {
+    let Some(bus) = bus else {
+        return;
+    };
     for slot in &mut core.devices {
         if !slot.outputs.is_empty() {
             slot.device.encode(&mut slot.outputs);

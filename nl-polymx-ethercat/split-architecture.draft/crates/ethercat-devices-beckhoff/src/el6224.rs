@@ -239,6 +239,7 @@ impl Factory for El6224Factory {
 }
 
 /// One port with a sensor fitted to it.
+#[derive(Clone)]
 struct FittedPort {
     port: u8,
     sensor: Arc<dyn IoLinkSensor>,
@@ -259,6 +260,7 @@ struct FittedPort {
 }
 
 /// A four-port IO-Link master with the ports a sensor is fitted to, in port order.
+#[derive(Clone)]
 struct El6224 {
     ports: Vec<FittedPort>,
 }

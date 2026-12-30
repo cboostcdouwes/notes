@@ -96,8 +96,10 @@ pub struct Mailbox {
     wake: WakesWhenDropped,
 }
 
+/// Wakes the mailbox thread when it is dropped: the last field of a source of work for that
+/// thread, so that the thread then sees that the source is gone.
 #[derive(Clone)]
-struct WakesWhenDropped(MailboxWake);
+pub struct WakesWhenDropped(pub MailboxWake);
 
 impl Drop for WakesWhenDropped {
     fn drop(&mut self) {

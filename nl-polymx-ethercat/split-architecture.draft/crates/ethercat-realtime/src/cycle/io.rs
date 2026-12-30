@@ -162,6 +162,37 @@ impl Braking {
 pub(crate) const SLOWS_DOWN_WITHIN: Duration = Duration::from_secs(1);
 
 impl Target {
+    /// A device's target as after a start, for a device whose driver begins anew. What the cycle
+    /// keeps itself stays as it is.
+    fn begin_anew(&mut self) {
+        // Every field is named, so that whoever adds one decides here what becomes of it.
+        let Target {
+            reading,
+            axis,
+            end,
+            braking,
+            starts_with,
+            binding,
+            kind: _,
+            reported: _,
+            always_known: _,
+            limits: _,
+            conversion: _,
+            parts: _,
+            turn: _,
+            features: _,
+            move_settings: _,
+            disable_while_moving: _,
+        } = self;
+        if !matches!(binding.owner, Owner::Device(_)) {
+            return;
+        }
+        *reading = Reading { value: *starts_with, fresh_at: None };
+        *axis = axis.map(|_| AxisReading::INITIAL);
+        *end = None;
+        *braking = None;
+    }
+
     /// Its axis is given a stop and is then to be switched off.
     fn stop_then_switch_off(&mut self) {
         let braking = self.braking.unwrap_or(Braking::BEGUN);
@@ -205,6 +236,38 @@ fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
 }
 
 impl Core {
+    /// Takes the declared devices of a ring that was set up again, with their new drivers and the
+    /// queue of their transfers, and gives back those before. Every target of a device is as
+    /// after a start, also one that a function block has set since control was lost: that is
+    /// where the set-up left the devices.
+    pub fn begin_anew(
+        &mut self,
+        devices: Vec<DeviceSlot>,
+        mail: DeviceMail,
+    ) -> (Vec<DeviceSlot>, DeviceMail) {
+        for target in &mut self.targets {
+            target.begin_anew();
+        }
+        (std::mem::replace(&mut self.devices, devices), std::mem::replace(&mut self.mail, mail))
+    }
+
+    /// States per declared device whether it answers, as its condition for that.
+    pub fn note_who_answers(&mut self, answering: impl IntoIterator<Item = bool>) {
+        for (slot, answers) in self.devices.iter().zip(answering) {
+            let condition = &mut self.targets[usize::from(slot.not_answering)];
+            condition.reading.value = Value::Digital(!answers);
+        }
+    }
+
+    /// Whether the device of a target answered when it was looked at last.
+    fn answers(&self, target: TargetId) -> bool {
+        let Owner::Device(device) = self.targets[usize::from(target)].binding.owner else {
+            return true;
+        };
+        let condition = self.devices[device].not_answering;
+        self.targets[usize::from(condition)].reading.value == Value::Digital(false)
+    }
+
     /// A target's value as function blocks and clients see it.
     pub fn shown(&self, target: TargetId) -> Value {
         let value = self.targets[usize::from(target)].reading.value;
@@ -400,11 +463,15 @@ impl Core {
     /// axis whose driver does not take the disable yet is tried again in the next period.
     /// Called after an exchange whose frame came back: the drives that are on the ring have
     /// their stop then. Where not every device took part no reading came with it, and an axis
-    /// counts as moving on at the speed it read last.
+    /// counts as moving on at the speed it read last. One whose drive does not answer has no
+    /// stop yet: it is followed again once its drive does.
     pub fn switch_off_stopped_axes(&mut self) {
         for axis in 0..self.targets.len() {
             let axis = axis as TargetId;
             let moves = self.in_motion(axis);
+            if moves && !self.answers(axis) {
+                continue;
+            }
             let of = &mut self.targets[usize::from(axis)];
             let Some(braking) = of.braking else {
                 continue;

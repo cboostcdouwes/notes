@@ -4,8 +4,8 @@ use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_realtime::{
-    Config, Cycle, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, WakeUp,
-    build, functions,
+    Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError,
+    Started, WakeUp, build, functions,
 };
 use ethercat_testkit::SteppedClock;
 use std::collections::HashMap;
@@ -61,6 +61,8 @@ pub struct Rig {
     /// The cycle's clock. Every step begins a period after the one before, and later after a
     /// [`stall`](Rig::stall).
     pub clock: SteppedClock,
+    /// Carries out what was asked of it before every step, on the stepping thread.
+    pub mailbox: MailboxServer<SimBus>,
     pub port: Port,
     pub sim: SimHandle,
     pub state: Option<State>,
@@ -82,13 +84,14 @@ impl Rig {
         realtime: &RealtimeConfig,
     ) -> Result<Rig, StartError> {
         let (bus, sim) = SimBus::with_ring(ring, config.period());
-        let Started { mut cycle, port, .. } = build(config, bus, realtime)?;
+        let Started { mut cycle, port, mailbox } = build(config, bus, realtime)?;
         let clock = SteppedClock::new();
         let timed_by = clock.clone();
         cycle.time_by(move || timed_by.now());
         Ok(Rig {
             cycle,
             clock,
+            mailbox,
             port,
             sim,
             state: None,
@@ -105,6 +108,12 @@ impl Rig {
     }
 
     pub fn step(&mut self) {
+        self.mailbox.serve_pending();
+        self.step_with_the_mailbox_busy();
+    }
+
+    /// One period in which the mailbox thread is still at something it was given before.
+    pub fn step_with_the_mailbox_busy(&mut self) {
         self.clock.pass(self.port.description.period);
         self.cycle.step(WakeUp::ON_TIME);
         self.read();
@@ -120,6 +129,17 @@ impl Rig {
         for _ in 0..count {
             self.step();
         }
+    }
+
+    /// Steps until `done` holds, and panics with `what` when it doesn't within `limit` periods.
+    pub fn step_until(&mut self, what: &str, limit: usize, mut done: impl FnMut(&Rig) -> bool) {
+        for _ in 0..limit {
+            self.step();
+            if done(self) {
+                return;
+            }
+        }
+        panic!("not within {limit} periods: {what}");
     }
 
     pub fn read(&mut self) {

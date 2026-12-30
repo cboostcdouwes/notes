@@ -1,8 +1,10 @@
 //! The start: from a machine's configuration to a cycle that can be stepped. Everything in this
-//! module and below it runs once, before the first period, and may allocate and block.
+//! module and below it runs before the first period, and the set-up of the ring
+//! ([`DeclaredRing`]) again on the mailbox thread. It may allocate and block.
 
 pub(crate) mod bind;
 pub(crate) mod config;
+pub(crate) mod set_up_log;
 
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
@@ -12,11 +14,14 @@ use crate::cycle::io::{Core, Owner, SLOWS_DOWN_WITHIN, Target};
 use crate::device::{AxisReading, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
+use crate::runtime::ring_mail::ring_mail;
 use config::{CommandFunction, Config, CycleFunction, DisableWhileMoving};
 use ethercat_port::{
-    AxisFeature, BusState, Description, FunctionId, FunctionInfo, Limits, Origin, Port, Quantity,
-    Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
+    AxisFeature, BusState, Description, FunctionId, FunctionInfo, Limits, MailboxWake, Origin,
+    Port, Quantity, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value, port,
 };
+use log::Level;
+use set_up_log::SetUpLog;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::num::NonZeroU32;
@@ -35,11 +40,12 @@ pub enum StartError {
 }
 
 /// What [`build`] returns: the cycle, the front end's port, and the mailbox server that
-/// answers the port's SDO requests and carries out the devices' SDO transfers.
+/// answers the port's SDO requests, carries out the devices' SDO transfers and sets the ring up
+/// again when the cycle asks for it.
 pub struct Started<B: Bus> {
     pub cycle: Cycle<B>,
     pub port: Port,
-    pub mailbox: MailboxServer<B::Mailbox>,
+    pub mailbox: MailboxServer<B>,
 }
 
 /// The features an axis offers, and those of `stated` its driver lacks: `stated` where the
@@ -81,7 +87,7 @@ pub fn described(config: Config) -> Result<Description, StartError> {
 struct Checked {
     name: String,
     period: Duration,
-    devices: Vec<DeviceSlot>,
+    declared: DeclaredRing,
     /// As the description will show them.
     targets: Vec<TargetInfo>,
     /// What the cycle keeps per target.
@@ -90,7 +96,6 @@ struct Checked {
     every_cycle: Vec<(FunctionId, CycleFunction)>,
     every_command: Vec<(FunctionId, CommandFunction)>,
     control_lost_after: Duration,
-    allow_undeclared: bool,
 }
 
 /// Builds the cycle without starting a thread, on the thread that will step it: reports the
@@ -105,40 +110,20 @@ pub fn build<B: Bus>(
     let Checked {
         name,
         period,
-        mut devices,
+        declared,
         targets,
         kept,
         functions,
         every_cycle,
         every_command,
         control_lost_after,
-        allow_undeclared,
     } = checked(config)?;
 
-    let declared: Vec<u16> = devices.iter().map(|device| device.position).collect();
-    let discovered = bus
-        .discover(&declared)
-        .map_err(|error| StartError::Bus(format!("discovering the ring: {error}")))?;
-    if discovered.len() > bus.max_devices() {
-        return Err(StartError::Bus(format!(
-            "the ring has {} devices, the bus carries {}",
-            discovered.len(),
-            bus.max_devices()
-        )));
-    }
-    let mut ring_mismatches = ring_mismatches(&devices, &discovered);
-    let undeclared = undeclared(&devices, &discovered);
-    if allow_undeclared {
-        for device in &undeclared {
-            log::warn!("{device}; it stays in PRE-OP");
-        }
-    } else {
-        ring_mismatches.extend(undeclared);
-    }
+    let mut log = SetUpLog::default();
+    let ring = declared.set_up(&mut bus, &mut log).map_err(StartError::Bus)?;
+    let RingUp { devices, discovered, mismatches: ring_mismatches } = ring;
     let ring_matches = ring_mismatches.is_empty();
-    if ring_matches {
-        bring_up(&mut bus, &mut devices, &discovered)?;
-    }
+    let found_at_the_start = discovered.len();
 
     let reporting = targets.len();
     let description = Description {
@@ -153,7 +138,9 @@ pub fn build<B: Bus>(
         functions,
         ring_mismatches,
     };
-    let (mail, device_mail_end) = device_mail(devices.len());
+    let wake = MailboxWake::default();
+    let (mail, device_mail_end) = device_mail(devices.len(), wake.clone());
+    let (ring_mail, ring_mail_end) = ring_mail(wake);
     let slows_down_within = SLOWS_DOWN_WITHIN.as_nanos().div_ceil(period.as_nanos().max(1));
     let mut core = Core {
         period: 0,
@@ -182,9 +169,19 @@ pub fn build<B: Bus>(
     };
     let capacities = realtime.capacities(reporting);
     let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
-    let mailbox = MailboxServer::new(bus.mailbox(), mailbox_end, device_mail_end);
+    let mailbox = MailboxServer {
+        mailbox: bus.mailbox(),
+        end: mailbox_end,
+        devices: device_mail_end,
+        ring: ring_mail_end,
+        declared,
+        found_at_the_start,
+        not_set_up: None,
+        log,
+    };
     let cycle = Cycle::new(
         bus,
+        ring_mail,
         cycle_end,
         core,
         every_cycle,
@@ -595,40 +592,40 @@ fn checked(config: Config) -> Result<Checked, StartError> {
     Ok(Checked {
         name,
         period,
-        devices,
+        declared: DeclaredRing { devices, allow_undeclared },
         targets,
         kept,
         functions,
         every_cycle,
         every_command,
         control_lost_after,
-        allow_undeclared,
     })
 }
 
 /// What stands against losing control of the machine this long after the last whole exchange.
 ///
-/// From the start of a whole exchange to the period after a failed one it takes a period, and
-/// then another or as long as a frame is waited for: a limit within that would be passed at one
-/// lost frame.
+/// From the start of a whole exchange to the period after a failed one a period passes, and
+/// then another or as long as a frame is waited for: a limit within that would lose control at
+/// one lost frame.
 fn problems_of_the_limit(limit: Duration, period: Duration) -> Vec<String> {
-    let of_one_failed_exchange = period + period.max(FRAME_WAITED_FOR);
+    let after_one_failure = period + period.max(FRAME_WAITED_FOR);
     let mut problems = Vec::new();
     if limit >= OUTPUTS_LET_GO_AFTER {
         problems.push(format!(
-            "control is lost {limit:?} after the last whole exchange: it has to be less than \
-             {OUTPUTS_LET_GO_AFTER:?}, after which an output terminal that gets no frame switches \
-             off by itself, and on again with the next frame"
+            "control_lost_after is {limit:?}: it has to be below {OUTPUTS_LET_GO_AFTER:?}, after \
+             which an output terminal that gets no frame switches off by itself, and on again \
+             with the next frame"
         ));
     }
-    if limit <= of_one_failed_exchange {
-        let none_is = match of_one_failed_exchange < OUTPUTS_LET_GO_AFTER {
-            true => String::new(),
-            false => format!("; with a period this long none is below {OUTPUTS_LET_GO_AFTER:?}"),
+    if limit <= after_one_failure {
+        let too_long = match after_one_failure < OUTPUTS_LET_GO_AFTER {
+            true => "",
+            false => ", which the period is too long for",
         };
         problems.push(format!(
-            "control is lost {limit:?} after the last whole exchange: with a period of {period:?} \
-             a single failed exchange takes {of_one_failed_exchange:?}, and it has to be more{none_is}"
+            "control_lost_after is {limit:?}: with a period of {period:?} the last whole exchange \
+             is {after_one_failure:?} ago after a single failed one, so it has to be above that \
+             and below {OUTPUTS_LET_GO_AFTER:?}{too_long}"
         ));
     }
     problems
@@ -662,11 +659,17 @@ fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Hom
 struct BusStartup<'a, B: Bus> {
     bus: &'a mut B,
     position: u16,
+    model: &'a str,
     identity: &'a Identity,
     mapped: bool,
+    log: &'a mut SetUpLog,
 }
 
 impl<B: Bus> Startup for BusStartup<'_, B> {
+    fn log(&mut self, level: Level, line: std::fmt::Arguments) {
+        self.log.line(level, format_args!("position {} ({}): {line}", self.position, self.model));
+    }
+
     fn identity(&self) -> &Identity {
         self.identity
     }
@@ -689,46 +692,98 @@ impl<B: Bus> Startup for BusStartup<'_, B> {
     }
 }
 
+/// The ring as the machine declares it, which can be set up as often as it takes.
+pub(crate) struct DeclaredRing {
+    /// The declared devices as the configuration left them. A set-up works with a copy.
+    devices: Vec<DeviceSlot>,
+    allow_undeclared: bool,
+}
+
+/// What a set-up of the ring ends with.
+pub(crate) struct RingUp {
+    /// The declared devices as the set-up left them.
+    pub devices: Vec<DeviceSlot>,
+    /// What is on the ring, in ring order.
+    pub discovered: Vec<Identity>,
+    /// Where the ring is not the declared one. Where there is one the ring stays in PRE-OP, else
+    /// it is in OP.
+    pub mismatches: Vec<String>,
+}
+
+impl DeclaredRing {
+    /// The ring positions of the declared devices, in ring order.
+    pub fn positions(&self) -> impl Iterator<Item = u16> + '_ {
+        self.devices.iter().map(|device| device.position)
+    }
+
+    /// Resets every device on the ring, compares the ring with the declared one and, where they
+    /// match, takes it to OP with drivers that hold nothing but their configuration.
+    pub fn set_up<B: Bus>(&self, bus: &mut B, log: &mut SetUpLog) -> Result<RingUp, String> {
+        let mut devices = self.devices.clone();
+        let positions: Vec<u16> = self.positions().collect();
+        let discovered = bus
+            .discover(&positions)
+            .map_err(|error| format!("discovering the ring: {error}"))?;
+        if discovered.len() > bus.max_devices() {
+            return Err(format!(
+                "the ring has {} devices, the bus carries {}",
+                discovered.len(),
+                bus.max_devices()
+            ));
+        }
+        let mut mismatches = ring_mismatches(&devices, &discovered);
+        let undeclared = undeclared(&devices, &discovered);
+        if self.allow_undeclared {
+            for device in &undeclared {
+                log.line(Level::Warn, format_args!("{device}; it stays in PRE-OP"));
+            }
+        } else {
+            mismatches.extend(undeclared);
+        }
+        if mismatches.is_empty() {
+            bring_up(bus, &mut devices, &discovered, log)?;
+        }
+        Ok(RingUp { devices, discovered, mismatches })
+    }
+}
+
 /// Takes a matching ring to OP, calling every device at each [`Moment`]. Afterwards each
 /// device's images are the bytes the ring granted it.
 fn bring_up<B: Bus>(
     bus: &mut B,
     slots: &mut [DeviceSlot],
     discovered: &[Identity],
-) -> Result<(), StartError> {
-    let call = |bus: &mut B, slots: &mut [DeviceSlot], moment: Moment| {
+    log: &mut SetUpLog,
+) -> Result<(), String> {
+    let mut call = |bus: &mut B, slots: &mut [DeviceSlot], moment: Moment| {
         for slot in slots.iter_mut() {
             let mut startup = BusStartup {
                 bus,
                 position: slot.position,
+                model: &slot.model,
                 identity: &discovered[usize::from(slot.position)],
                 mapped: moment != Moment::PreOp,
+                log,
             };
             slot.device.startup(moment, &mut startup).map_err(|error| {
-                StartError::Bus(format!(
-                    "position {} ({}) at {moment:?}: {error}",
-                    slot.position, slot.model
-                ))
+                format!("position {} ({}) at {moment:?}: {error}", slot.position, slot.model)
             })?;
         }
-        Ok(())
+        Ok::<(), String>(())
     };
     call(bus, slots, Moment::PreOp)?;
-    bus.map_process_data()
-        .map_err(|error| StartError::Bus(format!("laying out the process image: {error}")))?;
+    bus.map_process_data().map_err(|error| format!("laying out the process image: {error}"))?;
     let sizes = slots.iter().map(|slot| bus.image_sizes(slot.position));
     let needed: usize = sizes.map(|(inputs, outputs)| inputs + outputs).sum();
     if needed > bus.pdi_len() {
-        return Err(StartError::Bus(format!(
+        return Err(format!(
             "the ring exchanges {needed} bytes of process data, the bus carries {}",
             bus.pdi_len()
-        )));
+        ));
     }
     call(bus, slots, Moment::BeforeSafeOp)?;
-    bus.go_safe_op()
-        .map_err(|error| StartError::Bus(format!("going to SAFE-OP: {error}")))?;
-    bus.go_op()
-        .map_err(|error| StartError::Bus(format!("going to OP: {error}")))?;
+    bus.go_safe_op().map_err(|error| format!("going to SAFE-OP: {error}"))?;
+    bus.go_op().map_err(|error| format!("going to OP: {error}"))?;
     call(bus, slots, Moment::Op)?;
 
     for slot in slots {

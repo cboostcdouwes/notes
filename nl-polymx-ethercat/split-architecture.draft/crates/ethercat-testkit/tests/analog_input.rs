@@ -20,6 +20,7 @@ const RANGE: Limits = Limits {
 /// One analog input, as two bytes of process data.
 #[derive(Clone)]
 struct GaugeFactory;
+#[derive(Clone)]
 struct Gauge;
 
 impl Factory for GaugeFactory {
