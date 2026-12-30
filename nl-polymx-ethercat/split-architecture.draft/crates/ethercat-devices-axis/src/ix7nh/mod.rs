@@ -35,13 +35,6 @@ use std::time::Duration;
 /// The name the drive reports on the ring.
 pub(crate) const BUS_NAME: &str = "iX7NH - Standard EtherCAT drive";
 
-/// Modulo Mode (0x240B) 4: the drive's position starts over after every Modulo Factor (0x240C),
-/// and a move to a position beyond the factor or below zero goes that far on from where the
-/// axis stands, the way round the sign says. 0 is the function off.
-const MODULO_ABSOLUTE: i64 = 4;
-/// The largest Modulo Factor the drive takes.
-const MODULO_FACTOR_MAX: u32 = 0x3FFF_FFFF;
-
 /// Maximum Torque (0x6072): the most the motor makes, in 0.1% of rated torque, either way
 /// round.
 const MAXIMUM_TORQUE: u16 = 0x6072;
@@ -49,7 +42,8 @@ const MAXIMUM_TORQUE: u16 = 0x6072;
 /// saved): the torque limit the drive has where the machine states none.
 const MAXIMUM_TORQUE_AT_POWER_ON: u16 = 3000;
 /// Software Position Limit Function Select (0x2400): which of the two software position limits
-/// (0x607D) the drive uses. The drive saves it. 0 is neither and 3 is both (manual, 0x2400).
+/// (0x607D) the drive uses. 0 is neither and 3 is both (manual, 0x2400). Written without the
+/// drive's saving (0x240E), so a power-on brings back what is stored in it.
 const SOFTWARE_LIMIT_SELECT: u16 = 0x2400;
 const NO_SOFTWARE_LIMIT: u16 = 0;
 const BOTH_SOFTWARE_LIMITS: u16 = 3;
@@ -402,9 +396,6 @@ struct Ix7nh {
     /// at its start.
     halt_periods_left: u32,
     halt_periods: u32,
-    /// One turn in UU where the machine states the axis as rotary: the drive's
-    /// Modulo Factor, after which its position starts over.
-    turn: Option<i32>,
     /// The reading as last published.
     status: AxisReading,
     /// The drive reported a fault in the last decoded statusword.
@@ -432,7 +423,6 @@ impl Ix7nh {
             halt_latched: false,
             halt_periods_left: periods(HALT_DEADLINE, period),
             halt_periods: periods(HALT_DEADLINE, period),
-            turn: None,
             config,
             status: AxisReading::INITIAL,
             drive_fault: false,
@@ -455,11 +445,7 @@ impl Ix7nh {
 
     /// One command of the port: done, or refused with why. Every command has its own answer.
     fn command(&mut self, command: DriveCommand, rates: Option<MoveRates>) -> Result<(), Refused> {
-        // The position of a rotary axis reads outside one turn: the drive's Modulo function is
-        // not active.
-        let modulo_inactive = self.turn.is_some_and(|turn| !(0..turn).contains(&self.status.position));
         let taken = self.commanded.command(command, self.shown(), || match command {
-            DriveCommand::MoveTo { .. } if modulo_inactive => Err(Reason::Device("modulo_inactive")),
             DriveCommand::MoveTo { position, .. } => {
                 let MoveRates { speed, acceleration } = rates.ok_or(Reason::NoSuchCommand)?;
                 Ok(Motion::Move(Move { position, speed, acceleration }))
@@ -482,17 +468,10 @@ impl Ix7nh {
         self.status.referenced = self.commanded.homed;
     }
 
-    /// How far the axis is from the move's target. On an axis whose position starts over the
-    /// target counts from any turn.
+    /// How far the axis is from the move's target.
     fn off_target(&self) -> u64 {
         let off = i64::from(self.status.position) - i64::from(self.commanded.sent.position);
-        match self.turn {
-            Some(turn) => {
-                let within = off.rem_euclid(turn.into());
-                within.min(i64::from(turn) - within).unsigned_abs()
-            }
-            None => off.unsigned_abs(),
-        }
+        off.unsigned_abs()
     }
 
     /// One period at Operation Enabled: starts what waits, or advances what is under way.
@@ -807,7 +786,12 @@ impl Ix7nh {
         tolerated(bus, 0x1C32, 1, &0u16.to_le_bytes(), "free-run on the output sync manager");
         tolerated(bus, 0x1C33, 1, &0u16.to_le_bytes(), "free-run on the input sync manager");
 
-        self.modulo(bus)?;
+        // With its Modulo function (0x240B) on, the drive's position starts over after a stored
+        // number of UU. The drive keeps the setting, so an earlier use of the drive may have left
+        // it on, and until the drive has restarted its position runs as before.
+        if keep(bus, &kept(0x240B, SdoKind::U16, 0, "Modulo function off"))? {
+            return Err(restarted(bus, "the drive's Modulo function"));
+        }
         self.assign_inputs(bus)?;
         if let Some(pulses) = self.config.encoder_output_pulses {
             let note = "encoder output pulses per motor revolution";
@@ -840,23 +824,6 @@ impl Ix7nh {
         // limit where Torque Limit Function Select (0x2110) is 0 or 1; that select is left as
         // the drive has it stored.
         sdo(bus, MAXIMUM_TORQUE, 0, self.most_torque.to_le_bytes())?;
-        Ok(())
-    }
-
-    /// Switches the drive's Modulo function on for a rotary axis, with one
-    /// turn as its factor, and off for every other axis. A change restarts the drive and stops
-    /// the start: until the drive has restarted its position runs as before.
-    fn modulo(&self, bus: &mut dyn Startup) -> Result<(), String> {
-        let turn = self.turn;
-        let mode = if turn.is_some() { MODULO_ABSOLUTE } else { 0 };
-        let mut changed = keep(bus, &kept(0x240B, SdoKind::U16, mode, "Modulo function"))?;
-        if let Some(turn) = turn {
-            let factor = kept(0x240C, SdoKind::I32, turn.into(), "Modulo factor: one turn");
-            changed |= keep(bus, &factor)?;
-        }
-        if changed {
-            return Err(restarted(bus, "the drive's Modulo function"));
-        }
         Ok(())
     }
 
@@ -905,15 +872,6 @@ impl Device for Ix7nh {
         let mut capabilities = Capabilities::default();
         if target != AXIS {
             return Ok(capabilities);
-        }
-        if let Some(turn) = setup.turn {
-            if turn.get() > MODULO_FACTOR_MAX {
-                return Err(format!(
-                    "one turn of {turn} UU is above the drive's Modulo Factor of {MODULO_FACTOR_MAX}"
-                ));
-            }
-            self.turn = Some(turn.get() as i32);
-            capabilities.wraps = true;
         }
         self.reference = Some(Reference::of(setup.homing, self.stopper)?);
         let window = setup.position_window.filter(|window| *window > 0);

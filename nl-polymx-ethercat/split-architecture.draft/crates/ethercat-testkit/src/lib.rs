@@ -3,6 +3,8 @@
 
 #![deny(unsafe_code)]
 
+pub mod log_lines;
+
 use ethercat_port::{
     Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, TargetKind,
     Value, axis_part,

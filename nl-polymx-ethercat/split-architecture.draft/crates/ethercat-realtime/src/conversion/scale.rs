@@ -67,11 +67,6 @@ impl Scale {
         }
     }
 
-    /// One turn of `turn` units in the device's units, where that is a whole number of them.
-    pub(crate) fn whole_in_device(&self, turn: i64) -> Option<i64> {
-        (turn * self.device % self.units == 0).then(|| turn * self.device / self.units)
-    }
-
     /// A value with decimals, in the device's units: rounded to the nearest whole one, away
     /// from zero at a half. The caller holds it to what the device's number takes.
     pub(crate) fn decimal_to_device(&self, amount: f64) -> f64 {
@@ -187,13 +182,6 @@ mod tests {
         assert_eq!(reversed.device_limits(Limits::between(0, 78_000)), Limits::between(-624_000, 0));
         let open = Limits { min: Some(-80.0), max: None };
         assert_eq!(reversed.shown_limits(open), Limits { min: None, max: Some(10.0) });
-    }
-
-    #[test]
-    fn a_turn_is_whole_in_the_devices_units_only_where_the_ratio_gives_a_whole_number() {
-        assert_eq!(per_unit(1000).whole_in_device(360), Some(360_000));
-        assert_eq!(geared().whole_in_device(360), Some(840));
-        assert_eq!(geared().whole_in_device(361), None);
     }
 
     proptest! {

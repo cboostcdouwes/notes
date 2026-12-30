@@ -107,10 +107,6 @@ pub struct SimIx7nh {
     target_velocity: i32,
     target_torque: i16,
     position: f64,
-    /// The Modulo Factor while the Modulo function is active: since the last power-on.
-    modulo: Option<f64>,
-    /// How far the axis has travelled in Profile Position, forwards counted positive.
-    travelled: f64,
     velocity: f64,
     trajectory: Option<Trajectory>,
     setpoint_ack: bool,
@@ -197,7 +193,6 @@ impl SimIx7nh {
         object(0x2409, 0, &250u16.to_le_bytes());
         object(0x240A, 0, &50u16.to_le_bytes());
         object(0x240B, 0, &0u16.to_le_bytes());
-        object(0x240C, 0, &3600i32.to_le_bytes());
         object(0x240E, 0, &0u16.to_le_bytes());
         object(0x2422, 0, &10_000u32.to_le_bytes());
         // Procedure Command Code and Argument.
@@ -233,8 +228,6 @@ impl SimIx7nh {
             target_velocity: 0,
             target_torque: 0,
             position: 0.0,
-            modulo: None,
-            travelled: 0.0,
             velocity: 0.0,
             trajectory: None,
             setpoint_ack: false,
@@ -309,22 +302,9 @@ impl SimIx7nh {
         self.power == Power::OperationEnabled
     }
 
-    /// The position the drive reports: within the Modulo Factor while the function is active.
+    /// The position the drive reports.
     pub fn position_uu(&self) -> i32 {
-        let position = self.position.round();
-        self.modulo.map_or(position, |factor| position.rem_euclid(factor)) as i32
-    }
-
-    /// The distance travelled in Profile Position so far, forwards less backwards.
-    pub fn travelled_uu(&self) -> i64 {
-        self.travelled.round() as i64
-    }
-
-    /// Switches the drive off and on: the Modulo function becomes what its objects hold. Only
-    /// off (0) and the move to the absolute position (4) are modelled.
-    pub fn power_cycle(&mut self) {
-        let factor = f64::from(self.u32_object(0x240C, 0));
-        self.modulo = (self.u32_object(0x240B, 0) == 4).then_some(factor);
+        self.position.round() as i32
     }
 
     /// Stores an encoder output pulse count in the drive, as a machine that ran before has it.
@@ -565,10 +545,6 @@ impl SimIx7nh {
             // Without Change Set Immediately a setpoint waits for the running one; this model
             // takes it once the axis stands.
             if controlword & (1 << 5) != 0 || self.velocity == 0.0 {
-                // With the Modulo function a target counts from the turn the axis is in.
-                if let Some(factor) = self.modulo {
-                    self.position = self.position.rem_euclid(factor);
-                }
                 self.trajectory = Some(setpoint);
             }
             self.setpoint_ack = true;
@@ -598,12 +574,10 @@ impl SimIx7nh {
         self.velocity += (wanted - self.velocity).clamp(-step, step);
         let travel = self.velocity * seconds;
         if !halted && travel.abs() >= remaining.abs() {
-            self.travelled += remaining;
             self.position = f64::from(trajectory.target);
             self.velocity = 0.0;
             self.trajectory = None;
         } else {
-            self.travelled += travel;
             self.position += travel;
         }
     }
@@ -672,7 +646,6 @@ impl SimDevice for SimIx7nh {
         }
         if index == 0x2700 && (self.u32_object(0x2700, 0), self.u32_object(0x2701, 0)) == (9, 1) {
             self.restarts += 1;
-            self.power_cycle();
         }
         Ok(())
     }
@@ -700,7 +673,6 @@ impl SimDevice for SimIx7nh {
     /// reference.
     fn lose_supply(&mut self) {
         self.objects.append(&mut self.at_power_on);
-        self.power_cycle();
         self.drop_power();
         self.enter_pre_op();
         self.alarm = 0;

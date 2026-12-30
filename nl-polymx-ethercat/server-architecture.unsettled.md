@@ -33,18 +33,6 @@ interface version's value.
 - **Decided** (you, 2026-12-28): PolyMX's machine file is kept by hand. The first step's is built
   (`polymx-machine/first-step/machine.toml`), without `Supervision` and `SledFlipperProtection`; the full
   machine's is still translated.
-- **Decided, not built**: the hand-written file beside the output of `--describe`, for what the description
-  cannot hold. Hardware facts you gave, to go into it:
-  - the laser scanner is wired to the sled drive's encoder output;
-  - the flipper is at the end of the sled's travel;
-  - the two light lifts are at the sides of the sled at the start of its travel and move the bar lights beside
-    the plate up and down, to rake the light across the plate's face and to adjust for the plate's thickness;
-  - the top lights are the same bar lights, about a metre above the lift and aimed at the middle of the plate;
-  - the sled's carriage is about 70 cm long, and the lowered flipper lies straight on the middle of the
-    carriage when the sled is at the end of its travel;
-  - the barcode laser is slightly behind the flipper's joint, on the side of the start of the travel;
-  - the operator panel and the electrical cabinet are at one side of the sled's rail; the drawing is seen
-    from that side, with the start of the travel at the right.
 - **Not built**: a scale on a virtual signal; a conversion other than a scale, such as a calibration table.
 - **Not verified**: all of it on a drive or the real bus, the lights under a reversed scale included;
   `--interface` is only compiled.
@@ -70,11 +58,6 @@ Nothing open.
   leaves a state hangs the suite where it should fail.
 - The ECOMODUL declares no torque limit and writes no maximum current.
 - The iX7NH's limit switches are keys of the drive's table where the ECOMODUL's are on the axis's signal.
-- A drive that picks the way round by an object of its own (CiA 402's positioning option code 0x60F2, from
-  the standard, seen on no drive) needs the direction itself. Today the cycle makes the way round into the
-  position the drive counts to, and no driver can ask for the direction.
-- Turning at a speed on a rotary axis: the manual says the iX7NH's modulo holds in profile position mode
-  only. `move_profile` on a rotary axis stops the start.
 
 ### Decided, not built
 
@@ -86,7 +69,6 @@ Nothing open.
 ### Where the two drivers differ through the interface
 
 - Conditions one cannot tell: the ECOMODUL has no `safe_torque_off`. The iX7NH's own: `halt_unconfirmed`.
-- A reason of one drive: the iX7NH's `modulo_inactive`.
 - Readings: the ECOMODUL gives no torque and no safe-torque-off state.
 - The iX7NH needs a position window and a zero search speed; the ECOMODUL needs a homing acceleration and
   has no position window.
@@ -130,7 +112,7 @@ declares.
   Immediately during a move; the ramps in mode 3; the status bits and quick stop in mode 4; a change of mode
   at standstill; an unpowered axis given speed 0 in the process data; its software limits act in
   positioning mode only, by its manual.
-- iX7NH: the modulo function; a homing acceleration written to 0x609A; the simulated drive's behaviour in
+- iX7NH: a homing acceleration written to 0x609A; the simulated drive's behaviour in
   the cyclic velocity and torque modes.
 - Which names belong to the home switch methods 8, 9, 12 and 13, and to 24, 25, 28 and 29 without the index
   pulse. Neither drive manual tells them apart; the draft places them by the pattern of 7, 10, 11 and 14. The
@@ -143,24 +125,16 @@ declares.
   0.0.5 (read 2026-12-22) has one abort per start, where only those two writes go unlogged, and no refusal of
   the homing speeds.
 
-### Not built
-
-- The PolyMX front end sending `Enable`.
-
 ### From the review's fixes (2026-12-29), for your decision
 
-- **Decided, not built** (you, 2026-12-29): an axis whose stop was not taken accepts a disable, also with
-  `disable_while_moving = "refuse"`. `Applied` for a command that a later one replaced stays.
+- **Decided** (you, 2026-12-29): `Applied` for a command that a later one replaced stays.
 - `position_window` on a light stops the start. The alternative is to write it to the drive, which needs a test there.
 - A safety stop that already stands when the server starts raises the condition `stop`; 0.0.5 records none.
-- Moves around zero on a rotary axis can be wrong by up to a turn; not fixed, since no machine has one and it depends
-  on how the drive counts turns.
 - **To test on the machine**: whether the sled's drive keeps its old target through a power loss, which ramp its halt
   uses while homing, and whether the ECOMODUL starts on the axis it was left on.
 
 ## 4. IO-Link and measurements
 
-- **Open**: which IO-Link devices are expected beyond the ILR1040.
 - **To try on the rig** (you, 2026-12-28): the model `ILR1040-smart-sensor-profile` on one port beside the
   present decoder on the others; its doc comment says what to compare. The present decoder, carried over
   from 0.0.5, reads every value as a distance, so the range conditions built for profile sensors add nothing
@@ -191,9 +165,12 @@ The design run's log is `frontend.md`.
 - **Decided** (you, 2026-12-28): access to a production machine is settled by the address the server
   listens on, every address in development and the local one with SSH in production, set by the release
   process; the interface gets no login and the panel no watch-only mode.
-- **Open**: logging for the refactor (you, 2026-12-28: "Proper logging will have to be added"). Both servers
-  use the `log` crate; the trial logs missed deadlines, dropped changes and device-mailbox warnings, and no
-  condition such as a drive fault, a failed exchange or a lost power stage.
+- **To know**, about the log: not in it are reads and writes of a device's objects and registers, an axis's commands
+  given through 0.0.5's interface (only what they cause), and the outputs and axes that go to their start state at the server's own
+  end. A fault code the drive reports later than its fault is missing in the line of the fault. Clients share the
+  number of lines for commands to one target, so one that floods hides another's.
+- **Not verified on a device**: that a device's refusal of an object reaches a client with the device's own code
+  (`abort`). On the real ring it was a text of the bus until 2026-12-30.
 - **Open**: nothing takes the ring out of OP at a clean stop of the server. The exchange stops and the
   devices' watchdogs take their outputs to the safe state.
 - **Open**: a client built on tonic that stops reading a follow while the machine is at rest has its whole
@@ -233,13 +210,12 @@ The design run's log is `frontend.md`.
 - **Not verified on a ring**: what happens when control is lost (`server-architecture.md`, *When control is lost*;
   built 2026-12-30). Names are provisional. The first part passed on the bench without drives. Not built: the
   devices' own stored settings (step 3 of `failure-fallback.md`).
-- **Not verified on a ring**: the ring set up again in the same process, built 2026-12-30. The real ring's code is
-  only compiled. To see on the bench: the EL2008's supply and the whole bench's off and on, and a cable out during a
-  set-up. Only the machine shows whether the drives take a second set-up while powered or just booted, and what it
-  does to a drive that kept its supply.
-- **Open, for your decision**: after a set-up every axis needs a home, also a light whose drive kept its supply and whose
-  signal states `keeps_reference`. Keeping the reference needs a sign from each drive that it did not restart, which
-  only the machine can confirm. Until then it stays as it is.
+- **Not verified with drives**: the ring set up again in the same process, built 2026-12-30. It works on the bench
+  (EK1100, EL2008). Only the machine shows whether the drives take a second set-up while powered or just booted, and
+  what it does to a drive that kept its supply.
+- **Open, small**, from the bench (2026-12-30): a device that answers from another state than OP leads to a set-up,
+  but neither a condition nor the log names it. One start of about ten failed with "discovering the ring: timeout:
+  PDU"; the next one worked.
 - **To know**, about a set-up: a device without process data, such as a coupler alone, is not missed when it goes. Where
   undeclared devices are allowed they have to be back too. After an exchange by the same model the description
   still shows the identities of the start. An iX7NH replaced by one with other stored settings fails its first
@@ -282,6 +258,11 @@ For after the final review, or until something needs them.
 - A homing chosen per command, for an axis that homes in two stages. `Home` takes no argument today.
 - A short process data mapping for a drive, until a machine runs into a limit.
 - A unit for speeds that differs from the position's, until a machine needs it.
+- A rotary axis (you, 2026-12-30: "Make the rotary code a todo stub"). The interface has it and the start of a
+  machine that states one panics. What has to be settled stands at the `todo!()` in
+  `ethercat-realtime/src/start/mod.rs`; what was built, for the iX7NH's Modulo function and never run on a drive,
+  is `old/rotary-axis.removed.patch`. A drive may also pick the way round by an object of its own (CiA 402's
+  positioning option code 0x60F2, seen on no drive).
 
 Not in the draft; listed for you on 2026-12-17, none asked for:
 
@@ -294,6 +275,7 @@ Not in the draft; listed for you on 2026-12-17, none asked for:
 
 ### IO-Link and terminals
 
+- IO-Link devices beyond the ILR1040 (you, 2026-12-30).
 - A serial device behind a terminal, until one needs a driver.
 - The parameters of an IO-Link device on the EL6224. They go by ADS over EtherCAT only, which is out for now
   (you, 2026-12-18).

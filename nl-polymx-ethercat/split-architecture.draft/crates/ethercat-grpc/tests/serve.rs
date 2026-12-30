@@ -10,6 +10,7 @@ use ethercat_grpc::proto::{outcome, outcomes, value};
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, Signal, SimBus};
+use ethercat_testkit::log_lines::ReadLog;
 use ethercat_testkit::{ring, wait_until_in_control};
 use std::net::{SocketAddr, TcpListener};
 use std::time::Duration;
@@ -82,6 +83,25 @@ async fn the_interface_answers_on_the_address_the_listener_is_bound_to() {
     let mut client = MachineClient::new(connected(&served).await);
     let description = client.describe(proto::DescribeRequest {}).await.unwrap().into_inner();
     assert_eq!(description.machine, MACHINE);
+    end(served.cycle);
+}
+
+#[tokio::test]
+async fn a_client_s_hello_and_its_commands_are_logged_with_its_address() {
+    let log = ReadLog::start();
+    let served = served();
+    let mut client = MachineClient::new(connected(&served).await);
+    client.hello(proto::HelloRequest {}).await.unwrap();
+    let on = proto::Value { is: Some(value::Is::Digital(true)) };
+    let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
+    let mut given = Request::new(proto::Commands { commands: vec![lit] });
+    given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
+    client.command(given).await.unwrap();
+
+    let clients: Vec<SocketAddr> = log.lines().iter().filter_map(|line| line.field("client")?.parse().ok()).collect();
+    let [hello, command] = clients[..] else { panic!("not two lines of a client: {:?}", log.lines()) };
+    assert_eq!((hello.ip(), hello), (served.address.ip(), command));
+    assert_eq!(log.lines_of(LAMP).len(), 1);
     end(served.cycle);
 }
 

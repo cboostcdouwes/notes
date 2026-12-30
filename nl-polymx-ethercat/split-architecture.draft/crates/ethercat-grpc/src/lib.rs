@@ -5,6 +5,7 @@
 //! - `version`: the interface's version and which client versions may command.
 //! - `convert`: the port's types as messages, and a command's message as a port value.
 //! - `service`: the calls, each on a client of the pump of its own.
+//! - `call_log`: the lines in the log about who called and what came of it.
 //! - `extra_services`: the services a machine has beside this one.
 //! - `serve`: the services on a TCP address.
 //!
@@ -19,6 +20,7 @@ pub mod proto {
     tonic::include_proto!("ethercat.v1");
 }
 
+mod call_log;
 mod convert;
 mod extra_services;
 mod serve;

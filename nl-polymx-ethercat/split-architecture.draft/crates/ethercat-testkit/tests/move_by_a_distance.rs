@@ -9,11 +9,11 @@ use ethercat_port::{
     Value,
 };
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisMode, AxisReading, AxisSetup, Binder, Capabilities, Config, Device,
-    DeviceIo, Factory, Identity, Local, MoveRates, Refusal, Scale, Signal, SimDevice, TargetSetup,
+    ABORT_NO_OBJECT, AxisReading, Binder, Capabilities, Config, Device, DeviceIo, Factory,
+    Identity, Local, MoveRates, Refusal, Scale, Signal, SimDevice, TargetSetup,
 };
 use ethercat_testkit::{Rig, ring};
-use std::num::{NonZeroI32, NonZeroU32};
+use std::num::NonZeroI32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -71,7 +71,6 @@ impl Device for MovingByItself {
     fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
         capabilities.features = self.features;
-        capabilities.wraps = true;
         Ok(capabilities)
     }
 
@@ -247,23 +246,6 @@ fn a_guard_sees_where_the_move_ends_and_the_axis_takes_what_the_guard_lets_throu
     assert!(matches!(beyond, Some(Outcome::Rejected(Reason::Refused { .. }))), "{beyond:?}");
     assert_eq!(outcome(&mut rig, by(REACH - STANDS_AT)), Some(Outcome::Applied));
     assert_eq!(driver.taken.lock().unwrap().map(|(taken, _)| taken), Some(by(REACH - STANDS_AT)));
-}
-
-#[test]
-fn on_a_rotary_axis_the_move_ends_at_a_place_of_the_turn_and_the_driver_gets_the_whole_distance() {
-    const TURN: i32 = 360;
-    const STANDS_AT: i32 = 350;
-    let driver = MovingByItself::standing_at(STANDS_AT);
-    let mut config = with(&driver);
-    let axis = config.axis(AXIS);
-    let turn = NonZeroU32::new(TURN.unsigned_abs()).unwrap();
-    config.configure(axis, AxisSetup::default().mode(AxisMode::Rotary { turn }));
-    let mut rig = started(config);
-    let far = TURN + 40;
-    assert_eq!(outcome(&mut rig, by(far)), Some(Outcome::Applied));
-    rig.step();
-    assert_eq!(rig.axis(AXIS).target, Some((STANDS_AT + far).rem_euclid(TURN)));
-    assert_eq!(driver.taken.lock().unwrap().map(|(taken, _)| taken), Some(by(far)));
 }
 
 #[test]

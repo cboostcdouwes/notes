@@ -771,6 +771,7 @@ dependencies = [
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
+ "ethercat-testkit",
  "thiserror",
  "tokio",
  "tracing",
@@ -784,6 +785,8 @@ dependencies = [
  "ethercat-port",
  "ethercat-realtime",
  "proptest",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -347,7 +347,10 @@ no period of 50 ms or more starts. Commands in the very first period are refused
 control is lost*. Settled while building: it runs on the mailbox thread; two looks half a second apart have to find
 as many devices as at the start; an axis whose drive answers brakes first; what a function block set during the
 outage is put back; each device that does not answer has a condition. A drive that was alone off the ring and still
-moves when it returns is braked first now, also where no set-up is needed.
+moves when it returns is braked first now, also where no set-up is needed. On the bench (EK1100, EL2008, 1 ms) it passes: the
+whole bench off and on, the cable, and the EL2008 lost alone, back in control 1.4 to 1.8 s later. The bench showed one fault: a frame
+that came back late ended EtherCrab's loop, and the ring stayed silent for good. The process ends then now, and is started again
+(tried on the bench: 50 ms pauses of the server, the 40th caused it).
 
 **A loss of control puts the machine back where it is after a start: nobody has commanded anything yet.**
 

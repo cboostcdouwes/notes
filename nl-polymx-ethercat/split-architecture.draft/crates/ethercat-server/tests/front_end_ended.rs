@@ -14,14 +14,15 @@ use std::net::TcpListener;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// A level of the front end whose code has a mistake that ends the thread that reads it.
+/// A number of the front end whose code has a mistake that ends the thread that reads it. The
+/// log reads no numbers, so the test's client is the first who asks for it.
 struct Broken;
 
 impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             name: "Broken".into(),
-            kind: TargetKind::Digital,
+            kind: TargetKind::Number,
             writable: false,
             origin: Origin::Virtual,
             device: None,

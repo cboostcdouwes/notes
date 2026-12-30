@@ -9,7 +9,6 @@ pub enum SdoKind {
     U16,
     U32,
     I16,
-    I32,
 }
 
 /// An object written once at startup, where it reads another value.
@@ -40,7 +39,6 @@ pub fn read(bus: &mut dyn Startup, index: u16, sub: u8, kind: SdoKind) -> Result
         SdoKind::U16 => i64::from(u16::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
         SdoKind::I16 => i64::from(i16::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
         SdoKind::U32 => i64::from(u32::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
-        SdoKind::I32 => i64::from(i32::from_le_bytes(bytes[..].try_into().map_err(|_| short())?)),
     })
 }
 
@@ -55,7 +53,6 @@ pub fn write(
         SdoKind::U16 => bus.sdo_write(index, sub, &(value as u16).to_le_bytes()),
         SdoKind::I16 => bus.sdo_write(index, sub, &(value as i16).to_le_bytes()),
         SdoKind::U32 => bus.sdo_write(index, sub, &(value as u32).to_le_bytes()),
-        SdoKind::I32 => bus.sdo_write(index, sub, &(value as i32).to_le_bytes()),
     };
     result.map_err(|e| e.to_string())
 }

@@ -29,7 +29,6 @@ pub(crate) use axis::{AxisScale, TORQUE_UNIT};
 pub use scale::Scale;
 
 use crate::cycle::io::{Axis, Input, Output};
-use crate::device::AxisReading;
 use ethercat_port::{Limits, Quantity, Reason, TargetId, Value};
 
 // Provisional names: everything in this file.
@@ -65,8 +64,6 @@ pub(crate) enum Conversion {
     Scale(Scale),
     /// Of an axis's own target: of the amounts in its commands.
     Axis(AxisScale),
-    /// Of the measured position of a rotary axis.
-    WithinTurn(AxisScale),
 }
 
 impl Conversion {
@@ -83,21 +80,17 @@ impl Conversion {
             (Conversion::Scale(scale), Value::Decimal(Some(measured))) => {
                 Value::Decimal(Some(scale.measured_from_device(measured)))
             }
-            (Conversion::WithinTurn(scale), Value::Decimal(Some(measured))) => {
-                Value::Decimal(Some(scale.measured_within_turn(measured)))
-            }
             (_, other) => other,
         }
     }
 
-    /// What is written to the target, as its device takes it. `now` is what the target's axis
-    /// reports, in the device's values.
-    pub fn to_device(&self, value: Value, now: Option<AxisReading>) -> Result<Value, Reason> {
-        Ok(match (self, value, now) {
-            (Conversion::Level(conversion), Value::Digital(level), _) => {
+    /// What is written to the target, as its device takes it.
+    pub fn to_device(&self, value: Value) -> Result<Value, Reason> {
+        Ok(match (self, value) {
+            (Conversion::Level(conversion), Value::Digital(level)) => {
                 Value::Digital(conversion.to_device(level))
             }
-            (Conversion::Scale(scale), Value::Decimal(Some(decimal)), _) => {
+            (Conversion::Scale(scale), Value::Decimal(Some(decimal))) => {
                 let device = scale.decimal_to_device(decimal);
                 let holds = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&device);
                 match holds {
@@ -105,10 +98,10 @@ impl Conversion {
                     false => return Err(Reason::OutOfRange),
                 }
             }
-            (Conversion::Axis(scale), Value::AxisCommand(command), Some(now)) => {
-                Value::AxisCommand(scale.command(command, &now)?)
+            (Conversion::Axis(scale), Value::AxisCommand(command)) => {
+                Value::AxisCommand(scale.command(command)?)
             }
-            (_, other, _) => other,
+            (_, other) => other,
         })
     }
 
@@ -121,7 +114,7 @@ impl Conversion {
                 shown.collect()
             }
             Conversion::Axis(scale) => scale.shown_limits(device),
-            Conversion::Level(_) | Conversion::WithinTurn(_) => device.to_vec(),
+            Conversion::Level(_) => device.to_vec(),
         }
     }
 
@@ -135,7 +128,7 @@ impl Conversion {
                 device.collect()
             }
             Conversion::Axis(scale) => scale.device_limits(stated),
-            Conversion::Level(_) | Conversion::WithinTurn(_) => stated.to_vec(),
+            Conversion::Level(_) => stated.to_vec(),
         }
     }
 }
@@ -219,7 +212,7 @@ impl Convertible<Scale> for Axis {
 mod tests {
     use super::*;
     use ethercat_port::{AxisState, BlockStatus};
-    use std::num::{NonZeroI32, NonZeroU32};
+    use std::num::NonZeroI32;
 
     fn per_unit(device: i32) -> Scale {
         Scale::new(NonZeroI32::new(device).unwrap(), "mm")
@@ -236,14 +229,14 @@ mod tests {
 
     #[test]
     fn a_written_value_with_decimals_reaches_the_device_as_its_nearest_whole_number() {
-        assert_eq!(counts(1000).to_device(Value::Decimal(Some(-0.0304)), None), Ok(Value::Number(-30)));
-        assert_eq!(counts(1000).to_device(Value::Decimal(Some(0.0305)), None), Ok(Value::Number(31)));
+        assert_eq!(counts(1000).to_device(Value::Decimal(Some(-0.0304))), Ok(Value::Number(-30)));
+        assert_eq!(counts(1000).to_device(Value::Decimal(Some(0.0305))), Ok(Value::Number(31)));
     }
 
     #[test]
     fn a_value_with_decimals_the_devices_number_cannot_hold_is_out_of_range() {
         let beyond = Value::Decimal(Some(f64::from(i32::MAX) / 1000.0 + 1.0));
-        assert_eq!(counts(1000).to_device(beyond, None), Err(Reason::OutOfRange));
+        assert_eq!(counts(1000).to_device(beyond), Err(Reason::OutOfRange));
     }
 
     #[test]
@@ -254,17 +247,10 @@ mod tests {
     }
 
     #[test]
-    fn the_measured_position_of_a_rotary_axis_is_a_place_of_the_turn() {
-        let rotary = AxisScale::rotary(per_unit(1000), NonZeroU32::new(360).unwrap());
-        let position = rotary.of_parts().position;
-        assert_eq!(position.from_device(Value::Decimal(Some(390_500.0))), Value::Decimal(Some(30.5)));
-    }
-
-    #[test]
     fn the_settings_of_a_reversed_axis_take_the_factor_without_the_direction() {
         let reversed = AxisScale::counting(per_unit(-8));
         let of = reversed.of_parts();
-        assert_eq!(of.move_setting.to_device(Value::Decimal(Some(5.0)), None), Ok(Value::Number(40)));
+        assert_eq!(of.move_setting.to_device(Value::Decimal(Some(5.0))), Ok(Value::Number(40)));
         assert_eq!(of.speed.from_device(Value::Decimal(Some(-16.0))), Value::Decimal(Some(2.0)));
         // A torque reads in percent with the drive's decimals, turned round with the axis.
         assert_eq!(of.torque.from_device(Value::Decimal(Some(-123.0))), Value::Decimal(Some(12.3)));

@@ -1,0 +1,166 @@
+# Simplifications of `split-architecture.draft` (2026-12-30, 11:01 to @END@)
+
+Built as prototypes in scratch copies; the draft is unchanged and nothing is decided. All idea names and new type names are provisional.
+
+**Copies:** `~/.cache/split-draft-ideas/`. `base` is the draft of this morning. `all-10` has every idea below, except the ones marked "not in all-10" and the test ideas. Compare with `diff -r base/crates all-10/crates`, or one idea with the copy named in its row; each copy builds on the one of the row or area before it.
+**Details per area:** `~/.cache/split-draft-ideas/out/{devices,front,axis,machine,tests}.md`, with code before and after.
+
+## Verdict
+
+- **About a quarter of the code can go without the server losing a feature:** 24 570 → 17 602 lines. With the same formatting on both it is 25 %, not 28 %. The demos, the panel and the recorder do lose some; the tables say which.
+- **What moves the machine shrinks by a third:** drivers, cycle, function blocks and bus, 7 191 → 4 908 lines.
+- **The largest gain for review is one axis state machine** instead of one per drive (drivers and shared axis code 2 975 → 1 770). It is also the largest risk: it has only run on simulated drives.
+- **The first pull request stands on its own.** Core and 0.0.5's interface build and pass their 863 tests without the new interface present (copy `pr-1`): 14 150 lines, against 18 286 for the same part today.
+- **The draft itself grew today** by 834 lines of code and 1 069 of tests (logging, setting the ring up again). Only two ideas below save more than that, so freezing its scope before the review matters as much as any of them.
+- Everything ran on simulated devices only: no bench, rig or real drive.
+
+## What it adds up to
+
+| | base | all-10 | |
+|---|---:|---:|---:|
+| Code lines, as written | 24 570 | 17 602 | −28 % |
+| Code lines, both formatted alike | 26 652 | 20 054 | **−25 %** |
+| Test lines, as written | 24 089 | 19 259 | −20 % |
+| Comment lines | 5 015 | 3 967 | −21 % |
+| Structs, enums and traits | 383 | 299 | −84 |
+| Functions | 1 456 | 1 181 | −275 |
+| Longest function, lines | 365 | 95 | |
+| Tests passed / failed / ignored | 1194 / 0 / 4 | 960 / 0 / 1 | |
+| Clippy warnings | 48 | 25 | |
+
+The Python client's 10 tests pass against `all-10` too. @AGAIN@
+
+By how closely it has to be read (code lines):
+
+| | base | all-10 |
+|---|---:|---:|
+| Drivers | 4 654 | 2 798 |
+| Cycle, function blocks, bus, threads | 2 537 | 2 110 |
+| Start, machine file, PolyMX's own | 3 947 | 2 891 |
+| Port, front end, gRPC | 2 526 | 2 158 |
+| 0.0.5's interface | 2 475 | 2 416 |
+| Simulated devices | 2 647 | 1 883 |
+| Panel, recorder, demos, test kit, Python | 5 784 | 3 346 |
+
+What a new device costs, in code lines:
+
+| | base | all-10 |
+|---|---|---|
+| Digital terminal of a known shape | 6 | 1 |
+| Analog terminal with status bits | does not fit the table | 8 |
+| IO-Link sensor, with its simulation | 86 | about 20 |
+| CiA 402 drive | 983 and 1 125 today | at least 95, plus 104 simulated |
+| Second machine with a lift of two axes | about 240 of Rust | 3 lines of TOML |
+
+## Ideas, in the order I would take them
+
+"Lines" is code / test. "Cost" is what gets worse or behaves differently. "Conflicts" are places to merge by hand when only this idea goes into the draft of 12:32; where an idea builds on an earlier one, some of them disappear once that one is in.
+
+### Take: little against them
+
+| Idea | What is unified or gone | Lines | Cost | Copy | Conflicts |
+|---|---|---|---|---|---:|
+| **One record per target** | About 15 parallel lists indexed by target become one record | −405 / −23 | | `core-records` | 34 |
+| **Threads inherit their priority** | The start no longer reads the priorities of threads from `/proc` | −135 / −233 | Check on the rig with its real privileges | `core-threads` | 5 |
+| **One CoE module** | Reading, writing and mapping of objects once, for four drivers and their simulated devices | −479 / −16 | Two simulated abort codes became less specific; put those back | `devices-1-coe` | 23 |
+| **One way to say where a value sits in process data** | Seven types and eleven functions of the EK1960; its driver 563 → 282 | −214 / −200 | Slower bit by bit, not measured on the cycle. It is the safety terminal: review apart, start on the bench | `devices-2-places` | 7 |
+| **A narrower driver interface** | What only axes need moves out of `device.rs` (287 → 159 to read for a terminal) | −48 / −16 | Two ways to give outputs | `devices-4-interface` | 22 |
+| **A call has an answer, a follow has readings** | One mailbox with both mixed, which every user filtered by id | −169 / −134 | | `front-calls` | 7 |
+| **One simulated CiA 402 drive** | Two simulated drives share all but their object tables | −349 / 0 | A misreading of CiA 402 would now be in both | `axis-1-sim` | 9 |
+| **Demos on the normal server** | The demos' own console, arguments and logging | part of −484 | No typed commands or simulated inputs; README not updated | `machine-5-servers-from-files` | 5 |
+| **Smaller core ones** | `Control` and `Timing` as types; reading a number where a level is meant is a compile error; one device access for start and running | −102 / −23 | | `core-control`, `core-handles`, `core-bus` | 12, 12, 11 |
+
+### Take after your decision
+
+| Idea | What is unified or gone | Lines | Decision it reopens, and cost | Copy | Conflicts |
+|---|---|---|---|---|---:|
+| **One axis state machine, a drive is data** | Five overlapping state machines become one; steps of a move 11 + 8 → 5; iX7NH 983 → 271, ECOMODUL 1 125 → 320 | about −1 200 / −1 340 | "Work on two devices does not meet in the same code": a fix for one drive now runs in both. Stop, Halt and homing go out differently. **Bench run of both drives first** | `axis-2-driver` | 22 |
+| **One set of axis rules, run on every drive** | 103 tests become 39 rules run on each drive; needs the two above | 0 / −594 | None. Of 30 deliberate faults it finds 23, the old integration tests 19 | `axis-3-rules` | 32 |
+| **Refusals and states carry their own words** | Nine proto enums and four tables of sentences | −429 / −123 | 0.0.5's clients see other refusal texts, the same status codes. Proto carries strings, so a misspelt word compiles | `front-words` | 3 |
+| **The panel passes gRPC on as JSON** | Its Rust 1 684 → 242 | −788 / −492 | The page's own logic has no tests | `front-panel` | 10 |
+| **A device is a table, its simulated twin follows from it** | Four IO-Link traits, the terminals' shapes | −425 / −125 | "A simulated device is written from the manual, not from the driver": hand-written bytes from the manual must be the independent check | `devices-3-tables` | 6 |
+| **One kind of number** | Whole and decimal numbers are one value | −128 / −27 | "Values are whole or with decimals" | `core-number` | 18 |
+| **Conditions and codes are numbers with names** | Five kinds of value → three; safety block states included | −87 / −47 | How states look in the new interface | `core-codes` | 14 |
+| **Machine file read directly** | Its second set of structs | −235 / −15 | File format accepted 2026-12-28: `scale = { unit, device, units }`, fallback as `set` / `hold` / `stop`. Errors per table one at a time | `core-file` | 17 |
+| **Drop the translation of 0.0.5's configuration** | The translator, its program, 768 lines of old configuration | −458 / −208 | "The full machine's file is still translated"; a later change in 0.0.5's files is copied by hand | `machine-1-file-by-hand` | 3 for both |
+| **Small recorder, `diff` compares** | Its own format and comparison; 1 126 → 188 | −938 / −1 002 | Fewer comparisons. Alternative: keep it and leave it out of the review, no server crate uses it | `machine-1-file-by-hand` | 3 for both |
+| **Several axes as one, stated in the file** | PolyMX's `light_lift.rs` | −24 / −113 | "No generic code reads the abstraction table". Stays above the port | `machine-3-axis-group` | 8 |
+
+### Found last
+
+| Idea | What is unified or gone | Lines | Cost | Copy | Conflicts |
+|---|---|---|---|---|---:|
+| **A level is inverted or not** | The trait for conversions a machine writes itself. A pure function from level to level can only pass it on or invert it (the rest are constants), so a flag says all of it. `invert`, `scale` and `scale_axis` replace the generic `convert`, like `limit` and `limit_axis` | −54 / 0 | "A level takes `Inverted`, or one the machine writes itself" (`server-architecture.md`) | `core-levels` | 18 |
+| **The simulated drives use the shared object dictionary** | The CoE module and the simulated CiA 402 drive were built apart, so together they still had two dictionaries, two sets of typed reads and writes, and two checks of a mapping | −89 / 0 | A mapping can no longer be changed after PRE-OP in the simulation, as on a device | `axis-coe` | 7 |
+
+### Maybe
+
+| Idea | Lines | Why only maybe | Copy |
+|---|---|---|---|
+| Mailbox thread polls its two queues | −74 / −22 | Up to 2 ms extra wait, 500 wake-ups per second. Today's draft restores the ring in this thread, so it needs a new design | `core-mailbox` |
+| `move_profile` as a sequence | −80 / 0 | Shorter and reads in order, but a rewrite of code already reviewed | `core-profile`, `core-sequence` |
+| Stock server that runs any machine file | in the demos' −484 | PolyMX would need no Rust of its own once 0.0.5's clients are gone; every machine then carries every driver | `machine-5-servers-from-files` |
+| The port publishes whole periods, no separate changes | −83 / −132 | Gives up several changes of one target in a period, which you asked to keep possible. Since today the log also relies on them, to tell a condition that lasts one period: now closer to a no. Not in all-10 | `front-periods` |
+| Scale attached by name | −104 / −2 | A scale on a level becomes an error at the start instead of when compiling. Not in all-10 | `devices-5-scale` |
+| Display group as a field of a target | −59 / −143 | Port carries a word only displays use. Not in all-10 | `machine-7-group-in-description` |
+
+### Tried, not worth it
+
+- 0.0.5's interface as a table: −37 of 1 922 lines, because it is mostly sessions, diagnostics and different message types. Better: give it its own crate and review it by its tests and the call map.
+- A text notation for test scenarios: longer in total. Rules checked in every period of every test: found nothing extra.
+- Deriving drivers from Beckhoff's ESI files: rows are 1 to 8 lines, a generator costs more.
+- Loss of control shown as targets; one queue for the devices' and the clients' object requests; `Input` and `Output` as one type: no net gain in the core.
+
+## Tests
+
+Separate stack, **not in all-10**: 24 089 → 22 367 test lines on the base, 1 198 → 1 141 tests (`tests-less`; +83 lines in the test kit).
+
+| Idea | Test lines | Verdict |
+|---|---:|---|
+| One `Rig`, which checks every period of every test for allocation | −554 | Do: also a stronger check |
+| `cycle.rs` rewritten with rows per refusal | −704 | Do: finds the same 326 deliberate faults |
+| One way to start a running machine | −258 | Do: gives one place for time limits |
+| Drop tests of blocks that only the test contains | −206 | Do |
+
+The generic tests are strong: 443 of 502 deliberate faults were found, half of those by 20 tests or more. So for the generic code, reading test names and the evidence is enough; for the drivers, gRPC and panel that evidence does not exist yet.
+
+## Two pull requests
+
+The split you described works: `ethercat-grpc` holds only the new interface, and 0.0.5's layer does not depend on it. `pr-1` is the first one alone: the crates of the new interface, panel, demos and recorder are deleted, with the three test files or programs that need them.
+
+| Code / test lines | base | all-10 |
+|---|---:|---:|
+| Core and 0.0.5's interface | 18 286 / 20 383 | 14 150 / 17 015 |
+| New interface, panel, demos, recorder, Python | 6 284 / 3 706 | 3 452 / 2 244 |
+
+## Found in the draft on the way
+
+- **Test gap that protects hardware.** Nothing tests that the flipper cannot be lowered in the period after the sled got a move but still stands. The code is right (`ethercat-realtime/src/functions/utility.rs:185`), but without that line all nine existing tests of `base` still pass. The line and the gap are the same in the draft of 12:32, and the new test passes there. The test is ready in copy `protect`, `ethercat-devices-axis/tests/ix7nh.rs`. **Add before the machine.**
+- **A stop nobody tests.** Taking out the stop on an open safety circuit (`ix7nh/mod.rs:962`) leaves all 1 229 tests of the draft of 12:32 passing. By reading, the axis then still stops one period later, because the drive is sent Shutdown. Decide whether the line is a second safeguard, and test it, or drop it. **Before the review.**
+- Not tested either: `move_profile` in the decreasing direction after a resume (`utility.rs:410`, `:415`) and `drive_command` (`device.rs:272`). **Soon.**
+- `cargo test -p ethercat-devices-axis` skips both integration files silently without `--features machine-file`. **Soon.**
+- Tests that depend on timing: `a_read_that_takes_too_long_is_given_up_and_one_during_another_is_refused` failed 14 of 25 on a loaded PC. `when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone` failed 2 of 20 on the base, and always with the new axis code: it gives a second move in the few periods in which the drive has not taken the first. `all-10` has a version that uses a homing instead: 0 of 40 failed. **Low.**
+- The log now limits its lines in three places of its own (`pump.rs`, `missed_deadlines.rs`, `log_allowance.rs`), and three tasks follow the machine for it. One of each looks enough; not built. **Low.**
+- `a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands` waits forever when the PC stalls for 100 ms. **Low.**
+
+## Before merging
+
+- **The copies are older than the draft.** They lack logging with `tracing`, the log of machine changes and calls, ending the process when it can send no frames, setting the ring up again while running, the changed 0.0.5 test, and the removal of the rotary axis, which overlaps with some savings here. Merging `all-10` whole gives 141 conflicts. So take the ideas one at a time.
+- You want to test the present draft on the machine first. I have handed nothing over for merging.
+- Drivers must now be `Clone`; the new axis and table drivers are not yet.
+- In the browser, moves and object reads were not tried.
+- One failure of a new axis rule was never explained (once, in a deliberately broken copy; 12 of 12 passes in the good one).
+
+**Suggested order:** records and the other core ideas; CoE module and process-data places; words, calls and panel; file and translation; the axis group; the simulated drive, then the one axis state machine with its rules and the bench run; the test ideas last, since they touch every file.
+
+## Decisions for you
+
+1. One axis state machine for both drives, if the bench run passes? I recommend yes.
+2. May refusal texts of 0.0.5 change if the status codes stay the same? I recommend yes.
+3. A panel page without tests for its own logic? I recommend yes.
+4. May a simulated IO-Link sensor or terminal follow from the driver's table, with hand-written bytes as the check? I recommend yes, not for the EK1960 and the drives.
+5. One number kind, states as numbers with names, and the simpler machine file format? I recommend all three, before other code depends on them.
+6. Stop translating 0.0.5's configuration? I recommend yes.
+7. Recorder: shrink it, or leave it out of the review? I recommend leaving it out until the switch is done.
+8. May the machine file state a group of axes? I recommend yes.
+9. Give up conversions of a level that a machine writes itself? I recommend yes.

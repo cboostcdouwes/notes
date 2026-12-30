@@ -243,7 +243,7 @@ pub struct TargetSetup<'a> {
     /// limit, takes it from here.
     pub limits: &'a [(Quantity, Limits)],
     /// One turn, for an axis the machine states as rotary
-    /// ([`AxisMode::Rotary`](crate::AxisMode)).
+    /// ([`AxisMode::Rotary`](crate::AxisMode)). No axis has one yet: a rotary axis is not built.
     pub turn: Option<NonZeroU32>,
     /// For an axis: its reference still holds after its power stage was off
     /// ([`AxisSetup::keeps_reference`](crate::AxisSetup)).
@@ -266,9 +266,9 @@ pub struct TargetSetup<'a> {
 pub struct Capabilities {
     /// The drive starts its own position over after every stated turn, reads from zero up to
     /// the turn, and takes a move to a position beyond the turn or below zero as a move that
-    /// far on from where it stands. Left false where the machine states a rotary axis, the
-    /// start reports a problem of the configuration: a counted position ends where the drive's
-    /// counter is full.
+    /// far on from where it stands. Left false, the drive has no rotary axis: a counted
+    /// position ends where the drive's counter is full. Nothing reads it yet: a rotary axis is
+    /// not built.
     pub wraps: bool,
     /// The driver keeps the axis's reference while the power stage is off. Left false where
     /// the machine states a kept reference, the start reports a problem of the configuration:

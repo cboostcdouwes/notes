@@ -6,13 +6,14 @@
 - [ ] Settle its `TODO:` parts
       ([what is not settled](server-architecture.unsettled.md))
 - [ ] Review the [split architecture draft](split-architecture.draft/REPORT.md) (built, not reviewed)
+- [ ] Choose from the [simplifications of the draft](split-architecture.simplifications.md) (2026-12-30, prototypes, 9 decisions); add its flipper test before the machine
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
 - [x] Draft's real bus: working-counter check before the rig (`TODO` in
       [bus/ethercrab.rs](split-architecture.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))
       — a lost terminal is noticed and its commands rejected (bench, 2026-12-29;
       [results](split-architecture.draft/crates/polymx-demos/RESULTS.md))
 - [x] Draft: a terminal whose power returns takes part again without a restart (built 2026-12-30; replaces the decision of 2026-12-29)
-- [ ] Draft's real bus: report an SDO abort as `MailboxError::Abort`, not `Bus` text
+- [x] Draft's real bus: report an SDO abort as `MailboxError::Abort`, not `Bus` text (2026-12-30; not seen on a device yet)
 - [x] `#[non_exhaustive]` on the two values of `Event`, and the rule "several changes of one target in one
       period" (2026-12-24)
 - [x] Draft's real bus: `PDI_LEN` was below the PolyMX ring's process data; now in the `Bus` trait, at 0.0.5's value (2026-12-22)
@@ -23,7 +24,7 @@
       ([list](server-architecture.unsettled.md#where-the-two-drivers-differ-through-the-interface))
 - [ ] ECOMODUL bench unit: a new setpoint with Change Set Immediately during a move (its move with
       speed changes rests on it)
-- [ ] PolyMX front end: send `Enable` for the sled (every axis's power stage waits for it)
+- [x] `Enable` for the sled: the 0.0.5 layer's `Home` gives it (`interface_of_0_0_5/homing.rs`); a client of the new interface gives it itself
 - [x] The axis's logic stays in the realtime crate (decided 2026-12-21;
       [record](old/server-architecture.unsettled.2026-12-22.md#proposal-the-axiss-logic-outside-the-realtime-crate))
 - [x] Realtime crate: one record per target; sequences in a file of their own (2026-12-22)
@@ -173,7 +174,8 @@
 - [x] The *Decision* of `device-support-growth.md` is reviewed (you, 2026-12-28)
 - [x] The ring's loop is EtherCrab's plain one, with async-io's thread at the cycle's priority and a check at start (2026-12-29)
 - [x] The draft's loop ran on the bench under load: 0 failed exchanges, 0 overruns in about 105 000 cycles (2026-12-29)
-- [ ] Proper logging for the refactor (you, 2026-12-28); both servers use the `log` crate today
+- [x] The draft logs through `tracing`, filtered by `RUST_LOG` (you, 2026-12-30)
+- [x] Proper logging for the refactor (you, 2026-12-28): conditions, axis states, outputs, what function blocks state, and commands (2026-12-30)
 - [x] The model `ILR1040-smart-sensor-profile` is in the draft (2026-12-29)
 - [ ] At the rig: try `ILR1040-smart-sensor-profile` on one port beside the present decoder
 - [ ] Review: extra gRPC services and the whole 0.0.5 layer, with the draft ([as built](first-step-call-map.proposal.md#8-as-built-2026-12-29))
@@ -191,9 +193,15 @@
 - [x] iX7NH on the rig: how long its fault reset must be held: one 10 ms cycle is enough (2026-12-30, AL-17 only: 81 of 81 cleared, the statusword leaves Fault 2 cycles after the reset starts; 200 ms is no faster). Method: safety circuit open, bit 14 of 0x2034 set over SDO raises AL-17, bit cleared again before the reset
 - [x] Built (2026-12-29): values with decimals read and written (proposal 15 of `open-points.proposals.md`), in one step, axes included
 - [x] Lasting failures, step 1: the core's rule, `bus.in_control`, a block's asking, the server's end (2026-12-30)
-- [ ] The bench run of step 1 (EK1100, EL2008): the paused process, the cable and the server's end pass (2026-12-30); the undisturbed hour is to come
+- [x] The bench run of step 1 (EK1100, EL2008): the paused process, the cable, the server's end and an undisturbed hour pass (2026-12-30)
 - [x] Step 2: the ring set up again in the same process, with clients connected (built 2026-12-30, simulated ring only)
-- [ ] The bench run of step 2 (EK1100, EL2008): each supply off and on, a cable out during a set-up (you at the bench); then with the drives on the machine
+- [x] The bench run of step 2 (EK1100, EL2008): passes, after a fix for a late frame (2026-12-30)
+- [ ] Step 2 with the drives on the machine
+- [x] A late frame ends the process: a note in the documentation is enough (you, 2026-12-30)
+- [ ] The test on the machine: the final server with the new interface and the panel ([steps](split-architecture.draft/crates/polymx-machine/deploy/README.md))
+- [x] The rotary axis is a `todo!()`; what was built is `old/rotary-axis.removed.patch` (2026-12-30)
+- [x] The hand-written file of hardware facts: `polymx-machine/hardware.md` (2026-12-30)
+- [ ] When the rig can be reached: look in 0.0.5's log for "Failed to claim receiving frame", to see how often it happens
 - [x] The simplifications of `~/.cache/split-draft-simplify/` are merged (2026-12-30, [record](device-support-growth.rounds.md))
 - [ ] The gRPC interface's version: still 0.1.0 after changes that break it
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
@@ -201,7 +209,7 @@
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet
 - [ ] From the review (2026-12-29): the ILR1040's "no measurement" values (Micro-Epsilon manual p. 5) are decoded as a distance; its vendor/device number differs between that manual (1/1121043) and the draft (1062/8019003)
 - [x] The faults the review found that 0.0.5 has too are in `redesign-fixes.md` (2026-12-29)
-- [ ] Build with the fallback: an axis whose stop was not taken accepts a disable, also where disables are refused while moving (you, 2026-12-29)
+- [x] An axis whose stop was not taken accepts a disable, also where disables are refused while moving (built with the fallback, 2026-12-30)
 - [x] The 0.0.5 layer ends its sessions when control is lost (2026-12-30)
 - [x] With step 2 of the lasting failures: a simulated device that lost its supply returns without its set-up, and devices behind a lost one are cut off (test utilities, you, 2026-12-30)
 - [x] A device's emergency message can make EtherCrab panic during an object read: not guarded against, as unlikely (2026-12-30); known in `server-architecture.unsettled.md`, section 3

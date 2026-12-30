@@ -694,6 +694,10 @@ start does, in the same process, while the cycle goes on and clients stay connec
   of an axis's moves keep what was written.
 - **One that fails is tried again**, without a limit, and leaves the server out of control and serving. A device of
   another model in the place of one is never driven: the log says what is there and what was expected.
+- **Where the process cannot send frames any more, it ends**, and its supervisor starts it again. EtherCrab's loop ends
+  for good on a frame that comes back after its wait (`ethercat-realtime/src/bus/ethercrab.rs`): the PC has to stand
+  still for that long while a frame is on its way, which is rare. After the restart clients connect anew and every axis needs a
+  home, as when 0.0.5 restarts.
 - **An axis that moves and whose drive does not answer** is braked once its drive answers again, and then switched
   off.
 
@@ -797,16 +801,27 @@ machine's description and exits.
 - `--describe` writes the description clients get, as a Markdown document on standard output, without a
   bus: the targets by display group with kind, unit, limits and features, then the function blocks with
   their signals. The front end's abstractions are in it. What only the ring tells is not, and neither is
-  what a function block does or how the machine is built: that goes in a file people write, which does not
-  exist yet. A server built without the feature `describe` has no such argument.
+  what a function block does or how the machine is built: that goes in a file people write, PolyMX's
+  `polymx-machine/hardware.md`. A server built without the feature `describe` has no such argument.
 - `--sim` runs on one simulated device per device the file declares, as the device families offer them. A
   server built without the feature `simulated-ring` holds no simulated device and refuses `--sim`.
 - The address decides who reaches the interface, which has no login. Its default reaches the computer
   itself only; which address a machine listens on in production is its release's to set.
-- `run` prints what the server logs. Two tasks beside the cycle write lines: one when control is lost and
-  when it is back (*When control is lost*), and one when the cycle missed deadlines, at most one a
-  second, with their count and the cycle's times as they then read; the cycle thread itself
-  logs nothing.
+- `run` writes the log to standard error, through the `tracing` crate: from `info` up, or what the environment
+  variable `RUST_LOG` asks for, per crate, per module or per device (`ethercat-server/src/written_log.rs`). What
+  EtherCrab logs is in it. A line from a device's start-up stands in a span with the device's position and model, so
+  `warn,[device{position=11}]=info` shows one drive's start-up beside every warning. Lines about the running machine
+  are written beside the cycle, which itself logs nothing:
+  - when control is lost and when it is back (*When control is lost*);
+  - when the cycle missed deadlines, at most one a second, with their count and the cycle's times;
+  - when a condition is raised or clears, an axis changes its state, an output of a device is switched, or a function
+    block states something else than before, such as `Supervision.alive`. A drive fault comes with its code and what
+    that means;
+  - for every `Command` call: who gave it, what it asks for and what came of it. A rejected one is a warning. What a
+    client gives over and over, a heartbeat or a speed to follow, is only shown with `ethercat_grpc=debug`.
+
+  A change of an input or a number is not logged. What repeats without end is held back and counted
+  (`ethercat-frontend/src/log_allowance.rs`), so that it does not fill the log.
 - When the process is asked to end, the gRPC interface first takes no new call and ends its follows while
   the cycle still runs, so a command that was given gets its answer; then the cycle takes the
   machine to its start state and stops (*When control is lost*). `run`'s
@@ -1262,7 +1277,7 @@ for every key; this section says what kinds of table there are and who defines t
   address, the cycle thread's priority and core, and debug access (*A machine's server: `main`*).
 - No notes: the file ships to the customer. What a reader has to know about the hardware, and about what
   the function blocks do, goes in a documentation file that people write, beside the description that
-  `--describe` generates (*A machine's server: `main`*). That file does not exist yet.
+  `--describe` generates (*A machine's server: `main`*).
 
 ## 13. The device interface
 
@@ -1329,7 +1344,7 @@ pub trait Device: Clone + Send + 'static {      // a set-up of the ring starts f
 /// What the machine states about one target, in the device's values.
 pub struct TargetSetup<'a> {
     pub limits: &'a [(Quantity, Limits)],
-    pub turn: Option<NonZeroU32>,          // a rotary axis: one turn
+    pub turn: Option<NonZeroU32>,          // a rotary axis, not built: one turn
     pub keeps_reference: bool,             // an axis: its reference holds while its power stage is off
     pub homing: Option<Homing>,            // an axis: how it finds its reference
     pub position_window: Option<u32>,      // an axis: how close to its target counts as there; the ECOMODUL refuses it
@@ -1338,7 +1353,7 @@ pub struct TargetSetup<'a> {
 
 /// What a device can do itself of what the machine states.
 pub struct Capabilities {
-    pub wraps: bool,                               // the drive starts its position over after every turn
+    pub wraps: bool,                               // a rotary axis, not built: the drive starts its position over after every turn
     pub keeps_reference: bool,
     pub features: &'static [AxisFeature],          // what an axis can be used for
 }
@@ -1359,7 +1374,7 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   signal brings with it beyond its own target is named `<signal>.<part>` and described as a part of it.
 - **A device refuses the start itself.** A configuration it cannot take is refused before the bus is
   touched. A process image it cannot work with is refused during start-up.
-- **What the machine states meets what the drive can do.** The machine states a rotary axis, a kept
+- **What the machine states meets what the drive can do.** The machine states a kept
   reference or what it uses the axis for; the driver answers its capabilities. Where they do not meet, the start
   reports it. A command an axis lacks is rejected with the same reason on every drive.
 - **SDO while the cycle runs.** A driver asks without waiting and gets the answer in a later cycle; the
@@ -1438,7 +1453,7 @@ config.limit(sled, Quantity::Position, travel);
 config.limit(sled, Quantity::Speed, highest_speed);
 config.limit(sled, Quantity::Acceleration, highest_acceleration);
 config.configure(sled, AxisSetup::default()
-    .mode(AxisMode::Linear)                // or Rotary { turn }
+    .mode(AxisMode::Linear)                // or Rotary { turn }, not built
     .keeps_reference(false)                // its reference holds while its power stage is off
     .features([Positioning])               // what it offers; not called: all its driver has
     .disable_while_moving(DisableWhileMoving::StopFirst)   // what a disable during a move does
@@ -1500,9 +1515,10 @@ An axis that has a setup in the file is not configured in code as well: the star
   reject one, and a client reads `move_end` or `position` and gives a `MoveTo`. Nothing works out a position
   for a drive that cannot. For a driver that states it, the cycle scales the distance, holds the move's end
   to the axis's positions, gives it the axis's two settings and keeps where it ends.
-- **A rotary axis** starts its position over after every turn. A move to a position names the way round, or
-  goes the shorter way; a move by a distance turns that far. Only a drive that starts its own position over
-  has one.
+- **A rotary axis is stated in the interface and not built.** It starts its position over after every turn, and a
+  move to a position names the way round or goes the shorter way. The start of a machine that states one panics
+  before it touches the bus, at the `todo!()` in `ethercat-realtime/src/start/mod.rs`; what has to be settled to
+  build it is listed there.
 - **The reference** is the position the axis counts from. It is found by homing; without it an axis
   whose power stage is on reads `NotHomed`. A kept reference still holds after the power stage was off.
   Whether an axis has its reference is also a part of it, `<axis>.referenced`, which tells it of an axis

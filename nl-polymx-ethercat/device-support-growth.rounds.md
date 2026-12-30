@@ -3515,3 +3515,31 @@ the server without its ring for good, where the process now ends and is started 
 1228 passed, 0 failed, 4 ignored (ten tests fewer by them). The Python client's 11 tests pass; the panel was driven in a browser: a
 value with decimals, a move, hold and resume of the sled, no hold on the lights. `polymx-machine.translated.toml` is made anew
 (the sled's `hold`). The simulated server and panel run this build. Not run: the bench and the machine.
+
+**The user (2026-12-30):** "Leave it as it is, same as after a restart" (every axis needs a home after a set-up of the ring). "I'd
+prefer to switch the server crates to `tracing` as it has more granular control over the log output." "IO-Link devices other than the
+ILR are parked." Asked: what remains before a test on the machine, how many of the "decided, not built" items could be built, and "Would it
+be better to remove the rotary axis code with a `todo!()` while leaving the protocol, so that it's properly tested when it would be
+implemented?"
+
+**`tracing`, and a late frame (2026-12-30).** The switch: every crate of the draft, the demos' console too; lines of a device's start-up
+stand in the span `device` (position, model). On the bench at `ethercrab=trace` 172 000 lines in 9 s and no missed deadline at 1 ms, written to a
+file. Then the fault the bench session found: `TxRxFut` of EtherCrab 0.7.1 ends on a frame whose place is free again; the same in its
+main branch, in io_uring and XDP (issue 403, 2026-12-05, no answer). Built: the TX/RX thread ends the process when its loop ends or panics, and an
+interface that cannot be opened is an error at once. Seen on the bench by Claude: 50 ms pauses of the server, at the 40th the loop and the process
+ended (exit 134). 1232 passed, 0 failed, 4 ignored.
+
+**The user (2026-12-30), on the late frame:** "How likely is the bug actually in production? A simple note in the documentation could
+suffice." On what to build (the image, the logging, the hardware facts, the device's own error code): "Build them, I want to test the final version with the
+new gRPC interface and debug panel. Make the rotary code a todo stub, that's obvious enough to any future user of a rotary axis, and would mean the
+interface doesn't have to change later." So the first test on the machine is with the full machine file and the new interface, not with 0.0.5's
+layer and the first step's file. The rig could not be reached to look for late frames in its log.
+
+**The builds for the test on the machine (2026-12-30).** The rotary axis is a `todo!()` in the start, with the list of what has to be settled
+(an agent's work, read by Claude; 21 tests of it gone, one new). Logged now: conditions, states of axes, switched outputs, what function blocks state, and
+every command with its outcome (an agent's work; Claude added what function blocks state, since the log did not tell that a heartbeat had
+stopped). A device's refusal of an object keeps its code on the real ring. 1229 passed, 0 failed, 4 ignored; the Python client's 11 tests pass. The image with
+server and panel, its compose file and the steps of the test are in `polymx-machine/deploy/`; `polymx-machine/hardware.md` holds the facts about
+the hardware. On the dev PC the image reaches the bench's ring with the three rights compose gives it, and refuses the ring as not the machine's; a bench
+server ran on it with the same rights, its three threads at priority 80. Not run: the drives. Found: the software limits (0x2400) the draft switches on in the sled's
+drive last until it loses its supply, since they are written without the drive's saving; 0.0.5 does not write that setting.

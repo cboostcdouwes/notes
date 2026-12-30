@@ -2,6 +2,7 @@
 //! the gRPC interface.
 
 use crate::control_losses::log_control_losses;
+use crate::machine_changes::log_machine_changes;
 use crate::missed_deadlines::log_missed_deadlines;
 use crate::written_log::write_log;
 use crate::{Arguments, SimulatedRing};
@@ -228,6 +229,7 @@ fn serving(
         println!("gRPC interface on {listening_on}");
         tokio::spawn(log_missed_deadlines(clients.clone()));
         tokio::spawn(log_control_losses(clients.clone()));
+        tokio::spawn(log_machine_changes(clients.clone()));
         serve(clients, options, extra_services, listener, until).await?;
         match ended_unasked {
             true => Err(RunError::EndedUnasked),

@@ -1,0 +1,373 @@
+//! A line in the log when a condition is raised or clears, an axis goes to another state, an
+//! output of a device is switched, whoever caused it, or a function block or the cycle states
+//! something else than before. They are written beside the cycle, by a task that follows the
+//! machine as any client does: the cycle thread itself logs nothing.
+
+use crate::missed_deadlines::LOOKED_AT_EVERY;
+use ethercat_frontend::{Clients, LogAllowance, Message};
+use ethercat_port::{Origin, Reading, TargetId, TargetInfo, TargetKind, Value, axis_condition, axis_part};
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+/// What a change of a target is to the log.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoggedAs {
+    Condition,
+    AxisState,
+    Output,
+    /// A level clients only read and no device has, such as whether a fallback block hears its
+    /// clients.
+    StatedLevel,
+}
+
+impl LoggedAs {
+    /// `None` for a target whose changes are not logged: a reading, or a signal clients write
+    /// that no device has.
+    fn of(target: &TargetInfo) -> Option<LoggedAs> {
+        match target.kind {
+            _ if target.is_condition() => Some(LoggedAs::Condition),
+            TargetKind::Axis => Some(LoggedAs::AxisState),
+            TargetKind::Digital if target.writable && target.origin == Origin::Wired => Some(LoggedAs::Output),
+            TargetKind::Digital if !target.writable && target.origin == Origin::Virtual => Some(LoggedAs::StatedLevel),
+            _ => None,
+        }
+    }
+}
+
+struct Followed {
+    logged_as: LoggedAs,
+    /// As it was read last, and in which period. `None` before the first reading.
+    last: Option<(Value, u64)>,
+    lines: LogAllowance,
+}
+
+/// The targets whose changes are logged, as they were read last.
+struct MachineChanges {
+    clients: Clients,
+    followed: BTreeMap<TargetId, Followed>,
+}
+
+impl MachineChanges {
+    fn new(clients: Clients) -> MachineChanges {
+        let targets = (0..).zip(&clients.description().targets);
+        let followed = targets.filter_map(|(id, target)| {
+            let logged_as = LoggedAs::of(target)?;
+            Some((id, Followed { logged_as, last: None, lines: LogAllowance::default() }))
+        });
+        MachineChanges { followed: followed.collect(), clients }
+    }
+
+    /// Takes a reading of a followed target, and writes its line where it is a change. What an
+    /// axis or an output reads first is what it starts with, which is no change; a condition
+    /// that is raised then is one.
+    fn read(&mut self, target: TargetId, reading: Reading, period: u64, now: Instant) {
+        let Some(followed) = self.followed.get_mut(&target) else { return };
+        // Not known yet.
+        if reading.fresh_at.is_none() {
+            return;
+        }
+        let changed = match followed.last.replace((reading.value, period)) {
+            Some((before, _)) => reading.value != before,
+            None => followed.logged_as == LoggedAs::Condition && reading.value == Value::Digital(true),
+        };
+        if changed {
+            self.write(target, now);
+        }
+    }
+
+    /// Writes how each target is now whose last changes were held back, once it may.
+    fn write_held_back(&mut self, now: Instant) {
+        let owing = self.followed.iter().filter(|(_, followed)| followed.lines.owes_a_line(now));
+        let owing: Vec<TargetId> = owing.map(|(target, _)| *target).collect();
+        for target in owing {
+            self.write(target, now);
+        }
+    }
+
+    /// Writes the line of how the target was read last, or holds it back.
+    fn write(&mut self, target: TargetId, now: Instant) {
+        let Some(followed) = self.followed.get_mut(&target) else { return };
+        let Some((value, period)) = followed.last else { return };
+        let Some(held_back) = followed.lines.line(now) else { return };
+        let held_back = (held_back > 0).then_some(held_back);
+        let of = &self.clients.description().targets[usize::from(target)];
+        let (target, position) = (of.name.as_str(), of.device);
+        let change = match (followed.logged_as, value) {
+            (LoggedAs::Condition, Value::Digital(true)) => {
+                let fault = self.fault(of);
+                let fault_code = fault.map(|(code, _)| tracing::field::display(format!("{code:#X}")));
+                let fault = fault.and_then(|(_, meaning)| meaning);
+                tracing::warn!(target, ?value, position, period, held_back, fault_code, fault, "condition raised");
+                return;
+            }
+            (LoggedAs::Condition, _) => "condition cleared",
+            (LoggedAs::AxisState, _) => "axis changed state",
+            (LoggedAs::Output, _) => "output switched",
+            (LoggedAs::StatedLevel, _) => "the server states",
+        };
+        tracing::info!(target, ?value, position, period, held_back, "{change}");
+    }
+
+    /// Of an axis's drive fault, the code the drive reports now and what it means.
+    fn fault(&self, condition: &TargetInfo) -> Option<(u32, Option<&'static str>)> {
+        let machine = self.clients.description();
+        let axis = condition.name.strip_suffix(axis_condition::DRIVE_FAULT)?;
+        let part = machine.target(&format!("{axis}{}", axis_part::FAULT_CODE))?;
+        match self.clients.readings(&[part]).1[..] {
+            [Some(Reading { value: Value::Number(code), .. })] if code != 0 => {
+                let code = code as u32;
+                Some((code, machine.targets[usize::from(part)].fault(code)))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Writes a line for every change, down to one that lasts a single period, until the realtime
+/// part ends. Where one target changes without end its lines are held back, as
+/// [`LogAllowance`] says.
+pub(crate) async fn log_machine_changes(clients: Clients) {
+    let mut changes = MachineChanges::new(clients.clone());
+    loop {
+        let mut client = clients.client();
+        for target in changes.followed.keys() {
+            client.follow(*target, Duration::ZERO);
+        }
+        let mut looks = tokio::time::interval(LOOKED_AT_EVERY);
+        loop {
+            tokio::select! {
+                message = client.next() => match message {
+                    Some(Message::Reading { target, reading, period }) => {
+                        changes.read(target, reading, period, Instant::now());
+                    }
+                    Some(_) => {}
+                    None => break,
+                },
+                _ = looks.tick() => changes.write_held_back(Instant::now()),
+            }
+        }
+        if !client.was_disconnected() {
+            return;
+        }
+        tracing::warn!(
+            "the log fell behind the machine: changes are missing here; in {LOOKED_AT_EVERY:?} it \
+             goes on with those that still last"
+        );
+        tokio::time::sleep(LOOKED_AT_EVERY).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ethercat_frontend::ClientLimits;
+    use ethercat_port::{AxisState, Capacities, CycleEnd, Description, State};
+    use ethercat_testkit::log_lines::{LogLine, ReadLog};
+    use std::sync::Arc;
+    use tracing::Level;
+
+    const ON: Value = Value::Digital(true);
+    const OFF: Value = Value::Digital(false);
+    const AXIS_AT: u16 = 2;
+    const FAULT: (u32, &str) = (0x2310, "overcurrent");
+
+    const AXIS: TargetId = 0;
+    const DRIVE_FAULT: TargetId = 1;
+    const FAULT_CODE: TargetId = 2;
+    const VALVE: TargetId = 3;
+    const SWITCH: TargetId = 4;
+    const HEARTBEAT: TargetId = 5;
+    const ALIVE: TargetId = 6;
+    /// The names of the targets above, in their order.
+    const NAMES: [&str; 7] = ["Axis", "Axis.drive_fault", "Axis.fault_code", "Valve", "Switch", "Heartbeat", "Alive"];
+
+    /// The cycle, played by the test.
+    struct Cycle {
+        port: CycleEnd,
+        period: u64,
+        readings: [Reading; NAMES.len()],
+    }
+
+    impl Cycle {
+        /// One period, in which these targets change one after the other.
+        fn step(&mut self, changes: &[(TargetId, Value)]) {
+            self.period += 1;
+            for (target, value) in changes {
+                self.readings[usize::from(*target)].value = *value;
+                self.port.changed(*target, *value, self.period);
+            }
+            let state = self.port.state_mut();
+            state.period = self.period;
+            state.readings.copy_from_slice(&self.readings);
+            self.port.publish();
+        }
+    }
+
+    /// The front end over a machine with an axis, its drive fault and its fault code, an
+    /// output, an input, a virtual signal a client writes, and one a function block states.
+    fn machine(limits: ClientLimits) -> (Clients, Cycle) {
+        let target = |id: TargetId, kind, writable, origin, device| TargetInfo {
+            name: NAMES[usize::from(id)].into(),
+            kind,
+            writable,
+            origin,
+            device,
+            features: vec![],
+            limits: vec![],
+            unit: None,
+            fault_codes: if id == FAULT_CODE { &[FAULT] } else { &[] },
+            part_of: None,
+        };
+        let (axis_at, terminal_at) = (Some(AXIS_AT), Some(1));
+        let targets = vec![
+            target(AXIS, TargetKind::Axis, true, Origin::Wired, axis_at),
+            target(DRIVE_FAULT, TargetKind::Digital, false, Origin::Virtual, axis_at),
+            target(FAULT_CODE, TargetKind::Number, false, Origin::Wired, axis_at),
+            target(VALVE, TargetKind::Digital, true, Origin::Wired, terminal_at),
+            target(SWITCH, TargetKind::Digital, false, Origin::Wired, terminal_at),
+            target(HEARTBEAT, TargetKind::Digital, true, Origin::Virtual, None),
+            target(ALIVE, TargetKind::Digital, false, Origin::Virtual, None),
+        ];
+        let first = [Value::Axis(AxisState::Disabled), OFF, Value::Number(0), OFF, OFF, OFF, ON];
+        let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
+        let description = Description {
+            machine: String::new(),
+            boot_id: 0,
+            fingerprint: 0,
+            period: Duration::from_millis(1),
+            targets,
+            devices: vec![],
+            functions: vec![],
+            ring_mismatches: vec![],
+        };
+        let initial = State { period: 0, at: Instant::now(), control_loss: None, readings: readings.into() };
+        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+        let clients = ethercat_frontend::start(port, Vec::new(), limits).unwrap();
+        (clients, Cycle { port: cycle, period: 0, readings })
+    }
+
+    /// The log's lines once it has as many of the target, while the cycle goes on.
+    async fn lines_with(log: &ReadLog, cycle: &mut Cycle, target: TargetId, count: usize) -> Vec<LogLine> {
+        let until = Instant::now() + Duration::from_secs(20);
+        while log.lines_of(NAMES[usize::from(target)]).len() < count {
+            assert!(Instant::now() < until, "{:?}", log.lines());
+            cycle.step(&[]);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        log.lines()
+    }
+
+    /// Starts the task that writes the lines. What changes from here on is a change to it.
+    async fn logged(clients: &Clients, cycle: &mut Cycle) {
+        tokio::spawn(log_machine_changes(clients.clone()));
+        // It asks for its targets, and the pump gives it the first readings with this period.
+        tokio::task::yield_now().await;
+        cycle.step(&[]);
+        until_the_pump_is_at(clients, cycle);
+    }
+
+    /// Holds this thread, and with it the task that writes the lines, until the pump has come
+    /// to the cycle's last period.
+    fn until_the_pump_is_at(clients: &Clients, cycle: &Cycle) {
+        let until = Instant::now() + Duration::from_secs(20);
+        while clients.readings(&[]).0 < cycle.period {
+            assert!(Instant::now() < until, "the pump reads the periods");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Of every line its target, its level and its value.
+    fn told(lines: &[LogLine]) -> Vec<(&str, Level, &str)> {
+        lines.iter().map(|line| (line.field("target").unwrap(), line.level, line.field("value").unwrap())).collect()
+    }
+
+    #[tokio::test]
+    async fn a_condition_is_a_warning_when_it_is_raised_and_information_when_it_clears_also_within_one_period() {
+        let log = ReadLog::start();
+        let (clients, mut cycle) = machine(ClientLimits::default());
+        logged(&clients, &mut cycle).await;
+        cycle.step(&[(DRIVE_FAULT, ON), (DRIVE_FAULT, OFF)]);
+        let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 2).await;
+        let name = NAMES[usize::from(DRIVE_FAULT)];
+        assert_eq!(told(&lines), [(name, Level::WARN, "Digital(true)"), (name, Level::INFO, "Digital(false)")]);
+        assert_eq!(lines[0].field("position"), Some(AXIS_AT.to_string().as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_raised_drive_fault_tells_the_code_the_drive_reports_and_what_it_means() {
+        let log = ReadLog::start();
+        let (clients, mut cycle) = machine(ClientLimits::default());
+        logged(&clients, &mut cycle).await;
+        let (code, meaning) = FAULT;
+        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Number(code as i32))]);
+        let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
+        assert_eq!(lines[0].field("fault_code"), Some("0x2310"));
+        assert_eq!(lines[0].field("fault"), Some(meaning));
+    }
+
+    #[tokio::test]
+    async fn a_condition_raised_before_the_first_reading_is_logged_and_what_an_axis_and_an_output_start_with_is_not() {
+        let log = ReadLog::start();
+        let (clients, mut cycle) = machine(ClientLimits::default());
+        cycle.step(&[(AXIS, Value::Axis(AxisState::Idle)), (VALVE, ON), (DRIVE_FAULT, ON)]);
+        until_the_pump_is_at(&clients, &cycle);
+        logged(&clients, &mut cycle).await;
+        // A change of the valve after it, by which every first reading was taken.
+        cycle.step(&[(VALVE, OFF)]);
+        let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
+        let [fault, valve] = [DRIVE_FAULT, VALVE].map(|target| NAMES[usize::from(target)]);
+        assert_eq!(told(&lines), [(fault, Level::WARN, "Digital(true)"), (valve, Level::INFO, "Digital(false)")]);
+    }
+
+    #[tokio::test]
+    async fn changes_of_an_axis_s_state_of_a_device_s_output_and_of_what_a_block_states_are_logged_and_no_others() {
+        let log = ReadLog::start();
+        let (clients, mut cycle) = machine(ClientLimits::default());
+        logged(&clients, &mut cycle).await;
+        let moving = Value::Axis(AxisState::Moving);
+        cycle.step(&[(SWITCH, ON), (HEARTBEAT, ON), (AXIS, moving), (ALIVE, OFF), (VALVE, ON)]);
+        let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
+        let [axis, alive, valve] = [AXIS, ALIVE, VALVE].map(|target| NAMES[usize::from(target)]);
+        let changes = [(axis, "Axis(Moving)"), (alive, "Digital(false)"), (valve, "Digital(true)")];
+        assert_eq!(told(&lines), changes.map(|(target, value)| (target, Level::INFO, value)));
+    }
+
+    #[tokio::test]
+    async fn an_output_that_toggles_in_every_period_does_not_fill_the_log_and_its_last_line_tells_how_it_is() {
+        const TOGGLED: u64 = 1001;
+        let log = ReadLog::start();
+        let (clients, _cycle) = machine(ClientLimits::default());
+        let mut changes = MachineChanges::new(clients);
+        let start = Instant::now();
+        for period in 0..=TOGGLED {
+            let value = Value::Digital(period % 2 == 1);
+            changes.read(VALVE, Reading { value, fresh_at: Some(period) }, period, start);
+        }
+        let at_once = log.lines();
+        assert!(!at_once.is_empty() && at_once.len() < TOGGLED as usize / 10, "{} lines", at_once.len());
+        assert_eq!(at_once[0].field("held_back"), None);
+        changes.write_held_back(start + Duration::from_secs(3600));
+        let last = log.lines().pop().unwrap();
+        assert_eq!(told(&[last.clone()]), [(NAMES[usize::from(VALVE)], Level::INFO, "Digital(true)")]);
+        let held_back = TOGGLED - at_once.len() as u64;
+        assert_eq!(last.field("held_back"), Some(held_back.to_string().as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_log_that_falls_behind_says_so_and_goes_on_with_what_still_lasts() {
+        let log = ReadLog::start();
+        // Room for the first readings and little more.
+        let (clients, mut cycle) = machine(ClientLimits::default().unread(4));
+        logged(&clients, &mut cycle).await;
+        // While this thread is held the task reads nothing.
+        for _ in 0..3 {
+            cycle.step(&[(VALVE, ON), (VALVE, OFF)]);
+            until_the_pump_is_at(&clients, &cycle);
+        }
+        cycle.step(&[(DRIVE_FAULT, ON)]);
+        let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
+        let behind = lines.iter().position(|line| line.level == Level::WARN && line.field("target").is_none());
+        let fault = lines.iter().position(|line| line.field("target") == Some(NAMES[usize::from(DRIVE_FAULT)]));
+        assert!(behind.expect("it says so") < fault.expect("it goes on"), "{lines:?}");
+    }
+}

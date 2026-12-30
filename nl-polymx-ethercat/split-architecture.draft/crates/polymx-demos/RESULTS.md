@@ -627,3 +627,28 @@ The same setup and draft. The EL2008 was brought into the state by writing its r
 - **The longest cycle, looks and set-up included, was 158 to 229 us** where no frame was lost. A set-up does not hold the cycle up.
 - `SIGTERM` at 0, 0.2, 0.5 and 0.8 s into a set-up: the process ended after 1.03, 0.82, 0.47 and 0.11 s, so it finishes the set-up first.
 - One start of about ten failed with "discovering the ring: timeout: PDU"; the next one, 4 s later, worked. Not looked into.
+
+## 2026-12-30, many debug panels on one simulated server
+
+Not on hardware: `polymx-server --sim` with `first-step/machine.toml`, release build, ring and machine at rest. The server was held to two cores and 2 GB, the clients
+to six other cores and 5 GB, on an otherwise idle laptop. "Command" is `set("Green", …)` by one more client, for 3 s at each step. No cycle was missed at any step.
+
+| Panels | Command, middle / 99 % | Server's CPU | Server's memory |
+|---|---|---|---|
+| none | 19 / 20 ms | 5 % of a core | 7 MB |
+| 300 `ethercat-debug-panel`, a page each | 19 / 22 ms | 52 % | 34 MB |
+| 1600 new, light client | 20 / 27 ms | 147 % | 119 MB |
+| 3000 new, light client | 41 / 55 ms | 162 % | 208 MB |
+| 4000 new, light client | 55 / 75 ms | 165 % | 267 MB |
+| 6000 new, light client | 4.2 s, one command in the 3 s | 174 % | 398 MB |
+| 1600 of 0.0.5, light client | 20 / 22 ms | 62 % | 1158 MB |
+| 2600 of 0.0.5, light client | 19 / 21 ms | 99 % | 1886 MB |
+| 3200 of 0.0.5, light client | server ended by the 2 GB limit | | |
+
+- The light client opens what a panel opens, one connection each, and throws the messages away: the new panel's `Follow` of all targets at 20 ms, or the 54 streams of
+  0.0.5's panel. 0.0.5's panel does more than that (polls, a session's heartbeat), which is not in these numbers.
+- **What runs out:** with the new panel the CPU, with 0.0.5's panel the memory, about 0.7 MB per panel.
+- Clients that freeze (`SIGSTOP`; 500 new, 200 of 0.0.5): their connections were gone 20 to 26 s later, the server's memory did not grow and commands stayed at 20 ms.
+- With 256 file descriptors the server logged "a client's connection could not be taken: Too many open files" and went on serving the clients it had.
+- Not measured: a moving machine, which sends more readings, and the cycle on a real ring under this load.
+- Measured on a build without the info log line per `Command` call and the server's own following of the logged targets.

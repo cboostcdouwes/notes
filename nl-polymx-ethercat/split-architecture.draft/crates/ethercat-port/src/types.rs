@@ -104,11 +104,19 @@ impl TargetInfo {
         found.map(|(_, text)| *text)
     }
 
+    /// Whether it is a condition: something that goes on about a device or one of its targets,
+    /// such as a fault, which a driver or a function block states as a level that is on while
+    /// it lasts.
+    pub fn is_condition(&self) -> bool {
+        let read_level = self.kind == TargetKind::Digital && !self.writable;
+        read_level && self.origin == Origin::Virtual && self.device.is_some()
+    }
+
     /// Of a device's condition [`device_condition::NOT_ANSWERING`] the device, as
     /// `<model>@<position>`; `None` for any other target.
     pub fn not_answering_device(&self) -> Option<&str> {
         let device = self.name.strip_suffix(device_condition::NOT_ANSWERING)?.strip_suffix('.')?;
-        Some(device).filter(|_| self.part_of.is_none() && self.origin == Origin::Virtual && self.device.is_some())
+        Some(device).filter(|_| self.part_of.is_none() && self.is_condition())
     }
 
     pub fn limits_of(&self, quantity: Quantity) -> Option<Limits> {

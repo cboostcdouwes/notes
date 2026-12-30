@@ -24,7 +24,6 @@ use tracing::Level;
 use set_up_log::SetUpLog;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
-use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -259,7 +258,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                 axis: (info.kind == TargetKind::Axis).then_some(AxisReading::INITIAL),
                 parts: None,
                 end: None,
-                turn: None,
                 features: Box::default(),
                 move_settings: None,
                 disable_while_moving: DisableWhileMoving::default(),
@@ -285,6 +283,21 @@ fn checked(config: Config) -> Result<Checked, StartError> {
     let mut windows: Vec<Option<u32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let index = usize::from(*target);
+        match setup.mode {
+            AxisMode::Linear => {}
+            // What whoever builds it has to settle:
+            // - Where a move around zero ends. How a drive counts turns decides from which turn
+            //   it takes a target: with the wrong one a move that is resumed, that replaces
+            //   another or that is given as a distance ends up to a whole turn off.
+            // - Who picks the way round a move goes, the drive or the server.
+            // - Turning at a speed: by its manual the iX7NH's Modulo function holds in profile
+            //   position mode only.
+            // - What refuses a drive that cannot do it: its driver ignores the turn it is told
+            //   (`TargetSetup::turn`) and leaves `Capabilities::wraps` false.
+            AxisMode::Rotary { .. } => {
+                todo!("{}: a rotary axis is not built yet", targets[index].name)
+            }
+        }
         let conversion = match &kept[index].conversion {
             Some((Conversion::Axis(scale), _)) => Some(scale),
             _ => None,
@@ -299,32 +312,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         }
         homings[index] = homing.flatten();
         windows[index] = window.flatten();
-    }
-    // A rotary axis's scale is its factor and the position within one turn.
-    let mut device_turns: Vec<Option<NonZeroU32>> = targets.iter().map(|_| None).collect();
-    for (target, setup) in &axes {
-        let target = *target;
-        let AxisMode::Rotary { turn } = setup.mode else {
-            continue;
-        };
-        let info = &targets[usize::from(target)];
-        let scale = match &kept[usize::from(target)].conversion {
-            Some((Conversion::Axis(scale), _)) => Some(scale.scale().clone()),
-            _ => None,
-        };
-        let rotary = scale.map(|scale| AxisScale::rotary(scale, turn));
-        let Some((rotary, device_turn)) =
-            rotary.and_then(|rotary| rotary.device_turn().map(|turn| (rotary, turn)))
-        else {
-            errors.push(format!(
-                "{}: a rotary axis needs a scale under which one turn is a whole number of the \
-                 drive's units",
-                info.name
-            ));
-            continue;
-        };
-        kept[usize::from(target)].conversion = Some((Conversion::Axis(rotary), Box::default()));
-        device_turns[usize::from(target)] = Some(device_turn);
     }
     // Per target of a device: the limits the description shows, and the limits in the device's
     // values, which the device is told and a converted value is checked against.
@@ -353,7 +340,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
                     info.name
                 ));
             }
-            let turn = device_turns[usize::from(*target)];
             let inverted = info.kind == TargetKind::Digital
                 && !info.writable
                 && kept[usize::from(*target)].conversion.as_ref().is_some_and(|(conversion, _)| {
@@ -367,7 +353,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             let keeps_reference = setup.keeps_reference;
             let setup_in_device_values = TargetSetup {
                 limits: &device,
-                turn,
+                turn: None,
                 keeps_reference,
                 homing: homings[usize::from(*target)],
                 position_window: windows[usize::from(*target)],
@@ -375,17 +361,6 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             };
             match slot.device.configure(local as Local, &setup_in_device_values) {
                 Ok(capabilities) => {
-                    match turn {
-                        Some(turn) if capabilities.wraps => {
-                            kept[usize::from(*target)].turn = i32::try_from(turn.get()).ok();
-                        }
-                        Some(_) => errors.push(format!(
-                            "{}: its drive does not start its position over, so it has no \
-                             rotary axis",
-                            info.name
-                        )),
-                        None => {}
-                    }
                     if keeps_reference && !capabilities.keeps_reference {
                         errors.push(format!(
                             "{}: its driver does not keep a reference while the power stage is off",
@@ -501,7 +476,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
             let limits = vec![(Quantity::Value, limits)];
             // Under the axis's scale a setting takes the scale without its direction.
             let device_limits = setting.device_limits(&limits);
-            let of_device = match setting.to_device(Value::Decimal(Some(first)), None) {
+            let of_device = match setting.to_device(Value::Decimal(Some(first))) {
                 Ok(Value::Number(device)) => device,
                 _ => {
                     errors.push(format!(

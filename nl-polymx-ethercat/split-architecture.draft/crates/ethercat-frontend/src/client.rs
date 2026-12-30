@@ -254,6 +254,12 @@ impl Client {
         self.messages.blocking_recv()
     }
 
+    /// Whether its messages ended because it did not read them in time, not because the
+    /// realtime part ended.
+    pub fn was_disconnected(&self) -> bool {
+        self.disconnected.load(Ordering::Relaxed)
+    }
+
     /// Gives one command; its outcome comes as a message with the id returned.
     pub async fn command(&self, target: TargetId, value: Value) -> Result<CommandId, NotGiven> {
         let alone = |reason| NotGiven::Rejected { reason, command: 0 };

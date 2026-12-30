@@ -1,0 +1,50 @@
+# The new server and its debug panel on the machine's PC, for a test beside 0.0.5's containers.
+# Two EtherCAT masters must never run on one ring: stop 0.0.5's server first.
+services:
+  server:
+    image: polymx-split:test
+    container_name: polymx-split-server
+    command:
+      - polymx-server
+      - /app/machine.toml
+      - --interface
+      - ${ETHERCAT_INTERFACE:-enp3s0f3}
+      # There is no login: whoever reaches the address can command the machine.
+      - --address
+      - ${GRPC_ADDRESS:-0.0.0.0:50051}
+      - --priority
+      - "80"
+      # Reads and writes of the drives' objects, for the checks in the README. Not for production.
+      - --debug-objects
+    environment:
+      RUST_LOG: ${RUST_LOG:-info}
+      RUST_BACKTRACE: "1"
+    volumes:
+      - ./machine.toml:/app/machine.toml:ro
+    network_mode: host
+    # Raw frames, locked memory, and the realtime priority.
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, IPC_LOCK, SYS_NICE]
+    # The server ends itself when it can no longer reach the ring, to be started again.
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  panel:
+    image: polymx-split:test
+    container_name: polymx-split-panel
+    command:
+      - ethercat-debug-panel
+      - --server
+      - ${PANEL_SERVER_ADDRESS:-127.0.0.1:50051}
+      - --listen
+      - ${PANEL_LISTEN:-0.0.0.0:8080}
+      - --schematic
+      - /app/polymx-schematic.svg
+    network_mode: host
+    cap_drop: [ALL]
+    restart: unless-stopped
+    logging: *logging

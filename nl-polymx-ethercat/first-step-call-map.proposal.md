@@ -197,7 +197,7 @@ own proto names for a call an older server lacks. The trial's log does not have 
 prints missed deadlines (`ethercat-server/src/missed_deadlines.rs`) and warnings of the device mailbox, and
 no condition, where 0.0.5 logs a drive fault, a failed exchange and a lost power stage. "Proper logging will
 have to be added to the refactor": logging conditions is an open item of the refactor, not of this layer.
-Both servers log through the `log` crate today.
+0.0.5 logs through the `log` crate, the new server through `tracing`; both take `RUST_LOG`.
 
 **G8. The safety blocks and the stop record.**
 

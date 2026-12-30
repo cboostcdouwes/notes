@@ -9,17 +9,17 @@ use ethercat_port::axis_part::{
     TORQUE,
 };
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, CommandId, Direction, Limits, NotReached, Outcome,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, CommandId, Limits, NotReached, Outcome,
     Quantity, Reading, Reason, TargetInfo, TargetKind, Value, axis_condition,
 };
 use ethercat_machine_file::{Families, FunctionBlockTypes, LoadError, Machine};
 use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
 use ethercat_realtime::{
-    AxisMode, AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Identity,
+    AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Identity,
     OUTPUTS_LET_GO_AFTER, Refusal, Scale, Side, SimDevice, StartError, SwitchReference,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
-use std::num::{NonZeroI32, NonZeroU32};
+use std::num::NonZeroI32;
 use std::ops::RangeInclusive;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -427,13 +427,7 @@ fn start_attempt(
     machine: &str,
     prepare: impl FnOnce(&mut SimIx7nh),
 ) -> (Result<(), StartError>, ethercat_realtime::SimHandle) {
-    start_attempt_on(config(machine), prepare)
-}
-
-fn start_attempt_on(
-    config: Config,
-    prepare: impl FnOnce(&mut SimIx7nh),
-) -> (Result<(), StartError>, ethercat_realtime::SimHandle) {
+    let config = config(machine);
     let mut drive = SimIx7nh::new();
     prepare(&mut drive);
     let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL1008"), drive];
@@ -2282,197 +2276,12 @@ fn a_fault_forgets_where_the_last_move_ended() {
     assert_eq!(axis(&rig).target, None);
 }
 
-// -- a rotary axis --
-
-const TURN: u32 = 360;
-
-/// The slide's configuration as a rotary table: positions in degrees, at the slide's scale, a
-/// turn of 360.
-fn table() -> Config {
-    let mut config = file(SLIDE);
-    let table = config.axis("Slide");
-    config.convert(table, Scale::new(NonZeroI32::new(UU_PER_MM).unwrap(), "deg"));
-    let turn = NonZeroU32::new(TURN).unwrap();
-    config.configure(table, slide_setup(1).mode(AxisMode::Rotary { turn }));
-    state_speeds(&mut config, 1);
-    config
-}
-
-/// Modulo Mode 4, the move to the absolute position, and the Modulo Factor of one turn of the
-/// table, as the drive stores them.
-fn store_modulo(drive: &mut SimIx7nh) {
-    drive.store(0x240B, 0, &4u16.to_le_bytes());
-    drive.store(0x240C, 0, &((TURN * UU) as i32).to_le_bytes());
-}
-
-/// The table homed, on a drive that has the modulo of one turn stored and active.
-fn rotary() -> Rig {
-    let mut rig = started_with(table(), |drive| {
-        store_modulo(drive);
-        drive.power_cycle();
-    });
-    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    rig
-}
-
-/// A move to a position, the stated way round.
-fn round(direction: Direction, to: Given) -> Given {
-    let command = match to.command {
-        AxisCommand::MoveTo { position, .. } => AxisCommand::MoveTo {
-            position,
-            direction: Some(direction),
-        },
-        other => other,
-    };
-    Given { command, ..to }
-}
-
-/// Makes a move and gives how far the drive turned for it, in degrees.
-fn turned(rig: &mut Rig, to: Given) -> i64 {
-    let before = drive(rig, |drive| drive.travelled_uu());
-    moved(rig, to);
-    (drive(rig, |drive| drive.travelled_uu()) - before) / i64::from(UU)
-}
-
-#[test]
-fn on_a_rotary_axis_a_move_to_a_position_goes_round_the_way_it_says_and_the_position_starts_over() {
-    let mut rig = rotary();
-    assert_eq!(turned(&mut rig, round(Direction::Positive, move_to(300, 300))), 300);
-    assert_eq!(turned(&mut rig, round(Direction::Positive, move_to(30, 300))), 90);
-    assert_eq!((axis(&rig).position, axis(&rig).target), (30, Some(30)));
-    assert_eq!(turned(&mut rig, round(Direction::Negative, move_to(300, 300))), -90);
-    assert_eq!((axis(&rig).position, axis(&rig).target), (300, Some(300)));
-}
-
-/// The table on its way round the positive way to 300 degrees, with less than half a turn
-/// behind it. How far the drive had turned before the move.
-fn turning_towards_300(rig: &mut Rig) -> i64 {
-    let before = drive(rig, |drive| drive.travelled_uu());
-    let on = round(Direction::Positive, move_to(300, 100));
-    assert_eq!(command(rig, on), Some(Outcome::Applied));
-    rig.step_until("the table is on its way", 400, |rig| (60..150).contains(&axis(rig).position));
-    before
-}
-
-/// Steps until the table stands, and gives how far the drive turned since `before`, in degrees.
-fn turned_since(rig: &mut Rig, before: i64) -> i64 {
-    rig.step_until("the table stands", 2000, |rig| axis(rig).state == AxisState::Idle);
-    (drive(rig, |drive| drive.travelled_uu()) - before) / i64::from(UU)
-}
-
-#[test]
-fn on_a_rotary_axis_a_move_given_during_a_move_goes_round_the_way_it_says_from_where_the_table_is()
-{
-    let mut rig = rotary();
-    let before = turning_towards_300(&mut rig);
-    // 30 lies behind the table: the positive way there is on past 300 and zero.
-    let on = round(Direction::Positive, move_to(30, 100));
-    assert_eq!(command(&mut rig, on), Some(Outcome::Applied));
-    assert_eq!(turned_since(&mut rig, before), 360 + 30);
-    assert_eq!(axis(&rig).position, 30);
-}
-
-#[test]
-fn on_a_rotary_axis_a_move_without_a_direction_given_during_a_move_goes_the_shorter_way_from_where_the_table_is()
-{
-    let mut rig = rotary();
-    let before = turning_towards_300(&mut rig);
-    // 30 lies less than half a turn behind the table: the shorter way turns it round.
-    assert_eq!(command(&mut rig, move_to(30, 100)), Some(Outcome::Applied));
-    assert_eq!(turned_since(&mut rig, before), 30);
-    assert_eq!(axis(&rig).position, 30);
-}
-
-#[test]
-fn on_a_rotary_axis_a_guard_sees_a_move_by_a_distance_end_at_a_place_of_the_turn() {
-    let seen = Arc::new(Mutex::new(None));
-    let told = seen.clone();
-    let mut config = table();
-    let turned = config.axis("Slide");
-    config.on_command("Watcher", move |io, command| {
-        if let Value::AxisCommand(given) = command.value
-            && command.target == turned.id()
-        {
-            *told.lock().unwrap() = io.move_end(turned, given);
-        }
-        Ok(())
-    });
-    let mut rig = started_with(config, |drive| {
-        store_modulo(drive);
-        drive.power_cycle();
-    });
-    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    // The guard is asked before the axis, which takes no move by a distance.
-    assert_eq!(command(&mut rig, move_by(360 + 30, 300)), LACKED);
-    assert_eq!(*seen.lock().unwrap(), Some(30.0));
-    moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
-    assert_eq!(command(&mut rig, move_by(-40, 300)), LACKED);
-    assert_eq!(*seen.lock().unwrap(), Some(350.0));
-}
-
-#[test]
-fn on_a_rotary_axis_the_shorter_way_back_crosses_zero_after_more_than_a_turn() {
-    let mut rig = rotary();
-    let on = |to| round(Direction::Positive, move_to(to, 300));
-    assert_eq!(turned(&mut rig, on(300)) + turned(&mut rig, on(30)), 360 + 30);
-    assert_eq!(axis(&rig).position, 30);
-    assert_eq!(turned(&mut rig, move_to(350, 300)), -40);
-    assert_eq!(axis(&rig).position, 350);
-}
-
-#[test]
-fn the_position_of_a_drive_that_starts_over_stays_within_one_turn_however_far_the_axis_turns() {
-    let mut rig = rotary();
-    for step in 1..=8 {
-        moved(&mut rig, round(Direction::Positive, move_to(step * 100 % 360, 300)));
-        let position = drive(&rig, |drive| drive.position_uu());
-        assert!((0..(TURN * UU) as i32).contains(&position), "{position}");
-    }
-    assert_eq!(axis(&rig).position, 8 * 100 % 360);
-}
-
-#[test]
-fn a_rotary_axis_is_described_with_one_turn_as_its_positions_and_a_position_beyond_it_is_rejected()
-{
-    let mut rig = rotary();
-    // The whole turn is the place 0 again; every place before it can be named with decimals.
-    let one_turn = Limits::between(0, TURN);
-    assert_eq!(limits(&rig, Quantity::Position), one_turn);
-    assert_eq!(
-        command(&mut rig, move_to(i32::try_from(TURN).unwrap() + 1, 300)),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
-}
-
-#[test]
-fn a_rotary_axis_on_a_drive_without_its_modulo_stored_restarts_the_drive_and_stops_the_start() {
-    let (started, sim) = start_attempt_on(table(), |_| ());
-    assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
-    assert_eq!(sim.with_device::<SimIx7nh, _>(DRIVE, |drive| drive.restarts()), 1);
-}
-
 #[test]
 fn a_linear_axis_on_a_drive_with_a_modulo_stored_restarts_the_drive_and_stops_the_start() {
-    let (started, sim) = start_attempt(SLIDE, store_modulo);
+    // Modulo Mode 4: a move goes to the absolute position.
+    let (started, sim) = start_attempt(SLIDE, |drive| drive.store(0x240B, 0, &4u16.to_le_bytes()));
     assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
     assert_eq!(sim.with_device::<SimIx7nh, _>(DRIVE, |drive| drive.restarts()), 1);
-}
-
-#[test]
-fn a_move_is_refused_once_a_rotary_axis_reads_a_position_outside_one_turn() {
-    // Stored, and not active: the drive was not switched off and on since.
-    let mut rig = started_with(table(), store_modulo);
-    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
-    // Without its modulo the drive counts on past one turn.
-    moved(&mut rig, round(Direction::Positive, move_to(300, 300)));
-    moved(&mut rig, round(Direction::Positive, move_to(30, 300)));
-    assert_eq!(
-        command(&mut rig, move_to(40, 300)),
-        Some(Outcome::Rejected(Reason::Device("modulo_inactive")))
-    );
 }
 
 // -- a speed or a torque to follow --

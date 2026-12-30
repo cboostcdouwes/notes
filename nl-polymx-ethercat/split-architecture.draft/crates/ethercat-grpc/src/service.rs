@@ -1,6 +1,7 @@
 //! The calls of the interface. Each `Command` and each `Follow` is a client of the pump of its
 //! own, so one caller's unread readings or pending outcome never hold up another's.
 
+use crate::call_log::CallLog;
 use crate::convert::{self, NotACommand};
 use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
@@ -34,6 +35,7 @@ pub struct MachineService {
     options: ServiceOptions,
     /// True once the server that serves this is ending: every `Follow` call then ends.
     ending: Arc<watch::Sender<bool>>,
+    log: CallLog,
 }
 
 /// The service to add to a tonic server, on whatever that server listens on. Its `Follow`
@@ -51,7 +53,7 @@ pub(crate) fn ending_service(
     options: ServiceOptions,
 ) -> (MachineServer<MachineService>, Arc<watch::Sender<bool>>) {
     let ending = Arc::new(watch::Sender::new(false));
-    let service = MachineService { clients, options, ending: ending.clone() };
+    let service = MachineService { clients, options, ending: ending.clone(), log: CallLog::default() };
     (MachineServer::new(service), ending)
 }
 
@@ -167,25 +169,9 @@ impl MachineService {
             _ => Err(Status::invalid_argument("no register has that device or address")),
         }
     }
-}
 
-#[tonic::async_trait]
-impl Machine for MachineService {
-    async fn describe(&self, _: Request<proto::DescribeRequest>) -> Result<Response<proto::Description>, Status> {
-        let description = self.clients.description();
-        let object_access = self.options.object_access;
-        let group = |target| self.clients.display_group(target).map(str::to_owned);
-        Ok(Response::new(convert::description(description, version::current(), object_access, group)))
-    }
-
-    async fn hello(&self, request: Request<proto::HelloRequest>) -> Result<Response<proto::Welcome>, Status> {
-        Ok(Response::new(proto::Welcome {
-            interface_version: version::current().to_owned(),
-            may_command: may_command(&request),
-        }))
-    }
-
-    async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
+    /// Gives the commands of a call to the machine and waits for what comes of them.
+    async fn carry_out(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
         use proto::not_given::Why;
         commanding(&request)?;
         let machine = self.clients.description().clone();
@@ -242,6 +228,32 @@ impl Machine for MachineService {
                 }
             }
         }
+    }
+}
+
+#[tonic::async_trait]
+impl Machine for MachineService {
+    async fn describe(&self, _: Request<proto::DescribeRequest>) -> Result<Response<proto::Description>, Status> {
+        let description = self.clients.description();
+        let object_access = self.options.object_access;
+        let group = |target| self.clients.display_group(target).map(str::to_owned);
+        Ok(Response::new(convert::description(description, version::current(), object_access, group)))
+    }
+
+    async fn hello(&self, request: Request<proto::HelloRequest>) -> Result<Response<proto::Welcome>, Status> {
+        let may_command = may_command(&request);
+        self.log.hello(request.remote_addr(), may_command);
+        Ok(Response::new(proto::Welcome { interface_version: version::current().to_owned(), may_command }))
+    }
+
+    async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcomes>, Status> {
+        let asked = &request.get_ref().commands;
+        // A call with more is refused whole, and its line then names the first ones.
+        let named = &asked[..asked.len().min(self.clients.most_commands_together())];
+        let line = self.log.commands(self.clients.description(), request.remote_addr(), named);
+        let answer = self.carry_out(request).await;
+        line.answered(&answer);
+        answer
     }
 
     async fn read(&self, request: Request<proto::TargetNames>) -> Result<Response<proto::Readings>, Status> {

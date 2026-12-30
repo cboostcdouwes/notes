@@ -8,7 +8,7 @@ use ethercat_port::{
 };
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
-    Local, Signal, SimDevice, StartError, TargetSetup, Capabilities,
+    Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, TargetSetup, Capabilities,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroU32;
@@ -163,10 +163,14 @@ fn an_axis_configured_twice_is_a_configuration_problem() {
 // -- a rotary axis --
 
 #[test]
-fn a_rotary_axis_stated_for_a_drive_that_does_not_start_its_position_over_stops_the_start() {
+fn a_machine_that_states_a_rotary_axis_does_not_start_and_its_ring_is_not_touched() {
     let turn = NonZeroU32::new(360).unwrap();
     let rotary = AxisSetup::default().mode(AxisMode::Rotary { turn });
-    assert_eq!(problems(start(&[], &[rotary])), 1);
+    let config = stating(&[Positioning], &[rotary], &HIGHEST);
+    let (bus, sim) = SimBus::with_ring(ring![SimPlain], config.period());
+    // As a server starts it: the start panics on the cycle's thread.
+    assert!(ethercat_realtime::start(config, bus, RealtimeConfig::default()).is_err());
+    assert_eq!(sim.set_ups(), 0);
 }
 
 #[test]

@@ -282,7 +282,7 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
             device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)
         ))?
         .map(|bytes| bytes.to_vec())
-        .map_err(|error| MailboxError::Bus(error.to_string()))
+        .map_err(mailbox_error)
     }
 
     fn sdo_write(
@@ -295,7 +295,7 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
         with_device!(self, position, |device| block_on(
             device.sdo_write(index, sub, data)
         ))?
-        .map_err(|error| MailboxError::Bus(error.to_string()))
+        .map_err(mailbox_error)
     }
 
     fn register_write(
@@ -457,7 +457,7 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
         match block_on(read.receive::<u8>(self.main)) {
             Ok(_) => Ok(0),
             Err(ethercrab::error::Error::WorkingCounter { received, .. }) => Ok(received.into()),
-            Err(error) => Err(MailboxError::Bus(error.to_string())),
+            Err(error) => Err(mailbox_error(error)),
         }
     }
 
@@ -466,7 +466,7 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
             device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)
         ))?
         .map(|bytes| bytes.to_vec())
-        .map_err(|error| MailboxError::Bus(error.to_string()))
+        .map_err(mailbox_error)
     }
 
     /// EtherCrab reads and writes a register as a value of a fixed size: 1, 2, 4 or 8 bytes
@@ -487,7 +487,7 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
             8 => read!(8),
             other => return Err(MailboxError::Bus(format!("a register read of {other} bytes"))),
         };
-        read.map_err(|error| MailboxError::Bus(error.to_string()))
+        read.map_err(mailbox_error)
     }
 
     fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), MailboxError> {
@@ -507,7 +507,7 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
             8 => write!(8),
             other => return Err(MailboxError::Bus(format!("a register write of {other} bytes"))),
         };
-        written.map_err(|error| MailboxError::Bus(error.to_string()))
+        written.map_err(mailbox_error)
     }
 
     fn sdo_write(
@@ -520,7 +520,7 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
         with_device!(self, position, |device| block_on(
             device.sdo_write(index, sub, data)
         ))?
-        .map_err(|error| MailboxError::Bus(error.to_string()))
+        .map_err(mailbox_error)
     }
 }
 
@@ -528,9 +528,20 @@ fn error(error: ethercrab::error::Error) -> BusError {
     BusError(error.to_string())
 }
 
+/// What a transfer outside the cycle failed on: the device's own refusal by its code, and any
+/// other error in EtherCrab's words.
+fn mailbox_error(error: ethercrab::error::Error) -> MailboxError {
+    use ethercrab::error::{Error, MailboxError as OfTheMailbox};
+    match error {
+        Error::Mailbox(OfTheMailbox::Aborted { code, .. }) => MailboxError::Abort(code.into()),
+        other => MailboxError::Bus(other.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::group_index;
+    use super::{MailboxError, group_index, mailbox_error};
+    use ethercrab::error::{Error, MailboxError as OfTheMailbox, TimeoutError};
 
     #[test]
     fn a_declared_device_s_group_index_counts_the_declared_devices_before_it() {
@@ -542,6 +553,23 @@ mod tests {
     #[test]
     fn an_undeclared_device_has_no_group_index() {
         assert_eq!(group_index(&[3, 8], 5), None);
+    }
+
+    #[test]
+    fn a_device_s_refusal_of_a_transfer_is_an_abort_with_the_device_s_own_code() {
+        // One EtherCrab has a name for, and one it does not know.
+        for code in [0x0602_0000_u32, 0x1234_5678] {
+            let refused = OfTheMailbox::Aborted { code: code.into(), address: 0x6099, sub_index: 1 };
+            assert_eq!(mailbox_error(Error::Mailbox(refused)), MailboxError::Abort(code));
+        }
+    }
+
+    #[test]
+    fn an_error_that_is_no_refusal_of_the_device_is_an_error_of_the_bus() {
+        let no_mailbox = Error::Mailbox(OfTheMailbox::NoReadMailbox);
+        for error in [no_mailbox, Error::Timeout(TimeoutError::Pdu)] {
+            assert!(matches!(mailbox_error(error), MailboxError::Bus(_)), "{error:?}");
+        }
     }
 
     // The bus is opened once per process, so no other test of this one opens it.
