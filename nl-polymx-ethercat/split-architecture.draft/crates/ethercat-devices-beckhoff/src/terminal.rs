@@ -183,7 +183,7 @@ impl Factory for Terminals {
                     binder.output(entry, Value::Digital(false))
                 }
                 Shape::AnalogOut { counts: (min, max) } => {
-                    let declared = binder.output(entry, Value::Number(0));
+                    let declared = binder.output(entry, Value::whole(0));
                     if let Ok(target) = declared {
                         let counts = Limits::between(min, max);
                         binder.limit(target, Quantity::Value, counts);
@@ -264,7 +264,7 @@ impl Device for Terminal {
                 }
             }
             Shape::AnalogOut { .. } => {
-                let counts = i16::try_from(value.number()?).map_err(|_| Reason::OutOfRange)?;
+                let counts = i16::try_from(value.counts()?).map_err(|_| Reason::OutOfRange)?;
                 self.image[2 * channel..2 * channel + 2].copy_from_slice(&counts.to_le_bytes());
             }
             Shape::Passive | Shape::DigitalIn | Shape::Conditions(_) => {

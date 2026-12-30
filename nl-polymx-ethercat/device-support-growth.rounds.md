@@ -3816,3 +3816,33 @@ Left out: the patch's test of a rule the draft already tests, and a check of `co
 function block. So a slow move with changes on the machine is open.
 **The rest of "Maybe" (the user, through that session):** take the one log task for dropped changes and missed deadlines, and the stock server that runs any machine file, "now and not later"; drop the polling mailbox thread, whole periods in the port,
 a scale attached by name, and the display group in the port.
+
+**The user on the last open points of the interfaces (2026-12-30):** on the log line for 0.0.5's commands "Is that generic?"; "N7: yes"; "N10: use a library for enum iterators?". Claude's answers, not decided yet: the line as
+proposed is not generic, and the front end can write it for every interface; `strum` is in use for the six enums without data, and its iterator fills the data of the other four with default values.
+
+**Merged into the draft (2026-12-30): three patches approved by the user, from the session on the simplifications.** The simulated ECOMODUL shows homing mode for 80 ms after another mode is asked for, as the machine's did for 40 to 80;
+five tests of drivers; `roxmltree` for the panel's drawing and EtherCrab's own commands for registers. Suite 1216 passed, 0 failed, 4 ignored; the new lights test fails with the fault it guards against. On the bench registers of
+1, 2, 4 and 8 bytes read and write as with the version before; any other length up to a frame works now too, where it was refused, and `machine.proto` still says "1, 2, 4 or 8".
+
+**The user (2026-12-30):** on the enums whose values carry data "Can `proptest` cover any value of an enum?"; on N7's change in the port "Show the change"; "let the front end log every command": "yes"; on the code names made at the start and
+the register comment "Remind me". Tried by Claude, on enums as the port's: in 200 runs of 256 cases each, `proptest-derive` gave every command and every reason in each run, and all twelve refusals inside a reason in 48 of them.
+
+**Merged into the draft (2026-12-30): one kind of number, and one `limit` method.** The numbers built by an agent, read and checked by Claude: every whole number of 32 bits, with a sign or without, reaches the device and comes back
+exactly, also through gRPC, the panel and the Python client; 40.5 is refused where whole numbers are taken; fault codes above 2147483647 reach 0.0.5's clients too, which dropped them. `limit` by the session on the simplifications.
+Suite 1243 passed, 0 failed, 4 ignored; Python client 22 passed; both recordings of the third machine test replay without a difference; moves with speed changes, a hold, homing and the lights went as before on the simulated machine.
+
+**The user on `proptest` (2026-12-30):** "Is there a library like `proptest` that can do exhaustive checks on all members? I quite like the minification that `proptest` offers for example, and pretty much all enums could use the
+exhaustive testing facility." and "It also has regression tests, so rare extra cases are reproduced reliably." Tried by Claude: `bolero` has an exhaustive mode, not for enums with decimals, and kept no file of a failing case.
+`proptest` with 2000 cases gave every nested refusal in 100 of 100 runs, in 0.12 s each. Proposed, not decided: `proptest` with that many cases, its regression files committed, and the compiler to find forgotten values.
+
+**The user (2026-12-30):** on N7's change in the port, as shown (`codes: Vec<(u32, String)>`, `State.control_loss` and `ControlLoss` gone, the number `bus.control_loss` in place of the level `bus.in_control`): "Accepted."; on the name and
+the register comments: "yes". Not answered yet: `#[non_exhaustive]` with `proptest`, and the sentence for 40.5 to a target of whole numbers. The register comments are changed in the draft.
+
+**The user (2026-12-30):** "What about 64 bit numbers? Do any ethercat devices have those?" Yes: time stamps of the distributed clocks (EL1252) and encoder positions of up to 64 bits (EL5042), by Beckhoff's documents. None of
+PolyMX's devices has one in use. Noted in `server-architecture.unsettled.md`, section 5; nothing built.
+
+**The user on kinds of numbers (2026-12-30):** "I would have three kinds of numbers, integers, floats, and booleans". It changes "One kind of number", merged the same day. Claude's advice: do it, with integers of 64 bits; the change of the
+two interfaces is put to the user first.
+
+**Merged into the draft (2026-12-30): one conversion for levels and numbers.** Built by the session on the simplifications, read and checked by Claude. On PolyMX's machine the light bars are set as a brightness, 35 to 100 %; 0.0.5's interface
+keeps its per-mille. Suite 1253 passed, 0 failed, 4 ignored; on the simulated machine the light bars read back what was set and refuse 34.9 and 100.1, and homing, a hold and moves went as before. Not seen on the machine.

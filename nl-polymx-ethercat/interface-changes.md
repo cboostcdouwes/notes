@@ -9,7 +9,7 @@ Quotes are your words, from [`device-support-growth.rounds.md`](device-support-g
 
 ## Not put to you before they were built
 
-Your decisions (2026-12-30): N3 and N4 go, and are out; N7 and N10 are open; the others are accepted, N9 with the functions that one crate alone uses moved there
+Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control`, with the codes' names made at the start ("Accepted."), being built; N10 is open; the others are accepted, N9 with the functions that one crate alone uses moved there
 (`cycle_times`, `not_answering`, `is_condition` to `ethercat-server`, done).
 
 | Nr | Interface | Change | Reason | Without it |
@@ -31,7 +31,7 @@ Your decisions (2026-12-30): N3 and N4 go, and are out; N7 and N10 are open; the
 
 | Nr | Change | Reason, and your decision |
 |---|---|---|
-| G1 | Kinds: digital, number, decimal, axis, safety block. In and out are no kinds any more: `Target.writable` tells it. `Measurement` is `Decimal` | "It would probably be good to have either for both input and output" (2026-12-29); `writable` from the simplifications of 2026-12-30 |
+| G1 | Kinds: digital, number, axis, safety block. Whole numbers and decimals are one kind since 2026-12-30 ("One kind of number", accepted). In and out are no kinds any more: `Target.writable` tells it. `Measurement` is `Decimal` | "It would probably be good to have either for both input and output" (2026-12-29); `writable` from the simplifications of 2026-12-30 |
 | G2 | Positions, distances, speeds, torques and limits are `double` | On keeping them whole: "I don't see any reason for this" (2026-12-29) |
 | G3 | An axis reads as its state; `AxisReading` is gone. Position, speed, torque, move end, held, fault code and safe torque off are targets, the axis's parts | "Spike it, if it seems to work then build it" (2026-12-24) |
 | G4 | A new part `<axis>.referenced`. No new field | "An axis that has home counts" (2026-12-28, question 40): the protection has to know it of an axis that is switched off |
@@ -50,6 +50,7 @@ Your decisions (2026-12-30): N3 and N4 go, and are out; N7 and N10 are open; the
 | G17 | One `Outcome` for a `Command` call: the cycle, and the rejection if there was one. `Outcomes` and `NotGiven` are gone; a full queue is `REASON_QUEUE_FULL` | "Accepted.", and on the exact messages "This seems right for now." (2026-12-30) |
 | G18 | `Rejection.explanation`: the reason in a sentence for a person | The same decision |
 | G19 | One `DeviceReply` for the four debug calls, in place of `ObjectReply` and `RegisterReply` | "Accepted." (2026-12-30) |
+| G20 | `ReadRegister` and `WriteRegister` take any length that fits in one frame; only two comments changed | "yes" (2026-12-30) |
 
 ## Port: from your decisions
 

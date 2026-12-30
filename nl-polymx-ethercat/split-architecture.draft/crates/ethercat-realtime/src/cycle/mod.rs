@@ -418,7 +418,7 @@ impl<B: Bus> Cycle<B> {
             if !of.info.writable {
                 return Err(Reason::ReadOnly);
             }
-            if !of.info.kind.takes(&command.value) {
+            if !of.takes(&command.value) {
                 return Err(Reason::WrongValueKind);
             }
             core.takes_now(command.target, command.value)?;
@@ -474,7 +474,7 @@ impl<B: Bus> Cycle<B> {
             if of.is_always_known() {
                 of.reading.fresh_at = Some(period);
             }
-            if shown.changed(&of.reported, of.info.writable) {
+            if shown.changed(&of.reported, of.info.measured) {
                 self.port.changed(target, shown, period);
             }
             of.reported = shown;
@@ -501,16 +501,17 @@ fn why_failed(error: ExchangeError) -> NotReached {
     }
 }
 
-/// Adds to one of the cycle's own counts, which stops at the largest its number holds.
+/// Adds to one of the cycle's own counts, which stops at the largest number of 32 bits.
 fn count(core: &mut Core, own: usize, more: u64) {
-    if let Value::Number(counted) = &mut core.targets[own].reading.value {
-        *counted = counted.saturating_add(i32::try_from(more).unwrap_or(i32::MAX));
+    let counted = &mut core.targets[own].reading.value;
+    if let Ok(before) = counted.counts() {
+        *counted = Value::whole(before.saturating_add(i32::try_from(more).unwrap_or(i32::MAX)));
     }
 }
 
 /// Sets one of the cycle's own times.
 fn time(core: &mut Core, own: usize, took: Duration) {
-    core.targets[own].reading.value = Value::Decimal(Some(took.as_micros() as f64));
+    core.targets[own].reading.value = Value::Number(Some(took.as_micros() as f64));
 }
 
 /// Step 5: the outputs for the next exchange. Without a bus there is none to come: once the ring

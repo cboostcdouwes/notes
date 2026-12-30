@@ -258,7 +258,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     // In the axis's unit, with decimals, as the axis's own positions and speeds are.
     let mut of_the_axis = |part: String, quantity: Quantity| {
         let signal = config.virtual_signal(&format!("{name}.{part}"), 0.0).client_writable();
-        config.limit_as(signal, moved, quantity);
+        config.limit(signal, Quantity::Value, moved.limits_of(quantity));
         signal
     };
     let at: [_; MOVE_PROFILE_CHANGES] =
@@ -269,7 +269,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as f64));
     let signals = MoveProfileSignals {
         moved,
-        move_speed: config.decimal_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
+        move_speed: config.number_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
         count,
         at,
         speed,
@@ -414,7 +414,7 @@ impl MoveProfileSignals {
                     if armed > 0 && moving {
                         return Err(under_way);
                     }
-                    if let Value::Decimal(Some(given)) = value {
+                    if let Value::Number(Some(given)) = value {
                         *written = Some(given);
                     }
                     return Ok(());
@@ -482,11 +482,9 @@ pub enum FallbackTo {
     Hold,
     /// For a digital output.
     Level(bool),
-    /// For an output that takes a whole number, such as an analog output's counts, and for one
-    /// that takes a value with decimals.
-    Number(i32),
-    /// For an output that takes a value with decimals, such as a brightness in percent.
-    Decimal(f64),
+    /// For an output that takes a number: a whole one where it takes no other, such as an analog
+    /// output's counts.
+    Number(f64),
 }
 
 /// What happens to outputs and axes when the clients that command them go quiet.
@@ -518,14 +516,15 @@ pub fn fallback(
 
     enum Held {
         Level(Output, Option<bool>),
-        Number(Output<i32>, Option<i32>),
-        Decimal(Output<f64>, Option<f64>),
+        Number(Output<f64>, Option<f64>),
     }
     let mut held = Vec::new();
     let mut supervised = Vec::new();
     for (output, to) in outputs {
-        let declared = config.targets().find(|target| target.name == *output);
-        match (declared.filter(|target| target.writable).map(|target| target.kind), *to) {
+        let declared = config.targets.iter().find(|target| target.info.name == *output);
+        let written = declared.filter(|target| target.info.writable);
+        let takes = |number| written.is_some_and(|target| target.takes(&Value::Number(Some(number))));
+        match (written.map(|target| target.info.kind), *to) {
             (Some(TargetKind::Digital), FallbackTo::Level(_) | FallbackTo::Hold) => {
                 let level = match to {
                     FallbackTo::Level(level) => Some(*level),
@@ -535,6 +534,11 @@ pub fn fallback(
                 supervised.push(output.id());
                 held.push(Held::Level(output, level));
             }
+            (Some(TargetKind::Number), FallbackTo::Number(number)) if !takes(number) => {
+                config.problem(format_args!(
+                    "{name}: {output} takes whole numbers only and cannot fall back to {number}"
+                ));
+            }
             (Some(TargetKind::Number), FallbackTo::Number(_) | FallbackTo::Hold) => {
                 let number = match to {
                     FallbackTo::Number(number) => Some(*number),
@@ -543,19 +547,6 @@ pub fn fallback(
                 let output = config.number_output(output);
                 supervised.push(output.id());
                 held.push(Held::Number(output, number));
-            }
-            (
-                Some(TargetKind::Decimal),
-                FallbackTo::Decimal(_) | FallbackTo::Number(_) | FallbackTo::Hold,
-            ) => {
-                let value = match *to {
-                    FallbackTo::Decimal(value) => Some(value),
-                    FallbackTo::Number(whole) => Some(whole.into()),
-                    _ => None,
-                };
-                let output = config.decimal_output(output);
-                supervised.push(output.id());
-                held.push(Held::Decimal(output, value));
             }
             (Some(kind), _) => config.problem(format_args!(
                 "{name}: {output} is a {} and cannot fall back to {to:?}",
@@ -601,8 +592,7 @@ pub fn fallback(
                     Held::Level(output, Some(level)) => io.set(output, level),
                     // An output keeps what it has where a number is outside its limits.
                     Held::Number(output, Some(number)) => drop(io.set(output, number)),
-                    Held::Decimal(output, Some(value)) => drop(io.set(output, value)),
-                    Held::Level(_, None) | Held::Number(_, None) | Held::Decimal(_, None) => {}
+                    Held::Level(_, None) | Held::Number(_, None) => {}
                 }
             }
             if was_alive {

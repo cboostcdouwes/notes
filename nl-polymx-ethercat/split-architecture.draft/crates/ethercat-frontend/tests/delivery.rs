@@ -48,7 +48,7 @@ fn levels(told: &[Told]) -> Vec<Value> {
 }
 
 /// A value no lamp takes: a lamp is switched, not set to a number.
-const NO_LEVEL: Value = Value::Number(3);
+const NO_LEVEL: Value = Value::whole(3);
 
 fn stop(cycle: CycleThread) {
     cycle.stop();

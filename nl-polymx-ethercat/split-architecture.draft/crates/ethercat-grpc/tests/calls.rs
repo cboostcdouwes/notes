@@ -264,7 +264,7 @@ async fn a_command_is_answered_as_applied_when_the_ring_has_it() {
 #[tokio::test]
 async fn a_command_the_cycle_rejects_is_answered_with_its_reason() {
     let (mut client, cycle, sim) = lamps().await;
-    let number = proto::Value { is: Some(value::Is::Number(1)) };
+    let number = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(1.0) })) };
     let answer = outcome(&mut client, one("Lamp0", number)).await;
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
     assert_eq!(answer.rejection.and_then(|rejection| rejection.why), Some(wrong_kind));
@@ -285,7 +285,7 @@ async fn commands_of_one_call_are_given_together_and_answered_once() {
 #[tokio::test]
 async fn a_call_stops_at_its_first_rejected_command_and_is_answered_with_that_rejection() {
     let (mut client, cycle, sim) = lamps().await;
-    let number = proto::Value { is: Some(value::Is::Number(1)) };
+    let number = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(1.0) })) };
     let group = proto::Commands { commands: vec![to("Lamp0", number), to("Lamp3", digital(true))] };
     let wrong_kind = rejection::Why::Reason(proto::Reason::WrongValueKind.into());
     assert_eq!(commanded(&mut client, group).await, Some(wrong_kind));
@@ -296,7 +296,7 @@ async fn a_call_stops_at_its_first_rejected_command_and_is_answered_with_that_re
 #[tokio::test]
 async fn a_rejected_call_tells_the_place_of_the_command_it_is_for_and_an_applied_one_none() {
     let (mut client, cycle, sim) = lamps().await;
-    let number = proto::Value { is: Some(value::Is::Number(1)) };
+    let number = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(1.0) })) };
     let group = vec![to("Lamp0", digital(true)), to("Lamp1", number), to("Lamp3", digital(true))];
     let rejected = outcome(&mut client, proto::Commands { commands: group }).await.rejection.expect("rejected");
     assert_eq!(rejected.command, Some(1));
@@ -332,10 +332,32 @@ async fn the_count_of_failed_exchanges_reaches_a_client_as_a_reading() {
         let readings = client.read(asked.clone()).await.unwrap().into_inner().readings;
         let value = readings[0].reading.clone().and_then(|reading| reading.value).and_then(|value| value.is);
         match value {
-            Some(value::Is::Number(failed)) if failed > 0 => break,
+            Some(value::Is::Number(failed)) if failed.value > Some(0.0) => break,
             Some(value::Is::Number(_)) if Instant::now() < until => tokio::time::sleep(PERIOD).await,
             other => panic!("{FAILED_EXCHANGES} reads {other:?}"),
         }
+    }
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_client_gives_and_reads_whole_numbers_as_they_are_up_to_both_ends_of_32_bits() {
+    const COUNT: &str = "Count";
+    const CODE: &str = "Code";
+    let (clients, cycle, _sim) = lamps_with(PERIOD, ClientLimits::default(), |config| {
+        config.virtual_signal(COUNT, 0).client_writable();
+        config.virtual_signal(CODE, 0.0).client_writable();
+    });
+    let served = Served::new(clients, ServiceOptions::default());
+    let mut client = served.connect(None).await;
+    let signed = [i32::MIN, -1, i32::MAX].map(|number| (COUNT, f64::from(number)));
+    let unsigned = [1 << 31, u32::MAX].map(|number: u32| (CODE, f64::from(number)));
+    for (target, number) in signed.into_iter().chain(unsigned) {
+        let value = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(number) })) };
+        assert_eq!(commanded(&mut client, one(target, value)).await, APPLIED, "{number}");
+        let asked = proto::TargetNames { targets: names(&[target]) };
+        let readings = client.read(asked).await.unwrap().into_inner().readings;
+        assert_eq!(readings[0].reading.as_ref().and_then(|reading| reading.value), Some(value));
     }
     stop(cycle);
 }
@@ -573,7 +595,7 @@ async fn measured(client: &mut Client, axis: &str, part: &str) -> Option<f64> {
     let readings = client.read(asked).await.unwrap().into_inner().readings;
     let value = readings[0].reading.clone().and_then(|reading| reading.value).and_then(|value| value.is);
     match value {
-        Some(value::Is::Decimal(measured)) => measured.value,
+        Some(value::Is::Number(measured)) => measured.value,
         other => panic!("{axis}.{part} reads {other:?}"),
     }
 }
@@ -591,7 +613,7 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     shows(&mut follow, proto::AxisState::Idle).await;
     // A move at the client's own speed: the write to the axis's setting and the move, together.
     let there = 2_000.0;
-    let speed = proto::Value { is: Some(value::Is::Decimal(proto::Decimal { value: Some(10_000.0) })) };
+    let speed = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(10_000.0) })) };
     let moved = axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None }));
     let at_its_speed = proto::Commands {
         commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],

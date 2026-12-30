@@ -4,20 +4,20 @@
 use super::target::{Owner, READ_PARTS, Target};
 use crate::device::{AxisReading, DeviceIo, DeviceSlot, MoveRates, SdoAccess, drive_command};
 use crate::runtime::device_mail::DeviceMail;
-use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, NotReached, Reason, TargetId, Value};
+use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, Limits, NotReached, Quantity, Reason, TargetId, Value};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// A signal function blocks and clients only read: a level (`bool`), a whole number (`i32`) or a
-/// value with decimals (`f64`). A device's input, a fault, a measured distance, the bus's
-/// `exchange_failed`.
+/// A signal function blocks and clients only read: a level (`bool`) or a number (`f64`). A
+/// device's input, a fault, a measured distance, the bus's `exchange_failed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Input<T: SignalValue = bool>(pub(crate) TargetId, pub(crate) PhantomData<T>);
 
 /// A signal function blocks set, of the same types as an [`Input`]: a device's output, a
-/// setting of an axis, or a virtual signal, also one a client only reads.
+/// setting of an axis, or a virtual signal, also one a client only reads. A virtual signal can
+/// be a whole number (`i32`) as well.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Output<T: SignalValue = bool>(pub(crate) TargetId, pub(crate) PhantomData<T>);
 
@@ -43,6 +43,26 @@ impl Axis {
     pub fn id(self) -> TargetId {
         self.0
     }
+
+    /// The limits this axis has for one quantity once the machine has started, to hold another
+    /// signal to with [`Config::limit`](crate::Config::limit).
+    pub fn limits_of(self, quantity: Quantity) -> StatedLimits {
+        StatedLimits::OfAnAxis(self, quantity)
+    }
+}
+
+/// What a machine holds a signal to with [`Config::limit`](crate::Config::limit).
+#[derive(Debug, Clone, Copy)]
+pub enum StatedLimits {
+    These(Limits),
+    /// Those of an axis, known only at the start: its driver narrows what the machine states.
+    OfAnAxis(Axis, Quantity),
+}
+
+impl From<Limits> for StatedLimits {
+    fn from(limits: Limits) -> StatedLimits {
+        StatedLimits::These(limits)
+    }
 }
 
 mod only_these {
@@ -52,12 +72,14 @@ mod only_these {
     impl Value for f64 {}
 }
 
-/// What a signal can hold: a level (`bool`), a whole number (`i32`) or a value with decimals
-/// (`f64`).
+/// What a signal can hold: a level (`bool`), a number (`f64`), or a whole number (`i32`), which a
+/// function block makes a virtual signal of.
 pub trait SignalValue: only_these::Value + Copy {
     /// What setting an [`Output`] returns: nothing for a level, which every signal takes, and
     /// for a number whether it was taken.
     type Done;
+    #[doc(hidden)]
+    const IS_WHOLE: bool = false;
     #[doc(hidden)]
     fn value(self) -> Value;
     /// `None` for a value of another type, and for a measurement that is absent.
@@ -82,11 +104,12 @@ impl SignalValue for bool {
 
 impl SignalValue for i32 {
     type Done = Result<(), Reason>;
+    const IS_WHOLE: bool = true;
     fn value(self) -> Value {
-        Value::Number(self)
+        Value::whole(self)
     }
     fn of(value: Value) -> Option<i32> {
-        value.number().ok()
+        value.counts().ok()
     }
     fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
         taken
@@ -96,10 +119,10 @@ impl SignalValue for i32 {
 impl SignalValue for f64 {
     type Done = Result<(), Reason>;
     fn value(self) -> Value {
-        Value::Decimal(Some(self))
+        Value::Number(Some(self))
     }
     fn of(value: Value) -> Option<f64> {
-        value.decimal().ok()
+        value.number().ok()
     }
     fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
         taken
@@ -208,9 +231,9 @@ impl Core {
         let [speed, acceleration] = axis.move_settings();
         // A setting of 0 is none: the machine stated no highest value to start it from, and
         // nothing was written to it.
-        let set = |setting: TargetId| match self.targets[usize::from(setting)].reading.value {
-            Value::Number(number) => u32::try_from(number).ok().filter(|set| *set > 0),
-            _ => None,
+        let set = |setting: TargetId| {
+            let counts = self.targets[usize::from(setting)].reading.value.counts().ok()?;
+            u32::try_from(counts).ok().filter(|set| *set > 0)
         };
         let speed = set(speed).ok_or(Reason::Axis(AxisRefusal::SpeedNotStated))?;
         let acceleration =
@@ -475,8 +498,9 @@ impl<T: SignalValue> Read for Output<T> {
 
 impl<T: SignalValue> Set for Output<T> {
     type Value = T;
-    /// The cycle refuses a number that is not finite and one outside the signal's limits, the
-    /// device one it cannot carry.
+    /// The cycle refuses a number that is not finite, one outside the signal's limits, and one
+    /// with decimals where the signal takes whole numbers only, as a device's counts; the device
+    /// refuses one it cannot carry.
     type Done = T::Done;
     fn set(self, io: &Io, value: T) -> T::Done {
         T::done(io.write(self.0, value.value()))

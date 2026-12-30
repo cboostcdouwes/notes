@@ -1,0 +1,1455 @@
+--- a/crates/ethercat-machine-file/src/lib.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-machine-file/src/lib.rs	2026-12-30 19:08:04.578522467 +0100
+@@ -38,7 +38,7 @@
+ 
+ use ethercat_port::{Limits, Quantity, TargetKind};
+ use ethercat_realtime::functions::utility::{self, FallbackTo};
+-use ethercat_realtime::{AxisSetup, Config, Factory, Inverted, RealtimeConfig, Scale};
++use ethercat_realtime::{AxisSetup, Config, Conversion, Factory, Inverted, Points, RealtimeConfig, Scale};
+ use indexmap::IndexMap;
+ use serde::Deserialize;
+ use serde::de::DeserializeOwned;
+@@ -146,9 +146,9 @@
+     /// because of how the machine is built. `None` where it states none of them. The machine's
+     /// code can add to it before it calls [`Machine::config`].
+     pub setup: Option<AxisSetup>,
+-    /// The table's `unit` and `scale`: the unit the signal is shown in, and how many of its
+-    /// device's units make how many of that unit. For an axis, a measurement or a number.
+-    pub scale: Option<Scale>,
++    /// The table's `unit` and `scale`: the unit the signal is shown in, and what of it the
++    /// device's numbers stand for. For an axis, a measurement or a number.
++    pub scale: Option<StatedScale>,
+     /// The table's `limits`, per quantity, in the unit the signal is shown in: of an axis its
+     /// `position`, `speed`, `acceleration` and `torque`, of a number that is written its
+     /// `value`.
+@@ -473,22 +473,68 @@
+     wiring: toml::Table,
+ }
+ 
++/// A signal's `scale`, in one of its two forms.
++#[derive(Debug, Clone, PartialEq)]
++pub enum StatedScale {
++    Ratio(Scale),
++    /// For a number only: an axis takes a ratio.
++    Points(Points),
++}
++
++impl StatedScale {
++    fn conversion(&self) -> &dyn Conversion<f64> {
++        match self {
++            StatedScale::Ratio(scale) => scale,
++            StatedScale::Points(points) => points,
++        }
++    }
++}
++
++impl Conversion<f64> for StatedScale {
++    fn from_device(&self, device: f64) -> f64 {
++        self.conversion().from_device(device)
++    }
++
++    fn to_device(&self, value: f64) -> f64 {
++        self.conversion().to_device(value)
++    }
++
++    fn unit(&self) -> Option<&str> {
++        self.conversion().unit()
++    }
++}
++
+ /// `scale = { device = 40330, units = 1000 }`: so many of the device's units per so many of the
+ /// signal's unit, `units` being 1 where it is left out. A negative `device` is a device that
+ /// counts the other way round; `units` is above 0.
++///
++/// `scale = { points = [[0, 100], [32767, 35]] }`: the device's number and the value it stands
++/// for, straight between two points.
+ #[derive(Deserialize)]
+ #[serde(deny_unknown_fields)]
+ struct ScaleKeys {
+-    device: i64,
++    device: Option<i64>,
+     units: Option<i64>,
++    points: Option<Vec<[f64; 2]>>,
+ }
+ 
+ impl ScaleKeys {
+-    /// The scale in `unit`, or what is wrong with the two numbers.
+-    fn scale(&self, unit: &str) -> Result<Scale, String> {
+-        let device = i32::try_from(self.device).ok().and_then(NonZeroI32::new);
+-        let device = device.ok_or_else(|| {
+-            format!("`scale.device` is {}: it must be a whole number other than 0 that 32 bits hold", self.device)
++    /// The scale in `unit`, or what is wrong with it.
++    fn scale(&self, unit: &str) -> Result<StatedScale, String> {
++        match (self.device, self.units, &self.points) {
++            (Some(device), _, None) => self.ratio(device, unit).map(StatedScale::Ratio),
++            (None, None, Some(points)) => match Points::new(points, unit) {
++                Ok(points) => Ok(StatedScale::Points(points)),
++                Err(problem) => Err(format!("`scale.points`: {problem}")),
++            },
++            _ => Err("`scale` needs either `device`, with `units` or without, or `points`".to_owned()),
++        }
++    }
++
++    fn ratio(&self, device: i64, unit: &str) -> Result<Scale, String> {
++        let ratio = i32::try_from(device).ok().and_then(NonZeroI32::new);
++        let ratio = ratio.ok_or_else(|| {
++            format!("`scale.device` is {device}: it must be a whole number other than 0 that 32 bits hold")
+         })?;
+         let units = self.units.unwrap_or(1);
+         let units = u32::try_from(units).ok().and_then(NonZeroU32::new).ok_or_else(|| {
+@@ -497,7 +543,7 @@
+                  round has a negative `device`"
+             )
+         })?;
+-        Ok(Scale::ratio(device, units, unit))
++        Ok(Scale::ratio(ratio, units, unit))
+     }
+ }
+ 
+@@ -834,10 +880,16 @@
+             };
+             if let Some(scale) = signal.scale.clone() {
+                 match kind {
+-                    TargetKind::Axis => {
+-                        let axis = config.axis(name);
+-                        config.convert(axis, scale);
+-                    }
++                    TargetKind::Axis => match scale {
++                        StatedScale::Ratio(scale) => {
++                            let axis = config.axis(name);
++                            config.convert(axis, scale);
++                        }
++                        StatedScale::Points(_) => config.problem(format_args!(
++                            "{name}: the scale of an axis is a ratio, since with points one speed \
++                             would be another speed of the drive at every position"
++                        )),
++                    },
+                     TargetKind::Number if writable => {
+                         let output = config.number_output(name);
+                         config.convert(output, scale);
+--- a/crates/ethercat-machine-file/tests/mechanics.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-machine-file/tests/mechanics.rs	2026-12-30 19:09:48.158918433 +0100
+@@ -4,9 +4,9 @@
+ mod common;
+ 
+ use common::{CLAMP, EL4002, Rig, devices};
+-use ethercat_machine_file::Machine;
++use ethercat_machine_file::{Machine, StatedScale};
+ use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, TargetKind, Value};
+-use ethercat_realtime::{Config, Scale, StartError, build, SimBus};
++use ethercat_realtime::{Config, Conversion, Scale, StartError, build, SimBus};
+ use std::num::{NonZeroI32, NonZeroU32};
+ 
+ /// The light's table in the clamp's file.
+@@ -39,6 +39,13 @@
+     i16::from_le_bytes([outputs[2], outputs[3]]).into()
+ }
+ 
++/// Writes the light and gives it the periods to reach its terminal.
++fn set(rig: &mut Rig, value: f64) -> Option<Outcome> {
++    let id = rig.send("Light", Value::Number(Some(value)));
++    rig.steps(2);
++    rig.outcome(id)
++}
++
+ fn problems(config: Config) -> Vec<String> {
+     let (bus, _sim) = SimBus::with_ring(common::clamp_ring(), config.period());
+     match build(config, bus, &Default::default()) {
+@@ -135,7 +142,7 @@
+     let machine = Machine::parse(&with_light(keys)).unwrap();
+     let light = machine.signals.iter().find(|signal| signal.name == "Light").unwrap();
+     let counting_down = Scale::ratio(NonZeroI32::new(-7).unwrap(), NonZeroU32::new(3).unwrap(), "deg");
+-    assert_eq!(light.scale, Some(counting_down));
++    assert_eq!(light.scale, Some(StatedScale::Ratio(counting_down)));
+ }
+ 
+ #[test]
+@@ -243,3 +250,92 @@
+     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
+     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
+ }
++
++// -- conversions that are no ratio --
++
++#[test]
++fn a_scale_of_points_gives_a_number_the_values_and_the_limits_between_them() {
++    let table = "unit = \"%\"\nscale = { points = [[0, 100], [16000, 80], [32767, 35]] }\n";
++    let mut rig = Rig::new(devices(&with_light(table)));
++    rig.step();
++    assert_eq!(rig.reading("Light").value, Value::Number(Some(100.0)));
++    assert_eq!(light(&rig).unit.as_deref(), Some("%"));
++    assert_eq!(light(&rig).limits_of(Quantity::Value), Some(Limits::between(35, 100)));
++    for (value, device) in [(35.0, 32767), (90.0, 8000)] {
++        assert_eq!(set(&mut rig, value), Some(Outcome::Applied));
++        assert_eq!(counts(&rig), device, "{value}");
++    }
++}
++
++#[test]
++fn a_scale_that_is_no_one_conversion_stops_the_loading() {
++    let refused = [
++        "{ }",
++        "{ units = 2 }",
++        "{ device = 2, points = [[0, 0], [1, 1]] }",
++        "{ units = 2, points = [[0, 0], [1, 1]] }",
++        "{ points = [[0, 0]] }",
++        "{ points = [[0, 0], [1, 1], [2, 0]] }",
++    ];
++    for scale in refused {
++        let text = with_light(&format!("unit = \"%\"\nscale = {scale}\n"));
++        let problems = Machine::parse(&text).err().unwrap_or_else(|| panic!("{scale} loads")).0;
++        assert!(problems.iter().any(|problem| problem.contains("Light")), "{scale}: {problems:?}");
++    }
++}
++
++/// A machine's own conversion: the light's power, which is the square of its share of the range.
++struct Power;
++
++impl Conversion<f64> for Power {
++    fn from_device(&self, device: f64) -> f64 {
++        (device / 1000.0) * (device / 1000.0).abs()
++    }
++
++    fn to_device(&self, value: f64) -> f64 {
++        value.signum() * value.abs().sqrt() * 1000.0
++    }
++
++    fn unit(&self) -> Option<&str> {
++        Some("W")
++    }
++}
++
++#[test]
++fn a_number_takes_a_conversion_the_machine_writes_itself() {
++    let mut config = devices(&with_light(""));
++    let output = config.number_output("Light");
++    config.convert(output, Power);
++    config.limit(output, Quantity::Value, Limits::between(0, 25));
++    let mut rig = Rig::new(config);
++    rig.step();
++    assert_eq!(set(&mut rig, 6.25), Some(Outcome::Applied));
++    assert_eq!(counts(&rig), 2500);
++    assert_eq!(rig.reading("Light").value, Value::Number(Some(6.25)));
++    assert_eq!(light(&rig).unit.as_deref(), Some("W"));
++    let beyond = set(&mut rig, 25.1);
++    assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
++}
++
++/// Makes no number of anything.
++struct Undefined;
++
++impl Conversion<f64> for Undefined {
++    fn from_device(&self, _: f64) -> f64 {
++        f64::NAN
++    }
++
++    fn to_device(&self, _: f64) -> f64 {
++        f64::NAN
++    }
++}
++
++#[test]
++fn a_conversion_that_makes_no_number_of_a_limit_is_a_configuration_problem() {
++    let mut config = devices(&with_light(""));
++    let output = config.number_output("Light");
++    config.convert(output, Undefined);
++    let problems = problems(config);
++    assert_eq!(problems.len(), 1, "{problems:?}");
++    assert!(problems[0].contains("Light"), "{problems:?}");
++}
+--- a/crates/ethercat-realtime/src/conversion/axis.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/conversion/axis.rs	2026-12-30 19:07:44.173125861 +0100
+@@ -3,6 +3,7 @@
+ //! is not a number's is the amount inside a command.
+ 
+ use super::scale::Scale;
++use super::{Conversion, device_limits, shown_limits, whole_for_device};
+ use crate::device::AxisReading;
+ use ethercat_port::{AxisCommand, Limits, Quantity, Reason};
+ use std::num::{NonZeroI32, NonZeroU32};
+@@ -65,14 +66,14 @@
+     /// An amount in units as the drive takes it through `scale`: the nearest whole number of
+     /// the drive's units, where a drive's number holds it.
+     fn counts(scale: &Scale, amount: f64) -> Result<f64, Reason> {
+-        let device = scale.decimal_to_device(amount);
++        let device = whole_for_device(scale, amount);
+         let holds = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&device);
+         holds.then_some(device).ok_or(Reason::OutOfRange)
+     }
+ 
+     /// A position or a speed of the drive, in units.
+     fn shown(&self, device: i32) -> f64 {
+-        self.scale.measured_from_device(device.into())
++        self.scale.from_device(device.into())
+     }
+ 
+     /// The drive's whole reading, as a function block reads it: each amount in the axis's
+@@ -83,7 +84,7 @@
+             position: self.shown(device.position),
+             speed: self.shown(device.speed),
+             target: device.target.map(|target| self.shown(target)),
+-            torque: device.torque.map(|torque| self.torque.measured_from_device(torque.into())),
++            torque: device.torque.map(|torque| self.torque.from_device(torque.into())),
+             held: device.held,
+             fault_code: device.fault_code,
+             safe_torque_off: device.safe_torque_off,
+@@ -114,7 +115,7 @@
+     pub fn shown_limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+         let shown = device
+             .iter()
+-            .map(|(quantity, limits)| (*quantity, self.of(*quantity).shown_limits(*limits)));
++            .map(|(quantity, limits)| (*quantity, shown_limits(&self.of(*quantity), *limits)));
+         shown.collect()
+     }
+ 
+@@ -122,7 +123,7 @@
+     pub fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+         let device = stated
+             .iter()
+-            .map(|(quantity, limits)| (*quantity, self.of(*quantity).device_limits(*limits)));
++            .map(|(quantity, limits)| (*quantity, device_limits(&self.of(*quantity), *limits)));
+         device.collect()
+     }
+ }
+--- a/crates/ethercat-realtime/src/conversion/mod.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/conversion/mod.rs	2026-12-30 19:07:44.161885243 +0100
+@@ -7,25 +7,28 @@
+ //! What the rest of the crate uses of it:
+ //!
+ //! - The configuration takes a conversion for a signal through [`Convertible`].
+-//! - The start asks a [`Conversion`], or an axis's [`AxisScale`], for the limits on its two
++//! - The start asks a [`SignalConversion`], or an axis's [`AxisScale`], for the limits on its two
+ //!   sides.
+-//! - The cycle calls [`Conversion::from_device`] on every read of a converted target and
+-//!   [`Conversion::to_device`] on every write before it reaches the driver. An axis's commands
++//! - The cycle calls [`SignalConversion::from_device`] on every read of a converted target and
++//!   [`SignalConversion::to_device`] on every write before it reaches the driver. An axis's commands
+ //!   go through [`AxisScale::command`], and its whole reading, for its parts and for a function
+ //!   block, through [`AxisScale::reading`].
+ //!
+-//! A level takes a conversion the machine may write itself ([`DigitalConversion`]). Every
+-//! numeric value takes a [`Scale`]: a device's number, which takes values with decimals from then
+-//! on, and each amount of an axis. What of an axis is not a number's is in `axis`.
++//! Every conversion is a [`Conversion`] of the type of value it converts: a level (`bool`) or a
++//! number (`f64`). [`Inverted`], [`Scale`] and [`Points`] are here; a machine may write its own.
++//! The amounts of an axis take a [`Scale`] only: with any other conversion one speed would be
++//! another speed of the motor at every position. What of an axis is not a number's is in `axis`.
+ //!
+ //! A conversion is a pure function: it runs on the cycle thread, any number of times per period,
+ //! and must not allocate or block.
+ 
+ mod axis;
++mod points;
+ mod scale;
+ 
+ pub use axis::AxisMode;
+ pub(crate) use axis::{AxisScale, TORQUE_UNIT};
++pub use points::Points;
+ pub use scale::Scale;
+ 
+ use crate::cycle::io::{Axis, Input, Output};
+@@ -33,44 +36,88 @@
+ 
+ // Provisional names: everything in this file.
+ 
+-/// The conversion of a digital signal.
+-pub trait DigitalConversion: Send + 'static {
+-    /// The level on the wire, to what function blocks and clients see.
+-    fn from_device(&self, level: bool) -> bool;
+-    /// What a function block or a client sets, to the level on the wire.
+-    fn to_device(&self, level: bool) -> bool;
++/// What a machine attaches to a device's signal that holds a `T`: a level (`bool`) or a number
++/// (`f64`).
++///
++/// A number's either rises or falls with the device's number everywhere, at the infinities too,
++/// because the limits of either side are converted as a value is. What it makes of a value to
++/// set may have decimals: the cycle rounds it to the device's nearest whole number.
++pub trait Conversion<T>: Send + 'static {
++    /// The device's value, to what function blocks and clients see.
++    fn from_device(&self, device: T) -> T;
++    /// What a function block or a client sets, to the device's value.
++    fn to_device(&self, value: T) -> T;
++    /// The unit of what function blocks and clients see.
++    fn unit(&self) -> Option<&str> {
++        None
++    }
+ }
+ 
+ /// A digital signal that is true when the wire is low.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct Inverted;
+ 
+-impl DigitalConversion for Inverted {
+-    fn from_device(&self, level: bool) -> bool {
+-        !level
++impl Conversion<bool> for Inverted {
++    fn from_device(&self, device: bool) -> bool {
++        !device
+     }
+ 
+-    fn to_device(&self, level: bool) -> bool {
+-        !level
++    fn to_device(&self, value: bool) -> bool {
++        !value
+     }
+ }
+ 
+-/// A conversion as the cycle holds it, whatever the kind of its target.
+-pub(crate) enum Conversion {
+-    Level(Box<dyn DigitalConversion>),
+-    /// Of a number, or of the amounts of an axis.
+-    Scale(Scale),
++/// A value to set, as the nearest of the device's whole numbers, away from zero at a half. The
++/// caller holds it to what the device's number takes.
++pub(crate) fn whole_for_device(conversion: &dyn Conversion<f64>, value: f64) -> f64 {
++    // Adding 0 leaves no 0 with a sign.
++    conversion.to_device(value).round() + 0.0
++}
++
++/// The limits function blocks and clients see, from limits in the device's numbers.
++pub(crate) fn shown_limits(conversion: &dyn Conversion<f64>, device: Limits) -> Limits {
++    converted_limits(device, |bound| conversion.from_device(bound))
++}
++
++/// The limits in the device's numbers, from limits stated in the signal's unit: rounded as a
++/// value is, so that a value at a stated limit is within it.
++pub(crate) fn device_limits(conversion: &dyn Conversion<f64>, stated: Limits) -> Limits {
++    converted_limits(stated, |bound| whole_for_device(conversion, bound))
++}
++
++/// Where the conversion falls, the lowest becomes the highest. An open side is converted as an
++/// infinity, and one that comes out as an infinity is open.
++fn converted_limits(limits: Limits, converted: impl Fn(f64) -> f64) -> Limits {
++    let lowest = converted(limits.min.unwrap_or(f64::NEG_INFINITY));
++    let highest = converted(limits.max.unwrap_or(f64::INFINITY));
++    let (min, max) = if lowest > highest { (highest, lowest) } else { (lowest, highest) };
++    let bound = |bound: f64| Some(bound).filter(|bound| !bound.is_infinite());
++    Limits { min: bound(min), max: bound(max) }
+ }
+ 
+-impl Conversion {
++/// A conversion as the cycle holds it for a signal, by the kind of the signal's value.
++pub(crate) enum SignalConversion {
++    Level(Box<dyn Conversion<bool>>),
++    Number(Box<dyn Conversion<f64>>),
++}
++
++impl SignalConversion {
++    /// The unit it gives the signal.
++    pub fn unit(&self) -> Option<&str> {
++        match self {
++            SignalConversion::Level(conversion) => conversion.unit(),
++            SignalConversion::Number(conversion) => conversion.unit(),
++        }
++    }
++
+     /// A reading of the device, as function blocks and clients see it.
+     pub fn from_device(&self, value: Value) -> Value {
+         match (self, value) {
+-            (Conversion::Level(conversion), Value::Digital(level)) => {
++            (SignalConversion::Level(conversion), Value::Digital(level)) => {
+                 Value::Digital(conversion.from_device(level))
+             }
+-            (Conversion::Scale(scale), Value::Number(Some(number))) => {
+-                Value::Number(Some(scale.measured_from_device(number)))
++            (SignalConversion::Number(conversion), Value::Number(Some(number))) => {
++                Value::Number(Some(conversion.from_device(number)))
+             }
+             (_, other) => other,
+         }
+@@ -80,11 +127,11 @@
+     /// which the device's driver holds to what its own number takes.
+     pub fn to_device(&self, value: Value) -> Value {
+         match (self, value) {
+-            (Conversion::Level(conversion), Value::Digital(level)) => {
++            (SignalConversion::Level(conversion), Value::Digital(level)) => {
+                 Value::Digital(conversion.to_device(level))
+             }
+-            (Conversion::Scale(scale), Value::Number(Some(number))) => {
+-                Value::Number(Some(scale.decimal_to_device(number)))
++            (SignalConversion::Number(conversion), Value::Number(Some(number))) => {
++                Value::Number(Some(whole_for_device(&**conversion, number)))
+             }
+             (_, other) => other,
+         }
+@@ -93,25 +140,26 @@
+     /// The limits the description shows, from the limits the device's driver declared. A value
+     /// outside them is rejected before it is converted.
+     pub fn shown_limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
+-        match self {
+-            Conversion::Scale(scale) => {
+-                let shown = device.iter().map(|(of, limits)| (*of, scale.shown_limits(*limits)));
+-                shown.collect()
+-            }
+-            Conversion::Level(_) => device.to_vec(),
+-        }
++        self.converted_limits(device, shown_limits)
+     }
+ 
+     /// The limits the device gets, from the limits the machine stated for the target. A
+     /// converted value is checked against them and against the driver's own, and the driver
+     /// takes its backstop from them.
+     pub fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
++        self.converted_limits(stated, device_limits)
++    }
++
++    fn converted_limits(
++        &self,
++        limits: &[(Quantity, Limits)],
++        converted: fn(&dyn Conversion<f64>, Limits) -> Limits,
++    ) -> Vec<(Quantity, Limits)> {
+         match self {
+-            Conversion::Scale(scale) => {
+-                let device = stated.iter().map(|(of, limits)| (*of, scale.device_limits(*limits)));
+-                device.collect()
++            SignalConversion::Number(conversion) => {
++                limits.iter().map(|(of, limits)| (*of, converted(&**conversion, *limits))).collect()
+             }
+-            Conversion::Level(_) => stated.to_vec(),
++            SignalConversion::Level(_) => limits.to_vec(),
+         }
+     }
+ }
+@@ -125,8 +173,8 @@
+     impl Handle for super::Axis {}
+ }
+ 
+-/// A signal's handle that takes a conversion of the type `C`: a level's takes a
+-/// [`DigitalConversion`], a number's and an axis's a [`Scale`].
++/// A signal's handle that takes a conversion of the type `C`: a level's takes any
++/// [`Conversion`] of a `bool`, a number's any of an `f64`, and an axis's a [`Scale`].
+ pub trait Convertible<C>: sealed::Handle + Copy {
+     #[doc(hidden)]
+     fn attach(self, conversion: C) -> Attached;
+@@ -136,40 +184,51 @@
+ #[doc(hidden)]
+ pub struct Attached {
+     pub(crate) target: TargetId,
+-    pub(crate) conversion: Conversion,
++    pub(crate) conversion: AttachedConversion,
++}
++
++pub(crate) enum AttachedConversion {
++    OfASignal(SignalConversion),
++    OfAnAxis(Scale),
+ }
+ 
+-fn level(target: TargetId, conversion: impl DigitalConversion) -> Attached {
+-    Attached { target, conversion: Conversion::Level(Box::new(conversion)) }
++fn level(target: TargetId, conversion: impl Conversion<bool>) -> Attached {
++    let conversion = AttachedConversion::OfASignal(SignalConversion::Level(Box::new(conversion)));
++    Attached { target, conversion }
+ }
+ 
+-impl<C: DigitalConversion> Convertible<C> for Input {
++fn number(target: TargetId, conversion: impl Conversion<f64>) -> Attached {
++    let conversion = AttachedConversion::OfASignal(SignalConversion::Number(Box::new(conversion)));
++    Attached { target, conversion }
++}
++
++impl<C: Conversion<bool>> Convertible<C> for Input {
+     fn attach(self, conversion: C) -> Attached {
+         level(self.0, conversion)
+     }
+ }
+ 
+-impl<C: DigitalConversion> Convertible<C> for Output {
++impl<C: Conversion<bool>> Convertible<C> for Output {
+     fn attach(self, conversion: C) -> Attached {
+         level(self.0, conversion)
+     }
+ }
+ 
+-impl Convertible<Scale> for Input<f64> {
+-    fn attach(self, scale: Scale) -> Attached {
+-        Attached { target: self.0, conversion: Conversion::Scale(scale) }
++impl<C: Conversion<f64>> Convertible<C> for Input<f64> {
++    fn attach(self, conversion: C) -> Attached {
++        number(self.0, conversion)
+     }
+ }
+ 
+-impl Convertible<Scale> for Output<f64> {
+-    fn attach(self, scale: Scale) -> Attached {
+-        Attached { target: self.0, conversion: Conversion::Scale(scale) }
++impl<C: Conversion<f64>> Convertible<C> for Output<f64> {
++    fn attach(self, conversion: C) -> Attached {
++        number(self.0, conversion)
+     }
+ }
+ 
+ impl Convertible<Scale> for Axis {
+     fn attach(self, scale: Scale) -> Attached {
+-        Attached { target: self.0, conversion: Conversion::Scale(scale) }
++        Attached { target: self.0, conversion: AttachedConversion::OfAnAxis(scale) }
+     }
+ }
+ 
+@@ -183,8 +242,8 @@
+         Scale::new(NonZeroI32::new(device).unwrap(), "mm")
+     }
+ 
+-    fn counts(device: i32) -> Conversion {
+-        Conversion::Scale(per_unit(device))
++    fn counts(device: i32) -> SignalConversion {
++        SignalConversion::Number(Box::new(per_unit(device)))
+     }
+ 
+     #[test]
+@@ -209,7 +268,7 @@
+     #[test]
+     fn a_levels_conversion_leaves_limits_as_they_are() {
+         let limits = [(Quantity::Value, Limits::between(0, 1))];
+-        let inverted = Conversion::Level(Box::new(Inverted));
++        let inverted = SignalConversion::Level(Box::new(Inverted));
+         assert_eq!(inverted.shown_limits(&limits), limits);
+         assert_eq!(inverted.device_limits(&limits), limits);
+     }
+--- a/crates/ethercat-realtime/src/conversion/points.rs	1970-01-01 01:00:00.000000000 +0100
++++ b/crates/ethercat-realtime/src/conversion/points.rs	2026-12-30 19:07:44.173596281 +0100
+@@ -0,0 +1,164 @@
++//! The points of a measured curve: the conversion of a number that no single ratio gives.
++
++use super::Conversion;
++
++/// Pairs of the device's number and the value it stands for, straight between two points: a
++/// calibration. Below the first point and above the last, the nearest two go on.
++#[derive(Debug, Clone, PartialEq)]
++pub struct Points {
++    /// At least two. The device's numbers rise, and the values only rise or only fall.
++    points: Vec<Point>,
++    unit: String,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct Point {
++    device: f64,
++    value: f64,
++}
++
++impl Points {
++    /// From pairs of the device's number and the value, in the order of the device's numbers.
++    /// Values that rise in one place and fall in another are no conversion: one value would
++    /// stand for two of the device's numbers.
++    pub fn new(points: &[[f64; 2]], unit: &str) -> Result<Points, String> {
++        if points.len() < 2 {
++            return Err("it needs two points or more".to_owned());
++        }
++        if points.iter().flatten().any(|number| !number.is_finite()) {
++            return Err("a number of a point is not finite".to_owned());
++        }
++        let rises = |of: usize| points.windows(2).all(|pair| pair[0][of] < pair[1][of]);
++        let falls = |of: usize| points.windows(2).all(|pair| pair[0][of] > pair[1][of]);
++        if !rises(0) {
++            return Err("the device's number has to rise from each point to the next".to_owned());
++        }
++        if !rises(1) && !falls(1) {
++            return Err("the value has to rise from each point to the next, or fall at each".to_owned());
++        }
++        let points = points.iter().map(|&[device, value]| Point { device, value });
++        Ok(Points { points: points.collect(), unit: unit.to_owned() })
++    }
++
++    /// The two points around the first place that is `behind` no more points, or the two
++    /// nearest to it.
++    fn around(&self, behind: impl Fn(&Point) -> bool) -> (Point, Point) {
++        let inner = &self.points[1..self.points.len() - 1];
++        let first = inner.iter().take_while(|point| behind(point)).count();
++        (self.points[first], self.points[first + 1])
++    }
++
++    fn falls(&self) -> bool {
++        self.points[0].value > self.points[1].value
++    }
++}
++
++/// Where the straight line through two places on it is at `x`.
++fn line((x0, y0): (f64, f64), (x1, y1): (f64, f64), x: f64) -> f64 {
++    y0 + (x - x0) * (y1 - y0) / (x1 - x0)
++}
++
++impl Conversion<f64> for Points {
++    fn from_device(&self, device: f64) -> f64 {
++        let (a, b) = self.around(|point| device > point.device);
++        line((a.device, a.value), (b.device, b.value), device)
++    }
++
++    fn to_device(&self, value: f64) -> f64 {
++        let falls = self.falls();
++        let (a, b) = self.around(|point| if falls { value < point.value } else { value > point.value });
++        line((a.value, a.device), (b.value, b.device), value)
++    }
++
++    fn unit(&self) -> Option<&str> {
++        Some(&self.unit)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::conversion::{device_limits, shown_limits, whole_for_device};
++    use ethercat_port::Limits;
++    use proptest::prelude::*;
++
++    /// Falls slowly first and fast after that.
++    fn falling() -> Points {
++        Points::new(&[[0.0, 100.0], [1000.0, 90.0], [2000.0, 40.0]], "%").unwrap()
++    }
++
++    #[test]
++    fn a_number_between_two_points_is_on_the_straight_line_between_them() {
++        assert_eq!(falling().from_device(500.0), 95.0);
++        assert_eq!(falling().from_device(1500.0), 65.0);
++        assert_eq!(whole_for_device(&falling(), 65.0), 1500.0);
++    }
++
++    #[test]
++    fn beyond_the_points_the_two_nearest_go_on() {
++        assert_eq!(falling().from_device(-100.0), 101.0);
++        assert_eq!(whole_for_device(&falling(), 35.0), 2100.0);
++    }
++
++    #[test]
++    fn where_the_values_fall_the_lowest_limit_is_the_highest_of_the_other_side() {
++        assert_eq!(shown_limits(&falling(), Limits::between(0, 2000)), Limits::between(40, 100));
++        assert_eq!(device_limits(&falling(), Limits::between(40, 90)), Limits::between(1000, 2000));
++        let from_90 = Limits { min: Some(90.0), max: None };
++        assert_eq!(device_limits(&falling(), from_90), Limits { min: None, max: Some(1000.0) });
++    }
++
++    #[test]
++    fn points_that_give_no_one_value_for_every_number_and_back_are_refused() {
++        let refused: [&[[f64; 2]]; 6] = [
++            &[],
++            &[[0.0, 1.0]],
++            &[[0.0, 1.0], [0.0, 2.0]],
++            &[[0.0, 1.0], [1.0, 1.0]],
++            &[[0.0, 1.0], [1.0, 2.0], [2.0, 1.0]],
++            &[[0.0, 1.0], [f64::NAN, 2.0]],
++        ];
++        for points in refused {
++            assert!(Points::new(points, "%").is_err(), "{points:?}");
++        }
++    }
++
++    /// Two to five points over the numbers of a 16-bit output, rising or falling.
++    fn curves() -> impl Strategy<Value = Points> {
++        let steps = prop::collection::vec((1u16..8000, 0.01f64..50.0), 1..5);
++        (-100.0f64..100.0, any::<bool>(), steps).prop_map(|(first, falls, steps)| {
++            let mut points = vec![[0.0, first]];
++            for (device, value) in steps {
++                let [last_device, last_value] = points[points.len() - 1];
++                let value = if falls { last_value - value } else { last_value + value };
++                points.push([last_device + f64::from(device), value]);
++            }
++            Points::new(&points, "%").unwrap()
++        })
++    }
++
++    proptest! {
++        #[test]
++        fn every_number_of_the_device_reads_as_a_value_that_sets_the_same_number(
++            curve in curves(),
++            device in 0i32..=32767,
++        ) {
++            let device = f64::from(device);
++            prop_assert_eq!(whole_for_device(&curve, curve.from_device(device)), device);
++        }
++
++        #[test]
++        fn every_value_within_the_shown_limits_reaches_the_device_within_the_devices_limits(
++            curve in curves(),
++            (low, more) in (0i32..=16000, 0i32..=16000),
++            part in 0.0f64..=1.0,
++        ) {
++            let device = Limits::between(low, low + more);
++            let shown = shown_limits(&curve, device);
++            let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
++            // To the highest itself, where the last step of the sum may round past it.
++            let sent = whole_for_device(&curve, (min + (max - min) * part).min(max));
++            prop_assert!(device.contains(sent), "{sent}");
++        }
++    }
++}
+--- a/crates/ethercat-realtime/src/conversion/scale.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/conversion/scale.rs	2026-12-30 19:07:44.172523600 +0100
+@@ -1,7 +1,6 @@
+-//! The scale: the one conversion of a numeric value, whatever target holds it. A number, a
+-//! measurement and each numeric part of an axis go through the functions of this file.
++//! The scale: the conversion of a number by a ratio, and of each amount of an axis.
+ 
+-use ethercat_port::Limits;
++use super::Conversion;
+ use std::num::{NonZeroI32, NonZeroU32};
+ 
+ /// So many of the device's units per so many units, a gear ratio included, with the unit's name.
+@@ -42,11 +41,6 @@
+         }
+     }
+ 
+-    /// The name of the unit.
+-    pub fn unit(&self) -> &str {
+-        &self.unit
+-    }
+-
+     /// The same factor without a direction: for an amount that has none, such as the speed or
+     /// the acceleration of a move, or a distance.
+     pub(crate) fn magnitude(&self) -> Scale {
+@@ -67,52 +61,34 @@
+         }
+     }
+ 
+-    /// A value with decimals, in the device's units: rounded to the nearest whole one, away
+-    /// from zero at a half. The caller holds it to what the device's number takes.
+-    pub(crate) fn decimal_to_device(&self, amount: f64) -> f64 {
+-        self.turned((amount * self.device as f64 / self.units as f64).round())
++    /// An amount as the device counts it; 0 stays the 0 without a sign.
++    fn turned(&self, amount: f64) -> f64 {
++        match self.reversed {
++            true => 0.0 - amount,
++            false => amount,
++        }
+     }
++}
+ 
+-    /// An amount of the device's units, in units, with its decimals.
+-    pub(crate) fn measured_from_device(&self, device: f64) -> f64 {
++impl Conversion<f64> for Scale {
++    fn from_device(&self, device: f64) -> f64 {
+         self.turned(device * self.units as f64 / self.device as f64)
+     }
+ 
+-    /// The limits in units, from limits in the device's units.
+-    pub(crate) fn shown_limits(&self, device: Limits) -> Limits {
+-        self.converted_limits(device, Self::measured_from_device)
+-    }
+-
+-    /// The limits in the device's units, from limits stated in units: rounded as a value is,
+-    /// so that a value at a stated limit is within it.
+-    pub(crate) fn device_limits(&self, stated: Limits) -> Limits {
+-        self.converted_limits(stated, Self::decimal_to_device)
+-    }
+-
+-    /// For a device that counts the other way, the lowest is the highest turned round.
+-    fn converted_limits(&self, limits: Limits, bound: fn(&Scale, f64) -> f64) -> Limits {
+-        let (min, max) = match self.reversed {
+-            true => (limits.max, limits.min),
+-            false => (limits.min, limits.max),
+-        };
+-        Limits {
+-            min: min.map(|min| bound(self, min)),
+-            max: max.map(|max| bound(self, max)),
+-        }
++    fn to_device(&self, value: f64) -> f64 {
++        self.turned(value * self.device as f64 / self.units as f64)
+     }
+ 
+-    /// An amount as the device counts it; 0 stays the 0 without a sign.
+-    fn turned(&self, amount: f64) -> f64 {
+-        match self.reversed {
+-            true => 0.0 - amount,
+-            false => amount,
+-        }
++    fn unit(&self) -> Option<&str> {
++        Some(&self.unit)
+     }
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use crate::conversion::{device_limits, shown_limits, whole_for_device};
++    use ethercat_port::Limits;
+     use proptest::prelude::*;
+ 
+     fn per_unit(device: i32) -> Scale {
+@@ -136,52 +112,52 @@
+ 
+     #[test]
+     fn a_measurement_is_not_rounded() {
+-        assert_eq!(per_unit(10).measured_from_device(1234.0), 123.4);
++        assert_eq!(per_unit(10).from_device(1234.0), 123.4);
+     }
+ 
+     #[test]
+     fn a_value_with_decimals_reaches_the_device_as_the_nearest_whole_number() {
+-        assert_eq!(per_unit(10).decimal_to_device(12.34), 123.0);
+-        assert_eq!(per_unit(10).decimal_to_device(-12.35), -124.0);
+-        assert_eq!(per_unit(-10).decimal_to_device(12.34), -123.0);
+-        assert_eq!(geared().decimal_to_device(1.5), 4.0);
++        assert_eq!(whole_for_device(&per_unit(10), 12.34), 123.0);
++        assert_eq!(whole_for_device(&per_unit(10), -12.35), -124.0);
++        assert_eq!(whole_for_device(&per_unit(-10), 12.34), -123.0);
++        assert_eq!(whole_for_device(&geared(), 1.5), 4.0);
+     }
+ 
+     #[test]
+     fn a_reversed_scale_turns_a_value_round_and_its_magnitude_does_not() {
+         let reversed = per_unit(-8);
+-        assert_eq!(reversed.decimal_to_device(5.0), -40.0);
+-        assert_eq!(reversed.measured_from_device(-4.0), 0.5);
+-        assert_eq!(reversed.magnitude().decimal_to_device(5.0), 40.0);
++        assert_eq!(whole_for_device(&reversed, 5.0), -40.0);
++        assert_eq!(reversed.from_device(-4.0), 0.5);
++        assert_eq!(whole_for_device(&reversed.magnitude(), 5.0), 40.0);
+     }
+ 
+     #[test]
+     fn a_scale_made_the_same_way_round_has_its_own_factor_and_the_others_direction() {
+         let ten = NonZeroU32::new(10).unwrap();
+-        assert_eq!(per_unit(8).the_same_way_round(ten, "%").decimal_to_device(30.0), 300.0);
++        assert_eq!(whole_for_device(&per_unit(8).the_same_way_round(ten, "%"), 30.0), 300.0);
+         let reversed = per_unit(-8).the_same_way_round(ten, "%");
+-        assert_eq!(reversed.decimal_to_device(30.5), -305.0);
+-        assert_eq!(reversed.unit(), "%");
++        assert_eq!(whole_for_device(&reversed, 30.5), -305.0);
++        assert_eq!(reversed.unit(), Some("%"));
+     }
+ 
+     #[test]
+     fn limits_stated_in_units_reach_the_device_multiplied_and_an_open_side_stays_open() {
+         let stated = Limits { min: Some(-2.0), max: None };
+-        assert_eq!(per_unit(1000).device_limits(stated), Limits { min: Some(-2000.0), max: None });
++        assert_eq!(device_limits(&per_unit(1000), stated), Limits { min: Some(-2000.0), max: None });
+     }
+ 
+     #[test]
+     fn the_devices_limits_are_shown_in_units_with_their_decimals() {
+-        assert_eq!(per_unit(1000).shown_limits(Limits::between(-1500, 2500)), Limits::between(-1.5, 2.5));
++        assert_eq!(shown_limits(&per_unit(1000), Limits::between(-1500, 2500)), Limits::between(-1.5, 2.5));
+     }
+ 
+     #[test]
+     fn a_reversed_scale_swaps_the_limits_and_turns_them_round() {
+         let reversed = per_unit(-8);
+-        assert_eq!(reversed.shown_limits(Limits::between(-624_000, 0)), Limits::between(0, 78_000));
+-        assert_eq!(reversed.device_limits(Limits::between(0, 78_000)), Limits::between(-624_000, 0));
++        assert_eq!(shown_limits(&reversed, Limits::between(-624_000, 0)), Limits::between(0, 78_000));
++        assert_eq!(device_limits(&reversed, Limits::between(0, 78_000)), Limits::between(-624_000, 0));
+         let open = Limits { min: Some(-80.0), max: None };
+-        assert_eq!(reversed.shown_limits(open), Limits { min: None, max: Some(10.0) });
++        assert_eq!(shown_limits(&reversed, open), Limits { min: None, max: Some(10.0) });
+     }
+ 
+     proptest! {
+@@ -190,8 +166,8 @@
+             scale in ratios(),
+             set in -100_000.0f64..=100_000.0,
+         ) {
+-            let read_back = scale.measured_from_device(scale.decimal_to_device(set));
+-            let half_a_device_unit = scale.measured_from_device(0.5).abs();
++            let read_back = scale.from_device(whole_for_device(&scale, set));
++            let half_a_device_unit = scale.from_device(0.5).abs();
+             prop_assert!((read_back - set).abs() <= half_a_device_unit * 1.000_001, "{set} reads back as {read_back}");
+         }
+ 
+@@ -202,11 +178,11 @@
+             part in 0.0f64..=1.0,
+         ) {
+             let device = Limits::between(low, low + high);
+-            let shown = scale.shown_limits(device);
++            let shown = shown_limits(&scale, device);
+             let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
+             // To the highest itself, where the last step of the sum may round past it.
+             let value = (min + (max - min) * part).min(max);
+-            let sent = scale.decimal_to_device(value);
++            let sent = whole_for_device(&scale, value);
+             prop_assert!(device.contains(sent), "{value} reaches the device as {sent}");
+         }
+     }
+--- a/crates/ethercat-realtime/src/cycle/target.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/cycle/target.rs	2026-12-30 19:08:04.575775736 +0100
+@@ -1,7 +1,7 @@
+ //! What the server keeps about each target, in one record from its declaration to the last
+ //! period: the configuration makes it, the start settles it, the cycle runs on it.
+ 
+-use crate::conversion::{AxisScale, Conversion, TORQUE_UNIT};
++use crate::conversion::{AttachedConversion, AxisScale, Conversion, SignalConversion, TORQUE_UNIT};
+ use crate::cycle::io::StatedLimits;
+ use crate::device::{AxisReading, DriveCommand, Local};
+ use crate::start::config::{AxisSetup, DisableWhileMoving};
+@@ -31,7 +31,7 @@
+     /// The value the last change event or the description reported.
+     pub reported: Value,
+     /// Of an axis only its commands are converted, by its [`AxisRecord::scale`].
+-    pub conversion: Option<Conversion>,
++    pub conversion: Option<SignalConversion>,
+     /// The limits its driver gets, in the device's values. A converted value is held to them.
+     /// Of a whole number of the function blocks what an `i32` holds.
+     pub device_limits: Vec<(Quantity, Limits)>,
+@@ -94,17 +94,22 @@
+         self.axis.as_ref().is_some_and(|axis| axis.is_to_be_switched_off())
+     }
+ 
+-    /// Attaches a conversion. A scale gives the target its unit, and makes a device's count that
+-    /// is only read a measurement of what it stands for.
+-    pub fn convert(&mut self, conversion: Conversion) {
++    /// Attaches a conversion. It gives the target its unit, and makes a device's count that is
++    /// only read a measurement of what it stands for.
++    pub fn convert(&mut self, conversion: AttachedConversion) {
+         self.converted = true;
+-        if let Conversion::Scale(scale) = &conversion {
+-            self.info.unit = Some(scale.unit().to_owned());
+-        }
++        let unit = match &conversion {
++            AttachedConversion::OfASignal(conversion) => conversion.unit(),
++            AttachedConversion::OfAnAxis(scale) => scale.unit(),
++        };
++        self.info.unit = unit.map(str::to_owned).or(self.info.unit.take());
+         self.info.measured |= self.info.kind == TargetKind::Number && !self.info.writable;
+-        match (&mut self.axis, conversion) {
+-            (Some(axis), Conversion::Scale(scale)) => axis.scale = AxisScale::counting(scale),
+-            (_, conversion) => self.conversion = Some(conversion),
++        match conversion {
++            AttachedConversion::OfASignal(conversion) => self.conversion = Some(conversion),
++            AttachedConversion::OfAnAxis(scale) => {
++                let axis = self.axis.as_mut().expect("the target of an axis's handle");
++                axis.scale = AxisScale::counting(scale);
++            }
+         }
+     }
+ 
+@@ -517,7 +522,7 @@
+     #[test]
+     fn a_value_that_rounds_to_beyond_its_drivers_limits_is_out_of_range() {
+         let mut valve = valve();
+-        valve.convert(Conversion::Scale(Scale::new(NonZeroI32::new(10).unwrap(), "bar")));
++        valve.conversion = Some(SignalConversion::Number(Box::new(Scale::new(NonZeroI32::new(10).unwrap(), "bar"))));
+         valve.device_limits = vec![(Quantity::Value, Limits::between(0, 40))];
+         assert_eq!(valve.to_device(Value::Number(Some(4.04))), Ok(Value::whole(40)));
+         assert_eq!(valve.to_device(Value::Number(Some(4.06))), Err(Reason::OutOfRange));
+--- a/crates/ethercat-realtime/src/lib.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/lib.rs	2026-12-30 19:07:44.209287918 +0100
+@@ -42,7 +42,7 @@
+ pub use device_sim::SimulatedFamily;
+ pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
+ pub use cycle::{Cycle, WakeUp};
+-pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
++pub use conversion::{AxisMode, Conversion, Convertible, Inverted, Points, Scale};
+ pub use cycle::io::{
+     Axis, Input, Io, Limited, Output, Read, Set, SignalValue, StatedLimits,
+ };
+--- a/crates/ethercat-realtime/src/start/config.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/start/config.rs	2026-12-30 19:08:04.577217120 +0100
+@@ -388,8 +388,9 @@
+ 
+     // -- conversions --
+ 
+-    /// Attaches a conversion to a device's signal: to a level one of the machine's own or
+-    /// [`Inverted`](crate::Inverted), to a number or an axis its [`Scale`](crate::Scale). From
++    /// Attaches a conversion to a device's signal: to a level [`Inverted`](crate::Inverted),
++    /// to a number a [`Scale`](crate::Scale) or [`Points`](crate::Points), to either one that
++    /// the machine writes itself ([`Conversion`](crate::Conversion)), and to an axis a scale. From
+     /// then on every function block and every client reads and sets the signal converted, and
+     /// its description shows the conversion's unit and limits; the signal's driver keeps the
+     /// device's values.
+--- a/crates/ethercat-realtime/src/start/mod.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/ethercat-realtime/src/start/mod.rs	2026-12-30 19:07:44.211246192 +0100
+@@ -11,7 +11,7 @@
+ use crate::RealtimeConfig;
+ use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
+ use crate::cycle::Cycle;
+-use crate::conversion::{AxisMode, AxisScale, Conversion};
++use crate::conversion::{AxisMode, AxisScale, SignalConversion, device_limits, shown_limits, whole_for_device};
+ use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
+ use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target};
+ use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
+@@ -288,6 +288,10 @@
+     if let Some((quantity, _)) = limits.find(|(_, limits)| limits.is_empty()) {
+         problems.push(format!("the limits of its {quantity:?} leave no value"));
+     }
++    let mut limits = target.info.limits.iter().chain(&target.device_limits);
++    if limits.any(|(_, Limits { min, max })| [min, max].into_iter().flatten().any(|bound| bound.is_nan())) {
++        problems.push("its conversion makes no number of a limit".to_owned());
++    }
+ 
+     let read_level = target.info.kind == TargetKind::Digital && !target.info.writable;
+     let setup_in_device_values = TargetSetup {
+@@ -365,7 +369,7 @@
+     for (target, setting) in settings.iter_mut().zip(&MOVE_SETTINGS) {
+         target.info.unit = setting.unit.on(&axis.info);
+         target.info.writable = takes_moves;
+-        let conversion = Conversion::Scale(scale.clone());
++        let conversion = SignalConversion::Number(Box::new(scale.clone()));
+         if !takes_moves {
+             target.conversion = Some(conversion);
+             continue;
+@@ -373,7 +377,7 @@
+         let of_axis = axis.limits_of(setting.quantity);
+         // The drive's number of a setting has 32 bits with a sign, and 0 is none: the lowest
+         // a setting takes is one of the drive's units.
+-        let of_the_drive = scale.shown_limits(Limits::between(1, i32::MAX));
++        let of_the_drive = shown_limits(&scale, Limits::between(1, i32::MAX));
+         let limits = of_axis.within(of_the_drive).within(target.limits_of(Quantity::Value));
+         if limits.is_empty() {
+             problems.push(format!("{}: its limits leave no value", target.info.name));
+@@ -381,7 +385,7 @@
+         let first = of_axis.max.and(limits.max).unwrap_or(0.0);
+         target.reading.value = conversion.to_device(Value::Number(Some(first)));
+         target.info.limits = vec![(Quantity::Value, limits)];
+-        target.device_limits = vec![(Quantity::Value, scale.device_limits(limits))];
++        target.device_limits = vec![(Quantity::Value, device_limits(&scale, limits))];
+         target.conversion = Some(conversion);
+     }
+     problems
+@@ -419,7 +423,7 @@
+ /// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.
+ /// `None` where the drive's number cannot hold it.
+ fn converted(scale: &AxisScale, amount: f64) -> Option<u32> {
+-    let device = scale.scale().magnitude().decimal_to_device(amount);
++    let device = whole_for_device(&scale.scale().magnitude(), amount);
+     (0.0..=f64::from(u32::MAX)).contains(&device).then_some(device as u32)
+ }
+ 
+--- a/crates/polymx-machine/first-step/machine.toml	2026-12-30 10:59:59.556240981 +0100
++++ b/crates/polymx-machine/first-step/machine.toml	2026-12-30 19:08:34.646320512 +0100
+@@ -570,8 +570,7 @@
+ unit = "%"
+ 
+ [signal.VisionLightTop.scale]
+-device = 32767
+-units = 100
++points = [[0, 100], [32767, 35]]
+ 
+ [signal.VisionLightSide]
+ device = 6
+@@ -580,8 +579,7 @@
+ unit = "%"
+ 
+ [signal.VisionLightSide.scale]
+-device = 32767
+-units = 100
++points = [[0, 100], [32767, 35]]
+ 
+ [function.Interlock1]
+ type = "mutually_exclusive"
+--- a/crates/polymx-machine/src/interface_of_0_0_5/io.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/polymx-machine/src/interface_of_0_0_5/io.rs	2026-12-30 19:08:34.647256161 +0100
+@@ -77,7 +77,7 @@
+         let output = self.wired(output.as_str_name(), SignalUse::PerMille)?;
+         Ok(Response::new(GetAnalogOutputResponse {
+             per_mille: self.per_mille_of(output),
+-            // The machine file's scale is a straight line.
++            // Per mille of the range, whatever the machine file makes of a count.
+             curve: AnalogCurve::Linear.into(),
+             curve_exponent: 1.0,
+             reversible: true,
+--- a/crates/polymx-machine/src/interface_of_0_0_5/machine.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/polymx-machine/src/interface_of_0_0_5/machine.rs	2026-12-30 19:12:22.793117186 +0100
+@@ -5,11 +5,14 @@
+ use super::homing::HomedAxis;
+ use super::safety::SafetyController;
+ use super::sessions::{Place, Sessions};
++use super::signal::FULL_SCALE_PER_MILLE;
+ use super::supervision_stub::CREDITED_OUTPUTS;
+ use crate::light_lift::second_light_higher_by;
+ use crate::{LIGHT_LIFT, LIGHTS, SLED, SLED_PROFILE};
+ use ethercat_frontend::{Clients, fault_code};
+-use ethercat_machine_file::Machine;
++use ethercat_devices_beckhoff::Terminals;
++use ethercat_machine_file::{Machine, StatedScale};
++use ethercat_realtime::Conversion;
+ use ethercat_port::axis_part;
+ use ethercat_port::{AxisState, Description, Reading, TargetId, TargetKind, Value};
+ use ethercat_realtime::functions::utility::MOVE_PROFILE_CHANGES;
+@@ -35,6 +38,25 @@
+     pub interlocked_with: Vec<String>,
+     /// A session that commands it is credited with it.
+     pub credited: bool,
++    /// Of an output used per mille.
++    pub range: Option<CountRange>,
++}
++
++/// An analog output as 0.0.5 commands it: in per mille of the highest count its terminal takes,
++/// whatever unit the machine file gives the signal.
++pub(super) struct CountRange {
++    scale: StatedScale,
++    highest: f64,
++}
++
++impl CountRange {
++    pub fn per_mille_of(&self, value: f64) -> f64 {
++        self.scale.to_device(value) / self.highest * f64::from(FULL_SCALE_PER_MILLE)
++    }
++
++    pub fn value_at(&self, per_mille: i32) -> f64 {
++        self.scale.from_device(f64::from(per_mille) / f64::from(FULL_SCALE_PER_MILLE) * self.highest)
++    }
+ }
+ 
+ pub(super) struct Sled {
+@@ -102,11 +124,14 @@
+     let of = |signal: &ethercat_machine_file::Signal| {
+         let target = machine.target(&signal.name)?;
+         let info = &machine.targets[usize::from(target)];
+-        let used_as = match (info.kind, info.writable) {
+-            (TargetKind::Digital, false) => SignalUse::Input,
+-            (TargetKind::Digital, true) => SignalUse::Output,
+-            // A share of its range, which only its scale gives it.
+-            (TargetKind::Number, true) if info.unit.is_some() => SignalUse::PerMille,
++        let count_range = || {
++            let (_, highest) = Terminals::count_range(&file.device(signal.device)?.model)?;
++            Some(CountRange { scale: signal.scale.clone()?, highest: highest.into() })
++        };
++        let (used_as, range) = match (info.kind, info.writable) {
++            (TargetKind::Digital, false) => (SignalUse::Input, None),
++            (TargetKind::Digital, true) => (SignalUse::Output, None),
++            (TargetKind::Number, true) => (SignalUse::PerMille, Some(count_range()?)),
+             _ => return None,
+         };
+         let channel = signal.config.get("channel")?.as_integer()?;
+@@ -117,6 +142,7 @@
+             group: signal.group.clone().unwrap_or_default(),
+             interlocked_with: interlocked_with(file, &signal.name),
+             credited: CREDITED_OUTPUTS.contains(&signal.name.as_str()),
++            range,
+         };
+         Some((signal.name.clone(), of_005))
+     };
+@@ -255,28 +281,26 @@
+ 
+     #[test]
+     fn an_analog_output_is_a_signal_of_0_0_5_with_a_scale_and_none_as_a_count() {
+-        let file = Machine::parse(
++        let file = |scale: &str| Machine::parse(&format!(
+             r#"
+             machine = "lamp"
+             period_us = 1000
+             [[device]]
+             position = 0
+-            model = "EL4134"
++            model = "EL4002"
+             [signal.Lamp]
+             device = 0
+             kind = "number"
+             channel = 0
++            {scale}
+             "#,
+-        );
+-        let file = file.unwrap_or_else(|error| panic!("{error}"));
+-        for (unit, used_as) in [(Some("%"), Some(SignalUse::PerMille)), (None, None)] {
+-            let lamp = TargetInfo {
+-                writable: true,
+-                unit: unit.map(str::to_owned),
+-                ..TargetInfo::new("Lamp", TargetKind::Number)
+-            };
+-            let signals = signals(&machine(lamp), &file);
+-            assert_eq!(signals.get("Lamp").map(|signal| signal.used_as), used_as, "{unit:?}");
++        ))
++        .unwrap_or_else(|error| panic!("{error}"));
++        let scaled = "unit = \"V\"\nscale = { device = 3276 }";
++        for (scale, used_as) in [(scaled, Some(SignalUse::PerMille)), ("", None)] {
++            let lamp = TargetInfo { writable: true, ..TargetInfo::new("Lamp", TargetKind::Number) };
++            let signals = signals(&machine(lamp), &file(scale));
++            assert_eq!(signals.get("Lamp").map(|signal| signal.used_as), used_as, "{scale}");
+         }
+     }
+ }
+--- a/crates/polymx-machine/src/interface_of_0_0_5/signal.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/polymx-machine/src/interface_of_0_0_5/signal.rs	2026-12-30 19:08:34.647076192 +0100
+@@ -1,14 +1,13 @@
+ //! `Signal.Signal`: the machine's signals by name. How a signal is read and set is here for
+ //! `Io.Io` too, which names the same signals by number.
+ 
+-use super::machine::{MachineOf005, Signal, SignalUse, level, whole};
++use super::machine::{MachineOf005, Signal, SignalUse, level, measured, whole};
+ use super::on_change::{Changes, on_change};
+ use super::proto::signal::signal_server::Signal as SignalService;
+ use super::proto::signal::value::Value as Given;
+ use super::proto::signal::{Description, Direction, Empty, Kind, Selector, SignalInfo, Value as SignalValue};
+ use super::session_metadata::{answered, authority};
+ use super::sessions::{Authority, Place, Receipt};
+-use crate::PER_MILLE_PER_PERCENT;
+ use ethercat_port::{TargetId, Value};
+ use tonic::{Request, Response, Status};
+ 
+@@ -26,10 +25,9 @@
+     }
+ 
+     pub(super) fn per_mille_of(&self, signal: &Signal) -> i32 {
+-        match self.reading(signal.target).value {
+-            Value::Number(Some(percent)) => whole(percent * PER_MILLE_PER_PERCENT),
+-            _ => 0,
+-        }
++        let value = measured(&self.reading(signal.target));
++        let per_mille = signal.range.as_ref().zip(value).map(|(range, value)| range.per_mille_of(value));
++        per_mille.map_or(0, whole)
+     }
+ 
+     /// Switches an output. On, the outputs an interlock keeps off with it are switched off
+@@ -61,9 +59,10 @@
+             let outside = format!("{per_mille} is outside 0-{FULL_SCALE_PER_MILLE} per-mille");
+             return Err(Status::invalid_argument(outside));
+         }
+-        let percent = f64::from(per_mille) / PER_MILLE_PER_PERCENT;
++        let range = output.range.as_ref();
++        let range = range.ok_or_else(|| Status::invalid_argument("no analog output with a range"))?;
+         let places: &[Place] = if output.credited { &[output.place] } else { &[] };
+-        self.commanded(authority, places, &[(output.target, Value::Number(Some(percent)))]).await
++        self.commanded(authority, places, &[(output.target, Value::Number(Some(range.value_at(per_mille))))]).await
+     }
+ 
+     /// The level of an input, on every change.
+--- a/crates/polymx-machine/src/lib.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/polymx-machine/src/lib.rs	2026-12-30 19:08:34.645790308 +0100
+@@ -80,11 +80,18 @@
+ const DISTANCE_SENSORS_GROUP: &str = "Distance sensors";
+ const SAFETY_GROUP: &str = "Safety";
+ 
+-/// The unit an analog output is commanded in, a share of the whole range of its terminal's
+-/// counts, with decimals. 0.0.5 commands it in per-mille of that range.
++/// The unit of a light bar's brightness. 0.0.5 commands a light bar in per-mille of its terminal's
++/// range of counts, which is its voltage.
+ const PERCENT: &str = "%";
+-const PERCENT_OF_THE_RANGE: i64 = 100;
+-const PER_MILLE_PER_PERCENT: f64 = 10.0;
++/// A light bar's brightness in percent at 0 V and at 10 V, the ends of its terminal's range
++/// (the machine's owner, 2026-12-30).
++const BRIGHTNESS_AT_0_V: f64 = 100.0;
++const BRIGHTNESS_AT_10_V: f64 = 35.0;
++
++/// The brightness in percent at so many per-mille of the range.
++fn brightness_at(per_mille: f64) -> f64 {
++    BRIGHTNESS_AT_0_V + per_mille * (BRIGHTNESS_AT_10_V - BRIGHTNESS_AT_0_V) / 1000.0
++}
+ 
+ /// The split's machine file, and every key of the 0.0.5 files the split has no place for.
+ pub struct Translated {
+@@ -346,10 +353,10 @@
+             // 0.0.5's fallback where none is written: a level off, an analog output at zero.
+             let unwritten = if section == "analog" { Value::Integer(0) } else { Value::Boolean(false) };
+             let fallback = output.get("fallback").cloned().unwrap_or(unwritten);
+-            // 0.0.5's analog fallback is in per-mille; the signal is in percent.
++            // 0.0.5's analog fallback is in per-mille of the range; the signal is a brightness.
+             let fallback = match (section, &fallback) {
+-                ("analog", Value::Integer(per_mille)) => Value::Float(*per_mille as f64 / PER_MILLE_PER_PERCENT),
+-                ("analog", Value::Float(per_mille)) => Value::Float(per_mille / PER_MILLE_PER_PERCENT),
++                ("analog", Value::Integer(per_mille)) => Value::Float(brightness_at(*per_mille as f64)),
++                ("analog", Value::Float(per_mille)) => Value::Float(brightness_at(*per_mille)),
+                 _ => fallback,
+             };
+             outputs.insert(name.clone(), fallback);
+@@ -568,7 +575,7 @@
+         let analog = analog.as_table().ok_or("an analog output is not a table")?;
+         let mut out = signal(name, analog, &wiring, &supervised, &mut dropped);
+         // 0.0.5 commands an analog output as a share of its terminal's range of counts. It
+-        // can bend that with a curve, which the split's scale cannot.
++        // can bend that with a curve of its own, which is not translated.
+         if let Some(curve) = analog.get("curve").filter(|curve| curve.as_str() != Some("linear")) {
+             return Err(format!("{name}: the curve {curve} has no translation"));
+         }
+@@ -580,7 +587,9 @@
+             return Err(format!("{name}: a range of counts that starts at {lowest} has no translation"));
+         }
+         out.insert("unit".into(), PERCENT.into());
+-        out.insert("scale".into(), scale(highest.into(), PERCENT_OF_THE_RANGE));
++        let points = [[0.0, BRIGHTNESS_AT_0_V], [highest.into(), BRIGHTNESS_AT_10_V]];
++        let points = Value::try_from(points).map_err(|error| error.to_string())?;
++        out.insert("scale".into(), Table::from_iter([("points".to_owned(), points)]).into());
+         signals.insert(name.clone(), out.into());
+     }
+ 
+--- a/crates/polymx-machine/tests/machine.rs	2026-12-30 19:05:51.291593852 +0100
++++ b/crates/polymx-machine/tests/machine.rs	2026-12-30 19:09:53.825273283 +0100
+@@ -12,7 +12,7 @@
+     AxisCommand, AxisRefusal, AxisState, BlockStatus, Limits, NotReached, Outcome, Quantity,
+     Reason, TargetId, TargetInfo, TargetKind, Value,
+ };
+-use ethercat_machine_file::Machine;
++use ethercat_machine_file::{Machine, StatedScale};
+ use ethercat_realtime::functions::utility::PROTECTION_BYPASSED;
+ use ethercat_realtime::{
+     AxisReading, Config, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, Refusal, Scale, SequenceIo, SimBus, SimDevice,
+@@ -307,7 +307,7 @@
+     let drive = &machine.device(sled.device).unwrap().config;
+ 
+     let per_mm = source("uu_per_mm");
+-    assert_eq!(sled.scale, Some(Scale::new(of_device(per_mm), "mm")));
++    assert_eq!(sled.scale, Some(StatedScale::Ratio(Scale::new(of_device(per_mm), "mm"))));
+     assert!(!drive.contains_key("uu_per_mm"));
+     let highest = |key: &str| Limits { min: None, max: Some(source(key) as f64 / per_mm as f64) };
+     assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
+@@ -378,7 +378,7 @@
+         // The drive counts downwards where the light goes up.
+         let per_revolution = of_device(-source("increments_per_revolution"));
+         let scale = Scale::ratio(per_revolution, count(source("um_per_revolution")), "um");
+-        assert_eq!(light.scale, Some(scale));
++        assert_eq!(light.scale, Some(StatedScale::Ratio(scale)));
+         let heights = Limits::between(source("min_above_home_um") as f64, source("max_above_home_um") as f64);
+         assert_eq!(light.limits_of(Quantity::Position), Some(heights));
+     }
+@@ -1250,9 +1250,9 @@
+         for (name, output) in source[section].as_table().unwrap() {
+             if output.get("supervised").and_then(toml::Value::as_bool) == Some(true) {
+                 let fallback = output.get("fallback").cloned().unwrap_or(unwritten.clone());
+-                // An analog output's is in per-mille there and in percent here.
++                // An analog output's is a share of its voltage there and a brightness here.
+                 let fallback = match fallback.as_integer() {
+-                    Some(per_mille) => toml::Value::Float(per_mille as f64 / 10.0),
++                    Some(per_mille) => toml::Value::Float(100.0 - 65.0 * per_mille as f64 / 1000.0),
+                     None => fallback,
+                 };
+                 supervised.push((name.clone(), fallback));
+@@ -1369,11 +1369,12 @@
+     sim: SimHandle,
+ }
+ 
+-/// The whole range of an analog output, in percent.
+-const FULL_SCALE_PERCENT: i32 = 100;
++/// The brightness of a light bar in percent at 0 V and at 10 V.
++const AT_0_V: f64 = 100.0;
++const AT_10_V: f64 = 35.0;
+ 
+ #[test]
+-fn an_analog_output_is_commanded_in_percent_of_its_terminals_whole_range_of_counts_with_decimals() {
++fn a_light_bar_is_commanded_as_a_brightness_which_falls_with_its_voltage() {
+     let source: toml::Table = read("machine.toml").parse().unwrap();
+     let model_at = |position: i64| {
+         let devices = source["subdevice"].as_array().unwrap();
+@@ -1391,30 +1392,24 @@
+         };
+         let described = &rig.port.description.targets[usize::from(rig.port.description.target(name).unwrap())];
+         assert_eq!((described.kind, described.writable), (TargetKind::Number, true), "{name}");
+-        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(0, FULL_SCALE_PERCENT)), "{name}");
++        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(AT_10_V, AT_0_V)), "{name}");
+         assert!(described.unit.is_some(), "{name}");
+ 
+-        let full = f64::from(FULL_SCALE_PERCENT);
+-        assert_eq!(rig.command(name, Value::Number(Some(full))), Some(Outcome::Applied), "{name}");
+-        rig.steps(2);
+-        assert_eq!(counts(&rig), highest, "{name}");
+-        // A share with decimals reaches the terminal as the nearest of its counts, and reads
+-        // back within half a count of what was set.
+-        let share = 37.5;
+-        assert_eq!(rig.command(name, Value::Number(Some(share))), Some(Outcome::Applied), "{name}");
+-        rig.steps(2);
+-        let nearest = (share / full * f64::from(highest)).round();
+-        assert_eq!(f64::from(counts(&rig)), nearest, "{name}");
+-        let Value::Number(Some(read_back)) = rig.reading(name).value else {
+-            panic!("{name} does not read as a number");
+-        };
+-        assert!((read_back - share).abs() <= full / f64::from(highest) / 2.0, "{name} reads back {read_back}");
+-        let beyond = rig.command(name, Value::Number(Some(full + 0.4)));
+-        assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)), "{name}");
++        // A quarter of the voltage, and its two ends.
++        for (brightness, share) in [(AT_10_V, 1.0), (83.75, 0.25), (AT_0_V, 0.0)] {
++            assert_eq!(rig.command(name, Value::Number(Some(brightness))), Some(Outcome::Applied), "{name}");
++            rig.steps(2);
++            assert_eq!(f64::from(counts(&rig)), (share * f64::from(highest)).round(), "{name}");
++            // It reads back within half a count of what was set.
++            let read_back = rig.reading(name).value.number().expect("it reads as a number");
++            let half_a_count = (AT_0_V - AT_10_V) / f64::from(highest) / 2.0;
++            assert!((read_back - brightness).abs() <= half_a_count, "{name} reads back {read_back}");
++        }
++        for beyond in [AT_0_V + 0.4, AT_10_V - 0.4] {
++            let refused = rig.command(name, Value::Number(Some(beyond)));
++            assert_eq!(refused, Some(Outcome::Rejected(Reason::OutOfRange)), "{name}: {beyond}");
++        }
+         assert_eq!(rig.command(name, Value::Digital(true)), Some(Outcome::Rejected(Reason::WrongValueKind)), "{name}");
+-        assert_eq!(rig.command(name, Value::Number(Some(0.0))), Some(Outcome::Applied), "{name}");
+-        rig.steps(2);
+-        assert_eq!(counts(&rig), 0, "{name}");
+     }
+ }
+ 

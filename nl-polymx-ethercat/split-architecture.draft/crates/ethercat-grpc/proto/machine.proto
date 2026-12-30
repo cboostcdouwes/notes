@@ -110,13 +110,9 @@ message Target {
 enum Kind {
   KIND_UNSPECIFIED = 0;
   KIND_DIGITAL = 1;
-  // A whole number, such as an analog terminal's counts.
   KIND_NUMBER = 2;
-  // A value with decimals in the target's unit: a measured quantity, or a device's number
-  // through its scale.
-  KIND_DECIMAL = 3;
-  KIND_AXIS = 4;
-  KIND_SAFETY_BLOCK = 5;
+  KIND_AXIS = 3;
+  KIND_SAFETY_BLOCK = 4;
 }
 
 enum AxisFeature {
@@ -169,14 +165,13 @@ message Value {
     AxisCommand axis_command = 3;
     // What is written reads back as close to what was set as its device resolves, so not
     // always as the same number.
-    Decimal decimal = 4;
+    Number number = 4;
     SafetyBlock safety_block = 5;
-    sint32 number = 6;
   }
 }
 
 // Absent while a sensor exchanges but has no measurement. A command gives it always.
-message Decimal {
+message Number {
   optional double value = 1;
 }
 
@@ -418,14 +413,14 @@ message RegisterRequest {
   uint32 device = 1;
   // The address of the first register.
   uint32 address = 2;
-  // How many bytes from there: 1, 2, 4 or 8.
+  // How many bytes from there, at most what fits in one frame.
   uint32 bytes = 3;
 }
 
 message RegisterWrite {
   uint32 device = 1;
   uint32 address = 2;
-  // 1, 2, 4 or 8 bytes, written from the address on.
+  // Written from the address on, at most what fits in one frame.
   bytes data = 3;
 }
 

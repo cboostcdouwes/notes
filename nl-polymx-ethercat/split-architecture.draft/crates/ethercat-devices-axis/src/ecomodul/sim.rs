@@ -30,7 +30,8 @@
 //!   clear: the manual gives the mode its setpoint object and nothing more;
 //! - a Quick Stop brakes on the profile deceleration in every mode;
 //! - a mode is taken in the exchange that requests it, and a change of mode discards the
-//!   Profile Position setpoint;
+//!   Profile Position setpoint. Not after a homing: the machine's module went on showing homing
+//!   mode with Homing Attained for 40 to 80 ms (2026-12-30), here for [`LEAVES_HOMING_AFTER`];
 //! - a homing run takes [`SimEcomodul::homing_periods`] exchanges at the switch speed and ends
 //!   at position 0; a failing run ends with the homing error bit after the same time;
 //! - the software position limits (0x607D) are stored but not enforced;
@@ -62,6 +63,8 @@ const ABORT_DEVICE_STATE: u32 = 0x0800_0022;
 
 /// The module's axis count, as the 2-axis variant reports it in 0x3000:00.
 const AXES: usize = 2;
+/// How long the module still shows homing mode, with its axis homed, once another is requested.
+pub const LEAVES_HOMING_AFTER: Duration = Duration::from_millis(80);
 /// Axis n's node ID, which the axis switch 0x3001 takes.
 pub const NODE_IDS: [u16; AXES] = [0x11, 0x12];
 /// Axis n's CiA-402 objects lie at 0x6000 + (n - 1) * 0x800, its PDOs at 0x1600/0x1A00 +
@@ -139,6 +142,8 @@ struct SimAxis {
     target_current: i16,
     requested_mode: i8,
     mode: i8,
+    /// How long another mode has been requested of an axis that shows it is homed.
+    leaving_homing: Duration,
     position: f64,
     /// In increments per second.
     velocity: f64,
@@ -168,6 +173,7 @@ impl SimAxis {
             target_current: 0,
             requested_mode: 0,
             mode: 0,
+            leaving_homing: Duration::ZERO,
             position: 0.0,
             velocity: 0.0,
             trajectory: None,
@@ -591,9 +597,16 @@ impl SimEcomodul {
         let controlword = axis.received;
         let rising = controlword & !axis.controlword;
         axis.controlword = controlword;
-        if matches!(axis.requested_mode, 1 | 3 | 4 | 6) && axis.mode != axis.requested_mode {
-            axis.mode = axis.requested_mode;
-            axis.trajectory = None;
+        let asks_for_another = matches!(axis.requested_mode, 1 | 3 | 4 | 6) && axis.mode != axis.requested_mode;
+        let shows_homed = axis.mode == 6 && axis.homing_attained;
+        if asks_for_another && shows_homed && axis.leaving_homing < LEAVES_HOMING_AFTER {
+            axis.leaving_homing += period;
+        } else {
+            axis.leaving_homing = Duration::ZERO;
+            if asks_for_another {
+                axis.mode = axis.requested_mode;
+                axis.trajectory = None;
+            }
         }
         power_transition(axis, controlword, rising, ramp, period);
         match axis.power {

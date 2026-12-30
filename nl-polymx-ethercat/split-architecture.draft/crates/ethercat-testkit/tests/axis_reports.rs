@@ -111,16 +111,16 @@ fn applied(rig: &mut Rig, command: AxisCommand) {
 #[test]
 fn a_measured_part_holds_no_amount_until_an_exchange_carried_one() {
     let mut rig = started();
-    assert_eq!(part(&rig, POSITION), Reading { value: Value::Decimal(None), fresh_at: None });
+    assert_eq!(part(&rig, POSITION), Reading { value: Value::Number(None), fresh_at: None });
     applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
-    assert_eq!(part(&rig, POSITION).value, Value::Decimal(Some(3.0)));
+    assert_eq!(part(&rig, POSITION).value, Value::Number(Some(3.0)));
 }
 
 #[test]
 fn a_move_by_a_distance_ends_that_far_from_where_the_axis_stood_when_it_was_given() {
     let mut rig = started();
     applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
-    assert_eq!(part(&rig, MOVE_END).value, Value::Decimal(Some(3.0)));
+    assert_eq!(part(&rig, MOVE_END).value, Value::Number(Some(3.0)));
 }
 
 #[test]

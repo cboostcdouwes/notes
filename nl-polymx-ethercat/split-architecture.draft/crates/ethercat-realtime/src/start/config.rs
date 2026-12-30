@@ -9,9 +9,8 @@
 use super::bind::{Binder, Signal};
 use crate::conversion::{Attached, AxisMode, Convertible};
 use crate::device::{DeviceSlot, Factory, Homing};
-use crate::cycle::io::{Axis, Input, Io, Limited, Output};
+use crate::cycle::io::{Axis, Input, Io, Limited, Output, StatedLimits};
 use crate::cycle::target::{AxisRecord, MOVE_SETTINGS, Owner, READ_PARTS, Target};
-use crate::conversion::{Conversion, Scale};
 use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
@@ -109,11 +108,11 @@ pub(crate) const WAKE_LATE_LONGEST: usize = 8;
 pub(crate) const EXCHANGE_TIME: usize = 9;
 pub(crate) const EXCHANGE_LONGEST: usize = 10;
 pub(crate) const IN_CONTROL: usize = 11;
-/// In the order of the indexes above: name, first value, unit.
+/// In the order of the indexes above: name, first value, and of a measurement its unit.
 const CYCLES_OWN: [(&str, Value, Option<&str>); bus_target::ALL.len()] = [
     (bus_target::EXCHANGE_FAILED, Value::Digital(false), None),
-    (bus_target::FAILED_EXCHANGES, Value::Number(0), None),
-    (bus_target::OVERRUNS, Value::Number(0), None),
+    (bus_target::FAILED_EXCHANGES, Value::whole(0), None),
+    (bus_target::OVERRUNS, Value::whole(0), None),
     a_time(bus_target::FUNCTIONS_TIME),
     a_time(bus_target::FUNCTIONS_LONGEST),
     a_time(bus_target::CYCLE_TIME),
@@ -131,7 +130,7 @@ const CONTROL_LOST_AFTER: Duration = Duration::from_millis(80);
 
 /// One of the cycle's own times: a measurement in microseconds.
 const fn a_time(name: &str) -> (&str, Value, Option<&str>) {
-    (name, Value::Decimal(Some(0.0)), Some("us"))
+    (name, Value::whole(0), Some("us"))
 }
 
 pub struct Config {
@@ -160,8 +159,12 @@ impl Config {
             errors.push("the period must be above 0".to_owned());
         }
         let cycles_own = CYCLES_OWN.iter().map(|(name, first, unit)| {
-            let info = TargetInfo::new(*name, TargetKind::of(first));
-            Target::new(TargetInfo { unit: unit.map(str::to_owned), ..info }, *first, Owner::Reading)
+            let info = TargetInfo {
+                unit: unit.map(str::to_owned),
+                measured: unit.is_some(),
+                ..TargetInfo::new(*name, TargetKind::of(first))
+            };
+            Target::new(info, *first, Owner::Reading)
         });
         Config {
             name: name.to_owned(),
@@ -284,14 +287,18 @@ impl Config {
         for part in &READ_PARTS {
             let first = part.reading(&nothing_read, None).value;
             let fault_codes = if part.name == axis_part::FAULT_CODE { fault_codes } else { &[] };
-            let info = described(part.name, TargetKind::of(&first));
-            self.add(TargetInfo { origin: Origin::Wired, fault_codes, ..info }, first);
+            let info = TargetInfo {
+                origin: Origin::Wired,
+                fault_codes,
+                measured: part.measured,
+                ..described(part.name, TargetKind::of(&first))
+            };
+            self.add(info, first);
         }
         for setting in &MOVE_SETTINGS {
-            // A value with decimals; it holds the drive's whole number, as any target holds its
-            // device's value.
-            let info = described(setting.name, TargetKind::Decimal);
-            self.add(TargetInfo { writable: true, ..info }, Value::Number(0));
+            // It holds the drive's whole number, as any target holds its device's value.
+            let info = described(setting.name, TargetKind::Number);
+            self.add(TargetInfo { writable: true, ..info }, Value::whole(0));
         }
     }
 
@@ -343,28 +350,16 @@ impl Config {
         Axis(self.resolve(name, Some((TargetKind::Axis, true))))
     }
 
-    pub fn number_input(&mut self, name: &str) -> Input<i32> {
-        let target = self.resolve(name, Some((TargetKind::Number, false)));
-        self.targets[usize::from(target)].has_whole_number_handle = true;
-        Input(target, PhantomData)
+    /// A number that is only read: a measurement, a device's count, or a part of an axis such as
+    /// its position.
+    pub fn number_input(&mut self, name: &str) -> Input<f64> {
+        Input(self.resolve(name, Some((TargetKind::Number, false))), PhantomData)
     }
 
-    pub fn number_output(&mut self, name: &str) -> Output<i32> {
-        let target = self.resolve(name, Some((TargetKind::Number, true)));
-        self.targets[usize::from(target)].has_whole_number_handle = true;
-        Output(target, PhantomData)
-    }
-
-    /// A value with decimals that is only read: a measurement, a device's number that has its
-    /// scale ([`Config::scale`]), or a part of an axis such as its position.
-    pub fn decimal_input(&mut self, name: &str) -> Input<f64> {
-        Input(self.resolve(name, Some((TargetKind::Decimal, false))), PhantomData)
-    }
-
-    /// A value with decimals that is written: a device's number that has its scale
-    /// ([`Config::scale`]), or the speed or the acceleration of an axis's moves.
-    pub fn decimal_output(&mut self, name: &str) -> Output<f64> {
-        Output(self.resolve(name, Some((TargetKind::Decimal, true))), PhantomData)
+    /// A number that is written: a device's count, which takes one with decimals only through a
+    /// conversion ([`Config::convert`]), or the speed or the acceleration of an axis's moves.
+    pub fn number_output(&mut self, name: &str) -> Output<f64> {
+        Output(self.resolve(name, Some((TargetKind::Number, true))), PhantomData)
     }
 
     /// Any target, to recognise it in a command.
@@ -393,43 +388,9 @@ impl Config {
 
     // -- conversions --
 
-    /// Gives a device's whole number its scale, which makes it a value with decimals in the
-    /// scale's unit ([`Config::decimal_input`], [`Config::decimal_output`]). The device keeps
-    /// its whole number; what is set is rounded to the nearest of them.
-    ///
-    /// The signal is named, not given by a handle: a whole number's handle of it would be left
-    /// on a signal that is none, so where one was given out before, the start reports it.
-    pub fn scale(&mut self, name: &str, scale: Scale) {
-        let Some(of) = self.targets.iter_mut().find(|target| target.info.name == name) else {
-            self.errors.push(format!("no target named {name}"));
-            return;
-        };
-        let kind = of.info.kind;
-        if kind != TargetKind::Number {
-            self.errors.push(format!(
-                "{name} is a {}: only a whole number gets a scale by its name",
-                kind.name()
-            ));
-            return;
-        }
-        if !of.is_of_a_device() {
-            self.errors.push(format!("{name}: only a device's signal takes a conversion"));
-            return;
-        }
-        if of.has_whole_number_handle {
-            self.errors.push(format!(
-                "{name}: it was taken as a whole number before it got its scale, which makes it a \
-                 value with decimals"
-            ));
-            return;
-        }
-        of.info.kind = TargetKind::Decimal;
-        of.convert(Conversion::Scale(scale));
-    }
-
-    /// Attaches a conversion to a device's signal: to a level one of the machine's own or
-    /// [`Inverted`](crate::Inverted), to a measurement or an axis its
-    /// [`Scale`](crate::Scale). From
+    /// Attaches a conversion to a device's signal: to a level [`Inverted`](crate::Inverted),
+    /// to a number a [`Scale`](crate::Scale) or [`Points`](crate::Points), to either one that
+    /// the machine writes itself ([`Conversion`](crate::Conversion)), and to an axis a scale. From
     /// then on every function block and every client reads and sets the signal converted, and
     /// its description shows the conversion's unit and limits; the signal's driver keeps the
     /// device's values.
@@ -475,53 +436,39 @@ impl Config {
     /// for a backstop of its own. A virtual signal that holds a number takes limits of its
     /// value ([`Quantity::Value`]); its first value has to be within them. Limits are
     /// in the signal's unit and may have decimals; a value is compared with them as it is.
-    pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: Limits) {
-        self.state_limits(handle.target(), quantity, limits);
-    }
-
-    /// States the limits of the value of a written number by the signal's name, whole or with
-    /// decimals, as [`limit`](Self::limit) does. It gives out no handle, so a device's whole
-    /// number can still get its scale afterwards; the limits are then in the scale's unit.
-    pub fn limit_value(&mut self, name: &str, limits: Limits) {
-        let target = self.resolve(name, None);
-        let info = &self.targets[usize::from(target)].info;
-        let named = info.name == name;
-        let a_number = matches!(info.kind, TargetKind::Number | TargetKind::Decimal);
-        if named && !(a_number && info.writable) {
-            self.errors.push(format!("{name}: only a written number has limits of its value to state"));
-            return;
-        }
-        if named {
-            self.state_limits(target, Quantity::Value, limits);
-        }
-    }
-
-    fn state_limits(&mut self, target: TargetId, quantity: Quantity, limits: Limits) {
-        let of = &mut self.targets[usize::from(target)];
+    ///
+    /// A virtual signal through which a position or a speed of an axis is given takes the
+    /// limits of that axis ([`Axis::limits_of`]), of several axes too: it is held to all of
+    /// them. Its first value is not, since nobody gave it.
+    pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: impl Into<StatedLimits>) {
+        let stated = limits.into();
+        let of = &mut self.targets[usize::from(handle.target())];
         let name = &of.info.name;
         if !of.is_of_a_device() && quantity != Quantity::Value {
             self.errors
                 .push(format!("{name}: a virtual signal has limits of its value only"));
             return;
         }
-        if of.stated.iter().any(|(what, _)| *what == quantity) {
-            self.errors
-                .push(format!("{name}: limits of its {quantity:?} are stated twice"));
-            return;
+        match stated {
+            StatedLimits::OfAnAxis(..) if of.is_of_a_device() => {
+                self.errors
+                    .push(format!("{name}: only a virtual signal is held to the limits of an axis"));
+                return;
+            }
+            StatedLimits::OfAnAxis(..) => {}
+            StatedLimits::These(_) if of.stated_in_numbers().iter().any(|(what, _)| *what == quantity) => {
+                self.errors
+                    .push(format!("{name}: limits of its {quantity:?} are stated twice"));
+                return;
+            }
+            StatedLimits::These(Limits { min, max }) => {
+                if [min, max].into_iter().flatten().any(|bound| !bound.is_finite()) {
+                    self.errors.push(format!("{name}: a limit of its {quantity:?} is no finite number"));
+                    return;
+                }
+            }
         }
-        if [limits.min, limits.max].into_iter().flatten().any(|bound| !bound.is_finite()) {
-            self.errors.push(format!("{name}: a limit of its {quantity:?} is no finite number"));
-            return;
-        }
-        of.stated.push((quantity, limits));
-    }
-
-    /// Holds a virtual signal's value to the limits of one quantity of an axis, as they are
-    /// when the machine starts: for a signal through which a position or a speed of that axis
-    /// is given. What is written to it is held to them; the value it starts with is not, since
-    /// nobody gave it.
-    pub fn limit_as<H: Limited>(&mut self, signal: H, axis: Axis, quantity: Quantity) {
-        self.targets[usize::from(signal.target())].limited_as.push((axis.id(), quantity));
+        of.stated.push((quantity, stated));
     }
 
     // -- function blocks --

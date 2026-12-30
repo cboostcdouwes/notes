@@ -718,7 +718,7 @@ async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_cli
     served.lift_is(light_lift::State::Idle).await;
     assert_eq!(served.lift_state().await.position_um, Some(3000));
     let second = format!("{}.{}", LIGHTS[1], axis_part::POSITION);
-    assert_eq!(served.reads(&second), Value::Decimal(Some((3000 + offset) as f64)));
+    assert_eq!(served.reads(&second), Value::Number(Some((3000 + offset) as f64)));
 
     served.lift().disable(session.request(light_lift::Empty {})).await.unwrap();
     served.lift_is(light_lift::State::Disabled).await;
@@ -910,6 +910,15 @@ async fn every_device_of_the_ring_is_listed_and_the_sleds_drive_has_its_objects_
         assert_eq!(has_objects, device.position == drive.position, "{}", device.name);
         assert!(device.sections.iter().any(|section| section == "ethercat.al"), "{}", device.name);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_device_the_distance_sensors_are_on_is_listed_as_measuring_a_distance() {
+    let served = served().await;
+    let devices = served.diagnostics().list_devices(diagnostics::Empty {}).await.unwrap().into_inner().devices;
+    let measures = |device: &&diagnostics::Device| device.capabilities.iter().any(|has| has == "distance_measurement");
+    let measuring: Vec<u32> = devices.iter().filter(measures).map(|device| device.position).collect();
+    assert_eq!(measuring, [u32::from(device_of(&served.file, &distance(0)))]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

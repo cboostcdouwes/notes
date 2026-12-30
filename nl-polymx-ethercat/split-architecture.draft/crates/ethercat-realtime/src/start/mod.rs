@@ -11,8 +11,8 @@ pub(crate) mod set_up_log;
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 use crate::cycle::Cycle;
-use crate::conversion::{AxisMode, AxisScale, Conversion};
-use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN};
+use crate::conversion::{AxisMode, AxisScale, SignalConversion, device_limits, shown_limits, whole_for_device};
+use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
 use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target};
 use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
@@ -219,8 +219,11 @@ fn settled(mut config: Config) -> Result<Config, StartError> {
         if targets[index].is_of_a_device() {
             continue;
         }
-        let limited_as = targets[index].limited_as.iter();
-        let of_axes = limited_as.map(|(axis, quantity)| targets[usize::from(*axis)].limits_of(*quantity));
+        let stated = targets[index].stated.iter();
+        let of_axes = stated.filter_map(|(_, stated)| match stated {
+            StatedLimits::OfAnAxis(axis, quantity) => Some(targets[usize::from(axis.id())].limits_of(*quantity)),
+            StatedLimits::These(_) => None,
+        });
         let of_axes: Vec<Limits> = of_axes.collect();
         errors.extend(settle_without_a_device(&mut targets[index], &of_axes));
     }
@@ -271,18 +274,23 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
     }
 
     let declared = std::mem::take(&mut target.info.limits);
+    let stated = target.stated_in_numbers();
     let (shown, of_device) = match (scale, &target.conversion) {
-        (Some(scale), _) => (scale.shown_limits(&declared), scale.device_limits(&target.stated)),
+        (Some(scale), _) => (scale.shown_limits(&declared), scale.device_limits(&stated)),
         (None, Some(conversion)) => {
-            (conversion.shown_limits(&declared), conversion.device_limits(&target.stated))
+            (conversion.shown_limits(&declared), conversion.device_limits(&stated))
         }
-        (None, None) => (declared.clone(), target.stated.clone()),
+        (None, None) => (declared.clone(), stated.clone()),
     };
-    target.info.limits = narrowed(&shown, &target.stated);
+    target.info.limits = narrowed(&shown, &stated);
     target.device_limits = narrowed(&declared, &of_device);
     let mut limits = target.info.limits.iter().chain(&target.device_limits);
     if let Some((quantity, _)) = limits.find(|(_, limits)| limits.is_empty()) {
         problems.push(format!("the limits of its {quantity:?} leave no value"));
+    }
+    let mut limits = target.info.limits.iter().chain(&target.device_limits);
+    if limits.any(|(_, Limits { min, max })| [min, max].into_iter().flatten().any(|bound| bound.is_nan())) {
+        problems.push("its conversion makes no number of a limit".to_owned());
     }
 
     let read_level = target.info.kind == TargetKind::Digital && !target.info.writable;
@@ -315,22 +323,18 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
     problems
 }
 
-/// Settles the limits of a target no device has: those the machine states for its value, and
-/// those `of_axes` that it is held to as well ([`Config::limit_as`]). Gives what stands against
-/// it.
+/// Settles the limits of a target no device has: those the machine states for its value in
+/// numbers, and those `of_axes` that it states as well. Gives what stands against it.
 fn settle_without_a_device(target: &mut Target, of_axes: &[Limits]) -> Option<String> {
-    let stated: Vec<Limits> = target.stated.iter().map(|(_, limits)| *limits).collect();
+    let stated = target.stated_in_numbers();
     if stated.is_empty() && of_axes.is_empty() {
         return None;
     }
     // A first value is checked against what the machine stated for the signal itself.
-    let first_within = stated.into_iter().fold(Limits::UNBOUNDED, Limits::within);
+    let first_within = stated.into_iter().fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(limits));
     let limits = of_axes.iter().copied().fold(first_within, Limits::within);
-    let first_is_within = match target.reading.value {
-        Value::Number(first) => first_within.contains(first.into()),
-        Value::Decimal(Some(first)) => first_within.contains(first),
-        _ => true,
-    };
+    let first = target.reading.value.number().ok();
+    let first_is_within = first.is_none_or(|first| first_within.contains(first));
     target.info.limits = vec![(Quantity::Value, limits)];
     // An axis's setting gets its first value with the axis's limits.
     let is_setting = target.info.part_of.is_some();
@@ -365,7 +369,7 @@ fn settle_parts(axis: &Target, scale: &AxisScale, parts: &mut [Target]) -> Vec<S
     for (target, setting) in settings.iter_mut().zip(&MOVE_SETTINGS) {
         target.info.unit = setting.unit.on(&axis.info);
         target.info.writable = takes_moves;
-        let conversion = Conversion::Scale(scale.clone());
+        let conversion = SignalConversion::Number(Box::new(scale.clone()));
         if !takes_moves {
             target.conversion = Some(conversion);
             continue;
@@ -373,19 +377,15 @@ fn settle_parts(axis: &Target, scale: &AxisScale, parts: &mut [Target]) -> Vec<S
         let of_axis = axis.limits_of(setting.quantity);
         // The drive's number of a setting has 32 bits with a sign, and 0 is none: the lowest
         // a setting takes is one of the drive's units.
-        let of_the_drive = scale.shown_limits(Limits::between(1, i32::MAX));
+        let of_the_drive = shown_limits(&scale, Limits::between(1, i32::MAX));
         let limits = of_axis.within(of_the_drive).within(target.limits_of(Quantity::Value));
-        let mut problem = |problem| problems.push(format!("{}: {problem}", target.info.name));
         if limits.is_empty() {
-            problem("its limits leave no value");
+            problems.push(format!("{}: its limits leave no value", target.info.name));
         }
         let first = of_axis.max.and(limits.max).unwrap_or(0.0);
-        match conversion.to_device(Value::Decimal(Some(first))) {
-            Ok(first) => target.reading.value = first,
-            Err(_) => problem("its first value is beyond what the drive's numbers hold"),
-        }
+        target.reading.value = conversion.to_device(Value::Number(Some(first)));
         target.info.limits = vec![(Quantity::Value, limits)];
-        target.device_limits = vec![(Quantity::Value, scale.device_limits(limits))];
+        target.device_limits = vec![(Quantity::Value, device_limits(&scale, limits))];
         target.conversion = Some(conversion);
     }
     problems
@@ -423,7 +423,7 @@ fn problems_of_the_limit(limit: Duration, period: Duration) -> Vec<String> {
 /// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.
 /// `None` where the drive's number cannot hold it.
 fn converted(scale: &AxisScale, amount: f64) -> Option<u32> {
-    let device = scale.scale().magnitude().decimal_to_device(amount);
+    let device = whole_for_device(&scale.scale().magnitude(), amount);
     (0.0..=f64::from(u32::MAX)).contains(&device).then_some(device as u32)
 }
 

@@ -41,7 +41,7 @@ fn started(config: Config) -> Rig {
 fn lit() -> Rig {
     let mut rig = started(clamp());
     applied(&mut rig, "Lamp", ON);
-    applied(&mut rig, "Light", Value::Number(1000));
+    applied(&mut rig, "Light", Value::whole(1000));
     rig
 }
 
@@ -179,9 +179,9 @@ fn after_a_set_up_every_output_is_at_its_start_value_until_its_next_command() {
         rig.step();
         // Also the light's, whose terminal kept its supply.
         assert_eq!((rig.sim.outputs(EL2008), rig.sim.outputs(EL4002)), (vec![0], vec![0; 4]));
-        assert_eq!((rig.reading("Lamp").value, rig.reading("Light").value), (OFF, Value::Number(0)));
+        assert_eq!((rig.reading("Lamp").value, rig.reading("Light").value), (OFF, Value::whole(0)));
     }
-    applied(&mut rig, "Light", Value::Number(7));
+    applied(&mut rig, "Light", Value::whole(7));
     assert_ne!(rig.sim.outputs(EL4002), [0; 4]);
 }
 
@@ -191,7 +191,7 @@ fn what_a_function_set_while_control_was_lost_is_as_shown_after_the_set_up() {
     let (once, always) = (config.output("Lamp"), config.number_output("Light"));
     let set_once = config.virtual_signal("SetOnce", false).client_writable();
     config.on_cycle("Sets", move |io| {
-        io.set(always, 7).unwrap();
+        io.set(always, 7.0).unwrap();
         if io.read(set_once) {
             io.set(once, true);
             io.set(set_once, false);
@@ -205,7 +205,7 @@ fn what_a_function_set_while_control_was_lost_is_as_shown_after_the_set_up() {
     until_in_control(&mut rig);
     rig.step();
     assert_eq!((rig.reading("Lamp").value, rig.sim.outputs(EL2008)), (OFF, vec![0]));
-    assert_eq!(rig.reading("Light").value, Value::Number(7));
+    assert_eq!(rig.reading("Light").value, Value::whole(7));
     assert_ne!(rig.sim.outputs(EL4002), [0; 4]);
 }
 
@@ -214,10 +214,10 @@ fn what_a_client_wrote_to_a_virtual_signal_lives_through_a_set_up() {
     let mut config = clamp();
     let _note = config.virtual_signal("Note", 0).client_writable();
     let mut rig = started(config);
-    applied(&mut rig, "Note", Value::Number(7));
+    applied(&mut rig, "Note", Value::whole(7));
     loses_its_supply(&mut rig, EL2008);
     until_in_control(&mut rig);
-    assert_eq!(rig.reading("Note").value, Value::Number(7));
+    assert_eq!(rig.reading("Note").value, Value::whole(7));
 }
 
 #[test]
@@ -246,7 +246,7 @@ fn a_set_up_that_fails_is_tried_again_until_it_succeeds_and_the_server_serves_me
         for note in 1..10 {
             rig.steps(SET_UP_WITHIN);
             assert!(!in_control(&rig), "{step:?}");
-            applied(&mut rig, "Note", Value::Number(note));
+            applied(&mut rig, "Note", Value::whole(note));
             let refused = rig.send("Lamp", ON);
             rig.step();
             assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(MISSING)));
@@ -319,16 +319,16 @@ fn the_cycle_goes_on_while_the_ring_is_set_up() {
     let counted = config.virtual_signal("Counted", 0).read_only();
     config.on_cycle("Counts", move |io| io.set(counted, io.read(counted) + 1).unwrap());
     let mut rig = about_to_be_set_up(config);
-    let Value::Number(before) = rig.reading("Counted").value else { panic!("a number") };
+    let before = rig.reading("Counted").value.counts().unwrap();
     let long = 5 * SET_UP_WITHIN;
-    let note = rig.send("Note", Value::Number(7));
+    let note = rig.send("Note", Value::whole(7));
     let refused = rig.send("Lamp", ON);
     for _ in 0..long {
         rig.step_with_the_mailbox_busy();
     }
     assert_eq!(rig.outcome(note), Some(Outcome::Applied));
     assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(MISSING)));
-    assert_eq!(rig.reading("Counted").value, Value::Number(before + long as i32));
+    assert_eq!(rig.reading("Counted").value, Value::whole(before + long as i32));
     until_in_control(&mut rig);
 }
 

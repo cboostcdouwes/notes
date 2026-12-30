@@ -35,6 +35,8 @@ function measured(number, decimals = Number.isInteger(number) ? 0 : decimalsFor(
   number += 0;
   return grouped(number.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
 }
+/** A number as it was typed, with every decimal: a target of whole numbers refuses it for them. */
+const typed = (number) => (Number.isInteger(number) ? whole(number) : String(number));
 const words = (name) => String(name).replace(/_/g, ' ');
 
 /** Sets an element's text where it is another one: a text set anew is laid out anew. */
@@ -237,12 +239,7 @@ function buildRate() {
 const isReadLevel = (target) => target.kind === 'digital' && !target.writable;
 const isWrittenLevel = (target) => target.kind === 'digital' && target.writable;
 const isCondition = (target) => isReadLevel(target) && target.virtual && target.device !== null;
-/** A target a number is written to: a whole one, or a value with decimals. */
-const takesANumber = (target) => target.writable && ['number', 'decimal'].includes(target.kind);
-/** A number as the target takes it over the interface. */
-const numberFor = (target, number) => (target.kind === 'decimal' ? { decimal: number } : { number });
-/** A number as it is said of the target: a value with decimals with as many as the page shows of a reading. */
-const saidOf = (target, number) => (target.kind === 'decimal' ? measured(number) : whole(number));
+const takesANumber = (target) => target.writable && target.kind === 'number';
 const raised = (target) => isCondition(target) && levelOf(target.name) === true;
 
 // ---- giving commands ----
@@ -520,15 +517,13 @@ function valueText(target) {
   if (!known(target.name)) return null;
   if ('digital' in value) return [value.digital ? 'on' : 'off', null];
   if ('number' in value) {
+    if (value.number === null) return ['none', null];
     const meaning = target.codes.find((code) => code.code === value.number);
-    return [whole(value.number), meaning ? null : unitWords(target.unit), meaning?.text];
-  }
-  if ('decimal' in value) {
-    if (value.decimal === null) return ['none', null];
+    if (meaning) return [whole(value.number), null, meaning.text];
     // As many decimals from one reading to the next, for the largest the target can be or was.
-    target.hasFractions ||= !Number.isInteger(value.decimal);
-    target.largest = Math.max(target.largest ?? Math.max(0, ...endsOf(target).map(Math.abs)), Math.abs(value.decimal));
-    return [measured(value.decimal, target.hasFractions ? decimalsFor(target.largest) : 0), unitWords(target.unit)];
+    target.hasFractions ||= !Number.isInteger(value.number);
+    target.largest = Math.max(target.largest ?? Math.max(0, ...endsOf(target).map(Math.abs)), Math.abs(value.number));
+    return [measured(value.number, target.hasFractions ? decimalsFor(target.largest) : 0), unitWords(target.unit)];
   }
   if ('axis' in value) return [words(value.axis), null];
   if ('safety_block' in value) return [blockState(value.safety_block), null];
@@ -554,7 +549,8 @@ function endsOf(target) {
 /** How many characters a reading of the target takes at most; 0 where its limits do not say. */
 function charactersOf(target) {
   const ends = endsOf(target);
-  const decimals = target.kind === 'decimal' ? decimalsFor(Math.max(0, ...ends.map(Math.abs))) : 0;
+  // A device's own count has no unit, and no decimals.
+  const decimals = target.unit ? decimalsFor(Math.max(0, ...ends.map(Math.abs))) : 0;
   return Math.max(0, ...ends.map((end) => measured(end, decimals).length));
 }
 
@@ -635,10 +631,10 @@ function limitsHint(limits) {
   return `${low} … ${high}`;
 }
 
-/** A field for a number: a whole one, or with `decimals` a value with decimals. */
-function numberField(limits, label, decimals = false) {
+/** A field for a number. Whether its target takes whole ones only the description does not say: the machine refuses another. */
+function numberField(limits, label) {
   return el('input', {
-    class: 'num', type: 'number', step: decimals ? 'any' : 1, inputmode: decimals ? 'decimal' : 'numeric', 'aria-label': label,
+    class: 'num', type: 'number', step: 'any', inputmode: 'decimal', 'aria-label': label,
     min: limits?.min ?? undefined, max: limits?.max ?? undefined, disabled: !panel.description.may_command,
   });
 }
@@ -648,11 +644,10 @@ function notSendable(field) {
   if (field.value === '') return field.validity.badInput ? 'that is not a number' : 'type a number first';
   const number = Number(field.value);
   if (!Number.isFinite(number)) return 'that is not a number';
-  if (field.step !== 'any' && !Number.isInteger(number)) return 'a whole number is needed';
   const low = field.min === '' ? null : Number(field.min);
   const high = field.max === '' ? null : Number(field.max);
   if ((low !== null && number < low) || (high !== null && number > high)) {
-    return `${measured(number)} is outside ${limitsHint({ min: low, max: high })}`;
+    return `${typed(number)} is outside ${limitsHint({ min: low, max: high })}`;
   }
   return null;
 }
@@ -842,9 +837,9 @@ function controlFor(scoped, target, feedback, under = []) {
   }
   if (takesANumber(target)) {
     const limits = target.limits.value;
-    const field = numberField(limits, `A value for ${target.name}`, target.kind === 'decimal');
+    const field = numberField(limits, `A value for ${target.name}`);
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    giving(field, set, feedback, (number) => give([{ target: target.name, value: numberFor(target, number) }], feedback, `${target.name} ← ${saidOf(target, number)}`));
+    giving(field, set, feedback, (number) => give([{ target: target.name, value: { number } }], feedback, `${target.name} ← ${typed(number)}`));
     field.placeholder = 'a new value';
     const range = limitsHint(limits);
     under.push(el('div', { class: 'w-sub' }, field, set, range && el('span', { class: 'hint', text: `within ${range}${target.unit ? ` ${target.unit}` : ''}` })));
@@ -937,12 +932,12 @@ function axisWidget(scoped, axis) {
     }
     gaveUp.hidden = !(now === 'error' && endsError() === 'home');
     if (bar) {
-      const where = known(position.name) ? valueOf(position.name).decimal : null;
+      const where = known(position.name) ? valueOf(position.name).number : null;
       at.hidden = where === null;
       fill.hidden = where === null;
       if (where !== null) { at.style.left = along(where); fill.style.width = along(where); }
       const moveEnd = the('move_end');
-      const to = moveEnd && known(moveEnd.name) ? valueOf(moveEnd.name).decimal : null;
+      const to = moveEnd && known(moveEnd.name) ? valueOf(moveEnd.name).number : null;
       end.hidden = to === null;
       if (to !== null) end.style.left = along(to);
     }
@@ -953,7 +948,7 @@ function axisWidget(scoped, axis) {
       position && readout(scoped, 'position', position), the('speed') && readout(scoped, 'speed', the('speed')),
       the('torque') && readout(scoped, 'torque', the('torque'))));
 
-  const to = numberField(travel, `A position for ${axis.name}`, true);
+  const to = numberField(travel, `A position for ${axis.name}`);
   to.placeholder = limitsHint(travel) ?? 'position';
   const go = el('button', { class: 'btn primary', type: 'button', text: 'Move to', disabled: !may });
   giving(to, go, feedback, (number) => moveTo(axis, number, feedback));
@@ -972,7 +967,7 @@ function axisWidget(scoped, axis) {
   // A step is a move to a position the page works out, since an axis need not take a move by
   // a distance: that far from where the axis's move ends, or from where the axis stands where
   // it has no such end.
-  const measuredNow = (target) => (target && known(target.name) ? valueOf(target.name).decimal : null);
+  const measuredNow = (target) => (target && known(target.name) ? valueOf(target.name).number : null);
   const by = (sign) => el('button', {
     class: 'btn', type: 'button', text: sign > 0 ? '+ step' : '− step', disabled: !may,
     onclick: () => {
@@ -986,16 +981,16 @@ function axisWidget(scoped, axis) {
   const setting = (key, label) => {
     const target = the(key);
     if (!target) return null;
-    const field = numberField(target.limits.value, `${label} of ${axis.name}`, target.kind === 'decimal');
+    const field = numberField(target.limits.value, `${label} of ${axis.name}`);
     field.classList.add('narrow');
     field.placeholder = 'new';
     field.title = limitsHint(target.limits.value) ? `within ${limitsHint(target.limits.value)}` : '';
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    giving(field, set, feedback, (number) => give([{ target: target.name, value: numberFor(target, number) }], feedback, `${target.name} ← ${saidOf(target, number)}`));
+    giving(field, set, feedback, (number) => give([{ target: target.name, value: { number } }], feedback, `${target.name} ← ${typed(number)}`));
     return el('div', { class: 'row setting' }, el('label', { text: label }), liveValue(scoped, target), field, set);
   };
   const following = (key, label, limits) => {
-    const field = numberField(null, `${label} for ${axis.name} to follow`, true);
+    const field = numberField(null, `${label} for ${axis.name} to follow`);
     field.placeholder = limits?.max ? `± ${measured(limits.max)}` : label;
     const follow = el('button', { class: 'btn small', type: 'button', text: `Follow ${label}`, disabled: !may });
     giving(field, follow, feedback, (number) => give([{ target: axis.name, value: { axis_command: { [key]: number } } }], feedback, `${axis.name} ← follow ${label} ${measured(number)}`));
@@ -1216,7 +1211,7 @@ function buildTop() {
   // cycle's times only the longest a period took is here, beside the period; the list has all.
   for (const target of panel.targets.values()) {
     if (!target.name.startsWith(names.prefix) || target === inControl || target.whole) continue;
-    if (target.kind === 'decimal' && target.name !== names.cycle_longest) continue;
+    if (target.unit === 'us' && target.name !== names.cycle_longest) continue;
     const label = el('span', { text: words(target.name.slice(names.prefix.length)) });
     const isLevel = target.kind === 'digital';
     const value = isLevel ? lamp(scopes.top, target) : el('b');
@@ -1228,7 +1223,7 @@ function buildTop() {
       }
       const text = known(target.name) ? valueText(target) : null;
       sayReading(value, text ? [text[0], text[1]].filter(Boolean).join(' ') : '—');
-      const number = valueOf(target.name)?.number ?? valueOf(target.name)?.decimal ?? 0;
+      const number = valueOf(target.name)?.number ?? 0;
       const marked = target.unit === 'us' ? number > description.period_us / 2 : !target.unit && number !== 0;
       made.dataset.level = text && marked ? 'attention' : '';
     });
@@ -1517,7 +1512,7 @@ function bindShape(shape, target) {
   const base = shape.getAttribute('transform') ?? '';
   const where = () => {
     const read = mover && known(mover.name) ? valueOf(mover.name) : null;
-    return read?.decimal ?? read?.number ?? null;
+    return read?.number ?? null;
   };
   const placedAt = (at) => {
     const along = Math.min(1, Math.max(0, (at - range.min) / (range.max - range.min)));

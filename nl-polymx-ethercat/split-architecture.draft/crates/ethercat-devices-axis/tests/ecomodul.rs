@@ -2,7 +2,7 @@
 //! moving, stops, faults, machine file errors and a bus failure.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, SimEcomodul};
+use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
 use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, Value,
@@ -167,7 +167,7 @@ fn move_to(position: i32) -> AxisCommand {
 /// Writes one of an axis's two settings.
 fn set(rig: &mut Rig, axis: usize, part: &str, number: u32) -> Option<Outcome> {
     let setting = format!("{}.{part}", LIGHT[axis - 1]);
-    rig.command(&setting, Value::Decimal(Some(number.into())))
+    rig.command(&setting, Value::Number(Some(number.into())))
 }
 
 fn enable(rig: &mut Rig, number: usize) {
@@ -520,6 +520,20 @@ fn both_axes_home_and_move_independently() {
     assert_eq!(axis(&rig, 1).position, 30_000);
     assert_eq!(axis(&rig, 2).position, 50_000);
     assert_eq!(module(&rig, |m| m.position(2)), 50_000);
+}
+
+#[test]
+fn a_move_given_while_the_module_still_shows_the_homing_is_taken() {
+    let mut rig = started(|_| ());
+    enable(&mut rig, 1);
+    home(&mut rig, 1);
+    let id = rig.send(LIGHT[0], Value::AxisCommand(move_to(30_000)));
+    let homed_at = module(&rig, |m| m.position(1));
+    rig.steps(periods_of(&rig, LEAVES_HOMING_AFTER));
+    assert_eq!(module(&rig, |m| m.position(1)), homed_at, "the module left homing mode early");
+    rig.step_until("the move ends", 500, |rig| axis(rig, 1).state == AxisState::Idle);
+    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+    assert_eq!(axis(&rig, 1).position, 30_000);
 }
 
 #[test]
@@ -1270,10 +1284,10 @@ fn with_move_profile() -> Rig {
 /// client does: in one group. Its ramp makes the axis brake over many periods, so a hold
 /// shortly before the change stands past it.
 fn with_one_speed_change(rig: &mut Rig) -> Option<Outcome> {
-    let number = |number: u32| Value::Decimal(Some(number.into()));
-    rig.send(&format!("{PROFILE}.at_1"), Value::Decimal(Some(CHANGE_AT.into())));
+    let number = |number: u32| Value::Number(Some(number.into()));
+    rig.send(&format!("{PROFILE}.at_1"), Value::Number(Some(CHANGE_AT.into())));
     rig.send(&format!("{PROFILE}.speed_1"), number(FAST));
-    rig.send(&format!("{PROFILE}.count"), Value::Number(1));
+    rig.send(&format!("{PROFILE}.count"), Value::whole(1));
     rig.send(&format!("{}.{MOVE_SPEED}", LIGHT[0]), number(SLOW));
     rig.send(&format!("{}.{MOVE_ACCELERATION}", LIGHT[0]), number(20_000));
     command(rig, 1, move_to(60_000))

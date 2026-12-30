@@ -5,11 +5,14 @@ use super::diagnostics::ReadDevices;
 use super::homing::HomedAxis;
 use super::safety::SafetyController;
 use super::sessions::{Place, Sessions};
+use super::signal::FULL_SCALE_PER_MILLE;
 use super::supervision_stub::CREDITED_OUTPUTS;
 use crate::light_lift::second_light_higher_by;
 use crate::{LIGHT_LIFT, LIGHTS, SLED, SLED_PROFILE};
-use ethercat_frontend::Clients;
-use ethercat_machine_file::Machine;
+use ethercat_frontend::{Clients, fault_code};
+use ethercat_devices_beckhoff::Terminals;
+use ethercat_machine_file::{Machine, StatedScale};
+use ethercat_realtime::Conversion;
 use ethercat_port::axis_part;
 use ethercat_port::{AxisState, Description, Reading, TargetId, TargetKind, Value};
 use ethercat_realtime::functions::utility::MOVE_PROFILE_CHANGES;
@@ -35,6 +38,25 @@ pub(super) struct Signal {
     pub interlocked_with: Vec<String>,
     /// A session that commands it is credited with it.
     pub credited: bool,
+    /// Of an output used per mille.
+    pub range: Option<CountRange>,
+}
+
+/// An analog output as 0.0.5 commands it: in per mille of the highest count its terminal takes,
+/// whatever unit the machine file gives the signal.
+pub(super) struct CountRange {
+    scale: StatedScale,
+    highest: f64,
+}
+
+impl CountRange {
+    pub fn per_mille_of(&self, value: f64) -> f64 {
+        self.scale.to_device(value) / self.highest * f64::from(FULL_SCALE_PER_MILLE)
+    }
+
+    pub fn value_at(&self, per_mille: i32) -> f64 {
+        self.scale.from_device(f64::from(per_mille) / f64::from(FULL_SCALE_PER_MILLE) * self.highest)
+    }
 }
 
 pub(super) struct Sled {
@@ -102,10 +124,14 @@ fn signals(machine: &Description, file: &Machine) -> BTreeMap<String, Signal> {
     let of = |signal: &ethercat_machine_file::Signal| {
         let target = machine.target(&signal.name)?;
         let info = &machine.targets[usize::from(target)];
-        let used_as = match (info.kind, info.writable) {
-            (TargetKind::Digital, false) => SignalUse::Input,
-            (TargetKind::Digital, true) => SignalUse::Output,
-            (TargetKind::Decimal, true) => SignalUse::PerMille,
+        let count_range = || {
+            let (_, highest) = Terminals::count_range(&file.device(signal.device)?.model)?;
+            Some(CountRange { scale: signal.scale.clone()?, highest: highest.into() })
+        };
+        let (used_as, range) = match (info.kind, info.writable) {
+            (TargetKind::Digital, false) => (SignalUse::Input, None),
+            (TargetKind::Digital, true) => (SignalUse::Output, None),
+            (TargetKind::Number, true) => (SignalUse::PerMille, Some(count_range()?)),
             _ => return None,
         };
         let channel = signal.config.get("channel")?.as_integer()?;
@@ -116,6 +142,7 @@ fn signals(machine: &Description, file: &Machine) -> BTreeMap<String, Signal> {
             group: signal.group.clone().unwrap_or_default(),
             interlocked_with: interlocked_with(file, &signal.name),
             credited: CREDITED_OUTPUTS.contains(&signal.name.as_str()),
+            range,
         };
         Some((signal.name.clone(), of_005))
     };
@@ -199,17 +226,11 @@ pub(super) fn level(reading: &Reading) -> bool {
 }
 
 pub(super) fn measured(reading: &Reading) -> Option<f64> {
-    match reading.value {
-        Value::Decimal(amount) => amount,
-        _ => None,
-    }
+    reading.value.number().ok()
 }
 
 pub(super) fn number(reading: &Reading) -> i32 {
-    match reading.value {
-        Value::Number(number) => number,
-        _ => 0,
-    }
+    reading.value.counts().unwrap_or(0)
 }
 
 /// An axis nobody can read is in error.
@@ -222,7 +243,64 @@ pub(super) fn axis_state(reading: &Reading) -> AxisState {
 
 /// The code an axis's `fault_code` part reads, where it is in a fault, with the drive's text.
 pub(super) fn fault(machine: &Description, part: TargetId, reading: &Reading) -> Option<(u32, String)> {
-    let code = u32::try_from(number(reading)).ok().filter(|code| *code != 0)?;
+    let code = fault_code(reading.value)?;
     let text = machine.targets[usize::from(part)].fault(code);
     Some((code, text.map_or_else(|| format!("unknown drive alarm 0x{code:04X}"), str::to_owned)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ethercat_port::TargetInfo;
+    use std::time::Duration;
+
+    fn machine(target: TargetInfo) -> Description {
+        Description {
+            machine: String::new(),
+            simulated: true,
+            boot_id: 0,
+            fingerprint: 0,
+            period: Duration::ZERO,
+            targets: vec![target],
+            devices: Vec::new(),
+            functions: Vec::new(),
+            ring_mismatches: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_fault_code_is_told_as_the_drive_reports_it_up_to_the_largest() {
+        let machine = machine(TargetInfo::new("Axis.fault_code", TargetKind::Number));
+        for reported in [1 << 31, u32::MAX] {
+            let reading = Reading { value: Value::Number(Some(reported.into())), fresh_at: Some(1) };
+            let (code, text) = fault(&machine, 0, &reading).expect("a fault");
+            assert_eq!(code, reported);
+            assert!(text.contains(&format!("{reported:X}")), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_analog_output_is_a_signal_of_0_0_5_with_a_scale_and_none_as_a_count() {
+        let file = |scale: &str| Machine::parse(&format!(
+            r#"
+            machine = "lamp"
+            period_us = 1000
+            [[device]]
+            position = 0
+            model = "EL4002"
+            [signal.Lamp]
+            device = 0
+            kind = "number"
+            channel = 0
+            {scale}
+            "#,
+        ))
+        .unwrap_or_else(|error| panic!("{error}"));
+        let scaled = "unit = \"V\"\nscale = { device = 3276 }";
+        for (scale, used_as) in [(scaled, Some(SignalUse::PerMille)), ("", None)] {
+            let lamp = TargetInfo { writable: true, ..TargetInfo::new("Lamp", TargetKind::Number) };
+            let signals = signals(&machine(lamp), &file(scale));
+            assert_eq!(signals.get("Lamp").map(|signal| signal.used_as), used_as, "{scale}");
+        }
+    }
 }

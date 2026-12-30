@@ -38,7 +38,7 @@ pub use simulated_ring::*;
 
 use ethercat_port::{Limits, Quantity, TargetKind};
 use ethercat_realtime::functions::utility::{self, FallbackTo};
-use ethercat_realtime::{AxisSetup, Config, Factory, Inverted, RealtimeConfig, Scale};
+use ethercat_realtime::{AxisSetup, Config, Conversion, Factory, Inverted, Points, RealtimeConfig, Scale};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -146,9 +146,9 @@ pub struct Signal {
     /// because of how the machine is built. `None` where it states none of them. The machine's
     /// code can add to it before it calls [`Machine::config`].
     pub setup: Option<AxisSetup>,
-    /// The table's `unit` and `scale`: the unit the signal is shown in, and how many of its
-    /// device's units make how many of that unit. For an axis, a measurement or a number.
-    pub scale: Option<Scale>,
+    /// The table's `unit` and `scale`: the unit the signal is shown in, and what of it the
+    /// device's numbers stand for. For an axis, a measurement or a number.
+    pub scale: Option<StatedScale>,
     /// The table's `limits`, per quantity, in the unit the signal is shown in: of an axis its
     /// `position`, `speed`, `acceleration` and `torque`, of a number that is written its
     /// `value`.
@@ -405,13 +405,12 @@ pub struct FallbackKeys {
 }
 
 /// An output's fallback as the file writes it: a level, a number, whole or with decimals, or
-/// `"hold"`. A whole number is taken by an output of either sort of number.
+/// `"hold"`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum FallbackKey {
     Level(bool),
-    Number(i32),
-    Decimal(f64),
+    Number(f64),
     Kept(Kept),
 }
 
@@ -434,7 +433,6 @@ impl From<FallbackKey> for FallbackTo {
         match key {
             FallbackKey::Level(level) => FallbackTo::Level(level),
             FallbackKey::Number(number) => FallbackTo::Number(number),
-            FallbackKey::Decimal(value) => FallbackTo::Decimal(value),
             FallbackKey::Kept(Kept::Hold) => FallbackTo::Hold,
         }
     }
@@ -475,22 +473,68 @@ struct MechanicsAndWiring {
     wiring: toml::Table,
 }
 
+/// A signal's `scale`, in one of its two forms.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StatedScale {
+    Ratio(Scale),
+    /// For a number only: an axis takes a ratio.
+    Points(Points),
+}
+
+impl StatedScale {
+    fn conversion(&self) -> &dyn Conversion<f64> {
+        match self {
+            StatedScale::Ratio(scale) => scale,
+            StatedScale::Points(points) => points,
+        }
+    }
+}
+
+impl Conversion<f64> for StatedScale {
+    fn from_device(&self, device: f64) -> f64 {
+        self.conversion().from_device(device)
+    }
+
+    fn to_device(&self, value: f64) -> f64 {
+        self.conversion().to_device(value)
+    }
+
+    fn unit(&self) -> Option<&str> {
+        self.conversion().unit()
+    }
+}
+
 /// `scale = { device = 40330, units = 1000 }`: so many of the device's units per so many of the
 /// signal's unit, `units` being 1 where it is left out. A negative `device` is a device that
 /// counts the other way round; `units` is above 0.
+///
+/// `scale = { points = [[0, 100], [32767, 35]] }`: the device's number and the value it stands
+/// for, straight between two points.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScaleKeys {
-    device: i64,
+    device: Option<i64>,
     units: Option<i64>,
+    points: Option<Vec<[f64; 2]>>,
 }
 
 impl ScaleKeys {
-    /// The scale in `unit`, or what is wrong with the two numbers.
-    fn scale(&self, unit: &str) -> Result<Scale, String> {
-        let device = i32::try_from(self.device).ok().and_then(NonZeroI32::new);
-        let device = device.ok_or_else(|| {
-            format!("`scale.device` is {}: it must be a whole number other than 0 that 32 bits hold", self.device)
+    /// The scale in `unit`, or what is wrong with it.
+    fn scale(&self, unit: &str) -> Result<StatedScale, String> {
+        match (self.device, self.units, &self.points) {
+            (Some(device), _, None) => self.ratio(device, unit).map(StatedScale::Ratio),
+            (None, None, Some(points)) => match Points::new(points, unit) {
+                Ok(points) => Ok(StatedScale::Points(points)),
+                Err(problem) => Err(format!("`scale.points`: {problem}")),
+            },
+            _ => Err("`scale` needs either `device`, with `units` or without, or `points`".to_owned()),
+        }
+    }
+
+    fn ratio(&self, device: i64, unit: &str) -> Result<Scale, String> {
+        let ratio = i32::try_from(device).ok().and_then(NonZeroI32::new);
+        let ratio = ratio.ok_or_else(|| {
+            format!("`scale.device` is {device}: it must be a whole number other than 0 that 32 bits hold")
         })?;
         let units = self.units.unwrap_or(1);
         let units = u32::try_from(units).ok().and_then(NonZeroU32::new).ok_or_else(|| {
@@ -499,7 +543,7 @@ impl ScaleKeys {
                  round has a negative `device`"
             )
         })?;
-        Ok(Scale::ratio(device, units, unit))
+        Ok(Scale::ratio(ratio, units, unit))
     }
 }
 
@@ -836,29 +880,35 @@ impl Machine {
             };
             if let Some(scale) = signal.scale.clone() {
                 match kind {
-                    TargetKind::Axis => {
-                        let axis = config.axis(name);
-                        config.convert(axis, scale);
+                    TargetKind::Axis => match scale {
+                        StatedScale::Ratio(scale) => {
+                            let axis = config.axis(name);
+                            config.convert(axis, scale);
+                        }
+                        StatedScale::Points(_) => config.problem(format_args!(
+                            "{name}: the scale of an axis is a ratio, since with points one speed \
+                             would be another speed of the drive at every position"
+                        )),
+                    },
+                    TargetKind::Number if writable => {
+                        let output = config.number_output(name);
+                        config.convert(output, scale);
                     }
-                    TargetKind::Decimal => {
-                        let measurement = config.decimal_input(name);
-                        config.convert(measurement, scale);
+                    TargetKind::Number => {
+                        let input = config.number_input(name);
+                        config.convert(input, scale);
                     }
-                    // The scale makes it a value with decimals.
-                    TargetKind::Number => config.scale(name, scale),
                     kind => config.problem(format_args!(
                         "{name}: a scale is for an axis or a number, not a {}",
                         kind.name()
                     )),
                 }
             }
-            // As the signal is with its scale.
-            let declared = config.targets().find(|target| target.name == *name);
-            let kind = declared.map_or(kind, |target| target.kind);
             for (quantity, limits) in &signal.limits {
                 match (kind, quantity) {
-                    (TargetKind::Number | TargetKind::Decimal, Quantity::Value) if writable => {
-                        config.limit_value(name, *limits);
+                    (TargetKind::Number, Quantity::Value) if writable => {
+                        let output = config.number_output(name);
+                        config.limit(output, Quantity::Value, *limits);
                     }
                     (TargetKind::Axis, quantity) if *quantity != Quantity::Value => {
                         let axis = config.axis(name);

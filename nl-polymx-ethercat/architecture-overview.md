@@ -378,15 +378,23 @@ on something else, such as no travel past a position while the flipper is up.
 ## 7. Values and their meaning
 
 **Conversions** (*Conversions*). A driver works in its device's values only. The machine attaches a pure
-function to a signal: inverted for a level, a scale for a number, a measurement or an axis. Function blocks and
-clients see the converted value under the signal's one name, so a guard and a client never disagree. A scale can
-also turn the direction round. An axis behind a linkage is not a conversion but function blocks with virtual
-signals.
+function to a signal, a `Conversion`. Function blocks and clients see the converted value under the signal's one
+name, so a guard and a client never disagree. Three come with the realtime crate, and a machine may write its own:
 
-**A scale makes a device's whole number a value with decimals**, and so changes its type for every client. What is
-set is rounded to the device's nearest step: a light set to 37.5 % reads back as 37.5011. A client therefore waits
-for its command's outcome and not for the same number. The two lights are in percent, where 0.0.5 has per-mille, and
-torque is in percent of rated torque on every axis.
+- `Inverted`, for a level that is true when its wire is low.
+- `Scale`, a fixed ratio, which can also turn the direction round. An axis takes only this one.
+- `Points`, a calibration: pairs of the device's number and the value it stands for, straight between two points.
+
+An axis behind a linkage is not a conversion but function blocks with virtual signals.
+
+**A conversion makes a device's number take decimals**; without one it takes whole numbers only and refuses 40.5.
+What is set is rounded to the device's nearest step: a light bar set to 83.75 % reads back as 83.7495. A client
+therefore waits for its command's outcome and not for the same number. Torque is in percent of rated torque on
+every axis.
+
+**A light bar is set as its brightness**, by points: 100 % at 0 V and 35 %, its lowest, at 10 V. 0.0.5's per-mille
+is a share of the voltage, so there a higher value is a dimmer light. A value below 35 is refused, but an old
+per-mille value from 35 to 100 is taken as a brightness without a sign.
 
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
 the machine states what its mechanics fix, in the signal's unit. The cycle checks both in one place. A value
@@ -479,7 +487,7 @@ code states what is behaviour (*The machine file* has the format):
 | Table | States |
 |---|---|
 | `[[device]]` | One device of the ring: position, model, and what its driver needs to know |
-| `[signal.<name>]` | One signal: its device and wiring, and its mechanics: unit, scale, limits, an axis's setup |
+| `[signal.<name>]` | One signal: its device and wiring, and its mechanics: unit, conversion, limits, an axis's setup |
 | `[function.<name>]` | One function block of an existing type, with the signals it works on |
 | `[abstraction.<name>]` | What one of the machine's abstractions needs to know; only the machine's code reads it |
 | `[realtime]`, `[clients]` | Queue sizes, when control is lost, and client limits, where the defaults do not suit |
@@ -522,6 +530,7 @@ likely to surprise someone who knows 0.0.5:
   falls back when a client goes quiet, unless the machine has a `fallback` block.
 - After a loss of control every output is back at its start value and every axis is off, until commanded again.
 - `active_low` and `uu_per_mm` leave the drivers and become conversions.
+- A light bar is set as its brightness in percent, not as a per-mille of the voltage: higher is now brighter.
 - A speed above the maximum is rejected, not lowered. A move names no speed: the axis's settings hold it.
 - `Sled.MoveProfile` leaves the driver and becomes a function block.
 - Device profile files become code in the driver.
@@ -549,4 +558,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-30, after the call-in about the new set-up of the ring. The draft's code was not read for it.
+on 2026-12-30, after the call-in about conversions. The draft's code was not read for it.

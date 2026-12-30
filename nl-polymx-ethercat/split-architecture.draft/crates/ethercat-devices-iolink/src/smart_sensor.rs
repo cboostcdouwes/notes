@@ -449,7 +449,7 @@ impl IoLinkSensor for ProfileSensor {
                 kind.read(octets, octets[kind.octets()] as i8, to_unit)
             });
             if let Some(sent) = sent {
-                set(Value::Decimal(match sent {
+                set(Value::Number(match sent {
                     Sent::Measured(measured) => Some(measured),
                     _ => None,
                 }));

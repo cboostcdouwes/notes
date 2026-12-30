@@ -69,7 +69,7 @@ impl CallLog {
             line.in_a_stream &= matches!((target, value), (Some(target), Ok(value)) if in_a_stream(target, value));
             line.commands.push(Told {
                 target: command.target.clone(),
-                value: value.map_or_else(|no_command| format!("{no_command:?}"), |value| format!("{value:?}")),
+                value: value.map_or_else(|no_command| format!("{no_command:?}"), told),
                 position: target.and_then(|target| target.device),
             });
         }
@@ -84,6 +84,15 @@ fn in_a_stream(target: &TargetInfo, value: Value) -> bool {
     // An abstraction and its parts have no device either, and what they are told goes to one.
     let virtual_signal = target.device.is_none() && target.part_of.is_none() && target.kind != TargetKind::Axis;
     followed || virtual_signal
+}
+
+/// A command's value as its call's line tells it.
+fn told(value: Value) -> String {
+    match value {
+        // As it was written: a count has no decimals.
+        Value::Number(Some(number)) => format!("Number({number})"),
+        other => format!("{other:?}"),
+    }
 }
 
 /// One command as its call's line tells it.
@@ -222,7 +231,7 @@ mod tests {
                 target(AXIS, TargetKind::Axis, Some(AXIS_AT), None),
                 target(HEARTBEAT, TargetKind::Digital, None, None),
                 target(LIFT, TargetKind::Axis, None, None),
-                target(LIFT_SPEED, TargetKind::Decimal, None, Some(3)),
+                target(LIFT_SPEED, TargetKind::Number, None, Some(3)),
             ],
             devices: vec![],
             functions: vec![],
@@ -232,6 +241,10 @@ mod tests {
 
     fn on() -> proto::Value {
         proto::Value { is: Some(proto::value::Is::Digital(true)) }
+    }
+
+    fn number(value: f64) -> proto::Value {
+        proto::Value { is: Some(proto::value::Is::Number(proto::Number { value: Some(value) })) }
     }
 
     fn axis(command: proto::axis_command::Is) -> proto::Value {
@@ -275,9 +288,21 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_number_is_told_with_all_its_digits_and_no_decimals() {
+        for (given, told) in [
+            (f64::from(u32::MAX), u32::MAX.to_string()),
+            (f64::from(i32::MIN), i32::MIN.to_string()),
+            (7.5, "7.5".to_owned()),
+        ] {
+            let line = line_of(&[(LIFT_SPEED, number(given))], &answer(Outcome::Applied, None));
+            assert_eq!(line.field("value"), Some(format!("Number({told})").as_str()));
+        }
+    }
+
+    #[test]
     fn a_command_to_a_device_or_an_axis_is_information_and_one_of_a_steady_stream_is_for_debugging() {
         use proto::axis_command::Is;
-        let speed = proto::Value { is: Some(proto::value::Is::Decimal(proto::Decimal { value: Some(5.0) })) };
+        let speed = number(5.0);
         let move_to = axis(Is::MoveTo(proto::MoveTo { position: 1.0, direction: None }));
         for (target, value, level) in [
             (VALVE, on(), Level::INFO),

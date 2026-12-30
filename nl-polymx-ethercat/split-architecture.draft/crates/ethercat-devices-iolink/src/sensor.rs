@@ -34,9 +34,9 @@ pub fn pd_octets(pd_length: u8) -> usize {
 /// What one signal of a device is to a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalKind {
-    /// A measured quantity: [`Value::Decimal`].
+    /// A measured quantity: a [`Value::Number`] that is absent while there is no measurement.
     Measurement,
-    /// A number the device sends: [`Value::Number`].
+    /// A count or a code the device sends: a [`Value::Number`] that is never absent.
     Number,
     /// A level the device sends: [`Value::Digital`].
     DigitalIn,
@@ -57,8 +57,8 @@ impl SignalKind {
     /// What a signal of this kind holds before the device said or was told anything.
     pub fn initial(self) -> Value {
         match self {
-            SignalKind::Measurement => Value::Decimal(None),
-            SignalKind::Number => Value::Number(0),
+            SignalKind::Measurement => Value::Number(None),
+            SignalKind::Number => Value::whole(0),
             SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => {
                 Value::Digital(false)
             }

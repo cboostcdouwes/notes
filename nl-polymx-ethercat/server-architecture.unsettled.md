@@ -38,7 +38,7 @@ interface version's value.
 - **Decided** (you, 2026-12-28): PolyMX's machine file is kept by hand. The first step's is built
   (`polymx-machine/first-step/machine.toml`), without `Supervision` and `SledFlipperProtection`; the full
   machine's is still translated.
-- **Not built**: a scale on a virtual signal; a conversion other than a scale, such as a calibration table.
+- **Not built**: a conversion on a virtual signal.
 - **Not verified**: all of it on a drive or the real bus, the lights under a reversed scale included;
   `--interface` is only compiled.
 
@@ -154,8 +154,15 @@ declares.
 
 ## 5. The port
 
-- **To know**: there is no scaled whole number; a scale makes a value with decimals (you, 2026-12-29). A light
-  value written for the old per-mille is not caught up to 100: 50 meant 5 % and now means 50 %.
+- **To know**: the description does not say which target takes whole numbers only, so a client learns it from
+  the refusal. The refusal's sentence, "the target does not take this kind of value", does not tell it either.
+- **To know**: a number is exact up to 53 bits. Some devices send 64: a time stamp of the distributed clocks, as
+  the EL1252's, would be off by up to 64 ns today, and an encoder terminal such as the EL5042 gives positions
+  of up to 64 bits. No device of PolyMX's file has a value of that size in use. A driver for one can give the time since
+  the start, exact for 104 days in ns; a value that needs all 64 bits would need a kind of its own.
+- **To know**: a light bar is set as its brightness: 100 % is 0 V and 35 %, its lowest, is 10 V, by the two figures
+  you gave (2026-12-30); a value below 35 is refused, and between the two the brightness is taken as straight, which nobody
+  measured. A value written for 0.0.5's per-mille, a share of the voltage, is not caught from 35 to 100.
 
 ## 6. Front end and clients
 
@@ -238,7 +245,8 @@ The design run's log is `frontend.md`.
 - **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
   `ethercat-frontend/tests/abstraction.rs` (`when_one_part_is_rejected_...`) and two in
   `ethercat-machine-file/tests/runtime.rs` with upper bounds on real time. The tests of the cycle's times no
-  longer do.
+  longer do. At a load of 77, on 2026-12-30, four tests of the light lift (`polymx-machine/tests/machine.rs`) and
+  `a_client_s_hello_...` (`ethercat-grpc/tests/serve.rs`) failed too, the lift's on commands refused with `ServerLate`.
 - **To know**, the feature `simulated-ring`: it is not additive. With it on, every family and every sensor
   model must offer a simulated device or the build fails, and a machine's crate has to pass the feature on to
   its device crates.

@@ -9,6 +9,7 @@
 //!   A machine that has none passes none.
 //! - `explanation`: why a command was rejected, in a sentence for a person.
 //! - `log_allowance`: how many lines in the log one thing gets, for whoever logs above the port.
+//! - `fault_code`: the code an axis reports, from the number its part reads.
 //!
 //! A command is submitted by its caller; values and outcomes come through the pump thread.
 //! Nothing here may protect the machine: that is a function block's work, below the port.
@@ -17,6 +18,7 @@
 
 mod client;
 mod explanation;
+mod fault_code;
 mod log_allowance;
 mod pump;
 pub mod targets;
@@ -26,5 +28,6 @@ pub use client::{
     NotGiven, Told,
 };
 pub use explanation::{block_name, explanation};
+pub use fault_code::fault_code;
 pub use log_allowance::LogAllowance;
 pub use pump::{StartError, described, start};

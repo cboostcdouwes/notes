@@ -213,8 +213,7 @@ fn value(value: &proto::Value) -> Value {
         Some(value::Is::SafetyBlock(block)) => {
             json!({ "safety_block": { "state": block_state(block.state), "diag": block.diag } })
         }
-        Some(value::Is::Number(number)) => json!({ "number": number }),
-        Some(value::Is::Decimal(decimal)) => json!({ "decimal": decimal.value }),
+        Some(value::Is::Number(number)) => json!({ "number": number.value }),
         // A command is never a reading.
         Some(value::Is::AxisCommand(_)) | None => Value::Null,
     }
@@ -236,8 +235,7 @@ pub fn told(told: &Told) -> Value {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Given {
     Digital(bool),
-    Number(i32),
-    Decimal(f64),
+    Number(f64),
     AxisCommand(GivenAxisCommand),
 }
 
@@ -301,8 +299,7 @@ impl GivenCommand {
     pub fn message(&self) -> TargetValue {
         let is = match self.value {
             Given::Digital(level) => value::Is::Digital(level),
-            Given::Number(number) => value::Is::Number(number),
-            Given::Decimal(decimal) => value::Is::Decimal(proto::Decimal { value: Some(decimal) }),
+            Given::Number(number) => value::Is::Number(proto::Number { value: Some(number) }),
             Given::AxisCommand(command) => value::Is::AxisCommand(command.message()),
         };
         TargetValue { target: self.target.clone(), value: Some(proto::Value { is: Some(is) }) }
@@ -431,6 +428,23 @@ mod tests {
         assert_eq!(state_told(BlockState::Stop.into()), json!("stop"));
         let unnamed = (0..).find(|number| BlockState::try_from(*number).is_err()).unwrap();
         assert_eq!(state_told(unnamed), json!(unnamed));
+    }
+
+    #[test]
+    fn a_number_reaches_the_page_and_comes_back_as_it_is_up_to_both_ends_of_32_bits() {
+        let ends = [f64::from(i32::MIN), -40.5, f64::from(i32::MAX), f64::from(1_u32 << 31), f64::from(u32::MAX)];
+        for number in ends {
+            let read = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(number) })) };
+            let shown = value(&read).to_string();
+            let given = given(&format!(r#"{{"target":"A","value":{shown}}}"#)).unwrap();
+            assert_eq!(given.message().value, Some(read), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_absent_reaches_the_page_as_null() {
+        let absent = proto::Value { is: Some(value::Is::Number(proto::Number { value: None })) };
+        assert_eq!(value(&absent), json!({ "number": null }));
     }
 
     #[test]

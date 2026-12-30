@@ -174,7 +174,7 @@ fn beat(rig: &mut Rig) -> u64 {
 fn quiet_after_everything_was_on() -> Rig {
     let mut rig = supervised();
     rig.step();
-    for (output, value) in [("Close", ON), ("Lamp", ON), ("Light", Value::Number(5 * DIMMED))] {
+    for (output, value) in [("Close", ON), ("Lamp", ON), ("Light", Value::whole(5 * DIMMED))] {
         rig.send(output, value);
     }
     rig.steps(2);
@@ -208,7 +208,7 @@ fn a_quiet_time_below_two_periods_counts_as_two() {
 fn while_the_clients_are_quiet_each_output_has_its_fallback_and_a_held_one_keeps_its_value() {
     let rig = quiet_after_everything_was_on();
     assert_eq!(rig.reading("Close").value, OFF);
-    assert_eq!(rig.reading("Light").value, Value::Number(DIMMED));
+    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
     assert_eq!(rig.reading("Lamp").value, ON);
 }
 
@@ -237,7 +237,7 @@ fn after_a_toggle_commands_are_taken_again_and_the_outputs_stay_where_they_fell_
     beat(&mut rig);
     rig.step();
     assert_eq!(rig.reading(ALIVE).value, ON);
-    assert_eq!(rig.reading("Light").value, Value::Number(DIMMED));
+    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
     let id = rig.send("Close", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
@@ -265,7 +265,7 @@ fn a_heartbeat_that_goes_on_through_a_loss_of_control_keeps_the_clients_alive_an
     assert!(!rig.changes(ALIVE).contains(&OFF));
     beat(&mut rig);
     rig.steps(2);
-    assert_eq!(rig.reading("Light").value, Value::Number(0));
+    assert_eq!(rig.reading("Light").value, Value::whole(0));
     let id = rig.send("Close", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
@@ -280,7 +280,7 @@ fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback
     lose_control(&mut rig, |_| ());
     rig.steps(3);
     assert_eq!((rig.reading(IN_CONTROL).value, rig.reading(ALIVE).value), (ON, OFF));
-    assert_eq!(rig.reading("Light").value, Value::Number(DIMMED));
+    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
     assert_eq!(rig.reading("Lamp").value, OFF);
 }
 
@@ -327,21 +327,21 @@ fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
     let file = fallback(&format!("{{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
     let mut rig = started(&file);
     rig.step();
-    let given = rig.send("Light", Value::Number(DIMMED - 1));
+    let given = rig.send("Light", Value::whole(DIMMED - 1));
     rig.steps(2);
     assert_eq!(rig.outcome(given), Some(Outcome::Applied));
     rig.steps(2 * QUIET_PERIODS as usize);
-    assert_eq!(rig.reading("Light").value, Value::Number(DIMMED - 1));
+    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED - 1));
 }
 
 #[test]
-fn a_scaled_output_falls_back_to_a_value_with_decimals_or_a_whole_one() {
+fn a_scaled_output_falls_back_to_a_number_with_decimals_or_a_whole_one() {
     let in_volts = "unit = \"V\"\nscale = { device = 3000 }\n";
     for (written, volts) in [("4.5", 4.5), ("4", 4.0)] {
         let file = fallback(&format!("{{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
         let mut rig = started(&file);
         rig.steps(2 * QUIET_PERIODS as usize);
-        assert_eq!(rig.reading("Light").value, Value::Decimal(Some(volts)), "{written}");
+        assert_eq!(rig.reading("Light").value, Value::Number(Some(volts)), "{written}");
     }
 }
 

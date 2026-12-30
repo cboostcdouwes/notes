@@ -15,6 +15,8 @@ tonic = "0.12"
 axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
 serde.workspace = true
 serde_json = "1"
+# Reads the machine's drawing.
+roxmltree = "0.20"
 clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "sync", "time", "signal"] }

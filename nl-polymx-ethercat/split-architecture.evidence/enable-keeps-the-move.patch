@@ -1,0 +1,36 @@
+--- a/crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-30 22:11:39.465377788 +0100
++++ b/crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-30 22:11:49.802399854 +0100
+@@ -1390,6 +1390,20 @@
+ }
+ 
+ #[test]
++fn an_enable_during_a_move_leaves_its_end_and_the_speed_changes_ahead_of_it() {
++    let mut rig = with_speed_changes();
++    let outcome = move_with_changes(&mut rig, move_to(300, 200), &[(100, 50)]);
++    assert_eq!(outcome, Some(Outcome::Applied));
++    rig.step_until("the move is under way", 1000, |rig| axis(rig).position >= 20);
++    assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
++    assert_eq!(axis(&rig).target, Some(300));
++    rig.step_until("the axis has slowed down", 200, |rig| axis(rig).speed <= 50);
++    assert!(axis(&rig).position < 200, "{}", axis(&rig).position);
++    rig.step_until("the move ends", 2000, |rig| axis(rig).state != AxisState::Moving);
++    assert_eq!(axis(&rig).position, 300);
++}
++
++#[test]
+ fn a_held_move_makes_the_speed_changes_still_ahead_of_it_after_the_resume() {
+     let mut rig = with_speed_changes();
+     let outcome = move_with_changes(&mut rig, move_to(300, 50), &[(100, 200)]);
+--- a/crates/ethercat-realtime/src/cycle/target.rs	2026-12-30 22:11:39.466377791 +0100
++++ b/crates/ethercat-realtime/src/cycle/target.rs	2026-12-30 22:11:54.532984067 +0100
+@@ -301,6 +301,10 @@
+ 
+     /// Notes a command its driver took, with where a move by a distance started as it was given.
+     pub fn took(&mut self, command: DriveCommand, by_starts_at: i32) {
++        // It switches an axis on that is off. One that is on goes on with what it does.
++        if command == AxisCommand::Enable {
++            return;
++        }
+         self.reading.target = match command {
+             AxisCommand::MoveTo { position, .. } => Some(position),
+             AxisCommand::MoveBy { distance } => by_starts_at.checked_add(distance),

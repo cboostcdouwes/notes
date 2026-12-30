@@ -1,9 +1,9 @@
 //! The plain terminals' process data, on a simulated ring.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_port::Value;
+use ethercat_port::{Reason, Value};
 use ethercat_machine_file::Families;
-use ethercat_realtime::{Config, RealtimeConfig, SimBus, build};
+use ethercat_realtime::{Config, RealtimeConfig, SimBus, build, drivers_alone};
 use ethercat_testkit::{Rig, SimDevice, ring};
 
 const MACHINE: &str = r#"
@@ -76,9 +76,28 @@ fn digital_outputs_encode_one_bit_per_channel() {
 #[test]
 fn analog_outputs_encode_little_endian_words_in_channel_order() {
     let mut rig = rig();
-    rig.command("Word0", Value::Number(0x1234));
-    rig.command("Word1", Value::Number(i16::MAX.into()));
+    rig.command("Word0", Value::whole(0x1234));
+    rig.command("Word1", Value::whole(i16::MAX.into()));
     assert_eq!(rig.sim.outputs(2), [0x34, 0x12, 0xff, 0x7f]);
+}
+
+#[test]
+fn an_analog_outputs_driver_refuses_by_itself_what_its_word_cannot_hold_and_sends_what_it_sent() {
+    const ANALOG: u16 = 2;
+    let config = ethercat_machine_file::config(MACHINE, &Families::new().family(Terminals)).unwrap();
+    let mut drivers = drivers_alone(config).unwrap();
+    let mut given = |value| {
+        let answer = drivers.apply(ANALOG, 1, 0, value, None);
+        let mut sent = [0; 4];
+        drivers.encode(ANALOG, &mut sent);
+        (answer, sent)
+    };
+    let (answer, held) = given(Value::whole(i16::MIN.into()));
+    assert_eq!((answer, &held[..2]), (Ok(()), &i16::MIN.to_le_bytes()[..]));
+    for beyond in [i32::from(i16::MIN) - 1, i32::from(i16::MAX) + 1, i32::MAX] {
+        assert_eq!(given(Value::whole(beyond)), (Err(Reason::OutOfRange), held), "{beyond}");
+    }
+    assert_eq!(given(Value::Number(Some(40.5))), (Err(Reason::WrongValueKind), held));
 }
 
 #[test]

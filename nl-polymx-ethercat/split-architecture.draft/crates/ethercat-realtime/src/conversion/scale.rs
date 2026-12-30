@@ -1,7 +1,6 @@
-//! The scale: the one conversion of a numeric value, whatever target holds it. A number, a
-//! measurement and each numeric part of an axis go through the functions of this file.
+//! The scale: the conversion of a number by a ratio, and of each amount of an axis.
 
-use ethercat_port::Limits;
+use super::Conversion;
 use std::num::{NonZeroI32, NonZeroU32};
 
 /// So many of the device's units per so many units, a gear ratio included, with the unit's name.
@@ -42,11 +41,6 @@ impl Scale {
         }
     }
 
-    /// The name of the unit.
-    pub fn unit(&self) -> &str {
-        &self.unit
-    }
-
     /// The same factor without a direction: for an amount that has none, such as the speed or
     /// the acceleration of a move, or a distance.
     pub(crate) fn magnitude(&self) -> Scale {
@@ -67,40 +61,6 @@ impl Scale {
         }
     }
 
-    /// A value with decimals, in the device's units: rounded to the nearest whole one, away
-    /// from zero at a half. The caller holds it to what the device's number takes.
-    pub(crate) fn decimal_to_device(&self, amount: f64) -> f64 {
-        self.turned((amount * self.device as f64 / self.units as f64).round())
-    }
-
-    /// An amount of the device's units, in units, with its decimals.
-    pub(crate) fn measured_from_device(&self, device: f64) -> f64 {
-        self.turned(device * self.units as f64 / self.device as f64)
-    }
-
-    /// The limits in units, from limits in the device's units.
-    pub(crate) fn shown_limits(&self, device: Limits) -> Limits {
-        self.converted_limits(device, Self::measured_from_device)
-    }
-
-    /// The limits in the device's units, from limits stated in units: rounded as a value is,
-    /// so that a value at a stated limit is within it.
-    pub(crate) fn device_limits(&self, stated: Limits) -> Limits {
-        self.converted_limits(stated, Self::decimal_to_device)
-    }
-
-    /// For a device that counts the other way, the lowest is the highest turned round.
-    fn converted_limits(&self, limits: Limits, bound: fn(&Scale, f64) -> f64) -> Limits {
-        let (min, max) = match self.reversed {
-            true => (limits.max, limits.min),
-            false => (limits.min, limits.max),
-        };
-        Limits {
-            min: min.map(|min| bound(self, min)),
-            max: max.map(|max| bound(self, max)),
-        }
-    }
-
     /// An amount as the device counts it; 0 stays the 0 without a sign.
     fn turned(&self, amount: f64) -> f64 {
         match self.reversed {
@@ -110,9 +70,25 @@ impl Scale {
     }
 }
 
+impl Conversion<f64> for Scale {
+    fn from_device(&self, device: f64) -> f64 {
+        self.turned(device * self.units as f64 / self.device as f64)
+    }
+
+    fn to_device(&self, value: f64) -> f64 {
+        self.turned(value * self.device as f64 / self.units as f64)
+    }
+
+    fn unit(&self) -> Option<&str> {
+        Some(&self.unit)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversion::{device_limits, shown_limits, whole_for_device};
+    use ethercat_port::Limits;
     use proptest::prelude::*;
 
     fn per_unit(device: i32) -> Scale {
@@ -136,52 +112,52 @@ mod tests {
 
     #[test]
     fn a_measurement_is_not_rounded() {
-        assert_eq!(per_unit(10).measured_from_device(1234.0), 123.4);
+        assert_eq!(per_unit(10).from_device(1234.0), 123.4);
     }
 
     #[test]
     fn a_value_with_decimals_reaches_the_device_as_the_nearest_whole_number() {
-        assert_eq!(per_unit(10).decimal_to_device(12.34), 123.0);
-        assert_eq!(per_unit(10).decimal_to_device(-12.35), -124.0);
-        assert_eq!(per_unit(-10).decimal_to_device(12.34), -123.0);
-        assert_eq!(geared().decimal_to_device(1.5), 4.0);
+        assert_eq!(whole_for_device(&per_unit(10), 12.34), 123.0);
+        assert_eq!(whole_for_device(&per_unit(10), -12.35), -124.0);
+        assert_eq!(whole_for_device(&per_unit(-10), 12.34), -123.0);
+        assert_eq!(whole_for_device(&geared(), 1.5), 4.0);
     }
 
     #[test]
     fn a_reversed_scale_turns_a_value_round_and_its_magnitude_does_not() {
         let reversed = per_unit(-8);
-        assert_eq!(reversed.decimal_to_device(5.0), -40.0);
-        assert_eq!(reversed.measured_from_device(-4.0), 0.5);
-        assert_eq!(reversed.magnitude().decimal_to_device(5.0), 40.0);
+        assert_eq!(whole_for_device(&reversed, 5.0), -40.0);
+        assert_eq!(reversed.from_device(-4.0), 0.5);
+        assert_eq!(whole_for_device(&reversed.magnitude(), 5.0), 40.0);
     }
 
     #[test]
     fn a_scale_made_the_same_way_round_has_its_own_factor_and_the_others_direction() {
         let ten = NonZeroU32::new(10).unwrap();
-        assert_eq!(per_unit(8).the_same_way_round(ten, "%").decimal_to_device(30.0), 300.0);
+        assert_eq!(whole_for_device(&per_unit(8).the_same_way_round(ten, "%"), 30.0), 300.0);
         let reversed = per_unit(-8).the_same_way_round(ten, "%");
-        assert_eq!(reversed.decimal_to_device(30.5), -305.0);
-        assert_eq!(reversed.unit(), "%");
+        assert_eq!(whole_for_device(&reversed, 30.5), -305.0);
+        assert_eq!(reversed.unit(), Some("%"));
     }
 
     #[test]
     fn limits_stated_in_units_reach_the_device_multiplied_and_an_open_side_stays_open() {
         let stated = Limits { min: Some(-2.0), max: None };
-        assert_eq!(per_unit(1000).device_limits(stated), Limits { min: Some(-2000.0), max: None });
+        assert_eq!(device_limits(&per_unit(1000), stated), Limits { min: Some(-2000.0), max: None });
     }
 
     #[test]
     fn the_devices_limits_are_shown_in_units_with_their_decimals() {
-        assert_eq!(per_unit(1000).shown_limits(Limits::between(-1500, 2500)), Limits::between(-1.5, 2.5));
+        assert_eq!(shown_limits(&per_unit(1000), Limits::between(-1500, 2500)), Limits::between(-1.5, 2.5));
     }
 
     #[test]
     fn a_reversed_scale_swaps_the_limits_and_turns_them_round() {
         let reversed = per_unit(-8);
-        assert_eq!(reversed.shown_limits(Limits::between(-624_000, 0)), Limits::between(0, 78_000));
-        assert_eq!(reversed.device_limits(Limits::between(0, 78_000)), Limits::between(-624_000, 0));
+        assert_eq!(shown_limits(&reversed, Limits::between(-624_000, 0)), Limits::between(0, 78_000));
+        assert_eq!(device_limits(&reversed, Limits::between(0, 78_000)), Limits::between(-624_000, 0));
         let open = Limits { min: Some(-80.0), max: None };
-        assert_eq!(reversed.shown_limits(open), Limits { min: None, max: Some(10.0) });
+        assert_eq!(shown_limits(&reversed, open), Limits { min: None, max: Some(10.0) });
     }
 
     proptest! {
@@ -190,8 +166,8 @@ mod tests {
             scale in ratios(),
             set in -100_000.0f64..=100_000.0,
         ) {
-            let read_back = scale.measured_from_device(scale.decimal_to_device(set));
-            let half_a_device_unit = scale.measured_from_device(0.5).abs();
+            let read_back = scale.from_device(whole_for_device(&scale, set));
+            let half_a_device_unit = scale.from_device(0.5).abs();
             prop_assert!((read_back - set).abs() <= half_a_device_unit * 1.000_001, "{set} reads back as {read_back}");
         }
 
@@ -202,11 +178,11 @@ mod tests {
             part in 0.0f64..=1.0,
         ) {
             let device = Limits::between(low, low + high);
-            let shown = scale.shown_limits(device);
+            let shown = shown_limits(&scale, device);
             let (min, max) = (shown.min.unwrap(), shown.max.unwrap());
             // To the highest itself, where the last step of the sum may round past it.
             let value = (min + (max - min) * part).min(max);
-            let sent = scale.decimal_to_device(value);
+            let sent = whole_for_device(&scale, value);
             prop_assert!(device.contains(sent), "{value} reaches the device as {sent}");
         }
     }

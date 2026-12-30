@@ -65,7 +65,7 @@ fn measure(rig: &Rig, port: usize, measured: Measured) {
 
 fn level(rig: &Rig, name: &str) -> Option<f64> {
     match rig.reading(name).value {
-        Value::Decimal(measurement) => measurement,
+        Value::Number(measurement) => measurement,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -245,6 +245,24 @@ fn a_port_out_of_operation_reads_no_measurement_and_its_levels_go_stale() {
     rig.step();
     assert!(rig.reading("LevelA.SSC.1").fresh_at > near.fresh_at);
     assert_eq!(rig.edges("LevelA.out_of_operation"), (1, 1));
+}
+
+#[test]
+fn another_device_in_the_masters_place_is_a_mismatch_of_the_ring() {
+    let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008")];
+    let rig = Rig::new(config(PROFILED, SENSOR), ring);
+    let mismatches = &rig.port.description.ring_mismatches;
+    assert!(mismatches.iter().any(|mismatch| mismatch.starts_with("position 1")), "{mismatches:?}");
+}
+
+#[test]
+fn a_control_signal_of_a_port_out_of_operation_goes_stale() {
+    let mut rig = started();
+    rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.unplug(0));
+    rig.steps(2);
+    let before = rig.reading("LevelA.CSC").fresh_at;
+    rig.steps(5);
+    assert_eq!(rig.reading("LevelA.CSC").fresh_at, before);
 }
 
 // -- invariant, not a behaviour: the device's period code doesn't allocate --

@@ -121,7 +121,7 @@ impl FrontTarget for LiftHeight {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             part_of: Some(self.lift),
-            ..TargetInfo::new(format!("Lift.{}", axis_part::POSITION), TargetKind::Decimal)
+            ..TargetInfo::new(format!("Lift.{}", axis_part::POSITION), TargetKind::Number)
         }
     }
 
@@ -315,7 +315,7 @@ async fn an_abstractions_part_is_described_as_its_part_and_reads_from_the_machin
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     let read = clients.readings(&[height]).1[0].expect("the lift's height is a target");
-    assert_eq!(read.value, Value::Decimal(Some(20_000.0)));
+    assert_eq!(read.value, Value::Number(Some(20_000.0)));
     stop(cycle);
 }
 
@@ -333,6 +333,9 @@ async fn what_an_abstractions_own_check_refuses_is_not_given() {
 #[tokio::test]
 async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone() {
     let (mut operator, cycle, sim) = homed().await;
+    // A first move, since a light still shows homing mode for some periods after its homing.
+    assert_eq!(operator.lifts(move_to(1_000)).await, Outcome::Applied);
+    operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     // The second light homes by itself, and takes no move for as long as it does.
     let second = operator.light[1];
     assert_eq!(operator.outcome(second, AxisCommand::Home).await, Outcome::Applied);
@@ -342,7 +345,7 @@ async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_
     // Its homing was not stopped: it has its reference again.
     operator.shows(&[AxisState::Idle]).await;
     let stopped_at = position(&sim, 1);
-    assert!((1..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
+    assert!((1_001..20_000).contains(&stopped_at), "the first light stopped at {stopped_at}");
     stop(cycle);
 }
 
@@ -388,7 +391,7 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     pump_reads(&clients, 4 * u64::from(apart));
     stop(cycle);
     let position = |told: &Told| match told.reading.value {
-        Value::Decimal(Some(at)) => (at, told.period),
+        Value::Number(Some(at)) => (at, told.period),
         other => panic!("the light's position reads {other:?}"),
     };
     let told: Vec<(f64, u64)> = rest(&mut positions).await.iter().map(position).collect();

@@ -1,0 +1,300 @@
+--- a/crates/ethercat-realtime/src/cycle/io.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-realtime/src/cycle/io.rs	2026-12-30 18:52:58.167692000 +0100
+@@ -4,7 +4,7 @@
+ use super::target::{Owner, READ_PARTS, Target};
+ use crate::device::{AxisReading, DeviceIo, DeviceSlot, MoveRates, SdoAccess, drive_command};
+ use crate::runtime::device_mail::DeviceMail;
+-use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, NotReached, Reason, TargetId, Value};
++use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, Limits, NotReached, Quantity, Reason, TargetId, Value};
+ use std::cell::RefCell;
+ use std::marker::PhantomData;
+ use std::rc::Rc;
+@@ -43,6 +43,26 @@
+     pub fn id(self) -> TargetId {
+         self.0
+     }
++
++    /// The limits this axis has for one quantity once the machine has started, to hold another
++    /// signal to with [`Config::limit`](crate::Config::limit).
++    pub fn limits_of(self, quantity: Quantity) -> StatedLimits {
++        StatedLimits::OfAnAxis(self, quantity)
++    }
++}
++
++/// What a machine holds a signal to with [`Config::limit`](crate::Config::limit).
++#[derive(Debug, Clone, Copy)]
++pub enum StatedLimits {
++    These(Limits),
++    /// Those of an axis, known only at the start: its driver narrows what the machine states.
++    OfAnAxis(Axis, Quantity),
++}
++
++impl From<Limits> for StatedLimits {
++    fn from(limits: Limits) -> StatedLimits {
++        StatedLimits::These(limits)
++    }
+ }
+ 
+ mod only_these {
+--- a/crates/ethercat-realtime/src/cycle/target.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-realtime/src/cycle/target.rs	2026-12-30 18:52:58.170567804 +0100
+@@ -2,6 +2,7 @@
+ //! period: the configuration makes it, the start settles it, the cycle runs on it.
+ 
+ use crate::conversion::{AxisScale, Conversion, TORQUE_UNIT};
++use crate::cycle::io::StatedLimits;
+ use crate::device::{AxisReading, DriveCommand, Local};
+ use crate::start::config::{AxisSetup, DisableWhileMoving};
+ use ethercat_port::{
+@@ -37,10 +38,8 @@
+     pub axis: Option<Box<AxisRecord>>,
+ 
+     // What the configuration notes for the start.
+-    /// The limits the machine stated, in the unit the target is shown in.
+-    pub stated: Vec<(Quantity, Limits)>,
+-    /// The quantities of axes whose limits hold for its value too.
+-    pub limited_as: Vec<(TargetId, Quantity)>,
++    /// The limits the machine stated, in the unit the target is shown in. All of them hold.
++    pub stated: Vec<(Quantity, StatedLimits)>,
+     /// The machine attached a conversion.
+     pub converted: bool,
+     /// A whole number's handle was given out for it. It gets no scale afterwards, which would
+@@ -75,7 +74,6 @@
+             device_limits: Vec::new(),
+             axis: None,
+             stated: Vec::new(),
+-            limited_as: Vec::new(),
+             converted: false,
+             has_whole_number_handle: false,
+         }
+@@ -118,6 +116,15 @@
+         self.converted_from_device(self.reading.value)
+     }
+ 
++    /// The limits the machine stated in numbers.
++    pub fn stated_in_numbers(&self) -> Vec<(Quantity, Limits)> {
++        let in_numbers = self.stated.iter().filter_map(|(quantity, stated)| match stated {
++            StatedLimits::These(limits) => Some((*quantity, *limits)),
++            StatedLimits::OfAnAxis(..) => None,
++        });
++        in_numbers.collect()
++    }
++
+     /// The limits of one quantity, as the description shows them.
+     pub fn limits_of(&self, quantity: Quantity) -> Limits {
+         let of = self.info.limits.iter().filter(|(of, _)| *of == quantity);
+@@ -173,7 +180,6 @@
+             conversion: _,
+             device_limits: _,
+             stated: _,
+-            limited_as: _,
+             converted: _,
+             has_whole_number_handle: _,
+         } = self;
+--- a/crates/ethercat-realtime/src/functions/utility.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-realtime/src/functions/utility.rs	2026-12-30 18:52:51.138670685 +0100
+@@ -258,7 +258,7 @@
+     // In the axis's unit, with decimals, as the axis's own positions and speeds are.
+     let mut of_the_axis = |part: String, quantity: Quantity| {
+         let signal = config.virtual_signal(&format!("{name}.{part}"), 0.0).client_writable();
+-        config.limit_as(signal, moved, quantity);
++        config.limit(signal, Quantity::Value, moved.limits_of(quantity));
+         signal
+     };
+     let at: [_; MOVE_PROFILE_CHANGES] =
+--- a/crates/ethercat-realtime/src/lib.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-realtime/src/lib.rs	2026-12-30 18:52:51.138557989 +0100
+@@ -44,7 +44,7 @@
+ pub use cycle::{Cycle, WakeUp};
+ pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
+ pub use cycle::io::{
+-    Axis, Input, Io, Limited, Output, Read, Set, SignalValue,
++    Axis, Input, Io, Limited, Output, Read, Set, SignalValue, StatedLimits,
+ };
+ pub use functions::sequence::{NextCycle, SequenceIo};
+ pub use cycle::virtual_signal::NewVirtual;
+--- a/crates/ethercat-realtime/src/start/config.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-realtime/src/start/config.rs	2026-12-30 18:52:51.137875467 +0100
+@@ -9,7 +9,7 @@
+ use super::bind::{Binder, Signal};
+ use crate::conversion::{Attached, AxisMode, Convertible};
+ use crate::device::{DeviceSlot, Factory, Homing};
+-use crate::cycle::io::{Axis, Input, Io, Limited, Output};
++use crate::cycle::io::{Axis, Input, Io, Limited, Output, StatedLimits};
+ use crate::cycle::target::{AxisRecord, MOVE_SETTINGS, Owner, READ_PARTS, Target};
+ use crate::conversion::{Conversion, Scale};
+ use derive_setters::Setters;
+@@ -475,8 +475,12 @@
+     /// for a backstop of its own. A virtual signal that holds a number takes limits of its
+     /// value ([`Quantity::Value`]); its first value has to be within them. Limits are
+     /// in the signal's unit and may have decimals; a value is compared with them as it is.
+-    pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: Limits) {
+-        self.state_limits(handle.target(), quantity, limits);
++    ///
++    /// A virtual signal through which a position or a speed of an axis is given takes the
++    /// limits of that axis ([`Axis::limits_of`]), of several axes too: it is held to all of
++    /// them. Its first value is not, since nobody gave it.
++    pub fn limit<H: Limited>(&mut self, handle: H, quantity: Quantity, limits: impl Into<StatedLimits>) {
++        self.state_limits(handle.target(), quantity, limits.into());
+     }
+ 
+     /// States the limits of the value of a written number by the signal's name, whole or with
+@@ -492,11 +496,11 @@
+             return;
+         }
+         if named {
+-            self.state_limits(target, Quantity::Value, limits);
++            self.state_limits(target, Quantity::Value, limits.into());
+         }
+     }
+ 
+-    fn state_limits(&mut self, target: TargetId, quantity: Quantity, limits: Limits) {
++    fn state_limits(&mut self, target: TargetId, quantity: Quantity, stated: StatedLimits) {
+         let of = &mut self.targets[usize::from(target)];
+         let name = &of.info.name;
+         if !of.is_of_a_device() && quantity != Quantity::Value {
+@@ -504,24 +508,26 @@
+                 .push(format!("{name}: a virtual signal has limits of its value only"));
+             return;
+         }
+-        if of.stated.iter().any(|(what, _)| *what == quantity) {
+-            self.errors
+-                .push(format!("{name}: limits of its {quantity:?} are stated twice"));
+-            return;
+-        }
+-        if [limits.min, limits.max].into_iter().flatten().any(|bound| !bound.is_finite()) {
+-            self.errors.push(format!("{name}: a limit of its {quantity:?} is no finite number"));
+-            return;
++        match stated {
++            StatedLimits::OfAnAxis(..) if of.is_of_a_device() => {
++                self.errors
++                    .push(format!("{name}: only a virtual signal is held to the limits of an axis"));
++                return;
++            }
++            StatedLimits::OfAnAxis(..) => {}
++            StatedLimits::These(_) if of.stated_in_numbers().iter().any(|(what, _)| *what == quantity) => {
++                self.errors
++                    .push(format!("{name}: limits of its {quantity:?} are stated twice"));
++                return;
++            }
++            StatedLimits::These(Limits { min, max }) => {
++                if [min, max].into_iter().flatten().any(|bound| !bound.is_finite()) {
++                    self.errors.push(format!("{name}: a limit of its {quantity:?} is no finite number"));
++                    return;
++                }
++            }
+         }
+-        of.stated.push((quantity, limits));
+-    }
+-
+-    /// Holds a virtual signal's value to the limits of one quantity of an axis, as they are
+-    /// when the machine starts: for a signal through which a position or a speed of that axis
+-    /// is given. What is written to it is held to them; the value it starts with is not, since
+-    /// nobody gave it.
+-    pub fn limit_as<H: Limited>(&mut self, signal: H, axis: Axis, quantity: Quantity) {
+-        self.targets[usize::from(signal.target())].limited_as.push((axis.id(), quantity));
++        of.stated.push((quantity, stated));
+     }
+ 
+     // -- function blocks --
+--- a/crates/ethercat-realtime/src/start/mod.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-realtime/src/start/mod.rs	2026-12-30 18:52:58.168387071 +0100
+@@ -12,7 +12,7 @@
+ use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
+ use crate::cycle::Cycle;
+ use crate::conversion::{AxisMode, AxisScale, Conversion};
+-use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN};
++use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
+ use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target};
+ use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
+ use crate::runtime::device_mail::device_mail;
+@@ -219,8 +219,11 @@
+         if targets[index].is_of_a_device() {
+             continue;
+         }
+-        let limited_as = targets[index].limited_as.iter();
+-        let of_axes = limited_as.map(|(axis, quantity)| targets[usize::from(*axis)].limits_of(*quantity));
++        let stated = targets[index].stated.iter();
++        let of_axes = stated.filter_map(|(_, stated)| match stated {
++            StatedLimits::OfAnAxis(axis, quantity) => Some(targets[usize::from(axis.id())].limits_of(*quantity)),
++            StatedLimits::These(_) => None,
++        });
+         let of_axes: Vec<Limits> = of_axes.collect();
+         errors.extend(settle_without_a_device(&mut targets[index], &of_axes));
+     }
+@@ -271,14 +274,15 @@
+     }
+ 
+     let declared = std::mem::take(&mut target.info.limits);
++    let stated = target.stated_in_numbers();
+     let (shown, of_device) = match (scale, &target.conversion) {
+-        (Some(scale), _) => (scale.shown_limits(&declared), scale.device_limits(&target.stated)),
++        (Some(scale), _) => (scale.shown_limits(&declared), scale.device_limits(&stated)),
+         (None, Some(conversion)) => {
+-            (conversion.shown_limits(&declared), conversion.device_limits(&target.stated))
++            (conversion.shown_limits(&declared), conversion.device_limits(&stated))
+         }
+-        (None, None) => (declared.clone(), target.stated.clone()),
++        (None, None) => (declared.clone(), stated.clone()),
+     };
+-    target.info.limits = narrowed(&shown, &target.stated);
++    target.info.limits = narrowed(&shown, &stated);
+     target.device_limits = narrowed(&declared, &of_device);
+     let mut limits = target.info.limits.iter().chain(&target.device_limits);
+     if let Some((quantity, _)) = limits.find(|(_, limits)| limits.is_empty()) {
+@@ -315,16 +319,15 @@
+     problems
+ }
+ 
+-/// Settles the limits of a target no device has: those the machine states for its value, and
+-/// those `of_axes` that it is held to as well ([`Config::limit_as`]). Gives what stands against
+-/// it.
++/// Settles the limits of a target no device has: those the machine states for its value in
++/// numbers, and those `of_axes` that it states as well. Gives what stands against it.
+ fn settle_without_a_device(target: &mut Target, of_axes: &[Limits]) -> Option<String> {
+-    let stated: Vec<Limits> = target.stated.iter().map(|(_, limits)| *limits).collect();
++    let stated = target.stated_in_numbers();
+     if stated.is_empty() && of_axes.is_empty() {
+         return None;
+     }
+     // A first value is checked against what the machine stated for the signal itself.
+-    let first_within = stated.into_iter().fold(Limits::UNBOUNDED, Limits::within);
++    let first_within = stated.into_iter().fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(limits));
+     let limits = of_axes.iter().copied().fold(first_within, Limits::within);
+     let first_is_within = match target.reading.value {
+         Value::Number(first) => first_within.contains(first.into()),
+--- a/crates/ethercat-testkit/tests/axis_setup.rs	2026-12-30 18:52:51.126366432 +0100
++++ b/crates/ethercat-testkit/tests/axis_setup.rs	2026-12-30 18:52:51.138963545 +0100
+@@ -305,7 +305,7 @@
+     config.device(0, MODEL, Having(&[Positioning]), (), vec![Signal::new(AXIS, ())]);
+     let axis = config.axis(AXIS);
+     let wanted = config.virtual_signal("WantedSpeed", 5).client_writable();
+-    config.limit_as(wanted, axis, Quantity::Speed);
++    config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
+     config.limit(axis, Quantity::Speed, Limits::between(1, 100));
+     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
+     let description = &rig.port.description;
+@@ -324,7 +324,7 @@
+     for (axis, limits) in [(AXIS, Limits::between(1, 100)), ("Second", Limits::between(5, 200))] {
+         let axis = config.axis(axis);
+         config.limit(axis, Quantity::Speed, limits);
+-        config.limit_as(wanted, axis, Quantity::Speed);
++        config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
+     }
+     let description = described(config).unwrap();
+     let held = &description.targets[usize::from(wanted.id())];
+@@ -332,6 +332,14 @@
+ }
+ 
+ #[test]
++fn a_devices_signal_held_to_the_limits_of_an_axis_is_a_configuration_problem() {
++    let mut config = stating(&[Positioning], &[], &HIGHEST);
++    let axis = config.axis(AXIS);
++    config.limit(axis, Quantity::Position, axis.limits_of(Quantity::Speed));
++    assert!(matches!(described(config), Err(StartError::Config(problems)) if problems.len() == 1));
++}
++
++#[test]
+ fn limits_stated_for_a_setting_of_an_axis_narrow_those_of_the_axis() {
+     let mut config = stating(&[Positioning], &[], &HIGHEST);
+     let speed = config.decimal_output(&setting(MOVE_SPEED));

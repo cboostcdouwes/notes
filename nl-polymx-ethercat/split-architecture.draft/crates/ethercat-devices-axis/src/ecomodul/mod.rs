@@ -9,7 +9,7 @@ mod sim;
 
 pub use faults::ERRORS;
 #[cfg(feature = "simulated-ring")]
-pub use sim::{FAULT_RESET_HELD_FOR, SimEcomodul};
+pub use sim::{FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
 
 use crate::axis::{Brake, Model};
 use crate::cia402::HomingNumbers;

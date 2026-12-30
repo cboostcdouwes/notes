@@ -69,7 +69,7 @@ fn rejected(rig: &mut Rig, name: &str, value: Value) -> Reason {
 fn after_a_loss_of_control_every_sort_of_output_is_at_the_value_it_starts_with_until_its_next_command() {
     let mut rig = started(clamp_with_a_dimmer());
     let at_the_start = outputs(&rig);
-    let commanded = [("Lamp", ON), ("Light", Value::Number(5000)), ("Dimmer", Value::Decimal(Some(2.5)))];
+    let commanded = [("Lamp", ON), ("Light", Value::whole(5000)), ("Dimmer", Value::Number(Some(2.5)))];
     let first = ["Lamp", "Light", "Dimmer"].map(|name| rig.reading(name).value);
     for (name, value) in commanded {
         applied(&mut rig, name, value);
@@ -192,11 +192,11 @@ fn while_control_is_lost_a_command_to_a_device_is_refused_and_a_virtual_signal_t
     let mut rig = started(config);
     rig.sim.set_failing(true);
     rig.steps(LIMIT_PERIODS);
-    for (output, value) in [("Lamp", ON), ("Lamp", OFF), ("Light", Value::Number(1))] {
+    for (output, value) in [("Lamp", ON), ("Lamp", OFF), ("Light", Value::whole(1))] {
         assert_eq!(rejected(&mut rig, output, value), Reason::DevicesNotReached(NotReached::NoFrame), "{output}");
     }
-    applied(&mut rig, "Note", Value::Number(7));
-    assert_eq!(rig.reading("Note").value, Value::Number(7));
+    applied(&mut rig, "Note", Value::whole(7));
+    assert_eq!(rig.reading("Note").value, Value::whole(7));
 }
 
 #[test]
@@ -210,14 +210,14 @@ fn the_period_in_which_control_is_found_lost_is_without_it_to_its_end_though_its
         }
     });
     let mut rig = started(config);
-    let Value::Number(before) = rig.reading("Without").value else { panic!("a number") };
+    let before = rig.reading("Without").value.counts().unwrap();
     rig.stall(LIMIT);
     assert_eq!(rejected(&mut rig, "Lamp", ON), Reason::DevicesNotReached(NotReached::ServerLate));
     assert_eq!(rig.reading(EXCHANGE_FAILED).value, OFF);
     assert_eq!(rig.reading(IN_CONTROL).value, OFF);
-    assert_eq!(rig.reading("Without").value, Value::Number(before + 1));
+    assert_eq!(rig.reading("Without").value, Value::whole(before + 1));
     applied(&mut rig, "Lamp", ON);
-    assert_eq!(rig.reading("Without").value, Value::Number(before + 1));
+    assert_eq!(rig.reading("Without").value, Value::whole(before + 1));
 }
 
 #[test]

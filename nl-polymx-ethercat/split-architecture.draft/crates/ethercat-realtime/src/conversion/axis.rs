@@ -3,6 +3,7 @@
 //! is not a number's is the amount inside a command.
 
 use super::scale::Scale;
+use super::{Conversion, device_limits, shown_limits, whole_for_device};
 use crate::device::AxisReading;
 use ethercat_port::{AxisCommand, Limits, Quantity, Reason};
 use std::num::{NonZeroI32, NonZeroU32};
@@ -65,14 +66,14 @@ impl AxisScale {
     /// An amount in units as the drive takes it through `scale`: the nearest whole number of
     /// the drive's units, where a drive's number holds it.
     fn counts(scale: &Scale, amount: f64) -> Result<f64, Reason> {
-        let device = scale.decimal_to_device(amount);
+        let device = whole_for_device(scale, amount);
         let holds = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&device);
         holds.then_some(device).ok_or(Reason::OutOfRange)
     }
 
     /// A position or a speed of the drive, in units.
     fn shown(&self, device: i32) -> f64 {
-        self.scale.measured_from_device(device.into())
+        self.scale.from_device(device.into())
     }
 
     /// The drive's whole reading, as a function block reads it: each amount in the axis's
@@ -83,7 +84,7 @@ impl AxisScale {
             position: self.shown(device.position),
             speed: self.shown(device.speed),
             target: device.target.map(|target| self.shown(target)),
-            torque: device.torque.map(|torque| self.torque.measured_from_device(torque.into())),
+            torque: device.torque.map(|torque| self.torque.from_device(torque.into())),
             held: device.held,
             fault_code: device.fault_code,
             safe_torque_off: device.safe_torque_off,
@@ -114,7 +115,7 @@ impl AxisScale {
     pub fn shown_limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let shown = device
             .iter()
-            .map(|(quantity, limits)| (*quantity, self.of(*quantity).shown_limits(*limits)));
+            .map(|(quantity, limits)| (*quantity, shown_limits(&self.of(*quantity), *limits)));
         shown.collect()
     }
 
@@ -122,7 +123,7 @@ impl AxisScale {
     pub fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
         let device = stated
             .iter()
-            .map(|(quantity, limits)| (*quantity, self.of(*quantity).device_limits(*limits)));
+            .map(|(quantity, limits)| (*quantity, device_limits(&self.of(*quantity), *limits)));
         device.collect()
     }
 }

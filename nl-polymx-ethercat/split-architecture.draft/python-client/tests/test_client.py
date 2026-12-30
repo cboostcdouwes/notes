@@ -6,8 +6,8 @@ from importlib.metadata import version
 
 import pytest
 
-from ethercat_machine import (INTERFACE_VERSION, MayNotCommand, NotWhole, ObjectFailed, QueueFull, Rejected,
-                              UnknownTarget, axis, connect, pb)
+from ethercat_machine import (INTERFACE_VERSION, MayNotCommand, ObjectFailed, QueueFull, Rejected,
+                              UnknownTarget, _plain, _value, axis, connect, pb)
 
 
 @pytest.fixture()
@@ -47,25 +47,40 @@ def test_a_set_is_applied_and_read_back(machine):
         assert reading.period >= applied_in
 
 
-def test_a_value_with_decimals_takes_a_whole_number_and_a_float_alike(machine):
-    written = next(target for target in targets(machine, pb.KIND_DECIMAL, writable=True)
-                   if (highest(target) or 0) >= 41 and not target.HasField("part_of"))
+def test_a_number_through_a_scale_takes_an_int_and_a_float_alike(machine):
+    # Only a scale gives a number that a device takes its unit.
+    written = next(target for target in targets(machine, pb.KIND_NUMBER, writable=True)
+                   if (highest(target) or 0) >= 41 and target.HasField("unit") and not target.HasField("part_of"))
     for value in (40, 40.0, 40.5):
         machine.set(written.name, value)
         # As close as the device resolves it, which is far finer than this.
         assert machine.read(written.name)[written.name].value == pytest.approx(value, abs=0.01)
 
 
-def test_a_target_of_whole_numbers_takes_a_whole_float_and_refuses_decimals_before_sending(machine):
-    count = next(target for target in targets(machine, pb.KIND_NUMBER, writable=True) if highest(target))
-    # Applied, not rejected as the wrong kind.
-    machine.set(count.name, 1.0)
-    with pytest.raises(NotWhole):
-        machine.set(count.name, 0.5)
+def test_a_count_takes_a_whole_float_reads_as_an_int_and_rejects_decimals(machine, stated):
+    # How many speed changes the next move has; without a move the machine sets it back to 0.
+    profile = next(name for name, keys in stated["function"].items() if keys["type"] == "move_profile")
+    count = f"{profile}.count"
+    machine.set(count, 1.0)
+    with pytest.raises(Rejected) as rejected:
+        machine.set(count, 0.5)
+    assert rejected.value.reason == "wrong_value_kind"
+    assert type(machine.read(count)[count].value) is int
+
+
+@pytest.mark.parametrize("number", [-2**31, -1, 0, 2**31 - 1, 2**31, 2**32 - 1])
+def test_a_whole_number_of_32_bits_is_given_and_read_as_it_is(number):
+    carried = pb.Value.FromString(_value(number).SerializeToString())
+    assert repr(_plain(carried)) == repr(number)
+
+
+def test_a_number_with_decimals_reads_as_a_float_and_an_absent_one_as_none():
+    assert _plain(_value(40.5)) == 40.5
+    assert _plain(pb.Value(number=pb.Number())) is None
 
 
 def test_a_rejection_in_a_group_names_its_command(machine):
-    setting = next(target for target in targets(machine, pb.KIND_DECIMAL, writable=True) if highest(target))
+    setting = next(target for target in targets(machine, pb.KIND_NUMBER, writable=True) if highest(target))
     most = highest(setting)
     with pytest.raises(Rejected) as rejected:
         machine.command([(setting.name, most), (setting.name, most + 1), (setting.name, most)])
@@ -105,8 +120,8 @@ def test_more_commands_than_the_queue_holds_raise_queue_full_and_give_none(machi
 
 def test_a_followed_target_is_told_no_more_often_than_asked(machine):
     # The cycle's own measurements move in nearly every cycle.
-    moving = [target.name for target in targets(machine, pb.KIND_DECIMAL, writable=False, virtual=True)
-              if not target.HasField("device")]
+    moving = [target.name for target in targets(machine, pb.KIND_NUMBER, writable=False, virtual=True)
+              if target.HasField("unit") and not target.HasField("device")]
     period_ms = machine.description.period_us / 1000
     apart_ms = round(10 * period_ms)
     told: dict[str, list[int]] = {}

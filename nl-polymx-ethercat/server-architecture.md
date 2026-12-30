@@ -198,21 +198,20 @@ pub struct TargetInfo {
     pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
     pub part_of: Option<TargetId>,      // the target it belongs to: an axis for its parts and conditions, a sensor for its
                                         // further signals, an abstraction for what it is made of
+    pub measured: bool,                 // it moves in any cycle, so only its coming and going is an event
 }
 
 pub enum TargetKind {
     Digital, Axis, SafetyBlock,
-    Number,                             // a whole number
-    Decimal,                            // a value with decimals: a measurement, or what a client writes
+    Number,                             // a measurement, a count, a code, or what a client writes
 }
 
 pub enum Value {
     Digital(bool),
     Axis(AxisState),                    // an axis's state; its other readings are parts of the axis
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
-    Decimal(Option<f64>),               // None: the sensor exchanges but has no measurement; never for a written one
+    Number(Option<f64>),                // None: the sensor exchanges but has no measurement; never for a written one
     SafetyBlock(BlockStatus),           // its state as the safety logic numbers it, and its diagnosis word
-    Number(i32),                        // a terminal's counts, a number a device reports or a virtual signal holds
 }
 
 pub struct Command {
@@ -249,7 +248,7 @@ pub enum Reason {                                          // each displays as a
     DevicesNotReached(NotReached),                         // no command reaches the devices now
     UnknownTarget,
     ReadOnly,
-    WrongValueKind,
+    WrongValueKind,                                        // also a number with decimals where only whole ones are taken
     OutOfRange,
     NoSuchCommand,                                         // the axis does not have this command
     Axis(AxisRefusal),                                     // the axis has it and does not take it now
@@ -884,10 +883,8 @@ impl Config {
     pub fn input(&mut self, name: &str) -> Input;
     pub fn output(&mut self, name: &str) -> Output;
     pub fn axis(&mut self, name: &str) -> Axis;
-    pub fn number_input(&mut self, name: &str) -> Input<i32>;      // also an analog input's counts
-    pub fn number_output(&mut self, name: &str) -> Output<i32>;    // an analog output's counts
-    pub fn decimal_input(&mut self, name: &str) -> Input<f64>;     // a measurement
-    pub fn decimal_output(&mut self, name: &str) -> Output<f64>;   // a scaled analog output, a move setting
+    pub fn number_input(&mut self, name: &str) -> Input<f64>;      // a measurement, an analog input's counts
+    pub fn number_output(&mut self, name: &str) -> Output<f64>;    // an analog output, a move setting
     pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
 }
 
@@ -942,7 +939,7 @@ the request. Its guard rejects a second request while one is pending.
 
 ```rust
 fn ejector(config: &mut Config) {
-    let sensor = config.decimal_input("Distance0");
+    let sensor = config.number_input("Distance0");
     let valve = config.output("AirValve");
     let request = config.virtual_signal("Eject", false).client_writable();
 
@@ -1018,7 +1015,7 @@ A block that names a signal the machine lacks is reported with every other probl
 before the bus is touched. A block can state more for that check (`ethercat-realtime/src/start/config.rs`
 and `cycle/virtual_signal.rs`):
 
-- that a virtual number is held to an axis's limits of one quantity (`limit_as`);
+- that a virtual number is held to an axis's limits of one quantity (`config.limit(signal, Quantity::Value, axis.limits_of(Quantity::Speed))`);
 - a condition of one of the machine's targets (`condition_of`): a read-only level named `<target>.<code>`
   and described as a part of that target, so that whoever shows the target's conditions shows this one.
 
@@ -1063,7 +1060,7 @@ partly_under = { from = 500, to = 1200 }     # where the axis is partly under it
 ## 10. Virtual signals
 
 A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
-other, and how two function blocks do. It is on or off, or holds a whole number or a value with decimals. Its kind follows from its
+other, and how two function blocks do. It is on or off, or holds a number: one with decimals (`f64`) or whole ones only (`i32`). Its kind follows from its
 initial value.
 
 ```rust
@@ -1137,31 +1134,40 @@ scale = { device = -8000, units = 1000 }       # 8000 per 1000 um; negative: the
 device = 6
 channel = 0
 unit = "%"
-scale = { device = 32767, units = 100 }        # the analog terminal's highest count is 100 %
+scale = { points = [[0, 100], [32767, 35]] }   # the brightness at 0 V and at 10 V, straight between them
 ```
 
 The same in code, for a machine that builds its configuration there (`config.convert(sled, Scale::ratio(..))` for
-an axis, `config.scale("VisionLightTop", ..)` for a device's number, `config.limit(..)`). A conversion or a limit stated in both places stops the start.
+an axis or a device's number, `config.limit(..)`). A conversion or a limit stated in both places stops the start.
 
-There are two conversions. A level takes `Inverted`, or one the machine writes itself. Every numeric value
-takes a **scale**: a number, a measurement, and each amount of an axis (its position, speed, the end of its
-last move, its two move settings). The scale's rules exist once: so many of the device's units per so many
-units, a unit text, a direction (the sign of the device's count), rounding, and limits carried both ways. A machine does not write a numeric
-conversion of its own. Conversions are a module of their own in the realtime crate. A signal without one is
-read and written as its device has it. An axis always has one, because its torque is in percent on every
-axis; where its machine attaches none, its positions and speeds are the drive's.
+Three conversions come with the realtime crate, and a machine may write its own:
 
-A level's conversion a machine may write:
+| Conversion | Of | What it does |
+|---|---|---|
+| `Inverted` | a level | True when the wire is low |
+| `Scale` | a number, a measurement, each amount of an axis | So many of the device's units per so many units. A negative count of the device turns the direction round |
+| `Points` | a number, a measurement | A calibration: pairs of the device's number and the value it stands for, straight between two points; beyond the first and the last the nearest two go on. The values only rise or only fall |
+
+An axis takes a `Scale` only: with points, one speed would be another speed of the motor at every position. A
+signal without a conversion is read and written as its device has it. An axis always has one, because its
+torque is in percent on every axis; where its machine attaches none, its positions and speeds are the drive's.
+
+What a machine writes for a conversion of its own, of a level (`bool`) or a number (`f64`):
 
 ```rust
 // Provisional names.
-pub trait DigitalConversion: Send + 'static {
-    /// The level on the wire, to what function blocks and clients see.
-    fn from_device(&self, level: bool) -> bool;
-    /// What a function block or a client sets, to the level on the wire.
-    fn to_device(&self, level: bool) -> bool;
+pub trait Conversion<T>: Send + 'static {
+    /// The device's value, to what function blocks and clients see.
+    fn from_device(&self, device: T) -> T;
+    /// What a function block or a client sets, to the device's value.
+    fn to_device(&self, value: T) -> T;
+    /// The unit of what function blocks and clients see.
+    fn unit(&self) -> Option<&str> { None }
 }
 ```
+
+Rounding to the device's whole numbers and the conversion of the limits are the server's, for every conversion of
+a number. For that a number's conversion only rises or only falls; one that makes no number of a limit stops the start.
 
 - **One value above the driver.** Function blocks and clients read and set a converted signal converted, under
   its one name. Nothing above the driver sees the device's value, so a guard and a client cannot disagree about
@@ -1174,13 +1180,14 @@ pub trait DigitalConversion: Send + 'static {
   mode beside the scale.
 - **A torque is in percent of rated torque on every axis**, whatever the axis's scale: read, commanded
   and limited with decimals. A driver reports and takes it in steps of 0.1 %.
-- **A device's whole number with a scale is a value with decimals.** One that is written becomes a written
-  value with decimals, one that is only read a measurement; without a scale it stays a whole number. A scale
-  therefore changes a signal's type for every client. A count in which every change matters gets no scale: a
-  function block counts it into a virtual signal. The start refuses a function block that took the signal as
-  a whole number before it got its scale.
+- **A device's number without a conversion takes whole numbers only.** 40.5 is refused as `WrongValueKind`, for a
+  client and for a function block alike, and never rounded. Every whole number of 32 bits, with a sign or
+  without, reaches the device and comes back exactly.
+- **A device's number with a conversion takes decimals.** One that is only read becomes a measurement, so a client
+  gets no event for its changes. A count in which every change matters gets no conversion: a function block counts
+  it into a virtual signal.
 - **What is set is rounded to the nearest device unit**, so it reads back within half a unit of what was set:
-  37.5 % of the light's terminal reads back as 37.5011. A client waits for its command's outcome, not for the
+  a light bar set to 83.75 % reads back as 83.7495. A client waits for its command's outcome, not for the
   same number.
 - **A scale with a negative `device` turns** positions, the speed that is read, a speed to follow and the torque. It does not
   turn what has no direction: the two move settings, the homing speeds, the position window. A homing method's
@@ -1388,7 +1395,7 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told,
   until the ring has to be looked at: the server then ends.
 - **An IO-Link sensor's driver runs in the realtime part too**, behind the driver of its master. A sensor
-  states its signals; a measurement is a value with decimals or none. A machine wires one signal to the
+  states its signals; a measurement is a number or none. A machine wires one signal to the
   sensor's port and so names the sensor: the sensor's first signal is that target, and each further one, such
   as a sensor's own grade of its reading, is a part of it under the sensor's name for it. A machine cannot
   leave one of a sensor's signals out or give it another name.
@@ -1440,10 +1447,10 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 | `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
 | `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
 | `referenced` | Level | The axis has its reference; it tells so also while the axis is switched off or in a fault, where the state does not |
-| `move_speed`, `move_acceleration` | Value with decimals, written | The two settings of its moves |
+| `move_speed`, `move_acceleration` | Number, written | The two settings of its moves |
 
 - A client reads or follows what it needs: the state at every change, the position at a rate of its own.
-- A moving axis sends no event per cycle: a value with decimals that no client writes is read from the state.
+- A moving axis sends no event per cycle: a measurement is read from the state.
 - The cycle makes the parts, so every drive has them. A driver still reports one whole reading, and a
   function block still reads the whole axis in one call (`io.read(axis)`).
 
@@ -1751,7 +1758,7 @@ lost*).
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
 | The `Diagnostics` handlers that hold the EtherCrab main device | A client reads and writes a device's objects and its controller's registers only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle (*The gRPC interface*). 0.0.5's diagnostics as a service: TODO |
-| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is an abstraction above the port, in PolyMX's crate, with its offset in the lift's table of the machine file (*The front end*). The lights are in percent with decimals, by a scale on their signals (*Conversions*) |
+| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is an abstraction above the port, in PolyMX's crate, with its offset in the lift's table of the machine file (*The front end*). A light bar is set as a brightness in percent, by points on its signal (*Conversions*); 0.0.5's own interface keeps the per-mille, a share of the voltage |
 | The gRPC services and the Python client | First kept as they are, on the new back end; then the new gRPC interface and its Python client (*The front end*, *The gRPC interface*, *Clients that come with the server*) |
 | The light lift's handler refuses a `Disable` while a light moves | What a disable during a move does is a key of the axis's signal, carried out by the cycle (*Axes*) |
 | The debug panel written for PolyMX's services (`client/debug_panel.py`) | The debug panel, a program of its own that works on any machine from its description (*Clients that come with the server*) |

@@ -80,11 +80,18 @@ const SLED_GROUP: &str = "Sled";
 const DISTANCE_SENSORS_GROUP: &str = "Distance sensors";
 const SAFETY_GROUP: &str = "Safety";
 
-/// The unit an analog output is commanded in, a share of the whole range of its terminal's
-/// counts, with decimals. 0.0.5 commands it in per-mille of that range.
+/// The unit of a light bar's brightness. 0.0.5 commands a light bar in per-mille of its terminal's
+/// range of counts, which is its voltage.
 const PERCENT: &str = "%";
-const PERCENT_OF_THE_RANGE: i64 = 100;
-const PER_MILLE_PER_PERCENT: f64 = 10.0;
+/// A light bar's brightness in percent at 0 V and at 10 V, the ends of its terminal's range, as
+/// the machine's owner states it.
+pub const BRIGHTNESS_AT_0_V: f64 = 100.0;
+pub const BRIGHTNESS_AT_10_V: f64 = 35.0;
+
+/// The brightness in percent at so many per-mille of the range.
+fn brightness_at(per_mille: f64) -> f64 {
+    BRIGHTNESS_AT_0_V + per_mille * (BRIGHTNESS_AT_10_V - BRIGHTNESS_AT_0_V) / 1000.0
+}
 
 /// The split's machine file, and every key of the 0.0.5 files the split has no place for.
 pub struct Translated {
@@ -346,10 +353,10 @@ fn supervision(machine: &Table) -> Result<Table, String> {
             // 0.0.5's fallback where none is written: a level off, an analog output at zero.
             let unwritten = if section == "analog" { Value::Integer(0) } else { Value::Boolean(false) };
             let fallback = output.get("fallback").cloned().unwrap_or(unwritten);
-            // 0.0.5's analog fallback is in per-mille; the signal is in percent.
+            // 0.0.5's analog fallback is in per-mille of the range; the signal is a brightness.
             let fallback = match (section, &fallback) {
-                ("analog", Value::Integer(per_mille)) => Value::Float(*per_mille as f64 / PER_MILLE_PER_PERCENT),
-                ("analog", Value::Float(per_mille)) => Value::Float(per_mille / PER_MILLE_PER_PERCENT),
+                ("analog", Value::Integer(per_mille)) => Value::Float(brightness_at(*per_mille as f64)),
+                ("analog", Value::Float(per_mille)) => Value::Float(brightness_at(*per_mille)),
                 _ => fallback,
             };
             outputs.insert(name.clone(), fallback);
@@ -568,7 +575,7 @@ pub fn translate(
         let analog = analog.as_table().ok_or("an analog output is not a table")?;
         let mut out = signal(name, analog, &wiring, &supervised, &mut dropped);
         // 0.0.5 commands an analog output as a share of its terminal's range of counts. It
-        // can bend that with a curve, which the split's scale cannot.
+        // can bend that with a curve of its own, which is not translated.
         if let Some(curve) = analog.get("curve").filter(|curve| curve.as_str() != Some("linear")) {
             return Err(format!("{name}: the curve {curve} has no translation"));
         }
@@ -580,7 +587,9 @@ pub fn translate(
             return Err(format!("{name}: a range of counts that starts at {lowest} has no translation"));
         }
         out.insert("unit".into(), PERCENT.into());
-        out.insert("scale".into(), scale(highest.into(), PERCENT_OF_THE_RANGE));
+        let points = [[0.0, BRIGHTNESS_AT_0_V], [highest.into(), BRIGHTNESS_AT_10_V]];
+        let points = Value::try_from(points).map_err(|error| error.to_string())?;
+        out.insert("scale".into(), Table::from_iter([("points".to_owned(), points)]).into());
         signals.insert(name.clone(), out.into());
     }
 

@@ -2,7 +2,7 @@
 //! that reads what clients read: the cycle thread itself logs nothing.
 
 use ethercat_frontend::Clients;
-use ethercat_port::{Description, Reading, TargetId, TargetKind, Value, bus_target};
+use ethercat_port::{Description, Reading, TargetId, bus_target};
 use std::time::Duration;
 
 /// How often the cycle's count of missed deadlines and its last loss of control are looked at.
@@ -21,11 +21,10 @@ impl LastCount {
     }
 }
 
-/// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are values with
-/// decimals.
+/// The cycle's own times: those of its targets ([`bus_target::ALL`]) that are measurements.
 fn cycle_times(machine: &Description) -> impl Iterator<Item = TargetId> + '_ {
     let own = bus_target::ALL.iter().filter_map(|name| machine.target(name));
-    own.filter(|target| machine.targets[usize::from(*target)].kind == TargetKind::Decimal)
+    own.filter(|target| machine.targets[usize::from(*target)].measured)
 }
 
 /// Writes a line whenever the cycle missed deadlines since the last look, with the cycle's own
@@ -42,17 +41,15 @@ pub(crate) async fn log_missed_deadlines(clients: Clients) {
     loop {
         looks.tick().await;
         let (period, readings) = clients.readings(&read);
-        let Some(Some(Reading { value: Value::Number(counted), .. })) = readings.first() else {
+        let Some(Ok(counted)) = readings.first().copied().flatten().map(|reading| reading.value.counts()) else {
             continue;
         };
-        let Some(missed) = last.missed_since((*counted).into()) else {
+        let Some(missed) = last.missed_since(counted.into()) else {
             continue;
         };
         let time = |(target, reading): (&TargetId, &Option<Reading>)| {
             let of = &description.targets[usize::from(*target)];
-            let Some(Reading { value: Value::Decimal(Some(time)), .. }) = reading else {
-                return None;
-            };
+            let time = reading.filter(|_| of.measured)?.value.number().ok()?;
             Some(format!("{} {time} {}", of.name, of.unit.as_deref().unwrap_or_default()))
         };
         let times: Vec<String> = read.iter().zip(&readings).filter_map(time).collect();
@@ -67,7 +64,7 @@ pub(crate) async fn log_missed_deadlines(clients: Clients) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_port::TargetInfo;
+    use ethercat_port::{TargetInfo, TargetKind};
 
     #[test]
     fn missed_deadlines_are_told_once_as_the_count_since_the_last_look() {
@@ -79,11 +76,12 @@ mod tests {
     }
 
     #[test]
-    fn the_cycles_times_are_its_own_values_with_decimals_and_no_count_and_no_other_target() {
+    fn the_cycles_times_are_its_own_measurements_and_no_count_and_no_other_target() {
         let times = [bus_target::CYCLE_TIME, bus_target::WAKE_LATE_LONGEST];
-        let mut targets = times.map(|time| TargetInfo::new(time, TargetKind::Decimal)).to_vec();
+        let measured = |name| TargetInfo { measured: true, ..TargetInfo::new(name, TargetKind::Number) };
+        let mut targets = times.map(measured).to_vec();
         targets.push(TargetInfo::new(bus_target::OVERRUNS, TargetKind::Number));
-        targets.push(TargetInfo::new("Furnace", TargetKind::Decimal));
+        targets.push(measured("Furnace"));
         let machine = Description {
             machine: String::new(),
             simulated: true,

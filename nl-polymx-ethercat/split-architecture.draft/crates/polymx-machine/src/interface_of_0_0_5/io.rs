@@ -77,7 +77,7 @@ impl Io for MachineOf005 {
         let output = self.wired(output.as_str_name(), SignalUse::PerMille)?;
         Ok(Response::new(GetAnalogOutputResponse {
             per_mille: self.per_mille_of(output),
-            // The machine file's scale is a straight line.
+            // Per mille of the range, whatever the machine file makes of a count.
             curve: AnalogCurve::Linear.into(),
             curve_exponent: 1.0,
             reversible: true,

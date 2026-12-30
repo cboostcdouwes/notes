@@ -22,7 +22,9 @@
 - [x] The shared axis driver merged into the draft (2026-12-30), with tests added for the rules that lost theirs with the old drivers
 - [x] Third machine test (2026-12-30, run by the session on the abstractions, [results](machine-test-2026-12-30-third-test/results.md)): the shared axis driver, the safety circuit opened in a move, 0.0.5's client and a killed server passed; a drive's supply off and on is not possible without unplugging
 - [x] 0.0.5 runs on the machine again (2026-12-30, 17:05 UTC, with the user's yes); 0x2400 of the sled's drive set to 0 first, as in the [deploy README](split-architecture.draft/crates/polymx-machine/deploy/README.md)
-- [ ] Decide: a command through 0.0.5's interface gets a line in the server's log as every other command does. Now only outputs do; for the sled and the lift the log tells the change of state (`interface_of_0_0_5/commands.rs`, `commanded`; the deploy README says every command is in the log). After the interface changes, which touch the same code
+- [ ] The front end logs every command, with who asked from the layer that calls it, in place of the gRPC crate (user: yes, 2026-12-30). After "One kind of number". It was: a command through 0.0.5's interface gets a line in the server's log as every other command does. Now only outputs do; for the sled and the lift the log tells the change of state (`interface_of_0_0_5/commands.rs`, `commanded`; the deploy README says every command is in the log). After the interface changes, which touch the same code
+- [x] One kind of number (2026-12-30): whole numbers and decimals are `Value::Number`, exact for every whole number of 32 bits; a target of whole numbers refuses 40.5
+- [ ] User: three kinds, integers (64 bits), floats and booleans, in place of one kind of number (user's proposal, 2026-12-30): the change of the two interfaces is with the user. With it the open question on the sentence for 40.5 falls away
 - [ ] Conversions a machine writes itself and a scale by points, on top of "One kind of number" and before "Machine file read directly" (user, 2026-12-30; built by the session that wrote the simplifications)
 - [x] Replay the machine's recording with the ported axis driver (2026-12-30, [result](split-architecture.simplifications.md))
 - [x] Port the new end of homing to the shared axis driver (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
@@ -30,16 +32,21 @@
 - [x] `no_output_leaves_its_start_value_after_a_loss_of_control_without_a_command` (`ethercat-machine-file/tests/control_lost.rs`) fails now and then: a command just before a device loses its supply is answered after 500 ms, when control is lost, and the test looks after 3 periods. The server is right; let the test wait until every command has its outcome (done 2026-12-30)
 - [x] User, with the split session: decide per idea what it changes in `machine.proto` and `ethercat-port` ([table](split-architecture.simplifications.md)), before it is merged; "Machine file read directly" is accepted (2026-12-30)
 - [x] User: the messages of the single `Outcome` and the sentence per refusal in the port are accepted (2026-12-30)
-- [ ] User: decide N7 (`bus.in_control` as a number with the cause, `State.control_loss` gone) and N10 (no `#[non_exhaustive]` on the port's enums, the lists gone)
+- [ ] N7: the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control` and `State.control_loss`; `TargetInfo.codes` made at the start (user: "Accepted.", 2026-12-30). Built with "Conditions and codes as numbers with names"
+- [ ] User: decide N10 (no `#[non_exhaustive]` on the port's enums, the lists gone); and tests with `proptest`, 2000 cases, regression files committed
 - [x] Built what was decided on the interfaces (2026-12-30): one `Outcome` with the rejection's sentence, `DeviceReply`, N3 out, N9's three functions in `ethercat-server`, a comment on `Follow` that tells when no change is missed
-- [x] User: the [changes made in the two interfaces](interface-changes.md) since 2026-12-24 are decided but for N7 and N10 (2026-12-30)
-- [ ] Merge three patches approved by the user on 2026-12-30, from the [evidence](split-architecture.evidence/): `simulated-lights-keep-homing-attained`, `five-driver-tests` (replaces `four-driver-tests`), `libraries-for-drawing-and-registers` (its register access is only compiled: start once on the bench)
-- [ ] User: `axis-and-beckhoff-tests-always-run.patch`: `cargo test -p` on either crate leaves test files out without a word, since they state `required-features`
+- [x] User: the [changes made in the two interfaces](interface-changes.md) since 2026-12-24 are decided but for N10 (2026-12-30)
+- [x] Merge three patches approved by the user on 2026-12-30, from the [evidence](split-architecture.evidence/): `simulated-lights-keep-homing-attained`, `five-driver-tests` (replaces `four-driver-tests`), `libraries-for-drawing-and-registers` (its register access ran on the bench, same answers as before)
+- [x] User: the tests of the axis and Beckhoff crates go on running only with the features they use; `axis-and-beckhoff-tests-always-run.patch` is not merged (2026-12-30)
 - [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30. In: one record per target, a call has an answer, one outcome (2026-12-30)
-- [ ] `Config::limit_as` on a device's signal is silently ignored (`ethercat-realtime/src/start/config.rs`, `limit_as`): the author thinks the limit holds. Proposed to the user: a configuration error at the start
+- [x] Merge `one-limit-method.patch` ([evidence](split-architecture.evidence/)): `limit` takes the limits of an axis too, `limit_as` goes, and an axis's limits on a device's signal are a configuration error (user, 2026-12-30; 1217 tests pass)
+- [x] Report on tests that become one described system with properties, for the whole draft ([report](split-architecture.simplifications.md), "Tests combined into described systems", 2026-12-30)
+- [ ] User: decide per row of that report which combined tests to take
+- [x] Merged `enable-keeps-the-move.patch` (2026-12-30): an `Enable` during a move dropped the speed changes ahead
+- [ ] The other faults found with the combined tests: list in that report
 - [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 (the recorder as decided there); conditions in the [report](split-architecture.simplifications.md)
 - [ ] Recorder: put the recording of the drives and its replay in a third pull request of their own; remove the recording of the ring and its comparison once the simulated and the real ring no longer need comparing
-- [ ] Conversion of a number with an offset or a calibration curve, for the light bars (user, 2026-12-30); prototype of one `Conversion<T>` in a scratch copy once "One kind of number" is merged ([report](split-architecture.simplifications.md))
+- [x] One `Conversion<T>` with `Points`; the light bars set as a brightness (merged 2026-12-30). With integers as a kind of their own, how it is attached to a device's number changes ([three kinds](device-support-growth.rounds.md))
 - [ ] Put 0.0.5's interface in a crate of its own, approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Found last"); after "One kind of number", by moving the files in the draft
 - [x] Merged (2026-12-30): the test that the simulated drives answer the recorded start-up ([patch](split-architecture.evidence/simulated-drives-answer-the-recorded-start-up.patch)), before "One CoE module" and the shared object dictionary
 - [ ] Merge the shared object dictionary for the simulated drives, approved by the user on 2026-12-30 on two conditions ([report](split-architecture.simplifications.md), "Found last"). The first condition is built here, after "One CoE module" and "One simulated CiA 402 drive"; suggested by the session on the simplifications: a device's own rule for an object is asked before the standard's check (`coe_sim.rs`, `Objects::check`) and answers take, refuse with a code, or as the standard says
@@ -193,7 +200,7 @@
 
 - [ ] Simulation beyond the devices, Gazebo (`~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`)
 - [ ] Bus recorder ([crate](split-architecture.draft/crates/ethercat-bus-recorder/))
-- [ ] Calibration curve
+- [x] Calibration curve: `Points` in the machine file ([conversions](server-architecture.md#11-conversions))
 - [ ] A driver for a serial device behind a terminal (when one is needed)
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)
 - [ ] Where the cycle waits (exchange first or last), as a setting of the machine ([parked questions](server-architecture.unsettled.md#9-parked-questions))

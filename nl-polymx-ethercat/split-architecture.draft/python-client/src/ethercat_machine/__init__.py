@@ -21,8 +21,8 @@ from .machine_pb2_grpc import MachineStub
 
 __all__ = [
     "INTERFACE_VERSION", "Following", "Machine", "MachineError", "MayNotCommand", "NoDebugAccess",
-    "NotWhole", "ObjectFailed", "QueueFull", "Reading", "Rejected", "SafetyBlock", "UnknownTarget",
-    "axis", "connect", "pb",
+    "ObjectFailed", "QueueFull", "Reading", "Rejected", "SafetyBlock", "UnknownTarget", "axis",
+    "connect", "pb",
 ]
 
 #: The version of the interface this package was built from.
@@ -43,10 +43,6 @@ class UnknownTarget(MachineError):
     def __init__(self, names: list[str]):
         super().__init__(f"the machine has no target named {', '.join(names)}")
         self.names = names
-
-
-class NotWhole(MachineError, ValueError):
-    """A number with decimals was given to a target that takes whole numbers."""
 
 
 class MayNotCommand(MachineError):
@@ -110,8 +106,8 @@ class SafetyBlock:
 @dataclass(frozen=True)
 class Reading:
     target: str
-    #: A level is a bool, a whole number an int, a value with decimals a float or None while
-    #: a sensor has no measurement, an axis its state as a word, a safety block a
+    #: A level is a bool, a number an int where it is whole and a float where it is not, or None
+    #: while a sensor has no measurement, an axis its state as a word, a safety block a
     #: `SafetyBlock`.
     value: object
     #: The cycle of the last valid exchange that carried the value. None: it never was read,
@@ -145,8 +141,10 @@ def _plain(value: pb.Value) -> object:
     if which is None:
         return None
     held = getattr(value, which)
-    if which == "decimal":
-        return held.value if held.HasField("value") else None
+    if which == "number":
+        if not held.HasField("value"):
+            return None
+        return int(held.value) if held.value.is_integer() else held.value
     if which == "axis":
         return _word(pb.AxisState, held)
     if which == "safety_block":
@@ -154,10 +152,8 @@ def _plain(value: pb.Value) -> object:
     return held
 
 
-def _value(value: object, target: pb.Target) -> pb.Value:
-    """What a program gives `target`, as the interface carries it. A number goes in the field of
-    the target's kind: a value with decimals takes an int as well, a whole number takes a float
-    only where it is whole."""
+def _value(value: object) -> pb.Value:
+    """What a program gives a target, as the interface carries it."""
     if isinstance(value, pb.Value):
         return value
     if isinstance(value, pb.AxisCommand):
@@ -165,11 +161,7 @@ def _value(value: object, target: pb.Target) -> pb.Value:
     if isinstance(value, bool):
         return pb.Value(digital=value)
     if isinstance(value, (int, float)):
-        if target.kind == pb.KIND_DECIMAL:
-            return pb.Value(decimal=pb.Decimal(value=float(value)))
-        if isinstance(value, float) and not value.is_integer():
-            raise NotWhole(f"{target.name} takes whole numbers, and {value!r} is none")
-        return pb.Value(number=int(value))
+        return pb.Value(number=pb.Number(value=float(value)))
     raise TypeError(f"{value!r} is no level, number or axis command")
 
 
@@ -260,7 +252,7 @@ class Machine:
         says which command it is for."""
         commands = list(commands)
         self.check(name for name, _ in commands)
-        given = [pb.TargetValue(target=name, value=_value(value, self.targets[name])) for name, value in commands]
+        given = [pb.TargetValue(target=name, value=_value(value)) for name, value in commands]
         try:
             outcome = self._call(self._stub.Command, pb.Commands(commands=given))
         except grpc.RpcError as error:

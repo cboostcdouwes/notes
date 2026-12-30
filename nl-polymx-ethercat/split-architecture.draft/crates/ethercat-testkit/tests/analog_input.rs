@@ -37,7 +37,7 @@ impl Factory for GaugeFactory {
 
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
-            let counts = binder.input(entry, Value::Number(0))?;
+            let counts = binder.input(entry, Value::whole(0))?;
             binder.limit(counts, Quantity::Value, RANGE);
         }
         Ok(Box::new(Gauge))
@@ -46,7 +46,7 @@ impl Factory for GaugeFactory {
 
 impl Device for Gauge {
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo) {
-        io.set(0, Value::Number(i16::from_le_bytes([inputs[0], inputs[1]]).into()));
+        io.set(0, Value::whole(i16::from_le_bytes([inputs[0], inputs[1]]).into()));
     }
 }
 
@@ -88,7 +88,7 @@ fn gauge() -> Rig {
     config.device(0, MODEL, GaugeFactory, (), vec![Signal::new(LEVEL, ())]);
     let level = config.number_input(LEVEL);
     let seen = config.virtual_signal(SEEN, false).read_only();
-    config.on_cycle(SEEN, move |io| io.set(seen, io.read(level) == Some(MARK.into())));
+    config.on_cycle(SEEN, move |io| io.set(seen, io.read(level) == Some(f64::from(MARK))));
     Rig::new(config, ring![SimGauge { counts: 0 }])
 }
 
@@ -112,7 +112,7 @@ fn a_command_to_an_analog_input_is_rejected_as_read_only() {
     let mut rig = gauge();
     rig.step();
     assert_eq!(
-        rig.command(LEVEL, Value::Number(1)),
+        rig.command(LEVEL, Value::whole(1)),
         Some(Outcome::Rejected(Reason::ReadOnly))
     );
 }
@@ -122,23 +122,44 @@ fn an_analog_input_is_described_with_the_range_its_device_states() {
     let rig = gauge();
     let description = &rig.port.description;
     let level = &description.targets[usize::from(description.target(LEVEL).unwrap())];
-    assert_eq!((level.kind, level.writable), (TargetKind::Number, false));
+    assert_eq!((level.kind, level.writable, level.measured), (TargetKind::Number, false, false));
     assert_eq!(level.limits_of(Quantity::Value), Some(RANGE));
+}
+
+/// What the events tell of the level while the gauge counts from one below the mark up to it.
+fn events_of(mut rig: Rig) -> Vec<Value> {
+    rig.step();
+    for counts in [MARK - 1, MARK] {
+        set(&rig, counts);
+        rig.step();
+    }
+    rig.changes(LEVEL)
+}
+
+#[test]
+fn every_change_of_an_inputs_counts_is_an_event_and_none_is_once_a_scale_makes_it_a_measurement() {
+    assert_eq!(events_of(gauge()), [MARK - 1, MARK].map(|counts| Value::whole(counts.into())));
+
+    let mut config = Config::new("gauge", Duration::from_millis(1));
+    config.device(0, MODEL, GaugeFactory, (), vec![Signal::new(LEVEL, ())]);
+    let level = config.number_input(LEVEL);
+    config.convert(level, Scale::new(NonZeroI32::new(1000).unwrap(), "bar"));
+    assert_eq!(events_of(Rig::new(config, ring![SimGauge { counts: 0 }])), []);
 }
 
 #[test]
 fn an_analog_input_with_a_scale_is_a_measurement_in_its_unit_for_a_client_and_a_function() {
     let mut config = Config::new("gauge", Duration::from_millis(1));
     config.device(0, MODEL, GaugeFactory, (), vec![Signal::new(LEVEL, ())]);
-    config.scale(LEVEL, Scale::new(NonZeroI32::new(1000).unwrap(), "bar"));
-    let level = config.decimal_input(LEVEL);
+    let level = config.number_input(LEVEL);
+    config.convert(level, Scale::new(NonZeroI32::new(1000).unwrap(), "bar"));
     let seen = config.virtual_signal(SEEN, false).read_only();
     config.on_cycle(SEEN, move |io| io.set(seen, io.read(level) == Some(1.234)));
     let mut rig = Rig::new(config, ring![SimGauge { counts: MARK }]);
     let description = &rig.port.description;
     let described = &description.targets[usize::from(description.target(LEVEL).unwrap())];
-    assert_eq!((described.kind, described.unit.as_deref()), (TargetKind::Decimal, Some("bar")));
+    assert_eq!((described.measured, described.unit.as_deref()), (true, Some("bar")));
     rig.step();
-    assert_eq!(rig.reading(LEVEL).value, Value::Decimal(Some(1.234)));
+    assert_eq!(rig.reading(LEVEL).value, Value::Number(Some(1.234)));
     assert_eq!(rig.reading(SEEN).value, Value::Digital(true));
 }

@@ -65,7 +65,7 @@ fn move_to(position: i32) -> AxisCommand {
 /// stopped, both lights, failed exchanges, and the sled's drive without its supply for a while.
 fn use_the_drives(rig: &mut Rig) {
     enabled_and_homed(rig, SLED);
-    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(200.0)));
+    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Number(Some(200.0)));
     give(rig, SLED, move_to(300));
     rig.steps(30);
     give(rig, SLED, AxisCommand::Hold);

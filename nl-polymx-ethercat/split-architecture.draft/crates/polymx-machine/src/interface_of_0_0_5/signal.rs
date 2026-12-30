@@ -1,14 +1,13 @@
 //! `Signal.Signal`: the machine's signals by name. How a signal is read and set is here for
 //! `Io.Io` too, which names the same signals by number.
 
-use super::machine::{MachineOf005, Signal, SignalUse, level, whole};
+use super::machine::{MachineOf005, Signal, SignalUse, level, measured, whole};
 use super::on_change::{Changes, on_change};
 use super::proto::signal::signal_server::Signal as SignalService;
 use super::proto::signal::value::Value as Given;
 use super::proto::signal::{Description, Direction, Empty, Kind, Selector, SignalInfo, Value as SignalValue};
 use super::session_metadata::{answered, authority};
 use super::sessions::{Authority, Place, Receipt};
-use crate::PER_MILLE_PER_PERCENT;
 use ethercat_port::{TargetId, Value};
 use tonic::{Request, Response, Status};
 
@@ -26,10 +25,9 @@ impl MachineOf005 {
     }
 
     pub(super) fn per_mille_of(&self, signal: &Signal) -> i32 {
-        match self.reading(signal.target).value {
-            Value::Decimal(Some(percent)) => whole(percent * PER_MILLE_PER_PERCENT),
-            _ => 0,
-        }
+        let value = measured(&self.reading(signal.target));
+        let per_mille = signal.range.as_ref().zip(value).map(|(range, value)| range.per_mille_of(value));
+        per_mille.map_or(0, whole)
     }
 
     /// Switches an output. On, the outputs an interlock keeps off with it are switched off
@@ -61,9 +59,10 @@ impl MachineOf005 {
             let outside = format!("{per_mille} is outside 0-{FULL_SCALE_PER_MILLE} per-mille");
             return Err(Status::invalid_argument(outside));
         }
-        let percent = f64::from(per_mille) / PER_MILLE_PER_PERCENT;
+        let range = output.range.as_ref();
+        let range = range.ok_or_else(|| Status::invalid_argument("no analog output with a range"))?;
         let places: &[Place] = if output.credited { &[output.place] } else { &[] };
-        self.commanded(authority, places, &[(output.target, Value::Decimal(Some(percent)))]).await
+        self.commanded(authority, places, &[(output.target, Value::Number(Some(range.value_at(per_mille))))]).await
     }
 
     /// The level of an input, on every change.

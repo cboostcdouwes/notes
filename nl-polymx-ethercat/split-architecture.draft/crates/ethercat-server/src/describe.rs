@@ -26,8 +26,7 @@ pub(crate) fn write(
 fn kind(of: TargetKind) -> &'static str {
     match of {
         TargetKind::Digital => "level",
-        TargetKind::Number => "whole number",
-        TargetKind::Decimal => "value with decimals",
+        TargetKind::Number => "number",
         TargetKind::Axis => "axis",
         TargetKind::SafetyBlock => "safety block",
         _ => "of a kind this document has no word for",

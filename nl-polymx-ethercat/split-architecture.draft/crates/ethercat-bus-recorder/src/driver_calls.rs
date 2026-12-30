@@ -87,8 +87,7 @@ pub fn command(value: &Value) -> Option<String> {
     };
     Some(match value {
         Value::Digital(level) => format!("digital {level}"),
-        Value::Number(number) => format!("number {number}"),
-        Value::Decimal(Some(amount)) => format!("decimal {amount:?}"),
+        Value::Number(Some(number)) => format!("number {number}"),
         Value::AxisCommand(command) => match command {
             AxisCommand::Enable => "enable".into(),
             AxisCommand::Disable => "disable".into(),
@@ -114,8 +113,7 @@ pub fn command_of(words: &[&str]) -> Option<Value> {
     let axis = |command| Some(Value::AxisCommand(command));
     match *words {
         ["digital", level] => Some(Value::Digital(level.parse().ok()?)),
-        ["number", number] => Some(Value::Number(number.parse().ok()?)),
-        ["decimal", decimal] => Some(Value::Decimal(Some(amount(decimal)?))),
+        ["number", number] => Some(Value::Number(Some(amount(number)?))),
         ["enable"] => axis(AxisCommand::Enable),
         ["disable"] => axis(AxisCommand::Disable),
         ["home"] => axis(AxisCommand::Home),
@@ -193,6 +191,21 @@ impl fmt::Display for Call {
                 write!(f, " -> {}", answer(came))
             }
             Call::Encode(outputs) => write!(f, "encode {outputs}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_whole_number_a_driver_got_is_recorded_without_decimals_and_replayed_as_it_was() {
+        for number in [i32::MIN, -1, 0, i32::MAX] {
+            let recorded = command(&Value::whole(number)).unwrap();
+            assert_eq!(recorded, format!("number {number}"));
+            let words: Vec<&str> = recorded.split(' ').collect();
+            assert_eq!(command_of(&words), Some(Value::whole(number)));
         }
     }
 }

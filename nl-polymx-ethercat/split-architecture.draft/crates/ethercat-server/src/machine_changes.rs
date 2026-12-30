@@ -4,7 +4,7 @@
 //! machine as any client does: the cycle thread itself logs nothing.
 
 use crate::missed_deadlines::LOOKED_AT_EVERY;
-use ethercat_frontend::{Clients, LogAllowance, Told};
+use ethercat_frontend::{Clients, LogAllowance, Told, fault_code};
 use ethercat_port::{Origin, Reading, TargetId, TargetInfo, TargetKind, Value, axis_condition, axis_part};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -124,13 +124,9 @@ impl MachineChanges {
         let machine = self.clients.description();
         let axis = condition.name.strip_suffix(axis_condition::DRIVE_FAULT)?;
         let part = machine.target(&format!("{axis}{}", axis_part::FAULT_CODE))?;
-        match self.clients.readings(&[part]).1[..] {
-            [Some(Reading { value: Value::Number(code), .. })] if code != 0 => {
-                let code = code as u32;
-                Some((code, machine.targets[usize::from(part)].fault(code)))
-            }
-            _ => None,
-        }
+        let reading = self.clients.readings(&[part]).1.first().copied().flatten()?;
+        let code = fault_code(reading.value)?;
+        Some((code, machine.targets[usize::from(part)].fault(code)))
     }
 }
 
@@ -237,7 +233,7 @@ mod tests {
             target(ALIVE, TargetKind::Digital, false, Origin::Virtual, None),
             target(DOOR, TargetKind::SafetyBlock, false, Origin::Wired, terminal_at),
         ];
-        let first = [Value::Axis(AxisState::Disabled), OFF, Value::Number(0), OFF, OFF, OFF, ON, block(BlockState::Run)];
+        let first = [Value::Axis(AxisState::Disabled), OFF, Value::whole(0), OFF, OFF, OFF, ON, block(BlockState::Run)];
         let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
         let description = Description {
             machine: String::new(),
@@ -316,10 +312,20 @@ mod tests {
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
         let (code, meaning) = FAULT;
-        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Number(code as i32))]);
+        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Number(Some(code.into())))]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
         assert_eq!(lines[0].field("fault_code"), Some("0x2310"));
         assert_eq!(lines[0].field("fault"), Some(meaning));
+    }
+
+    #[tokio::test]
+    async fn the_largest_fault_code_is_logged_as_the_drive_reports_it() {
+        let log = ReadLog::start();
+        let (clients, mut cycle) = machine(ClientLimits::default());
+        logged(&clients, &mut cycle).await;
+        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Number(Some(u32::MAX.into())))]);
+        let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
+        assert_eq!(lines[0].field("fault_code"), Some("0xFFFFFFFF"));
     }
 
     #[tokio::test]

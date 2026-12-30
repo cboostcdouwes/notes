@@ -19,7 +19,7 @@ fn description() -> Arc<Description> {
 
 fn state(readings: usize) -> State {
     let reading = Reading {
-        value: Value::Number(0),
+        value: Value::whole(0),
         fresh_at: None,
     };
     State {

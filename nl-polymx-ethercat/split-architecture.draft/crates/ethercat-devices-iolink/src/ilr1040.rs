@@ -69,6 +69,6 @@ impl IoLinkSensor for Ilr1040 {
         };
         PROFILE_PART.decode(process_data, of_the_profile);
         let grade = process_data[QUALITY_OCTET] >> QUALITY_SHIFT & QUALITY_BITS;
-        *quality = Value::Number(grade.into());
+        *quality = Value::whole(grade.into());
     }
 }

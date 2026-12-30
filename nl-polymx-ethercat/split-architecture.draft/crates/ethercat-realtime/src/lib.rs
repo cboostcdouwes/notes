@@ -42,9 +42,9 @@ pub use bus::sim::{
 pub use device_sim::SimulatedFamily;
 pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 pub use cycle::{Cycle, WakeUp};
-pub use conversion::{AxisMode, Convertible, DigitalConversion, Inverted, Scale};
+pub use conversion::{AxisMode, Conversion, Convertible, Inverted, Points, Scale};
 pub use cycle::io::{
-    Axis, Input, Io, Limited, Output, Read, Set, SignalValue,
+    Axis, Input, Io, Limited, Output, Read, Set, SignalValue, StatedLimits,
 };
 pub use functions::sequence::{NextCycle, SequenceIo};
 pub use cycle::virtual_signal::NewVirtual;

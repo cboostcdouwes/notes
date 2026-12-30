@@ -51,8 +51,8 @@ pub enum Refused {
     OutsideReference(String),
     /// A document type or an entity declaration, which can hide any of the above.
     Declaration,
-    /// A tag that does not end.
-    Unfinished,
+    /// It is not well-formed.
+    NotXml(String),
 }
 
 impl fmt::Display for Refused {
@@ -63,58 +63,15 @@ impl fmt::Display for Refused {
             Refused::EventAttribute(name) => write!(f, "it has the event attribute {name}"),
             Refused::OutsideReference(value) => write!(f, "it refers to {value}, outside the file"),
             Refused::Declaration => write!(f, "it has a document type or an entity declaration"),
-            Refused::Unfinished => write!(f, "a tag in it does not end"),
+            Refused::NotXml(problem) => write!(f, "it is not well-formed: {problem}"),
         }
     }
-}
-
-/// A name without its namespace prefix, in lower case.
-fn local(name: &str) -> String {
-    name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
 }
 
 /// Whether a reference stays inside the file: a fragment, or an image the file carries itself.
 fn stays_inside(value: &str) -> bool {
     let value = value.trim();
     value.starts_with('#') || value.to_ascii_lowercase().starts_with("data:image/")
-}
-
-/// The attributes of a tag's text after its name, as name and value.
-fn attributes(mut rest: &str) -> Result<Vec<(String, String)>, Refused> {
-    let mut found = Vec::new();
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '/');
-        if rest.is_empty() {
-            return Ok(found);
-        }
-        let name_end = rest.find(|c: char| c.is_whitespace() || c == '=').unwrap_or(rest.len());
-        let (name, after) = rest.split_at(name_end);
-        let after = after.trim_start();
-        let Some(after) = after.strip_prefix('=') else {
-            found.push((name.to_owned(), String::new()));
-            rest = after;
-            continue;
-        };
-        let after = after.trim_start();
-        let quote = after.chars().next().filter(|c| *c == '"' || *c == '\'').ok_or(Refused::Unfinished)?;
-        let value_end = after[1..].find(quote).ok_or(Refused::Unfinished)?;
-        found.push((name.to_owned(), after[1..=value_end].to_owned()));
-        rest = &after[value_end + 2..];
-    }
-}
-
-/// Where a tag that starts at the start of `text` ends: its `>` outside any quoted value.
-fn tag_end(text: &str) -> Option<usize> {
-    let mut quote = None;
-    for (at, c) in text.char_indices() {
-        match (quote, c) {
-            (None, '"' | '\'') => quote = Some(c),
-            (Some(open), _) if open == c => quote = None,
-            (None, '>') => return Some(at),
-            _ => {}
-        }
-    }
-    None
 }
 
 impl Schematic {
@@ -126,52 +83,33 @@ impl Schematic {
 
     /// Takes `svg` as a schematic, or says why not.
     pub fn read(svg: &str) -> Result<Schematic, Refused> {
-        let mut rest = svg;
-        let mut first = true;
+        let drawing = roxmltree::Document::parse(svg).map_err(|error| match error {
+            roxmltree::Error::DtdDetected => Refused::Declaration,
+            other => Refused::NotXml(other.to_string()),
+        })?;
+        if drawing.root_element().tag_name().name() != "svg" {
+            return Err(Refused::NotADrawing);
+        }
         let mut targets: Vec<String> = Vec::new();
-        while let Some(start) = rest.find('<') {
-            rest = &rest[start..];
-            let skipped = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
-                .into_iter()
-                .find(|(open, _)| rest.starts_with(open));
-            if let Some((open, close)) = skipped {
-                let end = rest[open.len()..].find(close).ok_or(Refused::Unfinished)?;
-                rest = &rest[open.len() + end + close.len()..];
-                continue;
-            }
-            if rest.starts_with("<!") {
-                return Err(Refused::Declaration);
-            }
-            let end = tag_end(rest).ok_or(Refused::Unfinished)?;
-            let tag = &rest[1..end];
-            rest = &rest[end + 1..];
-            if tag.starts_with('/') {
-                continue;
-            }
-            let name_end = tag.find(|c: char| c.is_whitespace() || c == '/').unwrap_or(tag.len());
-            let name = local(&tag[..name_end]);
-            if std::mem::take(&mut first) && name != "svg" {
-                return Err(Refused::NotADrawing);
-            }
+        for element in drawing.descendants().filter(roxmltree::Node::is_element) {
+            let name = element.tag_name().name().to_ascii_lowercase();
             if REFUSED_ELEMENTS.contains(&name.as_str()) {
                 return Err(Refused::Element(name));
             }
-            for (attribute, value) in attributes(&tag[name_end..])? {
-                if attribute.to_ascii_lowercase().starts_with("on") {
-                    return Err(Refused::EventAttribute(attribute));
+            for attribute in element.attributes() {
+                let (name, value) = (attribute.name().to_ascii_lowercase(), attribute.value().to_owned());
+                if name.starts_with("on") {
+                    return Err(Refused::EventAttribute(attribute.name().to_owned()));
                 }
-                if REFERENCES.contains(&local(&attribute).as_str()) && !stays_inside(&value) {
+                if REFERENCES.contains(&name.as_str()) && !stays_inside(&value) {
                     return Err(Refused::OutsideReference(value));
                 }
-                if attribute == TARGET_ATTRIBUTE && !targets.contains(&value) {
+                if name == TARGET_ATTRIBUTE && !targets.contains(&value) {
                     targets.push(value);
                 }
             }
         }
-        match first {
-            true => Err(Refused::NotADrawing),
-            false => Ok(Schematic { svg: svg.to_owned(), targets }),
-        }
+        Ok(Schematic { svg: svg.to_owned(), targets })
     }
 
     /// The targets the drawing's elements name, each once, in the file's order.
@@ -227,12 +165,12 @@ mod tests {
     #[test]
     fn a_file_whose_first_element_is_not_a_drawing_is_refused() {
         assert_eq!(refused("<html><svg/></html>"), Refused::NotADrawing);
-        assert_eq!(refused("no drawing at all"), Refused::NotADrawing);
+        assert!(matches!(refused("no drawing at all"), Refused::NotXml(_)));
     }
 
     #[test]
     fn a_drawing_with_a_script_element_is_refused_whatever_its_case_or_prefix() {
-        for script in ["<script>alert(1)</script>", "<SCRIPT/>", "<svg:script href='#a'/>"] {
+        for script in ["<script>alert(1)</script>", "<SCRIPT/>", "<s:script xmlns:s='http://www.w3.org/2000/svg' href='#a'/>"] {
             let svg = format!("<svg>{script}</svg>");
             assert_eq!(refused(&svg), Refused::Element("script".into()), "{script}");
         }
@@ -254,7 +192,7 @@ mod tests {
     #[test]
     fn a_reference_to_something_outside_the_file_is_refused() {
         for outside in ["javascript:alert(1)", "https://example.org/a.svg#b", " other.svg"] {
-            let svg = format!(r#"<svg><a xlink:href="{outside}"/></svg>"#);
+            let svg = format!(r#"<svg xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="{outside}"/></svg>"#);
             assert_eq!(refused(&svg), Refused::OutsideReference(outside.into()), "{outside}");
         }
         assert!(Schematic::read(r#"<svg><image href="data:image/png;base64,AAAA"/></svg>"#).is_ok());
@@ -274,6 +212,6 @@ mod tests {
 
     #[test]
     fn a_tag_that_does_not_end_is_refused() {
-        assert_eq!(refused("<svg><rect width='1"), Refused::Unfinished);
+        assert!(matches!(refused("<svg><rect width='1"), Refused::NotXml(_)));
     }
 }

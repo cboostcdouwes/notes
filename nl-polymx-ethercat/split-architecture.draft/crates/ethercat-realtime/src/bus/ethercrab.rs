@@ -308,25 +308,9 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
         address: u16,
         data: &[u8],
     ) -> Result<(), BusError> {
-        // EtherCrab's register write takes a sized value; registers are 1, 2 or 4 bytes.
-        macro_rules! write {
-            ($len:literal) => {{
-                let value: [u8; $len] = data.try_into().expect("matched on the length");
-                with_device!(self, position, |device| block_on(
-                    device.register_write(address, value)
-                ))
-                .map(|result| result.map(drop))
-            }};
-        }
-        let written = match data.len() {
-            1 => write!(1),
-            2 => write!(2),
-            4 => write!(4),
-            other => return Err(BusError(format!("a register write of {other} bytes"))),
-        };
-        written
-            .map_err(|_| BusError(format!("no device at position {position}")))?
-            .map_err(error)
+        let device = with_device!(self, position, |device| device.configured_address())
+            .map_err(|_| BusError(format!("no device at position {position}")))?;
+        block_on(Command::fpwr(device, address).send_receive_slice(self.main, data)).map(drop).map_err(error)
     }
 
     fn map_process_data(&mut self) -> Result<(), BusError> {
@@ -473,45 +457,16 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
         .map_err(mailbox_error)
     }
 
-    /// EtherCrab reads and writes a register as a value of a fixed size: 1, 2, 4 or 8 bytes
-    /// are taken here, which covers every register of the controller's description.
     fn register_read(&mut self, position: u16, address: u16, bytes: usize) -> Result<Vec<u8>, MailboxError> {
-        macro_rules! read {
-            ($len:literal) => {
-                with_device!(self, position, |device| block_on(
-                    device.register_read::<[u8; $len]>(address)
-                ))?
-                .map(|read| read.to_vec())
-            };
-        }
-        let read = match bytes {
-            1 => read!(1),
-            2 => read!(2),
-            4 => read!(4),
-            8 => read!(8),
-            other => return Err(MailboxError::Bus(format!("a register read of {other} bytes"))),
-        };
-        read.map_err(mailbox_error)
+        let device = with_device!(self, position, |device| device.configured_address())?;
+        let length = u16::try_from(bytes).map_err(|_| MailboxError::Bus(format!("a register read of {bytes} bytes")))?;
+        let read = block_on(Command::fprd(device, address).receive_slice(self.main, length)).map_err(mailbox_error)?;
+        Ok(read.to_vec())
     }
 
     fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), MailboxError> {
-        macro_rules! write {
-            ($len:literal) => {{
-                let value: [u8; $len] = data.try_into().expect("matched on the length");
-                with_device!(self, position, |device| block_on(
-                    device.register_write(address, value)
-                ))?
-                .map(drop)
-            }};
-        }
-        let written = match data.len() {
-            1 => write!(1),
-            2 => write!(2),
-            4 => write!(4),
-            8 => write!(8),
-            other => return Err(MailboxError::Bus(format!("a register write of {other} bytes"))),
-        };
-        written.map_err(mailbox_error)
+        let device = with_device!(self, position, |device| device.configured_address())?;
+        block_on(Command::fpwr(device, address).send_receive_slice(self.main, data)).map(drop).map_err(mailbox_error)
     }
 
     fn sdo_write(

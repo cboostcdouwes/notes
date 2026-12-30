@@ -83,6 +83,9 @@ pub struct TargetInfo {
     /// its conditions, a sensor's first signal for the sensor's other signals. A target an
     /// abstraction of the front end is made of belongs to the abstraction and keeps its name.
     pub part_of: Option<TargetId>,
+    /// It is a measurement, which moves in any period: it is read from the state, and only its
+    /// coming and going is an event.
+    pub measured: bool,
 }
 
 impl TargetInfo {
@@ -99,6 +102,7 @@ impl TargetInfo {
             unit: None,
             fault_codes: &[],
             part_of: None,
+            measured: false,
         }
     }
 
@@ -209,12 +213,10 @@ pub enum Origin {
 pub enum TargetKind {
     /// A level.
     Digital,
-    /// A whole number a function block keeps or a device's own number, such as an analog
-    /// terminal's counts.
+    /// A number in the target's unit: a measured quantity, a count, a code, an output's setting.
+    /// A target that takes whole numbers only, as an analog terminal's counts, refuses one with
+    /// decimals as [`Reason::WrongValueKind`].
     Number,
-    /// A value with decimals in the target's unit: a measured quantity, or a device's number
-    /// through its scale, such as a brightness in percent.
-    Decimal,
     /// A positioning axis: takes [`Value::AxisCommand`] and reads as its state
     /// ([`Value::Axis`]). What else it reports are its parts ([`axis_part`]) and its conditions
     /// ([`axis_condition`]), each a target of its own.
@@ -229,7 +231,6 @@ impl TargetKind {
         match value {
             Value::Digital(_) => TargetKind::Digital,
             Value::Number(_) => TargetKind::Number,
-            Value::Decimal(_) => TargetKind::Decimal,
             Value::Axis(_) | Value::AxisCommand(_) => TargetKind::Axis,
             Value::SafetyBlock(_) => TargetKind::SafetyBlock,
         }
@@ -238,7 +239,7 @@ impl TargetKind {
     /// Whether a command with this value can be meant for a target of this kind.
     pub fn takes(self, value: &Value) -> bool {
         // An axis takes commands, not a state, and nobody writes that a value is absent.
-        let a_reading_only = matches!(value, Value::Axis(_) | Value::Decimal(None));
+        let a_reading_only = matches!(value, Value::Axis(_) | Value::Number(None));
         TargetKind::of(value) == self && !a_reading_only
     }
 
@@ -246,7 +247,6 @@ impl TargetKind {
         match self {
             TargetKind::Digital => "digital",
             TargetKind::Number => "number",
-            TargetKind::Decimal => "decimal",
             TargetKind::Axis => "axis",
             TargetKind::SafetyBlock => "safety_block",
         }
@@ -268,12 +268,10 @@ pub enum Value {
     /// What an axis is told to do. Never a reading.
     AxisCommand(AxisCommand),
     /// In the target's unit, always a finite number. `None` while the sensor exchanges but
-    /// has no measurement; what is written is never absent.
-    Decimal(Option<f64>),
+    /// has no measurement; what is written is never absent. A whole number of 32 bits, signed
+    /// or not, is held exactly.
+    Number(Option<f64>),
     SafetyBlock(BlockStatus),
-    /// A whole number of a function block's or a device's own meaning, such as a terminal's
-    /// counts.
-    Number(i32),
 }
 
 /// A safety function block as the safety logic reports it.
@@ -314,14 +312,16 @@ impl BlockState {
 }
 
 impl Value {
-    /// Whether going from `before` to this value is reported as an [`Event::Changed`], for a
-    /// target a client writes (`writable`) or one it does not. Levels, states, codes, numbers
-    /// and written values with decimals are, and a measurement that starts or stops being
-    /// there; a measured quantity that moves every period (a position, a speed, a distance) is
-    /// not, and is read from the state.
-    pub fn changed(&self, before: &Value, writable: bool) -> bool {
+    pub const fn whole(number: i32) -> Value {
+        Value::Number(Some(number as f64))
+    }
+
+    /// Whether going from `before` to this value is reported as an [`Event::Changed`]: any
+    /// change is, and of a measurement ([`TargetInfo::measured`]) only that it starts or stops
+    /// being there.
+    pub fn changed(&self, before: &Value, measured: bool) -> bool {
         match (self, before) {
-            (Value::Decimal(now), Value::Decimal(before)) if !writable => {
+            (Value::Number(now), Value::Number(before)) if measured => {
                 now.is_some() != before.is_some()
             }
             _ => self != before,
@@ -329,10 +329,9 @@ impl Value {
     }
 
     /// Calls `each` for every quantity this value writes, with the amount as it is written:
-    /// a number, a value with decimals, the position of an axis's move, and the speed or torque
-    /// an axis is to follow. A move by a distance commands no position by itself: where it ends
-    /// depends on where the axis is. A speed the axis is to follow counts by its size, either
-    /// way round.
+    /// a number, the position of an axis's move, and the speed or torque an axis is to follow.
+    /// A move by a distance commands no position by itself: where it ends depends on where the
+    /// axis is. A speed the axis is to follow counts by its size, either way round.
     pub fn quantities(&self, mut each: impl FnMut(Quantity, f64)) {
         match *self {
             Value::AxisCommand(AxisCommand::MoveTo { position, .. }) => {
@@ -345,8 +344,7 @@ impl Value {
             Value::AxisCommand(AxisCommand::Torque { torque }) => {
                 each(Quantity::Torque, torque);
             }
-            Value::Number(number) => each(Quantity::Value, number.into()),
-            Value::Decimal(Some(value)) => each(Quantity::Value, value),
+            Value::Number(Some(number)) => each(Quantity::Value, number),
             _ => {}
         }
     }
@@ -355,7 +353,7 @@ impl Value {
     /// no command: the cycle rejects it whoever gives it.
     pub fn is_finite(&self) -> bool {
         match *self {
-            Value::Decimal(Some(decimal)) => decimal.is_finite(),
+            Value::Number(Some(number)) => number.is_finite(),
             Value::AxisCommand(command) => command.amount().is_none_or(f64::is_finite),
             _ => true,
         }
@@ -368,17 +366,21 @@ impl Value {
         }
     }
 
-    pub fn number(self) -> Result<i32, Reason> {
+    pub fn number(self) -> Result<f64, Reason> {
         match self {
-            Value::Number(number) => Ok(number),
+            Value::Number(Some(number)) => Ok(number),
             _ => Err(Reason::WrongValueKind),
         }
     }
 
-    pub fn decimal(self) -> Result<f64, Reason> {
-        match self {
-            Value::Decimal(Some(decimal)) => Ok(decimal),
-            _ => Err(Reason::WrongValueKind),
+    /// A number as the whole number it is: one with decimals is refused, never rounded.
+    pub fn counts(self) -> Result<i32, Reason> {
+        let number = self.number()?;
+        let counts = number as i32;
+        match f64::from(counts) == number {
+            true => Ok(counts),
+            false if number.trunc() == number => Err(Reason::OutOfRange),
+            false => Err(Reason::WrongValueKind),
         }
     }
 
@@ -734,9 +736,8 @@ impl Value {
         Value::Digital(true),
         Value::Axis(AxisState::Idle),
         Value::AxisCommand(AxisCommand::Stop),
-        Value::Decimal(Some(1.5)),
+        Value::Number(Some(1.5)),
         Value::SafetyBlock(BlockStatus { state: BlockState::Run.number(), diag: 2 }),
-        Value::Number(-3),
     ];
 }
 
@@ -823,8 +824,8 @@ pub mod axis_part {
     /// which also tells it of an axis that is switched off or in a fault, where the axis's state
     /// does not.
     pub const REFERENCED: &str = "referenced";
-    /// The speed the axis's moves are made at, in the axis's unit per second: a value with
-    /// decimals a client or a function block writes, on an axis that takes moves. It starts at the
+    /// The speed the axis's moves are made at, in the axis's unit per second: a number a client
+    /// or a function block writes, on an axis that takes moves. It starts at the
     /// highest speed the machine states for the axis, or at 0, which is none, where it states
     /// no highest. A write is for the moves given after it; a move under way keeps its speed.
     pub const MOVE_SPEED: &str = "move_speed";
@@ -838,8 +839,8 @@ pub mod axis_part {
 pub mod bus_target {
     /// The last exchange with the ring failed. A level.
     pub const EXCHANGE_FAILED: &str = "bus.exchange_failed";
-    /// How many exchanges failed since the start. A number, which stops counting at the largest
-    /// it can hold.
+    /// How many exchanges failed since the start. A whole number, which stops counting at
+    /// `i32::MAX`.
     pub const FAILED_EXCHANGES: &str = "bus.failed_exchanges";
     /// How many periods' deadlines passed before the cycle got to them, since the start. A
     /// number, as `FAILED_EXCHANGES`.
@@ -1031,19 +1032,47 @@ mod tests {
     }
 
     #[test]
-    fn every_change_of_a_written_value_with_decimals_is_reported_and_a_moving_measurement_is_not() {
-        assert!(Value::Decimal(Some(37.5)).changed(&Value::Decimal(Some(37.4)), true));
-        assert!(!Value::Decimal(Some(37.5)).changed(&Value::Decimal(Some(37.5)), true));
-        assert!(!Value::Decimal(Some(37.5)).changed(&Value::Decimal(Some(37.4)), false));
+    fn every_change_of_a_number_is_reported_and_of_a_measurement_only_its_coming_and_going() {
+        let number = |number| Value::Number(Some(number));
+        assert!(number(37.5).changed(&number(37.4), false));
+        assert!(!number(37.5).changed(&number(37.5), false));
+        assert!(!number(37.5).changed(&number(37.4), true));
+        assert!(number(37.5).changed(&Value::Number(None), true));
+        assert!(Value::Number(None).changed(&number(37.5), true));
+    }
+
+    #[test]
+    fn every_whole_number_of_32_bits_reads_back_as_itself() {
+        for number in [i32::MIN, -1, 0, 1, i32::MAX - 1, i32::MAX] {
+            assert_eq!(Value::whole(number).counts(), Ok(number));
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_not_whole_is_no_count_and_a_whole_one_beyond_32_bits_is_out_of_range() {
+        for not_whole in [40.5, -0.1, f64::from(i32::MAX) + 0.5, f64::NAN] {
+            assert_eq!(Value::Number(Some(not_whole)).counts(), Err(Reason::WrongValueKind), "{not_whole}");
+        }
+        for beyond in [f64::from(i32::MAX) + 1.0, f64::from(i32::MIN) - 1.0, f64::from(u32::MAX), f64::INFINITY] {
+            assert_eq!(Value::Number(Some(beyond)).counts(), Err(Reason::OutOfRange), "{beyond}");
+        }
+    }
+
+    #[test]
+    fn an_absent_number_and_a_value_of_another_kind_are_neither_a_number_nor_a_count() {
+        for value in [Value::Number(None), Value::Digital(true)] {
+            assert_eq!(value.number(), Err(Reason::WrongValueKind), "{value:?}");
+            assert_eq!(value.counts(), Err(Reason::WrongValueKind), "{value:?}");
+        }
     }
 
     #[test]
     fn a_value_that_is_not_a_finite_number_is_told_apart() {
         for no_number in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            assert!(!Value::Decimal(Some(no_number)).is_finite(), "{no_number}");
+            assert!(!Value::Number(Some(no_number)).is_finite(), "{no_number}");
         }
-        assert!(Value::Decimal(Some(0.1)).is_finite());
-        assert!(Value::Number(3).is_finite() && Value::Digital(true).is_finite());
+        assert!(Value::Number(Some(0.1)).is_finite());
+        assert!(Value::whole(3).is_finite() && Value::Digital(true).is_finite());
         let follow = |speed| Value::AxisCommand(AxisCommand::Speed { speed });
         assert!(follow(1.5).is_finite() && !follow(f64::NAN).is_finite());
         assert!(Value::AxisCommand(AxisCommand::Stop).is_finite());

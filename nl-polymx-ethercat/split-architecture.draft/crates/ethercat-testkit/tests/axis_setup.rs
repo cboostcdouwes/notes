@@ -282,7 +282,7 @@ fn a_move_is_refused_while_a_setting_holds_none_and_made_once_both_are_written()
         let mut rig = start_stating(&[Positioning], &[], &[(stated, 100)]).unwrap();
         let refused = Some(Outcome::Rejected(Reason::Axis(refusal)));
         assert_eq!(outcome(&mut rig, MOVE_TO), refused, "{unset}");
-        assert_eq!(rig.command(&setting(unset), Value::Decimal(Some(5.0))), Some(Outcome::Applied));
+        assert_eq!(rig.command(&setting(unset), Value::Number(Some(5.0))), Some(Outcome::Applied));
         assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied), "{unset}");
     }
 }
@@ -294,7 +294,7 @@ fn an_axis_that_takes_no_moves_has_its_two_settings_read_only() {
         let description = &rig.port.description;
         let target = description.target(&setting(part)).expect("named after the axis");
         assert!(!description.targets[usize::from(target)].writable, "{part}");
-        let written = rig.command(&setting(part), Value::Decimal(Some(5.0)));
+        let written = rig.command(&setting(part), Value::Number(Some(5.0)));
         assert_eq!(written, Some(Outcome::Rejected(Reason::ReadOnly)), "{part}");
     }
 }
@@ -305,15 +305,15 @@ fn a_number_held_to_a_quantity_of_an_axis_has_the_limits_the_axis_has_for_it() {
     config.device(0, MODEL, Having(&[Positioning]), (), vec![Signal::new(AXIS, ())]);
     let axis = config.axis(AXIS);
     let wanted = config.virtual_signal("WantedSpeed", 5).client_writable();
-    config.limit_as(wanted, axis, Quantity::Speed);
+    config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
     config.limit(axis, Quantity::Speed, Limits::between(1, 100));
     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
     let description = &rig.port.description;
     let held = &description.targets[usize::from(description.target("WantedSpeed").unwrap())];
     assert_eq!(held.limits_of(Quantity::Value), Some(Limits::between(1, 100)));
-    let beyond = rig.command("WantedSpeed", Value::Number(101));
+    let beyond = rig.command("WantedSpeed", Value::whole(101));
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
-    assert_eq!(rig.command("WantedSpeed", Value::Number(100)), Some(Outcome::Applied));
+    assert_eq!(rig.command("WantedSpeed", Value::whole(100)), Some(Outcome::Applied));
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn a_number_held_to_a_quantity_of_two_axes_has_the_limits_both_have_for_it() {
     for (axis, limits) in [(AXIS, Limits::between(1, 100)), ("Second", Limits::between(5, 200))] {
         let axis = config.axis(axis);
         config.limit(axis, Quantity::Speed, limits);
-        config.limit_as(wanted, axis, Quantity::Speed);
+        config.limit(wanted, Quantity::Value, axis.limits_of(Quantity::Speed));
     }
     let description = described(config).unwrap();
     let held = &description.targets[usize::from(wanted.id())];
@@ -332,24 +332,32 @@ fn a_number_held_to_a_quantity_of_two_axes_has_the_limits_both_have_for_it() {
 }
 
 #[test]
+fn a_devices_signal_held_to_the_limits_of_an_axis_is_a_configuration_problem() {
+    let mut config = stating(&[Positioning], &[], &HIGHEST);
+    let axis = config.axis(AXIS);
+    config.limit(axis, Quantity::Position, axis.limits_of(Quantity::Speed));
+    assert!(matches!(described(config), Err(StartError::Config(problems)) if problems.len() == 1));
+}
+
+#[test]
 fn limits_stated_for_a_setting_of_an_axis_narrow_those_of_the_axis() {
     let mut config = stating(&[Positioning], &[], &HIGHEST);
-    let speed = config.decimal_output(&setting(MOVE_SPEED));
+    let speed = config.number_output(&setting(MOVE_SPEED));
     config.limit(speed, Quantity::Value, Limits::between(2, 50));
     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
     rig.step();
-    assert_eq!(rig.reading(&setting(MOVE_SPEED)).value, Value::Decimal(Some(50.0)));
-    let beyond = rig.command(&setting(MOVE_SPEED), Value::Decimal(Some(51.0)));
+    assert_eq!(rig.reading(&setting(MOVE_SPEED)).value, Value::Number(Some(50.0)));
+    let beyond = rig.command(&setting(MOVE_SPEED), Value::Number(Some(51.0)));
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
 }
 
 #[test]
 fn a_function_reads_the_move_settings_of_an_axis_that_takes_no_moves() {
     let mut config = stating(&[Speed], &[], &HIGHEST);
-    let speed = config.decimal_output(&setting(MOVE_SPEED));
+    let speed = config.number_output(&setting(MOVE_SPEED));
     let seen = config.virtual_signal("SpeedSeen", -1.0).read_only();
     config.on_cycle("Reads", move |io| io.set(seen, io.read(speed)).unwrap());
     let mut rig = Rig::start(config, ring![SimPlain]).unwrap();
     rig.step();
-    assert_eq!(rig.reading("SpeedSeen").value, Value::Decimal(Some(0.0)));
+    assert_eq!(rig.reading("SpeedSeen").value, Value::Number(Some(0.0)));
 }

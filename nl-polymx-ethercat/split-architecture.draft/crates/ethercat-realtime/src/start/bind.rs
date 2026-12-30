@@ -11,7 +11,8 @@ use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Signal<W> {
     pub name: String,
-    /// When given, the name of the kind of value the device must declare for the signal.
+    /// When given, the kind of value the device must declare for the signal, by the word a
+    /// machine file has for it: [`TargetKind::name`], and `decimal` for a measurement.
     pub kind: Option<String>,
     pub wiring: W,
 }
@@ -24,11 +25,13 @@ impl<W> Signal<W> {
             wiring,
         }
     }
+}
 
-    /// Refuses the start unless the device declares a target of this kind for the signal.
-    pub fn kind(mut self, kind: TargetKind) -> Signal<W> {
-        self.kind = Some(kind.name().to_owned());
-        self
+/// The word a machine file has for the kind of what a device declares.
+fn word_of_kind(declared: &TargetInfo) -> &'static str {
+    match declared.measured {
+        true => "decimal",
+        false => declared.kind.name(),
     }
 }
 
@@ -91,60 +94,59 @@ impl<'a, W> Binder<'a, W> {
     }
 
     /// Declares the target of one entry, which clients only read. Its kind is that of
-    /// `initial`. Every entry needs exactly one target.
+    /// `initial`. A number that starts absent is a measurement ([`TargetInfo::measured`]); one
+    /// that starts at a number is a count or a code, of which every change is an event. Every
+    /// entry needs exactly one target.
     pub fn input(&mut self, entry: Entry<W>, initial: Value) -> Result<Local, String> {
         self.target(entry, false, initial)
     }
 
     /// Declares the target of one entry, which clients write: an output or an axis. Its kind
-    /// is that of `initial`. Every entry needs exactly one target.
+    /// is that of `initial`. A number takes whole numbers only until the machine gives it a
+    /// conversion. Every entry needs exactly one target.
     pub fn output(&mut self, entry: Entry<W>, initial: Value) -> Result<Local, String> {
         self.target(entry, true, initial)
     }
 
     fn target(&mut self, entry: Entry<W>, writable: bool, initial: Value) -> Result<Local, String> {
-        let kind = TargetKind::of(&initial);
         let signal = &self.signals[entry.index];
         if self.taken[entry.index] {
             return Err(entry.error("declared twice"));
         }
+        let declared = self.wired(signal.name.clone(), writable, initial);
+        let offered = word_of_kind(&declared);
         if let Some(wanted) = &signal.kind
-            && wanted != kind.name()
+            && wanted != offered
         {
             return Err(entry.error(format_args!(
-                "the configuration says {wanted}, the device offers a {}",
-                kind.name()
+                "the configuration says {wanted}, the device offers a {offered}"
             )));
         }
         self.taken[entry.index] = true;
-        Ok(self.declare(
-            TargetInfo {
-                writable,
-                origin: Origin::Wired,
-                device: Some(self.position),
-                ..TargetInfo::new(&signal.name, kind)
-            },
-            initial,
-        ))
+        Ok(self.declare(declared, initial))
+    }
+
+    /// A target an exchange with the device carries.
+    fn wired(&self, name: String, writable: bool, initial: Value) -> TargetInfo {
+        TargetInfo {
+            writable,
+            origin: Origin::Wired,
+            device: Some(self.position),
+            measured: !writable && initial == Value::Number(None),
+            ..TargetInfo::new(name, TargetKind::of(&initial))
+        }
     }
 
     /// Declares a further target of the device as a part of one it declared: named
     /// `<whole>.<part>` and described as belonging to it. For what a signal of the configuration
     /// brings with it beyond its own target, such as a sensor's grade of its measurement.
-    /// `writable` says whether clients write it.
+    /// `writable` says whether clients write it, and `initial` what it does of an
+    /// [`input`](Self::input).
     pub fn part_of(&mut self, whole: Local, part: &str, writable: bool, initial: Value) -> Local {
         let of = self.own[usize::from(whole)];
         let name = format!("{}.{part}", self.targets[usize::from(of)].info.name);
-        self.declare(
-            TargetInfo {
-                writable,
-                origin: Origin::Wired,
-                device: Some(self.position),
-                part_of: Some(of),
-                ..TargetInfo::new(name, TargetKind::of(&initial))
-            },
-            initial,
-        )
+        let part = TargetInfo { part_of: Some(of), ..self.wired(name, writable, initial) };
+        self.declare(part, initial)
     }
 
     /// States the limits of one quantity of a declared target, in the target's unit. The cycle

@@ -254,7 +254,7 @@ fn digital(told: &proto::Told) -> Result<bool, String> {
 
 fn number(told: &proto::Told) -> Result<i64, String> {
     match value(told) {
-        Some(value::Is::Number(number)) => Ok(i64::from(*number)),
+        Some(value::Is::Number(proto::Number { value: Some(number) })) => Ok(*number as i64),
         other => Err(format!("{} is not a number: {other:?}", told.target)),
     }
 }
@@ -262,7 +262,7 @@ fn number(told: &proto::Told) -> Result<i64, String> {
 /// A measured time; 0 while the cycle has none yet.
 fn microseconds(told: &proto::Told) -> Result<f64, String> {
     match value(told) {
-        Some(value::Is::Decimal(measured)) => Ok(measured.value.unwrap_or(0.0)),
+        Some(value::Is::Number(measured)) => Ok(measured.value.unwrap_or(0.0)),
         other => Err(format!("{} is not a measurement: {other:?}", told.target)),
     }
 }

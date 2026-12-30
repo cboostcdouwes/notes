@@ -9,7 +9,7 @@ use super::proto::diagnostics::{
 };
 use crate::SLED;
 use ethercat_machine_file::Machine;
-use ethercat_port::{Description, Mailbox, MailboxError, TargetKind, Transfer};
+use ethercat_port::{Description, Mailbox, MailboxError, Transfer};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Semaphore, oneshot};
@@ -155,7 +155,7 @@ impl ReadDevices {
                 signals.values().any(|signal| signal.place.0 == position && signal.used_as == used_as)
             };
             let measures = machine.targets.iter().any(|target| {
-                target.device == Some(position) && target.kind == TargetKind::Decimal && !target.writable && target.part_of.is_none()
+                target.device == Some(position) && target.measured && target.part_of.is_none()
             });
             let capabilities = [
                 ("digital_input", used_as(SignalUse::Input)),

@@ -6,8 +6,8 @@
 pub mod log_lines;
 
 use ethercat_port::{
-    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, TargetKind,
-    Value, axis_part,
+    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
+    axis_part,
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
@@ -187,18 +187,6 @@ impl Rig {
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
     }
 
-    /// A whole number as the target named `name` takes it: as it is where the target takes
-    /// whole numbers, as a value with decimals where it takes those. For a test that gives a
-    /// whole amount to a target of either sort.
-    pub fn number_for(&self, name: &str, number: i32) -> Value {
-        let description = &self.port.description;
-        let target = description.target(name).unwrap_or_else(|| panic!("no target named {name}"));
-        match description.targets[usize::from(target)].kind {
-            TargetKind::Decimal => Value::Decimal(Some(number.into())),
-            _ => Value::Number(number),
-        }
-    }
-
     /// Everything an axis reports, put together from its state and its parts as a client reads
     /// them: for a test that looks at several of them at once. Each amount is rounded to a
     /// whole number of the axis's unit; a test of the decimals reads the part by its name. A
@@ -210,11 +198,11 @@ impl Rig {
         };
         let part = |part: &str| self.reading(&format!("{name}.{part}")).value;
         let measured = |part_name: &str| match part(part_name) {
-            Value::Decimal(amount) => amount.map(|amount| amount.round() as i32),
+            Value::Number(amount) => amount.map(|amount| amount.round() as i32),
             other => panic!("{name}.{part_name} reads {other:?}"),
         };
         let code = match part(axis_part::FAULT_CODE) {
-            Value::Number(code) => code as u32,
+            Value::Number(Some(code)) => code as u32,
             other => panic!("{name}'s fault code reads {other:?}"),
         };
         let safe_torque_off = self.reading(&format!("{name}.{}", axis_part::SAFE_TORQUE_OFF));
@@ -314,7 +302,7 @@ pub mod axis_rules {
     /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.
     fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
         let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
-        rig.send(&setting, Value::Decimal(Some(speed.into())));
+        rig.send(&setting, Value::Number(Some(speed.into())));
         let to = AxisCommand::MoveTo {
             position: position.into(),
             direction: None,

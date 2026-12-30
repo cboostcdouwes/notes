@@ -391,7 +391,7 @@ impl Device for El6224 {
                 };
                 match signal.kind {
                     SignalKind::Measurement if operating => io.set(target, *value),
-                    SignalKind::Measurement => io.set(target, Value::Decimal(None)),
+                    SignalKind::Measurement => io.set(target, Value::Number(None)),
                     // A level and a number have no "none": out of operation they keep their
                     // last reading and go stale.
                     SignalKind::DigitalIn | SignalKind::Number if operating => {

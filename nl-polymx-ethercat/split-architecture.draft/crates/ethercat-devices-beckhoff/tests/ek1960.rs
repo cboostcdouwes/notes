@@ -23,6 +23,7 @@ const LIGHT_CURTAIN: u8 = 0x14;
 const TRIGGER: u8 = 0;
 const LOCK_FAULT: u8 = 32;
 const ACK: u8 = 7;
+const RESET: u8 = 0;
 
 const RUN: u8 = 1;
 const SAFE: u8 = 3;
@@ -501,6 +502,24 @@ fn an_output_command_is_carried_by_the_next_exchange() {
 }
 
 #[test]
+fn an_output_switched_off_goes_off_and_leaves_the_other_outputs_on() {
+    let mut rig = running();
+    for output in ["SafetyReset", "SafetyAck"] {
+        assert_eq!(rig.command(output, Value::Digital(true)), Some(Outcome::Applied));
+    }
+    assert_eq!(rig.command("SafetyAck", Value::Digital(false)), Some(Outcome::Applied));
+    assert_eq!([RESET, ACK].map(|channel| ek1960(&rig, |sim| sim.output(channel))), [true, false]);
+}
+
+#[test]
+fn another_device_in_its_place_is_a_mismatch_of_the_ring() {
+    let ring = ring![SimTerminal::new("EK1100"), SimTerminal::new("EL2008"), SimTerminal::new("EL2008")];
+    let rig = Rig::new(config(SAFETY), ring);
+    let mismatches = &rig.port.description.ring_mismatches;
+    assert!(mismatches.iter().any(|mismatch| mismatch.starts_with("position 1")), "{mismatches:?}");
+}
+
+#[test]
 fn a_command_to_an_input_or_a_block_is_refused_as_read_only() {
     let mut rig = running();
     for name in ["SafetyActive", "SafetyActive.at_stop", "FB_EStop_S11", "FB_EStop_S11.at_stop"] {
@@ -516,7 +535,7 @@ fn a_command_to_an_input_or_a_block_is_refused_as_read_only() {
 fn a_command_of_another_value_kind_is_refused() {
     let mut rig = running();
     assert_eq!(
-        rig.command("SafetyAck", Value::Number(1)),
+        rig.command("SafetyAck", Value::whole(1)),
         Some(Outcome::Rejected(Reason::WrongValueKind))
     );
 }

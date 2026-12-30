@@ -215,7 +215,7 @@ pub fn run(
     let mut last = None;
     let mut timing = Timing::default();
     let count = |state: &State, of: &str| match description.target(of) {
-        Some(target) => state.readings[usize::from(target)].value.number().unwrap_or(0),
+        Some(target) => state.readings[usize::from(target)].value.counts().unwrap_or(0),
         None => 0,
     };
     // The state has the longest of the last second; this is the longest of the run.
@@ -224,7 +224,7 @@ pub fn run(
     while let Some(update) = updates.wait() {
         timing.cycle(update.state.period, update.state.at);
         if let Some(functions) = functions
-            && let Value::Decimal(Some(longest)) = update.state.readings[usize::from(functions)].value
+            && let Value::Number(Some(longest)) = update.state.readings[usize::from(functions)].value
         {
             functions_longest = functions_longest.max(longest);
         }

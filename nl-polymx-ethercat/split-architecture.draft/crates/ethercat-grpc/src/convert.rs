@@ -72,7 +72,6 @@ fn kind(of: port::TargetKind) -> proto::Kind {
     match of {
         port::TargetKind::Digital => proto::Kind::Digital,
         port::TargetKind::Number => proto::Kind::Number,
-        port::TargetKind::Decimal => proto::Kind::Decimal,
         port::TargetKind::Axis => proto::Kind::Axis,
         port::TargetKind::SafetyBlock => proto::Kind::SafetyBlock,
         _ => proto::Kind::Unspecified,
@@ -114,12 +113,11 @@ fn value(of: port::Value) -> proto::Value {
         port::Value::Digital(level) => Some(Is::Digital(level)),
         port::Value::Axis(state) => Some(Is::Axis(axis_state(state).into())),
         port::Value::AxisCommand(command) => Some(Is::AxisCommand(axis_command(command))),
-        port::Value::Decimal(value) => Some(Is::Decimal(proto::Decimal { value })),
+        port::Value::Number(value) => Some(Is::Number(proto::Number { value })),
         port::Value::SafetyBlock(block) => Some(Is::SafetyBlock(proto::SafetyBlock {
             state: block_state(block.state),
             diag: block.diag.into(),
         })),
-        port::Value::Number(number) => Some(Is::Number(number)),
         _ => None,
     };
     proto::Value { is }
@@ -283,8 +281,7 @@ pub(crate) fn command_value(of: Option<proto::Value>) -> Result<port::Value, Not
     match of.and_then(|value| value.is) {
         None => Err(NotACommand::Malformed("value")),
         Some(Is::Digital(level)) => Ok(port::Value::Digital(level)),
-        Some(Is::Number(number)) => Ok(port::Value::Number(number)),
-        Some(Is::Decimal(decimal)) => Ok(port::Value::Decimal(decimal.value)),
+        Some(Is::Number(number)) => Ok(port::Value::Number(number.value)),
         Some(Is::AxisCommand(command)) => Ok(port::Value::AxisCommand(port_axis_command(command)?)),
         // What a target reports is never what it is told.
         Some(Is::Axis(_) | Is::SafetyBlock(_)) => {
@@ -441,6 +438,17 @@ mod tests {
     fn a_safety_blocks_state_without_a_name_is_no_state_of_the_interfaces_list() {
         let unnamed = (0..=u8::MAX).find(|number| port::BlockState::of(*number).is_none()).unwrap();
         assert!(proto::BlockState::try_from(state_told(unnamed)).is_err());
+    }
+
+    #[test]
+    fn a_number_is_told_and_taken_as_it_is_up_to_both_ends_of_32_bits() {
+        let ends = [f64::from(i32::MIN), 40.5, f64::from(i32::MAX), f64::from(1_u32 << 31), f64::from(u32::MAX)];
+        for number in ends {
+            let of_the_port = port::Value::Number(Some(number));
+            let told = value(of_the_port);
+            assert_eq!(told.is, Some(proto::value::Is::Number(proto::Number { value: Some(number) })));
+            assert_eq!(command_value(Some(told)), Ok(of_the_port));
+        }
     }
 
     #[test]

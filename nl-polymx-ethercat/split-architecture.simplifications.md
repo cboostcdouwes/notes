@@ -129,7 +129,10 @@ lost "causes no issues", "no special value needed". It is built on the draft onc
 
 Decided by the user on 2026-12-30: provisional names are settled during the review; the version number of `machine.proto` is not raised; the five missing driver tests, the
 simulated lights that keep their homing and the two library replacements are taken (patches in the [evidence](split-architecture.evidence/)). Two tests counted on a light that moves at once
-after its homing; they make a first move now. Open: the tests that `cargo test -p` leaves out, `limit_as` on a device's signal, and the section on tests.
+after its homing; they make a first move now. Not taken: running the axis and Beckhoff tests without the features
+they use. `limit` and `limit_as` are one method now
+([patch](split-architecture.evidence/one-limit-method.patch)). `Limits` stays: the standard ranges cannot be intersected in stable Rust, and there only for types with a total order,
+which `f64` is not. Open: the section on tests.
 
 ### Maybe
 
@@ -186,6 +189,38 @@ Separate stack, **not in all-10**: 24 089 → 22 367 test lines on the base, 1 1
 | Drop tests of blocks that only the test contains | −206 | Do |
 
 The generic tests are strong: 443 of 502 deliberate faults were found, half of those by 20 tests or more. So for the generic code, reading test names and the evidence is enough; for the drivers, gRPC and panel that evidence does not exist yet.
+
+### Tests combined into described systems (2026-12-30)
+
+For the whole draft: which tests become one described system with checked properties. Built in scratch copies on the draft of 18:50, nothing merged; the user decides per row.
+Details, code and fault tables: [drives](split-architecture.evidence/tests-as-systems/props-axis.md), [cycle](split-architecture.evidence/tests-as-systems/props-cycle.md),
+[clients](split-architecture.evidence/tests-as-systems/props-clients.md), [terminals and machine](split-architecture.evidence/tests-as-systems/props-devices.md).
+
+| System | Tests before → after | Deliberate faults found, old → new | Verdict |
+|---|---|---|---|
+| The axis as one state machine: a table of 16 situations × commands, a model of 40 lines, on both drives | 66 → 3 rules, on each drive | 32 → 37 of 37 (one of them by a test that stays) | Do |
+| Control of the machine and its loss, one random history checked every period | 26 → 1 | with the next row 39 → 43 of 43 | Do |
+| A group of commands; the interlock and guard of the clamp; the queues of the port | 19 → 3 | see above | Do |
+| An IO-Link port and its sensor; the EK1960's signals and stop latch | 39 → 3 | 31 → 31 of 33 | Do |
+| What a client that follows targets is told, without threads or a clock | 14 → 1 | with the next row 32 → 38 of 40 | Do |
+| What comes of a call's commands | 19 → 1 | see above | Don't: the model is as hard to read as the code; run the 19 without threads instead |
+| Every value has its own name on the wire | 1 → 1 | 0 → 9 of 9 wrong translations | Do |
+
+Not built, worth doing: `fallback` as a state model (11 tests), the times of the cycle (10), what stops a start (about 25), the light lift as a table (6), supervision of every output (3), the limits of the sensor
+profile (6), the four debugging calls (6). To delete: 4 tests in `machine.rs` that repeat generic rules, and 6 of functions that only the test has. Best left alone: exact layouts, recorded incidents, the collision
+protection, 0.0.5's calls and sessions, setting up the ring again, wall-clock tests.
+
+The gain is in scenarios to compare, not in text: about 950 lines fewer in all, words about the same.
+
+**Wrong in the draft, found on the way:**
+1. An `Enable` during a move makes the server forget where the move ends; the speed changes ahead are dropped (`ethercat-realtime/src/cycle/target.rs`, `took`). **High.** Test and fix: [patch](split-architecture.evidence/enable-keeps-the-move.patch).
+2. An ECOMODUL that brakes by itself leaves the end of the cut-off move, from which a move by a distance would start (`target.rs`, `drop_abandoned_end`). By reading. **Medium.**
+3. A homing the drive never started can read as homing for ever; a stop works (`ethercat-devices-axis/src/axis.rs`, near 552). **Medium.**
+4. No test holds that the error and invalid-data bits of an EL6224 port make its distance invalid (`ethercat-devices-beckhoff/src/el6224.rs`, near 376); the code is right. **Medium.**
+5. A test helper without a time limit hangs the run at a fault (`ethercat-grpc/tests/calls.rs`, `shows`). **Medium.**
+6. A block that asks for the start state while the ring is already silent counts as a second loss with another cause (`ethercat-realtime/src/cycle/mod.rs`, near 278). Low; the user decides what is right.
+7. Low: a fault reset clears `power_lost` before the next enable (`axis.rs`, near 478); a follow of more than 1024 targets ends as "fell behind"; a small call can overtake a larger group that waits for room; two pairs of duplicate
+   tests (`cycle.rs`, `function_blocks.rs`).
 
 ## Two pull requests
 
