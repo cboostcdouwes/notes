@@ -23,6 +23,7 @@
         <input id="filter" type="search" placeholder="Filter targets  ( / )" autocomplete="off" spellcheck="false">
       </label>
       <select id="rate" class="toggle" title="The least time between two readings of one target on this page" aria-label="The least time between two readings"></select>
+      <button id="collect" class="toggle" type="button" aria-pressed="false" title="Collect several commands and give them as one group, in one period">Together</button>
       <button id="active-only" class="toggle" type="button" aria-pressed="false" title="Show only what is raised, moving or changed in the last seconds">Active</button>
       <button id="theme" class="toggle" type="button" title="Switch between light and dark">Dark</button>
       <button id="help-open" class="icon" type="button" title="Keys (?)" aria-label="Show the keys">?</button>
@@ -31,6 +32,7 @@
   <div id="raised" class="raised" data-none="true"></div>
   <div id="pinned" class="pinned" hidden></div>
   <div id="standing" class="toggling" hidden></div>
+  <div id="collected" class="collected" hidden></div>
   <div id="notices"></div>
   <nav id="views" class="views" role="tablist" aria-label="Views"></nav>
 </header>

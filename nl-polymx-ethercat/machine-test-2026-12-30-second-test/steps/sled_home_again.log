@@ -1,0 +1,7 @@
+14:09:29.801 Sled "enable" applied 
+14:09:29.858 not_homed status=0x4637 control=0xf mode=0x6 mode_shown=0x6 target=0x2676310 at 214811.72824200348 torque 0.0
+14:10:10.626 ! Sled is error not ['idle']
+14:10:10.626 NOT TAKEN after 10 good ones
+14:10:10.633 error status=0x5637 control=0x10f mode=0x1 mode_shown=0x1 target=0x313b2 at -3.1490205802132407 torque -94.7
+14:10:13.639 error status=0x5637 control=0x10f mode=0x1 mode_shown=0x1 target=0x313b2 at -2.7027027027027026 torque -92.2
+14:10:13.639 taken 10 in 44 s

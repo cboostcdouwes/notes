@@ -203,28 +203,29 @@ impl HomingMethod {
 }
 
 /// How an axis finds its reference, as its machine states it: the same for every drive. The
-/// speeds and the acceleration are in the axis's unit, per second and per second squared.
+/// speeds and the acceleration are in the axis's unit, per second and per second squared. A
+/// drive is told them as `Homing<u32>`, in its own units.
 // Provisional name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Setters)]
+#[derive(Debug, Clone, Copy, PartialEq, Setters)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case", deny_unknown_fields))]
 #[setters(strip_option)]
 #[non_exhaustive]
-pub struct Homing {
+pub struct Homing<Rate = f64> {
     #[setters(skip)]
     pub method: HomingMethod,
     /// The speed while the axis searches the switch or the stop.
     #[setters(skip)]
-    pub switch_speed: u32,
+    pub switch_speed: Rate,
     /// The speed while it searches the reference point after that, for a method that does.
-    pub zero_speed: Option<u32>,
+    pub zero_speed: Option<Rate>,
     /// The acceleration of the homing run, for a drive that takes one.
-    pub acceleration: Option<u32>,
+    pub acceleration: Option<Rate>,
 }
 
-impl Homing {
+impl<Rate> Homing<Rate> {
     /// A homing with what every one needs. The rest is stated with the setter of its field.
-    pub fn new(method: HomingMethod, switch_speed: u32) -> Homing {
+    pub fn new(method: HomingMethod, switch_speed: Rate) -> Homing<Rate> {
         Homing {
             method,
             switch_speed,
@@ -249,7 +250,7 @@ pub struct TargetSetup<'a> {
     /// ([`AxisSetup::keeps_reference`](crate::AxisSetup)).
     pub keeps_reference: bool,
     /// For an axis: how it finds its reference ([`AxisSetup::homing`](crate::AxisSetup)).
-    pub homing: Option<Homing>,
+    pub homing: Option<Homing<u32>>,
     /// For an axis: how close to its target it counts as there
     /// ([`AxisSetup::position_window`](crate::AxisSetup)).
     pub position_window: Option<u32>,

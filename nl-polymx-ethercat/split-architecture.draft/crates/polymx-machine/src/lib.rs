@@ -92,10 +92,6 @@ pub struct Translated {
     pub dropped: Vec<String>,
 }
 
-/// Micrometres per millimetre: the sled is in micrometres, because its position window and its
-/// slower homing speed are below a millimetre.
-const UM_PER_MM: u32 = 1000;
-
 /// The keys of 0.0.5's `axis.toml` that are the machine's and not the drive's.
 const SLED_OF_THE_MACHINE: [&str; 8] = [
     "uu_per_mm",
@@ -158,23 +154,18 @@ fn homing_number(homing: &Table) -> Result<i8, String> {
     i8::try_from(method).map_err(|_| format!("homing method {method} is no method"))
 }
 
-/// A speed, an acceleration or a distance of 0.0.5 as the unsigned number a machine states.
-fn stated(amount: i64, what: &str) -> Result<u32, String> {
-    u32::try_from(amount).map_err(|_| format!("{what} {amount} is not a positive 32-bit number"))
-}
-
-/// The unit the axes are shown in. The lights' file is in micrometres; the sled is given the
-/// same, because its position window and its slower homing speed are below a millimetre.
-const AXIS_UNIT: &str = "um";
+/// The units the axes are shown in: those of their 0.0.5 files' travel.
+const SLED_UNIT: &str = "mm";
+const LIGHTS_UNIT: &str = "um";
 
 /// `limits` of a signal's table: per quantity its lowest and highest value, where stated.
-fn limits(per_quantity: &[(&str, Option<i64>, Option<i64>)]) -> Value {
+fn limits(per_quantity: &[(&str, Option<Value>, Option<Value>)]) -> Value {
     let mut limits = Table::new();
     for (quantity, min, max) in per_quantity {
         let mut bounds = Table::new();
         for (key, bound) in [("min", min), ("max", max)] {
             if let Some(bound) = bound {
-                bounds.insert(key.into(), (*bound).into());
+                bounds.insert(key.into(), bound.clone());
             }
         }
         limits.insert((*quantity).into(), bounds.into());
@@ -203,14 +194,16 @@ fn homing_keys(homing: Homing) -> Result<Value, String> {
 pub const SLED_CLEAR_OF_THE_STOPPERS_MM: [i64; 2] = [5, 1206];
 
 /// What the sled's signal states of the machine's mechanics, from 0.0.5's `axis.toml`: the
-/// axis in micrometres, where that file is in millimetres and in the drive's units.
+/// axis in millimetres, where that file is partly in the drive's units. An amount that is no
+/// whole number of millimetres is given to the micrometre.
 fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let uu_per_mm = integer(axis, "uu_per_mm")?;
     if uu_per_mm <= 0 {
         return Err("axis.uu_per_mm must be above 0".into());
     }
-    let um_per_mm = i64::from(UM_PER_MM);
-    let um = |uu: i64| uu * um_per_mm / uu_per_mm;
+    let mm = |of: &Table, key: &str| -> Result<f64, String> {
+        Ok((integer(of, key)? as f64 / uu_per_mm as f64 * 1000.0).round() / 1000.0)
+    };
     // As in 0.0.5 the travel has to fit on the axis, with the margin kept at its low end also
     // kept clear of the far end stop.
     let length = integer(axis, "axis_length_mm")?;
@@ -225,23 +218,21 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let [clear_from, clear_to] = SLED_CLEAR_OF_THE_STOPPERS_MM;
     let homing = table(axis, "homing")?;
     let stopper = sled_stopper(homing)?;
-    let speed = |key: &str| stated(um(integer(homing, key)?), key);
     let method = ix7nh::homing_method(homing_number(homing)?);
-    let homing = Homing::new(method, speed("switch_speed_uu")?).zero_speed(speed("zero_speed_uu")?);
-    let window = stated(um(integer(axis, "pos_window_uu")?), "pos_window_uu")?;
+    let homing = Homing::new(method, mm(homing, "switch_speed_uu")?).zero_speed(mm(homing, "zero_speed_uu")?);
     Ok(vec![
-        ("unit", AXIS_UNIT.into()),
+        ("unit", SLED_UNIT.into()),
         ("features", features(&SLED_FEATURES)?),
-        ("scale", scale(uu_per_mm, um_per_mm)),
+        ("scale", scale(uu_per_mm, 1)),
         (
             "limits",
             limits(&[
-                ("position", Some(margin.max(clear_from) * um_per_mm), Some(max.min(clear_to) * um_per_mm)),
-                ("speed", None, Some(um(integer(axis, "speed_max_uu")?))),
-                ("acceleration", None, Some(um(integer(axis, "accel_max_uu")?))),
+                ("position", Some(margin.max(clear_from).into()), Some(max.min(clear_to).into())),
+                ("speed", None, Some(mm(axis, "speed_max_uu")?.into())),
+                ("acceleration", None, Some(mm(axis, "accel_max_uu")?.into())),
             ]),
         ),
-        ("position_window", i64::from(window).into()),
+        ("position_window", mm(axis, "pos_window_uu")?.into()),
         ("homing", homing_keys(homing)?),
         ("stopper", stopper),
     ])
@@ -256,9 +247,9 @@ pub const LIGHTS_MOVE_ACCELERATION_UM_S2: i64 = 5000;
 /// positions downwards, so the scale's `device` is negative.
 fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     let homing = table(lift, "homing")?;
-    let rate = |key: &str| -> Result<Option<u32>, String> {
+    let rate = |key: &str| -> Result<Option<f64>, String> {
         match homing.contains_key(key) {
-            true => Ok(Some(stated(integer(homing, key)?, key)?)),
+            true => Ok(Some(integer(homing, key)? as f64)),
             false => Ok(None),
         }
     };
@@ -268,7 +259,7 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
     run.acceleration = rate("acceleration_um_s2")?;
     let per_revolution = integer(lift, "increments_per_revolution")?;
     Ok(vec![
-        ("unit", AXIS_UNIT.into()),
+        ("unit", LIGHTS_UNIT.into()),
         ("features", features(&LIGHTS_FEATURES)?),
         ("scale", scale(-per_revolution, integer(lift, "um_per_revolution")?)),
         (
@@ -276,11 +267,11 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
             limits(&[
                 (
                     "position",
-                    Some(integer(lift, "min_above_home_um")?),
-                    Some(integer(lift, "max_above_home_um")?),
+                    Some(integer(lift, "min_above_home_um")?.into()),
+                    Some(integer(lift, "max_above_home_um")?.into()),
                 ),
-                ("speed", None, Some(integer(lift, "speed_um_s")?)),
-                ("acceleration", None, Some(LIGHTS_MOVE_ACCELERATION_UM_S2)),
+                ("speed", None, Some(integer(lift, "speed_um_s")?.into())),
+                ("acceleration", None, Some(LIGHTS_MOVE_ACCELERATION_UM_S2.into())),
             ]),
         ),
         // A light is driven through a worm screw, which nothing moves while its power stage
@@ -316,12 +307,12 @@ fn sled_vacuum_interlock() -> Table {
 /// confirmed up. 0.0.5 has no such rule.
 pub const SLED_FLIPPER_PROTECTION: &str = "SledFlipperProtection";
 /// The sled's positions at which its carriage is partly under the lowered flipper, in
-/// micrometres. Provisional, from sizes given by eye and not confirmed on the machine: a
+/// millimetres. Provisional, from sizes given by eye and not confirmed on the machine: a
 /// carriage taken as 800 mm long, and the lowered flipper 600 mm along the rail.
-const SLED_PARTLY_UNDER_FLIPPER_UM: [i64; 2] = [506_000, 1_204_000];
+const SLED_PARTLY_UNDER_FLIPPER_MM: [i64; 2] = [506, 1204];
 
 fn sled_flipper_protection() -> Table {
-    let [from, to] = SLED_PARTLY_UNDER_FLIPPER_UM;
+    let [from, to] = SLED_PARTLY_UNDER_FLIPPER_MM;
     let mut partly_under = Table::new();
     partly_under.insert("from".into(), from.into());
     partly_under.insert("to".into(), to.into());

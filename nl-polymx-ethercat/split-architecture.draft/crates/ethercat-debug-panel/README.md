@@ -74,6 +74,11 @@ A move given during a move takes its place, as the machine has it for any move. 
 to a position the page works out, since an axis need not take a move by a distance: that far from
 where the axis's move ends, or from where it stands where it has no such end.
 
+**Together** collects commands instead of giving them: they are listed above the views in the order
+they were made, and `Give … together` gives them as one group, all in one period or none. Some
+signals need it, such as a move profile's `count`, which holds for the move it is given with. A
+stop is given at once all the same. A group that is not applied stays collected.
+
 A value no exchange ever carried reads "never read", not zero. A reading that stopped being
 fresh is dimmed and marked "stale". Without the machine's server the page says so, keeps what
 it last heard dimmed, and reconnects by itself; after a new start of the server it takes the
@@ -152,7 +157,6 @@ without its enum's prefix.
 - It has no login and no encryption: keep `--listen` on this computer or a trusted network.
 - It shows one machine per program.
 - It records nothing: no trend of a value over time, and the page's log is gone with the page.
-- A group of several commands can be sent through the interface; the page gives one at a time.
 - An axis's `MoveTo` direction (for a rotary axis) is in the interface and not on the page.
 - A device's registers can be read and written through the interface; the page has objects only.
 - It tells a condition from another virtual level by a rule of its own (a virtual read level

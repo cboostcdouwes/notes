@@ -1119,15 +1119,15 @@ active_low = true                              # the level's conversion: Inverte
 
 [signal.Sled]
 device = 11
-unit = "um"
-scale = { device = 40330, units = 1000 }       # 40330 of the drive's units per 1000 um
-limits.position = { min = 0, max = 1207000 }   # its travel, in the scale's unit
+unit = "mm"
+scale = { device = 40330 }                     # 40330 of the drive's units per mm
+limits.position = { min = 5, max = 1206 }      # where it may be sent, in the signal's unit
 
 [signal.Light1]
 device = 10
 axis = 1
 unit = "um"
-scale = { device = -8000, units = 1000 }       # negative: the drive counts down where the light goes up
+scale = { device = -8000, units = 1000 }       # 8000 per 1000 um; negative: the drive counts down where the light goes up
 
 [signal.VisionLightTop]
 device = 6
@@ -1346,7 +1346,7 @@ pub struct TargetSetup<'a> {
     pub limits: &'a [(Quantity, Limits)],
     pub turn: Option<NonZeroU32>,          // a rotary axis, not built: one turn
     pub keeps_reference: bool,             // an axis: its reference holds while its power stage is off
-    pub homing: Option<Homing>,            // an axis: how it finds its reference
+    pub homing: Option<Homing<u32>>,       // an axis: how it finds its reference
     pub position_window: Option<u32>,      // an axis: how close to its target counts as there; the ECOMODUL refuses it
     pub inverted: bool,                    // a level: the signal is the inverse of the wire
 }
@@ -1448,7 +1448,7 @@ and its setup, in the machine file or in code. In code:
 
 ```rust
 // Provisional names.
-config.convert(sled, Scale::ratio(uu_per_mm, um_per_mm, "um"));
+config.convert(sled, Scale::new(uu_per_mm, "mm"));
 config.limit(sled, Quantity::Position, travel);
 config.limit(sled, Quantity::Speed, highest_speed);
 config.limit(sled, Quantity::Acceleration, highest_acceleration);
@@ -1458,7 +1458,7 @@ config.configure(sled, AxisSetup::default()
     .features([Positioning])               // what it offers; not called: all its driver has
     .disable_while_moving(DisableWhileMoving::StopFirst)   // what a disable during a move does
     .homing(Homing::new(method, switch_speed).zero_speed(zero_speed))
-    .position_window(250));                // how close to its target counts as there
+    .position_window(0.25));               // how close to its target counts as there
 ```
 
 A machine calls only the setters it needs. Another crate cannot build an `AxisSetup` in any other way than from
@@ -1470,12 +1470,12 @@ file, in the table of the axis's signal, and code can change what was read befor
 device = 3
 features = ["positioning"]              # what it offers of what its driver has; left out: all
 disable_while_moving = "stop_first"     # or "refuse", "at_once"; left out: "stop_first"
-position_window = 250
+position_window = 0.25
 
 [signal.Sled.homing]
 method = { stop = { at = "negative", at_index_pulse = true } }
-switch_speed = 50000
-zero_speed = 10000
+switch_speed = 12.5
+zero_speed = 0.125
 ```
 
 ```rust

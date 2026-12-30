@@ -65,8 +65,8 @@ fn move_to(position: i32) -> AxisCommand {
 /// stopped, both lights, failed exchanges, and the sled's drive without its supply for a while.
 fn use_the_drives(rig: &mut Rig) {
     enabled_and_homed(rig, SLED);
-    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(200_000.0)));
-    give(rig, SLED, move_to(300_000));
+    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(200.0)));
+    give(rig, SLED, move_to(300));
     rig.steps(30);
     give(rig, SLED, AxisCommand::Hold);
     rig.step_until("the sled stands held", 500, |rig| {
@@ -75,7 +75,7 @@ fn use_the_drives(rig: &mut Rig) {
     rig.steps(20);
     give(rig, SLED, AxisCommand::Resume);
     rig.steps(20);
-    give(rig, SLED, move_to(100_000));
+    give(rig, SLED, move_to(100));
     until(rig, SLED, AxisState::Idle);
     for light in LIGHTS {
         enabled_and_homed(rig, light);
@@ -98,7 +98,7 @@ fn use_the_drives(rig: &mut Rig) {
         rig.reading(IN_CONTROL).value == Value::Digital(true)
     });
     enabled_and_homed(rig, SLED);
-    give(rig, SLED, move_to(50_000));
+    give(rig, SLED, move_to(50));
     until(rig, SLED, AxisState::Idle);
     give(rig, SLED, AxisCommand::Disable);
     rig.steps(20);
@@ -168,7 +168,7 @@ fn a_replay_refuses_a_line_it_cannot_read() {
 fn recording_allocates_nothing_in_a_period() {
     recorded("allocations", |rig| {
         enabled_and_homed(rig, SLED);
-        give(rig, SLED, move_to(300_000));
+        give(rig, SLED, move_to(300));
         for _ in 0..50 {
             assert_eq!(rig.step_counting_allocations(), 0);
         }
@@ -181,7 +181,7 @@ fn recording_allocates_nothing_in_a_period() {
 fn the_drives_behave_with_a_recording_as_without() {
     let position = |rig: &mut Rig| {
         enabled_and_homed(rig, SLED);
-        give(rig, SLED, move_to(300_000));
+        give(rig, SLED, move_to(300));
         rig.steps(40);
         let target = rig.port.description.target(SLED).unwrap();
         let drive = rig.port.description.targets[usize::from(target)].device.unwrap();

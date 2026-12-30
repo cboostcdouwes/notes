@@ -147,9 +147,9 @@ max = 5000
 max = 5000
 
 [signal.Light1.homing]
-switch_speed = 5000
-zero_speed = 100
-acceleration = 50000
+switch_speed = 5000.0
+zero_speed = 100.0
+acceleration = 50000.0
 
 [signal.Light1.homing.method.limit_switch]
 at = "positive"
@@ -182,9 +182,9 @@ max = 5000
 max = 5000
 
 [signal.Light2.homing]
-switch_speed = 5000
-zero_speed = 100
-acceleration = 50000
+switch_speed = 5000.0
+zero_speed = 100.0
+acceleration = 50000.0
 
 [signal.Light2.homing.method.limit_switch]
 at = "positive"
@@ -192,27 +192,27 @@ at_index_pulse = false
 
 [signal.Sled]
 device = 11
-unit = "um"
+unit = "mm"
 features = ["positioning", "hold"]
-position_window = 247
+position_window = 0.248
 
 [signal.Sled.scale]
 device = 40330
-units = 1000
+units = 1
 
 [signal.Sled.limits.position]
-min = 5000
-max = 1206000
+min = 5
+max = 1206
 
 [signal.Sled.limits.speed]
-max = 1000000
+max = 1000.0
 
 [signal.Sled.limits.acceleration]
-max = 6000000
+max = 6000.0
 
 [signal.Sled.homing]
-switch_speed = 12397
-zero_speed = 123
+switch_speed = 12.398
+zero_speed = 0.124
 
 [signal.Sled.homing.method.stop]
 at = "negative"
@@ -604,8 +604,8 @@ lowers = "FlipperDown"
 confirms_clear = "FlipperAtUp"
 
 [function.SledFlipperProtection.partly_under]
-from = 506000
-to = 1204000
+from = 506
+to = 1204
 
 [function.Supervision]
 type = "fallback"

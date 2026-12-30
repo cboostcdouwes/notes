@@ -1,0 +1,51 @@
+13:58:57.541 {'outcome': 'applied', 'period': 70639}
+13:58:57.561 Sled {"move_to": {"position": 5000}} applied 
+13:58:57.672 -- hold and resume
+13:58:57.691 Sled {"move_to": {"position": 900000}} applied 
+13:58:58.592 moving False 283.8 mm 501 mm/s
+13:58:58.611 Sled "hold" applied 
+13:59:00.112 held idle True 304.5 mm 0 mm/s
+13:59:01.112 crept 0.024795437639113516 um
+13:59:01.131 Sled "resume" applied 
+13:59:01.432 moving False 326.2 mm 196 mm/s
+13:59:03.040 ended idle False 900.0 mm 0 mm/s
+13:59:03.040 -- hold, then stop
+13:59:03.051 Sled {"move_to": {"position": 100000}} applied 
+13:59:03.771 Sled "hold" applied 
+13:59:05.272 held idle True 700.5 mm 0 mm/s
+13:59:05.291 Sled "stop" applied 
+13:59:05.592 after the stop idle False 700.5 mm 0 mm/s
+13:59:05.592 -- replaced moves
+13:59:05.611 Sled {"move_to": {"position": 5000}} applied 
+13:59:06.231 Sled {"move_to": {"position": 700000}} applied 
+13:59:06.751 Sled {"move_to": {"position": 300000}} applied 
+13:59:07.606 ended idle False 300.0 mm 0 mm/s
+13:59:07.606 -- stop
+13:59:07.621 Sled {"move_to": {"position": 1206000}} applied 
+13:59:08.422 moving False 523.8 mm 498 mm/s
+13:59:08.441 Sled "stop" applied 
+13:59:09.642 stands idle False 549.5 mm 0 mm/s
+13:59:09.642 -- speed changes
+13:59:09.661 Sled {"move_to": {"position": 5000}} applied 
+13:59:11.521 {'outcome': 'applied', 'period': 72037}
+13:59:11.722 moving False 10.9 mm 93 mm/s changes 2 failed False
+13:59:11.922 moving False 52.4 mm 296 mm/s changes 2 failed False
+13:59:12.122 moving False 133.9 mm 494 mm/s changes 2 failed False
+13:59:12.322 moving False 233.8 mm 502 mm/s changes 2 failed False
+13:59:12.522 moving False 333.6 mm 488 mm/s changes 2 failed False
+13:59:12.722 moving False 409.8 mm 292 mm/s changes 2 failed False
+13:59:12.922 moving False 446.3 mm 101 mm/s changes 2 failed False
+13:59:13.122 moving False 466.4 mm 100 mm/s changes 2 failed False
+13:59:13.322 moving False 486.4 mm 99 mm/s changes 2 failed False
+13:59:13.523 moving False 506.6 mm 111 mm/s changes 2 failed False
+13:59:13.723 moving False 550.4 mm 310 mm/s changes 2 failed False
+13:59:13.923 moving False 633.8 mm 497 mm/s changes 2 failed False
+13:59:14.123 moving False 733.8 mm 499 mm/s changes 2 failed False
+13:59:14.323 moving False 833.8 mm 501 mm/s changes 2 failed False
+13:59:14.523 moving False 926.8 mm 392 mm/s changes 2 failed False
+13:59:14.723 moving False 983.2 mm 191 mm/s changes 2 failed False
+13:59:14.923 moving False 1000.0 mm 2 mm/s changes 2 failed False
+13:59:15.123 idle False 1000.0 mm 0 mm/s changes 0 failed False
+13:59:15.123 speed setting after it 500000.0
+13:59:15.141 Sled {"move_to": {"position": 5000}} applied 
+13:59:17.846 end idle False 5.0 mm 0 mm/s

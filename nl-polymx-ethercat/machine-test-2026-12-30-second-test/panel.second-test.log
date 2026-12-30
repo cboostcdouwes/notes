@@ -1,0 +1,5 @@
+polymx-split-panel  | 2026-12-30T13:08:18.278111427Z debug panel on http://0.0.0.0:8081 for the machine at 127.0.0.1:50051
+polymx-split-panel  | 2026-12-30T13:08:38.744729383Z 2026-12-30T13:08:38.744637Z  INFO ethercat_debug_panel::pages: toggled for a page target="Supervision.heartbeat" page=1 every=100ms
+polymx-split-panel  | 2026-12-30T13:08:40.740352864Z 2026-12-30T13:08:40.740311Z  INFO ethercat_debug_panel::pages: no longer toggled: the page stopped it target="Supervision.heartbeat" page=1
+polymx-split-panel  | 2026-12-30T13:08:49.584132674Z 2026-12-30T13:08:49.584083Z  INFO ethercat_debug_panel::pages: toggled for a page target="Supervision.heartbeat" page=1 every=100ms
+polymx-split-panel  | 2026-12-30T13:42:26.522614074Z 2026-12-30T13:42:26.522544Z  INFO ethercat_debug_panel::pages: no longer toggled: the page stopped it target="Supervision.heartbeat" page=1

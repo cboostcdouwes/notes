@@ -68,7 +68,7 @@ const ACCELERATION_MAX_MM: i64 = 2000;
 fn slide_setup(per_mm: u32) -> AxisSetup {
     AxisSetup::default()
         .homing(homing(INTO_THE_NEGATIVE_STOP, per_mm))
-        .position_window(per_mm)
+        .position_window(per_mm.into())
 }
 
 const INTO_THE_NEGATIVE_STOP: HomingMethod = HomingMethod::Stop {
@@ -77,7 +77,7 @@ const INTO_THE_NEGATIVE_STOP: HomingMethod = HomingMethod::Stop {
 };
 
 fn homing(method: HomingMethod, per_mm: u32) -> Homing {
-    Homing::new(method, 50 * per_mm).zero_speed(10 * per_mm)
+    Homing::new(method, (50 * per_mm).into()).zero_speed((10 * per_mm).into())
 }
 
 /// The configuration a machine file gives with the test's device models: every signal in its
@@ -725,6 +725,25 @@ fn the_homing_and_the_position_window_reach_the_drive_in_its_own_units() {
 }
 
 #[test]
+fn a_homing_speed_and_a_position_window_below_one_unit_reach_the_drive() {
+    let part = 0.25;
+    let homing = Homing::new(INTO_THE_NEGATIVE_STOP, 2.0 * part).zero_speed(part);
+    let setup = slide_setup(1).homing(homing).position_window(part);
+    let rig = started_with(config_set_up(SLIDE, setup), |_| ());
+    let object = |index, sub| f64::from(drive(&rig, |drive| drive.u32_object(index, sub)));
+    let part_uu = part * f64::from(UU_PER_MM);
+    assert_eq!((object(0x6099, 1), object(0x6099, 2)), (2.0 * part_uu, part_uu));
+    assert_eq!(object(0x6067, 0), part_uu);
+}
+
+#[test]
+fn a_homing_speed_or_a_position_window_below_zero_is_refused_before_the_bus_is_touched() {
+    let backwards = Homing::new(INTO_THE_NEGATIVE_STOP, -50.0).zero_speed(10.0);
+    refused_before_the_bus(config_set_up(SLIDE, slide_setup(1).homing(backwards)));
+    refused_before_the_bus(config_set_up(SLIDE, slide_setup(1).position_window(-1.0)));
+}
+
+#[test]
 fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_takes_a_move_to_any_position() {
     let mut rig = started_with(without_travel(SLIDE), |_| ());
     let backstop = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| *index == 0x607D;
@@ -797,6 +816,26 @@ fn homing_ends_idle_at_the_reference() {
     let rig = homed();
     assert_eq!(axis(&rig).position, 0);
     assert_eq!(rig.reading("Slide").fresh_at, Some(rig.state.as_ref().unwrap().period));
+}
+
+#[test]
+fn after_a_homing_whose_attained_bit_the_drive_keeps_high_the_axis_takes_its_next_move() {
+    let mut rig = started(|drive| drive.keep_homing_attained(1));
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("homing ends", 200, |rig| axis(rig).state == AxisState::Idle);
+    assert_eq!(command(&mut rig, move_to(100, 200)), Some(Outcome::Applied));
+    rig.step_until("the move ends", 500, |rig| axis(rig).state != AxisState::Moving);
+    assert_eq!((axis(&rig).state, axis(&rig).position), (AxisState::Idle, 100));
+}
+
+#[test]
+fn a_homing_whose_attained_bit_never_falls_is_given_up() {
+    let mut rig = started(|drive| drive.keep_homing_attained(u32::MAX));
+    assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+    rig.step_until("the homing ends", 500, |rig| axis(rig).state != AxisState::Homing);
+    assert_eq!(axis(&rig).state, AxisState::Error);
+    assert_eq!(part(&rig, axis_condition::COMMAND_NOT_TAKEN).value, Value::Digital(true));
+    assert!(!axis(&rig).referenced);
 }
 
 #[test]

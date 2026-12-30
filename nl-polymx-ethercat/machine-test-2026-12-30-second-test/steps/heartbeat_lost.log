@@ -1,0 +1,6 @@
+14:02:21.971 Sled {"move_to": {"position": 1000000}} applied 
+14:02:23.972 0.0 sled, alive, ethercat safe, closed: moving True True True 190813 um 100381 um/s
+14:02:24.184 0.212 sled, alive, ethercat safe, closed: moving False False True 210815 um 99260 um/s
+14:02:24.204 0.233 sled, alive, ethercat safe, closed: moving False False False 212815 um 100255 um/s
+14:02:24.275 0.303 sled, alive, ethercat safe, closed: disabled False False False 214814 um 0 um/s
+14:02:26.973 stands at 214812.0009918175

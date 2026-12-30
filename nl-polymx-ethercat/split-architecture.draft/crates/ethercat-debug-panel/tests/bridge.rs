@@ -91,7 +91,7 @@ impl Bench {
         let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
         // What the machine file leaves to the machine's program, without which it does not start.
         let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
-        let homing = Homing::new(at_the_limit_switch, 40_000).zero_speed(800).acceleration(400_000);
+        let homing = Homing::new(at_the_limit_switch, 40_000.0).zero_speed(800.0).acceleration(400_000.0);
         for light in [LIGHT, "Light2"] {
             let axis = config.axis(light);
             config.configure(axis, AxisSetup::default().homing(homing));

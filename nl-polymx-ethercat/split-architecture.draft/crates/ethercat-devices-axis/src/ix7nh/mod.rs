@@ -219,6 +219,9 @@ enum Step {
     HomingStart { cleared: bool },
     HomingFinish,
     SwitchToPp,
+    /// Homing Attained stayed high in Profile Position mode, where it reads as a setpoint
+    /// acknowledge that never ends. The drive lowers it once it is back in homing mode.
+    ClearHomingAttained,
     PpSettle(u8),
     PpWaitAckLow,
     PpSendSetpoint,
@@ -259,6 +262,7 @@ impl Steps for Step {
             Step::HomingArm
             | Step::HomingStart { cleared: false }
             | Step::SwitchToPp
+            | Step::ClearHomingAttained
             | Step::PpWaitAckLow
             | Step::PpSendSetpoint
             | Step::PpDropSetpoint
@@ -345,7 +349,7 @@ struct Reference {
 }
 
 impl Reference {
-    fn of(homing: Option<Homing>, stopper: Option<Stopper>) -> Result<Reference, String> {
+    fn of(homing: Option<Homing<u32>>, stopper: Option<Stopper>) -> Result<Reference, String> {
         let homing = homing.ok_or("the machine states no homing for the axis")?;
         let method = homing_number(homing.method)?;
         cia402::refuse_unverified(homing.method)?;
@@ -528,7 +532,13 @@ impl Ix7nh {
                 self.halt_latched = true;
                 Step::SwitchToPp
             }
-            Step::SwitchToPp if self.mode_display == PROFILE_POSITION => return commanded.finished(),
+            Step::SwitchToPp if self.mode_display == PROFILE_POSITION => match homing_attained {
+                false => return commanded.finished(),
+                true => Step::ClearHomingAttained,
+            },
+            Step::ClearHomingAttained if self.mode_display == HOMING && !homing_attained => {
+                Step::SwitchToPp
+            }
             // iX7NH V1.7 section 5.4.1, Change Immediately: bit 4 rising with bit 5 starts a
             // replacement PP command while still moving.
             Step::PpSettle(0) => Step::PpWaitAckLow,
@@ -548,6 +558,7 @@ impl Ix7nh {
                 Step::Following
             }
             Step::SwitchToPp
+            | Step::ClearHomingAttained
             | Step::PpWaitAckLow
             | Step::PpSendSetpoint
             | Step::PpDropSetpoint

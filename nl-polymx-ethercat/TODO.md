@@ -2,7 +2,7 @@
 
 ## Split design ([server-architecture.md](server-architecture.md))
 
-- [ ] ECOMODUL with `0x6007 = 0`: outputs when the server is killed (rig)
+- [x] ECOMODUL with `0x6007 = 0`: the server killed during a slow move; the lights stop by themselves, 1.5 mm further (2026-12-30)
 - [ ] Settle its `TODO:` parts
       ([what is not settled](server-architecture.unsettled.md))
 - [ ] Review the [split architecture draft](split-architecture.draft/REPORT.md) (built, not reviewed)
@@ -11,11 +11,18 @@
 - [x] Decided (user, 2026-12-30): record the drives' images and commands for the [check of the one axis state machine](split-architecture.simplifications.md)
 - [ ] Choose from the [libraries for the draft](split-architecture.libraries.md) (2026-12-30): two worth taking, about 100 lines
 - [x] First test of the draft on the machine (2026-12-30; [log](machine-test-2026-12-30/)); its nine points worked off, see the rounds file's end
-- [ ] Second test on the machine: the first move after homing with the new sled limits; the phone and the laptop on the panel; the six checks of the review's section 6; a drive's supply off and on; the heartbeat stopped, and the server ended, during a slow move (server started 2026-12-30 13:08 UTC, without the recorder)
+- [ ] Second test on the machine (2026-12-30, [logs](machine-test-2026-12-30-second-test/), results at the rounds file's end); left: a drive's supply off and on, a distance sensor covered and unplugged
+- [ ] Try the new end of homing on the machine (`homing-repaired/` on its PC, one safety reset), then copy the logs and both recordings to [the second test](machine-test-2026-12-30-second-test/)
+- [ ] Decide: 0.0.5 has the same fault without a deadline, the first move after a homing never starts (8 of 64 with its order of commands, 2026-12-30); repair it there, or leave it to the new server
 - [ ] Decide: the server's log also tells the safety logic's fault bits (`Safety…Fault`), so that a stop's cause is in it (2026-12-30: a stop by the dump valve could be read in the panel only)
-- [ ] Decide: the panel gives several commands in one group; without it `SledProfile` cannot be used from it (2026-12-30)
-- [ ] A test run with the bus recorder on, with a hold and a resume of the sled (user, 2026-12-30, [patch](split-architecture.evidence/recording-of-the-drives.patch) ready to merge)
-- [ ] Port the prototype of the one axis state machine to the current draft, then replay the recording with it
+- [x] The panel gives several commands in one group (2026-12-30, **Together**)
+- [x] A test run with the bus recorder on, with a hold and a resume of the sled (2026-12-30, [recording](machine-test-2026-12-30-second-test/recordings/)); copy the longer one after the last machine test
+- [x] Port the prototype of the one axis state machine to the current draft (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
+- [x] Replay the machine's recording with the ported axis driver (2026-12-30, [result](split-architecture.simplifications.md))
+- [ ] Port the new end of homing to the shared axis driver once the draft has it, then replay the longer recording
+- [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30, after the machine test
+- [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 except the recorder, which stays as it is until decided; conditions in the [report](split-architecture.simplifications.md)
+- [ ] User: decide on the recorder (useful later for simulated devices of new hardware), and the sections "Found last", "Maybe" and "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
 - [x] Draft's real bus: working-counter check before the rig (`TODO` in
@@ -42,7 +49,7 @@
 - [x] Drive drivers: shared code in `ethercat-devices-axis` (`cia402`, `limits`, `interface`, `speed_changes`, `power`; 2026-12-22)
 - [x] iX7NH: no `power_lost` on a `Disable` when the drive answers one exchange late (2026-12-22)
 - [ ] Bench: start the real ring with a device count above the default (`EthercrabBus::<N>::with_max_devices`)
-- [x] Homing and the position window in the axis's unit, the sled in micrometres (2026-12-22)
+- [x] Homing and the position window in the axis's unit (2026-12-22), with decimals; the sled in millimetres (2026-12-30)
 - [x] Names for the CiA 402 homing methods (2026-12-22)
 - [ ] Home switch homing methods 8, 9, 12, 13, 24, 25, 28, 29: check on a drive; the start refuses them until then
 - [x] 0.0.5 does not report a failed sled homing: stays as it is, the split server is the basis for the next version (2026-12-22)
@@ -73,7 +80,7 @@
 - [ ] Decide whether PolyMX's file states a display group for the 49 targets without one (`Sled`, distance sensors, safety blocks, function block signals)
 - [ ] Decide: point 4 of the debug interface's list (a function block's signals and the name in a refusal); the stale reading (1) is dropped, the condition marker (2) waits
 - [x] The flipper and sled protection rule as the function block type `collision_protection`, with a bypass (2026-12-28)
-- [ ] Confirm PolyMX's stretch for it: partly under from 506 000 to 1 204 000 um (provisional)
+- [ ] Confirm PolyMX's stretch for it: partly under from 506 to 1204 mm (provisional)
 - [x] `serve` no longer hangs at its end; a scale's direction is the sign of `device`; the fallback block checks its values at the start (2026-12-24) (function block types and the fallback block in the file; queue sizes, client limits and display groups; `clap`, `main` and `run`)
 - [x] The fallback function block's four points answered (2026-12-24); one heartbeat per block to be discussed at the design's presentation
 - [x] The scale as one conversion for every numeric target, in a module of its own; `unit`, `scale`, `limits` in the machine file (2026-12-24)

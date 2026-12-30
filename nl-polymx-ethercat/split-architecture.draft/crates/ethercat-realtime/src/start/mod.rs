@@ -283,7 +283,7 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         }
     }
     // Per target, the homing and the position window its machine states, in the drive's units.
-    let mut homings: Vec<Option<Homing>> = targets.iter().map(|_| None).collect();
+    let mut homings: Vec<Option<Homing<u32>>> = targets.iter().map(|_| None).collect();
     let mut windows: Vec<Option<u32>> = targets.iter().map(|_| None).collect();
     for (target, setup) in &axes {
         let index = usize::from(*target);
@@ -310,7 +310,8 @@ fn checked(config: Config) -> Result<Checked, StartError> {
         let window = setup.position_window.map(|window| converted(conversion, window));
         if matches!(homing, Some(None)) || matches!(window, Some(None)) {
             errors.push(format!(
-                "{}: its homing or its position window is beyond what the drive's numbers hold",
+                "{}: its homing or its position window is below zero, or beyond what the drive's \
+                 numbers hold",
                 targets[index].name
             ));
         }
@@ -578,17 +579,17 @@ fn problems_of_the_limit(limit: Duration, period: Duration) -> Vec<String> {
 
 /// An amount without a direction (a speed, an acceleration, a distance) in the drive's units.
 /// `None` where the drive's number cannot hold it.
-fn converted(conversion: Option<&AxisScale>, amount: u32) -> Option<u32> {
-    let Some(conversion) = conversion else {
-        return Some(amount);
+fn converted(conversion: Option<&AxisScale>, amount: f64) -> Option<u32> {
+    let device = match conversion {
+        Some(conversion) => conversion.scale().magnitude().decimal_to_device(amount),
+        None => amount.round(),
     };
-    let device = conversion.scale().magnitude().decimal_to_device(amount.into());
     (0.0..=f64::from(u32::MAX)).contains(&device).then_some(device as u32)
 }
 
 /// A homing as its machine states it, in the drive's units.
-fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Homing> {
-    let rate = |rate: Option<u32>| match rate {
+fn in_device_units(conversion: Option<&AxisScale>, homing: Homing) -> Option<Homing<u32>> {
+    let rate = |rate: Option<f64>| match rate {
         Some(rate) => converted(conversion, rate).map(Some),
         None => Some(None),
     };

@@ -84,6 +84,8 @@ const panel = {
   inspected: null,
   inspectorScope: null,
   drawn: null,
+  /** The commands collected to be given as one group, in their order; null while each is given at once. */
+  collected: null,
   /** The levels this page commanded last, by target. */
   commanded: new Map(),
   /** When the log last took changes of a target. */
@@ -301,10 +303,24 @@ async function ask(path, body, { within = COMMAND_ANSWERED_WITHIN_MS, first = fa
 let unanswered = new AbortController();
 const isStop = ({ value }) => value.axis_command === 'stop';
 
-/** Gives one group of commands, shows what came of it beside the control and in the log. A stop
+/** Gives a control's commands, or puts them with the others while a group is collected. A stop waits for no group. */
+function give(commands, feedback, what) {
+  if (!panel.collected || commands.some(isStop)) {
+    giveNow(commands, [feedback], what);
+    return;
+  }
+  panel.collected.push({ commands, feedback, what });
+  show(feedback, 'pending', NOT_GIVEN_YET);
+  logged(what, 'pending', NOT_GIVEN_YET);
+  touched('collected');
+}
+const NOT_GIVEN_YET = 'collected for one group, not given yet';
+
+/** Gives one group of commands, shows what came of it beside the controls and in the log. A stop
  *  goes ahead of what the browser keeps back, and nothing this page gave before it is sent after it. */
-async function give(commands, feedback, what) {
-  show(feedback, 'pending', 'given, waiting for its outcome…');
+async function giveNow(commands, feedbacks, what) {
+  const tell = (...came) => feedbacks.forEach((feedback) => show(feedback, ...came));
+  tell('pending', 'given, waiting for its outcome…');
   for (const { target, value } of commands) if ('digital' in value) panel.commanded.set(target, { level: value.digital, at: Date.now() });
   const stops = commands.some(isStop);
   if (stops) {
@@ -315,9 +331,33 @@ async function give(commands, feedback, what) {
   // Of a group, which of its commands the rejection is for.
   const rejected = commands.length > 1 ? commands[result.rejected_command] : undefined;
   const came = inWords(result) + (rejected ? ` (the command to ${rejected.target})` : '');
-  show(feedback, result.outcome, came, result.function_block);
+  tell(result.outcome, came, result.function_block);
   logged(what, result.outcome, came);
   return result;
+}
+
+/** Gives what was collected, in one period. What is not applied is collected again, to be changed or given again. */
+async function giveCollected() {
+  const group = panel.collected;
+  panel.collected = [];
+  touched('collected');
+  const result = await giveNow(group.flatMap((one) => one.commands), group.map((one) => one.feedback), group.map((one) => one.what).join(', '));
+  if (result.outcome !== 'applied') panel.collected = [...group, ...(panel.collected ?? [])];
+  else if (!panel.collected?.length) panel.collected = null;
+  touched('collected');
+}
+
+/** Starts to collect a group, or drops what was collected. */
+function collect(on) {
+  for (const { feedback } of panel.collected ?? []) delete feedback?.dataset.state;
+  panel.collected = on ? [] : null;
+  touched('collected');
+}
+
+function takeOut(collected) {
+  delete collected.feedback?.dataset.state;
+  panel.collected = panel.collected.filter((one) => one !== collected);
+  touched('collected');
 }
 
 const WRONG_IN_VIEW_MS = 10000;
@@ -334,7 +374,7 @@ function logged(what, state, came) {
   // What went wrong stays the line that is always in view for a while, whatever the machine does after it.
   const last = byId('log-last');
   if (state === 'note' && now - lastWrongAt < WRONG_IN_VIEW_MS) return;
-  if (!['applied', 'done', 'note'].includes(state)) lastWrongAt = Number(now);
+  if (!['applied', 'done', 'note', 'pending'].includes(state)) lastWrongAt = Number(now);
   last.textContent = `${what}   ${came}`;
   last.dataset.state = state;
   // While the drawing has the window the log is not on the screen.
@@ -1221,6 +1261,20 @@ function buildTop() {
       })));
   });
 
+  const collected = byId('collected');
+  byId('collect').disabled = !description.may_command;
+  scopes.top.watch(['collected'], () => {
+    const group = panel.collected;
+    byId('collect').setAttribute('aria-pressed', String(group !== null));
+    collected.hidden = group === null;
+    if (!group) return;
+    collected.replaceChildren(
+      el('span', { text: group.length ? 'To be given together, in this order:' : 'Collecting: what you command now is not given yet. A stop is given at once.' }),
+      ...group.map((one) => el('button', { class: 'chip', type: 'button', text: `${one.what} ✕`, title: 'Take it out of the group', onclick: () => takeOut(one) })),
+      group.length ? el('button', { class: 'btn primary small', type: 'button', text: `Give ${group.length} together`, onclick: giveCollected }) : '',
+      el('button', { class: 'btn quiet small', type: 'button', text: 'Drop', title: 'Give nothing of it, and give each command at once again', onclick: () => collect(false) }));
+  });
+
   const strip = byId('raised');
   const conditions = [...panel.targets.values()].filter(isCondition);
   scopes.top.watch(conditions.map((one) => one.name), () => {
@@ -1600,6 +1654,7 @@ function adopt(description) {
   panel.readings.clear();
   panel.targets.clear();
   panel.commanded.clear();
+  panel.collected = null;
   panel.changesLogged.clear();
   panel.inspected = null;
   for (const target of description.targets) panel.targets.set(target.name, { ...target });
@@ -1719,6 +1774,7 @@ function setLogOpen(open) {
 function wire() {
   const filter = byId('filter');
   filter.addEventListener('input', () => { panel.filter = filter.value; applyFilter(); });
+  byId('collect').addEventListener('click', () => collect(!panel.collected));
   byId('active-only').addEventListener('click', () => setActiveOnly(!panel.activeOnly));
   byId('rate').addEventListener('change', (event) => setRate(Number(event.target.value)));
   byId('theme').addEventListener('click', () => {

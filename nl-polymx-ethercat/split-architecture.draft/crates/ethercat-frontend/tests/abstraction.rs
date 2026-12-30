@@ -214,7 +214,7 @@ fn lights() -> (Port, CycleThread, SimHandle) {
     let families = Families::new().family(EcomodulFactory);
     let mut config = ethercat_machine_file::config(LIGHTS, &families).unwrap();
     let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
-    let homing = Homing::new(at_the_limit_switch, 40_000).zero_speed(800).acceleration(400_000);
+    let homing = Homing::new(at_the_limit_switch, 40_000.0).zero_speed(800.0).acceleration(400_000.0);
     for light in ["Light1", "Light2"] {
         let axis = config.axis(light);
         config.configure(axis, AxisSetup::default().homing(homing));

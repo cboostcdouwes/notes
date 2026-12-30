@@ -237,25 +237,36 @@ fn home_sled(rig: &mut Rig) {
         axis(rig, SLED).state == AxisState::Idle
     });
     // The sled's moves in these tests: 200 mm/s, 1000 mm/s².
-    for (part, rate) in [(MOVE_SPEED, 200_000.0), (MOVE_ACCELERATION, 1_000_000.0)] {
+    for (part, rate) in [(MOVE_SPEED, 200.0), (MOVE_ACCELERATION, 1000.0)] {
         let written = rig.command(&format!("{SLED}.{part}"), Value::Decimal(Some(rate)));
         assert_eq!(written, Some(Outcome::Applied), "{part}");
     }
 }
 
-/// A move of the sled to a position in millimetres; the sled itself is in micrometres.
+/// A move of the sled to a position in millimetres.
 fn sled_to(position_mm: i32) -> AxisCommand {
-    light_to(position_mm * 1000)
+    AxisCommand::MoveTo {
+        position: position_mm.into(),
+        direction: None,
+    }
 }
 
 /// A height the lights are sent to, in micrometres above their homing reference.
 const LIGHT_HEIGHT_UM: i32 = 10_000;
 
 /// A move of a light to a height in micrometres above its homing reference.
-fn light_to(position: i32) -> AxisCommand {
+fn light_to(height_um: i32) -> AxisCommand {
     AxisCommand::MoveTo {
-        position: position.into(),
+        position: height_um.into(),
         direction: None,
+    }
+}
+
+/// A short way into the travel of an axis, in its unit, and the move there.
+fn short_way(axis: &str) -> (i32, AxisCommand) {
+    match axis {
+        SLED => (10, sled_to(10)),
+        _ => (LIGHT_HEIGHT_UM, light_to(LIGHT_HEIGHT_UM)),
     }
 }
 
@@ -294,14 +305,33 @@ fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_t
     let sled = machine.signals.iter().find(|signal| signal.name == SLED).unwrap();
     let drive = &machine.device(sled.device).unwrap().config;
 
-    let um = 1000;
     let per_mm = source("uu_per_mm");
-    assert_eq!(sled.scale, Some(Scale::ratio(of_device(per_mm), count(um), "um")));
+    assert_eq!(sled.scale, Some(Scale::new(of_device(per_mm), "mm")));
     assert!(!drive.contains_key("uu_per_mm"));
-    let highest = |key: &str| Limits { min: None, max: Some((source(key) * um / per_mm) as f64) };
+    let highest = |key: &str| Limits { min: None, max: Some(source(key) as f64 / per_mm as f64) };
     assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
     assert_eq!(sled.limits_of(Quantity::Acceleration), Some(highest("accel_max_uu")));
     assert!(!drive.contains_key("speed_max_uu") && !drive.contains_key("accel_max_uu"));
+}
+
+#[test]
+fn the_sleds_drive_gets_the_homing_speeds_and_the_position_window_of_the_0_0_5_file_to_the_micrometre() {
+    let axis: toml::Table = read("axis.toml").parse().unwrap();
+    let uu = |of: &toml::Table, key: &str| of[key].as_integer().unwrap() as f64;
+    let homing = axis["homing"].as_table().unwrap();
+    let rig = started(machine());
+    let of_the_drive = |index, sub| {
+        rig.sim
+            .with_device::<SimIx7nh, _>(position(&rig, SLED), |drive| f64::from(drive.u32_object(index, sub)))
+    };
+    let micrometre = uu(&axis, "uu_per_mm") / 1000.0;
+    for (stated, told) in [
+        (uu(homing, "switch_speed_uu"), of_the_drive(0x6099, 1)),
+        (uu(homing, "zero_speed_uu"), of_the_drive(0x6099, 2)),
+        (uu(&axis, "pos_window_uu"), of_the_drive(0x6067, 0)),
+    ] {
+        assert!((stated - told).abs() <= micrometre, "{told}, not {stated}");
+    }
 }
 
 #[test]
@@ -319,8 +349,9 @@ fn the_sled_and_the_lights_offer_moves_and_take_no_speed_or_torque_to_follow() {
             let refused = Some(Outcome::Rejected(Reason::NoSuchCommand));
             assert_eq!(command(&mut rig, axis, follow), refused, "{axis} {follow:?}");
         }
-        assert!(features.contains(&light_to(LIGHT_HEIGHT_UM).feature().unwrap()));
-        let moved = command(&mut rig, axis, light_to(LIGHT_HEIGHT_UM));
+        let (_, there) = short_way(axis);
+        assert!(features.contains(&there.feature().unwrap()));
+        let moved = command(&mut rig, axis, there);
         assert_ne!(moved, Some(Outcome::Rejected(Reason::NoSuchCommand)), "{axis}");
     }
 }
@@ -359,28 +390,28 @@ fn the_lights_home_at_the_acceleration_of_the_0_0_5_file_and_move_at_a_lower_one
     for light in LIGHTS {
         let light = machine.signals.iter().find(|signal| signal.name == light).unwrap();
         let homing = light.setup.as_ref().unwrap().homing.unwrap().acceleration.unwrap();
-        assert_eq!(i64::from(homing), lift["homing"]["acceleration_um_s2"].as_integer().unwrap());
+        assert_eq!(homing, lift["homing"]["acceleration_um_s2"].as_integer().unwrap() as f64);
         let moves = light.limits_of(Quantity::Acceleration).unwrap().max.unwrap();
         assert_eq!(moves, LIGHTS_MOVE_ACCELERATION_UM_S2 as f64);
-        assert!(moves < f64::from(homing));
+        assert!(moves < homing);
     }
 }
 
 #[test]
 fn the_sled_is_not_moved_onto_the_stoppers_its_travel_ends_on_and_leaves_the_one_it_homes_on() {
     let axis_file: toml::Table = read("axis.toml").parse().unwrap();
-    let stoppers = [0, axis_file["axis_length_mm"].as_integer().unwrap() as i32 * 1000];
-    let [start, end] = SLED_CLEAR_OF_THE_STOPPERS_MM.map(|mm| mm as i32 * 1000);
+    let stoppers = [0, axis_file["axis_length_mm"].as_integer().unwrap() as i32];
+    let [start, end] = SLED_CLEAR_OF_THE_STOPPERS_MM.map(|mm| mm as i32);
     assert!(stoppers[0] < start && end < stoppers[1]);
     let mut rig = started(machine());
     home_sled(&mut rig);
     assert_eq!(axis(&rig, SLED).position, stoppers[0]);
     for stopper in stoppers {
-        let onto_it = command(&mut rig, SLED, light_to(stopper));
+        let onto_it = command(&mut rig, SLED, sled_to(stopper));
         assert_eq!(onto_it, Some(Outcome::Rejected(Reason::OutOfRange)), "{stopper}");
     }
     for clear in [start, end] {
-        assert_eq!(command(&mut rig, SLED, light_to(clear)), Some(Outcome::Applied), "{clear}");
+        assert_eq!(command(&mut rig, SLED, sled_to(clear)), Some(Outcome::Applied), "{clear}");
         rig.step_until("the sled is there", 4000, |rig| {
             axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == clear
         });
@@ -441,20 +472,20 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
 fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowly_without_a_stop() {
     let mut rig = started(machine());
     home_sled(&mut rig);
-    // In millimetres and millimetres per second; the sled itself is in micrometres.
+    // In millimetres and millimetres per second.
     let (fast, slow, slow_from, fast_from, end) = (1000, 480, 120, 950, 1206);
-    let um = |mm: i32| Value::Decimal(Some(f64::from(mm) * 1000.0));
+    let decimal = |amount: i32| Value::Decimal(Some(amount.into()));
     let changes = [("at_1", slow_from), ("speed_1", slow), ("at_2", fast_from), ("speed_2", fast)];
-    for (signal, mm) in changes {
-        rig.send(&format!("{SLED_PROFILE}.{signal}"), um(mm));
+    for (signal, amount) in changes {
+        rig.send(&format!("{SLED_PROFILE}.{signal}"), decimal(amount));
     }
     rig.send(&format!("{SLED_PROFILE}.count"), Value::Number(2));
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), um(fast));
-    rig.send(&format!("{SLED}.{MOVE_ACCELERATION}"), um(6000));
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), decimal(fast));
+    rig.send(&format!("{SLED}.{MOVE_ACCELERATION}"), decimal(6000));
     assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
 
     // By 240 mm the sled has braked to the slow speed, at 6000 mm/s².
-    let slowly = 240_000..fast_from * 1000;
+    let slowly = 240..fast_from;
     let (mut fastest_between, mut fastest_after, mut slowest) = (0, 0, i32::MAX);
     rig.step_until("the stroke ends", 1000, |rig| {
         let sled = axis(rig, SLED);
@@ -463,16 +494,16 @@ fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowl
         } else if sled.position >= slowly.end {
             fastest_after = fastest_after.max(sled.speed);
         }
-        if (100_000..1_100_000).contains(&sled.position) {
+        if (100..1100).contains(&sled.position) {
             slowest = slowest.min(sled.speed);
         }
         sled.state != AxisState::Moving
     });
     assert_eq!(axis(&rig, SLED).state, AxisState::Idle);
-    assert_eq!(axis(&rig, SLED).position, end * 1000);
-    assert!(fastest_between <= slow * 1000, "{fastest_between}");
-    assert!(fastest_after > slow * 1000, "{fastest_after}");
-    assert!(slowest >= slow * 1000 - 1000, "{slowest}");
+    assert_eq!(axis(&rig, SLED).position, end);
+    assert!(fastest_between <= slow, "{fastest_between}");
+    assert!(fastest_after > slow, "{fastest_after}");
+    assert!(slowest >= slow - 1, "{slowest}");
     assert_eq!(rig.reading(&format!("{SLED_PROFILE}.failed")).value, Value::Digital(false));
 }
 
@@ -521,7 +552,7 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         axis(rig, SLED).state == AxisState::Idle
             && LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
     });
-    assert_eq!(axis(&rig, SLED).position, 300_000);
+    assert_eq!(axis(&rig, SLED).position, 300);
     for (number, light) in LIGHTS.iter().enumerate() {
         assert_eq!(axis(&rig, light).position, LIGHT_HEIGHT_UM);
         // The drive counts downwards from its reference.
@@ -604,7 +635,9 @@ fn a_falling_safety_run_bit_stops_the_sled_and_latches_the_blocks_in_the_same_pe
     let image = rig.sim.outputs(sled);
     assert_ne!(u16::from_le_bytes([image[0], image[1]]) & (1 << 8), 0);
 
-    rig.step_until("the sled stands", 300, |rig| axis(rig, SLED).speed == 0);
+    rig.step_until("the sled stands", 300, |rig| {
+        rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.velocity_uu()) == 0
+    });
     let stopped_at = rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu());
     rig.sim
         .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
@@ -784,23 +817,25 @@ fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine
     assert_eq!(rig.command(GREEN, Value::Digital(true)), Some(Outcome::Applied));
     let end = 1000;
     assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
-    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190_000);
+    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190);
 
     let period = rig.port.description.period;
     rig.sim.set_failing(true);
     rig.steps(3 * (OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros()) as usize);
-    // The simulated drive went on meanwhile.
-    let drive = position(&rig, SLED);
-    let at_its_return = rig.sim.with_device::<SimIx7nh, _>(drive, |drive| f64::from(drive.position_uu()));
     let axis_file: toml::Table = read("axis.toml").parse().unwrap();
-    let from = (at_its_return / axis_file["uu_per_mm"].as_integer().unwrap() as f64 * 1000.0) as i32;
+    let per_mm = axis_file["uu_per_mm"].as_integer().unwrap() as f64;
+    let drive = position(&rig, SLED);
+    let stands_at = |rig: &Rig| rig.sim.with_device::<SimIx7nh, _>(drive, |drive| drive.position_uu());
+    // The simulated drive went on meanwhile.
+    let at_its_return = stands_at(&rig);
     rig.sim.set_failing(false);
     rig.step_until("the sled is switched off", 100, |rig| axis(rig, SLED).state == AxisState::Disabled);
-    let stands_at = axis(&rig, SLED).position;
+    let switched_off_at = stands_at(&rig);
     // At 200 mm/s and 1000 mm/s² it needs 20 mm.
-    assert!((from + 15_000..from + 25_000).contains(&stands_at), "from {from} to {stands_at}");
+    let braked_over_mm = f64::from(switched_off_at - at_its_return) / per_mm;
+    assert!((15.0..25.0).contains(&braked_over_mm), "{braked_over_mm} mm");
     rig.steps(500);
-    assert_eq!(axis(&rig, SLED).position, stands_at);
+    assert_eq!(stands_at(&rig), switched_off_at);
     assert_eq!(rig.reading(GREEN).value, Value::Digital(false));
     // The client that is there kept its heartbeat through the outage.
     assert!(!rig.changes(&alive()).contains(&Value::Digital(false)));
@@ -808,7 +843,7 @@ fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine
     home_sled(&mut rig);
     assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
     rig.step_until("the move ends", 1000, |rig| axis(rig, SLED).state == AxisState::Idle);
-    assert_eq!(axis(&rig, SLED).position, end * 1000);
+    assert_eq!(axis(&rig, SLED).position, end);
 }
 
 // -- a device that lost its supply --
@@ -852,9 +887,10 @@ fn starts_anew(rig: &mut Rig) {
     home_sled(rig);
     LIGHTS.iter().for_each(|light| enable_and_home(rig, light));
     for name in axes() {
-        assert_eq!(command(rig, name, light_to(LIGHT_HEIGHT_UM)), Some(Outcome::Applied), "{name}");
+        let (end, there) = short_way(name);
+        assert_eq!(command(rig, name, there), Some(Outcome::Applied), "{name}");
         rig.step_until("the move ends", 2000, |rig| axis(rig, name).state == AxisState::Idle);
-        assert_eq!(axis(rig, name).position, LIGHT_HEIGHT_UM, "{name}");
+        assert_eq!(axis(rig, name).position, end, "{name}");
     }
 }
 
@@ -865,7 +901,7 @@ fn at_work() -> Rig {
     LIGHTS.iter().for_each(|light| enable_and_home(&mut rig, light));
     assert_eq!(rig.command(GREEN, Value::Digital(true)), Some(Outcome::Applied));
     assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
-    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190_000);
+    rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190);
     rig
 }
 
@@ -901,7 +937,7 @@ fn the_machine_goes_on_after_the_lights_module_lost_its_supply_in_a_move() {
 fn the_ring_is_not_set_up_again_before_the_sled_has_braked() {
     let mut rig = started(machine());
     home_sled(&mut rig);
-    let (speed, acceleration) = (1_000_000.0, 1_200_000.0);
+    let (speed, acceleration) = (1000.0, 1200.0);
     rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(speed)));
     rig.command(&format!("{SLED}.{MOVE_ACCELERATION}"), Value::Decimal(Some(acceleration)));
     assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
@@ -960,7 +996,7 @@ fn goes_on_as_after_a_start(mut used: Rig) {
                 match period {
                     50 => rig.send(name, Value::AxisCommand(AxisCommand::Enable)),
                     100 => rig.send(name, Value::AxisCommand(AxisCommand::Home)),
-                    500 => rig.send(name, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM))),
+                    500 => rig.send(name, Value::AxisCommand(short_way(name).1)),
                     _ => continue,
                 };
             }
@@ -969,7 +1005,7 @@ fn goes_on_as_after_a_start(mut used: Rig) {
     }
     let [used, fresh] = both.each_ref().map(|rig| rig.sim.recorded());
     assert!(used == fresh, "the devices got other outputs");
-    assert_eq!(axis(&both[0], SLED).position, LIGHT_HEIGHT_UM);
+    assert_eq!(axis(&both[0], SLED).position, short_way(SLED).0);
 }
 
 /// Every output on that is allowed on, every axis homed and on its way.
@@ -986,7 +1022,7 @@ fn drivers_at_work() -> Rig {
         enable_and_home(&mut rig, name);
     }
     for name in [SLED].into_iter().chain(LIGHTS) {
-        assert_eq!(command(&mut rig, name, light_to(LIGHT_HEIGHT_UM)), Some(Outcome::Applied));
+        assert_eq!(command(&mut rig, name, short_way(name).1), Some(Outcome::Applied));
     }
     rig
 }
@@ -1150,12 +1186,12 @@ fn refused_by_the_protection(rig: &Rig, outcome: Option<Outcome>) -> bool {
 #[test]
 fn the_flipper_is_not_lowered_while_the_sled_stands_partly_under_it() {
     let block = protection();
-    let from_um = i32::try_from(block["partly_under"]["from"].as_integer().unwrap()).unwrap();
+    let from = i32::try_from(block["partly_under"]["from"].as_integer().unwrap()).unwrap();
     let mut rig = started(machine());
     home_sled(&mut rig);
-    assert_eq!(command(&mut rig, SLED, light_to(from_um)), Some(Outcome::Applied));
+    assert_eq!(command(&mut rig, SLED, sled_to(from)), Some(Outcome::Applied));
     rig.step_until("the sled stands partly under the flipper", 2000, |rig| {
-        axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == from_um
+        axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == from
     });
     let lowered = rig.command(block["lowers"].as_str().unwrap(), Value::Digital(true));
     assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
@@ -1314,14 +1350,14 @@ fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
     rig.send(SLED, Value::AxisCommand(AxisCommand::Home));
     alive_until(&mut rig, "the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
     // 200 mm/s: the stroke takes far longer than the heartbeat may stay away.
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(200_000.0)));
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(200.0)));
     let far_mm = 1000;
     rig.send(SLED, Value::AxisCommand(sled_to(far_mm)));
     alive_until(&mut rig, "the sled moves", 50, |rig| axis(rig, SLED).state == AxisState::Moving);
 
     rig.step_until("the sled stands", 10 * quiet_periods(), |rig| axis(rig, SLED).state == AxisState::Idle);
     assert_eq!(rig.reading(&alive()).value, Value::Digital(false));
-    assert!(axis(&rig, SLED).position < far_mm * 1000, "{}", axis(&rig, SLED).position);
+    assert!(axis(&rig, SLED).position < far_mm, "{}", axis(&rig, SLED).position);
 }
 
 /// The machine running in its own thread on its simulated ring, with the light lift above the

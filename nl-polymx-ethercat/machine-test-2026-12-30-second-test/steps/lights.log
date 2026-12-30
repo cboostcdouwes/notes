@@ -1,0 +1,23 @@
+14:00:33.911 LightLift "reset_fault" applied 
+14:00:33.911 ! LightLift is error not ['disabled', 'not_homed']
+14:00:33.911 error ['error', 'error'] um 0 0 um/s 0 0
+14:00:33.921 LightLift "enable" rejected {'by': 'axis', 'outcome': 'rejected', 'period': 80277, 'reason': 'faulted', 'rejected_command': 0, 'why': 'the axis is in a fault, or gave up a command'}
+14:00:33.921 ! LightLift is error not ['not_homed', 'idle']
+14:00:47.770 disabled ['disabled', 'disabled'] um 0 0 um/s 0 0
+14:00:47.781 LightLift "enable" applied 
+14:00:48.041 LightLift "home" applied 
+14:01:03.753 homed in 15.7 s idle ['idle', 'idle'] um 0 0 um/s 0 0
+14:01:03.771 LightLift {"move_to": {"position": 60000}} applied 
+14:01:08.772 moving ['moving', 'moving'] um 21913 22312 um/s 5120 5120
+14:01:08.791 LightLift "stop" applied 
+14:01:09.834 stopped in 1.06 s over 2885 um idle ['idle', 'idle'] um 24798 25197 um/s 0 0
+14:01:10.834 a second later idle ['idle', 'idle'] um 24801 25197 um/s 0 0
+14:01:10.851 LightLift {"move_to": {"position": 0}} applied 
+14:01:13.852 moving ['moving', 'moving'] um 12488 12885 um/s -4608 -5120
+14:01:13.871 LightLift "stop" applied 
+14:01:14.914 stopped in 1.06 s over -2885 um idle ['idle', 'idle'] um 9603 10000 um/s 0 0
+14:01:15.914 a second later idle ['idle', 'idle'] um 9603 9997 um/s 0 0
+14:01:15.931 LightLift {"move_to": {"position": 40000}} applied 
+14:01:23.391 at 40 mm in 7.5 s idle ['idle', 'idle'] um 40000 42000 um/s 0 0
+14:01:23.401 LightLift {"move_to": {"position": 0}} applied 
+14:01:32.469 end idle ['idle', 'idle'] um 0 2000 um/s 0 0

@@ -3621,3 +3621,58 @@ in Homing mode), or the cut-off move's. New against 0.0.5 at this place: Halt is
 `ResetFault` is refused with `NotFaulted` in that state and `Home` clears it; the panel does not say so.
 After homing the sled stands against the stopper with 84 % of its rated torque until it is moved.
 
+**The user (2026-12-30):** "Home was greyed out". The panel marked it as probably refused, though it takes a press; it now marks `Home` as the way out of an error without
+a drive fault, says so in words, and marks `Reset fault` only where the drive has a fault. Four homings from standstill followed, each with a move after it: the statusword's bit 12 was
+low after each (0x4637), and every move was taken. So the bit stayed high after one homing of the seven in this run, and that one followed an emergency stop.
+
+**The rest of the second test, with the recorder (2026-12-30, 13:47 to 14:11 UTC).** The user: "Yes, swap in the version with the recorder. The rest of the tests you can do yourself, go
+ahead, the machine is clear and safe." On several commands in one group from the panel: "What would the simultaneous command change entail? I don't want to overcomplicate things." On the
+sled pressing against the stopper after homing: "That's the same behavior of the old server, it's probably fine." Results ([logs](machine-test-2026-12-30-second-test/steps/)):
+- **Sled:** hold (0.02 um of creep in 1 s), resume, hold then stop, replaced moves, stop, a move with two speed changes at 500 mm/s: all as asked.
+- **Lights:** the fault of the open circuit reset in 100 ms; homed in 15.7 s; a stop at full speed takes 1.06 s and 2.9 mm, up and down; moves ended on target, `Light2` 2 mm higher.
+- **Heartbeat ended in a sled move at 100 mm/s:** after 0.21 s the server stopped the sled and took `SafetyEthercatSafe` off, the circuit opened 20 ms later, the power was off 70 ms after
+  that. The sled stood 24 mm past where the heartbeat ended.
+- **Objects:** 0x2110 of the sled is 2, see [the open points](server-architecture.unsettled.md#3-axes); 0x2005 = 1, 0x2004 = 0, 0x2012 = 0, 0x607C = 0, 0x6091 = 1:1. Lights, both axes: 0x607C = 0,
+  0x607E = 0, 0x6067 = 8, 0x6068 = 0, 0x6085 = 25000; the module: 0x6007 = 0, 0x3001 = 1, 0x2171 = 4, 0x2172 = 4, 0x2173 = 0.
+- **The recording** replays with 0 differences over 180175 periods, also on the drivers as changed since.
+
+**The move that is not taken has nothing to do with the emergency stop.** Homing and a move to 5 mm, again and again: the 11th move was not taken (14:10:10 UTC). Up to the change to Profile
+Position mode, that homing has the same commands and statuswords, period for period, as the 14 others in the recording: bit 4 low for one period, then Halt and the mode in one period. In the others bit 12 is low as soon as
+the drive shows the mode; in this one it stayed high. `Stop` does not clear it, `Disable` and `Enable` do. 0.0.5 changes the mode without Halt. Suspected then, and disproved by the homing test below: the drive no longer
+handles bit 12 once it sees Halt, and sometimes sees Halt first. Prepared: a server whose driver uses four orders in turn (Halt with the mode; the mode, then Halt once bit 12 is low; Halt
+5 periods before the mode; bit 4 low for 5 periods, then both), in `homing-test/` on the machine's PC. In the simulated drive a stopped move goes on for 0.5 mm in the second order.
+
+**The user (2026-12-30):** "The sled should probably go back to mm now that it's a floating point value." Built: a homing's speeds and the position window are values with decimals, the
+sled is in mm, the lights stay in um as their 0.0.5 file. Suite: 1242 passed, 0 failed, 4 ignored.
+
+**The user on the simplifications (2026-12-30, through the session that wrote the report):** "the take section all sounds good. The others I need to think about", then on "Take after your
+decision": "The rest of that section seems good." Still open there: the panel passing gRPC on as JSON, the machine file read directly, the small recorder. With a condition: a device as a
+table, "Fine as long as the simulated device has the exact behavior, the driver the handling. In that way they carry separate responsibilities"; the one axis state machine only after its
+comparison with the machine's recording. Merged after the machine test.
+
+**The user (2026-12-30):** "Yes, go ahead with the homing test. I think I changed my mind about the panel change, it shouldn't matter too much if the panel has some more code, as its code will
+come under less scrutiny." Built in the panel: **Together** collects commands and gives them as one group. Tried in a browser on the simulated ring: a move with a speed change at 100 mm ran at 300, then
+50 mm/s; a refused group stays collected; a stop goes at once.
+
+**The server killed during a slow light move (2026-12-30, 14:23:52 UTC):** the lights stopped by themselves, 1.5 mm past the last position the server had read.
+
+**The homing test (2026-12-30, 14:25 to 14:40 UTC, 256 homings, each followed by a move):** statusword bit 12 stayed high after 14 homings, and the next move was not taken.
+
+| What the driver sends at the end of homing | Homings | Bit 12 stayed high |
+|---|---|---|
+| Halt with the mode, as the draft | 64 | 3 |
+| The mode alone, as 0.0.5; Halt once the bit is low | 64 | 8 |
+| Halt 5 periods before the mode | 64 | 0 |
+| Bit 4 low 5 periods longer, then Halt with the mode | 64 | 3 |
+
+- Nothing the drive reports before the change of the mode tells the 14 from the others. So the drive does it by itself; Halt is not the cause, and an order that avoids it is not proven by 64 homings.
+- In the 10 cases in which the next homing followed at once, the bit went low as soon as the drive was back in homing mode, before the homing started.
+- A move stopped half way did not go on after a homing, in any of the four orders.
+- Built: the driver looks at the bit once Profile Position mode is shown. Where it is high, it goes back to homing mode until the bit is low, and changes the mode again, all under Halt and within the 1 s
+  a step may take. Not yet tried on the machine: that the bit stays low at the second change.
+- 0.0.5 waits for the bit without a deadline and shows "moving" meanwhile. Its `docs/knowledge/drive-sto-and-homing.md` suspects this for the reset move of 2026-09-15 that ended in a 59 s timeout
+  (DSH-13, DSH-15, open there) and could not show it.
+
+**The user on the simplifications (2026-12-30, through the session that wrote the report):** two more accepted. The panel passes gRPC on as JSON, with the condition that the heartbeat a page toggles
+stops when that page hangs, which the prototype does not do yet. The machine file is read directly, in its changed format (the unit inside the scale, `stops = [..]` for the fallback). The recorder is
+still open: the user wants to keep the option of using it for simulated devices of new hardware, so it is not made smaller or removed.

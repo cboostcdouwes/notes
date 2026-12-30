@@ -364,7 +364,7 @@ impl Reference {
     /// The machine's homing for an axis with this table and this end stop current, where every
     /// value fits the drive's object after unit conversion and is one it acts on.
     fn of(
-        homing: Option<Homing>,
+        homing: Option<Homing<u32>>,
         config: &AxisConfig,
         end_stop: Option<EndStopCurrent>,
     ) -> Result<Reference, String> {
@@ -1507,7 +1507,7 @@ mod tests {
     struct Stated {
         table: AxisConfig,
         end_stop: Option<EndStopCurrent>,
-        homing: Homing,
+        homing: Homing<u32>,
     }
 
     impl Stated {

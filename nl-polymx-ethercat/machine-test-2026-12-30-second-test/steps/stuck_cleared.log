@@ -1,0 +1,7 @@
+14:10:45.860 now error status=0x5637 bit12=1 control=0x10f homed True
+14:10:45.871 Sled "stop" applied 
+14:10:46.374 after a stop error status=0x5637 bit12=1 control=0x10f homed True
+14:10:46.391 Sled "disable" applied 
+14:10:46.894 disabled error status=0x4670 bit12=0 control=0x0 homed False
+14:10:46.911 Sled "enable" applied 
+14:10:47.414 enabled error status=0x4637 bit12=0 control=0x10f homed False

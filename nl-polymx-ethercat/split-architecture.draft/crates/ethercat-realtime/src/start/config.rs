@@ -27,7 +27,7 @@ use std::time::Duration;
 /// [`Config::configure`]. A machine starts from `AxisSetup::default()`, or from what its
 /// machine file states in the axis's table, and calls the setter of each field it states itself.
 // Provisional name.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Setters)]
+#[derive(Debug, Clone, Default, PartialEq, Setters)]
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(default))]
 #[setters(strip_option)]
@@ -51,7 +51,7 @@ pub struct AxisSetup {
     /// reversed: the method is the drive's run, with the drive's switches.
     pub homing: Option<Homing>,
     /// How close to its target the axis counts as there, in the axis's unit.
-    pub position_window: Option<u32>,
+    pub position_window: Option<f64>,
     /// What a `Disable` does that is given while the axis moves or homes.
     pub disable_while_moving: DisableWhileMoving,
 }

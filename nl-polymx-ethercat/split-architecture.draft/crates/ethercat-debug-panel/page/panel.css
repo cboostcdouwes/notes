@@ -255,6 +255,7 @@ button.chip { cursor: pointer; }
 }
 
 .toggling { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .1rem 1rem .5rem; font-size: .8rem; font-weight: 600; color: var(--attention); }
+.collected { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; padding: .1rem 1rem .5rem; font-size: .8rem; font-weight: 600; color: var(--accent); }
 .toggling .beat { width: .6rem; height: .6rem; border-radius: 50%; background: var(--attention); animation: pulse .6s infinite; }
 .toggling .chip { font-weight: 600; color: var(--attention); }
 .toggling .chip[data-rejected="true"] { background: var(--fault-soft); color: var(--fault); }
@@ -410,8 +411,8 @@ dialog button { padding: .35rem .9rem; border-radius: 7px; border: 1px solid var
 @media (max-width: 720px) {
   html { font-size: 13.5px; }
   .top-row { padding: .5rem .7rem .4rem; gap: .4rem .8rem; }
-  .tools { margin-left: 0; width: 100%; }
-  .filter { flex: 1 1 auto; }
+  .tools { margin-left: 0; width: 100%; flex-wrap: wrap; }
+  .filter { flex: 1 0 10rem; }
   .filter input { width: 100%; max-width: none; }
   #main { padding: .7rem; flex-direction: column; align-items: stretch; }
   .group-body { grid-template-columns: 1fr; }

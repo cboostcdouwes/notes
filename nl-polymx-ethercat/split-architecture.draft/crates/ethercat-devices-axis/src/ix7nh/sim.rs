@@ -26,6 +26,12 @@
 //! clears a fault, two periods after the bit is set. Here it clears in the exchange in which the
 //! bit rises.
 //!
+//! Measured on one drive on 2026-12-30: Homing Attained (statusword bit 12) falls in the exchange in
+//! which the drive shows another mode. In about one of 25 homings it stays high in Profile Position
+//! mode, where it reads as a setpoint acknowledge; bit 4 low and Halt do not lower it, a change of the
+//! mode and a power stage that goes off do. Here [`SimIx7nh::keep_homing_attained`] asks for it. What a
+//! setpoint does meanwhile was not measured; here the drive takes it and the bit stays high.
+//!
 //! Assumed, not read from the manual: mapping entries are writable only while the mapping's
 //! count is 0 (ETG.1000.6), a stopper homing run takes [`SimIx7nh::homing_periods`] exchanges
 //! and ends at position 0, the software position limits (0x607D), their function select
@@ -112,6 +118,10 @@ pub struct SimIx7nh {
     setpoint_ack: bool,
     homing_left: Option<u32>,
     homing_attained: bool,
+    /// Bit 12 stayed high at the change to Profile Position mode.
+    homing_attained_kept: bool,
+    /// At how many further changes to Profile Position mode it does.
+    keeps_homing_attained: u32,
     /// Stays until the drive starts the next homing run.
     homing_error: bool,
     fail_homing: bool,
@@ -233,6 +243,8 @@ impl SimIx7nh {
             setpoint_ack: false,
             homing_left: None,
             homing_attained: false,
+            homing_attained_kept: false,
+            keeps_homing_attained: 0,
             homing_error: false,
             fail_homing: false,
             alarm: 0,
@@ -268,6 +280,11 @@ impl SimIx7nh {
     /// The next homing run ends in the homing error.
     pub fn fail_next_homing(&mut self) {
         self.fail_homing = true;
+    }
+
+    /// Homing Attained stays high at the next `times` changes from homing to Profile Position mode.
+    pub fn keep_homing_attained(&mut self, times: u32) {
+        self.keeps_homing_attained = times;
     }
 
     /// The power stage goes off without a fault and without being asked: the drive falls back
@@ -413,7 +430,7 @@ impl SimIx7nh {
                     None => true,
                 };
                 // Under Halt the bit says only that the axis stands.
-                (standing && (at_target || halted), self.setpoint_ack)
+                (standing && (at_target || halted), self.setpoint_ack || self.homing_attained_kept)
             }
         };
         if reached {
@@ -462,6 +479,7 @@ impl SimIx7nh {
         if self.power != Power::OperationEnabled {
             self.stop_dead();
             self.circuit_closed_while_enabled = false;
+            self.homing_attained_kept = false;
         }
         if self.power != Power::SwitchedOn {
             self.held_in_switched_on = false;
@@ -681,6 +699,7 @@ impl SimDevice for SimIx7nh {
         self.setpoint_ack = false;
         self.mode_display = 0;
         self.homing_attained = false;
+        self.homing_attained_kept = false;
         self.homing_error = false;
         self.circuit_closed_while_enabled = false;
         self.held_in_switched_on = false;
@@ -723,7 +742,11 @@ impl SimDevice for SimIx7nh {
         }
         let rising = controlword & !self.controlword;
         self.controlword = controlword;
-        if matches!(mode, 1 | 6 | 9 | 10) {
+        if matches!(mode, 1 | 6 | 9 | 10) && mode != self.mode_display {
+            self.homing_attained = false;
+            self.homing_attained_kept =
+                (self.mode_display, mode) == (6, 1) && self.keeps_homing_attained > 0;
+            self.keeps_homing_attained -= u32::from(self.homing_attained_kept);
             self.mode_display = mode;
         }
         self.advance(rising, period.as_secs_f64());

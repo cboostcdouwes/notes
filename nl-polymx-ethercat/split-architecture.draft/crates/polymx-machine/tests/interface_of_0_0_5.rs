@@ -559,7 +559,7 @@ async fn the_sled_is_homed_from_off_and_moved_in_millimetres_and_its_session_is_
 
     let axis = served.clients.description().target(SLED).unwrap();
     let limits = &served.clients.description().targets[usize::from(axis)];
-    let highest = |quantity| limits.limits_of(quantity).unwrap().max.unwrap() / 1000.0;
+    let highest = |quantity| limits.limits_of(quantity).unwrap().max.unwrap();
     let too_far = highest(Quantity::Position) as i32 + 1;
     let too_fast = highest(Quantity::Speed) as u32 + 1;
     for refused in [sled_to(too_far, 500), sled_to(300, too_fast), sled_to(300, 0)] {

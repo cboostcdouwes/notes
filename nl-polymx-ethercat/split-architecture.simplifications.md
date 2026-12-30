@@ -58,6 +58,8 @@ What a new device costs, in code lines:
 
 ### Take: little against them
 
+Approved by the user on 2026-12-30: take all of these. The others are still open.
+
 | Idea | What is unified or gone | Lines | Cost | Copy | Conflicts |
 |---|---|---|---|---|---:|
 | **One record per target** | About 15 parallel lists indexed by target become one record | −405 / −23 | | `core-records` | 34 |
@@ -71,6 +73,14 @@ What a new device costs, in code lines:
 | **Smaller core ones** | `Control` and `Timing` as types; reading a number where a level is meant is a compile error; one device access for start and running | −102 / −23 | | `core-control`, `core-handles`, `core-bus` | 12, 12, 11 |
 
 ### Take after your decision
+
+Approved by the user on 2026-12-30, except the recorder, which is still open.
+- The panel passes gRPC on as JSON: the heartbeat a page toggles has to stop when that page hangs. The copy goes on toggling.
+- Machine file read directly: accepted, with its change of the file format.
+- One axis state machine: after the comparison with the machine's recording.
+- A device is a table: the simulated device has the device's exact behavior and the driver the handling, each its own
+  responsibility. They share only the layout of the process data. The copy does not meet this yet: its simulated profile sensor no longer
+  switches its channel off when the control signal says so. That comes back before merging.
 
 | Idea | What is unified or gone | Lines | Decision it reopens, and cost | Copy | Conflicts |
 |---|---|---|---|---|---:|
@@ -159,12 +169,29 @@ on the same simulated drive, and every output image was compared:
 
 **Steps**
 
-1. Take `wire-match`, not the version in `all-10`. Remove or accept the last differences one by one.
+1. Take the port to the current draft, not the version in `all-10`: copy `port`,
+   [patch](split-architecture.evidence/one-axis-state-machine.patch). It keeps the draft's own simulated drives and
+   tests, sends the same as `wire-match` in the 30 sequences, and passes the draft's suite (1155 tests; 83 fewer,
+   because the old state machines' own tests go with them). Three tests were changed: two ECOMODUL tests look one period later, and one of
+   the light lift's uses a homing in place of a move. The driver code goes from 2942 to 1765 lines. Remove or accept
+   the last differences one by one.
 2. Record on the machine, during a normal test with the verified driver: per period what each drive answered and what it
    was sent, and each command with its period. Feed the answers to the new driver and compare what it would send.
    Nothing of the new driver reaches the drives. The recording and its replay are built:
-   [patch](split-architecture.evidence/recording-of-the-drives.patch), 1238 tests pass, not yet run on the machine. The
-   prototype `wire-match` has to be ported to the current draft first: its base can't set up the ring again.
+   [patch](split-architecture.evidence/recording-of-the-drives.patch), 1238 tests pass, not yet run on the machine.
+   [`replayalign.py`](split-architecture.evidence/replayalign.py) shows what differs beside a shift in time. On a
+   recording of simulated drives, with a hold, a resume and a lost supply, only the mode sent while the power is off differs.
+   **Done on the recording of the second machine test (2026-12-30):** 180 175 periods, 15 homings
+   and 31 moves of the sled, a hold and resume, stops, a lost heartbeat in a move, the power stage off and on, the lights.
+   - The verified driver replays it exactly, so the recording and the replay are right.
+   - ECOMODUL: every image is the same, in the same period.
+   - iX7NH: the same images in the same order, most in the same period and 64 of 190 changes one period (10 ms) earlier. Beside that
+     four homings after an `Enable` have the homing's acceleration one period before the start edge, with the axis at rest under Halt,
+     and after four `Disable`s the mode goes to homing 30 ms earlier, with the power off.
+   - The replay found one difference worth removing, now gone: Halt went out together with the change to homing mode.
+   - The fault at the end of a homing is in both: Halt and the mode change go out in one period, and in about 1 of 13 the
+     drive then does not take the next move. It is solved in the draft first, then ported.
+   - Not in it: speed, torque, a drive's supply off and on, the safety circuit opened in a move without a stop before it (it is in it 0.2 s after a lost heartbeat, while the sled still moved).
 3. Only then let the new driver move the machine, as part of a machine test you do anyway: first slowly, with the old
    version ready to go back to.
 
@@ -176,7 +203,7 @@ contain also stays unchecked: today's test had no hold, resume, speed or torque.
 
 - **The copies are older than the draft.** They lack logging with `tracing`, the log of machine changes and calls, ending the process when it can send no frames, setting the ring up again while running, the changed 0.0.5 test, and the removal of the rotary axis, which overlaps with some savings here. Merging `all-10` whole gives 141 conflicts. So take the ideas one at a time.
 - You want to test the present draft on the machine first. I have handed nothing over for merging.
-- Drivers must now be `Clone`; the new axis and table drivers are not yet.
+- Drivers must now be `Clone`: the ported axis driver is, the table drivers are not yet.
 - In the browser, moves and object reads were not tried.
 
 **Suggested order:** records and the other core ideas; CoE module and process-data places; words, calls and panel; file and translation; the axis group; the simulated drive, then the one axis state machine with its rules, after the comparison with the verified driver; the test ideas last, since they touch every file.

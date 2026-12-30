@@ -52,7 +52,7 @@ fn light_setup() -> AxisSetup {
         at: Side::Positive,
         at_index_pulse: false,
     };
-    let homing = Homing::new(at_the_limit_switch, 40_000).zero_speed(800).acceleration(400_000);
+    let homing = Homing::new(at_the_limit_switch, 40_000.0).zero_speed(800.0).acceleration(400_000.0);
     AxisSetup::default().homing(homing)
 }
 
@@ -259,7 +259,7 @@ fn each_axis_gets_its_own_homing_on_a_module_that_was_left_on_its_second_axis() 
     let speeds = [40_000, 20_000];
     let setup = speeds.map(|speed| {
         let mut homing = light_setup().homing.unwrap();
-        homing.switch_speed = speed;
+        homing.switch_speed = speed.into();
         light_setup().homing(homing)
     });
     let mut module = SimEcomodul::new();
@@ -440,7 +440,7 @@ fn into_the_end_stop() -> AxisSetup {
         at: Side::Negative,
         at_index_pulse: false,
     };
-    AxisSetup::default().homing(Homing::new(stop, 40_000).acceleration(400_000))
+    AxisSetup::default().homing(Homing::new(stop, 40_000.0).acceleration(400_000.0))
 }
 
 /// The start of a machine file whose light 1 homes as `light_1` states.
@@ -496,7 +496,7 @@ fn an_end_stop_current_in_the_axis_s_device_table_is_refused_as_a_key_it_does_no
 #[test]
 fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the_bus_is_touched() {
     let mut too_slow = light_setup().homing.unwrap();
-    too_slow.switch_speed = 0;
+    too_slow.switch_speed = 0.0;
     for homing in [Some(too_slow), None] {
         let mut setup = light_setup();
         setup.homing = homing;
@@ -793,7 +793,7 @@ fn a_homing_the_module_brakes_by_itself_leaves_the_axis_unhomed() {
 
 #[test]
 fn a_position_window_which_the_driver_does_not_give_the_module_stops_the_start() {
-    let config = config_set_up(LIGHTS, [light_setup().position_window(10), light_setup()]);
+    let config = config_set_up(LIGHTS, [light_setup().position_window(10.0), light_setup()]);
     let started = Rig::start(config, ring![SimEcomodul::new()]);
     assert!(matches!(started.err(), Some(StartError::Config(_))));
 }

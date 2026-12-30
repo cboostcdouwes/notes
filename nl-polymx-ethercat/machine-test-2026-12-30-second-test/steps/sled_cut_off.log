@@ -1,0 +1,27 @@
+13:57:05.131 {'outcome': 'applied', 'period': 59398}
+13:57:05.151 Sled "enable" applied 
+13:57:05.721 Sled "home" applied 
+13:57:07.823 round 0 homed, was at 4999.603272997769 status, control: 0x4637 0x010f
+13:57:07.841 Sled {"move_to": {"position": 5000}} applied 
+13:57:08.212 Sled {"move_to": {"position": 1206000}} applied 
+13:57:09.431 Sled "disable" applied 
+13:57:10.595 cut off at 109769.69997520457 stands at 114887.62707661791 status, control: 0x4670 0x0000
+13:57:10.611 Sled "enable" applied 
+13:57:12.181 Sled "home" applied 
+13:57:23.140 round 1 homed, was at 114886.36250929828 status, control: 0x4637 0x010f
+13:57:23.151 Sled {"move_to": {"position": 5000}} applied 
+13:57:23.521 Sled {"move_to": {"position": 1206000}} applied 
+13:57:25.141 Sled "disable" applied 
+13:57:26.315 cut off at 149779.34540044633 stands at 154888.5693032482 status, control: 0x4670 0x0000
+13:57:26.331 Sled "enable" applied 
+13:57:28.901 Sled "home" applied 
+13:57:43.087 round 2 homed, was at 154887.6766674932 status, control: 0x4637 0x010f
+13:57:43.101 Sled {"move_to": {"position": 5000}} applied 
+13:57:43.462 Sled {"move_to": {"position": 1206000}} applied 
+13:57:45.481 Sled "disable" applied 
+13:57:46.655 cut off at 190772.27870071906 stands at 194874.38631291842 status, control: 0x4670 0x0000
+13:57:46.671 Sled "enable" applied 
+13:57:47.241 Sled "home" applied 
+13:58:04.644 round 3 homed, was at 194872.97297297296 status, control: 0x4637 0x010f
+13:58:04.661 Sled {"move_to": {"position": 5000}} applied 
+13:58:05.003 done

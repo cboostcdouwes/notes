@@ -1,4 +1,4 @@
-//! `Sled.Sled`, in millimetres; the machine's sled is in micrometres.
+//! `Sled.Sled`, in whole millimetres; the machine's sled is in millimetres with decimals.
 
 use super::machine::{MachineOf005, Sled, axis_state, fault, level, measured, whole};
 use super::on_change::{Changes, on_change, readings};
@@ -8,7 +8,6 @@ use super::proto::sled::{
 };
 use super::session_metadata::{answered, authority};
 use super::sessions::Authority;
-use crate::UM_PER_MM;
 use ethercat_port::{AxisCommand, AxisState, Description, Reading, TargetId, Value};
 use tonic::{Request, Response, Status};
 
@@ -18,12 +17,8 @@ const PROFILE_VERSION: u32 = 1;
 /// 0.0.5 tells the torque in the drive's own steps, of a tenth of a percent.
 const TORQUE_STEPS_PER_PERCENT: f64 = 10.0;
 
-fn um(mm: impl Into<f64>) -> f64 {
-    mm.into() * f64::from(UM_PER_MM)
-}
-
-fn mm(reading: &Reading) -> i32 {
-    measured(reading).map_or(0, |um| whole(um / f64::from(UM_PER_MM)))
+fn whole_mm(reading: &Reading) -> i32 {
+    measured(reading).map_or(0, whole)
 }
 
 /// 0.0.5 has no state for a sled that is switched off. One that has to be homed says what its
@@ -52,8 +47,8 @@ fn answer(machine: &Description, fault_code: TargetId, readings: &[Reading]) -> 
     let fault = fault(machine, fault_code, code);
     GetStateResponse {
         state: state(axis_state(axis)).into(),
-        position_mm: mm(position),
-        speed_mm_s: mm(speed),
+        position_mm: whole_mm(position),
+        speed_mm_s: whole_mm(speed),
         torque: measured(torque).map_or(0, |percent| whole(percent * TORQUE_STEPS_PER_PERCENT)),
         held: level(held),
         fault_code: fault.as_ref().map(|(code, _)| *code),
@@ -90,15 +85,15 @@ impl MachineOf005 {
             let count = i32::try_from(changes.len()).ok().filter(|_| changes.len() <= profile.changes.len());
             let count = count.ok_or_else(|| Status::invalid_argument("more speed changes than a move takes"))?;
             for (change, (at, speed)) in changes.iter().zip(profile.changes) {
-                commands.push((at, Value::Decimal(Some(um(change.position_mm)))));
-                commands.push((speed, Value::Decimal(Some(um(change.speed_mm_s)))));
+                commands.push((at, Value::Decimal(Some(change.position_mm.into()))));
+                commands.push((speed, Value::Decimal(Some(change.speed_mm_s.into()))));
             }
             commands.push((profile.count, Value::Number(count)));
         }
-        let position = um(to.position_mm);
+        let position = to.position_mm.into();
         commands.extend([
-            (sled.move_speed, Value::Decimal(Some(um(to.speed_mm_s)))),
-            (sled.move_acceleration, Value::Decimal(Some(um(to.acceleration_mm_s2)))),
+            (sled.move_speed, Value::Decimal(Some(to.speed_mm_s.into()))),
+            (sled.move_acceleration, Value::Decimal(Some(to.acceleration_mm_s2.into()))),
             sled.homed.command(AxisCommand::MoveTo { position, direction: None }),
         ]);
         self.sled_commanded(authority, &commands).await

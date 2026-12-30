@@ -26,8 +26,8 @@ interface version's value.
 - **Decided** (you, 2026-12-29): PolyMX's sled is left without `keeps_reference` for now, so it homes again
   after every time its power stage was off, as in 0.0.5. Torque gets no rated-torque key: reading it in mNm
   would be a scale.
-- **Open**: PolyMX's stretch for `SledFlipperProtection` (506 000 to 1 204 000 um) stays provisional until
-  it is measured on the machine ("Good enough for now"). At the end of the sled's limits, 1 206 000 um, the flipper
+- **Open**: PolyMX's stretch for `SledFlipperProtection` (506 to 1204 mm) stays provisional until
+  it is measured on the machine ("Good enough for now"). At the end of the sled's limits, 1206 mm, the flipper
   may be lowered.
 - **To review**: the sled's limits are those of 0.0.5's panel, 5 to 1206 mm, in place of the stoppers themselves (you, 2026-12-30:
   "The limits of the sled are at the end stops, so commanding either end makes a large torque, the old debug panel has
@@ -58,9 +58,14 @@ Nothing open.
   clients go quiet; nothing else supervises the giver.
 - The iX7NH's declared torque limit is written to 0x6072, which the manual states as the limit where the
   drive's torque limit select (0x2110) is 0 or 1. The drive's default is 2, for which the manual does not
-  say that 0x6072 applies; the driver leaves the select as stored.
+  say that 0x6072 applies; the driver leaves the select as stored. Read on the machine, 2026-12-30: the select is 2,
+  and the limits it then uses (0x2111, 0x2112) are 300 %, as 0x6072 is. So nothing is wrong today, but a lower limit
+  in the machine file would do nothing. Proposed: the driver writes 1 to the select, by which 0x6072 alone counts.
 - A test helper in `ethercat-frontend/tests/abstraction.rs` waits without a bound, so a drive that never
   leaves a state hangs the suite where it should fail.
+- **Not yet tried on the machine**: after about one homing in 20 the sled's drive keeps "homing attained" (statusword bit 12)
+  high and takes no move. The driver then goes back to homing mode, where the bit goes low (10 of 10 on the machine), and
+  changes the mode again. The simulated drive takes that; whether the real one does is the open part.
 - The ECOMODUL declares no torque limit and writes no maximum current.
 - The iX7NH's limit switches are keys of the drive's table where the ECOMODUL's are on the axis's signal.
 
@@ -190,8 +195,7 @@ The design run's log is `frontend.md`.
 - **Open**: the rest of your usability points ("some more I forgot right now", 2026-12-28).
 - **Open, small**: a letter typed in the Schematic view switches to the list and `Esc` does not go back; in a
   real browser the browser's own `Esc` leaves fullscreen before the page sees the key.
-- **Not built**: login or encryption, trends over time, several commands in one group from the page, a
-  direction for a rotary move, registers in the Objects view.
+- **Not built**: login or encryption, trends over time, a direction for a rotary move, registers in the Objects view.
 - **To know**, the laptop's lost heartbeat on the machine (2026-12-30): the panel program toggles a level for a page only while
   it hears from the page. It heard nothing for 3 s. A network cut for 3 s does that every time, one of 2.2 s does
   not (tried in containers). The page itself was at most 0.1 s late in Chromium and Firefox on that laptop, whose log has
