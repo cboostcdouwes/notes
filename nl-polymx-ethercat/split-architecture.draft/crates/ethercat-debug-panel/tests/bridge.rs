@@ -351,9 +351,11 @@ async fn a_level_set_to_toggle_changes_by_itself_until_its_page_leaves() {
     bench.end().await;
 }
 
+const FRESHNESS_EVERY: Duration = Duration::from_millis(100);
+
 /// Has the lone lamp toggle for a page, on a panel that sends its freshness often.
 async fn toggling() -> (Bench, Events, Value) {
-    let options = PanelOptions { freshness_every: Duration::from_millis(100), ..PanelOptions::default() };
+    let options = PanelOptions { freshness_every: FRESHNESS_EVERY, ..PanelOptions::default() };
     let bench = Bench::lamps(options);
     let mut events = bench.events().await;
     let page = events.next_named("page").await["page"].clone();
@@ -365,15 +367,25 @@ async fn toggling() -> (Bench, Events, Value) {
 #[tokio::test]
 async fn a_level_stops_toggling_once_its_page_no_longer_says_that_it_is_there() {
     let (bench, mut events, _) = toggling().await;
-    let ended = async { while events.next_named("standing_in").await["ended"] != true {} };
-    timeout(IN_TIME, ended).await.expect("the toggling ends");
+    let ended = async {
+        loop {
+            let told = events.next_named("standing_in").await;
+            if told["ended"] == true {
+                return told["silent_ms"].as_u64().expect("how long it was silent");
+            }
+            assert_eq!(told["silent_ms"], Value::Null);
+        }
+    };
+    let silent_ms = timeout(IN_TIME, ended).await.expect("the toggling ends");
+    assert!(silent_ms > FRESHNESS_EVERY.as_millis() as u64, "{silent_ms} ms");
     bench.end().await;
 }
 
 #[tokio::test]
 async fn a_level_goes_on_toggling_while_its_page_says_that_it_is_there() {
     let (bench, mut events, page) = toggling().await;
-    for _ in 0..10 {
+    // Longer than a page may be silent.
+    for _ in 0..15 {
         events.next_named("fresh").await;
         assert_eq!(bench.post("/api/here", json!({ "page": page })).await.0, StatusCode::OK);
     }

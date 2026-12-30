@@ -33,7 +33,7 @@ after `docker compose restart server`.
 2. `docker compose up -d`. Where the ring is not on the interface that `compose.yaml` names, put
    `ETHERCAT_INTERFACE=<interface>` in a file `.env` beside it first.
 3. `docker compose logs --follow server`
-4. Open `http://<IP address of the machine's PC>:8080`. Under a host name the page is refused, unless the panel's
+4. Open `http://<IP address of the machine's PC>:8081`. Under a host name the page is refused, unless the panel's
    command in `compose.yaml` gets `--host-name <name>`.
 
 A start that ends with "was changed and saved, and the drive was told to restart itself" is no fault: the sled's

@@ -75,8 +75,9 @@ impl Default for PanelOptions {
     }
 }
 
-/// How many freshness events in a row a page may miss before it is no longer there.
-const THERE_FOR_EVENTS: u32 = 3;
+/// How many freshness events in a row a page may miss before it is no longer there. A wireless
+/// connection that is gone for a few seconds takes up to twice as long to carry anything again.
+const THERE_FOR_EVENTS: u32 = 10;
 
 struct Panel {
     machine: Machine,
@@ -192,7 +193,8 @@ fn standing_in(told: &Told) -> Value {
         "target": told.target,
         "every_ms": told.every.as_millis() as u64,
         "applied": told.applied,
-        "ended": told.ended,
+        "ended": told.silent_for.is_some(),
+        "silent_ms": told.silent_for.map(|silent| silent.as_millis() as u64),
     })
 }
 

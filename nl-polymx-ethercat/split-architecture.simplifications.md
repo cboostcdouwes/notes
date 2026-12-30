@@ -1,8 +1,8 @@
-# Simplifications of `split-architecture.draft` (2026-12-30, 11:01 to @END@)
+# Simplifications of `split-architecture.draft` (2026-12-30, 11:01 to 13:02)
 
 Built as prototypes in scratch copies; the draft is unchanged and nothing is decided. All idea names and new type names are provisional.
 
-**Copies:** `~/.cache/split-draft-ideas/`. `base` is the draft of this morning. `all-10` has every idea below, except the ones marked "not in all-10" and the test ideas. Compare with `diff -r base/crates all-10/crates`, or one idea with the copy named in its row; each copy builds on the one of the row or area before it.
+**Copies:** `~/.cache/split-draft-ideas/`. `base` is the draft of this morning. `all-10` has every idea below, except the ones marked "not in all-10", the crate for 0.0.5's interface and the test ideas. Compare with `diff -r base/crates all-10/crates`, or one idea with the copy named in its row; each copy builds on the one of the row or area before it.
 **Details per area:** `~/.cache/split-draft-ideas/out/{devices,front,axis,machine,tests}.md`, with code before and after.
 
 ## Verdict
@@ -20,7 +20,7 @@ Built as prototypes in scratch copies; the draft is unchanged and nothing is dec
 |---|---:|---:|---:|
 | Code lines, as written | 24 570 | 17 602 | −28 % |
 | Code lines, both formatted alike | 26 652 | 20 054 | **−25 %** |
-| Test lines, as written | 24 089 | 19 259 | −20 % |
+| Test lines, as written | 24 089 | 19 262 | −20 % |
 | Comment lines | 5 015 | 3 967 | −21 % |
 | Structs, enums and traits | 383 | 299 | −84 |
 | Functions | 1 456 | 1 181 | −275 |
@@ -28,7 +28,7 @@ Built as prototypes in scratch copies; the draft is unchanged and nothing is dec
 | Tests passed / failed / ignored | 1194 / 0 / 4 | 960 / 0 / 1 | |
 | Clippy warnings | 48 | 25 | |
 
-The Python client's 10 tests pass against `all-10` too. @AGAIN@
+The Python client's 10 tests pass against `all-10` too. Twelve runs of its whole suite gave one failure, in a new axis rule: the test estimated the drive's scale from a position rounded to whole mm. With the exact scale it passes 2 000 random sequences on both drives.
 
 By how closely it has to be read (code lines):
 
@@ -92,11 +92,13 @@ What a new device costs, in code lines:
 |---|---|---|---|---|---:|
 | **A level is inverted or not** | The trait for conversions a machine writes itself. A pure function from level to level can only pass it on or invert it (the rest are constants), so a flag says all of it. `invert`, `scale` and `scale_axis` replace the generic `convert`, like `limit` and `limit_axis` | −54 / 0 | "A level takes `Inverted`, or one the machine writes itself" (`server-architecture.md`) | `core-levels` | 18 |
 | **The simulated drives use the shared object dictionary** | The CoE module and the simulated CiA 402 drive were built apart, so together they still had two dictionaries, two sets of typed reads and writes, and two checks of a mapping | −89 / 0 | A mapping can no longer be changed after PRE-OP in the simulation, as on a device | `axis-coe` | 7 |
+| **0.0.5's interface in a crate of its own** | PolyMX's own Rust 2 476 → 28 lines; the crate has 2 447. It can be reviewed by its tests and the call map, and deleted whole once 0.0.5's clients are gone | 0 / 0 | One crate more. Not in all-10 | `crate-of-0.0.5` | 23 |
 
 ### Maybe
 
 | Idea | Lines | Why only maybe | Copy |
 |---|---|---|---|
+| Dropped changes and missed deadlines logged by one task, as counts that grew | −12 / −19 | Small. Built on the draft of 12:32, so it goes in without conflicts. Not in all-10. The log's other two tasks do different work and are better left apart | `one-log-of-counts` |
 | Mailbox thread polls its two queues | −74 / −22 | Up to 2 ms extra wait, 500 wake-ups per second. Today's draft restores the ring in this thread, so it needs a new design | `core-mailbox` |
 | `move_profile` as a sequence | −80 / 0 | Shorter and reads in order, but a rewrite of code already reviewed | `core-profile`, `core-sequence` |
 | Stock server that runs any machine file | in the demos' −484 | PolyMX would need no Rust of its own once 0.0.5's clients are gone; every machine then carries every driver | `machine-5-servers-from-files` |
@@ -106,7 +108,7 @@ What a new device costs, in code lines:
 
 ### Tried, not worth it
 
-- 0.0.5's interface as a table: −37 of 1 922 lines, because it is mostly sessions, diagnostics and different message types. Better: give it its own crate and review it by its tests and the call map.
+- 0.0.5's interface as a table: −37 of 1 922 lines, because it is mostly sessions, diagnostics and different message types. Its own crate (above) does more.
 - A text notation for test scenarios: longer in total. Rules checked in every period of every test: found nothing extra.
 - Deriving drivers from Beckhoff's ESI files: rows are 1 to 8 lines, a generator costs more.
 - Loss of control shown as targets; one queue for the devices' and the clients' object requests; `Input` and `Output` as one type: no net gain in the core.
@@ -130,7 +132,7 @@ The split you described works: `ethercat-grpc` holds only the new interface, and
 
 | Code / test lines | base | all-10 |
 |---|---:|---:|
-| Core and 0.0.5's interface | 18 286 / 20 383 | 14 150 / 17 015 |
+| Core and 0.0.5's interface | 18 286 / 20 383 | 14 150 / 17 018 |
 | New interface, panel, demos, recorder, Python | 6 284 / 3 706 | 3 452 / 2 244 |
 
 ## Found in the draft on the way
@@ -140,7 +142,6 @@ The split you described works: `ethercat-grpc` holds only the new interface, and
 - Not tested either: `move_profile` in the decreasing direction after a resume (`utility.rs:410`, `:415`) and `drive_command` (`device.rs:272`). **Soon.**
 - `cargo test -p ethercat-devices-axis` skips both integration files silently without `--features machine-file`. **Soon.**
 - Tests that depend on timing: `a_read_that_takes_too_long_is_given_up_and_one_during_another_is_refused` failed 14 of 25 on a loaded PC. `when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone` failed 2 of 20 on the base, and always with the new axis code: it gives a second move in the few periods in which the drive has not taken the first. `all-10` has a version that uses a homing instead: 0 of 40 failed. **Low.**
-- The log now limits its lines in three places of its own (`pump.rs`, `missed_deadlines.rs`, `log_allowance.rs`), and three tasks follow the machine for it. One of each looks enough; not built. **Low.**
 - `a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands` waits forever when the PC stalls for 100 ms. **Low.**
 
 ## Before merging
@@ -149,7 +150,6 @@ The split you described works: `ethercat-grpc` holds only the new interface, and
 - You want to test the present draft on the machine first. I have handed nothing over for merging.
 - Drivers must now be `Clone`; the new axis and table drivers are not yet.
 - In the browser, moves and object reads were not tried.
-- One failure of a new axis rule was never explained (once, in a deliberately broken copy; 12 of 12 passes in the good one).
 
 **Suggested order:** records and the other core ideas; CoE module and process-data places; words, calls and panel; file and translation; the axis group; the simulated drive, then the one axis state machine with its rules and the bench run; the test ideas last, since they touch every file.
 

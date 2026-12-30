@@ -29,7 +29,8 @@ pub struct Told {
     pub every: Duration,
     /// Whether the last toggle was applied.
     pub applied: bool,
-    pub ended: bool,
+    /// Where the toggling ended: how long the page had not said that it is there.
+    pub silent_for: Option<Duration>,
 }
 
 struct Page {
@@ -108,7 +109,10 @@ impl Pages {
     /// The page left: every level it had toggled stays as it is.
     pub fn close(&self, number: u64) {
         let page = self.open.lock().expect("no holder panics").remove(&number);
-        for toggling in page.into_iter().flat_map(|page| page.toggling.into_values()) {
+        for (target, toggling) in page.into_iter().flat_map(|page| page.toggling) {
+            if !toggling.is_finished() {
+                tracing::warn!(target, page = number, "no longer toggled: the page's stream of readings ended");
+            }
             toggling.abort();
         }
     }
@@ -126,14 +130,18 @@ impl Pages {
         if let Some(before) = page.toggling.remove(target) {
             before.abort();
         }
+        if every.is_none() {
+            tracing::info!(target, page = number, "no longer toggled: the page stopped it");
+        }
         if let Some(every) = every {
             let every = every.max(FASTEST);
             page.there_at.send_replace(Instant::now());
             let there_at = page.there_at.subscribe();
             let there_within = self.there_within;
-            let there = move || there_at.borrow().elapsed() <= there_within;
-            let toggling = toggle(machine.clone(), target.to_owned(), every, there, page.told.clone());
+            let gone = move || Some(there_at.borrow().elapsed()).filter(|silent| *silent > there_within);
+            let toggling = toggle(machine.clone(), target.to_owned(), every, gone, page.told.clone());
             let toggling = tokio::spawn(toggling);
+            tracing::info!(target, page = number, ?every, "toggled for a page");
             page.toggling.insert(target.to_owned(), toggling);
         }
         Ok(())
@@ -147,12 +155,12 @@ async fn level(machine: &Machine, target: &str) -> bool {
     matches!(reading.and_then(|reading| reading.value).and_then(|value| value.is), Some(value::Is::Digital(true)))
 }
 
-/// Toggles `target` for as long as its page is `there`.
+/// Toggles `target` until its page is `gone`: for how long it has been silent by then.
 async fn toggle(
     machine: Machine,
     target: String,
     every: Duration,
-    there: impl Fn() -> bool,
+    gone: impl Fn() -> Option<Duration>,
     told: mpsc::Sender<Told>,
 ) {
     let mut level = level(&machine, &target).await;
@@ -161,9 +169,10 @@ async fn toggle(
     let mut last_applied = None;
     loop {
         ticks.tick().await;
-        if !there() {
+        if let Some(silent_for) = gone() {
+            tracing::warn!(target, ?silent_for, "no longer toggled: its page did not say that it is there");
             // Where the page has left there is nobody to tell.
-            let _ = told.send(Told { target, every, applied: false, ended: true }).await;
+            let _ = told.send(Told { target, every, applied: false, silent_for: Some(silent_for) }).await;
             return;
         }
         level = !level;
@@ -175,7 +184,7 @@ async fn toggle(
         );
         if last_applied != Some(applied) {
             last_applied = Some(applied);
-            let tell = Told { target: target.clone(), every, applied, ended: false };
+            let tell = Told { target: target.clone(), every, applied, silent_for: None };
             if told.send(tell).await.is_err() {
                 return;
             }

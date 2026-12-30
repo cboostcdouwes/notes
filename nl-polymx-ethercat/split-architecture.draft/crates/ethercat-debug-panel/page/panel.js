@@ -27,15 +27,33 @@ const THIN = '\u202f';
 const grouped = (text) => text.replace(/,/g, THIN);
 // Adding 0 turns a negative zero, which a scale that counts the other way gives, into zero.
 const whole = (number) => grouped((Math.round(number) + 0).toLocaleString('en-US'));
-/** A measured value with a number of decimals that does not change from one reading to the next. */
-function measured(number) {
-  if (Number.isInteger(number)) return whole(number);
+/** A measured value with a number of decimals that does not change from one reading to the next.
+ *  A whole one is given without decimals, unless it is of a value that `hasFractions`. */
+function measured(number, hasFractions = false) {
+  if (Number.isInteger(number) && !hasFractions) return whole(number);
   number += 0;
   const size = Math.abs(number);
   const decimals = size >= 1000 ? 1 : size >= 10 ? 2 : 3;
   return grouped(number.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
 }
 const words = (name) => String(name).replace(/_/g, ' ');
+
+/** Sets an element's text where it is another one: a text set anew is laid out anew. */
+function say(made, text) {
+  if (made.textContent !== text) made.textContent = text;
+}
+/** Says a reading in an element whose characters all have one width. It keeps the width of the
+ *  longest one it had, so that what stands beside it stays where it is. */
+function sayReading(made, text) {
+  say(made, text);
+  if (text.length <= Number(made.dataset.keeps ?? 0)) return;
+  made.dataset.keeps = text.length;
+  made.style.minWidth = `${text.length}ch`;
+}
+/** Sets what the styles go by, where it is another one. */
+function mark(made, key, value) {
+  if (made.dataset[key] !== String(value)) made.dataset[key] = value;
+}
 
 // A safety block's state in words: the interface's name for it, or its number where the interface has none.
 const blockState = (block) => (typeof block.state === 'string' ? block.state : `state ${block.state}`);
@@ -47,9 +65,13 @@ const panel = {
   targets: new Map(),
   readings: new Map(),
   watchers: new Map(),
+  /** The watchers of views that are not shown, which have something to update. */
+  behind: new Set(),
   dirty: new Set(),
   drawing: false,
   page: null,
+  /** Without the machine's server: every reading is one from before. */
+  away: false,
   rate: null,
   standing: new Map(),
   pinned: [],
@@ -60,18 +82,25 @@ const panel = {
   inspected: null,
   inspectorScope: null,
   drawn: null,
+  /** The levels this page commanded last, by target. */
+  commanded: new Map(),
+  /** When the log last took changes of a target. */
+  changesLogged: new Map(),
 };
 
-/** A set of watchers that can be dropped together, when the part of the page they update goes. */
-function scope() {
+/** A set of watchers that can be dropped together, when the part of the page they update goes.
+ *  Those of a `view` update it only while it is shown, and once when it is shown again. */
+function scope(view = null) {
   const dropped = [];
   return {
     watch(names, update) {
+      const watcher = { view, update };
       for (const name of names) {
         if (!panel.watchers.has(name)) panel.watchers.set(name, new Set());
-        panel.watchers.get(name).add(update);
-        dropped.push(() => panel.watchers.get(name)?.delete(update));
+        panel.watchers.get(name).add(watcher);
+        dropped.push(() => panel.watchers.get(name)?.delete(watcher));
       }
+      dropped.push(() => panel.behind.delete(watcher));
       update();
     },
     drop() {
@@ -79,21 +108,47 @@ function scope() {
     },
   };
 }
-let pageScope = scope();
-let pinnedScope = scope();
+/** The watchers of the page's top, and of each view. */
+const scopes = { top: scope(), schematic: scope('schematic'), targets: scope('targets'), ring: scope('ring') };
+const pinnedScope = scope();
 
 function touched(name) {
   panel.dirty.add(name);
   if (panel.drawing) return;
   panel.drawing = true;
-  requestAnimationFrame(() => {
-    panel.drawing = false;
-    const names = [...panel.dirty];
-    panel.dirty.clear();
-    const updates = new Set();
-    for (const name of names) for (const update of panel.watchers.get(name) ?? []) updates.add(update);
-    updates.forEach((update) => update());
+  requestAnimationFrame(draw);
+}
+
+/** A frame that takes longer than this is a long one for this browser. */
+const LONG_FRAME_MS = 16;
+
+/** Draws what changed. After a long frame the page waits as long again before the next, so that
+ *  a slow phone keeps half of its time for the readings and the clicks. */
+function draw() {
+  const began = performance.now();
+  const updates = new Set();
+  for (const name of panel.dirty) for (const watcher of panel.watchers.get(name) ?? []) updates.add(watcher);
+  panel.dirty.clear();
+  for (const watcher of updates) {
+    if (watcher.view && watcher.view !== panel.view) panel.behind.add(watcher);
+    else watcher.update();
+  }
+  // By the next task the browser has laid out and painted what was set here.
+  setTimeout(() => {
+    const took = performance.now() - began;
+    setTimeout(() => {
+      panel.drawing = false;
+      if (panel.dirty.size) touched(panel.dirty.values().next().value);
+    }, took > LONG_FRAME_MS ? took : 0);
   });
+}
+
+/** Brings the view that is shown now up to date with what changed while it was not. */
+function catchUp() {
+  for (const watcher of [...panel.behind].filter((one) => one.view === panel.view)) {
+    panel.behind.delete(watcher);
+    watcher.update();
+  }
 }
 
 const reading = (name) => panel.readings.get(name);
@@ -106,16 +161,25 @@ function freshness(name) {
   const read = reading(name);
   if (!read) return 'unseen';
   if (read.freshAt === null || read.freshAt === undefined) return 'never';
+  if (panel.away) return 'stale';
   return read.period - read.freshAt > 2 ? 'stale' : 'fresh';
 }
 const known = (name) => ['fresh', 'stale'].includes(freshness(name)) && valueOf(name) !== null;
 
-function took(told, isChange) {
-  const before = panel.readings.get(told.target);
-  const same = before && JSON.stringify(before.value) === JSON.stringify(told.value);
-  const changedAt = before && !same ? Date.now() : before?.changedAt ?? 0;
-  panel.readings.set(told.target, { value: told.value, freshAt: told.fresh_at, period: told.period, changedAt });
-  if (!same || !isChange || !before) touched(told.target);
+/** Keeps the readings that arrived, has the page show what changed, and logs what the machine did. */
+function took(readings) {
+  const changed = [];
+  for (const told of readings) {
+    const before = panel.readings.get(told.target);
+    const wasFresh = freshness(told.target);
+    const same = before && JSON.stringify(before.value) === JSON.stringify(told.value);
+    const changedAt = before && !same ? Date.now() : before?.changedAt ?? 0;
+    panel.readings.set(told.target, { value: told.value, freshAt: told.fresh_at, period: told.period, changedAt });
+    if (!same || freshness(told.target) !== wasFresh) touched(told.target);
+    // What a target had never been read as is no change of it.
+    if (!same && !['unseen', 'never'].includes(wasFresh)) changed.push(told.target);
+  }
+  changed.forEach(logMachine);
 }
 
 // What the person keeps in this browser for a machine: lists of names, under the machine's name.
@@ -239,6 +303,7 @@ const isStop = ({ value }) => value.axis_command === 'stop';
  *  goes ahead of what the browser keeps back, and nothing this page gave before it is sent after it. */
 async function give(commands, feedback, what) {
   show(feedback, 'pending', 'given, waiting for its outcome…');
+  for (const { target, value } of commands) if ('digital' in value) panel.commanded.set(target, { level: value.digital, at: Date.now() });
   const stops = commands.some(isStop);
   if (stops) {
     unanswered.abort();
@@ -265,12 +330,53 @@ function logged(what, state, came) {
   last.textContent = `${what}   ${came}`;
   last.dataset.state = state;
   // While the drawing has the window the log is not on the screen.
-  if (document.body.dataset.full && state !== 'applied') {
+  if (document.body.dataset.full && !['applied', 'note'].includes(state)) {
     notCarriedOut.textContent = last.textContent;
     notCarriedOut.hidden = false;
     clearTimeout(notCarriedOut.away);
     notCarriedOut.away = setTimeout(() => { notCarriedOut.hidden = true; }, 6000);
   }
+}
+
+/** What a change of a target is to the log: how it is said, and whether something is wrong.
+ *  Null for one that is not logged: a reading, an input, a signal clients write. */
+function happening(target) {
+  const value = valueOf(target.name);
+  if (isCondition(target)) {
+    if (!value.digital) return ['note', 'cleared'];
+    const names = panel.description.names;
+    const axis = target.name === `${target.whole?.name}.${names.axis_condition.drive_fault}` ? target.whole : null;
+    const code = axis && panel.targets.get(part(axis, 'fault_code'));
+    const number = code && known(code.name) ? valueOf(code.name).number : 0;
+    const meaning = number && code.codes.find((one) => one.code === number)?.text;
+    return ['raised', `raised${number ? `: 0x${number.toString(16).toUpperCase()}${meaning ? ` ${meaning}` : ''}` : ''}`];
+  }
+  if (target.kind === 'safety_block') return ['note', blockState(value.safety_block)];
+  if (target.kind === 'axis') return value.axis === 'error' ? ['raised', 'in error'] : null;
+  const level = value.digital ? 'on' : 'off';
+  if (isReadLevel(target) && target.virtual) return ['note', level];
+  if (isWrittenLevel(target) && !target.virtual) return ['note', `switched ${level}, not from this page`];
+  return null;
+}
+
+/** How long a level this page commanded may take until it reads so. */
+const OWN_COMMAND_SHOWS_WITHIN_MS = 3000;
+/** Of one target the log takes so many changes in so many milliseconds, and says when it leaves out the rest. */
+const [CHANGES_LOGGED, CHANGES_LOGGED_WITHIN_MS] = [10, 10000];
+
+/** Logs what the machine did, where it was not this page that commanded it. */
+function logMachine(name) {
+  const target = panel.targets.get(name);
+  const happened = target && valueOf(name) && happening(target);
+  if (!happened) return;
+  const now = Date.now();
+  const own = panel.commanded.get(name);
+  if (panel.standing.has(name) || (own && own.level === levelOf(name) && now - own.at < OWN_COMMAND_SHOWS_WITHIN_MS)) return;
+  const before = (panel.changesLogged.get(name) ?? []).filter((at) => now - at < CHANGES_LOGGED_WITHIN_MS);
+  panel.changesLogged.set(name, [...before, now].slice(-CHANGES_LOGGED - 1));
+  if (before.length > CHANGES_LOGGED) return;
+  if (before.length === CHANGES_LOGGED) logged(name, 'note', 'changes all the time: its changes are left out until it does not');
+  else logged(name, ...happened);
 }
 
 /** What was not carried out, over the drawing while it has the window, for a few seconds. */
@@ -354,6 +460,7 @@ function lamp(scoped, target) {
   const made = el('span', { class: 'lamp', role: 'img' });
   scoped.watch([target.name], () => {
     const level = !known(target.name) ? 'unknown' : !levelOf(target.name) ? 'off' : isCondition(target) ? 'raised' : 'on';
+    if (made.dataset.level === level) return;
     made.dataset.level = level;
     made.setAttribute('aria-label', level);
   });
@@ -368,7 +475,11 @@ function valueText(target) {
     const meaning = target.codes.find((code) => code.code === value.number);
     return [whole(value.number), meaning ? null : unitWords(target.unit), meaning?.text];
   }
-  if ('decimal' in value) return value.decimal === null ? ['none', null] : [measured(value.decimal), unitWords(target.unit)];
+  if ('decimal' in value) {
+    if (value.decimal === null) return ['none', null];
+    target.hasFractions ||= !Number.isInteger(value.decimal);
+    return [measured(value.decimal, target.hasFractions), unitWords(target.unit)];
+  }
   if ('axis' in value) return [words(value.axis), null];
   if ('safety_block' in value) return [blockState(value.safety_block), null];
   return null;
@@ -379,43 +490,43 @@ function unitWords(unit) {
   return unit && /^\d/.test(unit) ? `× ${unit}` : unit;
 }
 
+/** A value that stood for this long and then changes is marked for a moment. One that changes all
+ *  the time is not: its mark would never go. */
+const STOOD_FOR_MS = 1500;
+
 /** The target's value as text that keeps its place: unit beside it, a mark where it is not fresh. */
 function liveValue(scoped, target) {
-  const number = el('span');
+  const number = el('span', { class: 'reading' });
   const unit = el('span', { class: 'unit' });
   const made = el('span', { class: 'w-value' }, number, unit);
+  made.addEventListener('animationend', () => made.classList.remove('changed'));
   let shown = null;
-  let hadValue = false;
+  let since = 0;
   scoped.watch([target.name], () => {
     const text = valueText(target);
-    made.dataset.known = text !== null;
-    const next = text ? text[0] : freshness(target.name) === 'never' ? 'never read' : '—';
-    unit.textContent = text?.[1] ?? '';
-    if (text?.[2]) made.title = text[2]; else made.removeAttribute('title');
-    if (next !== shown) {
-      // A value that takes the place of another is marked for a moment; the first one is not.
-      if (hadValue && text) {
-        made.classList.remove('changed');
-        void made.offsetWidth;
-        made.classList.add('changed');
-      }
-      number.textContent = next;
-      shown = next;
-      hadValue ||= text !== null;
+    mark(made, 'known', text !== null);
+    say(unit, text?.[1] ?? '');
+    if ((text?.[2] ?? '') !== made.title) made.title = text?.[2] ?? '';
+    if (!text) {
+      say(number, freshness(target.name) === 'never' ? 'never read' : '—');
+      return;
     }
+    if (text[0] === shown) return;
+    const now = performance.now();
+    // The first value takes the place of none.
+    if (shown !== null && now - since > STOOD_FOR_MS) made.classList.add('changed');
+    sayReading(number, text[0]);
+    [shown, since] = [text[0], now];
   });
   return made;
 }
 
 function staleTag(scoped, names, root) {
-  const tag = el('span', { class: 'tag', hidden: true });
+  const tag = el('span', { class: 'tag', 'data-kind': 'stale', hidden: true, text: 'stale', title: 'No exchange with the ring carried this in the last cycles: it is the last value that did.' });
   scoped.watch(names, () => {
-    const worst = names.map(freshness).includes('stale') ? 'stale' : 'fresh';
-    root.dataset.fresh = worst;
+    const worst = names.some((name) => freshness(name) === 'stale') ? 'stale' : 'fresh';
+    mark(root, 'fresh', worst);
     tag.hidden = worst !== 'stale';
-    tag.dataset.kind = 'stale';
-    tag.textContent = 'stale';
-    tag.title = 'No exchange with the ring carried this in the last cycles: it is the last value that did.';
   });
   return tag;
 }
@@ -504,13 +615,16 @@ const TOGGLE_EVERY_MS = 100;
 
 /** Has the program toggle a level at an interval for this page; 0 stops it. */
 async function setToggling(target, every_ms, feedback) {
+  const before = panel.standing.get(target.name);
+  // Before the answer: the program may tell what came of the first toggle ahead of it.
+  if (every_ms) panel.standing.set(target.name, { every_ms, applied: null });
   const answer = await ask('/api/stand_in', { page: panel.page, target: target.name, every_ms });
   if (answer.outcome === 'failed') {
+    if (every_ms && !before) panel.standing.delete(target.name);
     show(feedback, 'failed', inWords(answer));
     return;
   }
-  if (every_ms) panel.standing.set(target.name, { every_ms, applied: null });
-  else panel.standing.delete(target.name);
+  if (!every_ms) panel.standing.delete(target.name);
   logged(`${target.name} ← toggle by itself`, 'note', every_ms ? `every ${every_ms} ms, until stopped or this page closes` : 'stopped');
   touched(`standing:${target.name}`), touched('standing');
 }
@@ -608,7 +722,7 @@ function partsOf(scoped, target, shown = []) {
 /** A part with its own widget, shut until opened. Its line says what it reads and whether anything under it is raised. */
 function fold(scoped, part) {
   const inside = [part, ...below(part)];
-  const up = el('span', { class: 'fold-raised', hidden: true });
+  const up = el('span', { class: 'fold-raised' });
   const isLevel = part.kind.startsWith('digital');
   const made = el('details', { class: 'fold', 'data-fold': part.name },
     el('summary', {}, isLevel ? lamp(scoped, part) : '', el('span', { class: 'w-name', text: part.name }),
@@ -618,9 +732,8 @@ function fold(scoped, part) {
   const conditions = inside.filter(isCondition);
   scoped.watch(conditions.map((one) => one.name), () => {
     const now = conditions.filter(raised);
-    up.hidden = now.length === 0;
-    up.textContent = `${now.length} raised`;
-    made.dataset.raised = now.length > 0;
+    say(up, `${now.length} raised`);
+    mark(made, 'raised', now.length > 0);
   });
   return made;
 }
@@ -628,12 +741,12 @@ function fold(scoped, part) {
 function partRow(scoped, target) {
   const feedback = el('div', { class: 'fb', role: 'status' });
   const under = [];
-  return [el('div', { class: 'part' }, controlFor(scoped, target, feedback, under)), under, feedback];
+  return el('div', {}, el('div', { class: 'part' }, controlFor(scoped, target, feedback, under)), under, feedback);
 }
 
 function conditionChip(scoped, target) {
   const chip = el('span', { class: 'chip', text: nameUnder(target) ?? target.name, title: `${target.name}: a condition its device reports` });
-  scoped.watch([target.name], () => { chip.dataset.raised = raised(target); });
+  scoped.watch([target.name], () => mark(chip, 'raised', raised(target)));
   return chip;
 }
 
@@ -678,9 +791,9 @@ function controlFor(scoped, target, feedback, under = []) {
     scoped.watch([target.name], () => {
       const block = valueOf(target.name)?.safety_block;
       const word = known(target.name) && block ? blockState(block) : freshness(target.name) === 'never' ? 'never read' : '—';
-      state.textContent = word;
-      state.dataset.state = word;
-      diagnosis.textContent = known(target.name) && block ? `diagnosis 0x${block.diag.toString(16).toUpperCase().padStart(4, '0')}` : '';
+      say(state, word);
+      mark(state, 'state', word);
+      say(diagnosis, known(target.name) && block ? `diagnosis 0x${block.diag.toString(16).toUpperCase().padStart(4, '0')}` : '');
     });
     return [name, spacer, diagnosis, state];
   }
@@ -744,14 +857,14 @@ function axisWidget(scoped, axis) {
   const watched = [axis.name, ...taken.map((one) => one.name)];
   scoped.watch(watched, () => {
     const now = known(axis.name) ? valueOf(axis.name).axis : null;
-    state.textContent = now ? words(now) : freshness(axis.name) === 'never' ? 'never read' : '—';
-    state.dataset.state = now ?? 'unknown';
     const held = the('held') && levelOf(the('held').name) === true;
-    if (held) state.textContent += ', held';
+    say(state, (now ? words(now) : freshness(axis.name) === 'never' ? 'never read' : '—') + (held ? ', held' : ''));
+    mark(state, 'state', now ?? 'unknown');
     for (const [key, button] of Object.entries(buttons)) {
       const fits = key === 'resume' ? held : !now || likely[key].includes(now);
       button.classList.toggle('unlikely', !fits && key !== 'stop');
-      button.title = fits ? '' : `The axis is ${words(now)}: this will probably be refused. The machine decides.`;
+      const why = fits ? '' : `The axis is ${words(now)}: this will probably be refused. The machine decides.`;
+      if (button.title !== why) button.title = why;
     }
     if (bar) {
       const where = known(position.name) ? valueOf(position.name).decimal : null;
@@ -850,8 +963,8 @@ function axisWidget(scoped, axis) {
       axis.features.includes('speed') && following('speed', 'speed', axis.limits.speed),
       axis.features.includes('torque') && following('torque', 'torque', axis.limits.torque)));
   const conditions = axis.parts.filter((one) => !isFolded(one) && isCondition(one));
-  const reports = el('div', { class: 'axis-reports' }, ...flags.map(flag), faultText,
-    el('span', { class: 'axis-conditions' }, conditions.map((one) => conditionChip(scoped, one))));
+  const reports = el('div', { class: 'axis-reports' }, ...flags.map(flag),
+    el('span', { class: 'axis-conditions' }, conditions.map((one) => conditionChip(scoped, one))), faultText);
 
   root.append(head, bar ?? '', reports, feedback, body, partsOf(scoped, axis, [...taken, ...flags, ...conditions]) ?? '');
   return root;
@@ -904,7 +1017,7 @@ function buildTargets() {
   const ordered = [...groups.values()].sort((a, b) => a.order - b.order || (a.at ?? 0) - (b.at ?? 0));
   for (const group of ordered) {
     const body = el('div', { class: 'group-body' }, group.targets.map((target) => {
-      const made = widget(pageScope, target);
+      const made = widget(scopes.targets, target);
       made.dataset.count = 1 + below(target).length;
       made.dataset.search = [target.name, ...below(target).map((one) => one.name), group.title, group.sub ?? '', words(target.kind)].join(' ').toLowerCase();
       return made;
@@ -1018,7 +1131,7 @@ function buildTop() {
     const text = el('b', { class: 'plain' });
     const light = el('span', { class: 'lamp', role: 'img' });
     const made = el('span', { class: 'stat', title: inControl.name }, light, text);
-    pageScope.watch([inControl.name], () => {
+    scopes.top.watch([inControl.name], () => {
       const now = levelOf(inControl.name);
       text.textContent = now === undefined ? 'control —' : now ? 'in control' : 'no control';
       light.dataset.level = now === undefined ? 'unknown' : now ? 'on' : 'raised';
@@ -1035,15 +1148,15 @@ function buildTop() {
     if (target.kind === 'decimal' && target.name !== names.cycle_longest) continue;
     const label = el('span', { text: words(target.name.slice(names.prefix.length)) });
     const isLevel = target.kind === 'digital';
-    const value = isLevel ? lamp(pageScope, target) : el('b');
+    const value = isLevel ? lamp(scopes.top, target) : el('b');
     const made = el('span', { class: 'stat', title: target.name }, isLevel ? [value, label] : [label, value]);
-    pageScope.watch([target.name], () => {
+    scopes.top.watch([target.name], () => {
       if (isLevel) {
         made.dataset.level = levelOf(target.name) ? 'attention' : '';
         return;
       }
       const text = known(target.name) ? valueText(target) : null;
-      value.textContent = text ? [text[0], text[1]].filter(Boolean).join(' ') : '—';
+      sayReading(value, text ? [text[0], text[1]].filter(Boolean).join(' ') : '—');
       const number = valueOf(target.name)?.number ?? valueOf(target.name)?.decimal ?? 0;
       const marked = target.unit === 'us' ? number > description.period_us / 2 : !target.unit && number !== 0;
       made.dataset.level = text && marked ? 'attention' : '';
@@ -1059,7 +1172,7 @@ function buildTop() {
   if (!description.may_command) notices.append(el('div', { class: 'notice' }, el('b', { text: 'Read only. ' }), may.title));
 
   const pinned = byId('pinned');
-  pageScope.watch(['pinned'], () => {
+  scopes.top.watch(['pinned'], () => {
     pinnedScope.drop();
     pinned.hidden = panel.pinned.length === 0;
     pinned.replaceChildren(...panel.pinned.map((name) => pinnedItem(pinnedScope, panel.targets.get(name))));
@@ -1067,7 +1180,7 @@ function buildTop() {
 
   // A pinned level says at its pin that it toggles.
   const toggling = byId('standing');
-  pageScope.watch(['standing', 'pinned'], () => {
+  scopes.top.watch(['standing', 'pinned'], () => {
     const elsewhere = [...panel.standing].filter(([name]) => !panel.pinned.includes(name));
     toggling.hidden = elsewhere.length === 0;
     toggling.replaceChildren(el('span', { class: 'beat' }), el('span', { text: 'toggling by itself:' }),
@@ -1079,16 +1192,21 @@ function buildTop() {
 
   const strip = byId('raised');
   const conditions = [...panel.targets.values()].filter(isCondition);
-  pageScope.watch(conditions.map((one) => one.name), () => {
+  scopes.top.watch(conditions.map((one) => one.name), () => {
     const up = conditions.filter(raised);
-    strip.hidden = up.length === 0;
-    strip.replaceChildren(el('span', { class: 'raised-title', text: `${up.length} raised` }),
+    strip.dataset.none = up.length === 0;
+    strip.replaceChildren(el('span', { class: 'raised-title', text: `${up.length || 'nothing'} raised` }),
       ...up.map((one) => el('button', { class: 'chip', type: 'button', 'data-raised': 'true', text: one.name, title: 'Show it in the list', onclick: () => reveal(one.name) })));
     if (panel.activeOnly) applyFilter();
   });
 }
 
 function setLink(state, text) {
+  const away = state === 'away';
+  if (panel.away !== away) {
+    panel.away = away;
+    for (const name of panel.targets.keys()) touched(name);
+  }
   document.body.dataset.link = state;
   byId('link').dataset.state = state;
   byId('link-text').textContent = text;
@@ -1136,6 +1254,7 @@ function showView(view) {
   panel.view = view;
   for (const key of Object.keys(VIEWS)) byId(`view-${key}`).hidden = key !== view;
   for (const tab of byId('views').children) tab.setAttribute('aria-selected', String(tab.dataset.view === view));
+  catchUp();
 }
 
 /** Shows the view the person picked and keeps it in the address, so a reload or a link opens it. */
@@ -1184,25 +1303,27 @@ function buildRing() {
     // A part is shown by its whole, unless its whole is on another device or on none.
     const wholes = carried.filter((one) => one.whole?.device !== device.position);
     const conditions = carried.filter(isCondition);
-    const up = el('div', { class: 'device-raised', hidden: true });
+    const up = el('button', { class: 'chip device-raised', type: 'button', 'data-raised': 'true', hidden: true });
     const card = el('div', { class: 'device' });
-    pageScope.watch(conditions.map((one) => one.name), () => {
+    scopes.ring.watch(conditions.map((one) => one.name), () => {
       const now = conditions.filter(raised);
       card.dataset.raised = now.length > 0;
       up.hidden = now.length === 0;
-      up.replaceChildren(...now.map((one) => el('button', { class: 'chip', type: 'button', 'data-raised': 'true', text: one.name, onclick: () => inspect(one.name) })));
+      up.textContent = `${now.length} raised`;
+      up.title = now.map((one) => one.name).join('\n');
+      up.onclick = () => inspect(now[0].name);
     });
     const rows = wholes.map((target) => {
       const row = el('button', { class: 'mini', type: 'button', 'data-shows': target.name, title: 'Show this target', onclick: () => inspect(target.name) });
       const isLevel = target.kind.startsWith('digital');
-      row.append(isLevel ? lamp(pageScope, target) : '', el('span', { class: 'w-name', text: target.name }), el('span', { class: 'w-spacer' }), isLevel ? '' : liveValue(pageScope, target));
-      staleTag(pageScope, [target.name], row);
+      row.append(isLevel ? lamp(scopes.ring, target) : '', el('span', { class: 'w-name', text: target.name }), el('span', { class: 'w-spacer' }), isLevel ? '' : liveValue(scopes.ring, target));
+      staleTag(scopes.ring, [target.name], row);
       return row;
     });
     const identity = `vendor 0x${device.vendor.toString(16).toUpperCase()} · product 0x${device.product.toString(16).toUpperCase()} · revision 0x${device.revision.toString(16).toUpperCase()}`;
     card.append(
-      el('div', { class: 'device-head' }, el('span', { class: 'device-pos', text: device.position, title: 'Its position in the ring' }), el('span', { class: 'device-name', text: device.name })),
-      el('div', { class: 'device-id', text: identity }), up,
+      el('div', { class: 'device-head' }, el('span', { class: 'device-pos', text: device.position, title: 'Its position in the ring' }), el('span', { class: 'device-name', text: device.name }), up),
+      el('div', { class: 'device-id', text: identity }),
       el('div', { class: 'device-body' }, rows.length ? rows : el('span', { class: 'hint', text: 'carries no target of the machine' })));
     return card;
   });
@@ -1320,18 +1441,19 @@ function bindShape(shape, target) {
   if (moves && target.kind === 'axis' && target.features.includes('positioning') && panel.description.may_command) {
     draggedAlong(shape, target, travel, range, where, placedAt);
   }
-  pageScope.watch([...new Set([target.name, mover?.name ?? target.name])], () => {
+  scopes.schematic.watch([...new Set([target.name, mover?.name ?? target.name])], () => {
     const fresh = freshness(target.name);
-    shape.dataset.fresh = fresh === 'unseen' ? 'never' : fresh;
+    mark(shape, 'fresh', fresh === 'unseen' ? 'never' : fresh);
     const value = known(target.name) ? valueOf(target.name) : null;
     const text = valueText(target);
     const said = text ? `${text[0]}${text[1] ? ` ${text[1]}` : ''}` : fresh === 'never' ? 'never read' : '—';
-    if (title) title.textContent = `${target.name}: ${said}`;
-    if (target.kind.startsWith('digital')) shape.dataset.level = value === null ? 'unknown' : !value.digital ? 'off' : isCondition(target) ? 'raised' : 'on';
-    else if (target.kind === 'axis') shape.dataset.state = value?.axis ?? 'unknown';
-    else if (target.kind === 'safety_block') shape.dataset.state = typeof value?.safety_block.state === 'string' ? value.safety_block.state : 'unknown';
-    else if (isText) shape.textContent = shape.dataset.unit === 'none' && text ? text[0] : said;
-    if (moves && where() !== null) shape.setAttribute('transform', placedAt(where()));
+    if (title) say(title, `${target.name}: ${said}`);
+    if (target.kind.startsWith('digital')) mark(shape, 'level', value === null ? 'unknown' : !value.digital ? 'off' : isCondition(target) ? 'raised' : 'on');
+    else if (target.kind === 'axis') mark(shape, 'state', value?.axis ?? 'unknown');
+    else if (target.kind === 'safety_block') mark(shape, 'state', typeof value?.safety_block.state === 'string' ? value.safety_block.state : 'unknown');
+    else if (isText) say(shape, shape.dataset.unit === 'none' && text ? text[0] : said);
+    const place = moves && where() !== null ? placedAt(where()) : null;
+    if (place !== null && shape.getAttribute('transform') !== place) shape.setAttribute('transform', place);
   });
 }
 
@@ -1440,14 +1562,14 @@ function adopt(description) {
   const same = panel.description && panel.description.boot_id === description.boot_id;
   panel.description = description;
   if (same) return;
-  pageScope.drop();
+  Object.values(scopes).forEach((one) => one.drop());
   pinnedScope.drop();
   panel.inspectorScope?.drop();
-  pageScope = scope();
-  pinnedScope = scope();
   panel.watchers.clear();
   panel.readings.clear();
   panel.targets.clear();
+  panel.commanded.clear();
+  panel.changesLogged.clear();
   panel.inspected = null;
   for (const target of description.targets) panel.targets.set(target.name, { ...target });
   for (const target of panel.targets.values()) {
@@ -1478,6 +1600,9 @@ function browserNumber() {
   }
 }
 
+/** The readings that come at an interval are late once so many of them did not arrive. */
+const LATE_READINGS = 2;
+
 function followed() {
   return new Promise((ended) => {
     const stream = new EventSource(`/api/readings?browser=${browserNumber()}`);
@@ -1490,10 +1615,17 @@ function followed() {
       setLink('live', `live · ${panel.description.server}`);
       if (panel.rate !== panel.description.at_most_every_ms) askRate();
     });
-    stream.addEventListener('readings', (event) => data(event).forEach((told) => took(told, true)));
+    stream.addEventListener('readings', (event) => took(data(event)));
+    let lastFresh = null;
     stream.addEventListener('fresh', (event) => {
-      data(event).forEach((told) => took(told, false));
-      if (panel.standing.size) ask('/api/here', { page: panel.page });
+      took(data(event));
+      if (panel.standing.size) ask('/api/here', { page: panel.page }, { first: true });
+      const now = performance.now();
+      const waited = lastFresh === null ? 0 : now - lastFresh;
+      lastFresh = now;
+      if (waited > LATE_READINGS * panel.description.at_most_every_ms_highest) {
+        logged('readings', 'failed', `none arrived for ${(waited / 1000).toFixed(1)} s: the connection to this browser, or the page, stood still`);
+      }
     });
     stream.addEventListener('standing_in', (event) => {
       const said = data(event);
@@ -1501,7 +1633,7 @@ function followed() {
       if (!on) return;
       if (said.ended) {
         panel.standing.delete(said.target);
-        logged(`${said.target} ← toggle by itself`, 'failed', '✗ stopped: this page did not take its readings');
+        logged(`${said.target} ← toggle by itself`, 'failed', `✗ stopped: the panel program heard nothing from this page for ${(said.silent_ms / 1000).toFixed(1)} s`);
         touched(`standing:${said.target}`), touched('standing');
         return;
       }
@@ -1529,7 +1661,6 @@ async function run() {
     }
     // What toggled by itself did so for the stream that ended.
     for (const name of [...panel.standing.keys()]) { panel.standing.delete(name); touched(`standing:${name}`), touched('standing'); }
-    document.querySelectorAll('.w, .mini').forEach((made) => { made.dataset.fresh = 'stale'; });
     await sleep(1000);
   }
 }

@@ -8,7 +8,7 @@ services:
       - polymx-server
       - /app/machine.toml
       - --interface
-      - ${ETHERCAT_INTERFACE:-enp3s0f3}
+      - ${ETHERCAT_INTERFACE:-enp6s0}
       # There is no login: whoever reaches the address can command the machine.
       - --address
       - ${GRPC_ADDRESS:-0.0.0.0:50051}
@@ -41,7 +41,8 @@ services:
       - --server
       - ${PANEL_SERVER_ADDRESS:-127.0.0.1:50051}
       - --listen
-      - ${PANEL_LISTEN:-0.0.0.0:8080}
+      # 8080 is the HMI's on the machine's PC.
+      - ${PANEL_LISTEN:-0.0.0.0:8081}
       - --schematic
       - /app/polymx-schematic.svg
     network_mode: host

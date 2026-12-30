@@ -10,7 +10,7 @@ use ethercat_grpc::proto::{
     Reason, Target, TargetValue, Told, Welcome, axis_command, not_given, object_reply, outcome,
     outcomes, rejection, value,
 };
-use ethercat_port::{axis_part, bus_target};
+use ethercat_port::{axis_condition, axis_part, bus_target};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -139,6 +139,9 @@ fn names() -> Value {
             "safe_torque_off": axis_part::SAFE_TORQUE_OFF,
             "move_speed": axis_part::MOVE_SPEED,
             "move_acceleration": axis_part::MOVE_ACCELERATION,
+        },
+        "axis_condition": {
+            "drive_fault": axis_condition::DRIVE_FAULT,
         },
         "bus": {
             "in_control": bus_target::IN_CONTROL,

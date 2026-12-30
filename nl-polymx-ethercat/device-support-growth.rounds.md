@@ -3543,3 +3543,10 @@ server and panel, its compose file and the steps of the test are in `polymx-mach
 the hardware. On the dev PC the image reaches the bench's ring with the three rights compose gives it, and refuses the ring as not the machine's; a bench
 server ran on it with the same rights, its three threads at priority 80. Not run: the drives. Found: the software limits (0x2400) the draft switches on in the sled's
 drive last until it loses its supply, since they are written without the drive's saving; 0.0.5 does not write that setting.
+
+**The user (2026-12-30):** "Test this version first, simplify after. The ssh connection is open, start the new server and give me the panel address."
+
+**The first start on the machine (2026-12-30, 11:55 UTC, by Claude):** 0.0.5's server and panel stopped, the full machine file (its source equal to the
+machine's own three files), nothing commanded. The ring came up at the first try, working counter 21 as with 0.0.5. After 10 s: 0 failed exchanges, 0 overruns,
+the cycle at most 90 us of 10 ms, a wake-up at most 13 us late. The sled's drive refuses 0x1C33:01 as read only (abort 0x06010002), with its own code in the
+log. The ring is on `enp6s0`; port 8080 is the HMI's, so the panel is on 8081. 0.0.5's log of 2026-12-14 to 30 has no late frame.

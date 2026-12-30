@@ -121,9 +121,6 @@ declares.
 - Failed homing: whether the drive clears its homing error when the next run starts. The iX7NH driver waits up
   to a second for that; the ECOMODUL driver takes an error left from the last run as a new one.
 - iX7NH: that Fault Reaction Active is rightly counted as a fault. No test states it.
-- Which iX7NH start-up write the drive refuses: the sync mode on 0x1C32:01 or on 0x1C33:01. The rig's log of
-  0.0.5 (read 2026-12-22) has one abort per start, where only those two writes go unlogged, and no refusal of
-  the homing speeds.
 
 ### From the review's fixes (2026-12-29), for your decision
 

@@ -17,7 +17,7 @@
 - [x] `#[non_exhaustive]` on the two values of `Event`, and the rule "several changes of one target in one
       period" (2026-12-24)
 - [x] Draft's real bus: `PDI_LEN` was below the PolyMX ring's process data; now in the `Bus` trait, at 0.0.5's value (2026-12-22)
-- [ ] iX7NH on the rig: which of 0x1C32:01 and 0x1C33:01 the drive refuses (not the homing speeds: rig log read 2026-12-22)
+- [x] iX7NH on the rig: the drive refuses 0x1C33:01 (abort 0x06010002, read only) and takes 0x1C32:01 (2026-12-30)
 - [ ] EL6224 on the rig: one diagnosis history message (0x10F3) after an IO-Link event
 - [ ] ECOMODUL bench unit: new process data mapping, modes 3 and 4
 - [ ] Axis drivers: the differences left through the opaque interface
@@ -201,7 +201,7 @@
 - [ ] The test on the machine: the final server with the new interface and the panel ([steps](split-architecture.draft/crates/polymx-machine/deploy/README.md))
 - [x] The rotary axis is a `todo!()`; what was built is `old/rotary-axis.removed.patch` (2026-12-30)
 - [x] The hand-written file of hardware facts: `polymx-machine/hardware.md` (2026-12-30)
-- [ ] When the rig can be reached: look in 0.0.5's log for "Failed to claim receiving frame", to see how often it happens
+- [x] 0.0.5's log on the rig from 2026-12-14 to 30 has no "Failed to claim receiving frame" (2026-12-30)
 - [x] The simplifications of `~/.cache/split-draft-simplify/` are merged (2026-12-30, [record](device-support-growth.rounds.md))
 - [ ] The gRPC interface's version: still 0.1.0 after changes that break it
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
