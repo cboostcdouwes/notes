@@ -74,7 +74,7 @@ What a new device costs, in code lines:
 
 | Idea | What is unified or gone | Lines | Decision it reopens, and cost | Copy | Conflicts |
 |---|---|---|---|---|---:|
-| **One axis state machine, a drive is data** | Five overlapping state machines become one; steps of a move 11 + 8 → 5; iX7NH 983 → 271, ECOMODUL 1 125 → 320 | about −1 200 / −1 340 | "Work on two devices does not meet in the same code": a fix for one drive now runs in both. Stop, Halt and homing go out differently. **Bench run of both drives first** | `axis-2-driver` | 22 |
+| **One axis state machine, a drive is data** | Five overlapping state machines become one; steps of a move 11 + 8 → 5; iX7NH 983 → 271, ECOMODUL 1 125 → 320 | about −1 200 / −1 340 | "Work on two devices does not meet in the same code": a fix for one drive now runs in both. Stop, Halt and homing go out differently. **First compare it with the verified driver**, see below | `axis-2-driver` | 22 |
 | **One set of axis rules, run on every drive** | 103 tests become 39 rules run on each drive; needs the two above | 0 / −594 | None. Of 30 deliberate faults it finds 23, the old integration tests 19 | `axis-3-rules` | 32 |
 | **Refusals and states carry their own words** | Nine proto enums and four tables of sentences | −429 / −123 | 0.0.5's clients see other refusal texts, the same status codes. Proto carries strings, so a misspelt word compiles | `front-words` | 3 |
 | **The panel passes gRPC on as JSON** | Its Rust 1 684 → 242 | −788 / −492 | The page's own logic has no tests | `front-panel` | 10 |
@@ -144,6 +144,34 @@ The split you described works: `ethercat-grpc` holds only the new interface, and
 - Tests that depend on timing: `a_read_that_takes_too_long_is_given_up_and_one_during_another_is_refused` failed 14 of 25 on a loaded PC. `when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone` failed 2 of 20 on the base, and always with the new axis code: it gives a second move in the few periods in which the drive has not taken the first. `all-10` has a version that uses a homing instead: 0 of 40 failed. **Low.**
 - `a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands` waits forever when the PC stalls for 100 ms. **Low.**
 
+## Checking the one axis state machine without a bench
+
+The drives are on the machine, and the driver of the draft is verified there (30 December). So that driver is the
+reference: the new one is right where it sends the same.
+
+**Tried on simulated drives.** Both drivers got the same 16 (iX7NH) and 14 (ECOMODUL) sequences of commands and faults,
+on the same simulated drive, and every output image was compared:
+
+- As first built, the new driver differs in all 30: Halt at rest after a finished iX7NH move, homing mode at rest on the
+  ECOMODUL, and a Quick Stop after a failed homing. Positions, speeds and accelerations were the same.
+- With 13 more lines it sends the same images in the same order in 22 of the 30, at most one period earlier or later. In the
+  other 8, one or two images of one period each differ. All 302 tests pass (copy `wire-match`, [patch](split-architecture.evidence/new-axis-sends-as-the-verified-one.patch)).
+
+**Steps**
+
+1. Take `wire-match`, not the version in `all-10`. Remove or accept the last differences one by one.
+2. Record on the machine, during a normal test with the verified driver: per period what each drive answered and what it
+   was sent, and each command with its period. Feed the answers to the new driver and compare what it would send.
+   Nothing of the new driver reaches the drives. The recording and its replay are built:
+   [patch](split-architecture.evidence/recording-of-the-drives.patch), 1238 tests pass, not yet run on the machine. The
+   prototype `wire-match` has to be ported to the current draft first: its base can't set up the ring again.
+3. Only then let the new driver move the machine, as part of a machine test you do anyway: first slowly, with the old
+   version ready to go back to.
+
+**What it cannot show:** a recording was made with the verified driver's answers. Where the new driver sends something
+else or at another moment, the drive's reaction is unknown. That is why step 1 comes first. What the recording does not
+contain also stays unchecked: today's test had no hold, resume, speed or torque.
+
 ## Before merging
 
 - **The copies are older than the draft.** They lack logging with `tracing`, the log of machine changes and calls, ending the process when it can send no frames, setting the ring up again while running, the changed 0.0.5 test, and the removal of the rotary axis, which overlaps with some savings here. Merging `all-10` whole gives 141 conflicts. So take the ideas one at a time.
@@ -151,11 +179,11 @@ The split you described works: `ethercat-grpc` holds only the new interface, and
 - Drivers must now be `Clone`; the new axis and table drivers are not yet.
 - In the browser, moves and object reads were not tried.
 
-**Suggested order:** records and the other core ideas; CoE module and process-data places; words, calls and panel; file and translation; the axis group; the simulated drive, then the one axis state machine with its rules and the bench run; the test ideas last, since they touch every file.
+**Suggested order:** records and the other core ideas; CoE module and process-data places; words, calls and panel; file and translation; the axis group; the simulated drive, then the one axis state machine with its rules, after the comparison with the verified driver; the test ideas last, since they touch every file.
 
 ## Decisions for you
 
-1. One axis state machine for both drives, if the bench run passes? I recommend yes.
+1. One axis state machine for both drives, if it sends what the verified driver sends? I recommend yes.
 2. May refusal texts of 0.0.5 change if the status codes stay the same? I recommend yes.
 3. A panel page without tests for its own logic? I recommend yes.
 4. May a simulated IO-Link sensor or terminal follow from the driver's table, with hand-written bytes as the check? I recommend yes, not for the EK1960 and the drives.

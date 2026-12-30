@@ -196,6 +196,12 @@ fn homing_keys(homing: Homing) -> Result<Value, String> {
     Value::try_from(homing).map_err(|error| error.to_string())
 }
 
+/// The part of the sled's travel it is commanded in, in millimetres. The travel of 0.0.5's
+/// `axis.toml` ends on the two stoppers, against which the drive then builds up torque; 0.0.5's
+/// panel therefore moves between these two, which were found safe on the machine (2026-08-18).
+/// Homing still ends at 0, outside of it.
+pub const SLED_CLEAR_OF_THE_STOPPERS_MM: [i64; 2] = [5, 1206];
+
 /// What the sled's signal states of the machine's mechanics, from 0.0.5's `axis.toml`: the
 /// axis in micrometres, where that file is in millimetres and in the drive's units.
 fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
@@ -216,6 +222,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
              on an axis of {length} mm"
         ));
     }
+    let [clear_from, clear_to] = SLED_CLEAR_OF_THE_STOPPERS_MM;
     let homing = table(axis, "homing")?;
     let stopper = sled_stopper(homing)?;
     let speed = |key: &str| stated(um(integer(homing, key)?), key);
@@ -229,7 +236,7 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         (
             "limits",
             limits(&[
-                ("position", Some(margin * um_per_mm), Some(max * um_per_mm)),
+                ("position", Some(margin.max(clear_from) * um_per_mm), Some(max.min(clear_to) * um_per_mm)),
                 ("speed", None, Some(um(integer(axis, "speed_max_uu")?))),
                 ("acceleration", None, Some(um(integer(axis, "accel_max_uu")?))),
             ]),
@@ -239,6 +246,10 @@ fn sled_mechanics(axis: &Table) -> Result<Vec<(&'static str, Value)>, String> {
         ("stopper", stopper),
     ])
 }
+
+/// The highest acceleration of a light's moves, and with it the ramp of its stop, in um/s²:
+/// lower than the 0.0.5 file's, which stays that of its homing.
+pub const LIGHTS_MOVE_ACCELERATION_UM_S2: i64 = 5000;
 
 /// What each light's signal states of the machine's mechanics, from the light lift's file,
 /// which is in micrometres. Heights count upwards from the homing reference and the drive's
@@ -269,7 +280,7 @@ fn light_mechanics(lift: &Table) -> Result<Vec<(&'static str, Value)>, String> {
                     Some(integer(lift, "max_above_home_um")?),
                 ),
                 ("speed", None, Some(integer(lift, "speed_um_s")?)),
-                ("acceleration", None, Some(integer(lift, "acceleration_um_s2")?)),
+                ("acceleration", None, Some(LIGHTS_MOVE_ACCELERATION_UM_S2)),
             ]),
         ),
         // A light is driven through a worm screw, which nothing moves while its power stage

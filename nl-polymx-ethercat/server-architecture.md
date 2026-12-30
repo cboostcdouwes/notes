@@ -814,9 +814,9 @@ machine's description and exits.
   are written beside the cycle, which itself logs nothing:
   - when control is lost and when it is back (*When control is lost*);
   - when the cycle missed deadlines, at most one a second, with their count and the cycle's times;
-  - when a condition is raised or clears, an axis changes its state, an output of a device is switched, or a function
-    block states something else than before, such as `Supervision.alive`. A drive fault comes with its code and what
-    that means;
+  - when a condition is raised or clears, an axis or a safety function block changes its state, an output of a device
+    is switched, or a function block states something else than before, such as `Supervision.alive`. A drive fault comes
+    with its code and what that means;
   - for every `Command` call: who gave it, what it asks for and what came of it. A rejected one is a warning. What a
     client gives over and over, a heartbeat or a speed to follow, is only shown with `ethercat_grpc=debug`.
 

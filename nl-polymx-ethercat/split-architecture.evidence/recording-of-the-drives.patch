@@ -1,0 +1,1531 @@
+diff -ruN --exclude target recorder.base/Cargo.lock recorder/Cargo.lock
+--- recorder.base/Cargo.lock	2026-12-30 13:39:36.224266138 +0100
++++ recorder/Cargo.lock	2026-12-30 14:14:08.254879972 +0100
+@@ -601,12 +601,20 @@
+ name = "ethercat-bus-recorder"
+ version = "0.1.0"
+ dependencies = [
++ "clap",
++ "ethercat-devices-axis",
+  "ethercat-devices-beckhoff",
++ "ethercat-devices-iolink",
++ "ethercat-frontend",
+  "ethercat-machine-file",
+  "ethercat-port",
+  "ethercat-realtime",
++ "ethercat-server",
+  "ethercat-testkit",
+  "polymx-machine",
++ "rtrb",
++ "toml",
++ "tracing",
+ ]
+ 
+ [[package]]
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/Cargo.toml recorder/crates/ethercat-bus-recorder/Cargo.toml
+--- recorder.base/crates/ethercat-bus-recorder/Cargo.toml	2026-12-28 11:49:49.961304852 +0100
++++ recorder/crates/ethercat-bus-recorder/Cargo.toml	2026-12-30 14:14:08.209645654 +0100
+@@ -8,15 +8,24 @@
+ [features]
+ default = ["ethercrab"]
+ # The real ring, for `record --interface`. Off, the tool records the simulated ring only.
+-ethercrab = ["ethercat-realtime/ethercrab"]
++ethercrab = ["ethercat-realtime/ethercrab", "polymx-machine/ethercrab"]
+ 
+ [dependencies]
+ # `record --sim` records the machine's simulated ring.
+ ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
+ ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
+-polymx-machine = { path = "../polymx-machine", features = ["simulated-ring"] }
++polymx-machine = { path = "../polymx-machine", features = ["simulated-ring"], default-features = false }
++# `polymx-server-recording`: the machine's server with its drives' drivers recorded.
++ethercat-port.workspace = true
++ethercat-frontend.workspace = true
++ethercat-server = { path = "../ethercat-server", default-features = false }
++ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
++ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink", "simulated-ring"] }
++ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
++clap = { version = "4.6", features = ["derive"] }
++rtrb.workspace = true
++tracing.workspace = true
+ 
+ [dev-dependencies]
+-ethercat-port.workspace = true
+-ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["simulated-ring"] }
++toml.workspace = true
+ ethercat-testkit = { path = "../ethercat-testkit" }
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/README.md recorder/crates/ethercat-bus-recorder/README.md
+--- recorder.base/crates/ethercat-bus-recorder/README.md	2026-12-17 13:01:28.045830892 +0100
++++ recorder/crates/ethercat-bus-recorder/README.md	2026-12-30 14:15:11.205556523 +0100
+@@ -5,6 +5,9 @@
+ machine, and what the ring answers: once on the simulated ring, once on the real one. It then
+ compares the two recordings.
+ 
++It also records the two drives' drivers while the machine is used, to compare another version of
++them with: see [the last section](#record-the-drives-in-use-and-replay-it).
++
+ It is not part of the server. Nothing depends on it, and its only hook into the realtime part is
+ the `Bus` trait: `Recording<B>` wraps a bus, passes every call on and keeps the call with its
+ answer. Never run on hardware so far: the real-ring path compiles, no more.
+@@ -131,3 +134,30 @@
+ - The tool reads nothing through the bus's mailbox; the wrapper would record such reads.
+ - When the ring reaches OP the wrapper asks the wrapped bus for every device's image sizes
+   itself. Those are the only calls it adds.
++
++## Record the drives in use, and replay it
++
++For a change of the drives' drivers that can't be tried on the machine. `polymx-server-recording`
++is `polymx-server` with one argument more, `--record-in <directory>`. It writes every call the
++drivers of the iX7NH and the ECOMODUL get and what they answer and send: the inputs, the commands
++with the speed and the acceleration of a move, also those a function block gives, the set-ups of
++the ring with every object read and written, and the outputs. How the image starts it:
++`polymx-machine/deploy/compose.yaml`.
++
++    cargo run --offline -p ethercat-bus-recorder -- replay drives-<time>.txt drives-<time>.toml out.txt
++
++gives the recorded calls to the drivers of the workspace it is built in, without a ring, and
++reports every answer and every output image that differs. `out.txt` is the recording as these
++drivers would have made it. Exit code 0 when nothing differs.
++
++1. First with the drivers the recording was made with. It must report no difference: that shows
++   that the recording and the replay are whole.
++2. Then with the changed drivers.
++
++What a replay can't show: the drive's answers are the recorded ones whatever the driver sends.
++After a difference that would have changed what the drive does, the rest tells nothing. Give it
++the build of the drivers with the same machine file; a file that states other limits makes other
++calls.
++
++One line per call: the driver as `<model>#<n>`, the call, what it was given, and after `->` what
++came of it. The calls are named in `src/driver_calls.rs`.
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/bin/polymx-server-recording.rs recorder/crates/ethercat-bus-recorder/src/bin/polymx-server-recording.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/bin/polymx-server-recording.rs	1970-01-01 01:00:00.000000000 +0100
++++ recorder/crates/ethercat-bus-recorder/src/bin/polymx-server-recording.rs	2026-12-30 14:13:08.979360577 +0100
+@@ -0,0 +1,45 @@
++//! `polymx-server` with a recording of its drives: every call their two drivers get while the
++//! machine is used, for `ethercat-bus-recorder replay`. Its `main` is that of `polymx-machine`
++//! with the drives' families wrapped.
++
++#![forbid(unsafe_code)]
++
++use clap::Parser;
++use ethercat_bus_recorder::{DriverRecording, polymx::families_recorded};
++use ethercat_frontend::Clients;
++use ethercat_machine_file::Machine;
++use ethercat_server::{Arguments, SimulatedRing, run};
++use polymx_machine::{function_block_types, light_lift, services_of_0_0_5};
++use std::error::Error;
++use std::path::PathBuf;
++use std::time::{SystemTime, UNIX_EPOCH};
++
++#[derive(Parser)]
++struct RecordingArguments {
++    #[command(flatten)]
++    server: Arguments,
++
++    /// The directory the recording is written in. Each start makes a new file, with a copy of
++    /// the machine file beside it.
++    #[arg(long, value_name = "DIRECTORY")]
++    record_in: PathBuf,
++}
++
++fn main() -> Result<(), Box<dyn Error>> {
++    let RecordingArguments { server, record_in } = RecordingArguments::parse();
++    let started_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
++    let path = record_in.join(format!("drives-{started_at}.txt"));
++    let problem = |error: std::io::Error| format!("{}: {error}", path.display());
++    let (recording, _writer) = DriverRecording::start(&path).map_err(problem)?;
++    std::fs::copy(&server.machine, path.with_extension("toml")).map_err(problem)?;
++    eprintln!("the drives are recorded in {}", path.display());
++
++    let file = Machine::load(&server.machine)?;
++    let families = families_recorded(&recording);
++    let mut config = file.config(&families);
++    file.function_blocks(&mut config, &function_block_types());
++    let abstractions = light_lift(&mut config, &file);
++    let simulated = SimulatedRing::of_the_file(&families);
++    let services_of_0_0_5 = |clients: &Clients| services_of_0_0_5(clients, &file);
++    Ok(run(config, &file, &server, abstractions, services_of_0_0_5, simulated)?)
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/driver_calls.rs recorder/crates/ethercat-bus-recorder/src/driver_calls.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/driver_calls.rs	1970-01-01 01:00:00.000000000 +0100
++++ recorder/crates/ethercat-bus-recorder/src/driver_calls.rs	2026-12-30 14:13:08.997382164 +0100
+@@ -0,0 +1,198 @@
++//! What a device's driver is called with, and the text of it: one line per call.
++//!
++//! The words of a line are parted by single spaces: the driver, the call, what it was given and,
++//! after `->`, what came of it. Bytes are hex in the order they travel, `-` for none.
++
++use ethercat_port::{AxisCommand, Direction, Reason, Value};
++use ethercat_realtime::{BusError, Local, MailboxError, Moment, MoveRates, SdoError};
++use std::fmt::{self, Write};
++
++/// The most bytes of a process image or an SDO's answer that one call holds without allocating.
++const BYTES: usize = 64;
++
++#[derive(Debug, Clone, Copy)]
++pub struct Bytes {
++    len: u8,
++    bytes: [u8; BYTES],
++}
++
++impl Bytes {
++    /// `None` for more than a call holds.
++    pub fn of(from: &[u8]) -> Option<Bytes> {
++        let mut bytes = [0; BYTES];
++        bytes.get_mut(..from.len())?.copy_from_slice(from);
++        Some(Bytes { len: from.len() as u8, bytes })
++    }
++}
++
++/// One call. Those of a set-up of the ring allocate, those of a period do not.
++#[derive(Debug, Clone)]
++pub enum Call {
++    /// The set-up of the ring got to this moment. At [`Moment::PreOp`] the driver is a new copy.
++    Startup(Moment),
++    /// What the driver asked for during the set-up, up to `StartupEnds`.
++    ImageSizes(usize, usize),
++    SdoRead { index: u16, sub: u8, answer: Result<Vec<u8>, MailboxError> },
++    SdoWrite { index: u16, sub: u8, data: Vec<u8>, answer: Result<(), MailboxError> },
++    RegisterWrite { address: u16, data: Vec<u8>, answer: Result<(), BusError> },
++    StartupEnds(Result<(), String>),
++    Decode { period: u64, inputs: Bytes },
++    SdoDone { period: u64, index: u16, sub: u8, answer: Result<Bytes, SdoError> },
++    Apply {
++        period: u64,
++        target: Local,
++        value: Value,
++        rates: Option<MoveRates>,
++        answer: Result<(), Reason>,
++    },
++    /// Ends the driver's part of a period.
++    Encode(Bytes),
++}
++
++pub fn hex(bytes: &[u8]) -> String {
++    if bytes.is_empty() {
++        return "-".into();
++    }
++    bytes.iter().fold(String::new(), |mut hex, byte| {
++        let _ = write!(hex, "{byte:02x}");
++        hex
++    })
++}
++
++pub fn bytes_of(hex: &str) -> Option<Vec<u8>> {
++    if hex == "-" {
++        return Some(Vec::new());
++    }
++    if !hex.is_ascii() || hex.len() % 2 != 0 {
++        return None;
++    }
++    (0..hex.len()).step_by(2).map(|at| u8::from_str_radix(&hex[at..at + 2], 16).ok()).collect()
++}
++
++/// What came of a call as one text without line breaks.
++pub fn answer<T: fmt::Debug, E: fmt::Debug>(answer: &Result<T, E>) -> String {
++    match answer {
++        Ok(_) => "ok".into(),
++        Err(error) => format!("{error:?}"),
++    }
++}
++
++/// A command as the words of a line. `None` for a value no command has.
++pub fn command(value: &Value) -> Option<String> {
++    let direction = |direction: &Option<Direction>| match direction {
++        None => "any",
++        Some(Direction::Shortest) => "shortest",
++        Some(Direction::Positive) => "positive",
++        Some(Direction::Negative) => "negative",
++    };
++    Some(match value {
++        Value::Digital(level) => format!("digital {level}"),
++        Value::Number(number) => format!("number {number}"),
++        Value::Decimal(Some(amount)) => format!("decimal {amount:?}"),
++        Value::AxisCommand(command) => match command {
++            AxisCommand::Enable => "enable".into(),
++            AxisCommand::Disable => "disable".into(),
++            AxisCommand::Home => "home".into(),
++            AxisCommand::MoveTo { position, direction: way } => {
++                format!("move-to {position:?} {}", direction(way))
++            }
++            AxisCommand::MoveBy { distance } => format!("move-by {distance:?}"),
++            AxisCommand::Speed { speed } => format!("speed {speed:?}"),
++            AxisCommand::Torque { torque } => format!("torque {torque:?}"),
++            AxisCommand::Stop => "stop".into(),
++            AxisCommand::Hold => "hold".into(),
++            AxisCommand::Resume => "resume".into(),
++            AxisCommand::ResetFault => "reset-fault".into(),
++        },
++        _ => return None,
++    })
++}
++
++/// The command [`command`] made these words of.
++pub fn command_of(words: &[&str]) -> Option<Value> {
++    let amount = |word: &str| word.parse().ok();
++    let axis = |command| Some(Value::AxisCommand(command));
++    match *words {
++        ["digital", level] => Some(Value::Digital(level.parse().ok()?)),
++        ["number", number] => Some(Value::Number(number.parse().ok()?)),
++        ["decimal", decimal] => Some(Value::Decimal(Some(amount(decimal)?))),
++        ["enable"] => axis(AxisCommand::Enable),
++        ["disable"] => axis(AxisCommand::Disable),
++        ["home"] => axis(AxisCommand::Home),
++        ["move-to", position, way] => axis(AxisCommand::MoveTo {
++            position: amount(position)?,
++            direction: match way {
++                "any" => None,
++                "shortest" => Some(Direction::Shortest),
++                "positive" => Some(Direction::Positive),
++                "negative" => Some(Direction::Negative),
++                _ => return None,
++            },
++        }),
++        ["move-by", distance] => axis(AxisCommand::MoveBy { distance: amount(distance)? }),
++        ["speed", speed] => axis(AxisCommand::Speed { speed: amount(speed)? }),
++        ["torque", torque] => axis(AxisCommand::Torque { torque: amount(torque)? }),
++        ["stop"] => axis(AxisCommand::Stop),
++        ["hold"] => axis(AxisCommand::Hold),
++        ["resume"] => axis(AxisCommand::Resume),
++        ["reset-fault"] => axis(AxisCommand::ResetFault),
++        _ => None,
++    }
++}
++
++impl fmt::Display for Bytes {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str(&hex(&self.bytes[..usize::from(self.len)]))
++    }
++}
++
++impl fmt::Display for Call {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        match self {
++            Call::Startup(moment) => write!(f, "startup {moment:?}"),
++            Call::ImageSizes(inputs, outputs) => write!(f, "image-sizes -> {inputs} {outputs}"),
++            Call::SdoRead { index, sub, answer } => {
++                write!(f, "sdo-read {index:04x} {sub:02x} -> ")?;
++                match answer {
++                    Ok(bytes) => write!(f, "ok {}", hex(bytes)),
++                    Err(MailboxError::Abort(code)) => write!(f, "abort {code:08x}"),
++                    Err(error) => write!(f, "{error:?}"),
++                }
++            }
++            Call::SdoWrite { index, sub, data, answer: came } => {
++                write!(f, "sdo-write {index:04x} {sub:02x} {} -> ", hex(data))?;
++                match came {
++                    Err(MailboxError::Abort(code)) => write!(f, "abort {code:08x}"),
++                    came => f.write_str(&answer(came)),
++                }
++            }
++            Call::RegisterWrite { address, data, answer: came } => {
++                write!(f, "register-write {address:04x} {} -> {}", hex(data), answer(came))
++            }
++            Call::StartupEnds(came) => write!(f, "startup-ends -> {}", answer(came)),
++            Call::Decode { period, inputs } => write!(f, "decode {period} {inputs}"),
++            Call::SdoDone { period, index, sub, answer } => {
++                write!(f, "sdo-done {period} {index:04x} {sub:02x} -> ")?;
++                match answer {
++                    Ok(bytes) => write!(f, "ok {bytes}"),
++                    Err(SdoError::Abort(code)) => write!(f, "abort {code:08x}"),
++                    Err(SdoError::TooLong) => f.write_str("too-long"),
++                    Err(SdoError::Bus) => f.write_str("bus"),
++                }
++            }
++            Call::Apply { period, target, value, rates, answer: came } => {
++                write!(f, "apply {period} {target} ")?;
++                match rates {
++                    Some(rates) => write!(f, "{} {} ", rates.speed, rates.acceleration)?,
++                    None => f.write_str("- - ")?,
++                }
++                match command(value) {
++                    Some(words) => f.write_str(&words)?,
++                    None => write!(f, "{value:?}")?,
++                }
++                write!(f, " -> {}", answer(came))
++            }
++            Call::Encode(outputs) => write!(f, "encode {outputs}"),
++        }
++    }
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/driver_recording.rs recorder/crates/ethercat-bus-recorder/src/driver_recording.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/driver_recording.rs	1970-01-01 01:00:00.000000000 +0100
++++ recorder/crates/ethercat-bus-recorder/src/driver_recording.rs	2026-12-30 14:14:08.205532976 +0100
+@@ -0,0 +1,313 @@
++//! Records a driver's calls while the server runs on the ring: [`Recorded`] wraps the factory of
++//! a device family, and each of its drivers passes every call on and keeps it. The driver, the
++//! ring and the cycle get what they get without it.
++//!
++//! In a period a call is copied into a queue that was allocated at the start; a thread of its own
++//! writes the file. A call the queue has no room for is left out, and the file says how many are.
++
++use crate::driver_calls::{Bytes, Call};
++use ethercat_port::{Reason, Value};
++use ethercat_realtime::{
++    Binder, BusError, Capabilities, Device, DeviceIo, Factory, Identity, Local, MailboxError,
++    Moment, SdoError, SimDevice, SimulatedFamily, Startup, TargetSetup,
++};
++use std::fs::File;
++use std::io::{self, BufWriter, Write};
++use std::path::Path;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex, PoisonError};
++use std::thread::JoinHandle;
++use std::time::Duration;
++
++/// Calls a driver's queue holds: a drive has two or three in a period.
++const QUEUE: usize = 8192;
++/// How often what is queued goes to the file. What was not written is lost with a killed server.
++const WRITTEN_EVERY: Duration = Duration::from_millis(100);
++
++/// One recording, of every driver whose factory is wrapped for it.
++#[derive(Clone)]
++pub struct DriverRecording {
++    drivers: Arc<Mutex<Vec<QueuedCalls>>>,
++}
++
++/// What one driver's calls wait in for the writing thread.
++struct QueuedCalls {
++    /// The driver as the file names it.
++    name: String,
++    model: String,
++    calls: rtrb::Consumer<Call>,
++    left_out: Arc<AtomicU64>,
++    left_out_written: u64,
++}
++
++/// The thread that writes the recording. Dropped, it writes what is queued and ends.
++pub struct RecordingWriter {
++    ends: Arc<AtomicBool>,
++    thread: Option<JoinHandle<()>>,
++}
++
++impl DriverRecording {
++    /// Starts a recording in a new file. A file that is there already is an error.
++    pub fn start(path: &Path) -> io::Result<(DriverRecording, RecordingWriter)> {
++        let mut file = BufWriter::new(File::create_new(path)?);
++        let recording = DriverRecording { drivers: Arc::default() };
++        let ends = Arc::new(AtomicBool::new(false));
++        let (drivers, asked_to_end) = (recording.drivers.clone(), ends.clone());
++        let write = move || {
++            let mut writes = true;
++            loop {
++                let last = asked_to_end.load(Ordering::Acquire);
++                let mut drivers = drivers.lock().unwrap_or_else(PoisonError::into_inner);
++                // The queues are emptied also when nothing can be written any more.
++                for driver in drivers.iter_mut() {
++                    if let Err(error) = driver.write(&mut file, writes) {
++                        tracing::error!("the recording of the drives ends here: {error}");
++                        writes = false;
++                    }
++                }
++                drop(drivers);
++                if writes && let Err(error) = file.flush() {
++                    tracing::error!("the recording of the drives ends here: {error}");
++                    writes = false;
++                }
++                if last {
++                    return;
++                }
++                std::thread::park_timeout(WRITTEN_EVERY);
++            }
++        };
++        let thread = std::thread::Builder::new().name("drive recording".into()).spawn(write)?;
++        Ok((recording, RecordingWriter { ends, thread: Some(thread) }))
++    }
++
++    /// The end a new driver of `model` puts its calls in.
++    fn of_a_driver(&self, model: &str) -> CallQueue {
++        let mut drivers = self.drivers.lock().unwrap_or_else(PoisonError::into_inner);
++        let before = drivers.iter().filter(|driver| driver.model == model).count();
++        let (calls_in, calls) = rtrb::RingBuffer::new(QUEUE);
++        let left_out = Arc::new(AtomicU64::new(0));
++        drivers.push(QueuedCalls {
++            name: driver_name(model, before),
++            model: model.to_owned(),
++            calls,
++            left_out: left_out.clone(),
++            left_out_written: 0,
++        });
++        CallQueue { calls: Arc::new(Mutex::new(calls_in)), left_out }
++    }
++}
++
++/// How a recording names the driver of the `nth` device of a model, in ring order.
++pub fn driver_name(model: &str, nth: usize) -> String {
++    format!("{model}#{nth}")
++}
++
++impl QueuedCalls {
++    fn write(&mut self, file: &mut impl Write, writes: bool) -> io::Result<()> {
++        while let Ok(call) = self.calls.pop() {
++            if writes {
++                writeln!(file, "{} {call}", self.name)?;
++            }
++        }
++        let left_out = self.left_out.load(Ordering::Relaxed);
++        let new = left_out - std::mem::replace(&mut self.left_out_written, left_out);
++        if writes && new > 0 {
++            writeln!(file, "{} left-out {new}", self.name)?;
++        }
++        Ok(())
++    }
++}
++
++impl Drop for RecordingWriter {
++    fn drop(&mut self) {
++        self.ends.store(true, Ordering::Release);
++        if let Some(thread) = self.thread.take() {
++            thread.thread().unpark();
++            let _ = thread.join();
++        }
++    }
++}
++
++/// A driver's end of its queue. The copies of the driver share it; one of them is called at a
++/// time.
++#[derive(Clone)]
++struct CallQueue {
++    calls: Arc<Mutex<rtrb::Producer<Call>>>,
++    left_out: Arc<AtomicU64>,
++}
++
++impl CallQueue {
++    /// Never waits. `None` is a call with more bytes than one holds.
++    fn put(&self, call: Option<Call>) {
++        let put = call.and_then(|call| self.calls.try_lock().ok()?.push(call).ok());
++        if put.is_none() {
++            self.left_out.fetch_add(1, Ordering::Relaxed);
++        }
++    }
++}
++
++/// A device family whose drivers' calls are recorded.
++#[derive(Clone)]
++pub struct Recorded<F> {
++    family: F,
++    recording: DriverRecording,
++}
++
++impl<F> Recorded<F> {
++    pub fn new(family: F, recording: &DriverRecording) -> Recorded<F> {
++        Recorded { family, recording: recording.clone() }
++    }
++}
++
++impl<F: Factory> Factory for Recorded<F> {
++    type Config = F::Config;
++    type Wiring = F::Wiring;
++
++    fn models(&self) -> Vec<&'static str> {
++        self.family.models()
++    }
++
++    fn is(&self, model: &str, found: &Identity) -> bool {
++        self.family.is(model, found)
++    }
++
++    fn bind(
++        &self,
++        model: &str,
++        config: F::Config,
++        binder: &mut Binder<F::Wiring>,
++    ) -> Result<Box<dyn Device>, String> {
++        let driver = self.family.bind(model, config, binder)?;
++        Ok(Box::new(RecordedDriver { driver, calls: self.recording.of_a_driver(model) }))
++    }
++}
++
++impl<F: SimulatedFamily> SimulatedFamily for Recorded<F> {
++    fn simulated(&self, model: &str, config: &F::Config) -> Result<Box<dyn SimDevice>, String> {
++        self.family.simulated(model, config)
++    }
++}
++
++#[derive(Clone)]
++struct RecordedDriver {
++    driver: Box<dyn Device>,
++    calls: CallQueue,
++}
++
++impl Device for RecordedDriver {
++    fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
++        self.calls.put(Some(Call::Startup(moment)));
++        let mut bus = RecordedStartup { bus, calls: &self.calls };
++        let answer = self.driver.startup(moment, &mut bus);
++        self.calls.put(Some(Call::StartupEnds(answer.clone())));
++        answer
++    }
++
++    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
++        self.driver.configure(target, setup)
++    }
++
++    fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo) {
++        let period = io.period();
++        self.calls.put(Bytes::of(inputs).map(|inputs| Call::Decode { period, inputs }));
++        self.driver.decode(inputs, io);
++    }
++
++    fn sdo_done(
++        &mut self,
++        index: u16,
++        sub: u8,
++        answer: Result<&[u8], SdoError>,
++        io: &mut DeviceIo,
++    ) {
++        let period = io.period();
++        let kept = match answer {
++            Ok(bytes) => Bytes::of(bytes).map(Ok),
++            Err(error) => Some(Err(error)),
++        };
++        self.calls.put(kept.map(|answer| Call::SdoDone { period, index, sub, answer }));
++        self.driver.sdo_done(index, sub, answer, io);
++    }
++
++    fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
++        let (period, rates) = (io.period(), io.move_rates());
++        let answer = self.driver.apply(target, value, io);
++        self.calls.put(Some(Call::Apply { period, target, value, rates, answer }));
++        answer
++    }
++
++    fn accepts_without_exchange(&self, target: Local, value: &Value) -> bool {
++        self.driver.accepts_without_exchange(target, value)
++    }
++
++    fn encode(&mut self, outputs: &mut [u8]) {
++        self.driver.encode(outputs);
++        self.calls.put(Bytes::of(outputs).map(Call::Encode));
++    }
++}
++
++struct RecordedStartup<'a> {
++    bus: &'a mut dyn Startup,
++    calls: &'a CallQueue,
++}
++
++impl Startup for RecordedStartup<'_> {
++    fn log(&mut self, level: tracing::Level, line: std::fmt::Arguments) {
++        self.bus.log(level, line);
++    }
++
++    fn identity(&self) -> &Identity {
++        self.bus.identity()
++    }
++
++    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
++        let answer = self.bus.sdo_read(index, sub);
++        self.calls.put(Some(Call::SdoRead { index, sub, answer: answer.clone() }));
++        answer
++    }
++
++    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
++        let answer = self.bus.sdo_write(index, sub, data);
++        let data = data.to_vec();
++        self.calls.put(Some(Call::SdoWrite { index, sub, data, answer: answer.clone() }));
++        answer
++    }
++
++    fn register_write(&mut self, address: u16, data: &[u8]) -> Result<(), BusError> {
++        let answer = self.bus.register_write(address, data);
++        let data = data.to_vec();
++        self.calls.put(Some(Call::RegisterWrite { address, data, answer: answer.clone() }));
++        answer
++    }
++
++    fn image_sizes(&self) -> (usize, usize) {
++        let (inputs, outputs) = self.bus.image_sizes();
++        self.calls.put(Some(Call::ImageSizes(inputs, outputs)));
++        (inputs, outputs)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn calls_the_queue_has_no_room_for_are_counted_in_the_file() {
++        let path = std::env::temp_dir().join(format!("drives-{}.txt", std::process::id()));
++        let (recording, writer) = DriverRecording::start(&path).unwrap();
++        let calls = recording.of_a_driver("model");
++        let too_many = 5;
++        {
++            // The writing thread empties no queue meanwhile.
++            let _held = recording.drivers.lock().unwrap();
++            for _ in 0..QUEUE + too_many {
++                calls.put(Bytes::of(&[1, 2]).map(Call::Encode));
++            }
++        }
++        drop(writer);
++        let text = std::fs::read_to_string(&path).unwrap();
++        std::fs::remove_file(&path).unwrap();
++        assert_eq!(text.lines().count(), QUEUE + 1);
++        assert_eq!(text.lines().last(), Some(&*format!("model#0 left-out {too_many}")));
++    }
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/lib.rs recorder/crates/ethercat-bus-recorder/src/lib.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/lib.rs	2026-12-22 15:00:05.325878307 +0100
++++ recorder/crates/ethercat-bus-recorder/src/lib.rs	2026-12-30 14:13:08.994736453 +0100
+@@ -1,14 +1,23 @@
+ //! A one-off tool, not part of the server: it records what the realtime part asks of a ring
+ //! and what the ring answers, and compares two such recordings. Its only hook into the realtime
+ //! part is the [`Bus`](ethercat_realtime::Bus) trait: [`Recording`] wraps any bus.
++//!
++//! Beside that it records what the drives' drivers are called with while the machine's server
++//! runs ([`DriverRecording`]), and gives such a recording to the drivers of another build
++//! ([`replay`]).
+ 
+ #![forbid(unsafe_code)]
+ 
+ mod compare;
++mod driver_calls;
++mod driver_recording;
+ pub mod polymx;
+ mod record;
+ mod recording;
++mod replay;
+ 
+ pub use compare::{Comparison, Difference, Kind, Side, compare};
++pub use driver_recording::{DriverRecording, Recorded, RecordingWriter};
+ pub use record::{Call, ParseError, Record, Step, Trace};
+ pub use recording::{Recording, RecordingMailbox, TraceHandle, Until};
++pub use replay::{Otherwise, Replayed, replay};
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/main.rs recorder/crates/ethercat-bus-recorder/src/main.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/main.rs	2026-12-28 11:50:23.902939998 +0100
++++ recorder/crates/ethercat-bus-recorder/src/main.rs	2026-12-30 14:13:08.994964725 +0100
+@@ -1,9 +1,11 @@
+ //! `record` starts the PolyMX machine through the recording wrapper and writes what was
+-//! recorded; `compare` compares two such files. See the README.
++//! recorded; `compare` compares two such files; `replay` gives what `polymx-server-recording`
++//! recorded to this build's drivers. See the README.
+ 
+ #![forbid(unsafe_code)]
+ 
+-use ethercat_bus_recorder::{Recording, Trace, Until, compare, polymx};
++use ethercat_bus_recorder::{Recording, Trace, Until, compare, polymx, replay};
++use ethercat_machine_file::Machine;
+ use ethercat_realtime::{Bus, Config, RealtimeConfig, SimBus, start};
+ use polymx_machine::families;
+ use std::path::{Path, PathBuf};
+@@ -13,7 +15,8 @@
+ usage:
+   ethercat-bus-recorder record (--sim | --interface <name>) [--until pre-op|op] [--periods <n>]
+                                --out <file> <machine.toml> <axis.toml> <light-lift.toml>
+-  ethercat-bus-recorder compare <a> <b>";
++  ethercat-bus-recorder compare <a> <b>
++  ethercat-bus-recorder replay <recording of the drives> <its machine.toml> <out>";
+ 
+ /// The exit code when the recordings differ, or when a start didn't end as asked.
+ const DIFFERENT: u8 = 1;
+@@ -25,6 +28,9 @@
+     let done = match arguments.split_first() {
+         Some((command, rest)) if command == "record" => record(rest),
+         Some((command, [a, b])) if command == "compare" => compare_files(a.as_ref(), b.as_ref()),
++        Some((command, [recording, machine, out])) if command == "replay" => {
++            replay_file(recording.as_ref(), machine.as_ref(), out.as_ref())
++        }
+         _ => Err(USAGE.into()),
+     };
+     done.unwrap_or_else(|problem| {
+@@ -182,4 +188,18 @@
+         true => ExitCode::SUCCESS,
+         false => ExitCode::from(DIFFERENT),
+     })
++}
++
++/// Writes the recording as this build's drivers would have made it to `out`.
++fn replay_file(recording: &Path, machine: &Path, out: &Path) -> Result<ExitCode, String> {
++    let problem = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
++    let text = std::fs::read_to_string(recording).map_err(|error| problem(recording, error))?;
++    let file = Machine::load(machine).map_err(|error| error.to_string())?;
++    let replayed = replay(&text, &file, file.config(&families()))?;
++    std::fs::write(out, &replayed.text).map_err(|error| problem(out, error))?;
++    print!("{replayed}");
++    Ok(match replayed.otherwise.is_empty() {
++        true => ExitCode::SUCCESS,
++        false => ExitCode::from(DIFFERENT),
++    })
+ }
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/polymx.rs recorder/crates/ethercat-bus-recorder/src/polymx.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/polymx.rs	2026-12-24 20:45:18.558031385 +0100
++++ recorder/crates/ethercat-bus-recorder/src/polymx.rs	2026-12-30 14:13:08.994848062 +0100
+@@ -1,6 +1,11 @@
+ //! The machine the tool records: the PolyMX machine of `polymx-machine`.
+ 
+-use ethercat_machine_file::Machine;
++use crate::{DriverRecording, Recorded};
++use ethercat_devices_axis::ecomodul::EcomodulFactory;
++use ethercat_devices_axis::ix7nh::Ix7nhFactory;
++use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
++use ethercat_devices_iolink::{Ilr1040, Ilr1040ByProfile};
++use ethercat_machine_file::{Families, Machine};
+ use ethercat_realtime::Config;
+ use polymx_machine::{PERIOD_US, families, function_block_types, translate};
+ use std::path::Path;
+@@ -17,3 +22,14 @@
+     machine.function_blocks(&mut config, &function_block_types());
+     Ok((config, machine))
+ }
++
++/// The device models of `polymx_machine::families`, with the calls of the drives' drivers
++/// recorded. The server refuses a machine file with a model that is missing here.
++pub fn families_recorded(recording: &DriverRecording) -> Families {
++    Families::new()
++        .family(Terminals)
++        .family(Ek1960Factory)
++        .family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(Ilr1040ByProfile))
++        .family(Recorded::new(EcomodulFactory, recording))
++        .family(Recorded::new(Ix7nhFactory, recording))
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/src/replay.rs recorder/crates/ethercat-bus-recorder/src/replay.rs
+--- recorder.base/crates/ethercat-bus-recorder/src/replay.rs	1970-01-01 01:00:00.000000000 +0100
++++ recorder/crates/ethercat-bus-recorder/src/replay.rs	2026-12-30 14:14:08.205300971 +0100
+@@ -0,0 +1,289 @@
++//! Gives a recording's calls to the drivers of this build, without a ring, and compares what they
++//! answer and send with what the recorded ones did.
++//!
++//! The drives' answers are the recorded ones whatever the driver sends: past a difference the
++//! recording no longer tells how the drive would have gone on.
++
++use crate::driver_calls::{answer, bytes_of, command_of, hex};
++use crate::driver_recording::driver_name;
++use ethercat_machine_file::Machine;
++use ethercat_realtime::{
++    BusError, Config, DriversAlone, Identity, MailboxError, Moment, MoveRates, SdoError, Startup,
++    drivers_alone,
++};
++use std::collections::BTreeMap;
++use std::fmt;
++
++/// What the replayed drivers did otherwise.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct Otherwise {
++    /// The line of the recording.
++    pub line: usize,
++    pub driver: String,
++    /// The period it was in; `None` in a set-up of the ring.
++    pub period: Option<u64>,
++    pub recorded: String,
++    pub replayed: String,
++}
++
++#[derive(Debug, Default)]
++pub struct Replayed {
++    /// The process images compared, per driver.
++    pub sent: BTreeMap<String, usize>,
++    /// The commands given, per driver and by name.
++    pub commands: BTreeMap<String, BTreeMap<String, usize>>,
++    pub otherwise: Vec<Otherwise>,
++    /// Calls the recording says it lacks.
++    pub left_out: u64,
++    /// The recording with what the replayed drivers sent.
++    pub text: String,
++}
++
++/// One driver of the recording.
++struct Driver {
++    position: u16,
++    /// What the ring granted, as the driver last asked for it.
++    image_sizes: (usize, usize),
++    outputs: Vec<u8>,
++    period: Option<u64>,
++}
++
++/// What a recorded call of a set-up is answered with: the drive's own answer, by what was asked.
++struct RecordedAnswers<'a> {
++    identity: Identity,
++    image_sizes: (usize, usize),
++    /// Every recorded call as asked, with its answer, in order. A call is taken once.
++    calls: Vec<(String, &'a str)>,
++    /// What the driver asked that the recorded one did not.
++    not_recorded: Vec<String>,
++}
++
++impl RecordedAnswers<'_> {
++    fn none_yet() -> Self {
++        RecordedAnswers {
++            identity: Identity { name: String::new(), vendor: 0, product: 0, revision: 0 },
++            image_sizes: (0, 0),
++            calls: Vec::new(),
++            not_recorded: Vec::new(),
++        }
++    }
++
++    fn take(&mut self, asked: String) -> Option<String> {
++        let found = self.calls.iter().position(|(call, _)| *call == asked);
++        match found {
++            Some(at) => Some(self.calls.remove(at).1.to_owned()),
++            None => {
++                self.not_recorded.push(asked);
++                None
++            }
++        }
++    }
++}
++
++/// The error a mailbox transfer was recorded with.
++fn mailbox_error(answer: &str) -> MailboxError {
++    let abort = answer.strip_prefix("abort ").and_then(|code| u32::from_str_radix(code, 16).ok());
++    abort.map_or_else(|| MailboxError::Bus(answer.to_owned()), MailboxError::Abort)
++}
++
++impl Startup for RecordedAnswers<'_> {
++    fn log(&mut self, _: tracing::Level, _: fmt::Arguments) {}
++
++    /// Not recorded: the drives' drivers do not ask for it.
++    fn identity(&self) -> &Identity {
++        &self.identity
++    }
++
++    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
++        let answer = self
++            .take(format!("sdo-read {index:04x} {sub:02x}"))
++            .ok_or_else(|| MailboxError::Bus("not in the recording".into()))?;
++        let bytes = answer.strip_prefix("ok ").and_then(bytes_of);
++        bytes.ok_or_else(|| mailbox_error(&answer))
++    }
++
++    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
++        match self.take(format!("sdo-write {index:04x} {sub:02x} {}", hex(data))) {
++            Some(answer) if answer != "ok" => Err(mailbox_error(&answer)),
++            _ => Ok(()),
++        }
++    }
++
++    fn register_write(&mut self, address: u16, data: &[u8]) -> Result<(), BusError> {
++        match self.take(format!("register-write {address:04x} {}", hex(data))) {
++            Some(answer) if answer != "ok" => Err(BusError(answer)),
++            _ => Ok(()),
++        }
++    }
++
++    fn image_sizes(&self) -> (usize, usize) {
++        self.image_sizes
++    }
++}
++
++/// Replays `recording` with the drivers of `config`, which is made of `file`.
++pub fn replay(recording: &str, file: &Machine, config: Config) -> Result<Replayed, String> {
++    let mut drivers = drivers_alone(config).map_err(|error| error.to_string())?;
++    let mut of_the_recording: BTreeMap<String, Driver> = BTreeMap::new();
++    let mut before: BTreeMap<&str, usize> = BTreeMap::new();
++    for device in &file.devices {
++        let nth = before.entry(&device.model).or_default();
++        let driver = Driver { position: device.position, image_sizes: (0, 0), outputs: Vec::new(), period: None };
++        of_the_recording.insert(driver_name(&device.model, *nth), driver);
++        *nth += 1;
++    }
++    let mut replayed = Replayed::default();
++    // A killed server may have left half a line.
++    let whole = recording.rfind('\n').map_or("", |end| &recording[..=end]);
++    let mut lines = whole.lines().enumerate().map(|(at, line)| (at + 1, line));
++    // Per driver, the set-up whose calls are being read.
++    let mut set_ups: BTreeMap<String, (Moment, RecordedAnswers)> = BTreeMap::new();
++    while let Some((number, line)) = lines.next() {
++        let unreadable = || format!("line {number} can't be read: {line}");
++        let (name, call) = line.split_once(' ').ok_or_else(unreadable)?;
++        let driver = of_the_recording
++            .get_mut(name)
++            .ok_or_else(|| format!("line {number}: the machine file has no {name}"))?;
++        let read = Line { number, name, call };
++        let said = read.replay(driver, &mut drivers, &mut set_ups, &mut replayed);
++        let said = said.ok_or_else(unreadable)?;
++        replayed.text.push_str(&format!("{name} {said}\n"));
++    }
++    Ok(replayed)
++}
++
++struct Line<'a> {
++    number: usize,
++    name: &'a str,
++    call: &'a str,
++}
++
++impl<'a> Line<'a> {
++    /// The line with what the replayed driver answered; `None` where it can't be read.
++    fn replay(
++        &self,
++        driver: &mut Driver,
++        drivers: &mut DriversAlone,
++        set_ups: &mut BTreeMap<String, (Moment, RecordedAnswers<'a>)>,
++        replayed: &mut Replayed,
++    ) -> Option<String> {
++        let (asked, recorded) = match self.call.split_once(" -> ") {
++            Some((asked, recorded)) => (asked, recorded),
++            None => (self.call, ""),
++        };
++        let words: Vec<&str> = asked.split(' ').collect();
++        let mut compare = |period, recorded: &str, now: &str| {
++            if recorded != now {
++                replayed.otherwise.push(Otherwise {
++                    line: self.number,
++                    driver: self.name.to_owned(),
++                    period,
++                    recorded: recorded.to_owned(),
++                    replayed: now.to_owned(),
++                });
++            }
++        };
++        match words[..] {
++            ["startup", moment] => {
++                let moments = [Moment::PreOp, Moment::BeforeSafeOp, Moment::Op];
++                let moment = moments.into_iter().find(|known| format!("{known:?}") == moment)?;
++                if moment == Moment::PreOp {
++                    drivers.set_up_anew(driver.position);
++                    driver.outputs.clear();
++                }
++                driver.period = None;
++                set_ups.insert(self.name.to_owned(), (moment, RecordedAnswers::none_yet()));
++            }
++            ["image-sizes"] => {
++                let (inputs, outputs) = recorded.split_once(' ')?;
++                driver.image_sizes = (inputs.parse().ok()?, outputs.parse().ok()?);
++            }
++            ["sdo-read" | "sdo-write" | "register-write", ..] => {
++                set_ups.get_mut(self.name)?.1.calls.push((asked.to_owned(), recorded));
++            }
++            ["startup-ends"] => {
++                let (moment, mut answers) = set_ups.remove(self.name)?;
++                answers.image_sizes = driver.image_sizes;
++                let now = answer(&drivers.startup(driver.position, moment, &mut answers));
++                compare(None, recorded, &now);
++                for (asked, _) in &answers.calls {
++                    compare(None, asked, "not asked");
++                }
++                for asked in &answers.not_recorded {
++                    compare(None, "not asked", asked);
++                }
++                return Some(format!("startup-ends -> {now}"));
++            }
++            ["decode", period, inputs] => {
++                let period = period.parse().ok()?;
++                driver.period = Some(period);
++                drivers.decode(driver.position, period, &bytes_of(inputs)?);
++            }
++            ["sdo-done", period, index, sub] => {
++                let bytes = recorded.strip_prefix("ok ").and_then(bytes_of);
++                let came = match (&bytes, recorded) {
++                    (Some(bytes), _) => Ok(&bytes[..]),
++                    (None, "too-long") => Err(SdoError::TooLong),
++                    (None, "bus") => Err(SdoError::Bus),
++                    (None, abort) => {
++                        let code = u32::from_str_radix(abort.strip_prefix("abort ")?, 16);
++                        Err(SdoError::Abort(code.ok()?))
++                    }
++                };
++                let index = u16::from_str_radix(index, 16).ok()?;
++                let sub = u8::from_str_radix(sub, 16).ok()?;
++                drivers.sdo_done(driver.position, period.parse().ok()?, index, sub, came);
++            }
++            ["apply", period, target, speed, acceleration, ref command @ ..] => {
++                let period = period.parse().ok()?;
++                driver.period = Some(period);
++                let rates = match (speed, acceleration) {
++                    ("-", "-") => None,
++                    (speed, acceleration) => Some(MoveRates {
++                        speed: speed.parse().ok()?,
++                        acceleration: acceleration.parse().ok()?,
++                    }),
++                };
++                let (target, value) = (target.parse().ok()?, command_of(command)?);
++                let now = answer(&drivers.apply(driver.position, period, target, value, rates));
++                compare(Some(period), &format!("{asked} -> {recorded}"), &format!("{asked} -> {now}"));
++                let given = replayed.commands.entry(self.name.to_owned()).or_default();
++                *given.entry(command.first()?.to_string()).or_default() += 1;
++                return Some(format!("{asked} -> {now}"));
++            }
++            ["encode", outputs] => {
++                driver.outputs.resize(bytes_of(outputs)?.len(), 0);
++                drivers.encode(driver.position, &mut driver.outputs);
++                let now = hex(&driver.outputs);
++                compare(driver.period, outputs, &now);
++                *replayed.sent.entry(self.name.to_owned()).or_default() += 1;
++                return Some(format!("encode {now}"));
++            }
++            ["left-out", calls] => replayed.left_out += calls.parse::<u64>().ok()?,
++            _ => return None,
++        }
++        Some(self.call.to_owned())
++    }
++}
++
++/// How many differences a printed replay lists.
++const LISTED: usize = 40;
++
++impl fmt::Display for Replayed {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        for (driver, sent) in &self.sent {
++            write!(f, "{driver}: {sent} output images; commands:")?;
++            let given = self.commands.get(driver).into_iter().flatten();
++            given.into_iter().try_for_each(|(name, count)| write!(f, " {count} {name}"))?;
++            writeln!(f)?;
++        }
++        if self.left_out > 0 {
++            writeln!(f, "the recording lacks {} calls: the drivers may differ after them", self.left_out)?;
++        }
++        for Otherwise { line, driver, period, recorded, replayed } in self.otherwise.iter().take(LISTED) {
++            let period = period.map_or("set-up".to_owned(), |period| format!("period {period}"));
++            writeln!(f, "line {line}, {driver}, {period}\n  recorded: {recorded}\n  replayed: {replayed}")?;
++        }
++        writeln!(f, "{} difference(s)", self.otherwise.len())
++    }
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-bus-recorder/tests/drives.rs recorder/crates/ethercat-bus-recorder/tests/drives.rs
+--- recorder.base/crates/ethercat-bus-recorder/tests/drives.rs	1970-01-01 01:00:00.000000000 +0100
++++ recorder/crates/ethercat-bus-recorder/tests/drives.rs	2026-12-30 14:14:08.208835808 +0100
+@@ -0,0 +1,227 @@
++//! The recording of the drives' drivers and its replay, on the simulated ring of the PolyMX
++//! machine.
++
++use ethercat_bus_recorder::{DriverRecording, Replayed, polymx::families_recorded, replay};
++use ethercat_devices_axis::ix7nh::SimIx7nh;
++use ethercat_machine_file::{Families, Machine};
++use ethercat_port::axis_part::MOVE_SPEED;
++use ethercat_port::bus_target::IN_CONTROL;
++use ethercat_port::{AxisCommand, AxisState, Outcome, Value};
++use ethercat_testkit::{CountingAllocator, Rig};
++use polymx_machine::{CONFIG_OF_0_0_5, LIGHTS, PERIOD_US, SLED, families, function_block_types, translate};
++use std::io::{BufRead, BufReader};
++use std::path::PathBuf;
++use std::process::{Command, Stdio};
++
++#[global_allocator]
++static ALLOCATOR: CountingAllocator = CountingAllocator;
++
++/// The machine's file without its function blocks: they refuse moves until a client is there
++/// and the flipper is up.
++fn machine_file() -> String {
++    let read = |name: &str| std::fs::read_to_string(format!("{CONFIG_OF_0_0_5}/{name}")).unwrap();
++    let files = ["machine.toml", "axis.toml", "light-lift.toml"].map(read);
++    let translated = translate(&files[0], &files[1], &files[2], PERIOD_US).unwrap();
++    let mut file: toml::Table = translated.machine.parse().unwrap();
++    file.remove("function");
++    file.to_string()
++}
++
++/// An empty directory of one test.
++fn directory(test: &str) -> PathBuf {
++    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
++    let _ = std::fs::remove_dir_all(&path);
++    std::fs::create_dir(&path).unwrap();
++    path
++}
++
++fn started(file: &Machine, families: &Families) -> Rig {
++    let mut rig = Rig::new(file.config(families), families.simulated_ring(file).unwrap());
++    rig.steps(3);
++    rig
++}
++
++fn give(rig: &mut Rig, axis: &str, command: AxisCommand) {
++    let outcome = rig.command(axis, Value::AxisCommand(command));
++    assert_eq!(outcome, Some(Outcome::Applied), "{axis}: {command:?}");
++}
++
++fn until(rig: &mut Rig, axis: &str, state: AxisState) {
++    rig.step_until("the axis gets to the state", 2000, |rig| rig.axis(axis).state == state);
++}
++
++fn enabled_and_homed(rig: &mut Rig, axis: &str) {
++    give(rig, axis, AxisCommand::Enable);
++    rig.step_until("the axis is powered", 100, |rig| rig.axis(axis).state != AxisState::Disabled);
++    give(rig, axis, AxisCommand::Home);
++    until(rig, axis, AxisState::Idle);
++}
++
++fn move_to(position: i32) -> AxisCommand {
++    AxisCommand::MoveTo { position: position.into(), direction: None }
++}
++
++/// The drives at work: a move that is held and resumed, one that is replaced, one that is
++/// stopped, both lights, failed exchanges, and the sled's drive without its supply for a while.
++fn use_the_drives(rig: &mut Rig) {
++    enabled_and_homed(rig, SLED);
++    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Decimal(Some(200_000.0)));
++    give(rig, SLED, move_to(300_000));
++    rig.steps(30);
++    give(rig, SLED, AxisCommand::Hold);
++    rig.step_until("the sled stands held", 500, |rig| {
++        rig.axis(SLED).held && rig.axis(SLED).speed == 0
++    });
++    rig.steps(20);
++    give(rig, SLED, AxisCommand::Resume);
++    rig.steps(20);
++    give(rig, SLED, move_to(100_000));
++    until(rig, SLED, AxisState::Idle);
++    for light in LIGHTS {
++        enabled_and_homed(rig, light);
++        give(rig, light, move_to(10_000));
++        rig.steps(10);
++        give(rig, light, AxisCommand::Stop);
++        until(rig, light, AxisState::Idle);
++    }
++    rig.sim.set_failing(true);
++    rig.steps(5);
++    rig.sim.set_failing(false);
++    rig.steps(20);
++
++    let drive = rig.port.description.target(SLED).unwrap();
++    let drive = rig.port.description.targets[usize::from(drive)].device.unwrap();
++    rig.sim.lose_supply(drive);
++    rig.steps(100);
++    rig.sim.return_supply(drive);
++    rig.step_until("the machine is in control again", 1000, |rig| {
++        rig.reading(IN_CONTROL).value == Value::Digital(true)
++    });
++    enabled_and_homed(rig, SLED);
++    give(rig, SLED, move_to(50_000));
++    until(rig, SLED, AxisState::Idle);
++    give(rig, SLED, AxisCommand::Disable);
++    rig.steps(20);
++}
++
++fn recorded(test: &str, use_them: impl FnOnce(&mut Rig)) -> String {
++    let path = directory(test).join("drives.txt");
++    let (recording, writer) = DriverRecording::start(&path).unwrap();
++    let file = Machine::parse(&machine_file()).unwrap();
++    use_them(&mut started(&file, &families_recorded(&recording)));
++    drop(writer);
++    std::fs::read_to_string(path).unwrap()
++}
++
++fn replayed(recording: &str) -> Replayed {
++    let file = Machine::parse(&machine_file()).unwrap();
++    replay(recording, &file, file.config(&families())).unwrap()
++}
++
++#[test]
++fn the_same_drivers_send_in_a_replay_what_they_sent_on_the_ring() {
++    let recording = recorded("same", use_the_drives);
++    let replayed = replayed(&recording);
++    assert_eq!(replayed.otherwise, []);
++    assert_eq!(replayed.left_out, 0);
++    assert_eq!(replayed.text, recording);
++    let commands: Vec<_> = replayed.commands.values().flat_map(|given| given.keys()).collect();
++    for command in ["enable", "disable", "home", "move-to", "hold", "resume", "stop"] {
++        assert!(commands.iter().any(|given| *given == command), "{command}");
++    }
++    assert_eq!(replayed.sent.len(), 2);
++    let set_ups = recording.lines().filter(|line| line.ends_with(" startup PreOp"));
++    assert_eq!(set_ups.count(), 4);
++}
++
++/// The recording with the last line that has `call` altered.
++fn altered(recording: &str, call: &str, alter: impl Fn(&str) -> String) -> String {
++    let mut lines: Vec<String> = recording.lines().map(str::to_owned).collect();
++    let last = lines.iter().rposition(|line| line.contains(call)).unwrap();
++    lines[last] = alter(&lines[last]);
++    lines.join("\n") + "\n"
++}
++
++#[test]
++fn a_replay_reports_an_image_a_command_or_a_set_up_that_differs() {
++    let recording = recorded("differs", use_the_drives);
++    let image = altered(&recording, " encode ", |line| {
++        let (before, last) = line.split_at(line.len() - 2);
++        format!("{before}{:02x}", !u8::from_str_radix(last, 16).unwrap())
++    });
++    let refused = altered(&recording, " move-to ", |line| line.replace("-> ok", "-> OutOfRange"));
++    let written = altered(&recording, " sdo-write ", |line| line.replace("sdo-write ", "sdo-write f"));
++    assert_eq!(replayed(&image).otherwise.len(), 1);
++    assert_eq!(replayed(&refused).otherwise.len(), 1);
++    assert!(!replayed(&written).otherwise.is_empty());
++}
++
++#[test]
++fn a_replay_refuses_a_line_it_cannot_read() {
++    let recording = recorded("unreadable", |_| {});
++    let file = Machine::parse(&machine_file()).unwrap();
++    let broken = recording + "iX7NH#0 no-such-call\n";
++    assert!(replay(&broken, &file, file.config(&families())).is_err());
++}
++
++#[test]
++fn recording_allocates_nothing_in_a_period() {
++    recorded("allocations", |rig| {
++        enabled_and_homed(rig, SLED);
++        give(rig, SLED, move_to(300_000));
++        for _ in 0..50 {
++            assert_eq!(rig.step_counting_allocations(), 0);
++        }
++        rig.send(SLED, Value::AxisCommand(AxisCommand::Hold));
++        assert_eq!(rig.step_counting_allocations(), 0);
++    });
++}
++
++#[test]
++fn the_drives_behave_with_a_recording_as_without() {
++    let position = |rig: &mut Rig| {
++        enabled_and_homed(rig, SLED);
++        give(rig, SLED, move_to(300_000));
++        rig.steps(40);
++        let target = rig.port.description.target(SLED).unwrap();
++        let drive = rig.port.description.targets[usize::from(target)].device.unwrap();
++        rig.sim.with_device::<SimIx7nh, _>(drive, |drive| drive.position_uu())
++    };
++    let mut with = None;
++    recorded("with", |rig| with = Some(position(rig)));
++    let file = Machine::parse(&machine_file()).unwrap();
++    assert_eq!(with, Some(position(&mut started(&file, &families()))));
++}
++
++#[test]
++fn a_killed_recording_server_leaves_a_recording_that_can_be_replayed() {
++    let directory = directory("server");
++    let translated = {
++        let read = |name: &str| std::fs::read_to_string(format!("{CONFIG_OF_0_0_5}/{name}")).unwrap();
++        translate(&read("machine.toml"), &read("axis.toml"), &read("light-lift.toml"), PERIOD_US)
++    };
++    let machine = directory.join("machine.toml");
++    std::fs::write(&machine, translated.unwrap().machine).unwrap();
++    let mut server = Command::new(env!("CARGO_BIN_EXE_polymx-server-recording"))
++        .arg(&machine)
++        .args(["--sim", "--address", "127.0.0.1:0", "--record-in"])
++        .arg(&directory)
++        .stdout(Stdio::piped())
++        .stderr(Stdio::null())
++        .spawn()
++        .unwrap();
++    // The server prints its address once the ring is up.
++    BufReader::new(server.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
++    std::thread::sleep(std::time::Duration::from_millis(500));
++    server.kill().unwrap();
++    server.wait().unwrap();
++
++    let files = std::fs::read_dir(&directory).unwrap().map(|file| file.unwrap().path());
++    let recording = files.into_iter().find(|path| path.extension().is_some_and(|e| e == "txt")).unwrap();
++    let file = Machine::load(&recording.with_extension("toml")).unwrap();
++    let mut config = file.config(&families());
++    file.function_blocks(&mut config, &function_block_types());
++    let replayed = replay(&std::fs::read_to_string(&recording).unwrap(), &file, config).unwrap();
++    assert_eq!(replayed.otherwise, []);
++    assert!(replayed.sent.values().all(|sent| *sent > 10), "{:?}", replayed.sent);
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-realtime/src/lib.rs recorder/crates/ethercat-realtime/src/lib.rs
+--- recorder.base/crates/ethercat-realtime/src/lib.rs	2026-12-30 10:59:59.548097823 +0100
++++ recorder/crates/ethercat-realtime/src/lib.rs	2026-12-30 14:13:08.998759689 +0100
+@@ -57,4 +57,6 @@
+ pub use runtime::{CycleThread, RealtimeConfig, start};
+ pub use start::bind::{Binder, Entry, Signal};
+ pub use start::config::{AxisSetup, Config, DisableWhileMoving, Refusal};
++#[cfg(feature = "simulated-ring")]
++pub use start::drivers_alone::{DriversAlone, drivers_alone};
+ pub use start::{StartError, Started, build, check, described};
+diff -ruN --exclude target recorder.base/crates/ethercat-realtime/src/start/drivers_alone.rs recorder/crates/ethercat-realtime/src/start/drivers_alone.rs
+--- recorder.base/crates/ethercat-realtime/src/start/drivers_alone.rs	1970-01-01 01:00:00.000000000 +0100
++++ recorder/crates/ethercat-realtime/src/start/drivers_alone.rs	2026-12-30 14:13:08.997954562 +0100
+@@ -0,0 +1,123 @@
++//! A configuration's drivers without a ring and without a cycle: for a program that gives them
++//! calls it has from elsewhere, such as a recording.
++
++use super::{Checked, StartError, checked};
++use crate::cycle::io::Target;
++use crate::device::{Device, DeviceIo, DeviceSlot, Local, Moment, MoveRates, SdoAccess, Startup};
++use crate::runtime::device_mail::{DeviceMail, DeviceMailEnd, SdoError, device_mail};
++use crate::start::config::Config;
++use ethercat_port::{MailboxWake, Reason, Value};
++
++/// The drivers of a configuration, each called by its device's ring position. Panics at a
++/// position without a device.
++pub struct DriversAlone {
++    drivers: Vec<DriverAlone>,
++    targets: Vec<Target>,
++    mail: DeviceMail,
++    /// Takes the transfers the drivers ask for. Nothing answers them.
++    asked: DeviceMailEnd,
++}
++
++struct DriverAlone {
++    /// The driver with nothing but its configuration.
++    configured: Box<dyn Device>,
++    slot: DeviceSlot,
++}
++
++/// The drivers of `config` as every set-up of the ring gets them.
++pub fn drivers_alone(config: Config) -> Result<DriversAlone, StartError> {
++    let Checked { declared, kept, .. } = checked(config)?;
++    let (mail, asked) = device_mail(declared.devices.len(), MailboxWake::default());
++    let alone = |slot: DeviceSlot| DriverAlone { configured: slot.device.clone(), slot };
++    Ok(DriversAlone {
++        drivers: declared.devices.into_iter().map(alone).collect(),
++        targets: kept,
++        mail,
++        asked,
++    })
++}
++
++impl DriversAlone {
++    fn driver(&mut self, position: u16) -> &mut DriverAlone {
++        let mut drivers = self.drivers.iter_mut();
++        drivers.find(|driver| driver.slot.position == position).expect("a declared device")
++    }
++
++    /// As at every set-up of the ring: from here on the driver is a new copy.
++    pub fn set_up_anew(&mut self, position: u16) {
++        let driver = self.driver(position);
++        driver.slot.device = driver.configured.clone();
++        driver.slot.sdo_pending = false;
++    }
++
++    pub fn startup(
++        &mut self,
++        position: u16,
++        moment: Moment,
++        bus: &mut dyn Startup,
++    ) -> Result<(), String> {
++        self.driver(position).slot.device.startup(moment, bus)
++    }
++
++    /// Calls the driver as the cycle does in this period.
++    fn call<T>(
++        &mut self,
++        position: u16,
++        (period, decoding, move_rates): (u64, bool, Option<MoveRates>),
++        call: impl FnOnce(&mut dyn Device, &mut DeviceIo) -> T,
++    ) -> T {
++        let at = self.drivers.iter().position(|driver| driver.slot.position == position);
++        let at = at.expect("a declared device");
++        let slot = &mut self.drivers[at].slot;
++        let mut io = DeviceIo {
++            period,
++            decoding,
++            own: &slot.targets,
++            targets: &mut self.targets,
++            sdo: SdoAccess {
++                mail: &mut self.mail,
++                pending: &mut slot.sdo_pending,
++                slot: at as u16,
++                position,
++            },
++            move_rates,
++        };
++        let answer = call(&mut *slot.device, &mut io);
++        while self.asked.transfer().is_some() {}
++        answer
++    }
++
++    pub fn decode(&mut self, position: u16, period: u64, inputs: &[u8]) {
++        self.call(position, (period, true, None), |driver, io| driver.decode(inputs, io));
++    }
++
++    pub fn sdo_done(
++        &mut self,
++        position: u16,
++        period: u64,
++        index: u16,
++        sub: u8,
++        answer: Result<&[u8], SdoError>,
++    ) {
++        self.driver(position).slot.sdo_pending = false;
++        self.call(position, (period, true, None), |driver, io| {
++            driver.sdo_done(index, sub, answer, io);
++        });
++    }
++
++    /// `rates` is what a move is made with, as the cycle gives it with a move.
++    pub fn apply(
++        &mut self,
++        position: u16,
++        period: u64,
++        target: Local,
++        value: Value,
++        rates: Option<MoveRates>,
++    ) -> Result<(), Reason> {
++        self.call(position, (period, false, rates), |driver, io| driver.apply(target, value, io))
++    }
++
++    pub fn encode(&mut self, position: u16, outputs: &mut [u8]) {
++        self.driver(position).slot.device.encode(outputs);
++    }
++}
+diff -ruN --exclude target recorder.base/crates/ethercat-realtime/src/start/mod.rs recorder/crates/ethercat-realtime/src/start/mod.rs
+--- recorder.base/crates/ethercat-realtime/src/start/mod.rs	2026-12-30 12:11:38.956485164 +0100
++++ recorder/crates/ethercat-realtime/src/start/mod.rs	2026-12-30 14:13:08.998147768 +0100
+@@ -4,6 +4,8 @@
+ 
+ pub(crate) mod bind;
+ pub(crate) mod config;
++#[cfg(feature = "simulated-ring")]
++pub(crate) mod drivers_alone;
+ pub(crate) mod set_up_log;
+ 
+ use crate::RealtimeConfig;
+diff -ruN --exclude target recorder.base/crates/polymx-machine/deploy/compose.yaml recorder/crates/polymx-machine/deploy/compose.yaml
+--- recorder.base/crates/polymx-machine/deploy/compose.yaml	2026-12-30 12:56:35.481481749 +0100
++++ recorder/crates/polymx-machine/deploy/compose.yaml	2026-12-30 14:14:59.772838187 +0100
+@@ -5,7 +5,11 @@
+     image: polymx-split:test
+     container_name: polymx-split-server
+     command:
+-      - polymx-server
++      # The server, with everything the two drives' drivers get and send written to `recordings`.
++      # Without the recording: `polymx-server`, and no `--record-in`.
++      - polymx-server-recording
++      - --record-in
++      - /recordings
+       - /app/machine.toml
+       - --interface
+       - ${ETHERCAT_INTERFACE:-enp6s0}
+@@ -21,6 +25,8 @@
+       RUST_BACKTRACE: "1"
+     volumes:
+       - ./machine.toml:/app/machine.toml:ro
++      # Docker makes this directory. One made by hand the server can't write in.
++      - ./recordings:/recordings
+     network_mode: host
+     # Raw frames, locked memory, and the realtime priority.
+     cap_drop: [ALL]
+diff -ruN --exclude target recorder.base/crates/polymx-machine/deploy/Dockerfile recorder/crates/polymx-machine/deploy/Dockerfile
+--- recorder.base/crates/polymx-machine/deploy/Dockerfile	2026-12-30 12:02:11.211948469 +0100
++++ recorder/crates/polymx-machine/deploy/Dockerfile	2026-12-30 14:14:59.772701603 +0100
+@@ -9,11 +9,13 @@
+ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,target=/build/target \
+     cargo build --locked --release ${JOBS:+--jobs $JOBS} -p polymx-machine -p ethercat-debug-panel --bins \
+     && mkdir /out && cp target/release/polymx-server target/release/ethercat-debug-panel /out/ \
+-    && target/release/polymx-translate crates/polymx-machine/config-0.0.5 > /out/machine.toml
++    && target/release/polymx-translate crates/polymx-machine/config-0.0.5 > /out/machine.toml \
++    && cargo build --locked --release ${JOBS:+--jobs $JOBS} -p ethercat-bus-recorder --bins \
++    && cp target/release/polymx-server-recording /out/
+ 
+ FROM debian:bookworm-slim
+ WORKDIR /app
+-COPY --from=build /out/polymx-server /out/ethercat-debug-panel /usr/local/bin/
++COPY --from=build /out/polymx-server /out/polymx-server-recording /out/ethercat-debug-panel /usr/local/bin/
+ COPY --from=build /out/machine.toml ./
+ COPY crates/polymx-machine/polymx-schematic.svg ./
+ CMD ["polymx-server", "--help"]
+diff -ruN --exclude target recorder.base/crates/polymx-machine/deploy/README.md recorder/crates/polymx-machine/deploy/README.md
+--- recorder.base/crates/polymx-machine/deploy/README.md	2026-12-30 14:07:21.157626746 +0100
++++ recorder/crates/polymx-machine/deploy/README.md	2026-12-30 14:15:11.204744341 +0100
+@@ -67,7 +67,7 @@
+    when it closes. The lights report a fault, which `ResetFault` clears.
+ 5. **A light:** enable, home, a short slow move, `Stop` during a move. Then the other light, then `LightLift`.
+ 6. **The sled:** a tenth of its highest speed or less. Enable, home, a short move, `Stop` during a move, a move
+-   to each end. Then faster. If the drive refuses the first move after homing, or warns of its software limits, set
++   to each end. `Hold` during a move, then `Resume`; another `MoveTo` while a move is under way. Then faster. If the drive refuses the first move after homing, or warns of its software limits, set
+    `limits.position.min` of `[signal.Sled]` in `machine.toml` to 0: the drive then does not take a move from outside its limits.
+ 7. **The flipper with the sled.** Measure the stretch in which the lowered flipper meets the carriage: move the
+    sled slowly with the flipper up and read the position where the carriage begins to be under it. The values in
+@@ -90,6 +90,19 @@
+ For more about one device, by its position on the ring:
+ `RUST_LOG='info,[device{position=11}]=debug' docker compose up -d server`. This starts the server anew.
+ 
++## The recording of the drives
++
++Every start writes what the drivers of the sled and the lights get and send to a new file `drives-<time>.txt` in
++`recordings/`, with a copy of `machine.toml` beside it. Nothing else reads it on the machine. Docker makes the
++directory: one made by hand stops the start, because the server can't write in it. After the test:
++
++```sh
++gzip --keep --stdout recordings/drives-<time>.txt > drives.txt.gz
++```
++
++Take the files of `recordings/` along with the logs. A killed server loses the last tenth of a second. What to do
++with them: `ethercat-bus-recorder/README.md`.
++
+ ## Back to 0.0.5
+ 
+ 1. `docker compose logs --timestamps server > server.log`, then `docker compose down`.

@@ -76,6 +76,9 @@ pub enum ExchangeError {
 pub trait Bus: Send + 'static {
     type Mailbox: BusMailbox;
 
+    /// Whether it simulates its devices. Clients are told.
+    fn simulated(&self) -> bool;
+
     /// What is on the ring, in ring order. Resets every device on it, gives each its address
     /// and leaves the ring in PRE-OP. Only the devices at the `declared` positions take part in
     /// anything after it. Every other device stays in PRE-OP and every later call that names its

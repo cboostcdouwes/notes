@@ -144,7 +144,7 @@ max = 78000
 max = 5000
 
 [signal.Light1.limits.acceleration]
-max = 50000
+max = 5000
 
 [signal.Light1.homing]
 switch_speed = 5000
@@ -179,7 +179,7 @@ max = 78000
 max = 5000
 
 [signal.Light2.limits.acceleration]
-max = 50000
+max = 5000
 
 [signal.Light2.homing]
 switch_speed = 5000
@@ -201,8 +201,8 @@ device = 40330
 units = 1000
 
 [signal.Sled.limits.position]
-min = 0
-max = 1207000
+min = 5000
+max = 1206000
 
 [signal.Sled.limits.speed]
 max = 1000000
@@ -632,7 +632,3 @@ Light2 = "stop"
 
 [abstraction.LightLift]
 second_light_higher_by = 2000
-
-# Made by `polymx-translate` (split-architecture.draft/crates/polymx-machine) from the pinned copy of the 0.0.5
-# server's three files (`polymx-machine/config-0.0.5/`). Added to what 0.0.5 states: SledVacuumInterlock,
-# SledFlipperProtection.

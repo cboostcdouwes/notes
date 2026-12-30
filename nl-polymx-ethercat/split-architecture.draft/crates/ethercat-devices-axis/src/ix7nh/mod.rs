@@ -807,10 +807,10 @@ impl Ix7nh {
         // the select that makes the drive use both. By the manual (0x2400) the drive uses them
         // only once it is homed, so a homing run is not held to them.
         //
-        // Not seen on a drive. To be seen on a machine whose travel ends on its stoppers, as
-        // PolyMX's sled's does: that the axis standing on a limit after homing into the stopper
-        // takes a move away from it, and that the drive raises no warning there (the manual
-        // lists SW_POS_LMT for a setting it finds wrong).
+        // On PolyMX's sled an axis standing on a limit takes a move away from it. Not seen on a
+        // drive: a move into the limits from outside of them, where the axis stands after homing
+        // into a stopper that the limits keep it off, and that the drive raises no warning there
+        // (the manual lists SW_POS_LMT for a setting it finds wrong).
         match self.travel {
             Some((min, max)) => {
                 sdo(bus, 0x607D, 1, min.to_le_bytes())?;

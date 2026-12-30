@@ -190,6 +190,7 @@ pub fn description(description: &Description, welcome: &Welcome, machine: &Machi
         .collect();
     json!({
         "machine": description.machine,
+        "simulated": description.simulated,
         // As text: a boot id uses all 64 bits, which a page's numbers do not hold.
         "boot_id": description.boot_id.to_string(),
         "period_us": description.period_us,

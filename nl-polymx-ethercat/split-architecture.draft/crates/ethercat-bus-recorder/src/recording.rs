@@ -97,6 +97,10 @@ impl<B: Bus> Recording<B> {
 impl<B: Bus> Bus for Recording<B> {
     type Mailbox = RecordingMailbox<B::Mailbox>;
 
+    fn simulated(&self) -> bool {
+        self.inner.simulated()
+    }
+
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
         let result = self.inner.discover(declared);
         let shared = &mut *lock(&self.shared);
@@ -421,6 +425,10 @@ mod tests {
 
     impl Bus for Told {
         type Mailbox = Told;
+
+        fn simulated(&self) -> bool {
+            true
+        }
 
         fn discover(&mut self, _declared: &[u16]) -> Result<Vec<Identity>, BusError> {
             self.tell("discover".into());

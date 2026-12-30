@@ -59,7 +59,7 @@ kbd {
   box-shadow: var(--shadow);
 }
 .top-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.2rem; padding: .6rem 1rem .5rem; }
-.identity { display: flex; align-items: center; gap: .6rem; min-width: 0; }
+.identity { flex-wrap: wrap; display: flex; align-items: center; gap: .6rem; min-width: 0; }
 #machine-name { font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; white-space: nowrap; }
 .pill {
   display: inline-flex; align-items: center; gap: .4rem; padding: .15rem .6rem; border-radius: 999px;
@@ -174,7 +174,7 @@ button.chip { cursor: pointer; }
   font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right;
   border-radius: 4px; padding: 0 .2rem; margin: 0 -.2rem;
 }
-.w-value .reading { display: inline-block; }
+.w-value .reading { display: inline-block; text-align: right; }
 .w-value .unit { color: var(--muted); margin-left: .3rem; font-size: .9em; }
 .w-value[data-known="false"] { color: var(--faint); }
 .changed { animation: changed 1.2s ease-out; }
@@ -233,7 +233,7 @@ button.chip { cursor: pointer; }
 .btn.quiet { border-color: transparent; background: none; color: var(--muted); }
 .btn.quiet:hover { border-color: var(--line-strong); }
 .num {
-  width: 9.5rem; padding: .25rem .45rem; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg);
+  width: 10.5rem; padding: .25rem .45rem; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--bg);
   font-family: var(--mono); font-variant-numeric: tabular-nums; text-align: right;
 }
 .num[aria-invalid="true"] { border-color: var(--fault); }

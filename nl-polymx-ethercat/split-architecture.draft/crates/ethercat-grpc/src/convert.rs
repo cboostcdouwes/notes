@@ -29,6 +29,7 @@ pub(crate) fn description(
         function_blocks: of.functions.iter().map(|function| function.name.clone()).collect(),
         ring_mismatches: of.ring_mismatches.clone(),
         object_access,
+        simulated: of.simulated,
     }
 }
 
@@ -348,6 +349,7 @@ mod tests {
     fn machine_with_blocks(blocks: &[&str]) -> port::Description {
         port::Description {
             machine: String::new(),
+            simulated: true,
             boot_id: 0,
             fingerprint: 0,
             period: std::time::Duration::from_millis(1),

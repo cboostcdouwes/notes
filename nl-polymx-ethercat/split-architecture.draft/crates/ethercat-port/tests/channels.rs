@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 fn description() -> Arc<Description> {
     Arc::new(Description {
         machine: "test".into(),
+        simulated: true,
         boot_id: 1,
         fingerprint: 2,
         period: Duration::from_millis(1),

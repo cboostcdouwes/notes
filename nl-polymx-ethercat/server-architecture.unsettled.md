@@ -27,7 +27,12 @@ interface version's value.
   after every time its power stage was off, as in 0.0.5. Torque gets no rated-torque key: reading it in mNm
   would be a scale.
 - **Open**: PolyMX's stretch for `SledFlipperProtection` (506 000 to 1 204 000 um) stays provisional until
-  it is measured on the machine ("Good enough for now").
+  it is measured on the machine ("Good enough for now"). At the end of the sled's limits, 1 206 000 um, the flipper
+  may be lowered.
+- **To review**: the sled's limits are those of 0.0.5's panel, 5 to 1206 mm, in place of the stoppers themselves (you, 2026-12-30:
+  "The limits of the sled are at the end stops, so commanding either end makes a large torque, the old debug panel has
+  an offset for this"). They hold for every client, 0.0.5's among them, which may go to the stoppers today. The application
+  loads at 1206 mm and scans from 5 to 1206 mm.
 - **Open**: where in a machine's release its drawing lies. It is a file of the release, beside the machine
   file (you, 2026-12-28); PolyMX's is `polymx-machine/polymx-schematic.svg`.
 - **Decided** (you, 2026-12-28): PolyMX's machine file is kept by hand. The first step's is built
@@ -88,13 +93,13 @@ declares.
   disable, torque in percent.
 - The rule for the iX7NH's safety circuit (GitHub issue #114): Shutdown and no motion bits while its
   safe-torque-off input is open. It follows a measurement on the machine with 0.0.5 on 2026-12-29; the
-  draft's driver has not run on a drive. Not measured at all: that the Disable Voltage the draft sends once
-  the stage is off is as harmless with the circuit open as Shutdown, and that an `Enable` after the circuit
-  closed brings the real drive up. New for a client: an `Enable` while the circuit is open is refused.
-- The iX7NH's software limits switched on (0x2400 = 3) with the limits exactly on the stoppers: that the
-  sled, standing on a limit after homing into the stopper, takes a move away from it, and that the drive
-  raises no warning.
-- That either drive keeps counting through a disable and through safe torque off (`keeps_reference`).
+  test of 2026-12-30 opened the circuit twice under the draft's driver, with the sled at rest. An `Enable` with the
+  circuit open was refused, and one after it closed brought the drive up. Not measured: that the Disable Voltage the
+  draft sends once the stage is off is as harmless with the circuit open as Shutdown.
+- The iX7NH's software limits (0x2400 = 3): a move into them from outside. The sled stands at 0 after homing, 5 mm outside its
+  limits. With the limits on the stoppers it took moves away from both (2026-12-30).
+- That the sled's drive keeps counting through a disable and through safe torque off (`keeps_reference`). The lights
+  kept theirs through a safety stop (2026-12-30: `Idle` after the `Enable`); that their height was still right was not measured.
 - The held fault reset with the draft's driver. Verified on the machine with 0.0.5: the lights' drive cleared 50 of 50
   resets held until it left its fault, the sled's drive 81 of 81 of one period, for one alarm (2026-12-30).
 - **Open, from the library's source**: an emergency message of a device that arrives in place of the answer to an
@@ -187,6 +192,11 @@ The design run's log is `frontend.md`.
   real browser the browser's own `Esc` leaves fullscreen before the page sees the key.
 - **Not built**: login or encryption, trends over time, several commands in one group from the page, a
   direction for a rotary move, registers in the Objects view.
+- **To know**, the laptop's lost heartbeat on the machine (2026-12-30): the panel program toggles a level for a page only while
+  it hears from the page. It heard nothing for 3 s. A network cut for 3 s does that every time, one of 2.2 s does
+  not (tried in containers). The page itself was at most 0.1 s late in Chromium and Firefox on that laptop, whose log has
+  missed beacons of its wifi (13:20:58 and 13:21:55), not at the moments themselves. So the wifi is likely and not shown. It is
+  10 s now, and both logs tell for how long nothing was heard.
 - **Not verified**: the page's behaviour has no automated test; Firefox was checked before the last page
   changes (fullscreen, `Esc`, flags) and not after.
 - **To know**: someone at `polymx-server --sim` needs `SledFlipperProtection.bypass` on before the sled

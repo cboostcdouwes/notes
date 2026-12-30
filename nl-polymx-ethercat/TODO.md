@@ -7,6 +7,16 @@
       ([what is not settled](server-architecture.unsettled.md))
 - [ ] Review the [split architecture draft](split-architecture.draft/REPORT.md) (built, not reviewed)
 - [ ] Choose from the [simplifications of the draft](split-architecture.simplifications.md) (2026-12-30, prototypes, 9 decisions); add its flipper test before the machine
+- [ ] Add the [four driver tests](split-architecture.deliberate-faults.md) (2026-12-30): switching an EK1960 output off is untested; before the machine
+- [x] Decided (user, 2026-12-30): record the drives' images and commands for the [check of the one axis state machine](split-architecture.simplifications.md)
+- [ ] Choose from the [libraries for the draft](split-architecture.libraries.md) (2026-12-30): two worth taking, about 100 lines
+- [x] First test of the draft on the machine (2026-12-30; [log](machine-test-2026-12-30/)); its nine points worked off, see the rounds file's end
+- [ ] Second test on the machine: the first move after homing with the new sled limits; the phone and the laptop on the panel; the six checks of the review's section 6; a drive's supply off and on; the heartbeat stopped, and the server ended, during a slow move (server started 2026-12-30 13:08 UTC, without the recorder)
+- [ ] Decide: the server's log also tells the safety logic's fault bits (`Safety…Fault`), so that a stop's cause is in it (2026-12-30: a stop by the dump valve could be read in the panel only)
+- [ ] Decide: the panel gives several commands in one group; without it `SledProfile` cannot be used from it (2026-12-30)
+- [ ] A test run with the bus recorder on, with a hold and a resume of the sled (user, 2026-12-30, [patch](split-architecture.evidence/recording-of-the-drives.patch) ready to merge)
+- [ ] Port the prototype of the one axis state machine to the current draft, then replay the recording with it
+- [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
 - [x] Draft's real bus: working-counter check before the rig (`TODO` in
       [bus/ethercrab.rs](split-architecture.draft/crates/ethercat-realtime/src/bus/ethercrab.rs))

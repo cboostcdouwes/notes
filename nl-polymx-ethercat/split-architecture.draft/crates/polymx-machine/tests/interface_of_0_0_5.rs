@@ -898,6 +898,13 @@ async fn every_device_of_the_ring_is_listed_and_the_sleds_drive_has_its_objects_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_devices_of_a_simulated_ring_are_listed_as_simulated() {
+    let served = served().await;
+    let devices = served.diagnostics().list_devices(diagnostics::Empty {}).await.unwrap().into_inner().devices;
+    assert!(devices.iter().all(|device| device.simulated));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_read_answers_each_section_for_itself() {
     let served = served().await;
     let named = ["ethercat.link", "cia402.halt-option", "ethercat.al", "ix7nh.startup-configuration", "ethercat.al"];

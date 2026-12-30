@@ -76,6 +76,8 @@ message Description {
   // Whether this server was started for debugging and takes the four calls that read and write
   // a device's objects and registers.
   bool object_access = 10;
+  // Simulated devices answer in place of a ring: nothing moves.
+  bool simulated = 11;
 }
 
 message Target {

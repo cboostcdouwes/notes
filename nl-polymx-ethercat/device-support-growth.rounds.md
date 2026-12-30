@@ -3550,3 +3550,74 @@ drive last until it loses its supply, since they are written without the drive's
 machine's own three files), nothing commanded. The ring came up at the first try, working counter 21 as with 0.0.5. After 10 s: 0 failed exchanges, 0 overruns,
 the cycle at most 90 us of 10 ms, a wake-up at most 13 us late. The sled's drive refuses 0x1C33:01 as read only (abort 0x06010002), with its own code in the
 log. The ring is on `enp6s0`; port 8080 is the HMI's, so the panel is on 8081. 0.0.5's log of 2026-12-14 to 30 has no late frame.
+
+**The first test on the machine (2026-12-30, 11:55 to 12:23 UTC, by the user; log in `machine-test-2026-12-30/`).** Under the new server: the sled
+enabled, homed and moved over its whole travel, its settings, the lights and the light lift with homing, moves and a stop while homing, vacuum and release,
+the vision lights, the barcode laser, the flipper protection's refusals. No failed exchange, no overrun, the longest cycle 99 us of 10 ms, a wake-up at
+most 15 us late. The heartbeat was lost four times; twice `SafetyEthercatSafe` went off with it. Then the new server was stopped and 0.0.5's started again
+(Claude, asked by the user).
+
+**The user after it (2026-12-30):** "1. The readings on the page changing makes the elements jump around. 2. My laptop lost the heartbeat multiple times
+with the message "stopped: this page did not take its readings". 3. When the safety went off because of it, no log was printed. 4. The safety is not on
+the schematic page, but I don't know if that's possible in a generic way. 5. The start and reset lights are not by the button inputs. 6. The debug panel
+hung after a while on my phone. 7. The limits of the sled are at the end stops, so commanding either end makes a large torque, the old debug panel has an
+offset for this. 8. Related: the flipper safety block can only let the flipper down if the sled is on the endstop. 9. The light lift accelleration could
+probably be lowered to 5000, but that would increase homing time significantly." Later: "I'm going to shut the machine down again and I'll boot it for the
+next test."
+
+**What came of the nine points (Claude, 2026-12-30):**
+1. A value keeps the width of the longest it can have, its number of decimals too; the raised conditions have a line of their own that is always there; an
+   outcome that went well is said over what is below it. In a browser no element moves up or down during a move or by an applied command.
+2. The panel program heard nothing from the page for 3 s. Not the page's load: the page was at most 0.1 s late on that laptop in both browsers. A network cut of
+   3 s does it. Now 10 s, and the page and the program log for how long nothing was heard. That it was the wifi is likely, not shown.
+3. The server's log had it; the page's log had only the page's own commands. It now has what the machine did by itself. The server's log has the
+   safety blocks' states too.
+4. Any drawing can show a safety block or level by naming it. PolyMX's has the seven blocks, `SafetyEthercatSafe`, the acknowledgement and the door now, in a box: where each
+   stands on the machine was not stated.
+5. Each light stands under its button.
+6. On a processor six times slower the list kept the page busy 99 % of the time, now 64 to 75 %; the drawing 90 %, now about 55 %. Hidden views are no longer drawn, a
+   value that changes all the time is no longer marked at every change, and after a long frame the page waits as long again.
+7. The sled's limits are 5 and 1206 mm, those of 0.0.5's panel (`SLED_CLEAR_OF_THE_STOPPERS_MM`).
+8. Follows from 7: at 1206 mm the flipper may be lowered, its stretch ends at 1204 mm.
+9. Not changed: homing has an acceleration of its own, so 5000 for the moves does not slow it. It also sets the ramp of a stop; to be answered by the user.
+
+**The user (2026-12-30), before the second test:** "7. Did the previous server also limit clients? How was the limit made, and how much code was added for
+it? 9. Yes, do it. The IPC is on again. Is there anything else useful that can be tested on the machine?"
+
+7: 0.0.5 refuses a position outside 0 to 1207 mm for every client (`safety_margin_mm` and `max_travel_mm` of `axis.toml`); the 5 and 1206 mm were its
+panel's only, which warns. 9: done (`LIGHTS_MOVE_ACCELERATION_UM_S2`); a stop has that ramp too.
+
+**Decided by the user (2026-12-30, passed on by the session "Usage credits and reset times"):** the bus recorder is extended so that a normal test on the
+machine records per period what each drive answered, what it was sent and every command its driver got; that session builds it. The second test's first
+start (2026-12-30, 13:08 UTC, by Claude) was before that, without it: ring up at the first try, working counter 21, after 50 s no failed exchange, no
+overrun, the longest cycle 88 us.
+
+**The user during the second test (2026-12-30):** "The server started with the heartbeat toggling and ethercat marked safe, is that intended?" It had not: both
+were switched on from the panel on the laptop, 21 to 34 s after the start. "I must've thought it was the simulated server panel, maybe add a simulated text at
+the top to differentiate them of that's not too difficult". Built.
+
+**The user (2026-12-30):** "The sled profile does not seem to work, or I'm using it wrong." The panel cannot give such a move: `SledProfile.count` counts only in one
+group with the move and is back at 0 a period later, and the panel gives one command at a time. A group given with `curl` does it on the simulated machine.
+
+**Seen in the second test's log so far:** the first move after homing, from 0 to 5 mm, was taken with the new limits; then the whole travel, moves that
+replace one under way, hold and resume twice, all without a rejection by the drive.
+
+**The emergency stop during a slow sled move (2026-12-30, 13:25:42 UTC, by the user):** S11 pressed 2 s into a move at 100 mm/s; the sled reported its power
+stage off 50 ms after the stop was reported. The user after the reset: "I enabled the safety, but it triggered again immediately." Both resets that followed ended in a stop 3.0 s after the
+circuit closed (13:26:18 to 13:26:21, 13:27:35 to 13:27:38), with every safety block at run and `SafetyDumpValveFault` on. `SafetyDumpValveSensor2` was
+still on at those stops; at the stop that ended the first test's normal running it was off. So the safety logic saw no reaction of the dump valve within 3 s. The server
+gave the valve nothing: `SafetyDumpValveTest` was never commanded. Cause at the valve not known yet.
+The server's log does not tell this cause: it has the safety blocks' states and the stop, not the fault bits of the safety logic.
+
+**After it (2026-12-30, 13:32 to 13:33 UTC):** the user acknowledged the fault and did the safety reset: "That seems to have worked"; the circuit stayed closed and
+`SafetyDumpValveSensor2` went off. What was wrong at the valve is not known. Then the check of the review's finding 7 on the drive: `Enable` 1.5 min after the cut-off move left the
+sled in `NotHomed`, `Home` 0.9 s later ran to its end, and the sled stayed idle at 0: the old move did not go on. Not checked: a longer wait between the two.
+
+**The second emergency stop, and a move the drive did not take (2026-12-30, 13:34 to 13:36 UTC).** S11 again during a move; reset, `Enable`, `Home` (all right), 27 s
+later a `MoveTo` 1206 mm: `Sled.command_not_taken` after 1 s, then `Error`. The user: "The sled had an unspecified error". The drive showed no fault; its statusword was 0x5637, with bit
+12 (set-point acknowledge) high while bit 4 of the controlword was low (0x010F, Halt), in Profile Position mode: the driver waits for that bit to go low before it gives a
+set-point (`Step::PpWaitAckLow`). The sled did not move. The three moves after a homing before it were taken. Cause open: the bit may be homing's "attained" left over (the same bit
+in Homing mode), or the cut-off move's. New against 0.0.5 at this place: Halt is on from the end of homing. 0.0.5 waits for the bit too, without a deadline.
+`ResetFault` is refused with `NotFaulted` in that state and `Home` clears it; the panel does not say so.
+After homing the sled stands against the stopper with 84 % of its rated torque until it is moved.
+

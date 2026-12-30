@@ -173,8 +173,7 @@ impl ReadDevices {
                 vendor_id: found.vendor,
                 product_id: found.product,
                 revision: found.revision,
-                // The description doesn't tell a simulated ring from a real one.
-                simulated: false,
+                simulated: machine.simulated,
                 sections: sections.map(str::to_owned).collect(),
                 configured_origin: if has_signals { format!("ethercat/{position}") } else { String::new() },
                 capabilities: capabilities.iter().filter(|(_, has)| *has).map(|(name, _)| (*name).to_owned()).collect(),

@@ -223,6 +223,10 @@ fn lock(world: &Mutex<World>) -> MutexGuard<'_, World> {
 impl Bus for SimBus {
     type Mailbox = SimMailbox;
 
+    fn simulated(&self) -> bool {
+        true
+    }
+
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
         // The time passes without holding the world the cycle needs.
         let takes = lock(&self.world).set_ups_take;

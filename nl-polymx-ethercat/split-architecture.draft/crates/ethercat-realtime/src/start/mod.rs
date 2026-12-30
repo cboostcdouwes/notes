@@ -4,6 +4,8 @@
 
 pub(crate) mod bind;
 pub(crate) mod config;
+#[cfg(feature = "simulated-ring")]
+pub(crate) mod drivers_alone;
 pub(crate) mod set_up_log;
 
 use crate::RealtimeConfig;
@@ -71,6 +73,7 @@ pub fn described(config: Config) -> Result<Description, StartError> {
     let Checked { name, period, targets, functions, .. } = checked(config)?;
     Ok(Description {
         machine: name,
+        simulated: false,
         boot_id: 0,
         fingerprint: fingerprint(&targets),
         period,
@@ -127,6 +130,7 @@ pub fn build<B: Bus>(
     let reporting = targets.len();
     let description = Description {
         machine: name,
+        simulated: bus.simulated(),
         boot_id: std::collections::hash_map::RandomState::new()
             .build_hasher()
             .finish(),

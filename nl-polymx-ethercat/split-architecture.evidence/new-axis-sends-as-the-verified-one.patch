@@ -1,0 +1,81 @@
+--- wire-new/crates/ethercat-devices-axis/src/axis.rs	2026-12-30 11:32:26.145494412 +0100
++++ wire-match/crates/ethercat-devices-axis/src/axis.rs	2026-12-30 14:00:20.400626268 +0100
+@@ -196,6 +196,8 @@
+     reported: Reported,
+     stage: Stage,
+     doing: Doing,
++    /// The last move ended by itself: the drive holds its target, without a Halt.
++    at_target: bool,
+     homed: bool,
+     homing_failed: bool,
+     /// The drive did not take the last motion or its stop in time. Only a home recovers.
+@@ -224,6 +226,7 @@
+             reported: Reported::default(),
+             stage: Stage::Off(Off::Asked),
+             doing: Doing::Standing,
++            at_target: false,
+             homed: false,
+             homing_failed: false,
+             given_up: false,
+@@ -346,6 +349,7 @@
+     /// Nothing is under way without power, and the reference goes unless the machine states that
+     /// it holds. One that a homing run was looking for is not found.
+     fn powerless(&mut self) {
++        self.at_target = false;
+         self.homed &= self.stated.keeps_reference && !matches!(self.doing, Doing::Making(Motion::Home, _));
+         self.doing = Doing::Standing;
+     }
+@@ -382,6 +386,7 @@
+             self.homing_failed = false;
+         }
+         self.doing = Doing::Making(motion, step);
++        self.at_target &= step != Step::Arm(0) || matches!(motion, Motion::Move(_));
+         self.waited = 0;
+         Ok(())
+     }
+@@ -395,6 +400,7 @@
+     fn brake(&mut self, held: Option<Move>) {
+         self.doing = match self.doing {
+             Doing::Making(motion, _) => {
++                self.at_target = false;
+                 self.homed &= motion != Motion::Home;
+                 self.waited = 0;
+                 self.slowest = u32::MAX;
+@@ -508,6 +514,11 @@
+                 let (attained_low, error_low) = (attained_low || !acknowledged, error_low || !error);
+                 if error && error_low {
+                     self.homing_failed = true;
++                    if self.model.brake == Brake::QuickStop {
++                        self.homed = false;
++                        self.doing = Doing::Standing;
++                        return;
++                    }
+                     return self.stop();
+                 }
+                 match attained_low && acknowledged && shows(TARGET_REACHED) {
+@@ -523,6 +534,7 @@
+             }
+             (Step::Running, Motion::Move(to)) if shows(TARGET_REACHED) && self.is_at(to.position) => {
+                 self.doing = Doing::Standing;
++                self.at_target = true;
+                 return;
+             }
+             (Step::Start { .. } | Step::Running, _) => step,
+@@ -578,6 +590,7 @@
+             // A followed torque is braked at a speed of zero.
+             Doing::Stopping(Motion::Torque(_), _) => self.model.speed_mode,
+             Doing::Making(motion, _) | Doing::Stopping(motion, _) => self.mode_of(motion),
++            _ if self.model.brake == Brake::QuickStop => PROFILE_POSITION,
+             // Halt goes out only at Operation Enabled. In homing mode a drive that gets there goes
+             // to no setpoint it still holds.
+             _ if self.homed && self.reported.state() == Some(DriveState::OperationEnabled) => PROFILE_POSITION,
+@@ -613,7 +626,8 @@
+             Some(DriveState::OperationEnabled) => match (self.doing, self.model.brake) {
+                 (Doing::Making(Motion::Home, Step::Start { .. }), _) => ENABLE_OPERATION | START,
+                 (Doing::Making(_, Step::Start { .. }), _) => ENABLE_OPERATION | START | CHANGE_IMMEDIATELY,
+-                (Doing::Making(_, Step::Replace | Step::Running), _) => ENABLE_OPERATION,
++                (Doing::Making(_, Step::Replace | Step::Release | Step::Running), _) => ENABLE_OPERATION,
++                (_, Brake::Halt) if self.at_target => ENABLE_OPERATION,
+                 (_, Brake::Halt) => ENABLE_OPERATION | HALT,
+                 (Doing::Stopping(..), Brake::QuickStop) => QUICK_STOP,
+                 (_, Brake::QuickStop) => ENABLE_OPERATION,

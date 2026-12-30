@@ -78,6 +78,7 @@ fn clients_with_blocks(targets: Vec<TargetInfo>, blocks: &[&str], abstractions: 
     };
     let description = Description {
         machine: "valve and lamp".into(),
+        simulated: true,
         boot_id: 1,
         fingerprint: 0,
         period: Duration::from_millis(1),

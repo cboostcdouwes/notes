@@ -5,7 +5,11 @@ services:
     image: polymx-split:test
     container_name: polymx-split-server
     command:
-      - polymx-server
+      # The server, with everything the two drives' drivers get and send written to `recordings`.
+      # Without the recording: `polymx-server`, and no `--record-in`.
+      - polymx-server-recording
+      - --record-in
+      - /recordings
       - /app/machine.toml
       - --interface
       - ${ETHERCAT_INTERFACE:-enp6s0}
@@ -21,6 +25,8 @@ services:
       RUST_BACKTRACE: "1"
     volumes:
       - ./machine.toml:/app/machine.toml:ro
+      # Docker makes this directory. One made by hand the server can't write in.
+      - ./recordings:/recordings
     network_mode: host
     # Raw frames, locked memory, and the realtime priority.
     cap_drop: [ALL]

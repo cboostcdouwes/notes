@@ -205,6 +205,7 @@ async fn the_description_names_the_machine_and_says_this_program_may_command() {
     let bench = Bench::lamps(PanelOptions::default());
     let description = bench.description().await;
     assert_eq!(description["machine"], LAMPS_MACHINE);
+    assert_eq!(description["simulated"], true);
     assert_eq!(description["may_command"], true);
     assert_eq!(description["period_us"], PERIOD.as_micros() as u64);
     let lone = target(&description, LONE);

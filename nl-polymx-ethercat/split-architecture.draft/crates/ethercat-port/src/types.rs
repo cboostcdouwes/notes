@@ -11,6 +11,8 @@ pub type CommandId = u64;
 #[derive(Debug, Clone)]
 pub struct Description {
     pub machine: String,
+    /// Simulated devices answer in place of a ring: nothing moves.
+    pub simulated: bool,
     /// New on every start, so a client can tell that every virtual signal is back at its initial
     /// value and every pending outcome is gone.
     pub boot_id: u64,

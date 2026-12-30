@@ -1,9 +1,11 @@
 //! `record` starts the PolyMX machine through the recording wrapper and writes what was
-//! recorded; `compare` compares two such files. See the README.
+//! recorded; `compare` compares two such files; `replay` gives what `polymx-server-recording`
+//! recorded to this build's drivers. See the README.
 
 #![forbid(unsafe_code)]
 
-use ethercat_bus_recorder::{Recording, Trace, Until, compare, polymx};
+use ethercat_bus_recorder::{Recording, Trace, Until, compare, polymx, replay};
+use ethercat_machine_file::Machine;
 use ethercat_realtime::{Bus, Config, RealtimeConfig, SimBus, start};
 use polymx_machine::families;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,8 @@ const USAGE: &str = "\
 usage:
   ethercat-bus-recorder record (--sim | --interface <name>) [--until pre-op|op] [--periods <n>]
                                --out <file> <machine.toml> <axis.toml> <light-lift.toml>
-  ethercat-bus-recorder compare <a> <b>";
+  ethercat-bus-recorder compare <a> <b>
+  ethercat-bus-recorder replay <recording of the drives> <its machine.toml> <out>";
 
 /// The exit code when the recordings differ, or when a start didn't end as asked.
 const DIFFERENT: u8 = 1;
@@ -25,6 +28,9 @@ fn main() -> ExitCode {
     let done = match arguments.split_first() {
         Some((command, rest)) if command == "record" => record(rest),
         Some((command, [a, b])) if command == "compare" => compare_files(a.as_ref(), b.as_ref()),
+        Some((command, [recording, machine, out])) if command == "replay" => {
+            replay_file(recording.as_ref(), machine.as_ref(), out.as_ref())
+        }
         _ => Err(USAGE.into()),
     };
     done.unwrap_or_else(|problem| {
@@ -179,6 +185,20 @@ fn compare_files(a: &Path, b: &Path) -> Result<ExitCode, String> {
     let comparison = compare(&read(a)?, &read(b)?);
     print!("{comparison}");
     Ok(match comparison.differences.is_empty() {
+        true => ExitCode::SUCCESS,
+        false => ExitCode::from(DIFFERENT),
+    })
+}
+
+/// Writes the recording as this build's drivers would have made it to `out`.
+fn replay_file(recording: &Path, machine: &Path, out: &Path) -> Result<ExitCode, String> {
+    let problem = |path: &Path, error: std::io::Error| format!("{}: {error}", path.display());
+    let text = std::fs::read_to_string(recording).map_err(|error| problem(recording, error))?;
+    let file = Machine::load(machine).map_err(|error| error.to_string())?;
+    let replayed = replay(&text, &file, file.config(&families()))?;
+    std::fs::write(out, &replayed.text).map_err(|error| problem(out, error))?;
+    print!("{replayed}");
+    Ok(match replayed.otherwise.is_empty() {
         true => ExitCode::SUCCESS,
         false => ExitCode::from(DIFFERENT),
     })

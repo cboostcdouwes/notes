@@ -40,6 +40,7 @@ fn machine_first_read_at(fresh_at: Option<u64>, targets: Vec<TargetInfo>) -> (Po
     let readings = vec![Reading { value: OFF, fresh_at }; targets.len()];
     let description = Description {
         machine: "fed by hand".into(),
+        simulated: true,
         boot_id: 1,
         fingerprint: 0,
         period: Duration::from_millis(1),

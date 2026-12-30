@@ -247,6 +247,10 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
 impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
     type Mailbox = EthercrabMailbox<MAX_DEVICES>;
 
+    fn simulated(&self) -> bool {
+        false
+    }
+
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
         let mut identities = Vec::new();
         let mut indexes = Indexes::new();

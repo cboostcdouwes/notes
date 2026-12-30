@@ -28,12 +28,15 @@ computer, and the page's content policy lets only its own script run.
 
 ## What it shows
 
-- **Always in view**: the connection to the machine's server, whether this program may command
+- **Always in view**: that the devices are simulated, where they are, the connection to the machine's server, whether this program may command
   (the server's answer to `Hello`), whether the server has control of the machine, the levels
   and counts the machine keeps about its ring and cycle and the longest a period took (the
   cycle's other times are in the list), every raised condition, the targets the person pinned,
-  every level that toggles by itself, and a log of every command with its outcome and, for a
-  rejection, who rejected it and why.
+  every level that toggles by itself, and a log.
+- **The log** has every command of this page with its outcome and, for a rejection, who rejected it
+  and why. It also has what the machine did without this page: a condition raised or cleared, an axis in
+  error, a safety block in another state, an output that was switched, what a function block states,
+  and when readings arrived late. The server's own log has the commands of every client.
 - **Schematic**: the machine's drawing with the readings laid over it, when one was given. It is
   then the first view and the one the page opens on. The button in its top left corner gives the
   drawing the whole window and takes everything else of the page away. A click on an output
@@ -79,8 +82,9 @@ new description.
 The page commands nothing by itself. The one exception is asked for: any written level can be
 set to toggle at an interval (the ⟳ beside its switch), in place of a client the machine
 expects, a heartbeat for one. The program does the toggling for the page that asked and stops
-when that page closes, its stream ends, or the server goes away; a pinned level does not start
-toggling again by itself.
+when that page closes, its stream ends, the server goes away, or the page has not been heard for
+`THERE_FOR_EVENTS` (`src/routes.rs`) readings in a row, as when a phone is locked; a pinned level does
+not start toggling again by itself. Why a toggling stopped is in the page's log and in the program's.
 
 ## The schematic
 
@@ -147,7 +151,7 @@ without its enum's prefix.
 
 - It has no login and no encryption: keep `--listen` on this computer or a trusted network.
 - It shows one machine per program.
-- It records nothing: no trend of a value over time, and the log is gone with the page.
+- It records nothing: no trend of a value over time, and the page's log is gone with the page.
 - A group of several commands can be sent through the interface; the page gives one at a time.
 - An axis's `MoveTo` direction (for a rotary axis) is in the interface and not on the page.
 - A device's registers can be read and written through the interface; the page has objects only.

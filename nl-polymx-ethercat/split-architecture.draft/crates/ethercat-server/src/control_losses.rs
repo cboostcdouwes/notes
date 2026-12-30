@@ -124,6 +124,7 @@ mod tests {
         let blocks = ["Interlock", "Heartbeat"].map(|name| ethercat_port::FunctionInfo { name: name.into() });
         let machine = Description {
             machine: String::new(),
+            simulated: true,
             boot_id: 0,
             fingerprint: 0,
             period: Duration::ZERO,

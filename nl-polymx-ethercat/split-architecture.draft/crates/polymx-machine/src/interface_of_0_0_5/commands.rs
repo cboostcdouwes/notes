@@ -131,6 +131,7 @@ mod tests {
     fn machine() -> Description {
         Description {
             machine: String::new(),
+            simulated: true,
             boot_id: 0,
             fingerprint: 0,
             period: Duration::ZERO,

@@ -57,4 +57,6 @@ pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};
 pub use start::bind::{Binder, Entry, Signal};
 pub use start::config::{AxisSetup, Config, DisableWhileMoving, Refusal};
+#[cfg(feature = "simulated-ring")]
+pub use start::drivers_alone::{DriversAlone, drivers_alone};
 pub use start::{StartError, Started, build, check, described};

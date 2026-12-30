@@ -129,6 +129,7 @@ mod tests {
         valve.unit = Some("bar".into());
         let description = Description {
             machine: "press".into(),
+            simulated: true,
             boot_id: 0,
             fingerprint: 0,
             period: Duration::from_millis(1),

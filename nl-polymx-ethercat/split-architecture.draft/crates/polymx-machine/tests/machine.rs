@@ -21,8 +21,8 @@ use ethercat_realtime::{
 use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
 use std::num::{NonZeroI32, NonZeroU32};
 use polymx_machine::{
-    LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, LIGHTS_FEATURES, PERIOD_US, SLED,
-    SLED_FEATURES,
+    LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, LIGHTS_FEATURES, LIGHTS_MOVE_ACCELERATION_UM_S2, PERIOD_US, SLED,
+    SLED_CLEAR_OF_THE_STOPPERS_MM, SLED_FEATURES,
     SLED_FLIPPER_PROTECTION, SLED_PROFILE,
     SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop,
     distance, distance_quality, families, function_block_types, light_lift, translate,
@@ -298,10 +298,6 @@ fn the_sleds_scale_travel_and_speeds_are_stated_on_its_signal_and_not_given_to_t
     let per_mm = source("uu_per_mm");
     assert_eq!(sled.scale, Some(Scale::ratio(of_device(per_mm), count(um), "um")));
     assert!(!drive.contains_key("uu_per_mm"));
-    assert_eq!(
-        sled.limits_of(Quantity::Position),
-        Some(Limits::between((source("safety_margin_mm") * um) as f64, (source("max_travel_mm") * um) as f64))
-    );
     let highest = |key: &str| Limits { min: None, max: Some((source(key) * um / per_mm) as f64) };
     assert_eq!(sled.limits_of(Quantity::Speed), Some(highest("speed_max_uu")));
     assert_eq!(sled.limits_of(Quantity::Acceleration), Some(highest("accel_max_uu")));
@@ -353,6 +349,41 @@ fn a_lights_height_is_stated_in_micrometres_upwards_on_a_drive_that_counts_downw
         assert_eq!(light.scale, Some(scale));
         let heights = Limits::between(source("min_above_home_um") as f64, source("max_above_home_um") as f64);
         assert_eq!(light.limits_of(Quantity::Position), Some(heights));
+    }
+}
+
+#[test]
+fn the_lights_home_at_the_acceleration_of_the_0_0_5_file_and_move_at_a_lower_one() {
+    let lift: toml::Table = read("light-lift.toml").parse().unwrap();
+    let machine = Machine::parse(&machine_file()).unwrap();
+    for light in LIGHTS {
+        let light = machine.signals.iter().find(|signal| signal.name == light).unwrap();
+        let homing = light.setup.as_ref().unwrap().homing.unwrap().acceleration.unwrap();
+        assert_eq!(i64::from(homing), lift["homing"]["acceleration_um_s2"].as_integer().unwrap());
+        let moves = light.limits_of(Quantity::Acceleration).unwrap().max.unwrap();
+        assert_eq!(moves, LIGHTS_MOVE_ACCELERATION_UM_S2 as f64);
+        assert!(moves < f64::from(homing));
+    }
+}
+
+#[test]
+fn the_sled_is_not_moved_onto_the_stoppers_its_travel_ends_on_and_leaves_the_one_it_homes_on() {
+    let axis_file: toml::Table = read("axis.toml").parse().unwrap();
+    let stoppers = [0, axis_file["axis_length_mm"].as_integer().unwrap() as i32 * 1000];
+    let [start, end] = SLED_CLEAR_OF_THE_STOPPERS_MM.map(|mm| mm as i32 * 1000);
+    assert!(stoppers[0] < start && end < stoppers[1]);
+    let mut rig = started(machine());
+    home_sled(&mut rig);
+    assert_eq!(axis(&rig, SLED).position, stoppers[0]);
+    for stopper in stoppers {
+        let onto_it = command(&mut rig, SLED, light_to(stopper));
+        assert_eq!(onto_it, Some(Outcome::Rejected(Reason::OutOfRange)), "{stopper}");
+    }
+    for clear in [start, end] {
+        assert_eq!(command(&mut rig, SLED, light_to(clear)), Some(Outcome::Applied), "{clear}");
+        rig.step_until("the sled is there", 4000, |rig| {
+            axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == clear
+        });
     }
 }
 

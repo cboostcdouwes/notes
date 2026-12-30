@@ -5,6 +5,9 @@ from manuals. This tool records what the realtime part asks of a ring while it s
 machine, and what the ring answers: once on the simulated ring, once on the real one. It then
 compares the two recordings.
 
+It also records the two drives' drivers while the machine is used, to compare another version of
+them with: see [the last section](#record-the-drives-in-use-and-replay-it).
+
 It is not part of the server. Nothing depends on it, and its only hook into the realtime part is
 the `Bus` trait: `Recording<B>` wraps a bus, passes every call on and keeps the call with its
 answer. Never run on hardware so far: the real-ring path compiles, no more.
@@ -131,3 +134,30 @@ Differences between the simulated and the real ring that the code as it is makes
 - The tool reads nothing through the bus's mailbox; the wrapper would record such reads.
 - When the ring reaches OP the wrapper asks the wrapped bus for every device's image sizes
   itself. Those are the only calls it adds.
+
+## Record the drives in use, and replay it
+
+For a change of the drives' drivers that can't be tried on the machine. `polymx-server-recording`
+is `polymx-server` with one argument more, `--record-in <directory>`. It writes every call the
+drivers of the iX7NH and the ECOMODUL get and what they answer and send: the inputs, the commands
+with the speed and the acceleration of a move, also those a function block gives, the set-ups of
+the ring with every object read and written, and the outputs. How the image starts it:
+`polymx-machine/deploy/compose.yaml`.
+
+    cargo run --offline -p ethercat-bus-recorder -- replay drives-<time>.txt drives-<time>.toml out.txt
+
+gives the recorded calls to the drivers of the workspace it is built in, without a ring, and
+reports every answer and every output image that differs. `out.txt` is the recording as these
+drivers would have made it. Exit code 0 when nothing differs.
+
+1. First with the drivers the recording was made with. It must report no difference: that shows
+   that the recording and the replay are whole.
+2. Then with the changed drivers.
+
+What a replay can't show: the drive's answers are the recorded ones whatever the driver sends.
+After a difference that would have changed what the drive does, the rest tells nothing. Give it
+the build of the drivers with the same machine file; a file that states other limits makes other
+calls.
+
+One line per call: the driver as `<model>#<n>`, the call, what it was given, and after `->` what
+came of it. The calls are named in `src/driver_calls.rs`.

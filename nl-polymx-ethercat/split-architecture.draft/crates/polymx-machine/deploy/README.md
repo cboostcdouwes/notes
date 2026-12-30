@@ -3,8 +3,7 @@
 The new server with its new gRPC interface and the debug panel, on the machine's PC, in place of 0.0.5 for the
 length of the test. Nothing of 0.0.5 is changed or removed.
 
-Nobody has run this server on the drives before. Stand where you can reach an emergency stop, keep the robot
-parked and the sled's travel clear.
+Stand where you can reach an emergency stop, keep the robot parked and the sled's travel clear.
 
 ## Put it on the machine's PC
 
@@ -51,7 +50,7 @@ starts before the drive is back fail.
 - **`SledFlipperProtection` rejects moves of the sled** unless `FlipperAtUp` is on and `FlipperDown` is off. It
   rejects lowering the flipper while the sled moves, is not homed, or is in the stretch `partly_under`.
 - **An axis needs `Enable`, then `Home`, before it moves.** The sled homes at the start of its travel, against the
-  stopper.
+  stopper, and then stands at 0, outside of the limits it is moved in: those keep it off both stoppers.
 - **Moves run at the highest speed of `machine.toml` until told otherwise.** Set `Sled.move_speed`, and that of
   both lights, before the first move.
 
@@ -68,7 +67,8 @@ Go on only when a step is right.
    when it closes. The lights report a fault, which `ResetFault` clears.
 5. **A light:** enable, home, a short slow move, `Stop` during a move. Then the other light, then `LightLift`.
 6. **The sled:** a tenth of its highest speed or less. Enable, home, a short move, `Stop` during a move, a move
-   to each end. Then faster.
+   to each end. `Hold` during a move, then `Resume`; another `MoveTo` while a move is under way. Then faster. If the drive refuses the first move after homing, or warns of its software limits, set
+   `limits.position.min` of `[signal.Sled]` in `machine.toml` to 0: the drive then does not take a move from outside its limits.
 7. **The flipper with the sled.** Measure the stretch in which the lowered flipper meets the carriage: move the
    sled slowly with the flipper up and read the position where the carriage begins to be under it. The values in
    `partly_under` are an estimate.
@@ -83,10 +83,25 @@ Go on only when a step is right.
 ## The log
 
 Every command is in it with its outcome, a rejected one as a warning with the reason, and so is every change of an
-axis's state, an output or a condition. Keep it before the containers are removed: `docker compose logs --timestamps server > server.log`.
+axis's state, a safety block's state, an output or a condition. The panel's own tells which page had the heartbeat toggled and
+why that stopped. Keep both before the containers are removed: `docker compose logs --timestamps server > server.log`, and
+the same with `panel`.
 
 For more about one device, by its position on the ring:
 `RUST_LOG='info,[device{position=11}]=debug' docker compose up -d server`. This starts the server anew.
+
+## The recording of the drives
+
+Every start writes what the drivers of the sled and the lights get and send to a new file `drives-<time>.txt` in
+`recordings/`, with a copy of `machine.toml` beside it. Nothing else reads it on the machine. Docker makes the
+directory: one made by hand stops the start, because the server can't write in it. After the test:
+
+```sh
+gzip --keep --stdout recordings/drives-<time>.txt > drives.txt.gz
+```
+
+Take the files of `recordings/` along with the logs. A killed server loses the last tenth of a second. What to do
+with them: `ethercat-bus-recorder/README.md`.
 
 ## Back to 0.0.5
 

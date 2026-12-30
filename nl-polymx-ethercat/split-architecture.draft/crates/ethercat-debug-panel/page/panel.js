@@ -27,13 +27,12 @@ const THIN = '\u202f';
 const grouped = (text) => text.replace(/,/g, THIN);
 // Adding 0 turns a negative zero, which a scale that counts the other way gives, into zero.
 const whole = (number) => grouped((Math.round(number) + 0).toLocaleString('en-US'));
-/** A measured value with a number of decimals that does not change from one reading to the next.
- *  A whole one is given without decimals, unless it is of a value that `hasFractions`. */
-function measured(number, hasFractions = false) {
-  if (Number.isInteger(number) && !hasFractions) return whole(number);
+/** With how many decimals a value of this size is given. */
+const decimalsFor = (size) => (size >= 1000 ? 1 : size >= 10 ? 2 : 3);
+/** A measured value; a whole one has no decimals unless it is given them. */
+function measured(number, decimals = Number.isInteger(number) ? 0 : decimalsFor(Math.abs(number))) {
+  if (!decimals) return whole(number);
   number += 0;
-  const size = Math.abs(number);
-  const decimals = size >= 1000 ? 1 : size >= 10 ? 2 : 3;
   return grouped(number.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
 }
 const words = (name) => String(name).replace(/_/g, ' ');
@@ -46,9 +45,12 @@ function say(made, text) {
  *  longest one it had, so that what stands beside it stays where it is. */
 function sayReading(made, text) {
   say(made, text);
-  if (text.length <= Number(made.dataset.keeps ?? 0)) return;
-  made.dataset.keeps = text.length;
-  made.style.minWidth = `${text.length}ch`;
+  keepWide(made, text.length);
+}
+function keepWide(made, characters) {
+  if (characters <= Number(made.dataset.keeps ?? 0)) return;
+  made.dataset.keeps = characters;
+  made.style.minWidth = `${characters}ch`;
 }
 /** Sets what the styles go by, where it is another one. */
 function mark(made, key, value) {
@@ -318,6 +320,9 @@ async function give(commands, feedback, what) {
   return result;
 }
 
+const WRONG_IN_VIEW_MS = 10000;
+let lastWrongAt = 0;
+
 function logged(what, state, came) {
   const now = new Date();
   const when = `${now.toLocaleTimeString('en-GB')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
@@ -326,7 +331,10 @@ function logged(what, state, came) {
   const lines = byId('log-lines');
   lines.prepend(line);
   while (lines.childElementCount > 500) lines.lastElementChild.remove();
+  // What went wrong stays the line that is always in view for a while, whatever the machine does after it.
   const last = byId('log-last');
+  if (state === 'note' && now - lastWrongAt < WRONG_IN_VIEW_MS) return;
+  if (!['applied', 'done', 'note'].includes(state)) lastWrongAt = Number(now);
   last.textContent = `${what}   ${came}`;
   last.dataset.state = state;
   // While the drawing has the window the log is not on the screen.
@@ -477,8 +485,10 @@ function valueText(target) {
   }
   if ('decimal' in value) {
     if (value.decimal === null) return ['none', null];
+    // As many decimals from one reading to the next, for the largest the target can be or was.
     target.hasFractions ||= !Number.isInteger(value.decimal);
-    return [measured(value.decimal, target.hasFractions), unitWords(target.unit)];
+    target.largest = Math.max(target.largest ?? Math.max(0, ...endsOf(target).map(Math.abs)), Math.abs(value.decimal));
+    return [measured(value.decimal, target.hasFractions ? decimalsFor(target.largest) : 0), unitWords(target.unit)];
   }
   if ('axis' in value) return [words(value.axis), null];
   if ('safety_block' in value) return [blockState(value.safety_block), null];
@@ -494,12 +504,27 @@ function unitWords(unit) {
  *  the time is not: its mark would never go. */
 const STOOD_FOR_MS = 1500;
 
+/** The lowest and the highest a target can read, where they are stated: its limits, or its axis's
+ *  for that part of it. Without a lowest it goes as far the other way as the highest. */
+function endsOf(target) {
+  const { min, max } = target.limits.value ?? target.whole?.limits[nameUnder(target)] ?? {};
+  if (typeof max !== 'number') return [];
+  return [typeof min === 'number' ? min : -max, max];
+}
+/** How many characters a reading of the target takes at most; 0 where its limits do not say. */
+function charactersOf(target) {
+  const ends = endsOf(target);
+  const decimals = target.kind === 'decimal' ? decimalsFor(Math.max(0, ...ends.map(Math.abs))) : 0;
+  return Math.max(0, ...ends.map((end) => measured(end, decimals).length));
+}
+
 /** The target's value as text that keeps its place: unit beside it, a mark where it is not fresh. */
 function liveValue(scoped, target) {
   const number = el('span', { class: 'reading' });
   const unit = el('span', { class: 'unit' });
   const made = el('span', { class: 'w-value' }, number, unit);
   made.addEventListener('animationend', () => made.classList.remove('changed'));
+  keepWide(number, charactersOf(target));
   let shown = null;
   let since = 0;
   scoped.watch([target.name], () => {
@@ -836,8 +861,12 @@ function axisWidget(scoped, axis) {
   // In which states a command has something to do. The others stay usable: the machine decides.
   const likely = {
     enable: ['disabled'], disable: ['not_homed', 'idle', 'homing', 'moving', 'error'], home: ['not_homed', 'idle'],
-    reset_fault: ['error'], hold: ['moving'], stop: ['moving', 'homing'],
+    reset_fault: [], hold: ['moving'], stop: ['moving', 'homing'],
   };
+  // An axis in error without a fault of its drive gave up a command: a homing ends that, not a reset.
+  const driveFault = panel.targets.get(`${axis.name}.${panel.description.names.axis_condition.drive_fault}`);
+  const endsError = () => (driveFault && levelOf(driveFault.name) === false ? 'home' : 'reset_fault');
+  const gaveUp = el('p', { class: 'muted', hidden: true, text: 'Its drive reports no fault and did not take the last command. Home it to go on.' });
   const position = the('position');
   const travel = axis.limits.position;
   const hasTravel = travel && travel.min !== null && travel.max !== null && travel.max > travel.min;
@@ -854,18 +883,19 @@ function axisWidget(scoped, axis) {
   const bar = hasTravel && position ? el('div', { class: 'travel' }, track,
     el('div', { class: 'travel-scale' }, toEnd('min', 'start'), el('span', { text: `travel, ${axis.unit ?? 'in the drive\'s units'}` }), toEnd('max', 'end'))) : null;
 
-  const watched = [axis.name, ...taken.map((one) => one.name)];
+  const watched = [axis.name, ...taken.map((one) => one.name), ...(driveFault ? [driveFault.name] : [])];
   scoped.watch(watched, () => {
     const now = known(axis.name) ? valueOf(axis.name).axis : null;
     const held = the('held') && levelOf(the('held').name) === true;
     say(state, (now ? words(now) : freshness(axis.name) === 'never' ? 'never read' : '—') + (held ? ', held' : ''));
     mark(state, 'state', now ?? 'unknown');
     for (const [key, button] of Object.entries(buttons)) {
-      const fits = key === 'resume' ? held : !now || likely[key].includes(now);
+      const fits = key === 'resume' ? held : !now || likely[key].includes(now) || (now === 'error' && key === endsError());
       button.classList.toggle('unlikely', !fits && key !== 'stop');
       const why = fits ? '' : `The axis is ${words(now)}: this will probably be refused. The machine decides.`;
       if (button.title !== why) button.title = why;
     }
+    gaveUp.hidden = !(now === 'error' && endsError() === 'home');
     if (bar) {
       const where = known(position.name) ? valueOf(position.name).decimal : null;
       at.hidden = where === null;
@@ -966,7 +996,7 @@ function axisWidget(scoped, axis) {
   const reports = el('div', { class: 'axis-reports' }, ...flags.map(flag),
     el('span', { class: 'axis-conditions' }, conditions.map((one) => conditionChip(scoped, one))), faultText);
 
-  root.append(head, bar ?? '', reports, feedback, body, partsOf(scoped, axis, [...taken, ...flags, ...conditions]) ?? '');
+  root.append(head, bar ?? '', reports, gaveUp, feedback, body, partsOf(scoped, axis, [...taken, ...flags, ...conditions]) ?? '');
   return root;
 }
 
@@ -1114,7 +1144,8 @@ function reveal(name) {
 function buildTop() {
   const description = panel.description;
   byId('machine-name').textContent = description.machine;
-  document.title = `${description.machine} · debug panel`;
+  document.title = `${description.simulated ? 'simulated · ' : ''}${description.machine} · debug panel`;
+  byId('simulated').hidden = !description.simulated;
   const may = byId('may-command');
   may.hidden = false;
   may.dataset.state = description.may_command ? 'yes' : 'no';
