@@ -1,7 +1,7 @@
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/axis.rs port/crates/ethercat-devices-axis/src/axis.rs
 --- port-base/crates/ethercat-devices-axis/src/axis.rs	1970-01-01 01:00:00.000000000 +0100
-+++ port/crates/ethercat-devices-axis/src/axis.rs	2026-12-30 15:20:23.094890920 +0100
-@@ -0,0 +1,671 @@
++++ port/crates/ethercat-devices-axis/src/axis.rs	2026-12-30 16:19:30.880662646 +0100
+@@ -0,0 +1,689 @@
 +//! One axis behind a CiA 402 drive, the same for every model: which commands it takes, what it
 +//! is doing, and what its drive is sent. Three rules hold it together:
 +//!
@@ -56,6 +56,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    /// The highest torque its object takes, in the drive's steps.
 +    pub highest_torque: i16,
 +    pub homing: HomingNumbers,
++    /// Whether Homing Attained can stay high in the mode of moves, until homing mode is back.
++    pub attained_can_stay: bool,
 +    /// Whether a method searches the reference at the second homing speed (0x6099:02).
 +    pub uses_zero_speed: fn(HomingMethod) -> bool,
 +    pub features: &'static [AxisFeature],
@@ -90,6 +92,11 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    Start { attained_low: bool, error_low: bool },
 +    /// Bit 4 is down for a period before the homing mode ends.
 +    Release,
++    /// The homing is over: until the drive shows the mode of moves.
++    LeaveHoming,
++    /// Homing Attained stayed high in the mode of moves, where it reads as an acknowledge that
++    /// never ends. An iX7NH lowers it once it is back in homing mode.
++    ClearAttained,
 +    Running,
 +}
 +
@@ -252,7 +259,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    /// One command: taken, or refused with why. `rates` come with a move.
 +    pub fn command(&mut self, command: DriveCommand, rates: Option<MoveRates>) -> Result<(), Reason> {
 +        let motion = match command {
-+            DriveCommand::Enable => return Ok(self.enable()?),
++            DriveCommand::Enable => return self.enable().map_err(Reason::Axis),
 +            DriveCommand::Disable => {
 +                self.switch_off();
 +                return Ok(());
@@ -261,33 +268,33 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +                self.stop();
 +                return Ok(());
 +            }
-+            DriveCommand::ResetFault => return Ok(self.reset_fault()?),
-+            DriveCommand::Hold => return Ok(self.hold()?),
-+            DriveCommand::Resume => return Ok(self.resume()?),
++            DriveCommand::ResetFault => return self.reset_fault().map_err(Reason::Axis),
++            DriveCommand::Hold => return self.hold().map_err(Reason::Axis),
++            DriveCommand::Resume => return self.resume().map_err(Reason::Axis),
 +            DriveCommand::MoveBy { .. } => return Err(Reason::NoSuchCommand),
 +            DriveCommand::Home => {
-+                self.powered()?;
++                self.powered().map_err(Reason::Axis)?;
 +                Motion::Home
 +            }
 +            DriveCommand::MoveTo { position, .. } => {
-+                self.ready()?;
++                self.ready().map_err(Reason::Axis)?;
 +                Motion::Move(self.a_move(position, rates.ok_or(Reason::NoSuchCommand)?)?)
 +            }
 +            DriveCommand::Speed { speed } => {
-+                self.ready()?;
++                self.ready().map_err(Reason::Axis)?;
 +                let within = speed.unsigned_abs() <= self.model.highest_speed;
 +                let steps = within.then(|| speed.checked_mul(self.model.speed_steps as i32)).flatten();
 +                Motion::Speed(steps.ok_or(Reason::OutOfRange)?)
 +            }
 +            DriveCommand::Torque { torque } => {
-+                self.ready()?;
++                self.ready().map_err(Reason::Axis)?;
 +                let rated = self.stated.rated_torque.ok_or(Reason::NoSuchCommand)?;
 +                let steps = i16::try_from(i64::from(torque) * i64::from(rated) / 1000).ok();
 +                let within = |steps: &i16| steps.unsigned_abs() <= self.model.highest_torque.unsigned_abs();
 +                Motion::Torque(steps.filter(within).ok_or(Reason::OutOfRange)?)
 +            }
 +        };
-+        Ok(self.start(motion)?)
++        self.start(motion).map_err(Reason::Axis)
 +    }
 +
 +    fn a_move(&self, position: i32, rates: MoveRates) -> Result<Move, Reason> {
@@ -525,7 +532,15 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +                }
 +            }
 +            (Step::Start { .. }, _) if acknowledged => Step::Running,
-+            (Step::Release, _) => {
++            (Step::Release, _) if self.model.attained_can_stay => {
++                self.at_target = false;
++                Step::LeaveHoming
++            }
++            (Step::LeaveHoming, _) if !enabled || self.reported.mode != PROFILE_POSITION => step,
++            (Step::LeaveHoming, _) if acknowledged => Step::ClearAttained,
++            (Step::ClearAttained, _) if !in_mode || acknowledged => step,
++            (Step::ClearAttained, _) => Step::LeaveHoming,
++            (Step::Release | Step::LeaveHoming, _) => {
 +                self.homed = true;
 +                self.at_target = false;
 +                self.doing = Doing::Standing;
@@ -539,7 +554,9 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +            (Step::Start { .. } | Step::Running, _) => step,
 +        };
 +        let homes = Step::Start { attained_low: true, error_low: true };
-+        let waits = next == step && next != Step::Running && next != homes;
++        // Going to and fro between the two modes is no progress.
++        let leaves = |step| matches!(step, Step::LeaveHoming | Step::ClearAttained);
++        let waits = (next == step && next != Step::Running && next != homes) || (leaves(step) && leaves(next));
 +        self.waited = if waits { self.waited + 1 } else { 0 };
 +        self.doing = Doing::Making(motion, next);
 +        if self.waited >= self.command_periods {
@@ -583,6 +600,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +        let mode = match self.doing {
 +            // A followed torque is braked at a speed of zero.
 +            Doing::Stopping(Motion::Torque(_), _) => self.model.speed_mode,
++            Doing::Making(_, Step::LeaveHoming) => PROFILE_POSITION,
 +            Doing::Making(motion, _) | Doing::Stopping(motion, _) => self.mode_of(motion),
 +            _ if self.model.brake == Brake::QuickStop => PROFILE_POSITION,
 +            // Halt goes out only at Operation Enabled. In homing mode a drive that gets there goes
@@ -674,8 +692,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    }
 +}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/cia402.rs port/crates/ethercat-devices-axis/src/cia402.rs
---- port-base/crates/ethercat-devices-axis/src/cia402.rs	2026-12-29 10:19:47.106507696 +0100
-+++ port/crates/ethercat-devices-axis/src/cia402.rs	2026-12-30 15:14:04.360859406 +0100
+--- port-base/crates/ethercat-devices-axis/src/cia402.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-devices-axis/src/cia402.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -2,7 +2,10 @@
  //! statusword, the controlword's commands, the bits both words have in every mode, and the
  //! modes of operation every drive has, the numbers of its homing methods.
@@ -1075,7 +1093,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      }
  
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/commanded.rs port/crates/ethercat-devices-axis/src/commanded.rs
---- port-base/crates/ethercat-devices-axis/src/commanded.rs	2026-12-30 10:59:59.534896148 +0100
+--- port-base/crates/ethercat-devices-axis/src/commanded.rs	2026-12-30 16:19:17.951632916 +0100
 +++ port/crates/ethercat-devices-axis/src/commanded.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,427 +0,0 @@
 -//! What an axis was told to do, whatever its drive: which commands it takes now, what it is
@@ -1507,7 +1525,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/drive.rs port/crates/ethercat-devices-axis/src/drive.rs
 --- port-base/crates/ethercat-devices-axis/src/drive.rs	1970-01-01 01:00:00.000000000 +0100
-+++ port/crates/ethercat-devices-axis/src/drive.rs	2026-12-30 15:14:04.360859406 +0100
++++ port/crates/ethercat-devices-axis/src/drive.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -0,0 +1,253 @@
 +//! A drive of one or more [axes](crate::axis) behind the device interface: what its axes do with
 +//! the interface is the same for every model. A model gives a [`Drive`].
@@ -1763,8 +1781,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    }
 +}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/ecomodul/mod.rs port/crates/ethercat-devices-axis/src/ecomodul/mod.rs
---- port-base/crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-30 15:06:10.444647528 +0100
-+++ port/crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-30 15:14:04.360859406 +0100
+--- port-base/crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -1,6 +1,4 @@
 -//! The JAT ECOMODUL-EtherCAT two-axis servo amplifier. Ported from 0.0.5's
 -//! `drivers/ecomodul.rs`; the motion logic is that file's, the edges (startup, readings,
@@ -1807,7 +1825,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  
  /// The name the module reports on the ring.
  pub(crate) const BUS_NAME: &str = "ECOMODUL";
-@@ -41,93 +27,41 @@
+@@ -41,93 +27,42 @@
  /// the module's own axis count (0x3000:00) before writing any mapping.
  pub const AXES: usize = 2;
  
@@ -1911,6 +1929,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +        of_stops: [-1, -2, -17, -18],
 +        own: -18..=-1,
 +    },
++    attained_can_stay: false,
 +    uses_zero_speed,
 +    features: &[AxisFeature::Positioning, AxisFeature::Speed, AxisFeature::Torque],
 +    fault_codes: &faults::ERRORS,
@@ -1934,7 +1953,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  }
  
  /// When an end stop homing method counts the end stop as found (0x2699).
-@@ -161,36 +95,6 @@
+@@ -161,36 +96,6 @@
      }
  }
  
@@ -1971,7 +1990,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  /// Whether a homing method moves at the reference point search speed (0x6099:02). Every
  /// method does except homing on the end stop without index pulse and on the actual position
  /// (manual 5.14.1). The manual names no speed for the methods on the index pulse alone; they
-@@ -313,1063 +217,133 @@
+@@ -313,1063 +218,133 @@
      pub increments_per_revolution: u32,
  }
  
@@ -3135,7 +3154,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      }
  }
  
-@@ -1436,1073 +410,31 @@
+@@ -1436,1073 +411,31 @@
                  .ok_or_else(|| format!("axis.{key}: the ECOMODUL has axes 1..={AXES}"))?;
              channels[number - 1] = Some(channel);
          }
@@ -4228,7 +4247,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      }
  }
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/given_up.rs port/crates/ethercat-devices-axis/src/given_up.rs
---- port-base/crates/ethercat-devices-axis/src/given_up.rs	2026-12-29 16:09:19.508091343 +0100
+--- port-base/crates/ethercat-devices-axis/src/given_up.rs	2026-12-30 16:19:17.951632916 +0100
 +++ port/crates/ethercat-devices-axis/src/given_up.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,89 +0,0 @@
 -//! Why an axis gives up a command it had taken, and how long the drive gets to take one.
@@ -4321,7 +4340,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -    }
 -}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/interface.rs port/crates/ethercat-devices-axis/src/interface.rs
---- port-base/crates/ethercat-devices-axis/src/interface.rs	2026-12-30 10:59:59.535364200 +0100
+--- port-base/crates/ethercat-devices-axis/src/interface.rs	2026-12-30 16:19:17.951632916 +0100
 +++ port/crates/ethercat-devices-axis/src/interface.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,120 +0,0 @@
 -//! What every axis driver does the same way at the device interface: declaring its axis,
@@ -4445,9 +4464,9 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -    }
 -}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/ix7nh/mod.rs port/crates/ethercat-devices-axis/src/ix7nh/mod.rs
---- port-base/crates/ethercat-devices-axis/src/ix7nh/mod.rs	2026-12-30 15:05:28.225265252 +0100
-+++ port/crates/ethercat-devices-axis/src/ix7nh/mod.rs	2026-12-30 15:14:04.360859406 +0100
-@@ -1,78 +1,66 @@
+--- port-base/crates/ethercat-devices-axis/src/ix7nh/mod.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-devices-axis/src/ix7nh/mod.rs	2026-12-30 16:19:17.951632916 +0100
+@@ -1,78 +1,67 @@
 -//! The iX7NH servo drive as a positioning axis: home once on a stopper, then Profile Position
 -//! moves. Ported from 0.0.5's `drivers/ix7nh.rs`; the motion logic is that file's, the edges
 -//! (startup, readings, commands, conditions) are the device interface's.
@@ -4534,6 +4553,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +        of_stops: [-1, -2, -3, -4],
 +        own: -6..=-1,
 +    },
++    attained_can_stay: true,
 +    uses_zero_speed: |_| true,
 +    features: &[AxisFeature::Positioning, AxisFeature::Hold, AxisFeature::Speed, AxisFeature::Torque],
 +    fault_codes: &faults::ALARMS,
@@ -4566,7 +4586,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  
  /// A limit switch wired to one of the drive's digital inputs.
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-@@ -86,43 +74,11 @@
+@@ -86,43 +75,11 @@
  }
  
  impl LimitSwitch {
@@ -4611,7 +4631,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  /// When a stopper homing method counts the stopper as found.
  #[derive(Debug, Clone, Copy, PartialEq)]
  #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
-@@ -186,7 +142,7 @@
+@@ -186,7 +143,7 @@
      }
  
      /// What each input's selection (0x2200 onwards) holds for a limit switch wired to it.
@@ -4620,7 +4640,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
          [
              (self.positive_limit, POSITIVE_LIMIT),
              (self.negative_limit, NEGATIVE_LIMIT),
-@@ -196,177 +152,42 @@
+@@ -196,181 +153,42 @@
      }
  }
  
@@ -4647,6 +4667,9 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -    HomingStart { cleared: bool },
 -    HomingFinish,
 -    SwitchToPp,
+-    /// Homing Attained stayed high in Profile Position mode, where it reads as a setpoint
+-    /// acknowledge that never ends. The drive lowers it once it is back in homing mode.
+-    ClearHomingAttained,
 -    PpSettle(u8),
 -    PpWaitAckLow,
 -    PpSendSetpoint,
@@ -4687,6 +4710,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -            Step::HomingArm
 -            | Step::HomingStart { cleared: false }
 -            | Step::SwitchToPp
+-            | Step::ClearHomingAttained
 -            | Step::PpWaitAckLow
 -            | Step::PpSendSetpoint
 -            | Step::PpDropSetpoint
@@ -4834,7 +4858,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      }
  }
  
-@@ -375,713 +196,120 @@
+@@ -379,720 +197,120 @@
      config: AxisConfig,
      /// From the axis's signal: when a stopper homing method counts the stopper as found.
      stopper: Option<Stopper>,
@@ -4872,9 +4896,9 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -    seen: bool,
 -    /// Inputs were decoded since the last encode.
 -    decoded: bool,
--}
--
--impl Ix7nh {
+ }
+ 
+ impl Ix7nh {
 -    fn new(config: AxisConfig, stopper: Option<Stopper>, period: Duration) -> Ix7nh {
 -        Ix7nh {
 -            stopper,
@@ -4991,7 +5015,13 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -                self.halt_latched = true;
 -                Step::SwitchToPp
 -            }
--            Step::SwitchToPp if self.mode_display == PROFILE_POSITION => return commanded.finished(),
+-            Step::SwitchToPp if self.mode_display == PROFILE_POSITION => match homing_attained {
+-                false => return commanded.finished(),
+-                true => Step::ClearHomingAttained,
+-            },
+-            Step::ClearHomingAttained if self.mode_display == HOMING && !homing_attained => {
+-                Step::SwitchToPp
+-            }
 -            // iX7NH V1.7 section 5.4.1, Change Immediately: bit 4 rising with bit 5 starts a
 -            // replacement PP command while still moving.
 -            Step::PpSettle(0) => Step::PpWaitAckLow,
@@ -5011,6 +5041,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -                Step::Following
 -            }
 -            Step::SwitchToPp
+-            | Step::ClearHomingAttained
 -            | Step::PpWaitAckLow
 -            | Step::PpSendSetpoint
 -            | Step::PpDropSetpoint
@@ -5111,9 +5142,9 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -    if let Err(error) = bus.sdo_write(index, sub, bytes) {
 -        bus.log(Level::WARN, format_args!("{what} ({index:#06x}:{sub:02x}) refused by the drive: {error}"));
 -    }
- }
- 
- impl Ix7nh {
+-}
+-
+-impl Ix7nh {
 -    /// Mapping and parameters, in PRE-OP.
 -    fn configure(&mut self, bus: &mut dyn Startup) -> Result<(), String> {
 -        // V1.7 Halt behavior is defined for options 1/2, not the factory value 0. The rig
@@ -5643,7 +5674,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  }
  
  /// The model `iX7NH`.
-@@ -1129,46 +357,9 @@
+@@ -1140,46 +358,9 @@
          if let Some(stopper) = stopper {
              stopper.validate().map_err(|problem| entry.error(problem))?;
          }
@@ -5693,7 +5724,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      }
  }
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/ix7nh/startup.rs port/crates/ethercat-devices-axis/src/ix7nh/startup.rs
---- port-base/crates/ethercat-devices-axis/src/ix7nh/startup.rs	2026-12-30 12:11:38.945913871 +0100
+--- port-base/crates/ethercat-devices-axis/src/ix7nh/startup.rs	2026-12-30 16:19:17.951632916 +0100
 +++ port/crates/ethercat-devices-axis/src/ix7nh/startup.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,105 +0,0 @@
 -//! Conditional startup writes. 0x240E enables individual saving on the iX7NH only.
@@ -5802,8 +5833,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -    }
 -}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/lib.rs port/crates/ethercat-devices-axis/src/lib.rs
---- port-base/crates/ethercat-devices-axis/src/lib.rs	2026-12-30 10:59:59.535757823 +0100
-+++ port/crates/ethercat-devices-axis/src/lib.rs	2026-12-30 15:14:04.360859406 +0100
+--- port-base/crates/ethercat-devices-axis/src/lib.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-devices-axis/src/lib.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -5,15 +5,11 @@
  
  #![forbid(unsafe_code)]
@@ -5825,8 +5856,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
  pub mod ecomodul;
  pub mod ix7nh;
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/limits.rs port/crates/ethercat-devices-axis/src/limits.rs
---- port-base/crates/ethercat-devices-axis/src/limits.rs	2026-12-29 14:49:01.749019965 +0100
-+++ port/crates/ethercat-devices-axis/src/limits.rs	2026-12-30 15:14:04.360859406 +0100
+--- port-base/crates/ethercat-devices-axis/src/limits.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-devices-axis/src/limits.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -9,12 +9,9 @@
      T::try_from(bound as i64).ok().filter(|_| bound.fract() == 0.0)
  }
@@ -5883,7 +5914,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      #[test]
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/objects.rs port/crates/ethercat-devices-axis/src/objects.rs
 --- port-base/crates/ethercat-devices-axis/src/objects.rs	1970-01-01 01:00:00.000000000 +0100
-+++ port/crates/ethercat-devices-axis/src/objects.rs	2026-12-30 15:14:04.360859406 +0100
++++ port/crates/ethercat-devices-axis/src/objects.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -0,0 +1,93 @@
 +//! A drive's objects at the start: the settings an axis needs, as rows that each say what becomes
 +//! of the start where the drive does not take them.
@@ -5979,7 +6010,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    Ok(settings.iter().fold(true, |all, setting| setting.holds(bus) && all))
 +}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/power.rs port/crates/ethercat-devices-axis/src/power.rs
---- port-base/crates/ethercat-devices-axis/src/power.rs	2026-12-29 16:09:19.501636836 +0100
+--- port-base/crates/ethercat-devices-axis/src/power.rs	2026-12-30 16:19:17.951632916 +0100
 +++ port/crates/ethercat-devices-axis/src/power.rs	1970-01-01 01:00:00.000000000 +0100
 @@ -1,346 +0,0 @@
 -//! The power stage of an axis as its driver keeps it, whatever the drive.
@@ -6330,7 +6361,7 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 -}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/src/process_data.rs port/crates/ethercat-devices-axis/src/process_data.rs
 --- port-base/crates/ethercat-devices-axis/src/process_data.rs	1970-01-01 01:00:00.000000000 +0100
-+++ port/crates/ethercat-devices-axis/src/process_data.rs	2026-12-30 15:14:04.360859406 +0100
++++ port/crates/ethercat-devices-axis/src/process_data.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -0,0 +1,125 @@
 +//! Process data as its mapping states it. The entries a drive is given, as `(object, bits)` in
 +//! mapping order, are the only statement of the layout: they are written to the mapping objects,
@@ -6458,8 +6489,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
 +    }
 +}
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-devices-axis/tests/ecomodul.rs port/crates/ethercat-devices-axis/tests/ecomodul.rs
---- port-base/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-30 15:06:10.445605512 +0100
-+++ port/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-30 15:14:04.360859406 +0100
+--- port-base/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -705,6 +705,7 @@
      rig.sim.record();
      assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
@@ -6477,8 +6508,8 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-device
      let fresh = rig.reading(LIGHT[0]).fresh_at;
      rig.sim.set_failing(true);
 diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-frontend/tests/abstraction.rs port/crates/ethercat-frontend/tests/abstraction.rs
---- port-base/crates/ethercat-frontend/tests/abstraction.rs	2026-12-30 15:06:10.446103886 +0100
-+++ port/crates/ethercat-frontend/tests/abstraction.rs	2026-12-30 15:14:04.360859406 +0100
+--- port-base/crates/ethercat-frontend/tests/abstraction.rs	2026-12-30 16:19:17.951632916 +0100
++++ port/crates/ethercat-frontend/tests/abstraction.rs	2026-12-30 16:19:17.951632916 +0100
 @@ -371,16 +371,16 @@
  #[tokio::test]
  async fn when_one_part_is_rejected_what_started_is_stopped_and_the_rest_is_left_alone() {
@@ -6500,19 +6531,3 @@ diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-fronte
      stop(cycle);
  }
  
-diff -ruN --exclude target --exclude Cargo.lock port-base/crates/ethercat-port/src/types.rs port/crates/ethercat-port/src/types.rs
---- port-base/crates/ethercat-port/src/types.rs	2026-12-30 14:18:46.049450663 +0100
-+++ port/crates/ethercat-port/src/types.rs	2026-12-30 15:14:04.360859406 +0100
-@@ -694,6 +694,12 @@
-     SetupUnverified,
- }
- 
-+impl From<AxisRefusal> for Reason {
-+    fn from(why: AxisRefusal) -> Reason {
-+        Reason::Axis(why)
-+    }
-+}
-+
- /// Every value of each list a front end passes on, for a test that has to see them all: one
- /// that checks that no value is left without a counterpart in an interface. The compiler
- /// keeps each complete: a list of plain values is derived from its enum, and a list of

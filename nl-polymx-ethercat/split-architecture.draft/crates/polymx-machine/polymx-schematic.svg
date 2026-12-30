@@ -144,9 +144,9 @@
   <rect class="frame" x="20" y="532" width="300" height="112" rx="6"/>
   <g data-target="Start"><rect class="in" x="42" y="558" width="22" height="22" rx="3"/><text class="label" x="53" y="550" text-anchor="middle">Start</text></g>
   <g data-target="StartButtonLight"><circle class="out" cx="53" cy="602" r="11"/><text class="label small" x="53" y="630" text-anchor="middle">its light</text></g>
-  <g data-target="Reset"><rect class="in" x="98" y="558" width="22" height="22" rx="3"/><text class="label" x="109" y="550" text-anchor="middle">Reset</text></g>
-  <g data-target="ResetButtonLight"><circle class="out" cx="109" cy="602" r="11"/><text class="label small" x="109" y="630" text-anchor="middle">its light</text></g>
-  <g data-target="Stop"><rect class="in" x="154" y="558" width="22" height="22" rx="3"/><text class="label" x="165" y="550" text-anchor="middle">Stop</text></g>
+  <g data-target="Stop"><rect class="in" x="98" y="558" width="22" height="22" rx="3"/><text class="label" x="109" y="550" text-anchor="middle">Stop</text></g>
+  <g data-target="Reset"><rect class="in" x="154" y="558" width="22" height="22" rx="3"/><text class="label" x="165" y="550" text-anchor="middle">Reset</text></g>
+  <g data-target="ResetButtonLight"><circle class="out" cx="165" cy="602" r="11"/><text class="label small" x="165" y="630" text-anchor="middle">its light</text></g>
   <g data-target="Red"><circle class="out" cx="220" cy="557" r="10"/><text class="label" x="238" y="561">Red</text></g>
   <g data-target="Yellow"><circle class="out" cx="220" cy="587" r="10"/><text class="label" x="238" y="591">Yellow</text></g>
   <g data-target="Green"><circle class="out" cx="220" cy="617" r="10"/><text class="label" x="238" y="621">Green</text></g>

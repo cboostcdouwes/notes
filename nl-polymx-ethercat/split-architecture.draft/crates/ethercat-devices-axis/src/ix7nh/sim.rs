@@ -27,7 +27,7 @@
 //! bit rises.
 //!
 //! Measured on one drive on 2026-12-30: Homing Attained (statusword bit 12) falls in the exchange in
-//! which the drive shows another mode. In about one of 25 homings it stays high in Profile Position
+//! which the drive shows another mode. In about one of 17 homings it stays high in Profile Position
 //! mode, where it reads as a setpoint acknowledge; bit 4 low and Halt do not lower it, a change of the
 //! mode and a power stage that goes off do. Here [`SimIx7nh::keep_homing_attained`] asks for it. What a
 //! setpoint does meanwhile was not measured; here the drive takes it and the bit stays high.

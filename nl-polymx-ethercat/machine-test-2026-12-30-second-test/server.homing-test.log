@@ -1,0 +1,324 @@
+the drives are recorded in /recordings/drives-1798640649008.txt
+2026-12-30T14:24:12.567822Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF0:00 = 1
+2026-12-30T14:24:12.567832Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF0:01 = 0xF6880028 (0xF688:00, 40 bits at input bit 0)
+2026-12-30T14:24:12.567834Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:00 = 14
+2026-12-30T14:24:12.567836Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:01 = 0xF1880F08 (0xF188:0F, 8 bits at input bit 40)
+2026-12-30T14:24:12.567838Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:02 = 0xF18C0F10 (0xF18C:0F, 16 bits at input bit 48)
+2026-12-30T14:24:12.567838Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:03 = 0xF1881008 (0xF188:10, 8 bits at input bit 64)
+2026-12-30T14:24:12.567840Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:04 = 0xF18C1010 (0xF18C:10, 16 bits at input bit 72)
+2026-12-30T14:24:12.567841Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:05 = 0xF1881108 (0xF188:11, 8 bits at input bit 88)
+2026-12-30T14:24:12.567842Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:06 = 0xF18C1110 (0xF18C:11, 16 bits at input bit 96)
+2026-12-30T14:24:12.567843Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:07 = 0xF1881208 (0xF188:12, 8 bits at input bit 112)
+2026-12-30T14:24:12.567844Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:08 = 0xF18C1210 (0xF18C:12, 16 bits at input bit 120)
+2026-12-30T14:24:12.567845Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:09 = 0xF1881308 (0xF188:13, 8 bits at input bit 136)
+2026-12-30T14:24:12.567847Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:0A = 0xF18C1310 (0xF18C:13, 16 bits at input bit 144)
+2026-12-30T14:24:12.567847Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:0B = 0xF1881408 (0xF188:14, 8 bits at input bit 160)
+2026-12-30T14:24:12.567850Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:0C = 0xF18C1410 (0xF18C:14, 16 bits at input bit 168)
+2026-12-30T14:24:12.567851Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:0D = 0xF1881508 (0xF188:15, 8 bits at input bit 184)
+2026-12-30T14:24:12.567852Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BF1:0E = 0xF18C1510 (0xF18C:15, 16 bits at input bit 192)
+2026-12-30T14:24:12.567853Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BFF:00 = 2
+2026-12-30T14:24:12.567854Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BFF:01 = 0xF1000108 (0xF100:01, 8 bits at input bit 208)
+2026-12-30T14:24:12.567855Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: input PDO 0x1BFF:02 = 0xF1000208 (0xF100:02, 8 bits at input bit 216)
+2026-12-30T14:24:12.567856Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: output PDO 0x17F0:00 = 1
+2026-12-30T14:24:12.567857Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: output PDO 0x17F0:01 = 0xF7880008 (0xF788:00, 8 bits at output bit 0)
+2026-12-30T14:24:12.567858Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: output PDO 0x17FF:00 = 1
+2026-12-30T14:24:12.567859Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: output PDO 0x17FF:01 = 0x00000010 (padding, 16 bits)
+2026-12-30T14:24:12.567864Z  INFO device{position=9 model="EK1960-0000"}: ethercat_realtime::start::set_up_log: 40 standard inputs at input bit 0, 8 standard outputs at output bit 0
+2026-12-30T14:24:12.698536Z  INFO device{position=10 model="ECOMODUL"}: ethercat_realtime::start::set_up_log: mapped 2 axes, 50 B out and 26 B in
+2026-12-30T14:24:12.820269Z  INFO device{position=11 model="iX7NH"}: ethercat_realtime::start::set_up_log: axis Halt option 0x605D:00 verified as 1 (profile deceleration)
+2026-12-30T14:24:12.860696Z ERROR device{position=11 model="iX7NH"}: ethercrab::mailbox::coe: Mailbox error for SubDevice 0x100b (supports complete access: true): 0x06010002: Attempt to write to a read only object
+2026-12-30T14:24:12.860704Z  WARN device{position=11 model="iX7NH"}: ethercat_realtime::start::set_up_log: free-run on the input sync manager (0x1c33:01) refused by the drive: SDO abort 0x06010002
+2026-12-30T14:24:12.861921Z  INFO device{position=11 model="iX7NH"}: ethercat_realtime::start::set_up_log: 0x240b already reports 0; no write/save performed. Live readback cannot verify persistence or power-on activation (Modulo function off)
+2026-12-30T14:24:12.870495Z  INFO device{position=11 model="iX7NH"}: ethercat_realtime::start::set_up_log: 0x2422 already reports 1024; no write/save performed. Live readback cannot verify persistence or power-on activation (encoder output pulses per motor revolution)
+2026-12-30T14:24:14.934322Z  INFO ethercat_realtime::bus::ethercrab: an exchange every device takes part in has working counter 21
+2026-12-30T14:24:14.988806Z  INFO device{position=10 model="ECOMODUL"}: ethercat_realtime::start::set_up_log: in OP: 50 B out, 26 B in
+2026-12-30T14:24:14.988811Z  INFO device{position=11 model="iX7NH"}: ethercat_realtime::start::set_up_log: axis input image is 19 B (13 without the alarm code, 15 without safe torque off, 19 complete)
+gRPC interface on 0.0.0.0:50051
+2026-12-30T14:24:15.000804Z  WARN ethercat_server::machine_changes: condition raised target="Distance0.out_of_operation" value=Digital(true) position=7 period=1
+2026-12-30T14:24:15.000812Z  WARN ethercat_server::machine_changes: condition raised target="Distance1.out_of_operation" value=Digital(true) position=7 period=1
+2026-12-30T14:24:15.000813Z  WARN ethercat_server::machine_changes: condition raised target="Distance2.out_of_operation" value=Digital(true) position=7 period=1
+2026-12-30T14:24:15.000816Z  WARN ethercat_server::machine_changes: condition raised target="EK1960-0000@9.stop" value=Digital(true) position=9 period=1
+2026-12-30T14:24:15.000819Z  WARN ethercat_server::machine_changes: condition raised target="Light1.drive_fault" value=Digital(true) position=10 period=1 fault_code=0x5442 fault="restart lock blocks switch-on (D00)"
+2026-12-30T14:24:15.000822Z  WARN ethercat_server::machine_changes: condition raised target="Light2.drive_fault" value=Digital(true) position=10 period=1 fault_code=0x5442 fault="restart lock blocks switch-on (D00)"
+2026-12-30T14:24:15.000824Z  INFO ethercat_server::machine_changes: the server states target="bus.in_control" value=Digital(true) period=2
+2026-12-30T14:24:15.020793Z  INFO ethercat_server::machine_changes: condition cleared target="Distance0.out_of_operation" value=Digital(false) position=7 period=4
+2026-12-30T14:24:15.020801Z  INFO ethercat_server::machine_changes: condition cleared target="Distance1.out_of_operation" value=Digital(false) position=7 period=4
+2026-12-30T14:24:15.020802Z  INFO ethercat_server::machine_changes: condition cleared target="Distance2.out_of_operation" value=Digital(false) position=7 period=4
+2026-12-30T14:24:15.120628Z  INFO ethercat_grpc::call_log: a client says hello client=127.0.0.1:45168 may_command=true
+2026-12-30T14:24:15.180815Z  INFO ethercat_server::machine_changes: the server states target="Supervision.alive" value=Digital(false) period=20
+2026-12-30T14:24:15.282088Z  INFO ethercat_grpc::call_log: a client says hello client=127.0.0.1:45168 may_command=true
+2026-12-30T14:24:21.330797Z  INFO ethercat_server::machine_changes: the server states target="Supervision.alive" value=Digital(true) period=635
+2026-12-30T14:24:23.390790Z  INFO ethercat_server::machine_changes: output switched target="SafetyEthercatSafe" value=Digital(true) position=9 period=841
+2026-12-30T14:24:23.400795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="SafetyEthercatSafe" value=Digital(true) position=9 period=842
+2026-12-30T14:24:55.170827Z  INFO ethercat_server::machine_changes: safety block changed state target="FB_LightCurtain" value=SafetyBlock(BlockStatus { state: 3, diag: 0 }) position=9 period=4019
+2026-12-30T14:25:13.140789Z  INFO ethercat_server::machine_changes: safety block changed state target="FB_LightCurtain" value=SafetyBlock(BlockStatus { state: 6, diag: 0 }) position=9 period=5816
+2026-12-30T14:25:13.310785Z  INFO ethercat_server::machine_changes: safety block changed state target="FB_LightCurtain" value=SafetyBlock(BlockStatus { state: 1, diag: 0 }) position=9 period=5833
+2026-12-30T14:25:13.310797Z  INFO ethercat_server::machine_changes: condition cleared target="EK1960-0000@9.stop" value=Digital(false) position=9 period=5833
+2026-12-30T14:26:17.000784Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled.move_speed" value=Decimal(Some(100.0)) position=11 period=12202
+2026-12-30T14:26:17.020805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Enable) position=11 period=12204
+2026-12-30T14:26:17.070830Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(NotHomed) position=11 period=12209
+2026-12-30T14:26:17.330795Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=12235
+2026-12-30T14:26:17.340789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=12236
+2026-12-30T14:26:19.030776Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=12405
+2026-12-30T14:26:19.040776Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=12406
+2026-12-30T14:26:19.050789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=12407
+2026-12-30T14:26:19.270788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=12429
+2026-12-30T14:26:19.280785Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=12430
+2026-12-30T14:26:19.290799Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=12431
+2026-12-30T14:26:21.000791Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=12602
+2026-12-30T14:26:21.010781Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=12603
+2026-12-30T14:26:21.020811Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=12604
+2026-12-30T14:26:21.320806Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=12634
+2026-12-30T14:26:21.330806Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=12635
+2026-12-30T14:26:21.340799Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=12636
+2026-12-30T14:26:23.120798Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=12814
+2026-12-30T14:26:23.460804Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=12848
+2026-12-30T14:26:25.240800Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=13026
+2026-12-30T14:26:25.560791Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=13058 next_held_back=true
+2026-12-30T14:26:27.260797Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=13228 held_back=8
+2026-12-30T14:26:27.280792Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=13230
+2026-12-30T14:26:27.620815Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=13264
+2026-12-30T14:26:29.340794Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=13436
+2026-12-30T14:26:29.660798Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=13468
+2026-12-30T14:26:31.430804Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=13645
+2026-12-30T14:26:31.760787Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=13678
+2026-12-30T14:26:33.540792Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=13856
+2026-12-30T14:26:33.860798Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=13888
+2026-12-30T14:26:35.580795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=14060
+2026-12-30T14:26:35.910801Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=14093 next_held_back=true
+2026-12-30T14:26:37.610777Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=14263 held_back=19
+2026-12-30T14:26:37.630780Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=14265
+2026-12-30T14:26:37.950795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=14297
+2026-12-30T14:26:39.720804Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=14474
+2026-12-30T14:26:40.040789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=14506
+2026-12-30T14:26:41.810793Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=14683
+2026-12-30T14:26:42.120808Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=14714
+2026-12-30T14:26:43.840808Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=14886
+2026-12-30T14:26:44.170805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=14919
+2026-12-30T14:26:46.400799Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=15142
+2026-12-30T14:26:47.440796Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=15246
+2026-12-30T14:26:47.470815Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Disable) position=11 period=15249 next_held_back=true
+2026-12-30T14:26:47.790800Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Enable) position=11 period=15281
+2026-12-30T14:26:47.993860Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Error) position=11 period=15247 held_back=18
+2026-12-30T14:26:48.110778Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=15313
+2026-12-30T14:26:48.110791Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=15313
+2026-12-30T14:26:49.700781Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=15472
+2026-12-30T14:26:50.020807Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=15504
+2026-12-30T14:26:51.800791Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=15682
+2026-12-30T14:26:52.120805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=15714
+2026-12-30T14:26:53.840795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=15886
+2026-12-30T14:26:54.160789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=15918
+2026-12-30T14:26:55.880796Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=16090
+2026-12-30T14:26:56.210793Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=16123 next_held_back=true
+2026-12-30T14:26:57.990811Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=16301
+2026-12-30T14:26:57.993923Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=16300 held_back=19
+2026-12-30T14:26:58.310791Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=16333
+2026-12-30T14:27:00.090799Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=16511
+2026-12-30T14:27:00.410795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=16543
+2026-12-30T14:27:02.120806Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=16714
+2026-12-30T14:27:02.440795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=16746
+2026-12-30T14:27:04.670809Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=16969
+2026-12-30T14:27:05.710782Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=17073
+2026-12-30T14:27:05.740794Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Disable) position=11 period=17076
+2026-12-30T14:27:06.060793Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Enable) position=11 period=17108
+2026-12-30T14:27:06.380789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=17140 next_held_back=true
+2026-12-30T14:27:06.380803Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=17140
+2026-12-30T14:27:08.280782Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=17330 held_back=16
+2026-12-30T14:27:08.300787Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=17332 held_back=1 next_held_back=true
+2026-12-30T14:27:18.410781Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=18343 held_back=17
+2026-12-30T14:27:18.430783Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=18345 held_back=8 next_held_back=true
+2026-12-30T14:27:19.470815Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=18449
+2026-12-30T14:27:20.130813Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=18515
+2026-12-30T14:27:28.993842Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=19327 held_back=18
+2026-12-30T14:28:07.650794Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled.move_speed" value=Decimal(Some(100.0)) position=11 period=23267
+2026-12-30T14:28:07.660789Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=23268
+2026-12-30T14:28:07.670804Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=23269 held_back=10 next_held_back=true
+2026-12-30T14:28:09.360776Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=23438
+2026-12-30T14:28:09.370791Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=23439
+2026-12-30T14:28:09.680787Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=23470
+2026-12-30T14:28:09.690809Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=23471
+2026-12-30T14:28:11.400784Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=23642
+2026-12-30T14:28:11.410781Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=23643
+2026-12-30T14:28:11.730814Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=23675
+2026-12-30T14:28:11.740807Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=23676
+2026-12-30T14:28:13.510781Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=23853
+2026-12-30T14:28:17.660797Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=24268 held_back=7
+2026-12-30T14:28:17.680790Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=24270 held_back=8 next_held_back=true
+2026-12-30T14:28:27.993869Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=25132 held_back=19
+2026-12-30T14:28:28.030785Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=25305 held_back=9 next_held_back=true
+2026-12-30T14:28:38.380790Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=26340 held_back=20
+2026-12-30T14:28:38.400784Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=26342 held_back=9 next_held_back=true
+2026-12-30T14:28:48.760790Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=27378 held_back=19
+2026-12-30T14:28:48.780785Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=27380 held_back=9 next_held_back=true
+2026-12-30T14:28:58.993851Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=28240 held_back=19
+2026-12-30T14:28:59.110786Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=28413 held_back=9 next_held_back=true
+2026-12-30T14:29:08.993890Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=29272 held_back=20
+2026-12-30T14:29:09.420795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=29444 held_back=9 next_held_back=true
+2026-12-30T14:29:18.993922Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=30304 held_back=20
+2026-12-30T14:29:19.800794Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=30482 held_back=9 next_held_back=true
+2026-12-30T14:29:29.993867Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=31343 held_back=20
+2026-12-30T14:29:30.190807Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=31521 held_back=9 next_held_back=true
+2026-12-30T14:29:39.993890Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=31961 held_back=11
+2026-12-30T14:31:14.990792Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled.move_speed" value=Decimal(Some(100.0)) position=11 period=42001
+2026-12-30T14:31:15.000777Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=42002
+2026-12-30T14:31:15.010788Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=42003 held_back=4 next_held_back=true
+2026-12-30T14:31:16.780788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=42180
+2026-12-30T14:31:16.790801Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=42181
+2026-12-30T14:31:17.100788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=42212
+2026-12-30T14:31:17.110791Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=42213
+2026-12-30T14:31:18.880790Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=42390
+2026-12-30T14:31:18.890784Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=42391
+2026-12-30T14:31:19.200793Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=42422
+2026-12-30T14:31:19.210791Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=42423
+2026-12-30T14:31:20.920798Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=42594
+2026-12-30T14:31:25.050810Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=43007 held_back=7
+2026-12-30T14:31:25.070797Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=43009 held_back=8 next_held_back=true
+2026-12-30T14:31:35.420801Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=44044 held_back=19
+2026-12-30T14:31:35.440811Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=44046 held_back=9 next_held_back=true
+2026-12-30T14:31:45.750807Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=45077 held_back=19
+2026-12-30T14:31:45.770795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=45079 held_back=9 next_held_back=true
+2026-12-30T14:31:55.994125Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=45936 held_back=19
+2026-12-30T14:31:56.070806Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=46109 held_back=9 next_held_back=true
+2026-12-30T14:32:06.440787Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=47146 held_back=20
+2026-12-30T14:32:06.460790Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=47148 held_back=9 next_held_back=true
+2026-12-30T14:32:16.840799Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=48186 held_back=19
+2026-12-30T14:32:16.860792Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=48188 held_back=9 next_held_back=true
+2026-12-30T14:32:22.550780Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=48757
+2026-12-30T14:32:23.230812Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=48825
+2026-12-30T14:32:26.880788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=49190 held_back=15
+2026-12-30T14:32:26.900777Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=49192 held_back=9 next_held_back=true
+2026-12-30T14:32:36.994123Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=50054 held_back=19
+2026-12-30T14:32:37.250783Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=50227 held_back=9 next_held_back=true
+2026-12-30T14:32:47.993881Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=50678 held_back=11
+2026-12-30T14:32:53.370805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled.move_speed" value=Decimal(Some(50.0)) position=11 period=51839
+2026-12-30T14:32:53.390809Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 200.0, direction: None }) position=11 period=51841 held_back=4 next_held_back=true
+2026-12-30T14:32:57.993883Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=51984 held_back=3
+2026-12-30T14:33:06.360785Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 200.0, direction: None }) position=11 period=53138 held_back=5 next_held_back=true
+2026-12-30T14:33:08.993874Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=53281 held_back=8
+2026-12-30T14:33:18.993916Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=54087 held_back=5
+2026-12-30T14:34:49.340796Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=63436
+2026-12-30T14:34:49.350792Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=63437 held_back=5 next_held_back=true
+2026-12-30T14:34:50.630789Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=63565
+2026-12-30T14:34:50.640809Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=63566
+2026-12-30T14:34:50.970807Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=63599
+2026-12-30T14:34:50.980792Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=63600
+2026-12-30T14:34:52.690800Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=63771
+2026-12-30T14:34:52.700777Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=63772
+2026-12-30T14:34:53.040801Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=63806
+2026-12-30T14:34:53.050793Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=63807
+2026-12-30T14:34:54.760788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=63978
+2026-12-30T14:34:59.340803Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=64436 held_back=9
+2026-12-30T14:34:59.360803Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=64438 held_back=9 next_held_back=true
+2026-12-30T14:35:08.440790Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=65346
+2026-12-30T14:35:08.460808Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=65348
+2026-12-30T14:35:09.670790Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=65469 held_back=17
+2026-12-30T14:35:09.690811Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=65471 held_back=8 next_held_back=true
+2026-12-30T14:35:19.993867Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=66345 held_back=19
+2026-12-30T14:35:20.160804Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=66518 held_back=9 next_held_back=true
+2026-12-30T14:35:29.993884Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=67392 held_back=20
+2026-12-30T14:35:30.680789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=67570 held_back=9 next_held_back=true
+2026-12-30T14:35:39.993885Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=68442 held_back=20
+2026-12-30T14:35:41.190812Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=68621 held_back=9 next_held_back=true
+2026-12-30T14:35:50.993906Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=69495 held_back=20
+2026-12-30T14:35:51.660798Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=69668 held_back=9 next_held_back=true
+2026-12-30T14:36:01.993858Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=70545 held_back=20
+2026-12-30T14:36:02.160805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=70718 held_back=9 next_held_back=true
+2026-12-30T14:36:09.540800Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=71456
+2026-12-30T14:36:09.560821Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=71458
+2026-12-30T14:36:11.993870Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=71615 held_back=20
+2026-12-30T14:36:12.900800Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=71792 held_back=9 next_held_back=true
+2026-12-30T14:36:21.993894Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=72669 held_back=20
+2026-12-30T14:36:23.460805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=72848 held_back=9 next_held_back=true
+2026-12-30T14:36:32.230786Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=73725 held_back=18
+2026-12-30T14:36:33.970788Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=73899 held_back=9 next_held_back=true
+2026-12-30T14:36:37.600792Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=74262
+2026-12-30T14:36:37.620798Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=74264
+2026-12-30T14:36:42.993863Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=74638 held_back=17
+2026-12-30T14:36:45.140801Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=75016 held_back=9 next_held_back=true
+2026-12-30T14:36:53.490808Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=75851 held_back=20
+2026-12-30T14:36:55.640796Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=76066 held_back=9 next_held_back=true
+2026-12-30T14:37:03.993869Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=76729 held_back=19
+2026-12-30T14:37:06.170799Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=77119 held_back=9 next_held_back=true
+2026-12-30T14:37:14.580768Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=77960 held_back=20
+2026-12-30T14:37:16.670791Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=78169 held_back=9 next_held_back=true
+2026-12-30T14:37:24.993851Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=78838 held_back=19
+2026-12-30T14:37:27.130774Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=79215 held_back=9 next_held_back=true
+2026-12-30T14:37:34.993919Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=79887 held_back=20
+2026-12-30T14:37:37.130788Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=80215
+2026-12-30T14:37:37.150795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=80217 held_back=8 next_held_back=true
+2026-12-30T14:37:37.150835Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=80217
+2026-12-30T14:37:45.050789Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=81007 held_back=18
+2026-12-30T14:37:47.200793Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(Home) position=11 period=81222 held_back=9 next_held_back=true
+2026-12-30T14:37:55.230802Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=82025 held_back=17
+2026-12-30T14:37:57.390795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=82241 held_back=8 next_held_back=true
+2026-12-30T14:38:05.760783Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=83078 held_back=19
+2026-12-30T14:38:07.840799Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=83286 held_back=9 next_held_back=true
+2026-12-30T14:38:15.993884Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=83955 held_back=19
+2026-12-30T14:38:17.300788Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=84232
+2026-12-30T14:38:17.320793Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=84234
+2026-12-30T14:38:18.550789Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=84357 held_back=9 next_held_back=true
+2026-12-30T14:38:26.920788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=85194 held_back=20
+2026-12-30T14:38:29.060797Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=85408 held_back=9 next_held_back=true
+2026-12-30T14:38:36.993880Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=86074 held_back=19
+2026-12-30T14:38:39.660809Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=86468 held_back=9 next_held_back=true
+2026-12-30T14:38:46.993920Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=87126 held_back=20
+2026-12-30T14:38:49.070780Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=87409
+2026-12-30T14:38:49.090824Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=87411
+2026-12-30T14:38:50.310812Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=87533 held_back=9 next_held_back=true
+2026-12-30T14:38:57.020777Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=88204 held_back=18
+2026-12-30T14:39:00.880793Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=88590 held_back=9 next_held_back=true
+2026-12-30T14:39:07.160792Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=89218 held_back=17
+2026-12-30T14:39:11.360806Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=89638 held_back=9 next_held_back=true
+2026-12-30T14:39:16.570771Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=90159
+2026-12-30T14:39:16.600791Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=90162
+2026-12-30T14:39:17.993863Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=90161 held_back=19
+2026-12-30T14:39:19.380792Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=90440
+2026-12-30T14:39:19.400806Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=90442
+2026-12-30T14:39:22.810800Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=90783 held_back=9 next_held_back=true
+2026-12-30T14:39:27.993866Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=91227 held_back=20
+2026-12-30T14:39:33.210810Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=91823 held_back=9 next_held_back=true
+2026-12-30T14:39:36.810818Z  WARN ethercat_server::machine_changes: condition raised target="Sled.command_not_taken" value=Digital(true) position=11 period=92183
+2026-12-30T14:39:36.830800Z  INFO ethercat_server::machine_changes: condition cleared target="Sled.command_not_taken" value=Digital(false) position=11 period=92185
+2026-12-30T14:39:37.993867Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Homing) position=11 period=92184 held_back=16
+2026-12-30T14:39:41.780795Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="LightLift" value=AxisCommand(ResetFault) period=92680
+2026-12-30T14:39:41.850802Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(Disabled) position=10 period=92687
+2026-12-30T14:39:41.850809Z  INFO ethercat_server::machine_changes: condition cleared target="Light1.drive_fault" value=Digital(false) position=10 period=92687
+2026-12-30T14:39:41.850811Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(Disabled) position=10 period=92687
+2026-12-30T14:39:41.850813Z  INFO ethercat_server::machine_changes: condition cleared target="Light2.drive_fault" value=Digital(false) position=10 period=92687
+2026-12-30T14:39:41.850814Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(Disabled) period=92687
+2026-12-30T14:39:43.400784Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="LightLift" value=AxisCommand(Enable) period=92842
+2026-12-30T14:39:43.660809Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(NotHomed) position=10 period=92868
+2026-12-30T14:39:43.660821Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(NotHomed) position=10 period=92868
+2026-12-30T14:39:43.660823Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(NotHomed) period=92868
+2026-12-30T14:39:44.300790Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(Homing) position=10 period=92932
+2026-12-30T14:39:44.300802Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(Homing) position=10 period=92932
+2026-12-30T14:39:44.300804Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(Homing) period=92932
+2026-12-30T14:39:44.310805Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="LightLift" value=AxisCommand(Home) period=92933
+2026-12-30T14:39:48.993874Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=92557 held_back=7
+2026-12-30T14:39:54.070789Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(Idle) position=10 period=93909
+2026-12-30T14:40:02.670808Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(Idle) position=10 period=94769
+2026-12-30T14:40:02.670819Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(Idle) period=94769
+2026-12-30T14:51:01.974476Z  INFO ethercat_grpc::call_log: a client says hello client=127.0.0.1:45168 may_command=true
+2026-12-30T14:51:48.420788Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=165344
+2026-12-30T14:51:48.430806Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 198.0, direction: None }) position=11 period=165345 held_back=6 next_held_back=true
+2026-12-30T14:51:52.500782Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=165752
+2026-12-30T14:52:02.720780Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Moving) position=11 period=166774
+2026-12-30T14:52:02.730809Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="Sled" value=AxisCommand(MoveTo { position: 5.0, direction: None }) position=11 period=166775
+2026-12-30T14:52:06.800784Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Idle) position=11 period=167182
+2026-12-30T14:52:11.980802Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(Moving) position=10 period=167700
+2026-12-30T14:52:11.980815Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(Moving) position=10 period=167700
+2026-12-30T14:52:11.980819Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(Moving) period=167700
+2026-12-30T14:52:11.990796Z  INFO ethercat_grpc::call_log: commands applied client=127.0.0.1:45168 target="LightLift" value=AxisCommand(MoveTo { position: 0.0, direction: None }) period=167701
+2026-12-30T14:52:12.110787Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(Idle) position=10 period=167713
+2026-12-30T14:52:13.340770Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(Idle) position=10 period=167836
+2026-12-30T14:52:13.340787Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(Idle) period=167836
+2026-12-30T14:53:39.230790Z  INFO ethercat_server::machine_changes: output switched target="SafetyEthercatSafe" value=Digital(false) position=9 period=176425
+2026-12-30T14:53:39.230803Z  INFO ethercat_server::machine_changes: the server states target="Supervision.alive" value=Digital(false) period=176425
+2026-12-30T14:53:39.250791Z  WARN ethercat_server::machine_changes: condition raised target="EK1960-0000@9.stop" value=Digital(true) position=9 period=176427
+2026-12-30T14:53:39.300786Z  INFO ethercat_server::machine_changes: axis changed state target="Sled" value=Axis(Disabled) position=11 period=176432
+2026-12-30T14:53:39.300793Z  WARN ethercat_server::machine_changes: condition raised target="Sled.power_lost" value=Digital(true) position=11 period=176432
+2026-12-30T14:53:39.370783Z  INFO ethercat_server::machine_changes: axis changed state target="Light1" value=Axis(Error) position=10 period=176439
+2026-12-30T14:53:39.370795Z  WARN ethercat_server::machine_changes: condition raised target="Light1.drive_fault" value=Digital(true) position=10 period=176439 fault_code=0x5442 fault="restart lock blocks switch-on (D00)"
+2026-12-30T14:53:39.370798Z  INFO ethercat_server::machine_changes: axis changed state target="Light2" value=Axis(Error) position=10 period=176439
+2026-12-30T14:53:39.370801Z  WARN ethercat_server::machine_changes: condition raised target="Light2.drive_fault" value=Digital(true) position=10 period=176439 fault_code=0x5442 fault="restart lock blocks switch-on (D00)"
+2026-12-30T14:53:39.370803Z  INFO ethercat_server::machine_changes: axis changed state target="LightLift" value=Axis(Error) period=176439

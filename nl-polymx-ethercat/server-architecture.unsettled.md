@@ -63,9 +63,6 @@ Nothing open.
   in the machine file would do nothing. Proposed: the driver writes 1 to the select, by which 0x6072 alone counts.
 - A test helper in `ethercat-frontend/tests/abstraction.rs` waits without a bound, so a drive that never
   leaves a state hangs the suite where it should fail.
-- **Not yet tried on the machine**: after about one homing in 20 the sled's drive keeps "homing attained" (statusword bit 12)
-  high and takes no move. The driver then goes back to homing mode, where the bit goes low (10 of 10 on the machine), and
-  changes the mode again. The simulated drive takes that; whether the real one does is the open part.
 - The ECOMODUL declares no torque limit and writes no maximum current.
 - The iX7NH's limit switches are keys of the drive's table where the ECOMODUL's are on the axis's signal.
 

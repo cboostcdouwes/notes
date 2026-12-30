@@ -3676,3 +3676,38 @@ come under less scrutiny." Built in the panel: **Together** collects commands an
 **The user on the simplifications (2026-12-30, through the session that wrote the report):** two more accepted. The panel passes gRPC on as JSON, with the condition that the heartbeat a page toggles
 stops when that page hangs, which the prototype does not do yet. The machine file is read directly, in its changed format (the unit inside the scale, `stops = [..]` for the fallback). The recorder is
 still open: the user wants to keep the option of using it for simulated devices of new hardware, so it is not made smaller or removed.
+
+**The user on the lights' homing (2026-12-30):** "The light homing currently takes most of the time in the upwards travel, calculate the optimal settings for a homing travel starting at a maximum of 40mm".
+From the recording of 14:00:48 UTC, homing from 0: after the sensor switched on, `Light1` turned 1.50 mm and `Light2` 0.65 mm below the height where it switches off again; 0.25 mm of each is braking, the
+rest is what the sensor switches off later than on. All of it is travelled up at `zero_speed_um_s`, 0.1 mm/s: 15.1 s and 6.5 s. The new reference was at most 18 um from the one before for `Light1`, 1 um for
+`Light2`. Calculated for `Light1` from 40 mm (the model gives the measured times within 0.3 s): 23.6 s at 0.1 mm/s, 11.6 s at 0.5, 10.1 s at 1, 9.4 s at 2, 9.0 s at 5. Proposed: `zero_speed_um_s` 2000, the other two as they are:
+5 mm/s is the highest search speed known to work (10 stalls), and twice the acceleration gains 0.2 s. The drive handles its data every millisecond, so 2 mm/s adds about 2 um. Not tried on the machine.
+
+**The user on the recorder (2026-12-30, through the session that wrote the simplifications report):** decided. The recording of the drives and its replay stay, as a third pull request on top of the
+0.0.5 interface and the new interface. The recording of the ring and its `compare` go once the simulated and the real ring need no more comparing, so not before the machine tests are done. The idea
+"Small recorder, diff compares" is not merged.
+
+**The user (2026-12-30):** "On the HMI, the stop button is the middle button, it's kind of annoying that it is in a different order." The schematic drew Start, Reset, Stop; it is Start, Stop, Reset now, as the
+signals are numbered.
+
+**The new end of the sled's homing on the machine (2026-12-30, 14:56 to 15:01 UTC; the user: "Yes, go ahead, I'll do the safety reset"):** 143 homings, each followed by a move, and every move was
+taken. The bit stayed high after 9 of them; each time it went low in homing mode and stayed low at the second change of the mode. With the homing test: 23 of 399 homings left it high. The
+recording (`drives-1798642431001`) replays on the draft with 0 differences.
+
+**The lights homed upwards at 2 mm/s, same run:** from 40 mm in 9.4 s, as calculated; from 3 mm in 2.0 to 2.1 s. 24 homings, all without a fault. Each reference was within about 20 um of the one before.
+It cannot be read finer: the drive tells a new position every 40 ms, in which a light goes 80 um. The number was set in the machine's own file only; 0.0.5's `light-lift.toml`, from which the draft takes
+it, still says 0.1 mm/s.
+
+**The user (2026-12-30), on the field `simulated`:** "I suppose it's alright, but I'd like to be consulted about such additions to the interface, it does make the interface larger after all." Then: "Also
+extend that to changes in the port; gRPC and the port are the two most well defined interfaces, I'd like to have good oversight on them." So every change to `machine.proto` or `ethercat-port` is put to
+the user before it is built, also where an approved simplification needs one.
+
+**The user on the two interfaces (2026-12-30), idea by idea of the simplifications' table:**
+- On speed and torque commands, a drive losing its supply and the safety circuit opening in a move, which no recording covers: "None of these have ever been tested, also not on the 0.0.5 drivers,
+  so this isn't a blocking issue for the combined driver."
+- "Machine file read directly": "Acceptable."
+- On `wait_at_most`: "I don't know what this does, and I don't know if I accepted it in the first place." They were not asked: it was built on 2026-12-29 for a finding of the draft's review.
+- Asked to be shown or explained before deciding: "Refusals and states carry their own words", "Conditions and codes as numbers with names", what a record is in "One record per target", the conversion
+  of the one axis state machine.
+- "Make the overview.", of every change in the two since the interface was accepted: [`interface-changes.md`](interface-changes.md).
+- "I think the speed change of the lights would come in a separate PR after the refactor PRs."

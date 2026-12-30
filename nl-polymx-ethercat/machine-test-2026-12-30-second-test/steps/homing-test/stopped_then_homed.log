@@ -1,0 +1,20 @@
+14:32:53.391 Sled {"move_to": {"position": 200}} applied 
+14:32:54.211 Sled "stop" applied 
+14:32:54.811 stopped at 42.2
+14:32:54.830 Sled "home" applied 
+14:33:00.095 homed, stands at -0.005 idle
+14:33:00.110 Sled {"move_to": {"position": 200}} applied 
+14:33:00.930 Sled "stop" applied 
+14:33:01.531 stopped at 37.2
+14:33:01.550 Sled "home" applied 
+14:33:06.342 homed, stands at -0.004 idle
+14:33:06.360 Sled {"move_to": {"position": 200}} applied 
+14:33:07.180 Sled "stop" applied 
+14:33:07.781 stopped at 37.2
+14:33:07.801 Sled "home" applied 
+14:33:13.115 homed, stands at -0.004 idle
+14:33:13.131 Sled {"move_to": {"position": 200}} applied 
+14:33:13.950 Sled "stop" applied 
+14:33:14.551 stopped at -0.0
+14:33:14.570 Sled "home" applied 
+14:33:16.356 homed, stands at -0.001 idle

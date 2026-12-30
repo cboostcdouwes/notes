@@ -1,0 +1,74 @@
+14:56:07.782 LightLift "reset_fault" applied 
+14:56:08.502 LightLift "enable" applied 
+14:56:09.022 LightLift "home" applied 
+14:56:10.431 homed from unknown um: {'Light2': 1.18, 'Light1': 1.42, 'LightLift': 1.42} stand at 16.375 39.75
+14:56:10.442 LightLift {"move_to": {"position": 40000}} applied 
+14:56:19.912 LightLift "home" applied 
+14:56:29.310 homed from 40000 um: {'Light2': 9.2, 'Light1': 9.4, 'LightLift': 9.4} stand at 17.125 40.25
+14:56:29.322 LightLift {"move_to": {"position": 3000}} applied 
+14:56:31.392 LightLift "home" applied 
+14:56:33.392 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.01, 'LightLift': 2.01} stand at 17.375 39.75
+14:56:33.412 LightLift {"move_to": {"position": 3000}} applied 
+14:56:35.512 LightLift "home" applied 
+14:56:37.548 homed from 3000 um: {'Light2': 1.81, 'Light1': 2.05, 'LightLift': 2.05} stand at 37.25 39.75
+14:56:37.562 LightLift {"move_to": {"position": 3000}} applied 
+14:56:39.632 LightLift "home" applied 
+14:56:41.627 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.01, 'LightLift': 2.01} stand at 17.25 40.25
+14:56:41.642 LightLift {"move_to": {"position": 3000}} applied 
+14:56:43.712 LightLift "home" applied 
+14:56:45.707 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.01, 'LightLift': 2.01} stand at 17.125 39.75
+14:56:45.722 LightLift {"move_to": {"position": 3000}} applied 
+14:56:47.792 LightLift "home" applied 
+14:56:49.828 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.05, 'LightLift': 2.05} stand at 40.125 39.75
+14:56:49.842 LightLift {"move_to": {"position": 3000}} applied 
+14:56:51.912 LightLift "home" applied 
+14:56:53.907 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.01, 'LightLift': 2.01} stand at 17.125 39.75
+14:56:53.922 LightLift {"move_to": {"position": 3000}} applied 
+14:56:55.992 LightLift "home" applied 
+14:56:58.028 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.05, 'LightLift': 2.05} stand at 40.125 40.25
+14:56:58.042 LightLift {"move_to": {"position": 3000}} applied 
+14:57:00.112 LightLift "home" applied 
+14:57:02.148 homed from 3000 um: {'Light2': 1.81, 'Light1': 2.05, 'LightLift': 2.05} stand at 40.625 39.75
+14:57:02.162 LightLift {"move_to": {"position": 3000}} applied 
+14:57:04.232 LightLift "home" applied 
+14:57:06.268 homed from 3000 um: {'Light2': 1.81, 'Light1': 2.05, 'LightLift': 2.05} stand at 17.25 39.75
+14:57:06.282 LightLift {"move_to": {"position": 3000}} applied 
+14:57:08.352 LightLift "home" applied 
+14:57:10.428 homed from 3000 um: {'Light2': 1.85, 'Light1': 2.09, 'LightLift': 2.09} stand at 40.0 39.75
+14:57:10.442 LightLift {"move_to": {"position": 3000}} applied 
+14:57:12.512 LightLift "home" applied 
+14:57:14.548 homed from 3000 um: {'Light2': 1.85, 'Light1': 2.05, 'LightLift': 2.05} stand at 40.0 39.75
+14:57:14.562 LightLift {"move_to": {"position": 3000}} applied 
+14:57:16.632 LightLift "home" applied 
+14:57:18.668 homed from 3000 um: {'Light2': 1.81, 'Light1': 2.05, 'LightLift': 2.05} stand at 16.875 39.75
+14:57:18.682 LightLift {"move_to": {"position": 3000}} applied 
+14:57:20.752 LightLift "home" applied 
+14:57:22.748 homed from 3000 um: {'Light2': 1.81, 'Light1': 2.01, 'LightLift': 2.01} stand at 16.75 39.75
+14:57:22.762 LightLift {"move_to": {"position": 3000}} applied 
+14:57:24.832 LightLift "home" applied 
+14:57:26.908 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.09, 'LightLift': 2.09} stand at 40.125 40.25
+14:57:26.952 LightLift {"move_to": {"position": 3000}} applied 
+14:57:29.032 LightLift "home" applied 
+14:57:31.068 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.05, 'LightLift': 2.05} stand at 40.125 39.75
+14:57:31.083 LightLift {"move_to": {"position": 3000}} applied 
+14:57:33.152 LightLift "home" applied 
+14:57:35.188 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.05, 'LightLift': 2.05} stand at 16.875 39.75
+14:57:35.202 LightLift {"move_to": {"position": 3000}} applied 
+14:57:37.272 LightLift "home" applied 
+14:57:39.308 homed from 3000 um: {'Light2': 1.85, 'Light1': 2.05, 'LightLift': 2.05} stand at 16.75 39.75
+14:57:39.322 LightLift {"move_to": {"position": 3000}} applied 
+14:57:41.382 LightLift "home" applied 
+14:57:43.428 homed from 3000 um: {'Light2': 1.82, 'Light1': 2.06, 'LightLift': 2.06} stand at 16.75 40.25
+14:57:43.442 LightLift {"move_to": {"position": 3000}} applied 
+14:57:45.502 LightLift "home" applied 
+14:57:47.589 homed from 3000 um: {'Light2': 1.82, 'Light1': 2.1, 'LightLift': 2.1} stand at 40.125 40.125
+14:57:47.602 LightLift {"move_to": {"position": 3000}} applied 
+14:57:49.672 LightLift "home" applied 
+14:57:51.708 homed from 3000 um: {'Light2': 1.81, 'Light1': 2.05, 'LightLift': 2.05} stand at 16.375 40.25
+14:57:51.722 LightLift {"move_to": {"position": 3000}} applied 
+14:57:53.792 LightLift "home" applied 
+14:57:55.828 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.05, 'LightLift': 2.05} stand at 40.125 39.75
+14:57:55.842 LightLift {"move_to": {"position": 3000}} applied 
+14:57:57.912 LightLift "home" applied 
+14:57:59.948 homed from 3000 um: {'Light2': 1.77, 'Light1': 2.05, 'LightLift': 2.05} stand at 16.375 40.125
+14:57:59.948 ready

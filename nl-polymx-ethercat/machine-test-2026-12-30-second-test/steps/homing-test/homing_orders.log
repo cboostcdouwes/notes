@@ -1,0 +1,20 @@
+14:26:17.021 Sled "enable" applied 
+14:26:47.455 ! Sled is error not ['idle']
+14:26:47.457 not taken, round 14 status=0x5637
+14:26:47.471 Sled "disable" applied 
+14:26:47.791 Sled "enable" applied 
+14:27:05.726 ! Sled is error not ['idle']
+14:27:05.727 not taken, round 22 status=0x5637
+14:27:05.740 Sled "disable" applied 
+14:27:06.060 Sled "enable" applied 
+14:27:19.476 ! Sled is error not ['idle']
+14:27:19.477 not taken, round 28 status=0x5637
+14:27:19.491 Sled "disable" applied 
+14:27:19.810 Sled "enable" applied 
+14:27:28.252 taken 29 not taken 3 in 71 s
+14:29:34.592 taken 42 not taken 0 in 87 s
+14:32:22.576 ! Sled is error not ['idle']
+14:32:22.577 not taken, round 32 status=0x5637
+14:32:22.591 Sled "disable" applied 
+14:32:22.910 Sled "enable" applied 
+14:32:41.762 taken 40 not taken 1 in 87 s

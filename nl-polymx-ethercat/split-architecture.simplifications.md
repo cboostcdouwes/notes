@@ -74,7 +74,9 @@ Approved by the user on 2026-12-30: take all of these. The others are still open
 
 ### Take after your decision
 
-Approved by the user on 2026-12-30, except the recorder, which is still open.
+Approved by the user on 2026-12-30. For the recorder in place of the idea below: the recording of the drives and its replay stay, in
+a crate and a third pull request of their own, because they help to write simulated devices for new hardware. The recording of the ring and
+its comparison go once the simulated and the real ring no longer need comparing.
 - The panel passes gRPC on as JSON: the heartbeat a page toggles has to stop when that page hangs. The copy goes on toggling.
 - Machine file read directly: accepted, with its change of the file format.
 - One axis state machine: after the comparison with the machine's recording.
@@ -115,6 +117,23 @@ Approved by the user on 2026-12-30, except the recorder, which is still open.
 | The port publishes whole periods, no separate changes | −83 / −132 | Gives up several changes of one target in a period, which you asked to keep possible. Since today the log also relies on them, to tell a condition that lasts one period: now closer to a no. Not in all-10 | `front-periods` |
 | Scale attached by name | −104 / −2 | A scale on a level becomes an error at the start instead of when compiling. Not in all-10 | `devices-5-scale` |
 | Display group as a field of a target | −59 / −143 | Port carries a word only displays use. Not in all-10 | `machine-7-group-in-description` |
+
+### What the ideas change in `machine.proto` and `ethercat-port`
+
+The user takes these up with the split session before the merge (2026-12-30). The rule that a change to these two is put to the user before
+it is built does not hold for the copies here, which the user asked for. Measured from the copies. Every idea not listed changes neither.
+
+| Idea | `machine.proto` | `ethercat-port` | Size of the interface |
+|---|---|---|---|
+| **Refusals and states carry their own words** | The enums become strings: kinds, features, quantities, states, directions, reasons. `Command` answers with one `Outcome` (period, rejection) in place of `Outcomes`; `Refusal`, `NotGiven` and the two enums of refusals go. `ObjectReply` and `RegisterReply` become `DeviceReply` | Every refusal has its sentence; `Reason::word` and `Reason::function` are new; `ONE_OF_EACH` goes for two types | Much smaller, but a client's compiler no longer knows the words. **The largest change** |
+| **One kind of number** | `Kind` loses `DECIMAL`; `Decimal` becomes `Number`, the whole `number` goes | `Value::Decimal` and the whole `Number(i32)` become `Number(Option<f64>)`; `Value::whole` and `counts` new, `decimal` gone; `TargetInfo::measured` new, as the kind no longer tells what a measurement is | Smaller, one field more |
+| **Conditions and codes are numbers with names** | `SafetyBlock`, `BlockState` and their kind go; `FaultCode` becomes `Code` | `Value::SafetyBlock`, `BlockStatus`, `BlockState` go; `fault_codes` becomes `codes`, `fault` becomes `meaning_of` | Smaller |
+| **A call has an answer, a follow has readings** | None | `Updates::wait_at_most` and `Waited` go | Smaller |
+| **One record per target** | None | `TargetInfo::new`, for a target of the server itself | One function more; can be left out |
+| **Machine file read directly** | None | `Quantity` and `Limits` can be read from a file (only with the feature `machine-file`) | No new names |
+| Maybe: mailbox thread polls its two queues | None | `MailboxEnd` and `MailboxWake` go | Smaller |
+| Maybe: the port publishes whole periods | None | `Event` and `Events` go; `Update` holds the state and the outcomes | Smaller, with the loss named above |
+| Maybe: display group as a field of a target | None | `display_group` in the description, and a function beside it | Larger |
 
 ### Tried, not worth it
 
@@ -171,9 +190,9 @@ on the same simulated drive, and every output image was compared:
 
 1. Take the port to the current draft, not the version in `all-10`: copy `port`,
    [patch](split-architecture.evidence/one-axis-state-machine.patch). It keeps the draft's own simulated drives and
-   tests, sends the same as `wire-match` in the 30 sequences, and passes the draft's suite (1155 tests; 83 fewer,
+   tests, sends the same as `wire-match` in the 30 sequences, and passes the draft's suite (1157 tests; 87 fewer than the draft,
    because the old state machines' own tests go with them). Three tests were changed: two ECOMODUL tests look one period later, and one of
-   the light lift's uses a homing in place of a move. The driver code goes from 2942 to 1765 lines. Remove or accept
+   the light lift's uses a homing in place of a move. The driver code goes from about 2950 to 1780 lines. Remove or accept
    the last differences one by one.
 2. Record on the machine, during a normal test with the verified driver: per period what each drive answered and what it
    was sent, and each command with its period. Feed the answers to the new driver and compare what it would send.
@@ -189,9 +208,20 @@ on the same simulated drive, and every output image was compared:
      four homings after an `Enable` have the homing's acceleration one period before the start edge, with the axis at rest under Halt,
      and after four `Disable`s the mode goes to homing 30 ms earlier, with the power off.
    - The replay found one difference worth removing, now gone: Halt went out together with the change to homing mode.
-   - The fault at the end of a homing is in both: Halt and the mode change go out in one period, and in about 1 of 13 the
-     drive then does not take the next move. It is solved in the draft first, then ported.
+   - The fault at the end of a homing (the iX7NH keeps Homing Attained high in the mode of moves, so it does not take the next
+     move) was in both. The draft's repair is ported: back to homing mode until the bit is low, then again to the mode of moves.
+     The draft's two tests for it pass. At the recording's stuck homing (period 137839) both send the same until the draft gives up;
+     then the draft changes to the mode of moves and the port stays in homing mode, both under Halt. The recorded answers there
+     belong to the old driver.
+   - **The recording made with the repair in the draft** (`drives-1798642431001`, 49 974 periods, 143 homings and moves of the sled, 48 homing commands of the lights):
+     the lights are the same in every period; the sled has the same images in the same order, 286 of 881 one period earlier. All commands get the same answer.
+     The repair works on the machine: the bit stayed high 9 times and was cleared each time. The whole of the first recording (220 085 periods) gives nothing beside what is listed above.
+   - The repair must not run for the ECOMODUL. It lowers the bit by itself, 40 to 80 ms after the mode change, and waiting for that
+     refused the move that followed 30 ms after the homing. Only the replay showed it: the simulated ECOMODUL lowers
+     the bit at once, so no test covers it.
    - Not in it: speed, torque, a drive's supply off and on, the safety circuit opened in a move without a stop before it (it is in it 0.2 s after a lost heartbeat, while the sled still moved).
+   **Ready to merge (2026-12-30).** The user: the commands and faults that no recording holds "have never been tested, also not on the 0.0.5
+   drivers, so this isn't a blocking issue for the combined driver". The port changes nothing in `ethercat-port`.
 3. Only then let the new driver move the machine, as part of a machine test you do anyway: first slowly, with the old
    version ready to go back to.
 
@@ -216,6 +246,6 @@ contain also stays unchecked: today's test had no hold, resume, speed or torque.
 4. May a simulated IO-Link sensor or terminal follow from the driver's table, with hand-written bytes as the check? I recommend yes, not for the EK1960 and the drives.
 5. One number kind, states as numbers with names, and the simpler machine file format? I recommend all three, before other code depends on them.
 6. Stop translating 0.0.5's configuration? I recommend yes.
-7. Recorder: shrink it, or leave it out of the review? I recommend leaving it out until the switch is done.
+7. Recorder: decided on 2026-12-30, the recording of the drives in a third pull request, the recording of the ring goes.
 8. May the machine file state a group of axes? I recommend yes.
 9. Give up conversions of a level that a machine writes itself? I recommend yes.
