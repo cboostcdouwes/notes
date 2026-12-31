@@ -21,10 +21,7 @@ pub const ERRORS: [(u32, &str); 29] = [
     (0x4310, "motor temperature error at encoder input A (D04) or B (D05)"),
     (0x8612, "negative limit position reached (D06)"),
     (0x8613, "positive limit position reached (D07)"),
-    (
-        0x2320,
-        "short circuit or ground fault of the motor phases (D10), or overcurrent in them (D11)",
-    ),
+    (0x2320, "short circuit or ground fault of the motor phases (D10), or overcurrent in them (D11)"),
     (0x2310, "i²t limit exceeded, of the device (D12) or of the motor (D13)"),
     (0x5210, "ADC reference measurement failed (D14)"),
     (
@@ -35,10 +32,7 @@ pub const ERRORS: [(u32, &str); 29] = [
     (0x3210, "DC link voltage too high, or ballast circuit shorted (D21)"),
     (0x3230, "ballast circuit overloaded (D23)"),
     (0x5111, "internal +15 V supply missing (D27)"),
-    (
-        0x8611,
-        "following error too high (D30), or external position measuring supervision error (D34)",
-    ),
+    (0x8611, "following error too high (D30), or external position measuring supervision error (D34)"),
     (0x8312, "commutation not found (D31)"),
     (0x6011, "controller watchdog error (D33)"),
     (0x7305, "encoder A error, or no encoder selected (E00-E02, E05, E23)"),

@@ -1,10 +1,10 @@
 //! Binding: how a device gets from its configuration and its named signals to the targets it
 //! declares. The [`Binder`] is the only code that knows what a target is called.
 
-use std::time::Duration;
 use crate::cycle::target::{Owner, Target};
 use crate::device::Local;
 use ethercat_port::{Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value};
+use std::time::Duration;
 
 /// A named signal of a device: its name and what wires it to the device, in the device's own
 /// terms (a channel, a port, an axis).
@@ -19,11 +19,7 @@ pub struct Signal<W> {
 
 impl<W> Signal<W> {
     pub fn new(name: &str, wiring: W) -> Signal<W> {
-        Signal {
-            name: name.to_owned(),
-            kind: None,
-            wiring,
-        }
+        Signal { name: name.to_owned(), kind: None, wiring }
     }
 }
 
@@ -86,11 +82,7 @@ impl<'a, W> Binder<'a, W> {
 
     /// The signals wired to this device, in the order the configuration gave them.
     pub fn entries(&self) -> Vec<Entry<'a, W>> {
-        self.signals
-            .iter()
-            .enumerate()
-            .map(|(index, signal)| Entry { index, signal })
-            .collect()
+        self.signals.iter().enumerate().map(|(index, signal)| Entry { index, signal }).collect()
     }
 
     /// Declares the target of one entry, which clients only read. Its kind is that of
@@ -118,9 +110,7 @@ impl<'a, W> Binder<'a, W> {
         if let Some(wanted) = &signal.kind
             && wanted != offered
         {
-            return Err(entry.error(format_args!(
-                "the configuration says {wanted}, the device offers a {offered}"
-            )));
+            return Err(entry.error(format_args!("the configuration says {wanted}, the device offers a {offered}")));
         }
         self.taken[entry.index] = true;
         Ok(self.declare(declared, initial))
@@ -189,11 +179,7 @@ impl<'a, W> Binder<'a, W> {
 
     fn declare_condition(&mut self, name: String, part_of: Option<TargetId>) -> Local {
         self.declare(
-            TargetInfo {
-                device: Some(self.position),
-                part_of,
-                ..TargetInfo::new(name, TargetKind::Digital)
-            },
+            TargetInfo { device: Some(self.position), part_of, ..TargetInfo::new(name, TargetKind::Digital) },
             Value::Digital(false),
         )
     }

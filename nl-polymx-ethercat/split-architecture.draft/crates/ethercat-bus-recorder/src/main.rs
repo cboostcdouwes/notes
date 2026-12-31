@@ -85,13 +85,7 @@ fn options(arguments: &[String]) -> Result<Options, String> {
     let missing = || USAGE.to_owned();
     // Exactly one ring, so that no order of the options opens an interface unasked.
     let [ring] = <[Ring; 1]>::try_from(rings).map_err(|_| missing())?;
-    Ok(Options {
-        ring,
-        until,
-        periods,
-        out: out.ok_or_else(missing)?,
-        files: files.try_into().map_err(|_| missing())?,
-    })
+    Ok(Options { ring, until, periods, out: out.ok_or_else(missing)?, files: files.try_into().map_err(|_| missing())? })
 }
 
 fn record(arguments: &[String]) -> Result<ExitCode, String> {
@@ -135,12 +129,7 @@ fn run<B: Bus>(config: Config, bus: B, options: &Options) -> (Trace, Result<(), 
             let mismatches = port.description.ring_mismatches.join("; ");
             let periods = options.periods as u64;
             // On a ring that is not the machine's the cycle runs without exchanges.
-            while mismatches.is_empty()
-                && port
-                    .updates
-                    .wait()
-                    .is_some_and(|update| update.state.period < periods)
-            {}
+            while mismatches.is_empty() && port.updates.wait().is_some_and(|update| update.state.period < periods) {}
             cycle.stop();
             cycle.join();
             match mismatches.is_empty() {
@@ -157,22 +146,13 @@ fn run<B: Bus>(config: Config, bus: B, options: &Options) -> (Trace, Result<(), 
 }
 
 #[cfg(feature = "ethercrab")]
-fn on_interface(
-    interface: &str,
-    config: Config,
-    options: &Options,
-) -> Result<(Trace, Result<(), String>), String> {
-    let bus = ethercat_realtime::EthercrabBus::open(interface, None)
-        .map_err(|error| error.to_string())?;
+fn on_interface(interface: &str, config: Config, options: &Options) -> Result<(Trace, Result<(), String>), String> {
+    let bus = ethercat_realtime::EthercrabBus::open(interface, None).map_err(|error| error.to_string())?;
     Ok(run(config, bus, options))
 }
 
 #[cfg(not(feature = "ethercrab"))]
-fn on_interface(
-    _interface: &str,
-    _config: Config,
-    _options: &Options,
-) -> Result<(Trace, Result<(), String>), String> {
+fn on_interface(_interface: &str, _config: Config, _options: &Options) -> Result<(Trace, Result<(), String>), String> {
     Err("--interface needs a build with the ethercrab feature".into())
 }
 

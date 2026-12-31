@@ -5,8 +5,8 @@
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, RealtimeConfig,
-    SDO_BYTES, SdoError, SdoRefused, SetUpStep, Signal, SimBus, SimDevice, start,
+    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, RealtimeConfig, SDO_BYTES, SdoError,
+    SdoRefused, SetUpStep, Signal, SimBus, SimDevice, start,
 };
 use ethercat_testkit::{CountingAllocator, Rig, ring, wait_until_in_control};
 use std::time::{Duration, Instant};
@@ -100,9 +100,7 @@ impl Device for Asker {
 
     fn sdo_done(&mut self, _: u16, _: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo) {
         match answer {
-            Ok([low, high]) => {
-                io.set(VALUE, Value::whole(i16::from_le_bytes([*low, *high]).into()))
-            }
+            Ok([low, high]) => io.set(VALUE, Value::whole(i16::from_le_bytes([*low, *high]).into())),
             Ok(_) => io.set(WRITTEN, Value::Digital(true)),
             Err(SdoError::Abort(code)) => io.set(ERROR, Value::whole(code as i32)),
             Err(SdoError::TooLong) => io.set(ERROR, Value::whole(TOO_LONG)),
@@ -117,12 +115,7 @@ struct SimAsker {
 
 impl SimDevice for SimAsker {
     fn identity(&self) -> Identity {
-        Identity {
-            name: MODEL.into(),
-            vendor: 1,
-            product: 1,
-            revision: 1,
-        }
+        Identity { name: MODEL.into(), vendor: 1, product: 1, revision: 1 }
     }
 
     /// One byte in, by which an exchange tells whether the device is there.
@@ -196,10 +189,7 @@ fn a_transfer_asked_for_before_the_last_ones_answer_is_not_taken() {
     rig.send("Read", Value::whole(0));
     let second = rig.send("Write", Value::whole(9));
     rig.steps(2);
-    assert_eq!(
-        rig.outcome(second),
-        Some(Outcome::Rejected(refused(SdoRefused::Pending)))
-    );
+    assert_eq!(rig.outcome(second), Some(Outcome::Rejected(refused(SdoRefused::Pending))));
     assert_eq!(stored(&rig), 5);
 }
 
@@ -232,10 +222,7 @@ fn an_object_longer_than_a_transfer_carries_answers_as_too_long() {
 #[test]
 fn more_bytes_than_a_transfer_carries_are_not_taken() {
     let mut rig = started(3);
-    assert_eq!(
-        rig.command("Flood", Value::Digital(true)),
-        Some(Outcome::Rejected(refused(SdoRefused::TooLong)))
-    );
+    assert_eq!(rig.command("Flood", Value::Digital(true)), Some(Outcome::Rejected(refused(SdoRefused::TooLong))));
     assert_eq!(rig.command("Write", Value::whole(4)), Some(Outcome::Applied));
 }
 
@@ -272,11 +259,7 @@ fn the_mailbox_thread_carries_out_a_devices_transfer_beside_the_running_cycle() 
     wait_until_in_control(&sim);
     let target = |name| port.description.target(name).unwrap();
     let (read, value) = (target("Read"), usize::from(target("Value")));
-    let command = ethercat_port::Command {
-        id: 1,
-        target: read,
-        value: Value::whole(0),
-    };
+    let command = ethercat_port::Command { id: 1, target: read, value: Value::whole(0) };
     port.commands.submit(command).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {

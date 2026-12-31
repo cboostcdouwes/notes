@@ -32,12 +32,33 @@ pub enum Call {
     Startup(Moment),
     /// What the driver asked for during the set-up, up to `StartupEnds`.
     ImageSizes(usize, usize),
-    SdoRead { index: u16, sub: u8, answer: Result<Vec<u8>, MailboxError> },
-    SdoWrite { index: u16, sub: u8, data: Vec<u8>, answer: Result<(), MailboxError> },
-    RegisterWrite { address: u16, data: Vec<u8>, answer: Result<(), BusError> },
+    SdoRead {
+        index: u16,
+        sub: u8,
+        answer: Result<Vec<u8>, MailboxError>,
+    },
+    SdoWrite {
+        index: u16,
+        sub: u8,
+        data: Vec<u8>,
+        answer: Result<(), MailboxError>,
+    },
+    RegisterWrite {
+        address: u16,
+        data: Vec<u8>,
+        answer: Result<(), BusError>,
+    },
     StartupEnds(Result<(), String>),
-    Decode { period: u64, inputs: Bytes },
-    SdoDone { period: u64, index: u16, sub: u8, answer: Result<Bytes, SdoError> },
+    Decode {
+        period: u64,
+        inputs: Bytes,
+    },
+    SdoDone {
+        period: u64,
+        index: u16,
+        sub: u8,
+        answer: Result<Bytes, SdoError>,
+    },
     Apply {
         period: u64,
         target: Local,

@@ -26,8 +26,8 @@ mod pump;
 pub mod targets;
 
 pub use client::{
-    Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, FollowedReadings, GivenCommands,
-    NotGiven, Told,
+    Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, FollowedReadings, GivenCommands, NotGiven,
+    Told,
 };
 pub use explanation::{block_name, explanation};
 pub use fault_code::fault_code;

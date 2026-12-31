@@ -18,35 +18,16 @@ fn description() -> Arc<Description> {
 }
 
 fn state(readings: usize) -> State {
-    let reading = Reading {
-        value: Value::whole(0),
-        fresh_at: None,
-    };
-    State {
-        period: 0,
-        at: Instant::now(),
-        readings: vec![reading; readings].into(),
-    }
+    let reading = Reading { value: Value::whole(0), fresh_at: None };
+    State { period: 0, at: Instant::now(), readings: vec![reading; readings].into() }
 }
 
 fn command(id: CommandId) -> Command {
-    Command {
-        id,
-        target: 0,
-        value: Value::Digital(true),
-    }
+    Command { id, target: 0, value: Value::Digital(true) }
 }
 
 fn small(commands: usize, events: usize) -> (Port, CycleEnd, MailboxEnd) {
-    port(
-        description(),
-        state(0),
-        Capacities {
-            commands,
-            events,
-            mailbox: 1,
-        },
-    )
+    port(description(), state(0), Capacities { commands, events, mailbox: 1 })
 }
 
 /// Every command the cycle takes now, by id.
@@ -82,9 +63,8 @@ fn a_command_follows_in_its_group_unless_it_is_the_groups_first_or_was_submitted
     port.commands.submit_all(&[command(2), command(3)]).unwrap();
     port.commands.submit(command(4)).unwrap();
     cycle.take_commands();
-    let follows: Vec<_> = std::iter::from_fn(|| cycle.pop_command())
-        .map(|taken| (taken.command.id, taken.follows_in_group))
-        .collect();
+    let follows: Vec<_> =
+        std::iter::from_fn(|| cycle.pop_command()).map(|taken| (taken.command.id, taken.follows_in_group)).collect();
     assert_eq!(follows, [(1, false), (2, false), (3, true), (4, false)]);
 }
 
@@ -130,14 +110,7 @@ fn a_slow_reader_skips_periods_and_never_sees_a_half_written_one() {
     while let Some(update) = port.updates.wait() {
         let period = update.state.period;
         assert!(period > last, "periods go forwards");
-        assert!(
-            update
-                .state
-                .readings
-                .iter()
-                .all(|r| r.fresh_at == Some(period)),
-            "torn state at {period}"
-        );
+        assert!(update.state.readings.iter().all(|r| r.fresh_at == Some(period)), "torn state at {period}");
         last = period;
         seen += 1;
         std::thread::sleep(Duration::from_micros(50));
@@ -235,10 +208,7 @@ fn wait_returns_none_once_the_cycle_has_ended() {
 fn a_full_mailbox_refuses_the_request() {
     let (port, _cycle, _mailbox_end) = small(1, 1);
     assert!(port.mailbox.sdo_read(1, 0x1018, 1).is_ok());
-    assert_eq!(
-        port.mailbox.sdo_read(1, 0x1018, 2).err(),
-        Some(MailboxError::Full)
-    );
+    assert_eq!(port.mailbox.sdo_read(1, 0x1018, 2).err(), Some(MailboxError::Full));
 }
 
 #[derive(Debug, Clone)]

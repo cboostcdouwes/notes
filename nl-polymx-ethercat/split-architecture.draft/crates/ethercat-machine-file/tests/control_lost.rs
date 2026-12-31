@@ -479,7 +479,11 @@ enum Happens {
     Late(u32),
     /// The device at `position` is without its supply for `away` periods, and so many pass once
     /// it is back.
-    LostSupply { position: u16, away: usize, back: usize },
+    LostSupply {
+        position: u16,
+        away: usize,
+        back: usize,
+    },
     Nothing(usize),
 }
 

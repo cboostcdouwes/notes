@@ -8,8 +8,7 @@ use crate::driver_calls::{answer, bytes_of, command_of, hex};
 use crate::driver_recording::driver_name;
 use ethercat_machine_file::Machine;
 use ethercat_realtime::{
-    BusError, Config, DriversAlone, Identity, MailboxError, Moment, MoveRates, SdoError, Startup,
-    drivers_alone,
+    BusError, Config, DriversAlone, Identity, MailboxError, Moment, MoveRates, SdoError, Startup, drivers_alone,
 };
 use std::collections::BTreeMap;
 use std::fmt;
@@ -141,9 +140,8 @@ pub fn replay(recording: &str, file: &Machine, config: Config) -> Result<Replaye
     while let Some((number, line)) = lines.next() {
         let unreadable = || format!("line {number} can't be read: {line}");
         let (name, call) = line.split_once(' ').ok_or_else(unreadable)?;
-        let driver = of_the_recording
-            .get_mut(name)
-            .ok_or_else(|| format!("line {number}: the machine file has no {name}"))?;
+        let driver =
+            of_the_recording.get_mut(name).ok_or_else(|| format!("line {number}: the machine file has no {name}"))?;
         let read = Line { number, name, call };
         let said = read.replay(driver, &mut drivers, &mut set_ups, &mut replayed);
         let said = said.ok_or_else(unreadable)?;
@@ -239,10 +237,9 @@ impl<'a> Line<'a> {
                 driver.period = Some(period);
                 let rates = match (speed, acceleration) {
                     ("-", "-") => None,
-                    (speed, acceleration) => Some(MoveRates {
-                        speed: speed.parse().ok()?,
-                        acceleration: acceleration.parse().ok()?,
-                    }),
+                    (speed, acceleration) => {
+                        Some(MoveRates { speed: speed.parse().ok()?, acceleration: acceleration.parse().ok()? })
+                    }
                 };
                 let (target, value) = (target.parse().ok()?, command_of(command)?);
                 let now = answer(&drivers.apply(driver.position, period, target, value, rates));

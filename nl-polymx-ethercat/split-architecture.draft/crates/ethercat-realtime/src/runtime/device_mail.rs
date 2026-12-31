@@ -70,23 +70,14 @@ pub(crate) fn device_mail(devices: usize, wake: MailboxWake) -> (DeviceMail, Dev
     let (transfers_in, transfers_out) = rtrb::RingBuffer::new(devices.max(1));
     let (answers_in, answers_out) = rtrb::RingBuffer::new(devices.max(1));
     (
-        DeviceMail {
-            transfers: transfers_in,
-            answers: answers_out,
-            wake,
-        },
-        DeviceMailEnd {
-            transfers: transfers_out,
-            answers: answers_in,
-        },
+        DeviceMail { transfers: transfers_in, answers: answers_out, wake },
+        DeviceMailEnd { transfers: transfers_out, answers: answers_in },
     )
 }
 
 impl DeviceMail {
     pub fn ask(&mut self, transfer: Transfer) {
-        self.transfers
-            .push(transfer)
-            .expect("a device has one transfer under way, and the queue holds one per device");
+        self.transfers.push(transfer).expect("a device has one transfer under way, and the queue holds one per device");
         self.wake.wake();
     }
 
@@ -120,12 +111,7 @@ impl DeviceMailEnd {
             }
         };
         // The cycle is gone when its end is: nobody waits for the answer then.
-        let _ = self.answers.push(Answer {
-            slot: transfer.slot,
-            index: transfer.index,
-            sub: transfer.sub,
-            result,
-            data,
-        });
+        let _ =
+            self.answers.push(Answer { slot: transfer.slot, index: transfer.index, sub: transfer.sub, result, data });
     }
 }

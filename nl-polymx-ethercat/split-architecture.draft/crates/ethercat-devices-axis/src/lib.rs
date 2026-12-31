@@ -8,8 +8,8 @@
 mod axis;
 mod cia402;
 mod drive;
+pub mod ecomodul;
+pub mod ix7nh;
 mod limits;
 mod objects;
 mod process_data;
-pub mod ecomodul;
-pub mod ix7nh;

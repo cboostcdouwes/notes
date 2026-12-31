@@ -31,10 +31,7 @@ pub enum RunError {
     #[error("built without the `ethercrab` feature: `--interface` is not available")]
     NoRealRing,
     #[error("{what}: {error}")]
-    Io {
-        what: &'static str,
-        error: std::io::Error,
-    },
+    Io { what: &'static str, error: std::io::Error },
     #[error("which lines the log holds, in `RUST_LOG`: {0}")]
     LogFilter(#[from] tracing_subscriber::filter::FromEnvError),
     #[error("{0}")]
@@ -153,11 +150,10 @@ pub fn run(
     };
     let mismatches = port.description.ring_mismatches.clone();
     let served = match mismatches.is_empty() {
-        true => clients(port, file, abstractions)
-            .and_then(|clients| {
-                let extra_services = extra_services(&clients);
-                serving(clients, extra_services, arguments, listener)
-            }),
+        true => clients(port, file, abstractions).and_then(|clients| {
+            let extra_services = extra_services(&clients);
+            serving(clients, extra_services, arguments, listener)
+        }),
         false => Err(RunError::RingMismatch(mismatches)),
     };
     cycle.stop();
@@ -166,11 +162,7 @@ pub fn run(
 }
 
 /// The front end on the port, with the limits and the display groups the file states.
-fn clients(
-    port: Port,
-    file: &Machine,
-    abstractions: Vec<Box<dyn FrontTarget>>,
-) -> Result<Clients, RunError> {
+fn clients(port: Port, file: &Machine, abstractions: Vec<Box<dyn FrontTarget>>) -> Result<Clients, RunError> {
     let mut limits = ClientLimits::default();
     if let Some(unread) = file.client_limits.unread {
         limits = limits.unread(unread);

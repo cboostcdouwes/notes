@@ -11,8 +11,8 @@ use crate::bus::Bus;
 use crate::cycle::WakeUp;
 use crate::start::config::Config;
 use crate::start::{StartError, Started, build};
-use priority::setup_thread;
 use ethercat_port::{Capacities, Port};
+use priority::setup_thread;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
@@ -102,11 +102,7 @@ pub(crate) fn or_end_the_process(body: impl FnOnce()) {
 
 /// Starts the cycle thread, which builds the cycle from the configuration, and the mailbox
 /// thread. Returns once the ring is up and the thread is set up, or with why not.
-pub fn start<B: Bus>(
-    config: Config,
-    bus: B,
-    realtime: RealtimeConfig,
-) -> Result<(Port, CycleThread), StartError> {
+pub fn start<B: Bus>(config: Config, bus: B, realtime: RealtimeConfig) -> Result<(Port, CycleThread), StartError> {
     let period = config.period();
     let stop = Arc::new(AtomicBool::new(false));
     let stopped = stop.clone();
@@ -119,11 +115,7 @@ pub fn start<B: Bus>(
                 Ok(started)
             });
             let mut cycle = match built {
-                Ok(Started {
-                    cycle,
-                    port,
-                    mailbox,
-                }) => {
+                Ok(Started { cycle, port, mailbox }) => {
                     let _ = ready_tx.send(Ok((port, mailbox)));
                     cycle
                 }
@@ -152,18 +144,13 @@ pub fn start<B: Bus>(
         })
         .map_err(|error| StartError::Realtime(format!("spawning the cycle thread: {error}")))?;
 
-    let (port, mailbox) = ready_rx
-        .recv()
-        .map_err(|_| StartError::Realtime("the cycle thread ended during setup".into()))??;
+    let (port, mailbox) =
+        ready_rx.recv().map_err(|_| StartError::Realtime("the cycle thread ended during setup".into()))??;
     let cycle = CycleThread { stop, handle };
-    let mailbox = thread::Builder::new()
-        .name("ethercat-mailbox".into())
-        .spawn(move || mailbox.serve());
+    let mailbox = thread::Builder::new().name("ethercat-mailbox".into()).spawn(move || mailbox.serve());
     if let Err(error) = mailbox {
         cycle.stop();
-        return Err(StartError::Realtime(format!(
-            "spawning the mailbox thread: {error}"
-        )));
+        return Err(StartError::Realtime(format!("spawning the mailbox thread: {error}")));
     }
     Ok((port, cycle))
 }
@@ -208,10 +195,7 @@ mod tests {
         let start = Instant::now();
         let mut pacer = Pacer::new(PERIOD, start);
         assert_eq!(pacer.advance(start), (Duration::ZERO, 0));
-        assert_eq!(
-            pacer.advance(start + Duration::from_millis(3)),
-            (Duration::from_millis(7), 0)
-        );
+        assert_eq!(pacer.advance(start + Duration::from_millis(3)), (Duration::from_millis(7), 0));
     }
 
     #[test]
@@ -220,14 +204,8 @@ mod tests {
         let mut pacer = Pacer::new(PERIOD, start);
         pacer.advance(start);
         // The next deadline was start + 10 ms; at 35 ms the ones at 10 and 20 ms passed unrun.
-        assert_eq!(
-            pacer.advance(start + Duration::from_millis(35)),
-            (Duration::ZERO, 2)
-        );
-        assert_eq!(
-            pacer.advance(start + Duration::from_millis(36)),
-            (Duration::from_millis(4), 0)
-        );
+        assert_eq!(pacer.advance(start + Duration::from_millis(35)), (Duration::ZERO, 2));
+        assert_eq!(pacer.advance(start + Duration::from_millis(36)), (Duration::from_millis(4), 0));
     }
     #[test]
     fn a_period_is_late_by_the_time_since_its_planned_start() {
@@ -251,4 +229,3 @@ mod tests {
         assert_eq!(pacer.late(now), Duration::from_millis(5));
     }
 }
-

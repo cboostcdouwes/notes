@@ -11,11 +11,7 @@ impl Config {
     /// Makes a signal no terminal backs, starting at `initial`: a level (`bool`), a number
     /// (`f64`), or a whole number (`i32`), which takes no number with decimals. Every function
     /// reads and sets it, and a client reads it.
-    pub fn virtual_signal<T: SignalValue>(
-        &mut self,
-        name: &str,
-        initial: T,
-    ) -> NewVirtual<'_, T> {
+    pub fn virtual_signal<T: SignalValue>(&mut self, name: &str, initial: T) -> NewVirtual<'_, T> {
         let first = initial.value();
         let id = self.add(TargetInfo::new(name, TargetKind::of(&first)), first);
         let target = &mut self.targets[usize::from(id)];

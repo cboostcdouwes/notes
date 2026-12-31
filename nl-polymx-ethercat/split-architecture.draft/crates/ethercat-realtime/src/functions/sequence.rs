@@ -18,8 +18,7 @@ impl Config {
         S: Future<Output = ()> + 'static,
     {
         let start = move |io| {
-            let mut running: Option<Pin<Box<dyn Future<Output = ()>>>> =
-                Some(Box::pin(start(SequenceIo(io))));
+            let mut running: Option<Pin<Box<dyn Future<Output = ()>>>> = Some(Box::pin(start(SequenceIo(io))));
             let advance: Box<dyn FnMut(&Io)> = Box::new(move |_| {
                 let mut context = Context::from_waker(Waker::noop());
                 if let Some(sequence) = &mut running

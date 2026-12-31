@@ -11,18 +11,18 @@
 //! thread therefore needs the cycle's priority: see [`async_io_thread_at`].
 
 use super::{
-    Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, FRAME_WAITED_FOR, Identity,
-    MailboxError, PDI_LEN, expected_working_counter,
+    Bus, BusError, BusMailbox, DEFAULT_MAX_DEVICES, ExchangeError, FRAME_WAITED_FOR, Identity, MailboxError, PDI_LEN,
+    expected_working_counter,
 };
+use crate::runtime::or_end_the_process;
 #[cfg(target_os = "linux")]
 use crate::runtime::priority::runs_realtime;
-use crate::runtime::or_end_the_process;
 use crate::runtime::priority::spawn_realtime;
 use async_io::block_on;
 use ethercrab::subdevice_group::{Op, PreOp, PreOpPdi, SafeOp};
 use ethercrab::{
-    Command, DefaultLock, MainDevice, MainDeviceConfig, PduStorage, RegisterAddress,
-    SubDeviceGroup, Timeouts, std::ethercat_now,
+    Command, DefaultLock, MainDevice, MainDeviceConfig, PduStorage, RegisterAddress, SubDeviceGroup, Timeouts,
+    std::ethercat_now,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -45,8 +45,7 @@ const EEPROM_TIME_LIMIT: Duration = Duration::from_millis(200);
 
 static PDU_STORAGE: PduStorage<MAX_FRAMES, MAX_PDU_DATA> = PduStorage::new();
 
-type GroupIn<const MAX_DEVICES: usize, State> =
-    SubDeviceGroup<MAX_DEVICES, PDI_LEN, DefaultLock, State>;
+type GroupIn<const MAX_DEVICES: usize, State> = SubDeviceGroup<MAX_DEVICES, PDI_LEN, DefaultLock, State>;
 type OpGroup<const MAX_DEVICES: usize> = GroupIn<MAX_DEVICES, Op>;
 
 /// Where the discovery puts each device.
@@ -83,22 +82,18 @@ macro_rules! with_device {
         let index = $bus.indexes.get(usize::from($position)).copied().flatten();
         match (index, &$bus.group) {
             (None, _) | (_, Group::Undiscovered) => Err(MailboxError::NoSuchDevice),
-            (Some(index), Group::PreOp(group)) => group
-                .subdevice($bus.main, index)
-                .map_err(|_| MailboxError::NoSuchDevice)
-                .map(|$device| $body),
-            (Some(index), Group::Mapped(group)) => group
-                .subdevice($bus.main, index)
-                .map_err(|_| MailboxError::NoSuchDevice)
-                .map(|$device| $body),
-            (Some(index), Group::SafeOp(group)) => group
-                .subdevice($bus.main, index)
-                .map_err(|_| MailboxError::NoSuchDevice)
-                .map(|$device| $body),
-            (Some(index), Group::Op(group)) => group
-                .subdevice($bus.main, index)
-                .map_err(|_| MailboxError::NoSuchDevice)
-                .map(|$device| $body),
+            (Some(index), Group::PreOp(group)) => {
+                group.subdevice($bus.main, index).map_err(|_| MailboxError::NoSuchDevice).map(|$device| $body)
+            }
+            (Some(index), Group::Mapped(group)) => {
+                group.subdevice($bus.main, index).map_err(|_| MailboxError::NoSuchDevice).map(|$device| $body)
+            }
+            (Some(index), Group::SafeOp(group)) => {
+                group.subdevice($bus.main, index).map_err(|_| MailboxError::NoSuchDevice).map(|$device| $body)
+            }
+            (Some(index), Group::Op(group)) => {
+                group.subdevice($bus.main, index).map_err(|_| MailboxError::NoSuchDevice).map(|$device| $body)
+            }
         }
     }};
 }
@@ -123,9 +118,7 @@ fn async_io_thread_at(priority: i32) -> Result<(), String> {
     let first_use = spawn_realtime("async-io-start", Some(priority), || {
         block_on(async_io::Timer::after(Duration::from_millis(1)));
     })?;
-    first_use
-        .join()
-        .map_err(|_| "the first use of async-io panicked".to_owned())?;
+    first_use.join().map_err(|_| "the first use of async-io panicked".to_owned())?;
     runs_realtime(ASYNC_IO_THREAD, priority).map_err(|error| {
         format!(
             "{error}: async-io's thread has to be started at the cycle's priority, which only \
@@ -170,13 +163,9 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
     /// storage is static. `priority` is the cycle thread's `SCHED_FIFO` priority; the TX/RX
     /// thread and async-io's own thread run at it too, since every exchange waits for them.
     /// With a priority, a process that used async-io before this call is refused.
-    pub fn with_max_devices(
-        interface: &str,
-        priority: Option<i32>,
-    ) -> Result<EthercrabBus<MAX_DEVICES>, BusError> {
-        let (tx, rx, pdu_loop) = PDU_STORAGE
-            .try_split()
-            .map_err(|_| BusError("the EtherCrab bus can be opened once per process".into()))?;
+    pub fn with_max_devices(interface: &str, priority: Option<i32>) -> Result<EthercrabBus<MAX_DEVICES>, BusError> {
+        let (tx, rx, pdu_loop) =
+            PDU_STORAGE.try_split().map_err(|_| BusError("the EtherCrab bus can be opened once per process".into()))?;
         let timeouts = Timeouts {
             pdu: FRAME_WAITED_FOR,
             wait_loop_delay: Duration::from_millis(2),
@@ -184,11 +173,8 @@ impl<const MAX_DEVICES: usize> EthercrabBus<MAX_DEVICES> {
             eeprom: EEPROM_TIME_LIMIT,
             ..Default::default()
         };
-        let main: &'static MainDevice<'static> = Box::leak(Box::new(MainDevice::new(
-            pdu_loop,
-            timeouts,
-            MainDeviceConfig::default(),
-        )));
+        let main: &'static MainDevice<'static> =
+            Box::leak(Box::new(MainDevice::new(pdu_loop, timeouts, MainDeviceConfig::default())));
 
         let interface = interface.to_owned();
         #[cfg(target_os = "linux")]
@@ -282,32 +268,16 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
     }
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        with_device!(self, position, |device| block_on(
-            device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)
-        ))?
-        .map(|bytes| bytes.to_vec())
-        .map_err(mailbox_error)
+        with_device!(self, position, |device| block_on(device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)))?
+            .map(|bytes| bytes.to_vec())
+            .map_err(mailbox_error)
     }
 
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError> {
-        with_device!(self, position, |device| block_on(
-            device.sdo_write(index, sub, data)
-        ))?
-        .map_err(mailbox_error)
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
+        with_device!(self, position, |device| block_on(device.sdo_write(index, sub, data)))?.map_err(mailbox_error)
     }
 
-    fn register_write(
-        &mut self,
-        position: u16,
-        address: u16,
-        data: &[u8],
-    ) -> Result<(), BusError> {
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError> {
         let device = with_device!(self, position, |device| device.configured_address())
             .map_err(|_| BusError(format!("no device at position {position}")))?;
         block_on(Command::fpwr(device, address).send_receive_slice(self.main, data)).map(drop).map_err(error)
@@ -318,9 +288,7 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
             return Err(BusError("laying out the process image before discovery".into()));
         };
         let group = block_on(sole(group).into_pre_op_pdi(self.main)).map_err(error)?;
-        let image_sizes = group
-            .iter(self.main)
-            .map(|device| (device.inputs_raw().len(), device.outputs_raw().len()));
+        let image_sizes = group.iter(self.main).map(|device| (device.inputs_raw().len(), device.outputs_raw().len()));
         self.expected_working_counter = expected_working_counter(image_sizes);
         self.group = Group::Mapped(Arc::new(group));
         Ok(())
@@ -379,9 +347,7 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
         let index = self.index(position);
         macro_rules! sizes {
             ($group:expr) => {{
-                let device = $group
-                    .subdevice(self.main, index)
-                    .expect("the index is the discovery's");
+                let device = $group.subdevice(self.main, index).expect("the index is the discovery's");
                 (device.inputs_raw().len(), device.outputs_raw().len())
             }};
         }
@@ -413,27 +379,17 @@ impl<const MAX_DEVICES: usize> Bus for EthercrabBus<MAX_DEVICES> {
     }
 
     fn read_inputs(&mut self, position: u16, into: &mut [u8]) {
-        let device = self
-            .op()
-            .subdevice(self.main, self.index(position))
-            .expect("the index is the discovery's");
+        let device = self.op().subdevice(self.main, self.index(position)).expect("the index is the discovery's");
         into.copy_from_slice(&device.inputs_raw());
     }
 
     fn write_outputs(&mut self, position: u16, from: &[u8]) {
-        let device = self
-            .op()
-            .subdevice(self.main, self.index(position))
-            .expect("the index is the discovery's");
+        let device = self.op().subdevice(self.main, self.index(position)).expect("the index is the discovery's");
         device.outputs_raw_mut().copy_from_slice(from);
     }
 
     fn mailbox(&self) -> EthercrabMailbox<MAX_DEVICES> {
-        EthercrabMailbox {
-            main: self.main,
-            group: self.group.clone(),
-            indexes: self.indexes.clone(),
-        }
+        EthercrabMailbox { main: self.main, group: self.group.clone(), indexes: self.indexes.clone() }
     }
 }
 
@@ -450,16 +406,15 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
     }
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        with_device!(self, position, |device| block_on(
-            device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)
-        ))?
-        .map(|bytes| bytes.to_vec())
-        .map_err(mailbox_error)
+        with_device!(self, position, |device| block_on(device.sdo_read::<heapless::Vec<u8, MAX_SDO_LEN>>(index, sub)))?
+            .map(|bytes| bytes.to_vec())
+            .map_err(mailbox_error)
     }
 
     fn register_read(&mut self, position: u16, address: u16, bytes: usize) -> Result<Vec<u8>, MailboxError> {
         let device = with_device!(self, position, |device| device.configured_address())?;
-        let length = u16::try_from(bytes).map_err(|_| MailboxError::Bus(format!("a register read of {bytes} bytes")))?;
+        let length =
+            u16::try_from(bytes).map_err(|_| MailboxError::Bus(format!("a register read of {bytes} bytes")))?;
         let read = block_on(Command::fprd(device, address).receive_slice(self.main, length)).map_err(mailbox_error)?;
         Ok(read.to_vec())
     }
@@ -469,17 +424,8 @@ impl<const MAX_DEVICES: usize> BusMailbox for EthercrabMailbox<MAX_DEVICES> {
         block_on(Command::fpwr(device, address).send_receive_slice(self.main, data)).map(drop).map_err(mailbox_error)
     }
 
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError> {
-        with_device!(self, position, |device| block_on(
-            device.sdo_write(index, sub, data)
-        ))?
-        .map_err(mailbox_error)
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
+        with_device!(self, position, |device| block_on(device.sdo_write(index, sub, data)))?.map_err(mailbox_error)
     }
 }
 

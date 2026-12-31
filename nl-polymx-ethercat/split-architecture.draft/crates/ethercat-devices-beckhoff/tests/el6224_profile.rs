@@ -3,10 +3,10 @@
 //! dropping out of operation.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
+use ethercat_devices_iolink::SimIoLinkSensor;
 use ethercat_devices_iolink::smart_sensor::{
     Input, Measured, MeasurementUnit, Output, ProfileSensor, SimProfileSensor,
 };
-use ethercat_devices_iolink::SimIoLinkSensor;
 use ethercat_machine_file::Families;
 use ethercat_port::Value;
 use ethercat_realtime::Config;
@@ -32,9 +32,7 @@ const SENSOR: ProfileSensor = ProfileSensor {
 };
 
 fn families(sensor: ProfileSensor) -> Families {
-    Families::new()
-        .family(Terminals)
-        .family(El6224Factory::new().with_sensor(sensor))
+    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(sensor))
 }
 
 fn config(machine: &str, sensor: ProfileSensor) -> Config {
@@ -43,9 +41,7 @@ fn config(machine: &str, sensor: ProfileSensor) -> Config {
 
 /// The machine file's ring: the coupler, then a master with this sensor in its first two ports.
 fn ring_of(sensor: &ProfileSensor) -> Vec<Box<dyn ethercat_realtime::SimDevice>> {
-    let sensors = (0..2)
-        .map(|_| Box::new(SimProfileSensor::new(sensor)) as Box<dyn SimIoLinkSensor>)
-        .collect();
+    let sensors = (0..2).map(|_| Box::new(SimProfileSensor::new(sensor)) as Box<dyn SimIoLinkSensor>).collect();
     ring![SimTerminal::new("EK1100"), SimEl6224::new(sensors)]
 }
 
@@ -131,9 +127,9 @@ fn a_substitute_value_reads_as_no_measurement_on_a_port_that_stays_in_operation(
 #[test]
 fn a_measurement_outside_the_sensors_range_is_a_condition_of_the_sensor_for_its_side() {
     let mut rig = started();
-    let raised = |rig: &Rig| ["below_range", "above_range"].map(|side| {
-        rig.reading(&format!("LevelA.{side}")).value == Value::Digital(true)
-    });
+    let raised = |rig: &Rig| {
+        ["below_range", "above_range"].map(|side| rig.reading(&format!("LevelA.{side}")).value == Value::Digital(true))
+    };
     for (measured, sides) in [
         (Measured::BelowRange, [true, false]),
         (Measured::AboveRange, [false, true]),
@@ -167,12 +163,7 @@ fn a_port_out_of_operation_clears_the_conditions_of_the_sensors_range() {
 
 #[test]
 fn a_sensor_with_several_channels_reads_each_channel_on_a_target_of_its_own() {
-    let wide = ProfileSensor {
-        input: Input::Pdi144Msdc48_3,
-        output: None,
-        uncertainty: false,
-        ..SENSOR
-    };
+    let wide = ProfileSensor { input: Input::Pdi144Msdc48_3, output: None, uncertainty: false, ..SENSOR };
     let (devices, _) = PROFILED.split_once("[signal.").unwrap();
     let machine = format!("{devices}[signal.Wide]\ndevice = 1\nport = 1\n");
     let mut rig = Rig::new(config(&machine, wide), ring_of(&wide));
@@ -215,10 +206,7 @@ fn a_sensor_with_a_control_signal_gets_an_output_pdo_per_port_and_one_without_ge
     assert_eq!(written(&rig, 0x1C12, 0x00).last(), Some(&vec![2]));
     assert_eq!(written(&rig, 0x1C12, 0x02), [0x1601u16.to_le_bytes().to_vec()]);
 
-    let reading_only = ProfileSensor {
-        output: None,
-        ..SENSOR
-    };
+    let reading_only = ProfileSensor { output: None, ..SENSOR };
     let mut rig = Rig::new(config(PROFILED, reading_only), ring_of(&reading_only));
     rig.step();
     assert!(written(&rig, 0x1C12, 0x00).is_empty());

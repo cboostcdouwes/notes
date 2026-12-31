@@ -127,9 +127,7 @@ impl SignalConversion {
     /// which the device's driver holds to what its own number takes.
     pub fn to_device(&self, value: Value) -> Value {
         match (self, value) {
-            (SignalConversion::Level(conversion), Value::Digital(level)) => {
-                Value::Digital(conversion.to_device(level))
-            }
+            (SignalConversion::Level(conversion), Value::Digital(level)) => Value::Digital(conversion.to_device(level)),
             (SignalConversion::Number(conversion), Value::Number(Some(number))) => {
                 Value::Number(Some(whole_for_device(&**conversion, number)))
             }

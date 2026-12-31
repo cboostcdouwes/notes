@@ -5,8 +5,8 @@
 
 use crate::machine::Machine;
 use ethercat_grpc::proto::{
-    self, AxisFeature, AxisRefusal, AxisState, Description, DeviceReply, Direction, Kind, NotReached, Nothing,
-    Outcome, Quantity, Reason, Target, TargetValue, Told, Welcome, axis_command, device_reply, rejection, value,
+    self, AxisFeature, AxisRefusal, AxisState, Description, DeviceReply, Direction, Kind, NotReached, Nothing, Outcome,
+    Quantity, Reason, Target, TargetValue, Told, Welcome, axis_command, device_reply, rejection, value,
 };
 use ethercat_port::{axis_condition, axis_part, bus_target};
 use serde::Deserialize;
@@ -91,8 +91,7 @@ fn target(target: &Target, whole: Option<&str>, parts: &[&str]) -> Value {
         .iter()
         .map(|limit| (quantity(limit.quantity), json!({ "min": limit.min, "max": limit.max })))
         .collect();
-    let codes: Vec<Value> =
-        target.codes.iter().map(|code| json!({ "code": code.code, "text": code.text })).collect();
+    let codes: Vec<Value> = target.codes.iter().map(|code| json!({ "code": code.code, "text": code.text })).collect();
     json!({
         "name": target.name,
         "kind": kind(target.kind),
@@ -354,9 +353,9 @@ fn code_name(code: Code) -> String {
 fn why_failed(code: Code, message: &str, panel_version: &str) -> String {
     match code {
         Code::Unavailable | Code::DeadlineExceeded => "the machine's server does not answer".to_owned(),
-        Code::FailedPrecondition => format!(
-            "this panel speaks version {panel_version} of the interface, which may not command this server"
-        ),
+        Code::FailedPrecondition => {
+            format!("this panel speaks version {panel_version} of the interface, which may not command this server")
+        }
         Code::PermissionDenied => "the server was not started for debugging".to_owned(),
         _ => message.to_owned(),
     }
@@ -481,8 +480,7 @@ mod tests {
 
     #[test]
     fn targets_that_are_each_others_whole_stand_by_themselves_and_keep_their_parts() {
-        let described =
-            [part("A", Some("B")), part("B", Some("A")), part("C", Some("C")), part("A.part", Some("A"))];
+        let described = [part("A", Some("B")), part("B", Some("A")), part("C", Some("C")), part("A.part", Some("A"))];
         let targets = targets(&described);
         for circled in &targets[..3] {
             assert_eq!(circled["part_of"], Value::Null, "{}", circled["name"]);
@@ -555,7 +553,8 @@ mod tests {
 
     #[test]
     fn commands_that_no_cycle_was_given_reach_the_page_as_not_given_with_the_reasons_name() {
-        let full = proto::Rejection { why: Some(rejection::Why::Reason(Reason::QueueFull.into())), ..Default::default() };
+        let full =
+            proto::Rejection { why: Some(rejection::Why::Reason(Reason::QueueFull.into())), ..Default::default() };
         let told = outcome(&Outcome { period: None, rejection: Some(full) });
         assert_eq!((&told["outcome"], &told["reason"]), (&json!("not_given"), &json!("queue_full")));
         assert_eq!(told["period"], Value::Null);

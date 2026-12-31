@@ -44,9 +44,7 @@
 //!   whether it covers a silent ring is not known.
 
 use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
-use ethercat_realtime::{
-    ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily,
-};
+use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -82,23 +80,9 @@ const MAPPING_BYTES: u32 = 32;
 const SWITCHED: [(u16, u8); 4] = [(0x2169, 1), (0x2170, 1), (0x2699, 1), (0x2699, 2)];
 
 /// Axis 1's mappable objects, with their width in bytes.
-const RX_MAPPABLE: [(u16, usize); 8] = [
-    (0x6040, 2),
-    (0x607A, 4),
-    (0x6060, 1),
-    (0x6081, 4),
-    (0x6083, 4),
-    (0x6084, 4),
-    (0x60FF, 4),
-    (0x6071, 2),
-];
-const TX_MAPPABLE: [(u16, usize); 5] = [
-    (0x6041, 2),
-    (0x6061, 1),
-    (0x6064, 4),
-    (0x606C, 4),
-    (0x603F, 2),
-];
+const RX_MAPPABLE: [(u16, usize); 8] =
+    [(0x6040, 2), (0x607A, 4), (0x6060, 1), (0x6081, 4), (0x6083, 4), (0x6084, 4), (0x60FF, 4), (0x6071, 2)];
+const TX_MAPPABLE: [(u16, usize); 5] = [(0x6041, 2), (0x6061, 1), (0x6064, 4), (0x606C, 4), (0x603F, 2)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Power {
@@ -219,9 +203,8 @@ impl SimAxis {
             }
             4 => (false, false),
             _ => {
-                let at_target = self.trajectory.is_none_or(|trajectory| {
-                    (self.position - f64::from(trajectory.target)).abs() < 0.5
-                });
+                let at_target =
+                    self.trajectory.is_none_or(|trajectory| (self.position - f64::from(trajectory.target)).abs() < 0.5);
                 (standing && at_target, self.setpoint_ack)
             }
         };
@@ -460,10 +443,7 @@ impl SimEcomodul {
 
     /// Whether axis `axis`'s power stage is on.
     pub fn powered(&self, axis: usize) -> bool {
-        matches!(
-            self.axes[axis - 1].power,
-            Power::OperationEnabled | Power::QuickStopActive
-        )
+        matches!(self.axes[axis - 1].power, Power::OperationEnabled | Power::QuickStopActive)
     }
 
     /// Axis `axis`'s copy of an object behind the axis switch.
@@ -478,10 +458,7 @@ impl SimEcomodul {
     /// The axis the axis switch selects now.
     fn selected(&self) -> usize {
         let node = self.object(0x3001, 0) as u16;
-        self.node_ids()
-            .iter()
-            .position(|id| *id == node)
-            .expect("the axis switch takes only node IDs")
+        self.node_ids().iter().position(|id| *id == node).expect("the axis switch takes only node IDs")
     }
 
     /// The object an SDO to `index` reaches: of the 0x6000-range objects without an offset, the
@@ -545,9 +522,7 @@ impl SimEcomodul {
     fn write_mapping(&self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
         let (axis, receive) = mapping_object(index).expect("a mapping object");
         if sub == 0 {
-            let bits: u32 = (1..=data[0].min(MAPPING_ENTRIES))
-                .map(|entry| self.object(index, entry) & 0xFF)
-                .sum();
+            let bits: u32 = (1..=data[0].min(MAPPING_ENTRIES)).map(|entry| self.object(index, entry) & 0xFF).sum();
             if data[0] > MAPPING_ENTRIES || bits > MAPPING_BYTES * 8 {
                 return Err(ABORT_PDO_LENGTH);
             }
@@ -560,13 +535,10 @@ impl SimEcomodul {
         if entry == 0 {
             return Ok(());
         }
-        let (object, entry_sub, bits) =
-            ((entry >> 16) as u16, (entry >> 8) as u8, (entry & 0xFF) as usize);
+        let (object, entry_sub, bits) = ((entry >> 16) as u16, (entry >> 8) as u8, (entry & 0xFF) as usize);
         let mappable: &[(u16, usize)] = if receive { &RX_MAPPABLE } else { &TX_MAPPABLE };
         let fits = axis_object(object).is_some_and(|(owner, base)| {
-            owner == axis
-                && entry_sub == 0
-                && mappable.iter().any(|&(index, bytes)| index == base && bytes * 8 == bits)
+            owner == axis && entry_sub == 0 && mappable.iter().any(|&(index, bytes)| index == base && bytes * 8 == bits)
         });
         if fits { Ok(()) } else { Err(ABORT_NOT_MAPPABLE) }
     }
@@ -649,10 +621,7 @@ fn power_transition(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ram
     let disable_voltage = controlword & 0x82 == 0x00;
     let quick_stop = controlword & 0x86 == 0x02;
     axis.power = match axis.power {
-        Power::Fault
-            if !axis.fault_lasts
-                && axis.reset_held.is_some_and(|held| held >= FAULT_RESET_HELD_FOR) =>
-        {
+        Power::Fault if !axis.fault_lasts && axis.reset_held.is_some_and(|held| held >= FAULT_RESET_HELD_FOR) => {
             axis.error_code = 0;
             axis.reset_held = None;
             Power::SwitchOnDisabled
@@ -681,14 +650,7 @@ fn power_transition(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ram
     }
 }
 
-fn homing(
-    axis: &mut SimAxis,
-    controlword: u16,
-    rising: u16,
-    ramp: Ramp,
-    homing_periods: u32,
-    seconds: f64,
-) {
+fn homing(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, homing_periods: u32, seconds: f64) {
     if rising & (1 << 4) != 0 {
         axis.homing_attained = false;
         axis.homing_error = false;
@@ -780,19 +742,11 @@ fn brake(axis: &mut SimAxis, deceleration: f64, seconds: f64) {
 
 impl SimDevice for SimEcomodul {
     fn identity(&self) -> Identity {
-        Identity {
-            name: BUS_NAME.to_owned(),
-            vendor: 0x004A_4154,
-            product: 0x4D4F_44E2,
-            revision: 11,
-        }
+        Identity { name: BUS_NAME.to_owned(), vendor: 0x004A_4154, product: 0x4D4F_44E2, revision: 11 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
-        let bytes = |assign| {
-            self.mapped(assign)
-                .map_or(0, |entries| entries.iter().map(|(_, bytes)| bytes).sum())
-        };
+        let bytes = |assign| self.mapped(assign).map_or(0, |entries| entries.iter().map(|(_, bytes)| bytes).sum());
         (bytes(TX_ASSIGN), bytes(RX_ASSIGN))
     }
 
@@ -800,10 +754,7 @@ impl SimDevice for SimEcomodul {
         if SWITCHED.contains(&(index, sub)) {
             return Ok(self.switched[self.selected()][&(index, sub)].clone());
         }
-        self.objects
-            .get(&(self.addressed(index), sub))
-            .cloned()
-            .ok_or(ABORT_NO_OBJECT)
+        self.objects.get(&(self.addressed(index), sub)).cloned().ok_or(ABORT_NO_OBJECT)
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
@@ -866,8 +817,7 @@ impl SimDevice for SimEcomodul {
 
     /// An assignment the module cannot lay out is refused.
     fn enter_safe_op(&mut self) -> Result<(), String> {
-        let (Some(outputs), Some(inputs)) = (self.mapped(RX_ASSIGN), self.mapped(TX_ASSIGN))
-        else {
+        let (Some(outputs), Some(inputs)) = (self.mapped(RX_ASSIGN), self.mapped(TX_ASSIGN)) else {
             return Err("invalid output or input configuration (AL status code 0x001D)".into());
         };
         self.layout = (outputs, inputs);

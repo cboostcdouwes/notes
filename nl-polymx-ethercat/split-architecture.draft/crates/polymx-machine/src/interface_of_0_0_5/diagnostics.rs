@@ -5,7 +5,8 @@ use super::al_status_texts::text_of;
 use super::machine::{MachineOf005, Signal, SignalUse};
 use super::proto::diagnostics::diagnostics_server::Diagnostics;
 use super::proto::diagnostics::{
-    Collector, CollectorState, Device, DeviceList, Empty, ReadRequest, Section, Snapshot, Status as SectionStatus, Value,
+    Collector, CollectorState, Device, DeviceList, Empty, ReadRequest, Section, Snapshot, Status as SectionStatus,
+    Value,
 };
 use crate::SLED;
 use ethercat_machine_file::Machine;
@@ -59,10 +60,7 @@ type Register = (&'static str, u16, usize, Written);
 /// The sections every device has: registers of its EtherCAT controller (ETG.1000.4, the
 /// register description).
 const REGISTER_SECTIONS: [(&str, &[Register]); 2] = [
-    (
-        "ethercat.al",
-        &[("al_status", 0x0130, 2, Written::Not), ("al_status_code", 0x0134, 2, Written::AlStatusCode)],
-    ),
+    ("ethercat.al", &[("al_status", 0x0130, 2, Written::Not), ("al_status_code", 0x0134, 2, Written::AlStatusCode)]),
     (
         "ethercat.link",
         &[
@@ -151,12 +149,12 @@ impl ReadDevices {
         let sled_on = machine.target(SLED).and_then(|sled| machine.targets[usize::from(sled)].device);
         let devices = (0..).zip(&machine.devices).map(|(position, found)| {
             let is_drive = sled_on == Some(position);
-            let used_as = |used_as| {
-                signals.values().any(|signal| signal.place.0 == position && signal.used_as == used_as)
-            };
-            let measures = machine.targets.iter().any(|target| {
-                target.device == Some(position) && target.measured && target.part_of.is_none()
-            });
+            let used_as =
+                |used_as| signals.values().any(|signal| signal.place.0 == position && signal.used_as == used_as);
+            let measures = machine
+                .targets
+                .iter()
+                .any(|target| target.device == Some(position) && target.measured && target.part_of.is_none());
             let capabilities = [
                 ("digital_input", used_as(SignalUse::Input)),
                 ("digital_output", used_as(SignalUse::Output)),
@@ -222,13 +220,9 @@ async fn section(mailbox: &Mailbox, device: &Device, position: u16, name: String
         return Section { name, status: SectionStatus::Unsupported.into(), ..Section::default() };
     }
     match values(mailbox, position, &name).await {
-        Ok(values) => Section {
-            name,
-            status: SectionStatus::Ok.into(),
-            values,
-            detail: String::new(),
-            sampled_at_ms: unix_ms(),
-        },
+        Ok(values) => {
+            Section { name, status: SectionStatus::Ok.into(), values, detail: String::new(), sampled_at_ms: unix_ms() }
+        }
         Err(detail) => Section { name, status: SectionStatus::Failed.into(), detail, ..Section::default() },
     }
 }

@@ -2,8 +2,8 @@
 
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{
-    Commands, DescribeRequest, Description, DeviceReply, FollowRequest, HelloRequest, ObjectRequest,
-    ObjectWrite, Outcome, Readings, TargetNames, TargetValue, Told, Welcome,
+    Commands, DescribeRequest, Description, DeviceReply, FollowRequest, HelloRequest, ObjectRequest, ObjectWrite,
+    Outcome, Readings, TargetNames, TargetValue, Told, Welcome,
 };
 use ethercat_grpc::{VERSION_KEY, version};
 use std::time::Duration;
@@ -25,9 +25,8 @@ pub struct Machine {
 impl Machine {
     /// The server at `address`, as `host:port`. Nothing is connected yet.
     pub fn at(address: &str) -> Result<Machine, tonic::transport::Error> {
-        let endpoint = Endpoint::from_shared(format!("http://{address}"))?
-            .connect_timeout(CONNECTED_WITHIN)
-            .tcp_nodelay(true);
+        let endpoint =
+            Endpoint::from_shared(format!("http://{address}"))?.connect_timeout(CONNECTED_WITHIN).tcp_nodelay(true);
         Ok(Machine { client: MachineClient::new(endpoint.connect_lazy()), address: address.to_owned() })
     }
 
@@ -78,11 +77,7 @@ impl Machine {
     }
 
     /// The readings of `targets` from now on, no more often than `at_most_every` each.
-    pub async fn follow(
-        &self,
-        targets: Vec<String>,
-        at_most_every: Duration,
-    ) -> Result<Streaming<Told>, Status> {
+    pub async fn follow(&self, targets: Vec<String>, at_most_every: Duration) -> Result<Streaming<Told>, Status> {
         let at_most_every_ms = u32::try_from(at_most_every.as_millis()).unwrap_or(u32::MAX);
         let asked = FollowRequest { targets, at_most_every_ms };
         Ok(self.client.clone().follow(asked).await?.into_inner())

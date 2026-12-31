@@ -13,7 +13,9 @@ use std::net::SocketAddr;
 enum Alike {
     Hello,
     /// Of the calls whose first command is to this target; `None` for one the machine lacks.
-    Refused { first: Option<TargetId> },
+    Refused {
+        first: Option<TargetId>,
+    },
 }
 
 #[derive(Default)]

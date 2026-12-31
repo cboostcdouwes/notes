@@ -12,6 +12,7 @@ nothing here runs on the rig. What was built, the choices made and what is missi
 
     export CARGO_TARGET_DIR=<a directory outside the notes>
     export CARGO_BUILD_BUILD_DIR=$CARGO_TARGET_DIR   # only where cargo's config sets a build-dir
+    cargo fmt --all                          # before every build; settings in rustfmt.toml
     cargo test --offline --workspace --no-default-features
     cargo build --offline --workspace        # EtherCrab bus: compiles, never run
 

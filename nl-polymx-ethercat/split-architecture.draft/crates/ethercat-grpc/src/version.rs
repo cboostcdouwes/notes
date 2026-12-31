@@ -65,19 +65,9 @@ mod tests {
 
     #[test]
     fn a_malformed_version_is_compatible_with_nothing() {
-        for version in [
-            "",
-            "4",
-            "v0.0.5",
-            "0.0",
-            "0.00.5",
-            "0.0.5 ",
-            "0.0.5-01",
-            "0.0.5+",
-            "0.0.5-",
-            "0.0.5+a+b",
-            "0.0.5-rc..1",
-        ] {
+        for version in
+            ["", "4", "v0.0.5", "0.0", "0.00.5", "0.0.5 ", "0.0.5-01", "0.0.5+", "0.0.5-", "0.0.5+a+b", "0.0.5-rc..1"]
+        {
             assert!(!compatible(version, version), "{version}");
         }
     }

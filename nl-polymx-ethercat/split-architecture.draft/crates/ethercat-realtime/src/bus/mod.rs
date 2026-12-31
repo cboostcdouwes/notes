@@ -44,12 +44,8 @@ pub use ethercat_port::Identity;
 /// process the datagram, adds nothing, and the counter comes back short. Seen on real rings: 2
 /// for one output terminal alone, and 21 for the PolyMX machine's ring.
 #[cfg(any(feature = "ethercrab", feature = "simulated-ring"))]
-pub(crate) fn expected_working_counter(
-    image_sizes: impl IntoIterator<Item = (usize, usize)>,
-) -> u16 {
-    let of_a_device = |(inputs, outputs): (usize, usize)| {
-        u16::from(inputs > 0) + 2 * u16::from(outputs > 0)
-    };
+pub(crate) fn expected_working_counter(image_sizes: impl IntoIterator<Item = (usize, usize)>) -> u16 {
+    let of_a_device = |(inputs, outputs): (usize, usize)| u16::from(inputs > 0) + 2 * u16::from(outputs > 0);
     image_sizes.into_iter().map(of_a_device).sum()
 }
 
@@ -89,17 +85,10 @@ pub trait Bus: Send + 'static {
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
 
     /// Startup only, blocking.
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError>;
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError>;
 
     /// Startup only, blocking.
-    fn register_write(&mut self, position: u16, address: u16, data: &[u8])
-    -> Result<(), BusError>;
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError>;
 
     /// Lays out the process image from the mappings the devices declare now. Still PRE-OP.
     fn map_process_data(&mut self) -> Result<(), BusError>;
@@ -144,13 +133,7 @@ pub trait BusMailbox: Send + 'static {
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
 
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError>;
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError>;
 
     /// So many bytes of the registers of the device's EtherCAT controller, from `address` on.
     /// A bus that gives no access to registers answers with why.

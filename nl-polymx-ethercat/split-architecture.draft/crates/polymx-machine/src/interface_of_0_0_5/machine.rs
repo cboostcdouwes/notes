@@ -9,12 +9,12 @@ use super::signal::FULL_SCALE_PER_MILLE;
 use super::supervision_stub::CREDITED_OUTPUTS;
 use crate::light_lift::second_light_higher_by;
 use crate::{LIGHT_LIFT, LIGHTS, SLED, SLED_PROFILE};
-use ethercat_frontend::{Clients, fault_code};
 use ethercat_devices_beckhoff::Terminals;
+use ethercat_frontend::{Clients, fault_code};
 use ethercat_machine_file::{Machine, StatedScale};
-use ethercat_realtime::Conversion;
 use ethercat_port::axis_part;
 use ethercat_port::{AxisState, Description, Reading, TargetId, TargetKind, Value};
+use ethercat_realtime::Conversion;
 use ethercat_realtime::functions::utility::MOVE_PROFILE_CHANGES;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -281,8 +281,9 @@ mod tests {
 
     #[test]
     fn an_analog_output_is_a_signal_of_0_0_5_with_a_scale_and_none_as_a_count() {
-        let file = |scale: &str| Machine::parse(&format!(
-            r#"
+        let file = |scale: &str| {
+            Machine::parse(&format!(
+                r#"
             machine = "lamp"
             period_us = 1000
             [[device]]
@@ -294,8 +295,9 @@ mod tests {
             channel = 0
             {scale}
             "#,
-        ))
-        .unwrap_or_else(|error| panic!("{error}"));
+            ))
+            .unwrap_or_else(|error| panic!("{error}"))
+        };
         let scaled = "unit = \"V\"\nscale = { device = 3276 }";
         for (scale, used_as) in [(scaled, Some(SignalUse::PerMille)), ("", None)] {
             let lamp = TargetInfo { writable: true, ..TargetInfo::new("Lamp", TargetKind::Number) };

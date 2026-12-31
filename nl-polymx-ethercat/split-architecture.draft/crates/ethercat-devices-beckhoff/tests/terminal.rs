@@ -1,8 +1,8 @@
 //! The plain terminals' process data, on a simulated ring.
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_port::{Reason, Value};
 use ethercat_machine_file::Families;
+use ethercat_port::{Reason, Value};
 use ethercat_realtime::{Config, RealtimeConfig, SimBus, build, drivers_alone};
 use ethercat_testkit::{Rig, SimDevice, ring};
 
@@ -52,13 +52,9 @@ channel = 1
 "#;
 
 fn rig() -> Rig {
-    let ring = ring![
-        SimTerminal::new("EL1008"),
-        SimTerminal::new("EL2008"),
-        SimTerminal::new("EL4002"),
-    ];
-    let config = ethercat_machine_file::config(MACHINE, &Families::new().family(Terminals))
-        .expect("the machine file loads");
+    let ring = ring![SimTerminal::new("EL1008"), SimTerminal::new("EL2008"), SimTerminal::new("EL4002"),];
+    let config =
+        ethercat_machine_file::config(MACHINE, &Families::new().family(Terminals)).expect("the machine file loads");
     let mut rig = Rig::new(config, ring);
     rig.step();
     rig
@@ -125,12 +121,11 @@ position = 0
 model = "EL9410"
 "#;
 /// The EL9410's conditions, by the bit that reports each.
-const UNDERVOLTAGES: [&str; 2] =
-    ["EL9410@0.bus_supply_undervoltage", "EL9410@0.power_contacts_undervoltage"];
+const UNDERVOLTAGES: [&str; 2] = ["EL9410@0.bus_supply_undervoltage", "EL9410@0.power_contacts_undervoltage"];
 
 fn supply(machine: &str) -> (Config, Vec<Box<dyn SimDevice>>) {
-    let config = ethercat_machine_file::config(machine, &Families::new().family(Terminals))
-        .expect("the machine file loads");
+    let config =
+        ethercat_machine_file::config(machine, &Families::new().family(Terminals)).expect("the machine file loads");
     (config, ring![SimTerminal::new("EL9410")])
 }
 

@@ -14,8 +14,8 @@
 
 use crate::json::{self, GivenCommand};
 use crate::machine::Machine;
-use crate::schematic::Schematic;
 use crate::pages::{NoSuchPage, Opened, Pages, STREAMS_OF_A_BROWSER, Told, TooManyOfABrowser};
+use crate::schematic::Schematic;
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};

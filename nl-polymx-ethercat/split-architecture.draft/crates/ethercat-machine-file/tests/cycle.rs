@@ -1,17 +1,15 @@
 mod common;
 
 use common::{
-    CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring,
-    clamp_without_its_coupler, devices,
+    CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring, clamp_without_its_coupler, devices,
 };
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_port::bus_target::{
-    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME,
-    FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST,
-    WAKE_LATE_TIME,
-};
-use ethercat_port::{Limits, Origin, NotReached, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_machine_file::{LoadError, Machine};
+use ethercat_port::bus_target::{
+    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME, FAILED_EXCHANGES,
+    FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
+};
+use ethercat_port::{Limits, NotReached, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::*;
 use ethercat_testkit::SteppedClock;
 use std::sync::Arc;
@@ -42,10 +40,7 @@ fn binding_problems(text: &str) -> Vec<String> {
 #[test]
 fn a_machine_file_reports_every_problem_the_loader_can_see_at_once() {
     let text = CLAMP
-        .replace(
-            "[signal.Opened]\ndevice = 1\nchannel = 1",
-            "[signal.Opened]\ndevice = 9\nchannel = 1",
-        )
+        .replace("[signal.Opened]\ndevice = 1\nchannel = 1", "[signal.Opened]\ndevice = 9\nchannel = 1")
         .replace("period_us = 1000", "period_us = 0");
     let LoadError(problems) = Machine::parse(&text).unwrap_err();
     let mentions = |needle: &str| problems.iter().any(|p| p.contains(needle));
@@ -57,15 +52,9 @@ fn a_machine_file_reports_every_problem_the_loader_can_see_at_once() {
 #[test]
 fn a_machine_file_reports_every_problem_the_devices_see_at_once() {
     let text = CLAMP
-        .replace(
-            "[signal.Lamp]\ndevice = 2\nchannel = 7",
-            "[signal.Lamp]\ndevice = 2\nchannel = 8",
-        )
+        .replace("[signal.Lamp]\ndevice = 2\nchannel = 7", "[signal.Lamp]\ndevice = 2\nchannel = 8")
         .replace("[signal.Light]\ndevice = 3", "[signal.Light]\ndevice = 2")
-        .replace(
-            "[signal.Closed]\ndevice = 1\nchannel = 0",
-            "[signal.Closed]\ndevice = 0\nchannel = 0",
-        );
+        .replace("[signal.Closed]\ndevice = 1\nchannel = 0", "[signal.Closed]\ndevice = 0\nchannel = 0");
     let problems = binding_problems(&text);
     let mentions = |needle: &str| problems.iter().any(|p| p.contains(needle));
     assert!(mentions("Lamp: channel 8"), "{problems:?}");
@@ -106,8 +95,8 @@ fn a_machine_file_that_leaves_a_ring_position_out_is_refused() {
 
 #[test]
 fn a_machine_file_that_allows_undeclared_devices_may_leave_ring_positions_out() {
-    let text = clamp_without_its_coupler()
-        .replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
+    let text =
+        clamp_without_its_coupler().replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
     let mut rig = Rig::new(devices(&text));
     assert!(rig.port.description.ring_mismatches.is_empty());
 
@@ -148,10 +137,7 @@ fn a_command_is_applied_once_the_exchange_carrying_it_is_acknowledged() {
     assert_eq!(rig.sim.outputs(EL2008), [0]);
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert_eq!(
-        rig.outcomes[&id].1, 3,
-        "the period whose exchange carried it"
-    );
+    assert_eq!(rig.outcomes[&id].1, 3, "the period whose exchange carried it");
     assert_eq!(rig.sim.outputs(EL2008), [0b1000_0000]);
 }
 
@@ -215,14 +201,8 @@ fn analog_outputs_reach_the_terminal_and_out_of_range_counts_are_refused() {
     let digital = rig.send("Light", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(ok), Some(Outcome::Applied));
-    assert_eq!(
-        rig.outcome(low),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
-    assert_eq!(
-        rig.outcome(digital),
-        Some(Outcome::Rejected(Reason::WrongValueKind))
-    );
+    assert_eq!(rig.outcome(low), Some(Outcome::Rejected(Reason::OutOfRange)));
+    assert_eq!(rig.outcome(digital), Some(Outcome::Rejected(Reason::WrongValueKind)));
     assert_eq!(rig.sim.outputs(EL4002), [0, 0, 0x00, 0x40]);
 }
 
@@ -232,11 +212,7 @@ fn inputs_are_decoded_with_their_polarity() {
     rig.set_input(1, 0, true);
     rig.step();
     assert_eq!(rig.reading("Closed").value, ON);
-    assert_eq!(
-        rig.reading("Opened").value,
-        ON,
-        "active low: a low channel reads true"
-    );
+    assert_eq!(rig.reading("Opened").value, ON, "active low: a low channel reads true");
     rig.set_input(1, 1, true);
     rig.step();
     assert_eq!(rig.reading("Opened").value, OFF);
@@ -272,18 +248,12 @@ fn after_a_failed_exchange_readings_age_and_commands_are_rejected() {
     assert_eq!(rig.reading("Closed").fresh_at, Some(2));
     assert_eq!(rig.reading("bus.exchange_failed").value, ON);
     assert_eq!(rig.reading("bus.failed_exchanges").value, Value::whole(3));
-    assert_eq!(
-        rig.outcome(id),
-        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame)))
-    );
+    assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
 
     rig.sim.set_failing(false);
     rig.step();
     assert_eq!(rig.reading("Closed").fresh_at, Some(6));
-    assert_eq!(
-        rig.changes("bus.exchange_failed"),
-        [ON, OFF]
-    );
+    assert_eq!(rig.changes("bus.exchange_failed"), [ON, OFF]);
 }
 
 #[test]
@@ -358,14 +328,8 @@ fn a_ring_that_differs_from_the_description_reports_every_difference_and_rejects
     let lamp = rig.send("Lamp", ON);
     let guard = rig.send(KEEP_CLOSED, ON);
     rig.steps(2);
-    assert_eq!(
-        rig.outcome(lamp),
-        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch)))
-    );
-    assert_eq!(
-        rig.outcome(guard),
-        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch)))
-    );
+    assert_eq!(rig.outcome(lamp), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch))));
+    assert_eq!(rig.outcome(guard), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch))));
     assert_eq!(rig.sim.exchanges(), 0, "the ring stays in PRE-OP");
 }
 
@@ -376,12 +340,7 @@ struct KeptInPreOp {
 
 impl SimDevice for KeptInPreOp {
     fn identity(&self) -> Identity {
-        Identity {
-            name: "KeptInPreOp".into(),
-            vendor: 0,
-            product: 0,
-            revision: 0,
-        }
+        Identity { name: "KeptInPreOp".into(), vendor: 0, product: 0, revision: 0 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -406,9 +365,7 @@ impl SimDevice for KeptInPreOp {
 fn clamp_on_a_longer_ring() -> (Rig, Arc<AtomicU64>) {
     let exchanges = Arc::new(AtomicU64::new(0));
     let mut ring = clamp_ring();
-    ring.push(Box::new(KeptInPreOp {
-        exchanges: exchanges.clone(),
-    }));
+    ring.push(Box::new(KeptInPreOp { exchanges: exchanges.clone() }));
     let mut config = clamp();
     config.allow_undeclared_devices();
     let rig = Rig::start(config, ring, &RealtimeConfig::default()).unwrap();
@@ -460,10 +417,7 @@ fn allowing_undeclared_devices_leaves_another_device_at_a_declared_position_a_mi
     rig.step();
     let lamp = rig.send("Lamp", ON);
     rig.steps(2);
-    assert_eq!(
-        rig.outcome(lamp),
-        Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch)))
-    );
+    assert_eq!(rig.outcome(lamp), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::RingMismatch))));
     assert_eq!(rig.sim.exchanges(), 0, "the ring stays in PRE-OP");
 }
 
@@ -751,10 +705,7 @@ fn a_count_of_the_cycles_own_stops_at_the_largest_whole_number_of_32_bits() {
 
 #[test]
 fn a_period_takes_every_queued_command_and_the_queue_holds_no_more_than_one_period_takes() {
-    let config = RealtimeConfig {
-        max_commands_per_period: 4,
-        ..RealtimeConfig::default()
-    };
+    let config = RealtimeConfig { max_commands_per_period: 4, ..RealtimeConfig::default() };
     let mut rig = Rig::start(clamp(), clamp_ring(), &config).unwrap();
     rig.step();
     let target = rig.port.description.target("Lamp").unwrap();
@@ -778,10 +729,7 @@ fn a_period_takes_every_queued_command_and_the_queue_holds_no_more_than_one_peri
 
 #[test]
 fn the_event_queue_holds_every_change_of_the_periods_the_front_end_may_leave_unprocessed() {
-    let realtime = RealtimeConfig {
-        max_unprocessed_periods: 5,
-        ..RealtimeConfig::default()
-    };
+    let realtime = RealtimeConfig { max_unprocessed_periods: 5, ..RealtimeConfig::default() };
     let lost_after = |unread: u64| {
         let mut config = clamp();
         let flag = config.virtual_signal("Flag", false).read_only();
@@ -931,13 +879,7 @@ fn a_command_whose_target_a_cycle_function_then_sets_to_another_value_is_applied
 
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(rig.reading("Lamp").value, OFF);
-    assert!(
-        rig.sim
-            .recorded()
-            .iter()
-            .all(|image| image[usize::from(EL2008)] == [0]),
-        "the lamp never went out on"
-    );
+    assert!(rig.sim.recorded().iter().all(|image| image[usize::from(EL2008)] == [0]), "the lamp never went out on");
 }
 
 #[test]
@@ -1038,10 +980,7 @@ fn a_refusal_names_the_function_and_carries_its_reason() {
     let function = rig.function("NoLamp");
     assert_eq!(
         rig.outcome(id),
-        Some(Outcome::Rejected(Reason::Refused {
-            function,
-            why: "the lamp is not a client's"
-        }))
+        Some(Outcome::Rejected(Reason::Refused { function, why: "the lamp is not a client's" }))
     );
     assert_eq!(rig.sim.outputs(EL2008), [0]);
 }
@@ -1243,17 +1182,8 @@ fn light_limits(config: Config) -> Limits {
 fn stated_limits_are_described_narrowed_to_what_the_device_declared() {
     let declared = light_limits(devices(CLAMP));
     let half = declared.max.unwrap() / 2.0;
-    let stated = Limits {
-        min: declared.min.map(|min| min - 1.0),
-        max: Some(half),
-    };
-    assert_eq!(
-        light_limits(light_limited(stated)),
-        Limits {
-            min: declared.min,
-            max: Some(half)
-        }
-    );
+    let stated = Limits { min: declared.min.map(|min| min - 1.0), max: Some(half) };
+    assert_eq!(light_limits(light_limited(stated)), Limits { min: declared.min, max: Some(half) });
 }
 
 #[test]
@@ -1271,10 +1201,7 @@ fn a_command_outside_the_stated_limits_is_rejected_as_out_of_range() {
 #[test]
 fn stated_limits_that_leave_none_of_the_devices_values_are_a_configuration_problem() {
     let declared = light_limits(devices(CLAMP));
-    let above = Limits {
-        min: declared.max.map(|max| max + 1.0),
-        max: None,
-    };
+    let above = Limits { min: declared.max.map(|max| max + 1.0), max: None };
     let problems = problems(light_limited(above));
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("Light"), "{problems:?}");
@@ -1676,10 +1603,7 @@ fn writing_a_condition_is_refused() {
 fn two_targets_with_one_name_stop_the_start() {
     let text = format!("{CLAMP}\n[signal.\"bus.exchange_failed\"]\ndevice = 1\nchannel = 3\n");
     let problems = binding_problems(&text);
-    assert!(
-        problems.iter().any(|p| p.contains("bus.exchange_failed")),
-        "{problems:?}"
-    );
+    assert!(problems.iter().any(|p| p.contains("bus.exchange_failed")), "{problems:?}");
 }
 
 /// An EL1008 by its identity whose process image has another size.
@@ -1702,8 +1626,7 @@ impl SimDevice for Oversized {
 fn a_device_that_cant_work_with_the_image_the_ring_grants_stops_the_start_naming_it() {
     let mut ring = clamp_ring();
     ring[1] = Box::new(Oversized(SimTerminal::new("EL1008")));
-    let Err(StartError::Bus(message)) = Rig::start(clamp(), ring, &RealtimeConfig::default())
-    else {
+    let Err(StartError::Bus(message)) = Rig::start(clamp(), ring, &RealtimeConfig::default()) else {
         panic!("expected the start to fail on the bus")
     };
     assert!(message.contains("position 1"), "{message}");
@@ -1780,12 +1703,7 @@ fn releasing_a_refusing_guard_changes_no_output_and_refused_commands_stay_refuse
     let release = rig.send(KEEP_CLOSED, OFF);
     rig.steps(3);
     assert_eq!(rig.outcome(release), Some(Outcome::Applied));
-    assert!(
-        rig.sim
-            .recorded()
-            .iter()
-            .all(|image| image[usize::from(EL2008)] == [0b01])
-    );
+    assert!(rig.sim.recorded().iter().all(|image| image[usize::from(EL2008)] == [0b01]));
 }
 
 // -- determinism --

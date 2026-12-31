@@ -3,8 +3,7 @@
 
 use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, Scale, Signal,
-    SimDevice,
+    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, Scale, Signal, SimDevice,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroI32;

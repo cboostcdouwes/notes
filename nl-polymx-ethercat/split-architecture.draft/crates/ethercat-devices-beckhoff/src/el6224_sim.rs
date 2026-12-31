@@ -102,11 +102,7 @@ impl Mapping {
     fn read(&self, sub: u8) -> Result<Vec<u8>, u32> {
         match sub {
             0 => Ok(vec![self.count]),
-            _ => self
-                .entries
-                .get(usize::from(sub) - 1)
-                .map(|entry| entry.to_le_bytes().to_vec())
-                .ok_or(ABORT_NO_SUB),
+            _ => self.entries.get(usize::from(sub) - 1).map(|entry| entry.to_le_bytes().to_vec()).ok_or(ABORT_NO_SUB),
         }
     }
 
@@ -114,9 +110,7 @@ impl Mapping {
     fn write(&mut self, sub: u8, data: &[u8], objects: u16, ports: usize) -> Result<(), u32> {
         if sub == 0 {
             let count = u8::from_le_bytes(exact(data)?);
-            if usize::from(count) > PORT_PDO_ENTRIES
-                || self.entries[..usize::from(count)].contains(&0)
-            {
+            if usize::from(count) > PORT_PDO_ENTRIES || self.entries[..usize::from(count)].contains(&0) {
                 return Err(ABORT_VALUE_RANGE);
             }
             self.count = count;
@@ -152,19 +146,14 @@ impl Assignment {
     fn read(&self, sub: u8) -> Result<Vec<u8>, u32> {
         match sub {
             0 => Ok(vec![self.count]),
-            _ => self
-                .pdos
-                .get(usize::from(sub) - 1)
-                .map(|pdo| pdo.to_le_bytes().to_vec())
-                .ok_or(ABORT_NO_SUB),
+            _ => self.pdos.get(usize::from(sub) - 1).map(|pdo| pdo.to_le_bytes().to_vec()).ok_or(ABORT_NO_SUB),
         }
     }
 
     fn write(&mut self, sub: u8, data: &[u8], assignable: impl Fn(u16) -> bool) -> Result<(), u32> {
         if sub == 0 {
             let count = u8::from_le_bytes(exact(data)?);
-            if usize::from(count) > self.pdos.len() || self.pdos[..usize::from(count)].contains(&0)
-            {
+            if usize::from(count) > self.pdos.len() || self.pdos[..usize::from(count)].contains(&0) {
                 return Err(ABORT_VALUE_RANGE);
             }
             self.count = count;
@@ -208,10 +197,7 @@ impl Port {
             process_data: [0; MAX_PROCESS_DATA],
             outputs: [0; MAX_PROCESS_DATA],
             inputs_mapping: own_entries(n),
-            outputs_mapping: Mapping {
-                count: 0,
-                entries: [0; PORT_PDO_ENTRIES],
-            },
+            outputs_mapping: Mapping { count: 0, entries: [0; PORT_PDO_ENTRIES] },
         }
     }
 }
@@ -300,13 +286,8 @@ impl SimEl6224 {
 
     /// The simulated sensor in a port, by its concrete type.
     pub fn sensor<S: SimIoLinkSensor>(&mut self, port: usize) -> &mut S {
-        let sensor: &mut dyn Any = self.ports[port]
-            .sensor
-            .as_deref_mut()
-            .expect("no sensor in this port");
-        sensor
-            .downcast_mut::<S>()
-            .expect("the sensor in this port is another type")
+        let sensor: &mut dyn Any = self.ports[port].sensor.as_deref_mut().expect("no sensor in this port");
+        sensor.downcast_mut::<S>().expect("the sensor in this port is another type")
     }
 
     fn evaluate(&mut self, port: usize) {
@@ -420,12 +401,7 @@ fn port_of(index: u16, base: u16, stride: u16, ports: usize) -> Option<usize> {
 
 impl SimDevice for SimEl6224 {
     fn identity(&self) -> Identity {
-        Identity {
-            name: BUS_NAME.to_owned(),
-            vendor: BECKHOFF,
-            product: PRODUCT,
-            revision: 0x0010_0000,
-        }
+        Identity { name: BUS_NAME.to_owned(), vendor: BECKHOFF, product: PRODUCT, revision: 0x0010_0000 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -556,8 +532,7 @@ impl SimDevice for SimEl6224 {
                     }
                 }
                 Segment::ProcessData { port, from, len } => {
-                    inputs[at..at + len]
-                        .copy_from_slice(&self.ports[port].process_data[from..from + len]);
+                    inputs[at..at + len].copy_from_slice(&self.ports[port].process_data[from..from + len]);
                     at += len;
                 }
             }

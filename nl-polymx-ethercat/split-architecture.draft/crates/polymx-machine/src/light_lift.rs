@@ -5,8 +5,8 @@ use crate::LIGHTS;
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_machine_file::Machine;
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Description, Limits, Origin, Outcome, Quantity,
-    Reading, Reason, TargetId, TargetInfo, TargetKind, Value, axis_part,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Description, Limits, Origin, Outcome, Quantity, Reading, Reason,
+    TargetId, TargetInfo, TargetKind, Value, axis_part,
 };
 use ethercat_realtime::Config;
 use serde::Deserialize;
@@ -177,10 +177,7 @@ impl FrontTarget for LightLift {
         ];
         let of_the_pair = furthest_from_ready_first.into_iter().find(|state| lights.contains(&Some(*state)));
         let fresh = self.lights.map(|light| readings.get(usize::from(light)).and_then(|light| light.fresh_at));
-        Reading {
-            value: Value::Axis(of_the_pair.unwrap_or(AxisState::Error)),
-            fresh_at: fresh[0].min(fresh[1]),
-        }
+        Reading { value: Value::Axis(of_the_pair.unwrap_or(AxisState::Error)), fresh_at: fresh[0].min(fresh[1]) }
     }
 }
 

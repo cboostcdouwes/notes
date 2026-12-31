@@ -21,10 +21,8 @@ fn the_simulated_devices_a_machine_supplies_are_the_ones_the_server_runs_on() {
     let (ended, end) = mpsc::channel();
     std::thread::spawn(move || {
         let file = machine();
-        let supplied: Vec<Box<dyn SimDevice>> = vec![
-            Box::new(SimTerminal::new("EK1100")),
-            Box::new(SimTerminal::new(another)),
-        ];
+        let supplied: Vec<Box<dyn SimDevice>> =
+            vec![Box::new(SimTerminal::new("EK1100")), Box::new(SimTerminal::new(another))];
         let simulated = SimulatedRing::of_the_machine(supplied);
         let config = file.config(&families());
         let result = run(config, &file, &on_simulated_devices(), Vec::new(), |_| ExtraServices::default(), simulated);
@@ -74,7 +72,14 @@ fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error() {
         ];
         let config = file.config(&families());
         let arguments = on_simulated_devices_at(&address.to_string());
-        let result = run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_machine(supplied));
+        let result = run(
+            config,
+            &file,
+            &arguments,
+            Vec::new(),
+            |_| ExtraServices::default(),
+            SimulatedRing::of_the_machine(supplied),
+        );
         let _ = ended.send(result.is_ok());
     });
     assert!(serves(address, Duration::from_secs(20)));

@@ -301,7 +301,8 @@ mod tests {
 
     #[test]
     fn a_level_of_a_device_that_a_client_writes_is_no_condition() {
-        let target = TargetInfo { origin: Origin::Virtual, device: Some(1), ..TargetInfo::new("Bypass", TargetKind::Digital) };
+        let target =
+            TargetInfo { origin: Origin::Virtual, device: Some(1), ..TargetInfo::new("Bypass", TargetKind::Digital) };
         let [stated, written] = [false, true].map(|writable| TargetInfo { writable, ..target.clone() });
         assert!(is_condition(&stated) && !is_condition(&written));
     }
@@ -355,7 +356,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changes_of_an_axis_s_and_another_state_of_a_device_an_output_and_what_a_function_block_states_are_logged_and_no_others() {
+    async fn changes_of_an_axis_s_and_another_state_of_a_device_an_output_and_what_a_function_block_states_are_logged_and_no_others()
+     {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;

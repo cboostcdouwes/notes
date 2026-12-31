@@ -7,8 +7,8 @@ use common::{answer, in_time, next, next_ones, pump_is_at};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients, FollowedReadings, NotGiven, StartError, start};
 use ethercat_port::{
-    Capacities, CycleEnd, Description, Origin, Outcome, Port, Reading, Reason, State, TargetId,
-    TargetInfo, TargetKind, Value,
+    Capacities, CycleEnd, Description, Origin, Outcome, Port, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
+    Value,
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -46,11 +46,7 @@ fn machine_with(capacities: Capacities, fresh_at: Option<u64>, targets: Vec<Targ
         functions: vec![],
         ring_mismatches: vec![],
     };
-    let initial = State {
-        period: 0,
-        at: Instant::now(),
-        readings: readings.into(),
-    };
+    let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
     let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, capacities);
     (port, cycle)
 }

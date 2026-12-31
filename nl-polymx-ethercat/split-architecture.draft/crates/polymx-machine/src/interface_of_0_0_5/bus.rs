@@ -163,7 +163,11 @@ impl Bus for MachineOf005 {
         let holding = holding.into_iter().map(place).collect::<Result<Vec<Place>, Status>>()?;
         let renewed = self.sessions.renew(&authority, Instant::now()).map_err(refused);
         let receipt = renewed.inspect_err(|refusal| {
-            tracing::warn!(generation = authority.generation, "0.0.5 session's heartbeat refused: {}", refusal.message());
+            tracing::warn!(
+                generation = authority.generation,
+                "0.0.5 session's heartbeat refused: {}",
+                refusal.message()
+            );
         })?;
         let owns = &receipt.owns;
         let reply = HeartbeatResponse {

@@ -16,10 +16,7 @@ fn clamp_with(tables: &str) -> String {
 #[test]
 fn a_queue_size_the_file_states_replaces_the_given_one_and_the_others_stay() {
     let machine = Machine::parse(&clamp_with("[realtime]\nmax_commands_per_period = 40\n")).unwrap();
-    let given = RealtimeConfig {
-        priority: Some(7),
-        ..RealtimeConfig::default()
-    };
+    let given = RealtimeConfig { priority: Some(7), ..RealtimeConfig::default() };
     let realtime = machine.realtime(given.clone());
     assert_eq!(realtime.max_commands_per_period, 40);
     assert_eq!(realtime.max_unprocessed_periods, given.max_unprocessed_periods);

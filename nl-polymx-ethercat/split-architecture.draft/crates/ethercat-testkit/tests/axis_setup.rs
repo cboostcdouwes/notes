@@ -3,12 +3,11 @@
 
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity, Reason,
-    Value,
+    AxisCommand, AxisFeature, AxisRefusal, AxisState, Direction, Limits, Outcome, Quantity, Reason, Value,
 };
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Config, Device, DeviceIo, Factory, Identity,
-    Local, RealtimeConfig, Signal, SimBus, SimDevice, StartError, TargetSetup, Capabilities, described,
+    ABORT_NO_OBJECT, AxisMode, AxisSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity, Local,
+    RealtimeConfig, Signal, SimBus, SimDevice, StartError, TargetSetup, described,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroU32;
@@ -60,12 +59,7 @@ struct SimPlain;
 
 impl SimDevice for SimPlain {
     fn identity(&self) -> Identity {
-        Identity {
-            name: MODEL.into(),
-            vendor: 1,
-            product: 1,
-            revision: 1,
-        }
+        Identity { name: MODEL.into(), vendor: 1, product: 1, revision: 1 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -116,9 +110,7 @@ fn start(had: &'static [AxisFeature], stated: &[AxisSetup]) -> Result<Rig, Start
 /// The configuration's problems that name the axis.
 fn problems(start: Result<Rig, StartError>) -> usize {
     match start.err() {
-        Some(StartError::Config(errors)) => {
-            errors.iter().filter(|error| error.contains(AXIS)).count()
-        }
+        Some(StartError::Config(errors)) => errors.iter().filter(|error| error.contains(AXIS)).count(),
         Some(other) => panic!("the start fails with {other}"),
         None => 0,
     }
@@ -132,10 +124,7 @@ fn outcome(rig: &mut Rig, command: AxisCommand) -> Option<Outcome> {
     rig.command(AXIS, Value::AxisCommand(command))
 }
 
-const MOVE_TO: AxisCommand = AxisCommand::MoveTo {
-    position: 10.0,
-    direction: None,
-};
+const MOVE_TO: AxisCommand = AxisCommand::MoveTo { position: 10.0, direction: None };
 const MOVE_BY: AxisCommand = AxisCommand::MoveBy { distance: 10.0 };
 const LACKED: Option<Outcome> = Some(Outcome::Rejected(Reason::NoSuchCommand));
 
@@ -176,10 +165,7 @@ fn a_machine_that_states_a_rotary_axis_does_not_start_and_its_ring_is_not_touche
 #[test]
 fn a_move_with_a_direction_is_rejected_on_an_axis_that_is_not_rotary() {
     let mut rig = start(&[Positioning], &[]).unwrap();
-    let round = AxisCommand::MoveTo {
-        position: 10.0,
-        direction: Some(Direction::Positive),
-    };
+    let round = AxisCommand::MoveTo { position: 10.0, direction: Some(Direction::Positive) };
     let not_rotary = Reason::Axis(AxisRefusal::NotRotary);
     assert_eq!(outcome(&mut rig, round), Some(Outcome::Rejected(not_rotary)));
     assert_eq!(outcome(&mut rig, MOVE_TO), Some(Outcome::Applied));
@@ -235,13 +221,8 @@ fn without_stated_features_an_axis_has_what_its_driver_has_and_nothing_else() {
 #[test]
 fn every_axis_can_be_switched_on_and_off_homed_stopped_and_reset_whatever_it_is_used_for() {
     let mut rig = start(&[Speed], &[used_for(&[Speed])]).unwrap();
-    let always = [
-        AxisCommand::Enable,
-        AxisCommand::Disable,
-        AxisCommand::Home,
-        AxisCommand::Stop,
-        AxisCommand::ResetFault,
-    ];
+    let always =
+        [AxisCommand::Enable, AxisCommand::Disable, AxisCommand::Home, AxisCommand::Stop, AxisCommand::ResetFault];
     for command in always {
         assert_eq!(outcome(&mut rig, command), Some(Outcome::Applied), "{command:?}");
     }

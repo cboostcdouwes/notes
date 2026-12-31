@@ -68,9 +68,7 @@ fn use_the_drives(rig: &mut Rig) {
     give(rig, SLED, move_to(300));
     rig.steps(30);
     give(rig, SLED, AxisCommand::Hold);
-    rig.step_until("the sled stands held", 500, |rig| {
-        rig.axis(SLED).held && rig.axis(SLED).speed == 0
-    });
+    rig.step_until("the sled stands held", 500, |rig| rig.axis(SLED).held && rig.axis(SLED).speed == 0);
     rig.steps(20);
     give(rig, SLED, AxisCommand::Resume);
     rig.steps(20);

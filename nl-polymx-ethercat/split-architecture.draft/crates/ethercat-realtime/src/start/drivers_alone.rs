@@ -29,12 +29,7 @@ pub fn drivers_alone(config: Config) -> Result<DriversAlone, StartError> {
     let Config { devices, targets, .. } = settled(config)?;
     let (mail, asked) = device_mail(devices.len(), MailboxWake::default());
     let alone = |slot: DeviceSlot| DriverAlone { configured: slot.device.clone(), slot };
-    Ok(DriversAlone {
-        drivers: devices.into_iter().map(alone).collect(),
-        targets,
-        mail,
-        asked,
-    })
+    Ok(DriversAlone { drivers: devices.into_iter().map(alone).collect(), targets, mail, asked })
 }
 
 impl DriversAlone {
@@ -50,12 +45,7 @@ impl DriversAlone {
         driver.slot.sdo_pending = false;
     }
 
-    pub fn startup(
-        &mut self,
-        position: u16,
-        moment: Moment,
-        bus: &mut dyn Startup,
-    ) -> Result<(), String> {
+    pub fn startup(&mut self, position: u16, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
         self.driver(position).slot.device.startup(moment, bus)
     }
 
@@ -74,12 +64,7 @@ impl DriversAlone {
             decoding,
             own: &slot.targets,
             targets: &mut self.targets,
-            sdo: SdoAccess {
-                mail: &mut self.mail,
-                pending: &mut slot.sdo_pending,
-                slot: at as u16,
-                position,
-            },
+            sdo: SdoAccess { mail: &mut self.mail, pending: &mut slot.sdo_pending, slot: at as u16, position },
             move_rates,
         };
         let answer = call(&mut *slot.device, &mut io);
@@ -91,14 +76,7 @@ impl DriversAlone {
         self.call(position, (period, true, None), |driver, io| driver.decode(inputs, io));
     }
 
-    pub fn sdo_done(
-        &mut self,
-        position: u16,
-        period: u64,
-        index: u16,
-        sub: u8,
-        answer: Result<&[u8], SdoError>,
-    ) {
+    pub fn sdo_done(&mut self, position: u16, period: u64, index: u16, sub: u8, answer: Result<&[u8], SdoError>) {
         self.driver(position).slot.sdo_pending = false;
         self.call(position, (period, true, None), |driver, io| {
             driver.sdo_done(index, sub, answer, io);

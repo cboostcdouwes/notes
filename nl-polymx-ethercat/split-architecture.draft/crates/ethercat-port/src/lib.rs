@@ -17,8 +17,8 @@ mod types;
 
 pub use channels::{Capacities, Commands, CycleEnd, Events, Full, Taken, Update, Updates, port};
 pub use mailbox::{
-    Answered, EEPROM_INTERFACE_REGISTERS, Mailbox, MailboxEnd, MailboxError, MailboxRequest, MailboxWake,
-    SdoReply, Transfer, WakesWhenDropped, mailbox,
+    Answered, EEPROM_INTERFACE_REGISTERS, Mailbox, MailboxEnd, MailboxError, MailboxRequest, MailboxWake, SdoReply,
+    Transfer, WakesWhenDropped, mailbox,
 };
 pub use types::*;
 

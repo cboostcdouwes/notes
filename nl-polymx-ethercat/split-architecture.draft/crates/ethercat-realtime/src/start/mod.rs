@@ -11,8 +11,8 @@ pub(crate) mod set_up_log;
 
 use crate::RealtimeConfig;
 use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
-use crate::cycle::Cycle;
 use crate::conversion::{AxisMode, AxisScale, SignalConversion, device_limits, shown_limits, whole_for_device};
+use crate::cycle::Cycle;
 use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
 use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target};
 use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
@@ -21,15 +21,15 @@ use crate::runtime::mailbox::MailboxServer;
 use crate::runtime::ring_mail::ring_mail;
 use config::{CONTROL_LOSS, Config};
 use ethercat_port::{
-    AxisFeature, Description, Limits, MailboxWake, NotReached, Port, Quantity, Reading, State,
-    TargetInfo, TargetKind, Value, axis_part, port,
+    AxisFeature, Description, Limits, MailboxWake, NotReached, Port, Quantity, Reading, State, TargetInfo, TargetKind,
+    Value, axis_part, port,
 };
-use tracing::Level;
 use set_up_log::SetUpLog;
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tracing::Level;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
@@ -53,10 +53,7 @@ pub struct Started<B: Bus> {
 
 /// The features an axis offers, and those of `stated` its driver lacks: `stated` where the
 /// machine states what the axis offers, else all its driver has.
-fn axis_features(
-    driver: &[AxisFeature],
-    stated: Option<&[AxisFeature]>,
-) -> (Vec<AxisFeature>, Vec<AxisFeature>) {
+fn axis_features(driver: &[AxisFeature], stated: Option<&[AxisFeature]>) -> (Vec<AxisFeature>, Vec<AxisFeature>) {
     let missing = stated.unwrap_or_default().iter().filter(|feature| !driver.contains(feature));
     (stated.unwrap_or(driver).to_vec(), missing.copied().collect())
 }
@@ -91,11 +88,7 @@ pub fn described(config: Config) -> Result<Description, StartError> {
 /// configuration's problems, checks the ring against the configured devices and, when it
 /// matches, takes the declared devices to OP through every device's startup. On a mismatch the
 /// cycle still starts, in PRE-OP, rejecting every command.
-pub fn build<B: Bus>(
-    config: Config,
-    mut bus: B,
-    realtime: &RealtimeConfig,
-) -> Result<Started<B>, StartError> {
+pub fn build<B: Bus>(config: Config, mut bus: B, realtime: &RealtimeConfig) -> Result<Started<B>, StartError> {
     let Config {
         name,
         period,
@@ -120,9 +113,7 @@ pub fn build<B: Bus>(
     let description = Description {
         machine: name,
         simulated: bus.simulated(),
-        boot_id: std::collections::hash_map::RandomState::new()
-            .build_hasher()
-            .finish(),
+        boot_id: std::collections::hash_map::RandomState::new().build_hasher().finish(),
         fingerprint: fingerprint(&described),
         period,
         targets: described,
@@ -152,15 +143,8 @@ pub fn build<B: Bus>(
     for target in &mut core.targets {
         target.reported = target.shown();
     }
-    let shown = core.targets.iter().map(|target| Reading {
-        value: target.reported,
-        fresh_at: target.reading.fresh_at,
-    });
-    let first = State {
-        period: 0,
-        at: Instant::now(),
-        readings: shown.collect(),
-    };
+    let shown = core.targets.iter().map(|target| Reading { value: target.reported, fresh_at: target.reading.fresh_at });
+    let first = State { period: 0, at: Instant::now(), readings: shown.collect() };
     let capacities = realtime.capacities(core.targets.len());
     let (port, cycle_end, mailbox_end) = port(Arc::new(description), first, capacities);
     let mailbox = MailboxServer {
@@ -185,11 +169,7 @@ pub fn build<B: Bus>(
         period,
         control_lost_after,
     );
-    Ok(Started {
-        cycle,
-        port,
-        mailbox,
-    })
+    Ok(Started { cycle, port, mailbox })
 }
 
 /// The part of the start that needs no bus: every problem of the configuration, or the
@@ -279,9 +259,7 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
     let stated = target.stated_in_numbers();
     let (shown, of_device) = match (scale, &target.conversion) {
         (Some(scale), _) => (scale.shown_limits(&declared), scale.device_limits(&stated)),
-        (None, Some(conversion)) => {
-            (conversion.shown_limits(&declared), conversion.device_limits(&stated))
-        }
+        (None, Some(conversion)) => (conversion.shown_limits(&declared), conversion.device_limits(&stated)),
         (None, None) => (declared.clone(), stated.clone()),
     };
     target.info.limits = narrowed(&shown, &stated);
@@ -302,8 +280,7 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
         keeps_reference: setup.keeps_reference,
         homing: homing.flatten(),
         position_window: window.flatten(),
-        inverted: read_level
-            && target.converted_from_device(Value::Digital(false)) == Value::Digital(true),
+        inverted: read_level && target.converted_from_device(Value::Digital(false)) == Value::Digital(true),
     };
     let capabilities = match device.configure(local, &setup_in_device_values) {
         Ok(capabilities) => capabilities,
@@ -508,15 +485,9 @@ impl DeclaredRing {
     pub fn set_up<B: Bus>(&self, bus: &mut B, log: &mut SetUpLog) -> Result<RingUp, String> {
         let mut devices = self.devices.clone();
         let positions: Vec<u16> = self.positions().collect();
-        let discovered = bus
-            .discover(&positions)
-            .map_err(|error| format!("discovering the ring: {error}"))?;
+        let discovered = bus.discover(&positions).map_err(|error| format!("discovering the ring: {error}"))?;
         if discovered.len() > bus.max_devices() {
-            return Err(format!(
-                "the ring has {} devices, the bus carries {}",
-                discovered.len(),
-                bus.max_devices()
-            ));
+            return Err(format!("the ring has {} devices, the bus carries {}", discovered.len(), bus.max_devices()));
         }
         let mut mismatches = ring_mismatches(&devices, &discovered);
         let undeclared = undeclared(&devices, &discovered);
@@ -546,8 +517,7 @@ fn bring_up<B: Bus>(
         for slot in slots.iter_mut() {
             // At the level that is always written, so that a warning has it where the log starts
             // at warnings.
-            let _device =
-                tracing::error_span!("device", position = slot.position, model = slot.model).entered();
+            let _device = tracing::error_span!("device", position = slot.position, model = slot.model).entered();
             let mut startup = BusStartup {
                 bus,
                 position: slot.position,
@@ -555,9 +525,9 @@ fn bring_up<B: Bus>(
                 mapped: moment != Moment::PreOp,
                 log,
             };
-            slot.device.startup(moment, &mut startup).map_err(|error| {
-                format!("position {} ({}) at {moment:?}: {error}", slot.position, slot.model)
-            })?;
+            slot.device
+                .startup(moment, &mut startup)
+                .map_err(|error| format!("position {} ({}) at {moment:?}: {error}", slot.position, slot.model))?;
         }
         Ok::<(), String>(())
     };
@@ -566,10 +536,7 @@ fn bring_up<B: Bus>(
     let sizes = slots.iter().map(|slot| bus.image_sizes(slot.position));
     let needed: usize = sizes.map(|(inputs, outputs)| inputs + outputs).sum();
     if needed > bus.pdi_len() {
-        return Err(format!(
-            "the ring exchanges {needed} bytes of process data, the bus carries {}",
-            bus.pdi_len()
-        ));
+        return Err(format!("the ring exchanges {needed} bytes of process data, the bus carries {}", bus.pdi_len()));
     }
     call(bus, slots, Moment::BeforeSafeOp)?;
     bus.go_safe_op().map_err(|error| format!("going to SAFE-OP: {error}"))?;
@@ -624,9 +591,7 @@ fn undeclared(declared: &[DeviceSlot], discovered: &[Identity]) -> Vec<String> {
     let found = discovered.iter().enumerate();
     found
         .filter(|(position, _)| !declares(*position))
-        .map(|(position, found)| {
-            format!("position {position}: found {}, but nothing declares it", found.name)
-        })
+        .map(|(position, found)| format!("position {position}: found {}, but nothing declares it", found.name))
         .collect()
 }
 

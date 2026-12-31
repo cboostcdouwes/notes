@@ -44,21 +44,13 @@ impl Scale {
     /// The same factor without a direction: for an amount that has none, such as the speed or
     /// the acceleration of a move, or a distance.
     pub(crate) fn magnitude(&self) -> Scale {
-        Scale {
-            reversed: false,
-            ..self.clone()
-        }
+        Scale { reversed: false, ..self.clone() }
     }
 
     /// `device_per_unit` of the device's units per `unit`, counted the way round this scale
     /// counts: for an amount with a sign whose factor is its own, such as a torque.
     pub(crate) fn the_same_way_round(&self, device_per_unit: NonZeroU32, unit: &str) -> Scale {
-        Scale {
-            device: device_per_unit.get().into(),
-            units: 1,
-            reversed: self.reversed,
-            unit: unit.to_owned(),
-        }
+        Scale { device: device_per_unit.get().into(), units: 1, reversed: self.reversed, unit: unit.to_owned() }
     }
 
     /// An amount as the device counts it; 0 stays the 0 without a sign.

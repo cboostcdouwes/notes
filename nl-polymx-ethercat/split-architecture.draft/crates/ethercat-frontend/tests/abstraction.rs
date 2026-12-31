@@ -9,12 +9,10 @@ use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotGiven, StartError, Told, start};
 use ethercat_machine_file::Families;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Description, Limits, Outcome, Port, Quantity, Reading, Reason,
-    TargetId, TargetInfo, TargetKind, Value, axis_part,
+    AxisCommand, AxisRefusal, AxisState, Description, Limits, Outcome, Port, Quantity, Reading, Reason, TargetId,
+    TargetInfo, TargetKind, Value, axis_part,
 };
-use ethercat_realtime::{
-    AxisSetup, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, SimBus, SimHandle,
-};
+use ethercat_realtime::{AxisSetup, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, SimBus, SimHandle};
 use ethercat_testkit::{ring, wait_until_in_control};
 use std::time::Duration;
 
@@ -73,9 +71,7 @@ impl FrontTarget for Lift {
                 }
             }
             // Checked before anything is sent: a position only one light could reach.
-            AxisCommand::MoveTo { position, .. } if !self.travel(machine).contains(position) => {
-                Err(Reason::OutOfRange)
-            }
+            AxisCommand::MoveTo { position, .. } if !self.travel(machine).contains(position) => Err(Reason::OutOfRange),
             AxisCommand::MoveTo { .. }
             | AxisCommand::Enable
             | AxisCommand::Disable
@@ -104,10 +100,7 @@ impl FrontTarget for Lift {
         ];
         let of_the_pair = order.into_iter().find(|state| lights.contains(state));
         let fresh = self.lights.map(|light| readings[usize::from(light)].fresh_at);
-        Reading {
-            value: Value::Axis(of_the_pair.unwrap_or(AxisState::Error)),
-            fresh_at: fresh[0].min(fresh[1]),
-        }
+        Reading { value: Value::Axis(of_the_pair.unwrap_or(AxisState::Error)), fresh_at: fresh[0].min(fresh[1]) }
     }
 }
 

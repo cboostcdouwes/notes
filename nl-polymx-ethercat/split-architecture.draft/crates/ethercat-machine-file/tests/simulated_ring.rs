@@ -5,9 +5,7 @@ mod common;
 
 use common::{CLAMP, Rig, clamp, clamp_without_its_coupler, families};
 use ethercat_machine_file::{Machine, NotSimulated};
-use ethercat_realtime::{
-    Binder, Device, Factory, Identity, RealtimeConfig, SimDevice, SimulatedFamily,
-};
+use ethercat_realtime::{Binder, Device, Factory, Identity, RealtimeConfig, SimDevice, SimulatedFamily};
 
 #[test]
 fn a_machine_file_starts_on_the_simulated_devices_its_families_offer() {
@@ -70,18 +68,14 @@ fn a_model_its_family_offers_no_simulated_device_of_is_reported_with_the_familys
     let missing = families().family(OnlyOnHardware).simulated_ring(&machine).err().unwrap();
     assert_eq!(
         missing,
-        [NotSimulated::NoneOffered {
-            position,
-            model: ONLY_ON_HARDWARE.to_owned(),
-            why: WHY_NOT.to_owned(),
-        }]
+        [NotSimulated::NoneOffered { position, model: ONLY_ON_HARDWARE.to_owned(), why: WHY_NOT.to_owned() }]
     );
 }
 
 #[test]
 fn a_ring_position_the_file_leaves_out_is_reported() {
-    let text = clamp_without_its_coupler()
-        .replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
+    let text =
+        clamp_without_its_coupler().replace("period_us = 1000", "period_us = 1000\nallow_undeclared_devices = true");
     let machine = Machine::parse(&text).unwrap();
     let missing = families().simulated_ring(&machine).err().unwrap();
     assert_eq!(missing, [NotSimulated::LeftOutOfTheFile { position: 0 }]);

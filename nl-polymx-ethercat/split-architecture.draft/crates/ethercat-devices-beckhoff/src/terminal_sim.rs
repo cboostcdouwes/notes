@@ -5,9 +5,7 @@
 //! default value, which is 0 as it is delivered (EL40xx manual, 0x80n0:05 and :13).
 
 use super::{BECKHOFF, MAX_OUTPUT_BYTES, NoConfig, ROWS, Row, Shape, Terminals};
-use ethercat_realtime::{
-    ABORT_NO_OBJECT, Identity, OUTPUTS_LET_GO_AFTER, SimDevice, SimulatedFamily,
-};
+use ethercat_realtime::{ABORT_NO_OBJECT, Identity, OUTPUTS_LET_GO_AFTER, SimDevice, SimulatedFamily};
 use std::time::Duration;
 
 /// A simulated terminal of one of [`ROWS`]. The outside world sets its input levels.
@@ -49,12 +47,7 @@ impl SimTerminal {
 
 impl SimDevice for SimTerminal {
     fn identity(&self) -> Identity {
-        Identity {
-            name: self.row.model.to_owned(),
-            vendor: BECKHOFF,
-            product: self.row.product,
-            revision: 0x0011_0000,
-        }
+        Identity { name: self.row.model.to_owned(), vendor: BECKHOFF, product: self.row.product, revision: 0x0011_0000 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {

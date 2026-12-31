@@ -138,10 +138,8 @@ mod tests {
         let expected: Vec<usize> = there.chain(and_back).collect();
 
         let on = run(&mut rig, expected.len());
-        let heads: Vec<Vec<usize>> = on
-            .iter()
-            .map(|step| (0..LAMPS.len()).filter(|lamp| step[*lamp] == STEP).collect())
-            .collect();
+        let heads: Vec<Vec<usize>> =
+            on.iter().map(|step| (0..LAMPS.len()).filter(|lamp| step[*lamp] == STEP).collect()).collect();
         let expected: Vec<Vec<usize>> = expected.into_iter().map(|head| vec![head]).collect();
         assert_eq!(heads, expected, "the lamps that are on for a whole step, per step");
     }

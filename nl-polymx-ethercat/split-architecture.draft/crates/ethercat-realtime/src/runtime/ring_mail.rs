@@ -62,11 +62,7 @@ pub(crate) fn ring_mail<B>(wake: MailboxWake) -> (RingMail<B>, RingMailEnd<B>) {
     // What a set-up replaced can still be waiting to be dropped when the next look is asked for.
     let (tasks_in, tasks_out) = rtrb::RingBuffer::new(2);
     let (answers_in, answers_out) = rtrb::RingBuffer::new(1);
-    let mail = RingMail {
-        tasks: tasks_in,
-        answers: answers_out,
-        wake: WakesWhenDropped(wake.clone()),
-    };
+    let mail = RingMail { tasks: tasks_in, answers: answers_out, wake: WakesWhenDropped(wake.clone()) };
     let end = RingMailEnd { tasks: tasks_out, answers: answers_in, wake };
     (mail, end)
 }

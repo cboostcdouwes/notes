@@ -90,10 +90,7 @@ fn the_distance_is_exactly_the_count_in_millimeters() {
     assert_eq!(Ilr1040.signals()[0].kind, SignalKind::Measurement);
     assert_eq!(Ilr1040.signals()[0].unit, Some("mm"));
     let around = |count: i32| count - 5_000..=count + 5_000;
-    let at_the_ends = [
-        -HIGHEST_COUNT..=-HIGHEST_COUNT + 10_000,
-        HIGHEST_COUNT - 10_000..=HIGHEST_COUNT,
-    ];
+    let at_the_ends = [-HIGHEST_COUNT..=-HIGHEST_COUNT + 10_000, HIGHEST_COUNT - 10_000..=HIGHEST_COUNT];
     let between = (-HIGHEST_COUNT..=HIGHEST_COUNT).step_by(99_991);
     for count in at_the_ends.into_iter().flatten().chain(around(0)).chain(between) {
         assert_eq!(Decoded::of(&octets(count, 0)).distance, Some(f64::from(count)));
@@ -102,11 +99,7 @@ fn the_distance_is_exactly_the_count_in_millimeters() {
 
 #[test]
 fn too_near_and_too_far_are_no_distance_and_the_condition_of_their_side() {
-    for (count, sides) in [
-        (TOO_NEAR, [true, false]),
-        (TOO_FAR, [false, true]),
-        (NO_MEASUREMENT, [false, false]),
-    ] {
+    for (count, sides) in [(TOO_NEAR, [true, false]), (TOO_FAR, [false, true]), (NO_MEASUREMENT, [false, false])] {
         let decoded = Decoded::of(&octets(count, 0));
         assert_eq!(decoded.distance, None, "{count}");
         assert_eq!(decoded.out_of_range(), levels(sides), "{count}");

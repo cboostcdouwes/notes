@@ -75,12 +75,8 @@ impl SimProfileSensor {
             input: sensor.input,
             output: sensor.output,
             uncertainty: sensor.uncertainty,
-            channels: [SimChannel {
-                measured: Measured::Value(0.0),
-                switching: [false; 2],
-                uncertain: false,
-                scale: 0,
-            }; CHANNELS],
+            channels: [SimChannel { measured: Measured::Value(0.0), switching: [false; 2], uncertain: false, scale: 0 };
+                CHANNELS],
             controls: [false; 4],
         }
     }
@@ -129,8 +125,8 @@ impl SimIoLinkSensor for SimProfileSensor {
             if let Some(kind) = shape.measurement {
                 let measured = if disabled { Measured::Nothing } else { channel.measured };
                 // The measurement ends where the next channel's octets, or the flags, begin.
-                let after = (shape.channels - 1 - number) * shape.stride() * 8
-                    + if shape.shared_flags() { 16 } else { 0 };
+                let after =
+                    (shape.channels - 1 - number) * shape.stride() * 8 + if shape.shared_flags() { 16 } else { 0 };
                 let bits = kind.bits(measured, channel.scale);
                 if shape.shared_flags() {
                     put(process_data, after, 32, bits);

@@ -6,7 +6,7 @@ mod common;
 use common::{CLAMP, EL4002, Rig, devices};
 use ethercat_machine_file::{Machine, StatedScale};
 use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, TargetKind, Value};
-use ethercat_realtime::{Config, Conversion, Scale, StartError, build, SimBus};
+use ethercat_realtime::{Config, Conversion, Scale, SimBus, StartError, build};
 use std::num::{NonZeroI32, NonZeroU32};
 
 /// The light's table in the clamp's file.

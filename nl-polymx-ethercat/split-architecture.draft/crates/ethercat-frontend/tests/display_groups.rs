@@ -3,8 +3,8 @@
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{CYCLE_DISPLAY_GROUP, ClientLimits, Clients, start};
 use ethercat_port::{
-    Capacities, Description, FunctionInfo, Origin, Reading, Reason, State, TargetId, TargetInfo, TargetKind,
-    Value, bus_target,
+    Capacities, Description, FunctionInfo, Origin, Reading, Reason, State, TargetId, TargetInfo, TargetKind, Value,
+    bus_target,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -59,11 +59,7 @@ fn clients_of(targets: Vec<TargetInfo>, abstractions: Vec<Station>) -> Clients {
 /// As [`clients_of`], for a machine that runs function blocks of these names.
 fn clients_with_blocks(targets: Vec<TargetInfo>, blocks: &[&str], abstractions: Vec<Station>) -> Clients {
     let reading = Reading { value: Value::Digital(false), fresh_at: None };
-    let initial = State {
-        period: 0,
-        at: Instant::now(),
-        readings: vec![reading; targets.len()].into(),
-    };
+    let initial = State { period: 0, at: Instant::now(), readings: vec![reading; targets.len()].into() };
     let description = Description {
         machine: "valve and lamp".into(),
         simulated: true,
@@ -232,7 +228,8 @@ fn of_devices(groups: &[(u16, &str)]) -> Vec<(u16, String)> {
 
 #[test]
 fn a_target_without_a_nearer_group_is_shown_in_the_group_given_for_its_device() {
-    let clients = clients_of(on_devices(), Vec::new()).with_device_display_groups(&of_devices(&[(VALVES, "Pneumatics")]));
+    let clients =
+        clients_of(on_devices(), Vec::new()).with_device_display_groups(&of_devices(&[(VALVES, "Pneumatics")]));
     for of_the_device in [VALVE, VALVE_FAULT, VALVE_FAULT_CODE] {
         assert_eq!(clients.display_group(of_the_device), Some("Pneumatics"), "{of_the_device}");
     }

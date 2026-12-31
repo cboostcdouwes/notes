@@ -8,8 +8,8 @@
 use crate::driver_calls::{Bytes, Call};
 use ethercat_port::{Reason, Value};
 use ethercat_realtime::{
-    Binder, BusError, Capabilities, Device, DeviceIo, Factory, Identity, Local, MailboxError,
-    Moment, SdoError, SimDevice, SimulatedFamily, Startup, TargetSetup,
+    Binder, BusError, Capabilities, Device, DeviceIo, Factory, Identity, Local, MailboxError, Moment, SdoError,
+    SimDevice, SimulatedFamily, Startup, TargetSetup,
 };
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -171,12 +171,7 @@ impl<F: Factory> Factory for Recorded<F> {
         self.family.is(model, found)
     }
 
-    fn bind(
-        &self,
-        model: &str,
-        config: F::Config,
-        binder: &mut Binder<F::Wiring>,
-    ) -> Result<Box<dyn Device>, String> {
+    fn bind(&self, model: &str, config: F::Config, binder: &mut Binder<F::Wiring>) -> Result<Box<dyn Device>, String> {
         let driver = self.family.bind(model, config, binder)?;
         Ok(Box::new(RecordedDriver { driver, calls: self.recording.of_a_driver(model) }))
     }
@@ -213,13 +208,7 @@ impl Device for RecordedDriver {
         self.driver.decode(inputs, io);
     }
 
-    fn sdo_done(
-        &mut self,
-        index: u16,
-        sub: u8,
-        answer: Result<&[u8], SdoError>,
-        io: &mut DeviceIo,
-    ) {
+    fn sdo_done(&mut self, index: u16, sub: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo) {
         let period = io.period();
         let kept = match answer {
             Ok(bytes) => Bytes::of(bytes).map(Ok),

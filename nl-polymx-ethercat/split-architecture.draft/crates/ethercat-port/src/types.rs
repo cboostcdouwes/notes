@@ -160,16 +160,10 @@ pub struct Limits {
 impl Limits {
     /// No bound on either side. Stating it says that a quantity has no limits, as the position
     /// of a rotary axis.
-    pub const UNBOUNDED: Limits = Limits {
-        min: None,
-        max: None,
-    };
+    pub const UNBOUNDED: Limits = Limits { min: None, max: None };
 
     pub fn between(min: impl Into<f64>, max: impl Into<f64>) -> Limits {
-        Limits {
-            min: Some(min.into()),
-            max: Some(max.into()),
-        }
+        Limits { min: Some(min.into()), max: Some(max.into()) }
     }
 
     /// Whether an amount is within them. The amount is compared as it is, decimals included:
@@ -186,10 +180,7 @@ impl Limits {
             (Some(a), Some(b)) => Some(pick(a, b)),
             (one, other) => one.or(other),
         };
-        Limits {
-            min: narrower(self.min, other.min, f64::max),
-            max: narrower(self.max, other.max, f64::min),
-        }
+        Limits { min: narrower(self.min, other.min, f64::max), max: narrower(self.max, other.max, f64::min) }
     }
 
     /// Whether no value is within them.
@@ -281,9 +272,7 @@ impl Value {
     /// being there.
     pub fn changed(&self, before: &Value, measured: bool) -> bool {
         match (self, before) {
-            (Value::Number(now), Value::Number(before)) if measured => {
-                now.is_some() != before.is_some()
-            }
+            (Value::Number(now), Value::Number(before)) if measured => now.is_some() != before.is_some(),
             _ => self != before,
         }
     }
@@ -401,14 +390,20 @@ pub enum AxisCommand<Amount = f64> {
     /// `MoveTo` is, and held to the same positions. Only an axis whose drive moves by a
     /// distance itself takes it ([`AxisFeature::RelativePositioning`]): nothing works out a
     /// position for a drive that does not, so a client of such an axis gives a `MoveTo`.
-    MoveBy { distance: Amount },
+    MoveBy {
+        distance: Amount,
+    },
     /// Go at a speed, in the target's unit per second, its sign the direction, until another
     /// command. Made to be given anew in any period: the axis follows the last one given, and
     /// only a `Stop` ends it. Zero stands still without ending it.
-    Speed { speed: Amount },
+    Speed {
+        speed: Amount,
+    },
     /// Push with a torque, in percent of rated torque, its sign the direction, until another
     /// command. Given and ended as `Speed`. The drive takes it as fine as it resolves a torque.
-    Torque { torque: Amount },
+    Torque {
+        torque: Amount,
+    },
     Stop,
     /// Brake to a standstill and keep the `MoveTo` or `MoveBy` under way for a `Resume`. A
     /// `Stop` drops it. Only an axis with [`AxisFeature::Hold`] takes this and `Resume`.
@@ -464,10 +459,9 @@ impl<Amount> AxisCommand<Amount> {
             AxisCommand::Enable => AxisCommand::Enable,
             AxisCommand::Disable => AxisCommand::Disable,
             AxisCommand::Home => AxisCommand::Home,
-            AxisCommand::MoveTo { position, direction } => AxisCommand::MoveTo {
-                position: amount(position)?,
-                direction,
-            },
+            AxisCommand::MoveTo { position, direction } => {
+                AxisCommand::MoveTo { position: amount(position)?, direction }
+            }
             AxisCommand::MoveBy { distance } => AxisCommand::MoveBy { distance: amount(distance)? },
             AxisCommand::Speed { speed } => AxisCommand::Speed { speed: amount(speed)? },
             AxisCommand::Torque { torque } => AxisCommand::Torque { torque: amount(torque)? },
@@ -554,19 +548,11 @@ pub struct Reading {
 #[non_exhaustive]
 pub enum Event {
     #[non_exhaustive]
-    Outcome {
-        id: CommandId,
-        outcome: Outcome,
-        period: u64,
-    },
+    Outcome { id: CommandId, outcome: Outcome, period: u64 },
     /// A target's value changed in this period, as [`Value::changed`] defines a change. One
     /// target can have several in one period; they come in the order they happened.
     #[non_exhaustive]
-    Changed {
-        target: TargetId,
-        value: Value,
-        period: u64,
-    },
+    Changed { target: TargetId, value: Value, period: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -589,10 +575,7 @@ pub enum Reason {
     EarlierOfGroupRejected,
     /// A function called for every command refused it, with the function's own reason.
     #[error("{why}")]
-    Refused {
-        function: FunctionId,
-        why: &'static str,
-    },
+    Refused { function: FunctionId, why: &'static str },
     /// No command reaches the devices now. Whether that lasted long enough for their outputs
     /// to be at the values they start with, and the axes switched off, is what
     /// [`bus_target::CONTROL_LOSS`] tells.
@@ -689,10 +672,7 @@ impl AxisCommand {
         AxisCommand::Enable,
         AxisCommand::Disable,
         AxisCommand::Home,
-        AxisCommand::MoveTo {
-            position: -5.5,
-            direction: Some(Direction::Negative),
-        },
+        AxisCommand::MoveTo { position: -5.5, direction: Some(Direction::Negative) },
         AxisCommand::MoveBy { distance: 9.25 },
         AxisCommand::Speed { speed: -8.5 },
         AxisCommand::Torque { torque: 12.5 },
@@ -707,10 +687,7 @@ impl Reason {
     /// One reason of every kind.
     pub const ONE_OF_EACH: [Reason; <Reason as strum::EnumCount>::COUNT] = [
         Reason::EarlierOfGroupRejected,
-        Reason::Refused {
-            function: 1,
-            why: "refused",
-        },
+        Reason::Refused { function: 1, why: "refused" },
         Reason::DevicesNotReached(NotReached::NoFrame),
         Reason::UnknownTarget,
         Reason::ReadOnly,
@@ -936,10 +913,7 @@ mod tests {
 
     #[test]
     fn a_side_without_a_bound_takes_every_amount() {
-        let at_least = Limits {
-            min: Some(10.0),
-            max: None,
-        };
+        let at_least = Limits { min: Some(10.0), max: None };
         assert!(!at_least.contains(9.0));
         assert!(at_least.contains(10.0));
         assert!(at_least.contains(f64::MAX));
@@ -1032,10 +1006,7 @@ mod tests {
             Value::AxisCommand(command).quantities(|quantity, amount| found.push((quantity, amount)));
             found
         };
-        let to = AxisCommand::MoveTo {
-            position: 20.5,
-            direction: None,
-        };
+        let to = AxisCommand::MoveTo { position: 20.5, direction: None };
         assert_eq!(quantities(to), [(Quantity::Position, 20.5)]);
         assert_eq!(quantities(AxisCommand::MoveBy { distance: 20.0 }), []);
         assert_eq!(quantities(AxisCommand::Stop), []);
@@ -1043,10 +1014,7 @@ mod tests {
 
     #[test]
     fn a_move_by_a_distance_needs_a_feature_of_its_own_and_not_that_of_a_move_to_a_position() {
-        let to = AxisCommand::MoveTo {
-            position: 20.0,
-            direction: None,
-        };
+        let to = AxisCommand::MoveTo { position: 20.0, direction: None };
         assert_eq!(to.feature(), Some(AxisFeature::Positioning));
         let by = AxisCommand::MoveBy { distance: 20.0 };
         assert_eq!(by.feature(), Some(AxisFeature::RelativePositioning));

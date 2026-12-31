@@ -16,11 +16,7 @@ pub struct Capacities {
 
 impl Default for Capacities {
     fn default() -> Self {
-        Capacities {
-            commands: 64,
-            events: 256,
-            mailbox: 8,
-        }
+        Capacities { commands: 64, events: 256, mailbox: 8 }
     }
 }
 
@@ -31,11 +27,7 @@ pub struct Full;
 
 /// Creates both ends. `initial` sets the shape of every published [`State`]: the cycle thread
 /// overwrites it in place and never allocates a new one.
-pub fn port(
-    description: Arc<Description>,
-    initial: State,
-    capacities: Capacities,
-) -> (Port, CycleEnd, MailboxEnd) {
+pub fn port(description: Arc<Description>, initial: State, capacities: Capacities) -> (Port, CycleEnd, MailboxEnd) {
     assert!(
         capacities.events >= capacities.commands,
         "the events queue holds an outcome for every command one cycle takes"
@@ -50,12 +42,7 @@ pub fn port(
     let port = Port {
         description,
         commands: Commands { queue: command_tx },
-        updates: Updates {
-            state: state_out,
-            events: event_rx,
-            lost: lost.clone(),
-            reader: reader.clone(),
-        },
+        updates: Updates { state: state_out, events: event_rx, lost: lost.clone(), reader: reader.clone() },
         mailbox,
     };
     let cycle = CycleEnd {
@@ -110,10 +97,8 @@ impl Commands {
     /// becomes of the others are submitted one by one.
     pub fn submit_all(&mut self, commands: &[Command]) -> Result<(), Full> {
         let chunk = self.queue.write_chunk_uninit(commands.len());
-        let group = commands.iter().enumerate().map(|(place, &command)| Queued {
-            command,
-            follows_in_group: place > 0,
-        });
+        let group =
+            commands.iter().enumerate().map(|(place, &command)| Queued { command, follows_in_group: place > 0 });
         chunk.map_err(|_| Full)?.fill_from_iter(group);
         Ok(())
     }
@@ -140,11 +125,7 @@ impl Updates {
     /// Always call it from the same thread: the cycle wakes the thread that called it first.
     pub fn wait(&mut self) -> Option<Update<'_>> {
         let reader = self.reader.get_or_init(thread::current);
-        assert_eq!(
-            reader.id(),
-            thread::current().id(),
-            "Updates::wait called from a second thread"
-        );
+        assert_eq!(reader.id(), thread::current().id(), "Updates::wait called from a second thread");
         while !self.state.update() {
             if self.events.is_abandoned() {
                 return None;
@@ -234,16 +215,9 @@ impl CycleEnd {
 
     /// Reports the outcome of a popped command, in the slot reserved for it.
     pub fn outcome(&mut self, id: CommandId, outcome: Outcome, period: u64) {
-        assert!(
-            self.reserved > 0,
-            "an outcome for a command that was never popped"
-        );
+        assert!(self.reserved > 0, "an outcome for a command that was never popped");
         self.reserved -= 1;
-        let pushed = self.events.push(Event::Outcome {
-            id,
-            outcome,
-            period,
-        });
+        let pushed = self.events.push(Event::Outcome { id, outcome, period });
         assert!(pushed.is_ok(), "a reserved event slot was taken");
     }
 
@@ -254,11 +228,7 @@ impl CycleEnd {
             self.lost.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        let pushed = self.events.push(Event::Changed {
-            target,
-            value,
-            period,
-        });
+        let pushed = self.events.push(Event::Changed { target, value, period });
         assert!(pushed.is_ok(), "a free event slot was taken");
     }
 

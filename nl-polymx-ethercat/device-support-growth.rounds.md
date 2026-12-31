@@ -3852,3 +3852,6 @@ The front end logs every call that gives commands, 0.0.5's included: built by an
 
 **Merged into the draft (2026-12-30): N7, and codes as numbers with names.** Built by an agent, read and checked by Claude; the port and `machine.proto` changed as the user had accepted, and no further. Suite 1266 passed, 0 failed, 4 ignored; Python client 23
 passed; both recordings of the third machine test replay without a difference. Claude took the duration out of the log line "control is back": it said 10 ms for a server held up for 400. Not put to the user before: that the log no longer says how long.
+
+**The draft is formatted with `cargo fmt` (2026-12-31).** The user: "Is cargo fmt being used?" (it was not, and 0.0.5's checks don't run it either), then on Claude's choice by the number of lines: "Formatting does not give less code to read, consider what makes
+code easy to read. Format it 120 wide with small heuristics." Settings in `split-architecture.draft/rustfmt.toml`. Only layout and order changed; suite 1266 passed, 0 failed, 4 ignored. Proposed by Claude, not decided: `cargo fmt --check` in the checks of the pull requests.

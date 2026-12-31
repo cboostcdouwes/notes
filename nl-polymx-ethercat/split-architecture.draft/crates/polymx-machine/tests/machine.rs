@@ -1,34 +1,32 @@
 //! The whole machine on a simulated ring: every device model behind the device interface, the
 //! machine file translated from the 0.0.5 server's own files.
 
-use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
+use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::{SimDistance, SimIlr1040};
 use ethercat_frontend::{ClientLimits, Clients, NotGiven};
+use ethercat_machine_file::{Machine, StatedScale};
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
 use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity,
-    Reason, TargetId, TargetInfo, TargetKind, Value,
+    AxisCommand, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, TargetId, TargetInfo,
+    TargetKind, Value,
 };
-use ethercat_machine_file::{Machine, StatedScale};
 use ethercat_realtime::functions::utility::PROTECTION_BYPASSED;
 use ethercat_realtime::{
-    AxisReading, Config, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, Refusal, Scale, SequenceIo, SimBus, SimDevice,
-    SimHandle, StartError,
+    AxisReading, Config, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, Refusal, Scale, SequenceIo, SimBus,
+    SimDevice, SimHandle, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
+use polymx_machine::{
+    BRIGHTNESS_AT_0_V, BRIGHTNESS_AT_10_V, LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, LIGHTS_FEATURES,
+    LIGHTS_MOVE_ACCELERATION_UM_S2, PERIOD_US, SLED, SLED_CLEAR_OF_THE_STOPPERS_MM, SLED_FEATURES,
+    SLED_FLIPPER_PROTECTION, SLED_PROFILE, SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop, distance,
+    distance_quality, families, function_block_types, light_lift, translate,
+};
 use std::num::{NonZeroI32, NonZeroU32};
 use std::time::Duration;
-use polymx_machine::{
-    BRIGHTNESS_AT_0_V, BRIGHTNESS_AT_10_V,
-    LIGHT_LIFT, LIGHTS, LIGHTS_DISABLE_WHILE_MOVING, LIGHTS_FEATURES, LIGHTS_MOVE_ACCELERATION_UM_S2, PERIOD_US, SLED,
-    SLED_CLEAR_OF_THE_STOPPERS_MM, SLED_FEATURES,
-    SLED_FLIPPER_PROTECTION, SLED_PROFILE,
-    SLED_VACUUM_INTERLOCK, SUPERVISION, Translated, at_stop,
-    distance, distance_quality, families, function_block_types, light_lift, translate,
-};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -44,12 +42,8 @@ fn ring(machine: &str) -> Vec<Box<dyn SimDevice>> {
 fn stop(rig: &Rig) -> String {
     let safety = position(rig, "SafetyActive");
     let targets = &rig.port.description.targets;
-    let stop = targets
-        .iter()
-        .find(|target| target.device == Some(safety) && target.name.ends_with(".stop"));
-    stop.expect("the safety controller declares a stop condition")
-        .name
-        .clone()
+    let stop = targets.iter().find(|target| target.device == Some(safety) && target.name.ends_with(".stop"));
+    stop.expect("the safety controller declares a stop condition").name.clone()
 }
 
 fn read(name: &str) -> String {
@@ -58,13 +52,7 @@ fn read(name: &str) -> String {
 
 /// The copy of the 0.0.5 server's files, translated.
 fn translated() -> Translated {
-    translate(
-        &read("machine.toml"),
-        &read("axis.toml"),
-        &read("light-lift.toml"),
-        PERIOD_US,
-    )
-    .unwrap()
+    translate(&read("machine.toml"), &read("axis.toml"), &read("light-lift.toml"), PERIOD_US).unwrap()
 }
 
 fn machine_file() -> String {
@@ -136,11 +124,9 @@ const FLIPPER_HOLD: &str = "FlipperHold";
 fn flipper_hold(config: &mut Config) {
     let moves = [config.target("FlipperUp"), config.target("FlipperDown")];
     let hold = config.virtual_signal(FLIPPER_HOLD, false).client_writable();
-    config.on_command(FLIPPER_HOLD, move |io, command| {
-        match io.read(hold) && moves.contains(&command.target) {
-            true => Err(Refusal("the flipper is held")),
-            false => Ok(()),
-        }
+    config.on_command(FLIPPER_HOLD, move |io, command| match io.read(hold) && moves.contains(&command.target) {
+        true => Err(Refusal("the flipper is held")),
+        false => Ok(()),
     });
 }
 
@@ -175,10 +161,8 @@ fn ejector(config: &mut Config) {
         loop {
             // An item in front of the sensor, then gone. A distance that is not known is
             // neither.
-            io.until(|io| io.read(sensor).is_some_and(|item| item < f64::from(NEAR)))
-                .await;
-            io.until(|io| io.read(sensor).is_some_and(|item| item >= f64::from(NEAR)))
-                .await;
+            io.until(|io| io.read(sensor).is_some_and(|item| item < f64::from(NEAR))).await;
+            io.until(|io| io.read(sensor).is_some_and(|item| item >= f64::from(NEAR))).await;
             if !io.read(request) {
                 continue;
             }
@@ -194,9 +178,7 @@ fn ejector(config: &mut Config) {
 /// The ring position of the device carrying `signal`.
 fn position(rig: &Rig, signal: &str) -> u16 {
     let target = rig.port.description.target(signal).unwrap();
-    rig.port.description.targets[usize::from(target)]
-        .device
-        .unwrap()
+    rig.port.description.targets[usize::from(target)].device.unwrap()
 }
 
 /// Sets the input that confirms the flipper is up, on its simulated terminal. Nothing in the
@@ -206,16 +188,14 @@ fn set_flipper_up(rig: &Rig, up: bool) {
     let confirms = block["confirms_clear"].as_str().unwrap();
     let file: toml::Table = machine_file().parse().unwrap();
     let channel = u8::try_from(file["signal"][confirms]["channel"].as_integer().unwrap()).unwrap();
-    rig.sim
-        .with_device::<SimTerminal, _>(position(rig, confirms), |terminal| terminal.set_input(channel, up));
+    rig.sim.with_device::<SimTerminal, _>(position(rig, confirms), |terminal| terminal.set_input(channel, up));
 }
 
 /// Started, with the safety controller's run input on and the flipper confirmed up.
 fn started(config: Config) -> Rig {
     let mut rig = Rig::new(config, ring(&machine_file()));
     let safety = position(&rig, "SafetyActive");
-    rig.sim
-        .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
+    rig.sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
     set_flipper_up(&rig, true);
     rig.steps(3);
     rig
@@ -231,13 +211,9 @@ fn command(rig: &mut Rig, name: &str, command: AxisCommand) -> Option<Outcome> {
 
 fn home_sled(rig: &mut Rig) {
     assert_eq!(command(rig, SLED, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the sled is powered", 50, |rig| {
-        axis(rig, SLED).state != AxisState::Disabled
-    });
+    rig.step_until("the sled is powered", 50, |rig| axis(rig, SLED).state != AxisState::Disabled);
     assert_eq!(command(rig, SLED, AxisCommand::Home), Some(Outcome::Applied));
-    rig.step_until("the sled is homed", 300, |rig| {
-        axis(rig, SLED).state == AxisState::Idle
-    });
+    rig.step_until("the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
     // The sled's moves in these tests: 200 mm/s, 1000 mm/s².
     for (part, rate) in [(MOVE_SPEED, 200.0), (MOVE_ACCELERATION, 1000.0)] {
         let written = rig.command(&format!("{SLED}.{part}"), Value::Number(Some(rate)));
@@ -247,10 +223,7 @@ fn home_sled(rig: &mut Rig) {
 
 /// A move of the sled to a position in millimetres.
 fn sled_to(position_mm: i32) -> AxisCommand {
-    AxisCommand::MoveTo {
-        position: position_mm.into(),
-        direction: None,
-    }
+    AxisCommand::MoveTo { position: position_mm.into(), direction: None }
 }
 
 /// A height the lights are sent to, in micrometres above their homing reference.
@@ -258,10 +231,7 @@ const LIGHT_HEIGHT_UM: i32 = 10_000;
 
 /// A move of a light to a height in micrometres above its homing reference.
 fn light_to(height_um: i32) -> AxisCommand {
-    AxisCommand::MoveTo {
-        position: height_um.into(),
-        direction: None,
-    }
+    AxisCommand::MoveTo { position: height_um.into(), direction: None }
 }
 
 /// A short way into the travel of an axis, in its unit, and the move there.
@@ -278,10 +248,7 @@ fn the_translated_machine_file_loads_and_names_every_signal_of_the_0_0_5_file() 
     let machine = Machine::parse(&machine_file()).unwrap();
     for section in ["input", "output", "analog"] {
         for name in source[section].as_table().unwrap().keys() {
-            assert!(
-                machine.signals.iter().any(|signal| signal.name == *name),
-                "{name}"
-            );
+            assert!(machine.signals.iter().any(|signal| signal.name == *name), "{name}");
         }
     }
     let subdevices = source["subdevice"].as_array().unwrap().len();
@@ -323,8 +290,7 @@ fn the_sleds_drive_gets_the_homing_speeds_and_the_position_window_of_the_0_0_5_f
     let homing = axis["homing"].as_table().unwrap();
     let rig = started(machine());
     let of_the_drive = |index, sub| {
-        rig.sim
-            .with_device::<SimIx7nh, _>(position(&rig, SLED), |drive| f64::from(drive.u32_object(index, sub)))
+        rig.sim.with_device::<SimIx7nh, _>(position(&rig, SLED), |drive| f64::from(drive.u32_object(index, sub)))
     };
     let micrometre = uu(&axis, "uu_per_mm") / 1000.0;
     for (stated, told) in [
@@ -425,12 +391,7 @@ fn a_sled_travel_past_the_end_of_the_axis_is_refused_by_the_translation() {
     let mut axis: toml::Table = read("axis.toml").parse().unwrap();
     let past_the_end = axis["axis_length_mm"].as_integer().unwrap() + 1;
     axis.insert("max_travel_mm".into(), past_the_end.into());
-    let result = translate(
-        &read("machine.toml"),
-        &axis.to_string(),
-        &read("light-lift.toml"),
-        PERIOD_US,
-    );
+    let result = translate(&read("machine.toml"), &axis.to_string(), &read("light-lift.toml"), PERIOD_US);
     assert!(result.is_err());
 }
 
@@ -448,12 +409,7 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
         if target.device.is_none() || no_reading {
             continue;
         }
-        assert_eq!(
-            rig.reading(&target.name).fresh_at,
-            Some(period),
-            "{}",
-            target.name
-        );
+        assert_eq!(rig.reading(&target.name).fresh_at, Some(period), "{}", target.name);
     }
     for kind in [
         (TargetKind::Digital, false),
@@ -462,10 +418,7 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
         (TargetKind::Axis, true),
         (TargetKind::Number, false),
     ] {
-        assert!(
-            description.targets.iter().any(|target| (target.kind, target.writable) == kind),
-            "{kind:?}"
-        );
+        assert!(description.targets.iter().any(|target| (target.kind, target.writable) == kind), "{kind:?}");
     }
 }
 
@@ -527,10 +480,8 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
     });
     // Two commands in one period: both lights start in the same exchange.
-    let moves: Vec<_> = LIGHTS
-        .iter()
-        .map(|light| rig.send(light, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM))))
-        .collect();
+    let moves: Vec<_> =
+        LIGHTS.iter().map(|light| rig.send(light, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM)))).collect();
     rig.steps(2);
     for id in moves {
         assert_eq!(rig.outcome(id), Some(Outcome::Applied));
@@ -544,14 +495,10 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
     });
     assert_eq!(rig.command("FlipperUp", Value::Digital(true)), Some(Outcome::Applied));
     let refused = rig.command("FlipperDown", Value::Digital(true));
-    assert!(
-        matches!(refused, Some(Outcome::Rejected(Reason::Refused { .. }))),
-        "{refused:?}"
-    );
+    assert!(matches!(refused, Some(Outcome::Rejected(Reason::Refused { .. }))), "{refused:?}");
 
     rig.step_until("every move ends", 2000, |rig| {
-        axis(rig, SLED).state == AxisState::Idle
-            && LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
+        axis(rig, SLED).state == AxisState::Idle && LIGHTS.iter().all(|light| axis(rig, light).state == AxisState::Idle)
     });
     assert_eq!(axis(&rig, SLED).position, 300);
     for (number, light) in LIGHTS.iter().enumerate() {
@@ -562,10 +509,7 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         assert!(at < 0, "the drive stands at {at}");
     }
     assert_eq!(rig.reading(&distance(1)).value, Value::Number(Some(-4321.0)));
-    assert_eq!(
-        rig.reading(&distance_quality(1)).value,
-        Value::whole(QUALITY.into())
-    );
+    assert_eq!(rig.reading(&distance_quality(1)).value, Value::whole(QUALITY.into()));
 }
 
 #[test]
@@ -638,25 +582,18 @@ fn a_falling_safety_run_bit_stops_the_sled_and_latches_the_blocks_in_the_same_pe
         rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.velocity_uu()) == 0
     });
     let stopped_at = rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu());
-    rig.sim
-        .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
+    rig.sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
     rig.steps(200);
-    assert_eq!(
-        rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu()),
-        stopped_at
-    );
+    assert_eq!(rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu()), stopped_at);
 }
 
 #[test]
 fn a_signal_moved_to_another_channel_needs_only_the_machine_file() {
-    let rewired = machine_file().replace(
-        "[signal.Start]\ndevice = 1\nchannel = 0",
-        "[signal.Start]\ndevice = 2\nchannel = 3",
-    );
+    let rewired =
+        machine_file().replace("[signal.Start]\ndevice = 1\nchannel = 0", "[signal.Start]\ndevice = 2\nchannel = 3");
     assert_ne!(rewired, machine_file());
     let mut rig = started(config(&rewired));
-    rig.sim
-        .with_device::<SimTerminal, _>(2, |terminal| terminal.set_input(3, true));
+    rig.sim.with_device::<SimTerminal, _>(2, |terminal| terminal.set_input(3, true));
     rig.step();
     assert_eq!(rig.reading("Start").value, Value::Digital(true));
 }
@@ -689,16 +626,14 @@ fn the_green_lamp_follows_the_pallet_input_one_period_later() {
         assert!(others.iter().all(|other| rig.reading(&other.name).value == Value::Digital(false)));
         rig.sim.outputs(lamps) != [0]
     };
-    rig.sim
-        .with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, true));
+    rig.sim.with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, true));
     rig.step();
     assert_eq!(rig.reading("Green").value, Value::Digital(true));
     assert!(!green(&rig), "set in this period, exchanged in the next");
     rig.step();
     assert!(green(&rig));
 
-    rig.sim
-        .with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, false));
+    rig.sim.with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, false));
     rig.steps(2);
     assert!(!green(&rig));
 }
@@ -1072,12 +1007,8 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
                     rig.send(light, Value::AxisCommand(light_to(LIGHT_HEIGHT_UM / 2)));
                 }
             }
-            500 => rig
-                .sim
-                .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, false)),
-            600 => rig
-                .sim
-                .with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true)),
+            500 => rig.sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, false)),
+            600 => rig.sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true)),
             // The server is late: control of the machine is lost.
             320 | 700 => rig.stall(OUTPUTS_LET_GO_AFTER),
             _ => {}
@@ -1090,17 +1021,10 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
         rig.sim.set_failing(period % 211 == 210);
         allocations += rig.step_counting_allocations();
     }
-    eprintln!(
-        "mean period of the whole ring, simulated bus included: {:?}",
-        started_at.elapsed() / periods
-    );
+    eprintln!("mean period of the whole ring, simulated bus included: {:?}", started_at.elapsed() / periods);
     assert_eq!(allocations, 0);
     assert_eq!(rig.edges(&stop(&rig)), (1, 1));
-    let applied = rig
-        .outcomes
-        .values()
-        .filter(|(outcome, _)| *outcome == Outcome::Applied)
-        .count();
+    let applied = rig.outcomes.values().filter(|(outcome, _)| *outcome == Outcome::Applied).count();
     assert!(applied > 800, "{applied}");
     let blasts = rig.changes(VALVE).len() / 2;
     assert!(blasts > 10, "the ejector ran: {blasts} blasts");
@@ -1387,7 +1311,11 @@ fn a_light_bar_is_commanded_as_a_brightness_which_falls_with_its_voltage() {
         };
         let described = &rig.port.description.targets[usize::from(rig.port.description.target(name).unwrap())];
         assert_eq!((described.kind, described.writable), (TargetKind::Number, true), "{name}");
-        assert_eq!(described.limits_of(Quantity::Value), Some(Limits::between(BRIGHTNESS_AT_10_V, BRIGHTNESS_AT_0_V)), "{name}");
+        assert_eq!(
+            described.limits_of(Quantity::Value),
+            Some(Limits::between(BRIGHTNESS_AT_10_V, BRIGHTNESS_AT_0_V)),
+            "{name}"
+        );
         assert!(described.unit.is_some(), "{name}");
 
         // A quarter of the voltage, and its two ends.
@@ -1613,7 +1541,8 @@ fn a_table_of_an_abstraction_the_machine_lacks_and_a_key_the_light_lift_lacks_st
     assert!(!refused_with(""));
     assert!(refused_with("[abstraction.LightLifter]\n"));
     // The file has the lift's table already; a second key in it is one the lift does not have.
-    let with_a_key = machine_file().replace(&format!("[abstraction.{LIGHT_LIFT}]\n"), &format!("[abstraction.{LIGHT_LIFT}]\nheight = 1\n"));
+    let with_a_key = machine_file()
+        .replace(&format!("[abstraction.{LIGHT_LIFT}]\n"), &format!("[abstraction.{LIGHT_LIFT}]\nheight = 1\n"));
     assert_ne!(with_a_key, machine_file());
     let mut config = without_a_client(&with_a_key);
     light_lift(&mut config, &Machine::parse(&with_a_key).unwrap());
@@ -1680,7 +1609,8 @@ async fn a_light_takes_a_command_of_its_own_while_the_lift_exists() {
 }
 
 #[tokio::test]
-async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height_at_that_height_and_the_second_higher_by_its_offset() {
+async fn a_move_of_the_light_lift_ends_with_the_first_light_and_the_lifts_height_at_that_height_and_the_second_higher_by_its_offset()
+ {
     let machine = with_the_lift().homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
     let height = f64::from(LIGHT_HEIGHT_UM);

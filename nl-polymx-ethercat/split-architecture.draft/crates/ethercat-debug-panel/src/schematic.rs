@@ -140,7 +140,8 @@ mod tests {
 
     #[test]
     fn the_targets_a_drawing_names_are_told_each_once_in_the_files_order() {
-        let svg = r#"<svg><rect data-target="Sled"/><text data-target='Sled.position'/><circle data-target="Sled"/></svg>"#;
+        let svg =
+            r#"<svg><rect data-target="Sled"/><text data-target='Sled.position'/><circle data-target="Sled"/></svg>"#;
         assert_eq!(Schematic::read(svg).unwrap().targets(), ["Sled", "Sled.position"]);
     }
 
@@ -170,7 +171,9 @@ mod tests {
 
     #[test]
     fn a_drawing_with_a_script_element_is_refused_whatever_its_case_or_prefix() {
-        for script in ["<script>alert(1)</script>", "<SCRIPT/>", "<s:script xmlns:s='http://www.w3.org/2000/svg' href='#a'/>"] {
+        for script in
+            ["<script>alert(1)</script>", "<SCRIPT/>", "<s:script xmlns:s='http://www.w3.org/2000/svg' href='#a'/>"]
+        {
             let svg = format!("<svg>{script}</svg>");
             assert_eq!(refused(&svg), Refused::Element("script".into()), "{script}");
         }

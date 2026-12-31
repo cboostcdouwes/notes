@@ -25,10 +25,7 @@ pub struct ClientLimits {
 
 impl Default for ClientLimits {
     fn default() -> ClientLimits {
-        ClientLimits {
-            unread: 1024,
-            queue_wait: Duration::from_secs(1),
-        }
+        ClientLimits { unread: 1024, queue_wait: Duration::from_secs(1) }
     }
 }
 

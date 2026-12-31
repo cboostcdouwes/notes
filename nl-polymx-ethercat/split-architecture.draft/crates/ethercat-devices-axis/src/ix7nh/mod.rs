@@ -144,12 +144,9 @@ impl AxisConfig {
 
     /// What each input's selection (0x2200 onwards) holds for a limit switch wired to it.
     fn limit_switches(&self) -> impl Iterator<Item = (u8, u16)> {
-        [
-            (self.positive_limit, POSITIVE_LIMIT),
-            (self.negative_limit, NEGATIVE_LIMIT),
-        ]
-        .into_iter()
-        .filter_map(|(switch, function)| Some((switch?.input, switch?.selection(function))))
+        [(self.positive_limit, POSITIVE_LIMIT), (self.negative_limit, NEGATIVE_LIMIT)]
+            .into_iter()
+            .filter_map(|(switch, function)| Some((switch?.input, switch?.selection(function))))
     }
 }
 
@@ -185,7 +182,9 @@ fn keep(bus: &mut dyn Startup, settings: &[Setting]) -> Result<bool, String> {
 fn restarted(bus: &mut dyn Startup, what: &str) -> String {
     let asked = write(bus, 0x2701, 0, 1u16).and_then(|()| write(bus, 0x2700, 0, 9u16));
     match asked {
-        Ok(()) => format!("{what} was changed and saved, and the drive was told to restart itself to take it; start again"),
+        Ok(()) => {
+            format!("{what} was changed and saved, and the drive was told to restart itself to take it; start again")
+        }
         Err(error) => format!(
             "{what} was changed and saved, and the drive did not take the restart ({error}); switch the drive off and on, then start again"
         ),
@@ -214,14 +213,14 @@ impl Ix7nh {
                     setting(selection(input), 0, 0u16, "no limit switch").or(NotTaken::IsLogged).write(bus)?;
                 }
                 Ok(_) => {}
-                Err(error) => bus.log(
-                    Level::WARN,
-                    format_args!("DI#{input} could not be freed of a limit function: {error}"),
-                ),
+                Err(error) => {
+                    bus.log(Level::WARN, format_args!("DI#{input} could not be freed of a limit function: {error}"))
+                }
             }
         }
         for (input, function) in self.config.limit_switches() {
-            write(bus, selection(input), 0, function).map_err(|error| format!("limit switch on DI#{input}: {error}"))?;
+            write(bus, selection(input), 0, function)
+                .map_err(|error| format!("limit switch on DI#{input}: {error}"))?;
         }
         Ok(())
     }
@@ -280,7 +279,12 @@ impl Drive for Ix7nh {
         ];
         settings.extend(setup.settings(&MODEL, NotTaken::IsLogged, setup.travel));
         if let Some(stopper) = self.stopper {
-            settings.push(setting(0x2409, 0, stopper.torque_steps().ok_or("the stopper has no torque")?, "stopper torque"));
+            settings.push(setting(
+                0x2409,
+                0,
+                stopper.torque_steps().ok_or("the stopper has no torque")?,
+                "stopper torque",
+            ));
             settings.push(setting(0x240A, 0, stopper.hold_ms, "stopper time"));
         }
         let holds = take(bus, &settings)?;
@@ -292,7 +296,8 @@ impl Drive for Ix7nh {
         if keep(bus, &[setting(0x240B, 0, 0u16, "Modulo function off")])? {
             return Err(restarted(bus, "the drive's Modulo function"));
         }
-        let pulses = self.config.encoder_output_pulses.map(|pulses| setting(0x2422, 0, pulses, "encoder output pulses"));
+        let pulses =
+            self.config.encoder_output_pulses.map(|pulses| setting(0x2422, 0, pulses, "encoder output pulses"));
         // Something is wired to that output, so the old pulse count must not go on.
         if keep(bus, pulses.as_slice())? {
             return Err(restarted(bus, "the encoder output's pulse count"));

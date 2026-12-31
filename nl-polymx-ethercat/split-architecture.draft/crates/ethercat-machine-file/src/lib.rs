@@ -180,9 +180,7 @@ trait Family: Send + Sync + Simulated {
 }
 
 fn read<C: DeserializeOwned>(table: &toml::Table) -> Result<C, String> {
-    toml::Value::Table(table.clone())
-        .try_into()
-        .map_err(|error: toml::de::Error| error.to_string())
+    toml::Value::Table(table.clone()).try_into().map_err(|error: toml::de::Error| error.to_string())
 }
 
 impl<F> Family for F
@@ -214,12 +212,9 @@ where
             Some(table) if problems.is_empty() => {
                 config.device(device.position, &device.model, self.clone(), table, wired)
             }
-            _ => config.problem(format_args!(
-                "position {} ({}): {}",
-                device.position,
-                device.model,
-                problems.join("; ")
-            )),
+            _ => {
+                config.problem(format_args!("position {} ({}): {}", device.position, device.model, problems.join("; ")))
+            }
         }
     }
 }
@@ -245,20 +240,14 @@ impl Families {
         F::Wiring: DeserializeOwned,
     {
         for model in Factory::models(&factory) {
-            assert!(
-                self.of(model).is_none(),
-                "device model {model} is registered twice"
-            );
+            assert!(self.of(model).is_none(), "device model {model} is registered twice");
         }
         self.families.push(Box::new(factory));
         self
     }
 
     fn of(&self, model: &str) -> Option<&dyn Family> {
-        self.families
-            .iter()
-            .find(|family| family.models().contains(&model))
-            .map(|family| &**family)
+        self.families.iter().find(|family| family.models().contains(&model)).map(|family| &**family)
     }
 
     pub fn models(&self) -> Vec<&'static str> {
@@ -300,17 +289,21 @@ impl FunctionBlockTypes {
             })
             .block_type("collision_protection", |config, name, keys: CollisionProtectionKeys| {
                 let partly_under = keys.partly_under.from..=keys.partly_under.to;
-                utility::collision_protection(config, name, &keys.axis, partly_under, &keys.lowers, &keys.confirms_clear);
+                utility::collision_protection(
+                    config,
+                    name,
+                    &keys.axis,
+                    partly_under,
+                    &keys.lowers,
+                    &keys.confirms_clear,
+                );
             })
             .block_type("move_profile", |config, name, keys: MoveProfileKeys| {
                 utility::move_profile(config, name, &keys.axis);
             })
             .block_type("fallback", |config, name, keys: FallbackKeys| {
-                let outputs: Vec<(&str, FallbackTo)> = keys
-                    .outputs
-                    .iter()
-                    .map(|(output, to)| (output.as_str(), FallbackTo::from(*to)))
-                    .collect();
+                let outputs: Vec<(&str, FallbackTo)> =
+                    keys.outputs.iter().map(|(output, to)| (output.as_str(), FallbackTo::from(*to))).collect();
                 // Every listed axis is stopped: that is the one thing an axis can be given.
                 let axes: Vec<&str> = keys.axes.keys().map(String::as_str).collect();
                 let quiet = Duration::from_millis(keys.quiet_ms);
@@ -585,14 +578,13 @@ impl LimitKeys {
 
 impl Machine {
     pub fn load(path: &Path) -> Result<Machine, LoadError> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| LoadError(vec![format!("{}: {error}", path.display())]))?;
+        let text =
+            std::fs::read_to_string(path).map_err(|error| LoadError(vec![format!("{}: {error}", path.display())]))?;
         Machine::parse(&text)
     }
 
     pub fn parse(text: &str) -> Result<Machine, LoadError> {
-        let file: File =
-            toml::from_str(text).map_err(|error| LoadError(vec![error.to_string()]))?;
+        let file: File = toml::from_str(text).map_err(|error| LoadError(vec![error.to_string()]))?;
         let mut errors = Vec::new();
 
         if file.period_us == 0 {
@@ -609,30 +601,23 @@ impl Machine {
             });
             let group = take_string(&mut config, "group", &format!("device entry {index}"), &mut errors);
             match (position, model) {
-                (Some(position), Some(model)) => devices.push(DeviceEntry {
-                    position,
-                    model,
-                    group,
-                    config,
-                }),
-                _ => errors.push(format!(
-                    "device entry {index}: needs `position = <number>` and `model = \"...\"`"
-                )),
+                (Some(position), Some(model)) => devices.push(DeviceEntry { position, model, group, config }),
+                _ => errors.push(format!("device entry {index}: needs `position = <number>` and `model = \"...\"`")),
             }
         }
         devices.sort_by_key(|device| device.position);
         for pair in devices.windows(2) {
             if pair[0].position == pair[1].position {
-                errors.push(format!(
-                    "device position {} is declared more than once",
-                    pair[0].position
-                ));
+                errors.push(format!("device position {} is declared more than once", pair[0].position));
             }
         }
         let positions = devices.iter().enumerate();
         for (expected, device) in positions.filter(|_| !file.allow_undeclared_devices) {
             if usize::from(device.position) != expected {
-                errors.push(format!("device positions must count up from 0 without gaps; found {} where {expected} belongs", device.position));
+                errors.push(format!(
+                    "device positions must count up from 0 without gaps; found {} where {expected} belongs",
+                    device.position
+                ));
                 break;
             }
         }
@@ -685,27 +670,13 @@ impl Machine {
             if !devices.iter().any(|d| d.position == device) {
                 errors.push(format!("{name}: no device at position {device}"));
             }
-            signals.push(Signal {
-                name,
-                device,
-                kind,
-                group,
-                active_low,
-                setup,
-                scale,
-                limits,
-                config,
-            });
+            signals.push(Signal { name, device, kind, group, active_low, setup, scale, limits, config });
         }
 
         let mut functions = Vec::new();
         for (name, mut keys) in file.function {
             match take(&mut keys, "type") {
-                Some(toml::Value::String(block_type)) => functions.push(FunctionBlock {
-                    name,
-                    block_type,
-                    keys,
-                }),
+                Some(toml::Value::String(block_type)) => functions.push(FunctionBlock { name, block_type, keys }),
                 _ => errors.push(format!("function {name}: needs `type = \"...\"`")),
             }
         }
@@ -733,12 +704,8 @@ impl Machine {
     pub fn realtime(&self, given: RealtimeConfig) -> RealtimeConfig {
         let stated = self.realtime;
         RealtimeConfig {
-            max_commands_per_period: stated
-                .max_commands_per_period
-                .unwrap_or(given.max_commands_per_period),
-            max_unprocessed_periods: stated
-                .max_unprocessed_periods
-                .unwrap_or(given.max_unprocessed_periods),
+            max_commands_per_period: stated.max_commands_per_period.unwrap_or(given.max_commands_per_period),
+            max_unprocessed_periods: stated.max_unprocessed_periods.unwrap_or(given.max_unprocessed_periods),
             mailbox_requests: stated.mailbox_requests.unwrap_or(given.mailbox_requests),
             ..given
         }
@@ -800,9 +767,7 @@ impl Machine {
     }
 
     pub fn device(&self, position: u16) -> Option<&DeviceEntry> {
-        self.devices
-            .iter()
-            .find(|device| device.position == position)
+        self.devices.iter().find(|device| device.position == position)
     }
 
     /// The configuration of the file's devices and signals. What the file's tables hold that a
@@ -826,11 +791,7 @@ impl Machine {
                 ));
                 continue;
             };
-            let signals: Vec<&Signal> = self
-                .signals
-                .iter()
-                .filter(|signal| signal.device == device.position)
-                .collect();
+            let signals: Vec<&Signal> = self.signals.iter().filter(|signal| signal.device == device.position).collect();
             family.add(&mut config, device, &signals);
         }
         for signal in self.signals.iter().filter(|signal| signal.active_low) {
@@ -861,11 +822,9 @@ impl Machine {
                     let axis = config.axis(&signal.name);
                     config.configure(axis, setup.clone());
                 }
-                Some(kind) => config.problem(format_args!(
-                    "{}: a setup is for an axis, not a {}",
-                    signal.name,
-                    kind.name()
-                )),
+                Some(kind) => {
+                    config.problem(format_args!("{}: a setup is for an axis, not a {}", signal.name, kind.name()))
+                }
                 // Its device was not added, and the configuration holds that problem.
                 None => {}
             }
@@ -898,10 +857,8 @@ impl Machine {
                         let input = config.number_input(name);
                         config.convert(input, scale);
                     }
-                    kind => config.problem(format_args!(
-                        "{name}: a scale is for an axis or a number, not a {}",
-                        kind.name()
-                    )),
+                    kind => config
+                        .problem(format_args!("{name}: a scale is for an axis or a number, not a {}", kind.name())),
                 }
             }
             for (quantity, limits) in &signal.limits {
@@ -914,10 +871,8 @@ impl Machine {
                         let axis = config.axis(name);
                         config.limit(axis, *quantity, *limits);
                     }
-                    (kind, quantity) => config.problem(format_args!(
-                        "{name}: a {} has no limits of a {quantity:?} to state",
-                        kind.name()
-                    )),
+                    (kind, quantity) => config
+                        .problem(format_args!("{name}: a {} has no limits of a {quantity:?} to state", kind.name())),
                 }
             }
         }
@@ -929,12 +884,7 @@ fn take(table: &mut toml::Table, key: &str) -> Option<toml::Value> {
     table.remove(key)
 }
 
-fn take_string(
-    table: &mut toml::Table,
-    key: &str,
-    name: &str,
-    errors: &mut Vec<String>,
-) -> Option<String> {
+fn take_string(table: &mut toml::Table, key: &str, name: &str, errors: &mut Vec<String>) -> Option<String> {
     match table.remove(key) {
         None => None,
         Some(toml::Value::String(text)) => Some(text),

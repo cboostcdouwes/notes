@@ -147,26 +147,9 @@ pub struct SimIx7nh {
 
 fn mappable(mapping: u16, entry: u32) -> bool {
     let known: &[u32] = if mapping == RX_MAPPING {
-        &[
-            0x6040_0010,
-            0x607A_0020,
-            0x6081_0020,
-            0x6083_0020,
-            0x6084_0020,
-            0x6060_0008,
-            0x60FF_0020,
-            0x6071_0010,
-        ]
+        &[0x6040_0010, 0x607A_0020, 0x6081_0020, 0x6083_0020, 0x6084_0020, 0x6060_0008, 0x60FF_0020, 0x6071_0010]
     } else {
-        &[
-            0x6041_0010,
-            0x606C_0020,
-            0x6061_0008,
-            0x6064_0020,
-            0x6077_0010,
-            0x603F_0010,
-            0x60FD_0020,
-        ]
+        &[0x6041_0010, 0x606C_0020, 0x6061_0008, 0x6064_0020, 0x6077_0010, 0x603F_0010, 0x60FD_0020]
     };
     entry == 0 || known.contains(&entry)
 }
@@ -197,10 +180,7 @@ impl SimIx7nh {
         object(0x2400, 0, &0u16.to_le_bytes());
         object(0x6072, 0, &3000u16.to_le_bytes());
         // Digital inputs 1 to 6: POT and NOT on contact B, HOME, STOP, PCON, GAIN2.
-        for (input, selection) in [0x8001u16, 0x8002, 0x0003, 0x0004, 0x0005, 0x0006]
-            .into_iter()
-            .enumerate()
-        {
+        for (input, selection) in [0x8001u16, 0x8002, 0x0003, 0x0004, 0x0005, 0x0006].into_iter().enumerate() {
             object(0x2200 + input as u16, 0, &selection.to_le_bytes());
         }
         object(0x2409, 0, &250u16.to_le_bytes());
@@ -420,16 +400,11 @@ impl SimIx7nh {
         let standing = self.velocity == 0.0;
         let halted = self.controlword & (1 << 8) != 0 && self.halt_effective();
         let (reached, bit12) = match self.mode_display {
-            6 => (
-                self.homing_left.is_none() && standing,
-                self.homing_attained,
-            ),
+            6 => (self.homing_left.is_none() && standing, self.homing_attained),
             _ => {
                 let window = f64::from(self.u32_object(0x6067, 0));
                 let at_target = match self.trajectory {
-                    Some(trajectory) => {
-                        (self.position - f64::from(trajectory.target)).abs() <= window
-                    }
+                    Some(trajectory) => (self.position - f64::from(trajectory.target)).abs() <= window,
                     None => true,
                 };
                 // Under Halt the bit says only that the axis stands.
@@ -470,12 +445,8 @@ impl SimIx7nh {
             _ if command & 0x02 == 0 => Power::SwitchOnDisabled,
             Power::SwitchOnDisabled if command == 0x06 => Power::ReadyToSwitchOn,
             Power::ReadyToSwitchOn if command == 0x07 => Power::SwitchedOn,
-            Power::SwitchedOn if command == 0x0F && !self.held_in_switched_on => {
-                Power::OperationEnabled
-            }
-            Power::SwitchedOn | Power::OperationEnabled if command == 0x06 => {
-                Power::ReadyToSwitchOn
-            }
+            Power::SwitchedOn if command == 0x0F && !self.held_in_switched_on => Power::OperationEnabled,
+            Power::SwitchedOn | Power::OperationEnabled if command == 0x06 => Power::ReadyToSwitchOn,
             Power::OperationEnabled if command == 0x07 => Power::SwitchedOn,
             power => power,
         };
@@ -555,13 +526,7 @@ impl SimIx7nh {
         }
     }
 
-    fn profile_position(
-        &mut self,
-        controlword: u16,
-        rising: u16,
-        setpoint: Trajectory,
-        seconds: f64,
-    ) {
+    fn profile_position(&mut self, controlword: u16, rising: u16, setpoint: Trajectory, seconds: f64) {
         if rising & (1 << 4) != 0 {
             // Without Change Set Immediately a setpoint waits for the running one; this model
             // takes it once the axis stands.
@@ -582,11 +547,7 @@ impl SimIx7nh {
         let direction = if remaining < 0.0 { -1.0 } else { 1.0 };
         // The speed from which the deceleration ramp still ends on the target.
         let braking = (2.0 * trajectory.deceleration * remaining.abs()).sqrt();
-        let wanted = if halted {
-            0.0
-        } else {
-            direction * trajectory.velocity.min(braking)
-        };
+        let wanted = if halted { 0.0 } else { direction * trajectory.velocity.min(braking) };
         let step = if wanted.abs() < self.velocity.abs() || wanted * self.velocity < 0.0 {
             trajectory.deceleration
         } else {
@@ -606,12 +567,7 @@ impl SimIx7nh {
 
 impl SimDevice for SimIx7nh {
     fn identity(&self) -> Identity {
-        Identity {
-            name: BUS_NAME.to_owned(),
-            vendor: 0,
-            product: 0,
-            revision: 0,
-        }
+        Identity { name: BUS_NAME.to_owned(), vendor: 0, product: 0, revision: 0 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -620,10 +576,7 @@ impl SimDevice for SimIx7nh {
     }
 
     fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
-        self.objects
-            .get(&(index, sub))
-            .cloned()
-            .ok_or(ABORT_NO_OBJECT)
+        self.objects.get(&(index, sub)).cloned().ok_or(ABORT_NO_OBJECT)
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
@@ -642,11 +595,7 @@ impl SimDevice for SimIx7nh {
         }
         if matches!(index, RX_MAPPING | TX_MAPPING) {
             if sub == 0 {
-                let limit = if index == TX_MAPPING {
-                    self.max_tx_entries
-                } else {
-                    MAPPING_ENTRIES
-                };
+                let limit = if index == TX_MAPPING { self.max_tx_entries } else { MAPPING_ENTRIES };
                 if data[0] > limit {
                     return Err(ABORT_PDO_LENGTH);
                 }
@@ -750,8 +699,7 @@ impl SimDevice for SimIx7nh {
         self.controlword = controlword;
         if matches!(mode, 1 | 6 | 9 | 10) && mode != self.mode_display {
             self.homing_attained = false;
-            self.homing_attained_kept =
-                (self.mode_display, mode) == (6, 1) && self.keeps_homing_attained > 0;
+            self.homing_attained_kept = (self.mode_display, mode) == (6, 1) && self.keeps_homing_attained > 0;
             self.keeps_homing_attained -= u32::from(self.homing_attained_kept);
             self.mode_display = mode;
         }

@@ -35,23 +35,19 @@ mod start;
 #[cfg(feature = "ethercrab")]
 pub use bus::ethercrab::EthercrabBus;
 #[cfg(feature = "simulated-ring")]
-pub use bus::sim::{
-    ABORT_NO_OBJECT, ABORT_READ_ONLY, SetUpStep, SimBus, SimDevice, SimHandle, SimMailbox,
+pub use bus::sim::{ABORT_NO_OBJECT, ABORT_READ_ONLY, SetUpStep, SimBus, SimDevice, SimHandle, SimMailbox};
+pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
+pub use conversion::{AxisMode, Conversion, Convertible, Inverted, Points, Scale};
+pub use cycle::io::{Axis, Input, Io, Limited, Output, Read, Set, SignalValue, StatedLimits};
+pub use cycle::virtual_signal::NewVirtual;
+pub use cycle::{Cycle, WakeUp};
+pub use device::{
+    AxisReading, Capabilities, CloneDevice, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod, Local,
+    Moment, MoveRates, Side, Startup, SwitchReference, TargetSetup, drive_command,
 };
 #[cfg(feature = "simulated-ring")]
 pub use device_sim::SimulatedFamily;
-pub use bus::{Bus, BusError, BusMailbox, ExchangeError, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
-pub use cycle::{Cycle, WakeUp};
-pub use conversion::{AxisMode, Conversion, Convertible, Inverted, Points, Scale};
-pub use cycle::io::{
-    Axis, Input, Io, Limited, Output, Read, Set, SignalValue, StatedLimits,
-};
 pub use functions::sequence::{NextCycle, SequenceIo};
-pub use cycle::virtual_signal::NewVirtual;
-pub use device::{
-    AxisReading, Capabilities, CloneDevice, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod,
-    Local, Moment, MoveRates, Side, Startup, SwitchReference, TargetSetup, drive_command,
-};
 pub use runtime::device_mail::{SDO_BYTES, SdoError, SdoRefused};
 pub use runtime::mailbox::MailboxServer;
 pub use runtime::{CycleThread, RealtimeConfig, start};

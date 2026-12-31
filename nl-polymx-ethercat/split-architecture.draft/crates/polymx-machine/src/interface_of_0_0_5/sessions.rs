@@ -101,12 +101,7 @@ impl State {
     }
 
     fn receipt(&self, generation: u64) -> Receipt {
-        Receipt {
-            generation,
-            revision: self.revision,
-            owns: self.owned_by(generation),
-            commanded: self.commanded,
-        }
+        Receipt { generation, revision: self.revision, owns: self.owned_by(generation), commanded: self.commanded }
     }
 
     fn end(&mut self, generation: u64) {
@@ -130,10 +125,9 @@ impl State {
         for (generation, owns) in expired {
             match owns.is_empty() {
                 true => tracing::info!(generation, "0.0.5 session expired"),
-                false => tracing::warn!(
-                    generation,
-                    "0.0.5 session expired; its outputs and axes stay as they are: {owns:?}"
-                ),
+                false => {
+                    tracing::warn!(generation, "0.0.5 session expired; its outputs and axes stay as they are: {owns:?}")
+                }
             }
             self.end(generation);
         }

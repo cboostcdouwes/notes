@@ -59,10 +59,9 @@ impl ControlLosses {
         match self.control {
             Control::NotYet => {}
             Control::Held { again: false } => tracing::info!("the server controls the machine"),
-            Control::Held { again: true } => tracing::warn!(
-                held_back,
-                "control of the machine is back; its outputs and axes wait for new commands"
-            ),
+            Control::Held { again: true } => {
+                tracing::warn!(held_back, "control of the machine is back; its outputs and axes wait for new commands")
+            }
             Control::Lost { code } => {
                 let cause = self.clients.description().targets[usize::from(self.target)].meaning_of(code);
                 let not_answering = not_answering(&self.clients).join(", ");
@@ -85,9 +84,10 @@ fn not_answering(clients: &Clients) -> Vec<&str> {
     let (conditions, devices): (Vec<TargetId>, Vec<&str>) =
         targets.filter_map(|(id, target)| Some((id, target.not_answering_device()?))).unzip();
     let (_, readings) = clients.readings(&conditions);
-    let raised = devices.into_iter().zip(readings).filter(|(_, reading)| {
-        reading.is_some_and(|reading| reading.value == Value::Digital(true))
-    });
+    let raised = devices
+        .into_iter()
+        .zip(readings)
+        .filter(|(_, reading)| reading.is_some_and(|reading| reading.value == Value::Digital(true)));
     raised.map(|(device, _)| device).collect()
 }
 

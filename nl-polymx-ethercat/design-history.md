@@ -201,3 +201,9 @@ Records: `decisions.md`; `device-support-growth.rounds.md` (below: *rounds*, wit
 | One `Conversion<T>` for levels and numbers: `Inverted`, `Scale`, `Points`, or one the machine writes. An axis takes a `Scale` only | The user wanted custom conversions kept, as "one unified generic conversion" with "a template type", for the calibration of the light bars (0 V is full brightness, 10 V is 35 %). 0.0.5 keeps its per-mille as a share of the voltage | `ethercat-realtime/src/conversion/` |
 | The front end writes the line of every call that gives commands; the interface tells who asked through a `tracing` span | Commands through 0.0.5's interface were not in the log. The user asked of a line for those alone "Is that generic?", and said "yes" to the front end logging every command. A parameter in place of the span would make every caller pass one | `ethercat-frontend/src/command_log.rs` |
 | Conditions and codes are numbers whose meanings the description lists: `TargetInfo.codes`, made at the start. `bus.control_loss` is 0 or the code of the cause; a safety block is its state and `<block>.diag` | The user accepted it on 2026-12-30 (N7, "Accepted."). It replaces a level without a cause, a struct in the port that only the log read, and a kind of value for safety blocks alone. The log no longer says how long a loss lasted: without the struct it counted 10 ms for a server that was held up for 400 | `ethercat-realtime/src/start/control_loss.rs`; `ethercat-server/src/control_losses.rs` |
+
+## 2026-12-31
+
+| Solution | How it came to be | Record |
+|---|---|---|
+| The code is laid out by `cargo fmt`, 120 wide, small heuristics at `Max` | The user, 2026-12-31: "Format it 120 wide with small heuristics." It was laid out by hand until then | `split-architecture.draft/rustfmt.toml` |

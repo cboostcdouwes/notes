@@ -3,8 +3,7 @@
 
 use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Scale, Signal,
-    SimDevice,
+    ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Scale, Signal, SimDevice,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroI32;
@@ -12,10 +11,7 @@ use std::time::Duration;
 
 const MODEL: &str = "GAUGE";
 /// What the gauge can measure, in counts.
-const RANGE: Limits = Limits {
-    min: Some(0.0),
-    max: Some(10_000.0),
-};
+const RANGE: Limits = Limits { min: Some(0.0), max: Some(10_000.0) };
 
 /// One analog input, as two bytes of process data.
 #[derive(Clone)]
@@ -56,12 +52,7 @@ struct SimGauge {
 
 impl SimDevice for SimGauge {
     fn identity(&self) -> Identity {
-        Identity {
-            name: MODEL.to_owned(),
-            vendor: 0,
-            product: 0,
-            revision: 0,
-        }
+        Identity { name: MODEL.to_owned(), vendor: 0, product: 0, revision: 0 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -111,10 +102,7 @@ fn a_function_reads_the_counts_an_exchange_carried_and_nothing_when_none_did() {
 fn a_command_to_an_analog_input_is_rejected_as_read_only() {
     let mut rig = gauge();
     rig.step();
-    assert_eq!(
-        rig.command(LEVEL, Value::whole(1)),
-        Some(Outcome::Rejected(Reason::ReadOnly))
-    );
+    assert_eq!(rig.command(LEVEL, Value::whole(1)), Some(Outcome::Rejected(Reason::ReadOnly)));
 }
 
 #[test]

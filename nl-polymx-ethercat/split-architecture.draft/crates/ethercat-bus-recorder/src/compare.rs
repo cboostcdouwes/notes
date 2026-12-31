@@ -43,17 +43,8 @@ pub struct Comparison {
 
 /// The records outside the exchanges, in order.
 fn start(trace: &Trace) -> Vec<&Record> {
-    let cyclic = |record: &&Record| {
-        matches!(
-            record.call,
-            Call::Exchange(_) | Call::Outputs(_) | Call::Inputs(_)
-        )
-    };
-    trace
-        .records
-        .iter()
-        .filter(|record| !cyclic(record))
-        .collect()
+    let cyclic = |record: &&Record| matches!(record.call, Call::Exchange(_) | Call::Outputs(_) | Call::Inputs(_));
+    trace.records.iter().filter(|record| !cyclic(record)).collect()
 }
 
 /// Pairs the records that are the same call, keeping both orders, so that a call only one side
@@ -61,8 +52,7 @@ fn start(trace: &Trace) -> Vec<&Record> {
 /// [`Call::name`].
 fn align<'a>(a: &[&'a Record], b: &[&'a Record]) -> Vec<(Option<&'a Record>, Option<&'a Record>)> {
     let key = |record: &&Record| (record.position, record.call.name());
-    let (a_keys, b_keys): (Vec<_>, Vec<_>) =
-        (a.iter().map(key).collect(), b.iter().map(key).collect());
+    let (a_keys, b_keys): (Vec<_>, Vec<_>) = (a.iter().map(key).collect(), b.iter().map(key).collect());
     // common[i][j]: how many pairs the records from a[i] and b[j] on can form.
     let mut common = vec![vec![0u32; b.len() + 1]; a.len() + 1];
     for i in (0..a.len()).rev() {
@@ -114,42 +104,23 @@ pub fn compare(a: &Trace, b: &Trace) -> Comparison {
             (a, b) => a.or(b).map(str::to_owned),
         }
     };
-    let difference = |position, kind| Difference {
-        position,
-        device: device(position),
-        kind,
-    };
+    let difference = |position, kind| Difference { position, device: device(position), kind };
 
     let mut differences = Vec::new();
     for pair in align(&start(a), &start(b)) {
         let (position, kind) = match pair {
             (Some(a), Some(b)) if a == b => continue,
             (Some(a), Some(b)) => {
-                let kind = Kind::Answer {
-                    a: a.call.clone(),
-                    b: b.call.clone(),
-                };
+                let kind = Kind::Answer { a: a.call.clone(), b: b.call.clone() };
                 (a.position, kind)
             }
             (Some(only), None) => {
                 let call = only.call.clone();
-                (
-                    only.position,
-                    Kind::Only {
-                        side: Side::A,
-                        call,
-                    },
-                )
+                (only.position, Kind::Only { side: Side::A, call })
             }
             (None, Some(only)) => {
                 let call = only.call.clone();
-                (
-                    only.position,
-                    Kind::Only {
-                        side: Side::B,
-                        call,
-                    },
-                )
+                (only.position, Kind::Only { side: Side::B, call })
             }
             (None, None) => continue,
         };
@@ -161,25 +132,14 @@ pub fn compare(a: &Trace, b: &Trace) -> Comparison {
     for position in positions {
         let (a, b) = (a_inputs.get(&position), b_inputs.get(&position));
         if a != b {
-            let owned = |images: Option<&Vec<&[u8]>>| {
-                images
-                    .into_iter()
-                    .flatten()
-                    .map(|image| image.to_vec())
-                    .collect()
-            };
-            let kind = Kind::Inputs {
-                a: owned(a),
-                b: owned(b),
-            };
+            let owned =
+                |images: Option<&Vec<&[u8]>>| images.into_iter().flatten().map(|image| image.to_vec()).collect();
+            let kind = Kind::Inputs { a: owned(a), b: owned(b) };
             differences.push(difference(Some(position), kind));
         }
     }
 
-    Comparison {
-        differences,
-        coarse: a.exchanges() + b.exchanges() > 0,
-    }
+    Comparison { differences, coarse: a.exchanges() + b.exchanges() > 0 }
 }
 
 impl Display for Difference {
@@ -210,9 +170,7 @@ impl Display for Difference {
                     if images.is_empty() {
                         f.write_str(" none")?;
                     }
-                    images
-                        .iter()
-                        .try_for_each(|image| write!(f, " {}", Hex(image)))?;
+                    images.iter().try_for_each(|image| write!(f, " {}", Hex(image)))?;
                 }
                 Ok(())
             }
@@ -222,9 +180,7 @@ impl Display for Difference {
 
 impl Display for Comparison {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.differences
-            .iter()
-            .try_for_each(|difference| writeln!(f, "{difference}"))?;
+        self.differences.iter().try_for_each(|difference| writeln!(f, "{difference}"))?;
         writeln!(f, "{} difference(s)", self.differences.len())?;
         if self.coarse {
             writeln!(
@@ -244,51 +200,26 @@ mod tests {
     use ethercat_realtime::{Identity, MailboxError};
 
     fn read(position: u16, index: u16, answer: u8) -> Record {
-        Record {
-            position: Some(position),
-            call: Call::SdoRead {
-                index,
-                sub: 0,
-                result: Ok(vec![answer]),
-            },
-        }
+        Record { position: Some(position), call: Call::SdoRead { index, sub: 0, result: Ok(vec![answer]) } }
     }
 
     fn identity(position: u16, name: &str) -> Record {
-        let identity = Identity {
-            name: name.into(),
-            vendor: 2,
-            product: 3,
-            revision: 4,
-        };
-        Record {
-            position: Some(position),
-            call: Call::Identity(identity),
-        }
+        let identity = Identity { name: name.into(), vendor: 2, product: 3, revision: 4 };
+        Record { position: Some(position), call: Call::Identity(identity) }
     }
 
     fn inputs(position: u16, images: &[u8]) -> Vec<Record> {
-        let record = |image: &u8| Record {
-            position: Some(position),
-            call: Call::Inputs(vec![*image]),
-        };
+        let record = |image: &u8| Record { position: Some(position), call: Call::Inputs(vec![*image]) };
         images.iter().map(record).collect()
     }
 
     fn trace(records: impl IntoIterator<Item = Record>) -> Trace {
-        Trace {
-            records: records.into_iter().collect(),
-        }
+        Trace { records: records.into_iter().collect() }
     }
 
     #[test]
     fn a_call_only_one_recording_has_is_the_only_difference_and_the_calls_after_it_still_pair() {
-        let common = [
-            identity(1, "drive"),
-            read(1, 0x1000, 1),
-            read(1, 0x1018, 2),
-            read(2, 0x1000, 3),
-        ];
+        let common = [identity(1, "drive"), read(1, 0x1000, 1), read(1, 0x1018, 2), read(2, 0x1000, 3)];
         let extra = Record {
             position: Some(1),
             call: Call::SdoWrite {
@@ -306,10 +237,7 @@ mod tests {
             vec![Difference {
                 position: Some(1),
                 device: Some("drive".into()),
-                kind: Kind::Only {
-                    side,
-                    call: extra.call.clone(),
-                },
+                kind: Kind::Only { side, call: extra.call.clone() },
             }]
         };
         assert_eq!(compare(&longer, &shorter).differences, only(Side::A));
@@ -331,19 +259,13 @@ mod tests {
         assert_eq!(differences.len(), 2);
         for difference in differences {
             let device = difference.device.expect("the discovery names the device");
-            assert!(
-                device.contains("iX7NH") && device.contains("iX7NH-G"),
-                "{device}"
-            );
+            assert!(device.contains("iX7NH") && device.contains("iX7NH-G"), "{device}");
         }
     }
 
     #[test]
     fn exchanges_differ_only_when_a_position_s_distinct_input_images_come_in_another_order() {
-        let exchange = || Record {
-            position: None,
-            call: Call::Exchange(Ok(())),
-        };
+        let exchange = || Record { position: None, call: Call::Exchange(Ok(())) };
         let recorded = |position_3: &[u8]| {
             let mut records = vec![exchange()];
             records.extend(inputs(3, position_3));
@@ -363,10 +285,7 @@ mod tests {
             [Difference {
                 position: Some(3),
                 device: None,
-                kind: Kind::Inputs {
-                    a: vec![vec![0], vec![1], vec![2]],
-                    b: vec![vec![0], vec![2], vec![1]],
-                },
+                kind: Kind::Inputs { a: vec![vec![0], vec![1], vec![2]], b: vec![vec![0], vec![2], vec![1]] },
             }]
         );
     }

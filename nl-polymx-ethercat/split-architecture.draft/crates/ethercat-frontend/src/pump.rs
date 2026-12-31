@@ -5,8 +5,8 @@ use crate::command_log::AlikeCalls;
 use crate::log_allowance::LogAllowances;
 use crate::targets::FrontTarget;
 use ethercat_port::{
-    Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason,
-    State, TargetId, TargetInfo, Updates, Value, bus_target,
+    Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason, State, TargetId,
+    TargetInfo, Updates, Value, bus_target,
 };
 use std::collections::BTreeMap;
 use std::io;
@@ -140,7 +140,8 @@ impl Shared {
         sending.last_id = commands.last().map_or(id, |last| last.id);
         if commands.is_empty() {
             // A command that became no commands is applied.
-            let _ = tell.send(Answer { outcome: Outcome::Applied, period: self.state().period, rejected_command: None });
+            let _ =
+                tell.send(Answer { outcome: Outcome::Applied, period: self.state().period, rejected_command: None });
         } else {
             // In time: the pump looks for the call of an outcome behind this lock too.
             let parts = parts.iter().map(|(target, _)| (*target, None)).collect();
@@ -210,10 +211,7 @@ fn with_abstractions(machine: &Description, targets: &[Box<dyn FrontTarget>]) ->
 /// The machine as clients are told of it: `machine`'s targets followed by the abstractions
 /// `targets`, and the groups the machine and the abstractions state for themselves. It takes a
 /// description alone, so it also serves where no machine runs.
-pub fn described(
-    machine: &Description,
-    targets: &[Box<dyn FrontTarget>],
-) -> Result<DescribedMachine, StartError> {
+pub fn described(machine: &Description, targets: &[Box<dyn FrontTarget>]) -> Result<DescribedMachine, StartError> {
     let description = Arc::new(with_abstractions(machine, targets)?);
     let of_the_cycle = |target: &TargetInfo| {
         let own = bus_target::ALL.contains(&target.name.as_str());
@@ -231,11 +229,7 @@ pub fn described(
 /// of its own, and its clients' calls and follows end when the pump does. `targets` are the
 /// machine's abstractions; they follow the machine's own targets in the description clients
 /// get, which shows what each is made of as its parts.
-pub fn start(
-    port: Port,
-    targets: Vec<Box<dyn FrontTarget>>,
-    limits: ClientLimits,
-) -> Result<Clients, StartError> {
+pub fn start(port: Port, targets: Vec<Box<dyn FrontTarget>>, limits: ClientLimits) -> Result<Clients, StartError> {
     let Port { description, commands, updates, mailbox } = port;
     let described = described(&description, &targets)?;
     let shared = Arc::new(Shared {

@@ -10,9 +10,8 @@ use crate::{simulated_ring, wiring};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_machine_file::Machine;
 use ethercat_port::{
-    bus_target, State,
-    Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, SdoReply,
-    TargetId, TargetKind, Value,
+    Command, CommandId, Commands, Description, Event, Origin, Outcome, Port, Reason, SdoReply, State, TargetId,
+    TargetKind, Value, bus_target,
 };
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig, SimBus, SimHandle, start};
 use std::collections::HashMap;
@@ -53,10 +52,7 @@ impl Arguments {
         Arguments::read(std::env::args().skip(1), own)
     }
 
-    pub fn read(
-        arguments: impl IntoIterator<Item = String>,
-        own: &[&str],
-    ) -> Result<Arguments, String> {
+    pub fn read(arguments: impl IntoIterator<Item = String>, own: &[&str]) -> Result<Arguments, String> {
         let (mut machine, mut ring, mut priority) = (None, None, None);
         let mut numbers = HashMap::new();
         let mut arguments = arguments.into_iter();
@@ -177,12 +173,7 @@ pub fn run(
     closing: &[(&str, bool)],
 ) -> Result<(), Box<dyn Error>> {
     let (port, cycle, sim) = start_machine(arguments, machine, config)?;
-    let Port {
-        description,
-        commands,
-        mut updates,
-        mailbox,
-    } = port;
+    let Port { description, commands, mut updates, mailbox } = port;
     println!("{LINES}");
 
     end_on_signals();
@@ -196,15 +187,8 @@ pub fn run(
     });
 
     let name = |target: TargetId| description.targets[usize::from(target)].name.as_str();
-    let watched: Vec<TargetId> = watch
-        .iter()
-        .filter_map(|name| description.target(name))
-        .collect();
-    let mut sender = Sender {
-        commands,
-        sent: HashMap::new(),
-        next_id: 0,
-    };
+    let watched: Vec<TargetId> = watch.iter().filter_map(|name| description.target(name)).collect();
+    let mut sender = Sender { commands, sent: HashMap::new(), next_id: 0 };
     // The cycle of the last change printed, to show how many cycles lie between two of them.
     let mut last_change: Option<u64> = None;
     // Counts down once the demonstration was asked to end.
@@ -230,24 +214,12 @@ pub fn run(
         }
         for event in update.events {
             match event {
-                Event::Outcome {
-                    id,
-                    outcome,
-                    period,
-                    ..
-                } => {
+                Event::Outcome { id, outcome, period, .. } => {
                     let text = sender.sent.remove(&id).unwrap_or_default();
                     println!("cycle {period}: {text}: {}", told(&description, outcome));
                 }
-                Event::Changed {
-                    target,
-                    value,
-                    period,
-                    ..
-                } if watched.contains(&target) => {
-                    let since = last_change.map_or(String::new(), |last| {
-                        format!(" (+{})", period - last)
-                    });
+                Event::Changed { target, value, period, .. } if watched.contains(&target) => {
+                    let since = last_change.map_or(String::new(), |last| format!(" (+{})", period - last));
                     println!("cycle {period}{since}: {} = {}", name(target), shown(value));
                     last_change = Some(period);
                 }
@@ -285,12 +257,10 @@ pub fn run(
                         Typed::Quit => quit = true,
                         Typed::Nothing => {}
                         Typed::Unknown(problem) => println!("{problem}"),
-                        Typed::Sdo(position, index, sub) => {
-                            match mailbox.sdo_read(position, index, sub) {
-                                Ok(reply) => reads.push((text.to_owned(), reply, period)),
-                                Err(refused) => println!("{text}: {refused}"),
-                            }
-                        }
+                        Typed::Sdo(position, index, sub) => match mailbox.sdo_read(position, index, sub) {
+                            Ok(reply) => reads.push((text.to_owned(), reply, period)),
+                            Err(refused) => println!("{text}: {refused}"),
+                        },
                         Typed::Level(target, level) => {
                             let field = sim.as_ref().filter(|_| wired_input(&description, target));
                             match (field, wiring(machine, name(target))) {
@@ -374,11 +344,7 @@ struct Sender {
 impl Sender {
     fn send(&mut self, text: &str, target: TargetId, level: bool) {
         self.next_id += 1;
-        let command = Command {
-            id: self.next_id,
-            target,
-            value: Value::Digital(level),
-        };
+        let command = Command { id: self.next_id, target, value: Value::Digital(level) };
         match self.commands.submit(command) {
             Ok(()) => drop(self.sent.insert(self.next_id, text.to_owned())),
             Err(full) => println!("{text}: {full}"),
@@ -398,10 +364,7 @@ fn set_field_input(sim: &SimHandle, position: u16, channel: u8, level: bool) {
 
 /// The machine as the port describes it.
 fn describe(description: &Description) {
-    println!(
-        "machine {}, period {:?}",
-        description.machine, description.period
-    );
+    println!("machine {}, period {:?}", description.machine, description.period);
     for target in &description.targets {
         let place = match target.device {
             Some(position) => format!("ring position {position}"),

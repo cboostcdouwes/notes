@@ -19,10 +19,7 @@ const PROFILE_PART: ProfileSensor = ProfileSensor {
     input: Input::Pdi48Msdc48_1,
     output: None,
     uncertainty: false,
-    units: &[MeasurementUnit {
-        name: "mm",
-        power_from_device_unit: 3,
-    }],
+    units: &[MeasurementUnit { name: "mm", power_from_device_unit: 3 }],
 };
 
 /// The two bits of output process data the sensor declares, which are no structure of the
@@ -36,11 +33,7 @@ const QUALITY_SHIFT: u32 = 2;
 const QUALITY_BITS: u8 = 0b11;
 
 /// The sensor's own grade of its distance: 0 insufficient, 1 acceptable, 2 good, 3 excellent.
-const QUALITY: Signal = Signal {
-    name: "quality",
-    kind: SignalKind::Number,
-    unit: None,
-};
+const QUALITY: Signal = Signal { name: "quality", kind: SignalKind::Number, unit: None };
 
 /// The model `ILR1040`: the profile's signals, the distance first, then the quality.
 pub struct Ilr1040;
@@ -51,10 +44,7 @@ impl IoLinkSensor for Ilr1040 {
     }
 
     fn settings(&self) -> PortSettings {
-        PortSettings {
-            pd_out_length: PD_OUT_LENGTH,
-            ..PROFILE_PART.settings()
-        }
+        PortSettings { pd_out_length: PD_OUT_LENGTH, ..PROFILE_PART.settings() }
     }
 
     fn signals(&self) -> Vec<Signal> {

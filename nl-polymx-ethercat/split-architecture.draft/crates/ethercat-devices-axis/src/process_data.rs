@@ -105,7 +105,10 @@ fn map_pdo(bus: &mut dyn Startup, first: u16, axis: u16, entries: &[Entry], need
         match write(bus, pdo, taken as u8 + 1, entry) {
             Ok(()) => taken += 1,
             Err(error) if taken >= needed => {
-                bus.log(Level::WARN, format_args!("{error}; the drive runs without what it reports in {object:#06x} and after it"));
+                bus.log(
+                    Level::WARN,
+                    format_args!("{error}; the drive runs without what it reports in {object:#06x} and after it"),
+                );
                 break;
             }
             Err(error) => return Err(error),

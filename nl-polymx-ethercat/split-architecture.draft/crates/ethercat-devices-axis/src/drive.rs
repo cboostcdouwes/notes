@@ -69,7 +69,9 @@ impl Setup {
             setting(0x6099, 1, speed(homing.switch_speed), "homing speed to the switch").or(homing_speeds),
         ];
         let zero_speed = homing.zero_speed.map(speed);
-        settings.extend(zero_speed.map(|speed| setting(0x6099, 2, speed, "homing speed to the reference").or(homing_speeds)));
+        settings.extend(
+            zero_speed.map(|speed| setting(0x6099, 2, speed, "homing speed to the reference").or(homing_speeds)),
+        );
         let acceleration = homing.acceleration.map(|acceleration| acceleration / model.acceleration_step);
         settings.extend(acceleration.map(|value| setting(0x609A, 0, value, "homing acceleration")));
         if let Some((min, max)) = travel {
@@ -96,7 +98,11 @@ impl Slot {
     /// zero would latch a setpoint the drive can never reach, accelerations from the lowest its
     /// objects take, and what its fault codes mean. The highest of each is the machine's to
     /// state: a highest declared here would stand in for one the machine left out.
-    pub fn declare<W>(binder: &mut Binder<W>, signal: Signal<W>, model: &'static Model) -> Result<(Slot, Local), String> {
+    pub fn declare<W>(
+        binder: &mut Binder<W>,
+        signal: Signal<W>,
+        model: &'static Model,
+    ) -> Result<(Slot, Local), String> {
         let target = binder.output(signal, Value::Axis(AxisReading::INITIAL.state))?;
         let from = |min: u32| Limits { min: Some(min.into()), max: None };
         binder.limit(target, Quantity::Speed, from(1));

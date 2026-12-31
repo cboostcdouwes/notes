@@ -13,8 +13,7 @@ use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
 use ethercat_machine_file::Families;
 use ethercat_port::{Limits, Quantity};
 use ethercat_realtime::{
-    AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal, SimBus, SimDevice,
-    functions,
+    AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal, SimBus, SimDevice, functions,
 };
 use ethercat_testkit::{ring, wait_until_in_control};
 use http_body_util::BodyExt;
@@ -70,7 +69,8 @@ impl Bench {
         let server = listener.local_addr().unwrap();
         let machine = Machine::at(&server.to_string()).unwrap();
         let (stop, stopped) = oneshot::channel();
-        let serving = tokio::spawn(serve(clients, service, ExtraServices::default(), listener, async { drop(stopped.await) }));
+        let serving =
+            tokio::spawn(serve(clients, service, ExtraServices::default(), listener, async { drop(stopped.await) }));
         Bench { panel: panel(machine.clone(), options), machine, server, stop, serving, cycle }
     }
 
@@ -509,7 +509,10 @@ async fn a_page_is_told_a_target_no_more_often_than_it_asked() {
 
     let (window, at_most_every) = (Duration::from_millis(900), Duration::from_millis(400));
     let asked = json!({ "page": page, "at_most_every_ms": at_most_every.as_millis() as u64 });
-    assert_eq!(bench.post("/api/rate", asked.clone()).await, (StatusCode::OK, json!({ "at_most_every_ms": asked["at_most_every_ms"] })));
+    assert_eq!(
+        bench.post("/api/rate", asked.clone()).await,
+        (StatusCode::OK, json!({ "at_most_every_ms": asked["at_most_every_ms"] }))
+    );
     // What was under way at the old rate is told first.
     told_within(&mut events, LONE, Duration::from_millis(100)).await;
     let told = told_within(&mut events, LONE, window).await;
@@ -527,7 +530,8 @@ async fn a_rate_outside_what_a_page_may_ask_for_is_refused() {
     let mut events = bench.events().await;
     let page = events.next_named("page").await["page"].clone();
     for at_most_every_ms in [0, slowest + 1] {
-        let (status, answer) = bench.post("/api/rate", json!({ "page": page, "at_most_every_ms": at_most_every_ms })).await;
+        let (status, answer) =
+            bench.post("/api/rate", json!({ "page": page, "at_most_every_ms": at_most_every_ms })).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{at_most_every_ms}");
         assert_eq!(answer["outcome"], "failed");
     }
@@ -622,7 +626,11 @@ async fn the_pages_files_name_no_other_computer_to_fetch_from() {
             // An address has a scheme before the slashes or starts a quoted value with them;
             // the name of the SVG namespace is an address nothing fetches.
             let is_address = before.ends_with(':') || before.ends_with(['"', '\'', '(']);
-            assert!(!is_address || after.starts_with("www.w3.org/"), "{path} names an address at {}", &text[at..at + 40]);
+            assert!(
+                !is_address || after.starts_with("www.w3.org/"),
+                "{path} names an address at {}",
+                &text[at..at + 40]
+            );
         }
     }
     bench.end().await;
@@ -653,7 +661,9 @@ async fn without_a_drawing_the_description_says_so_and_there_is_none_to_fetch() 
 
 #[tokio::test]
 async fn a_target_the_drawing_names_and_the_machine_lacks_is_reported() {
-    let svg = format!(r#"<svg><circle data-target="{LONE}"/><rect data-target="Nowhere"/><rect data-target="{LEFT}"/></svg>"#);
+    let svg = format!(
+        r#"<svg><circle data-target="{LONE}"/><rect data-target="Nowhere"/><rect data-target="{LEFT}"/></svg>"#
+    );
     let bench = Bench::lamps(drawing(&svg));
     assert_eq!(bench.description().await["schematic_lacks"], json!(["Nowhere"]));
     bench.end().await;

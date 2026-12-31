@@ -10,8 +10,7 @@
 //! manager's image is every assigned PDO's bits, padding included, rounded up to whole bytes.
 
 use crate::ek1960::{
-    BUS_NAME, Ek1960Config, Ek1960Factory, RX_PDO_ASSIGNMENT, STANDARD_INPUTS, STANDARD_OUTPUTS,
-    TX_PDO_ASSIGNMENT,
+    BUS_NAME, Ek1960Config, Ek1960Factory, RX_PDO_ASSIGNMENT, STANDARD_INPUTS, STANDARD_OUTPUTS, TX_PDO_ASSIGNMENT,
 };
 use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
 use std::time::Duration;
@@ -50,22 +49,12 @@ impl SimEk1960 {
     /// 40 bits of standard outputs (0xF688), seven blocks' state and diagnosis at subindexes
     /// 0F-15, two device status bytes; 8 bits of standard inputs (0xF788), then 16 of padding.
     pub fn new() -> SimEk1960 {
-        let blocks: Vec<u32> = (0x0F..=0x15)
-            .flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8])
-            .collect();
-        let mut sim = SimEk1960 {
-            tx: Vec::new(),
-            rx: Vec::new(),
-            values: Vec::new(),
-            received: Vec::new(),
-            sdo_reads: 0,
-        };
+        let blocks: Vec<u32> =
+            (0x0F..=0x15).flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8]).collect();
+        let mut sim =
+            SimEk1960 { tx: Vec::new(), rx: Vec::new(), values: Vec::new(), received: Vec::new(), sdo_reads: 0 };
         sim.set_mapping(
-            &[
-                (0x1BF0, &[0xF688_0028]),
-                (0x1BF1, &blocks),
-                (0x1BFF, &[0xF100_0108, 0xF100_0208]),
-            ],
+            &[(0x1BF0, &[0xF688_0028]), (0x1BF1, &blocks), (0x1BFF, &[0xF100_0108, 0xF100_0208])],
             &[(0x17F0, &[0xF788_0008]), (0x17FF, &[0x0000_0010])],
         );
         sim
@@ -83,21 +72,14 @@ impl SimEk1960 {
 
     /// What the logic reports in input entry `index:subindex` from the next exchange on.
     pub fn set_entry(&mut self, index: u16, subindex: u8, value: u64) {
-        match self
-            .values
-            .iter_mut()
-            .find(|(i, s, _)| (*i, *s) == (index, subindex))
-        {
+        match self.values.iter_mut().find(|(i, s, _)| (*i, *s) == (index, subindex)) {
             Some(slot) => slot.2 = value,
             None => self.values.push((index, subindex, value)),
         }
     }
 
     fn entry(&self, index: u16, subindex: u8) -> u64 {
-        self.values
-            .iter()
-            .find(|(i, s, _)| (*i, *s) == (index, subindex))
-            .map_or(0, |(_, _, value)| *value)
+        self.values.iter().find(|(i, s, _)| (*i, *s) == (index, subindex)).map_or(0, |(_, _, value)| *value)
     }
 
     /// One of the logic's standard outputs, the server's input `channel`.
@@ -142,21 +124,12 @@ impl SimEk1960 {
 
 /// Bytes the sync manager carries for `pdos`.
 fn bytes(pdos: &[Pdo]) -> usize {
-    pdos.iter()
-        .flat_map(|(_, entries)| entries)
-        .map(|raw| (raw & 0xFF) as usize)
-        .sum::<usize>()
-        .div_ceil(8)
+    pdos.iter().flat_map(|(_, entries)| entries).map(|raw| (raw & 0xFF) as usize).sum::<usize>().div_ceil(8)
 }
 
 impl SimDevice for SimEk1960 {
     fn identity(&self) -> Identity {
-        Identity {
-            name: BUS_NAME.to_owned(),
-            vendor: BECKHOFF,
-            product: 0,
-            revision: 0,
-        }
+        Identity { name: BUS_NAME.to_owned(), vendor: BECKHOFF, product: 0, revision: 0 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -173,19 +146,17 @@ impl SimDevice for SimEk1960 {
         if let Some(pdos) = assigned {
             return match sub {
                 0 => Ok(vec![pdos.len() as u8]),
-                slot => pdos
-                    .get(usize::from(slot) - 1)
-                    .map(|(pdo, _)| pdo.to_le_bytes().to_vec())
-                    .ok_or(ABORT_NO_SUBINDEX),
+                slot => {
+                    pdos.get(usize::from(slot) - 1).map(|(pdo, _)| pdo.to_le_bytes().to_vec()).ok_or(ABORT_NO_SUBINDEX)
+                }
             };
         }
         if let Some((_, entries)) = self.pdo(index) {
             return match sub {
                 0 => Ok(vec![entries.len() as u8]),
-                entry => entries
-                    .get(usize::from(entry) - 1)
-                    .map(|raw| raw.to_le_bytes().to_vec())
-                    .ok_or(ABORT_NO_SUBINDEX),
+                entry => {
+                    entries.get(usize::from(entry) - 1).map(|raw| raw.to_le_bytes().to_vec()).ok_or(ABORT_NO_SUBINDEX)
+                }
             };
         }
         match (index, sub) {

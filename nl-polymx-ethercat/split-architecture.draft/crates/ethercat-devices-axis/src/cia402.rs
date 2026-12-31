@@ -230,10 +230,7 @@ mod tests {
     fn the_statuswords_read_off_the_bench_unit_decode_to_their_states() {
         // Axis 1 was in an encoder fault (E00) and axis 2 idle when scanned, 2026-11-04.
         assert_eq!(DriveState::from_statusword(0x0018), Some(DriveState::Fault));
-        assert_eq!(
-            DriveState::from_statusword(0x0031),
-            Some(DriveState::ReadyToSwitchOn)
-        );
+        assert_eq!(DriveState::from_statusword(0x0031), Some(DriveState::ReadyToSwitchOn));
     }
 
     #[test]
@@ -250,11 +247,7 @@ mod tests {
         ];
         for (statusword, state) in cases {
             // Bits 7 and up (warning, remote, target reached, ...) are not state bits.
-            assert_eq!(
-                DriveState::from_statusword(statusword | 0xFF90),
-                Some(state),
-                "{statusword:#06x}"
-            );
+            assert_eq!(DriveState::from_statusword(statusword | 0xFF90), Some(state), "{statusword:#06x}");
         }
         assert_eq!(DriveState::from_statusword(0x0001), None);
     }

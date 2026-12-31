@@ -136,9 +136,7 @@ impl Kind {
                 let bits = u32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]);
                 let value = f32::from_bits(bits);
                 return match bits {
-                    _ if value.abs() <= FLOAT_LIMIT => {
-                        Sent::Measured(times_ten_to_the(to_unit.into(), value.into()))
-                    }
+                    _ if value.abs() <= FLOAT_LIMIT => Sent::Measured(times_ten_to_the(to_unit.into(), value.into())),
                     FLOAT_BELOW_RANGE_FIRST..=FLOAT_BELOW_RANGE_LAST => Sent::BelowRange,
                     FLOAT_ABOVE_RANGE_FIRST..=FLOAT_ABOVE_RANGE_LAST => Sent::AboveRange,
                     _ => Sent::Nothing,
@@ -203,20 +201,12 @@ impl Shape {
 
     /// The bit offset of a channel's switching signal.
     fn switch_bit(&self, channel: usize, switch: usize) -> usize {
-        if self.shared_flags() {
-            channel * self.switching + switch
-        } else {
-            self.base(channel) + switch
-        }
+        if self.shared_flags() { channel * self.switching + switch } else { self.base(channel) + switch }
     }
 
     /// The bit offset of a channel's option bit: after the switching signals.
     fn option_bit(&self, channel: usize) -> usize {
-        if self.shared_flags() {
-            self.channels * self.switching + channel
-        } else {
-            self.base(channel) + self.switching
-        }
+        if self.shared_flags() { self.channels * self.switching + channel } else { self.base(channel) + self.switching }
     }
 }
 
@@ -245,11 +235,7 @@ impl Input {
             Input::Pdi112Msdcf3 => (3, Some(Kind::Float32), 2),
             Input::Pdi144Msdcf4 => (4, Some(Kind::Float32), 2),
         };
-        Shape {
-            channels,
-            measurement,
-            switching,
-        }
+        Shape { channels, measurement, switching }
     }
 
     /// Octets of the structure.
@@ -293,22 +279,15 @@ const MEASUREMENT: &str = "MDC";
 const MEASUREMENTS: [&str; CHANNELS] = ["MDC1", "MDC2", "MDC3", "MDC4"];
 const SWITCH: &str = "SSC";
 const SWITCHES: [&str; 2] = ["SSC.1", "SSC.2"];
-const CHANNEL_SWITCHES: [[&str; 2]; CHANNELS] = [
-    ["SSC1.1", "SSC1.2"],
-    ["SSC2.1", "SSC2.2"],
-    ["SSC3.1", "SSC3.2"],
-    ["SSC4.1", "SSC4.2"],
-];
+const CHANNEL_SWITCHES: [[&str; 2]; CHANNELS] =
+    [["SSC1.1", "SSC1.2"], ["SSC2.1", "SSC2.2"], ["SSC3.1", "SSC3.2"], ["SSC4.1", "SSC4.2"]];
 const UNCERTAINTY: &str = "Uncertainty";
-const UNCERTAINTIES: [&str; CHANNELS] =
-    ["Uncertainty1", "Uncertainty2", "Uncertainty3", "Uncertainty4"];
+const UNCERTAINTIES: [&str; CHANNELS] = ["Uncertainty1", "Uncertainty2", "Uncertainty3", "Uncertainty4"];
 /// The conditions of a measurement that lies outside the sensor's range, by its side.
 const BELOW_RANGE: &str = "below_range";
-const BELOW_RANGES: [&str; CHANNELS] =
-    ["below_range_1", "below_range_2", "below_range_3", "below_range_4"];
+const BELOW_RANGES: [&str; CHANNELS] = ["below_range_1", "below_range_2", "below_range_3", "below_range_4"];
 const ABOVE_RANGE: &str = "above_range";
-const ABOVE_RANGES: [&str; CHANNELS] =
-    ["above_range_1", "above_range_2", "above_range_3", "above_range_4"];
+const ABOVE_RANGES: [&str; CHANNELS] = ["above_range_1", "above_range_2", "above_range_3", "above_range_4"];
 const CONTROL: &str = "CSC";
 const CONTROLS: [&str; 4] = ["CSC1", "CSC2", "CSC3", "CSC4"];
 
@@ -415,11 +394,7 @@ impl IoLinkSensor for ProfileSensor {
                     true => [BELOW_RANGE, ABOVE_RANGE],
                     false => [BELOW_RANGES[channel], ABOVE_RANGES[channel]],
                 };
-                signals.extend(sides.map(|name| Signal {
-                    name,
-                    kind: SignalKind::Condition,
-                    unit: None,
-                }));
+                signals.extend(sides.map(|name| Signal { name, kind: SignalKind::Condition, unit: None }));
             }
         }
         let controls = self.controls();

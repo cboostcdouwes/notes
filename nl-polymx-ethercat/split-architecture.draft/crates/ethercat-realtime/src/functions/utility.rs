@@ -2,8 +2,7 @@
 
 use crate::{Axis, AxisReading, Config, Input, Io, Output, Refusal, SequenceIo};
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId,
-    TargetKind, Value, axis_part,
+    AxisCommand, AxisRefusal, AxisState, Limits, Quantity, Reason, TargetId, TargetKind, Value, axis_part,
 };
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -18,11 +17,9 @@ pub fn mutually_exclusive(config: &mut Config, name: &str, members: &[&str]) {
     }
     let members: Vec<Output> = members.iter().map(|member| config.output(member)).collect();
     config.on_command(name, move |io, command| {
-        let switches_member_on = command.value == Value::Digital(true)
-            && members.iter().any(|member| member.id() == command.target);
-        let another_is_on = members
-            .iter()
-            .any(|member| member.id() != command.target && io.read(*member));
+        let switches_member_on =
+            command.value == Value::Digital(true) && members.iter().any(|member| member.id() == command.target);
+        let another_is_on = members.iter().any(|member| member.id() != command.target && io.read(*member));
         if switches_member_on && another_is_on {
             return Err(Refusal("another member of this interlock is on"));
         }
@@ -50,12 +47,7 @@ impl Requirement {
 /// A guard a client holds: a client-writable virtual signal named `name`. While it is true,
 /// every command to a `refuse` target is refused. A client's write of true is refused unless
 /// every `require` entry holds, and so is a write of the level the guard already has.
-pub fn held_guard(
-    config: &mut Config,
-    name: &str,
-    require: &[(&str, bool)],
-    refuse: &[&str],
-) -> Output {
+pub fn held_guard(config: &mut Config, name: &str, require: &[(&str, bool)], refuse: &[&str]) -> Output {
     let require: Vec<(Requirement, bool)> = require
         .iter()
         .map(|(signal, level)| {
@@ -74,15 +66,9 @@ pub fn held_guard(
         if command.target == guard.id() {
             let apply = command.value == Value::Digital(true);
             if apply == applied {
-                return Err(Refusal(if apply {
-                    "already applied"
-                } else {
-                    "not applied"
-                }));
+                return Err(Refusal(if apply { "already applied" } else { "not applied" }));
             }
-            let met = require
-                .iter()
-                .all(|(requirement, level)| requirement.holds(io, *level));
+            let met = require.iter().all(|(requirement, level)| requirement.holds(io, *level));
             if apply && !met {
                 return Err(Refusal("apply condition not met"));
             }
@@ -177,8 +163,7 @@ pub fn collision_protection(
             let Some(axis) = io.read(axis) else {
                 return Err(position_not_known);
             };
-            let stands_referenced = axis.state == AxisState::Idle
-                || (axis.referenced && axis.speed == 0.0);
+            let stands_referenced = axis.state == AxisState::Idle || (axis.referenced && axis.speed == 0.0);
             return match axis.state {
                 AxisState::Moving | AxisState::Homing => Err(axis_moves),
                 _ if !stands_referenced => Err(position_not_known),
@@ -186,8 +171,8 @@ pub fn collision_protection(
                 _ => Ok(()),
             };
         }
-        let makes_the_axis_move = command.target == axis.id()
-            && matches!(command.value, Value::AxisCommand(command) if moves(command));
+        let makes_the_axis_move =
+            command.target == axis.id() && matches!(command.value, Value::AxisCommand(command) if moves(command));
         match makes_the_axis_move {
             true if io.read(lowers) => Err(told_to_lower),
             true if io.read(confirms_clear) != Some(true) => Err(not_confirmed_clear),
@@ -277,9 +262,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     };
     // What a client last wrote to each change, until the move they are for is given.
     let mut written = [[None; 2]; MOVE_PROFILE_CHANGES];
-    config.on_command(name, move |io, command| {
-        signals.on_command(io, command.target, command.value, &mut written)
-    });
+    config.on_command(name, move |io, command| signals.on_command(io, command.target, command.value, &mut written));
     config.sequence(name, async move |io| {
         loop {
             io.until(|io| io.read(signals.failed)).await;
@@ -454,9 +437,8 @@ impl MoveProfileSignals {
         // A change a client wrote and the cycle rejected still holds its old value.
         let taken = self.at.iter().zip(&self.speed).zip(written.iter()).take(armed);
         let taken = taken.flat_map(|((at, speed), written)| [at, speed].into_iter().zip(written));
-        let all_taken = taken.into_iter().all(|(signal, written)| {
-            written.is_none_or(|written| io.read(*signal) == written)
-        });
+        let all_taken =
+            taken.into_iter().all(|(signal, written)| written.is_none_or(|written| io.read(*signal) == written));
         *written = Default::default();
         let refused = match end {
             _ if !all_taken => Some("a speed change was not taken"),
@@ -504,13 +486,7 @@ pub enum FallbackTo {
 /// It has the last word over the blocks added before it, and none over a block added after it:
 /// add it last. The start does not check the fallbacks: an output whose fallback is outside its
 /// limits keeps what it has.
-pub fn fallback(
-    config: &mut Config,
-    name: &str,
-    quiet: Duration,
-    outputs: &[(&str, FallbackTo)],
-    axes: &[&str],
-) {
+pub fn fallback(config: &mut Config, name: &str, quiet: Duration, outputs: &[(&str, FallbackTo)], axes: &[&str]) {
     let quiet_periods = quiet.as_nanos().div_ceil(config.period().as_nanos().max(1));
     let quiet_periods = u32::try_from(quiet_periods).unwrap_or(u32::MAX).max(2);
 
@@ -548,10 +524,9 @@ pub fn fallback(
                 supervised.push(output.id());
                 held.push(Held::Number(output, number));
             }
-            (Some(kind), _) => config.problem(format_args!(
-                "{name}: {output} is a {} and cannot fall back to {to:?}",
-                kind.name()
-            )),
+            (Some(kind), _) => {
+                config.problem(format_args!("{name}: {output} is a {} and cannot fall back to {to:?}", kind.name()))
+            }
             (None, _) if declared.is_some() => {
                 config.problem(format_args!("{name}: {output} is read-only and has no fallback"));
             }

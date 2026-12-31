@@ -4,13 +4,10 @@
 //! axis stands and keeps what reaches it.
 
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
-use ethercat_port::{
-    AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason,
-    Value,
-};
+use ethercat_port::{AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisReading, Binder, Capabilities, Config, Device, DeviceIo, Factory,
-    Identity, Local, MoveRates, Refusal, Scale, Signal, SimDevice, TargetSetup,
+    ABORT_NO_OBJECT, AxisReading, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity, Local, MoveRates,
+    Refusal, Scale, Signal, SimDevice, TargetSetup,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroI32;
@@ -36,11 +33,7 @@ const BOTH_MOVES: &[AxisFeature] = &[AxisFeature::Positioning, AxisFeature::Rela
 
 impl MovingByItself {
     fn standing_at(stands_at: i32) -> MovingByItself {
-        MovingByItself {
-            features: BOTH_MOVES,
-            stands_at,
-            taken: Taken::default(),
-        }
+        MovingByItself { features: BOTH_MOVES, stands_at, taken: Taken::default() }
     }
 }
 
@@ -75,12 +68,8 @@ impl Device for MovingByItself {
     }
 
     fn decode(&mut self, _inputs: &[u8], io: &mut DeviceIo) {
-        let standing = AxisReading {
-            state: AxisState::Idle,
-            position: self.stands_at,
-            referenced: true,
-            ..AxisReading::INITIAL
-        };
+        let standing =
+            AxisReading { state: AxisState::Idle, position: self.stands_at, referenced: true, ..AxisReading::INITIAL };
         io.set_axis(THE_AXIS, standing);
     }
 
@@ -96,12 +85,7 @@ struct SimMovesBy;
 
 impl SimDevice for SimMovesBy {
     fn identity(&self) -> Identity {
-        Identity {
-            name: MODEL.into(),
-            vendor: 1,
-            product: 1,
-            revision: 1,
-        }
+        Identity { name: MODEL.into(), vendor: 1, product: 1, revision: 1 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
@@ -250,10 +234,7 @@ fn a_guard_sees_where_the_move_ends_and_the_axis_takes_what_the_guard_lets_throu
 
 #[test]
 fn an_axis_that_takes_no_other_move_than_by_a_distance_has_its_two_settings_to_write() {
-    let only = MovingByItself {
-        features: &[AxisFeature::RelativePositioning],
-        ..MovingByItself::standing_at(0)
-    };
+    let only = MovingByItself { features: &[AxisFeature::RelativePositioning], ..MovingByItself::standing_at(0) };
     let mut rig = started(with(&only));
     for part in [MOVE_SPEED, MOVE_ACCELERATION] {
         let setting = format!("{AXIS}.{part}");

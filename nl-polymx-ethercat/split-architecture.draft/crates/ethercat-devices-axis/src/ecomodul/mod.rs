@@ -81,16 +81,10 @@ impl EndStopCurrent {
     /// Both values must fit the drive's object.
     fn validate(&self) -> Result<(), String> {
         if self.current > 16383 {
-            return Err(format!(
-                "homing end stop current {} is outside 0..=16383",
-                self.current
-            ));
+            return Err(format!("homing end stop current {} is outside 0..=16383", self.current));
         }
         if self.time_ms > 1023 {
-            return Err(format!(
-                "homing end stop time_ms {} is outside 0..=1023",
-                self.time_ms
-            ));
+            return Err(format!("homing end stop time_ms {} is outside 0..=1023", self.time_ms));
         }
         Ok(())
     }
@@ -165,16 +159,10 @@ impl InputSwitches {
         let mut used: Vec<(u8, &str)> = Vec::new();
         for (name, _, switch) in self.assigned() {
             if !(1..=INPUTS).contains(&switch.input) {
-                return Err(format!(
-                    "{name} input {} is outside 1..={INPUTS}",
-                    switch.input
-                ));
+                return Err(format!("{name} input {} is outside 1..={INPUTS}", switch.input));
             }
             if let Some((_, other)) = used.iter().find(|(input, _)| *input == switch.input) {
-                return Err(format!(
-                    "{name} and {other} are both on input {}",
-                    switch.input
-                ));
+                return Err(format!("{name} and {other} are both on input {}", switch.input));
             }
             used.push((switch.input, name));
         }
@@ -201,9 +189,7 @@ impl InputSwitches {
             }
             _ => vec![],
         };
-        used.into_iter()
-            .find(|(_, switch)| switch.is_none())
-            .map(|(name, _)| name)
+        used.into_iter().find(|(_, switch)| switch.is_none()).map(|(name, _)| name)
     }
 }
 
@@ -495,7 +481,8 @@ mod tests {
     fn two_switches_are_on_different_inputs_that_the_drive_has() {
         let limits = |positive, negative| {
             takes(|_, wiring| {
-                wiring.inputs = InputSwitches { positive_limit: switch(positive), negative_limit: switch(negative), ..NONE };
+                wiring.inputs =
+                    InputSwitches { positive_limit: switch(positive), negative_limit: switch(negative), ..NONE };
             })
         };
         assert!(limits(1, INPUTS));
@@ -504,7 +491,8 @@ mod tests {
 
     #[test]
     fn a_value_the_drives_object_does_not_hold_is_refused() {
-        let end_stop = |current, time_ms| takes(|_, wiring| wiring.end_stop = Some(EndStopCurrent { current, time_ms }));
+        let end_stop =
+            |current, time_ms| takes(|_, wiring| wiring.end_stop = Some(EndStopCurrent { current, time_ms }));
         assert!(end_stop(16383, 1023) && !end_stop(16384, 1023) && !end_stop(16383, 1024));
         let rated = |current| takes(|_, wiring| wiring.rated_current = Some(current));
         assert!(rated(16383) && !rated(16384) && !rated(0));

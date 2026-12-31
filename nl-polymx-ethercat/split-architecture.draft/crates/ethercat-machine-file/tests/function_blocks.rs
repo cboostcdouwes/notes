@@ -31,10 +31,7 @@ fn started(text: &str) -> Rig {
 
 /// Whether the start refuses the configuration before it touches the bus.
 fn refused_at_the_start(config: Config) -> bool {
-    matches!(
-        Rig::start(config, clamp_ring(), &RealtimeConfig::default()),
-        Err(StartError::Config(_))
-    )
+    matches!(Rig::start(config, clamp_ring(), &RealtimeConfig::default()), Err(StartError::Config(_)))
 }
 
 fn refused(text: &str) -> bool {
@@ -322,8 +319,11 @@ const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number\"\nchannel = 1\
 
 #[test]
 fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
-    let limits = format!("limits.value = {{ max = {} }}
-", DIMMED - 1);
+    let limits = format!(
+        "limits.value = {{ max = {} }}
+",
+        DIMMED - 1
+    );
     let file = fallback(&format!("{{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
     let mut rig = started(&file);
     rig.step();

@@ -63,9 +63,11 @@ fn until_in_control(rig: &mut Rig) {
 fn missing(rig: &Rig) -> Vec<u16> {
     let description = &rig.port.description;
     let readings = &rig.state.as_ref().unwrap().readings;
-    let raised = description.targets.iter().zip(readings).filter(|(target, reading)| {
-        target.not_answering_device().is_some() && reading.value == ON
-    });
+    let raised = description
+        .targets
+        .iter()
+        .zip(readings)
+        .filter(|(target, reading)| target.not_answering_device().is_some() && reading.value == ON);
     raised.map(|(target, _)| target.device.unwrap()).collect()
 }
 

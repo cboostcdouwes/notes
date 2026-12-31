@@ -21,11 +21,8 @@ pub enum Step {
     Op,
 }
 
-const STEPS: [(Step, &str); 3] = [
-    (Step::MapProcessData, "map-process-data"),
-    (Step::SafeOp, "safe-op"),
-    (Step::Op, "op"),
-];
+const STEPS: [(Step, &str); 3] =
+    [(Step::MapProcessData, "map-process-data"), (Step::SafeOp, "safe-op"), (Step::Op, "op")];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
@@ -142,10 +139,7 @@ impl Call {
 
 impl Step {
     fn name(self) -> &'static str {
-        let (_, name) = STEPS
-            .iter()
-            .find(|(step, _)| *step == self)
-            .expect("every step is named");
+        let (_, name) = STEPS.iter().find(|(step, _)| *step == self).expect("every step is named");
         name
     }
 }
@@ -233,10 +227,7 @@ fn tokens(line: &str) -> Vec<&str> {
 
 fn unquote(token: &str) -> Result<String, String> {
     let malformed = || format!("{token} is not a quoted text");
-    let inner = token
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))
-        .ok_or_else(malformed)?;
+    let inner = token.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).ok_or_else(malformed)?;
     let mut text = String::new();
     let mut rest = inner;
     while let Some(character) = rest.chars().next() {
@@ -267,10 +258,7 @@ fn bytes(token: &str) -> Result<Vec<u8>, String> {
     if !token.is_ascii() || token.len() % 2 != 0 {
         return Err(malformed());
     }
-    (0..token.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&token[at..at + 2], 16).map_err(|_| malformed()))
-        .collect()
+    (0..token.len()).step_by(2).map(|at| u8::from_str_radix(&token[at..at + 2], 16).map_err(|_| malformed())).collect()
 }
 
 /// A number written as `0x` and hex digits.
@@ -343,17 +331,9 @@ impl FromStr for Record {
         };
         let position = match *position {
             "-" => None,
-            position => Some(
-                position
-                    .parse()
-                    .map_err(|_| format!("{position} is not a ring position"))?,
-            ),
+            position => Some(position.parse().map_err(|_| format!("{position} is not a ring position"))?),
         };
-        let number = |token: &str| {
-            token
-                .parse::<usize>()
-                .map_err(|_| format!("{token} is not a number of bytes"))
-        };
+        let number = |token: &str| token.parse::<usize>().map_err(|_| format!("{token} is not a number of bytes"));
         let call = match (*name, arguments, answer) {
             ("discover", [], answer) => Call::Discover(parse_bus_answer(answer)?),
             ("identity", [], [name, vendor, product, revision]) => Call::Identity(Identity {
@@ -378,18 +358,11 @@ impl FromStr for Record {
                     [] => Ok(()),
                     _ => Err("a write answers with nothing after ok".into()),
                 })?;
-                Call::SdoWrite {
-                    index,
-                    sub,
-                    data: bytes(data)?,
-                    result,
-                }
+                Call::SdoWrite { index, sub, data: bytes(data)?, result }
             }
-            ("register-write", [address, data], answer) => Call::RegisterWrite {
-                address: hex(address)?,
-                data: bytes(data)?,
-                result: parse_bus_answer(answer)?,
-            },
+            ("register-write", [address, data], answer) => {
+                Call::RegisterWrite { address: hex(address)?, data: bytes(data)?, result: parse_bus_answer(answer)? }
+            }
             ("image-sizes", [], [inputs, outputs]) => Call::ImageSizes {
                 inputs: number(labelled(inputs, "in")?)?,
                 outputs: number(labelled(outputs, "out")?)?,
@@ -408,10 +381,7 @@ impl FromStr for Record {
                 let (step, _) = *step.ok_or_else(|| format!("{name}: no such call"))?;
                 match answer {
                     ["refused"] => Call::Refused(step),
-                    answer => Call::Step {
-                        step,
-                        result: parse_bus_answer(answer)?,
-                    },
+                    answer => Call::Step { step, result: parse_bus_answer(answer)? },
                 }
             }
             (name, ..) => return Err(format!("{name}: no such call with these arguments")),
@@ -430,18 +400,14 @@ impl Trace {
     /// What the device at `position` called itself in the discovery.
     pub fn device(&self, position: u16) -> Option<&str> {
         self.records.iter().find_map(|record| match &record.call {
-            Call::Identity(identity) if record.position == Some(position) => {
-                Some(identity.name.as_str())
-            }
+            Call::Identity(identity) if record.position == Some(position) => Some(identity.name.as_str()),
             _ => None,
         })
     }
 
     /// Whether the recorder ended the start that was recorded.
     pub fn refused(&self) -> bool {
-        self.records
-            .iter()
-            .any(|record| matches!(record.call, Call::Refused(_)))
+        self.records.iter().any(|record| matches!(record.call, Call::Refused(_)))
     }
 
     /// How many exchanges were recorded.
@@ -453,9 +419,7 @@ impl Trace {
 
 impl Display for Trace {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.records
-            .iter()
-            .try_for_each(|record| writeln!(f, "{record}"))
+        self.records.iter().try_for_each(|record| writeln!(f, "{record}"))
     }
 }
 
@@ -479,15 +443,11 @@ impl FromStr for Trace {
     type Err = ParseError;
 
     fn from_str(text: &str) -> Result<Trace, ParseError> {
-        let records = text.lines().enumerate().map(|(number, line)| {
-            line.parse().map_err(|problem| ParseError {
-                line: number + 1,
-                problem,
-            })
-        });
-        Ok(Trace {
-            records: records.collect::<Result<_, _>>()?,
-        })
+        let records = text
+            .lines()
+            .enumerate()
+            .map(|(number, line)| line.parse().map_err(|problem| ParseError { line: number + 1, problem }));
+        Ok(Trace { records: records.collect::<Result<_, _>>()? })
     }
 }
 
@@ -524,13 +484,7 @@ mod tests {
                     revision: u32::MAX,
                 }),
             ),
-            record(
-                Some(3),
-                Call::ImageSizes {
-                    inputs: 19,
-                    outputs: 0,
-                },
-            ),
+            record(Some(3), Call::ImageSizes { inputs: 19, outputs: 0 }),
             record(None, Call::Exchange(Ok(()))),
             record(None, Call::Exchange(Err(ExchangeError::NoResponse))),
             record(None, Call::Exchange(Err(ExchangeError::Incomplete))),
@@ -542,43 +496,16 @@ mod tests {
             let (index, sub) = (0x1c12, 0x0a);
             let written = result.clone().map(drop);
             records.extend([
-                record(
-                    Some(7),
-                    Call::SdoRead {
-                        index,
-                        sub,
-                        result: result.clone(),
-                    },
-                ),
+                record(Some(7), Call::SdoRead { index, sub, result: result.clone() }),
                 record(Some(7), Call::MailboxSdoRead { index, sub, result }),
-                record(
-                    Some(7),
-                    Call::SdoWrite {
-                        index,
-                        sub,
-                        data: vec![1, 2],
-                        result: written,
-                    },
-                ),
+                record(Some(7), Call::SdoWrite { index, sub, data: vec![1, 2], result: written }),
             ]);
         }
         for result in [Ok(()), Err(bus_error())] {
-            records.push(record(
-                Some(12),
-                Call::RegisterWrite {
-                    address: 0x0816,
-                    data: vec![1],
-                    result: result.clone(),
-                },
-            ));
+            records
+                .push(record(Some(12), Call::RegisterWrite { address: 0x0816, data: vec![1], result: result.clone() }));
             for (step, _) in STEPS {
-                records.push(record(
-                    None,
-                    Call::Step {
-                        step,
-                        result: result.clone(),
-                    },
-                ));
+                records.push(record(None, Call::Step { step, result: result.clone() }));
                 records.push(record(None, Call::Refused(step)));
             }
         }

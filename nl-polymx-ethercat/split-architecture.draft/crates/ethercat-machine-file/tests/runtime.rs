@@ -72,16 +72,9 @@ fn a_stalled_reader_doesnt_stall_the_cycle() {
     let (mut port, cycle, sim) = started();
     port.updates.wait().unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    assert!(
-        sim.exchanges() >= 80,
-        "only {} exchanges while the reader slept",
-        sim.exchanges()
-    );
+    assert!(sim.exchanges() >= 80, "only {} exchanges while the reader slept", sim.exchanges());
     let period = port.updates.wait().unwrap().state.period;
-    assert!(
-        period >= 80,
-        "the reader gets the latest period, not the next one: {period}"
-    );
+    assert!(period >= 80, "the reader gets the latest period, not the next one: {period}");
     cycle.stop();
     cycle.join();
 }
@@ -89,23 +82,12 @@ fn a_stalled_reader_doesnt_stall_the_cycle() {
 #[test]
 fn the_mailbox_reads_sdos_outside_the_cycle() {
     let (port, cycle, _sim) = started();
-    let product = port
-        .mailbox
-        .sdo_read(2, 0x1018, 2)
-        .unwrap()
-        .recv()
-        .unwrap()
-        .unwrap();
+    let product = port.mailbox.sdo_read(2, 0x1018, 2).unwrap().recv().unwrap().unwrap();
     let model = ethercat_devices_beckhoff::SimTerminal::new("EL2008").identity().product;
     assert_eq!(product, model.to_le_bytes());
     let missing = port.mailbox.sdo_read(2, 0x6000, 1).unwrap().recv().unwrap();
     assert_eq!(missing, Err(MailboxError::Abort(ABORT_NO_OBJECT)));
-    let nowhere = port
-        .mailbox
-        .sdo_read(42, 0x1018, 2)
-        .unwrap()
-        .recv()
-        .unwrap();
+    let nowhere = port.mailbox.sdo_read(42, 0x1018, 2).unwrap().recv().unwrap();
     assert_eq!(nowhere, Err(MailboxError::NoSuchDevice));
     cycle.stop();
     cycle.join();
@@ -194,11 +176,7 @@ fn a_slow_mailbox_request_doesnt_delay_a_period() {
     while reply.try_recv().is_err() {
         during = port.updates.wait().unwrap().state.period;
     }
-    assert!(
-        during - before >= 100,
-        "only {} periods during a 150 ms mailbox request",
-        during - before
-    );
+    assert!(during - before >= 100, "only {} periods during a 150 ms mailbox request", during - before);
     cycle.stop();
     cycle.join();
 }
@@ -261,16 +239,10 @@ fn a_cycle_that_is_stopped_while_the_ring_is_set_up_ends_all_the_same() {
 fn a_realtime_setup_the_os_refuses_fails_the_start() {
     let config = clamp();
     let (bus, _sim) = SimBus::with_ring(clamp_ring(), config.period());
-    let realtime = RealtimeConfig {
-        priority: Some(1000),
-        ..RealtimeConfig::default()
-    };
+    let realtime = RealtimeConfig { priority: Some(1000), ..RealtimeConfig::default() };
     let result = start(config, bus, realtime);
     if cfg!(target_os = "linux") {
-        assert!(
-            matches!(result, Err(StartError::Realtime(_))),
-            "priority 1000 is outside SCHED_FIFO's range"
-        );
+        assert!(matches!(result, Err(StartError::Realtime(_))), "priority 1000 is outside SCHED_FIFO's range");
     }
 }
 

@@ -170,12 +170,7 @@ impl SimBus {
             sdo_writes: Vec::new(),
         };
         let world = Arc::new(Mutex::new(world));
-        (
-            SimBus {
-                world: world.clone(),
-            },
-            SimHandle { world },
-        )
+        (SimBus { world: world.clone() }, SimHandle { world })
     }
 }
 
@@ -215,9 +210,7 @@ impl World {
 }
 
 fn lock(world: &Mutex<World>) -> MutexGuard<'_, World> {
-    world
-        .lock()
-        .expect("a thread panicked while holding the simulated world")
+    world.lock().expect("a thread panicked while holding the simulated world")
 }
 
 impl Bus for SimBus {
@@ -254,13 +247,7 @@ impl Bus for SimBus {
         lock(&self.world).device(position)?.sdo_read(index, sub).map_err(MailboxError::Abort)
     }
 
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError> {
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
         let world = &mut *lock(&self.world);
         let device = world.device(position)?;
         let result = device.sdo_write(index, sub, data).map_err(MailboxError::Abort);
@@ -268,12 +255,7 @@ impl Bus for SimBus {
         result
     }
 
-    fn register_write(
-        &mut self,
-        position: u16,
-        address: u16,
-        data: &[u8],
-    ) -> Result<(), BusError> {
+    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError> {
         lock(&self.world)
             .device(position)
             .map_err(|error| BusError(format!("position {position}: {error}")))?
@@ -304,10 +286,7 @@ impl Bus for SimBus {
                 continue;
             }
             device.enter_safe_op().map_err(|why| {
-                BusError(format!(
-                    "position {position} ({}) refused SAFE-OP: {why}",
-                    device.identity().name
-                ))
+                BusError(format!("position {position} ({}) refused SAFE-OP: {why}", device.identity().name))
             })?;
         }
         Ok(())
@@ -352,11 +331,7 @@ impl Bus for SimBus {
                 device.without_a_frame(world.period);
                 continue;
             }
-            device.exchange(
-                &world.outputs[position],
-                &mut world.inputs[position],
-                world.period,
-            );
+            device.exchange(&world.outputs[position], &mut world.inputs[position], world.period);
             world.exchanged[position].copy_from_slice(&world.outputs[position]);
             let image_sizes = (world.inputs[position].len(), world.outputs[position].len());
             working_counter += expected_working_counter([image_sizes]);
@@ -380,9 +355,7 @@ impl Bus for SimBus {
     }
 
     fn mailbox(&self) -> SimMailbox {
-        SimMailbox {
-            world: self.world.clone(),
-        }
+        SimMailbox { world: self.world.clone() }
     }
 }
 
@@ -399,23 +372,14 @@ impl BusMailbox for SimMailbox {
         let (reply, delay) = {
             let world = &mut *lock(&self.world);
             let device = world.device(position)?;
-            (
-                device.sdo_read(index, sub).map_err(MailboxError::Abort),
-                world.mailbox_delay,
-            )
+            (device.sdo_read(index, sub).map_err(MailboxError::Abort), world.mailbox_delay)
         };
         // A slow device answers late, without holding the world the cycle needs.
         std::thread::sleep(delay);
         reply
     }
 
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError> {
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
         let (reply, delay) = {
             let world = &mut *lock(&self.world);
             let device = world.device(position)?;
@@ -454,9 +418,7 @@ impl SimHandle {
     pub fn with_device<D: SimDevice, R>(&self, position: u16, f: impl FnOnce(&mut D) -> R) -> R {
         let world = &mut *lock(&self.world);
         let device: &mut dyn Any = world.devices[usize::from(position)].as_mut();
-        f(device
-            .downcast_mut::<D>()
-            .expect("the simulated device at this position is another type"))
+        f(device.downcast_mut::<D>().expect("the simulated device at this position is another type"))
     }
 
     /// The outputs the device at `position` received in the last exchange.

@@ -35,10 +35,7 @@ struct Timing {
 }
 
 /// Where the command line gives none.
-const TIMING: Timing = Timing {
-    delay: 500,
-    blast: 100,
-};
+const TIMING: Timing = Timing { delay: 500, blast: 100 };
 
 /// Adds the sorter to the machine. An item that passes while an earlier one is being ejected
 /// is not seen.
@@ -92,10 +89,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         Some(cycles) => u32::try_from(cycles).map_err(|_| format!("{option} is too large")),
         None => Ok(default),
     };
-    let timing = Timing {
-        delay: cycles("--delay", TIMING.delay)?,
-        blast: cycles("--blast", TIMING.blast)?,
-    };
+    let timing = Timing { delay: cycles("--delay", TIMING.delay)?, blast: cycles("--blast", TIMING.blast)? };
 
     let machine = Machine::load(&arguments.machine)?;
     let mut config = machine.config(&families());
@@ -134,8 +128,7 @@ mod tests {
     /// Sets what the field wiring presents to the sensor's input.
     fn set_sensor(rig: &Rig, level: bool) {
         let (position, channel) = wiring(&machine(MACHINE), SENSOR).unwrap();
-        rig.sim
-            .with_device::<SimTerminal, _>(position, |terminal| terminal.set_input(channel, level));
+        rig.sim.with_device::<SimTerminal, _>(position, |terminal| terminal.set_input(channel, level));
     }
 
     /// Lets an item pass the sensor. Returns the cycle that saw it gone.

@@ -29,11 +29,7 @@ where
 pub enum NotSimulated {
     /// No family offers a simulated device for the model the file declares there.
     #[error("position {position} ({model}) has no simulated device: {why}")]
-    NoneOffered {
-        position: u16,
-        model: String,
-        why: String,
-    },
+    NoneOffered { position: u16, model: String, why: String },
     /// The file leaves the position out (`allow_undeclared_devices`), so no model is known.
     #[error("position {position} has no simulated device: the file leaves the position out")]
     LeftOutOfTheFile { position: u16 },
@@ -43,10 +39,7 @@ impl Families {
     /// The machine's ring, simulated: for every device the file declares, in ring order, the
     /// simulated device its family offers, set up from the device's own table. Every position
     /// up to the last declared one that gets no device is reported.
-    pub fn simulated_ring(
-        &self,
-        machine: &Machine,
-    ) -> Result<Vec<Box<dyn SimDevice>>, Vec<NotSimulated>> {
+    pub fn simulated_ring(&self, machine: &Machine) -> Result<Vec<Box<dyn SimDevice>>, Vec<NotSimulated>> {
         let mut missing = Vec::new();
         let mut ring = Vec::new();
         let mut next = 0;

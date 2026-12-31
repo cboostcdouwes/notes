@@ -5,9 +5,9 @@
 mod common;
 
 use common::{EL2008, KEEP_CLOSED, Rig, clamp};
-use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
 use ethercat_port::Value;
 use ethercat_port::bus_target::CONTROL_LOSS;
+use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -86,11 +86,9 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
             io.ask_for_start_state();
         }
     });
-    config.on_command("Blink", move |io, command| {
-        match command.target == blink.id() && io.read(blinks) {
-            true => Err(ethercat_realtime::Refusal("blinking")),
-            false => Ok(()),
-        }
+    config.on_command("Blink", move |io, command| match command.target == blink.id() && io.read(blinks) {
+        true => Err(ethercat_realtime::Refusal("blinking")),
+        false => Ok(()),
     });
     config.sequence("Blink", async move |io| {
         loop {
@@ -111,21 +109,9 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
     let mut id = 0;
     for round in 0..50 {
         rig.set_input(1, 0, round % 7 != 3);
-        for (target, value) in [
-            (lamp, round % 2 == 0),
-            (close, true),
-            (guard, round % 2 == 0),
-            (blink, true),
-        ] {
+        for (target, value) in [(lamp, round % 2 == 0), (close, true), (guard, round % 2 == 0), (blink, true)] {
             id += 1;
-            rig.port
-                .commands
-                .submit(ethercat_port::Command {
-                    id,
-                    target,
-                    value: Value::Digital(value),
-                })
-                .unwrap();
+            rig.port.commands.submit(ethercat_port::Command { id, target, value: Value::Digital(value) }).unwrap();
         }
         rig.sim.set_failing(round % 10 == 5);
         // The server is late in the period after the failed one, with commands that wait.
@@ -136,10 +122,7 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
         rig.read();
     }
     assert_eq!(CALLS.with(Cell::get), 0);
-    assert!(
-        rig.outcomes.len() > 100,
-        "the measured periods did real work"
-    );
+    assert!(rig.outcomes.len() > 100, "the measured periods did real work");
     let losses = rig.changes(CONTROL_LOSS).into_iter().filter(|cause| *cause != Value::whole(0)).count();
     assert!(losses >= 5, "control was lost {losses} times");
     let blinked = rig.changes("Blinks").len();

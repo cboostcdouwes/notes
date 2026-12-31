@@ -95,11 +95,7 @@ impl El6224Factory {
 
     /// Lets a configuration fit this sensor model to the master's ports.
     pub fn with_sensor(mut self, sensor: impl Fittable) -> El6224Factory {
-        assert!(
-            self.sensor(sensor.model()).is_none(),
-            "sensor model {} is registered twice",
-            sensor.model()
-        );
+        assert!(self.sensor(sensor.model()).is_none(), "sensor model {} is registered twice", sensor.model());
         self.sensors.push(Arc::new(sensor));
         self
     }
@@ -130,11 +126,7 @@ impl El6224Factory {
             }
             let sensor = self.sensor(&fitted.sensor).ok_or_else(|| {
                 let known: Vec<_> = self.sensors.iter().map(|sensor| sensor.model()).collect();
-                format!(
-                    "unknown sensor model {} (known: {})",
-                    fitted.sensor,
-                    known.join(", ")
-                )
+                format!("unknown sensor model {} (known: {})", fitted.sensor, known.join(", "))
             })?;
             let signals = sensor.signals();
             if signals.is_empty() {
@@ -183,12 +175,7 @@ impl Factory for El6224Factory {
         found.name == BUS_NAME
     }
 
-    fn bind(
-        &self,
-        _model: &str,
-        config: El6224Config,
-        binder: &mut Binder<Port>,
-    ) -> Result<Box<dyn Device>, String> {
+    fn bind(&self, _model: &str, config: El6224Config, binder: &mut Binder<Port>) -> Result<Box<dyn Device>, String> {
         let mut ports = self.fit(&config)?;
 
         let mut errors = Vec::new();
@@ -199,10 +186,7 @@ impl Factory for El6224Factory {
                 continue;
             };
             if port.wired[0].is_some() {
-                errors.push(entry.error(format_args!(
-                    "port {} is already wired to another signal",
-                    wiring.port
-                )));
+                errors.push(entry.error(format_args!("port {} is already wired to another signal", wiring.port)));
                 continue;
             }
             let (first, others) = port.signals.split_first().expect("fitted with a signal");
@@ -270,15 +254,8 @@ struct El6224 {
 }
 
 /// Writes one CoE object during startup. A refusal comes back naming the object and the value.
-fn sdo_write(
-    bus: &mut dyn Startup,
-    index: u16,
-    sub: u8,
-    data: &[u8],
-    value: impl Debug,
-) -> Result<(), String> {
-    bus.sdo_write(index, sub, data)
-        .map_err(|error| format!("writing {index:#06X}:{sub:02X} = {value:?}: {error}"))
+fn sdo_write(bus: &mut dyn Startup, index: u16, sub: u8, data: &[u8], value: impl Debug) -> Result<(), String> {
+    bus.sdo_write(index, sub, data).map_err(|error| format!("writing {index:#06X}:{sub:02X} = {value:?}: {error}"))
 }
 
 fn write_u8(bus: &mut dyn Startup, index: u16, sub: u8, value: u8) -> Result<(), String> {
@@ -394,16 +371,12 @@ impl Device for El6224 {
                     SignalKind::Measurement => io.set(target, Value::Number(None)),
                     // A level and a number have no "none": out of operation they keep their
                     // last reading and go stale.
-                    SignalKind::DigitalIn | SignalKind::Number if operating => {
-                        io.set(target, *value)
-                    }
+                    SignalKind::DigitalIn | SignalKind::Number if operating => io.set(target, *value),
                     SignalKind::DigitalOut if operating => io.touch(target),
                     SignalKind::DigitalIn | SignalKind::Number | SignalKind::DigitalOut => {}
                     // Out of operation nothing is known of the reading: the port's own
                     // condition tells that.
-                    SignalKind::Condition if operating && *value == Value::Digital(true) => {
-                        io.raise(target)
-                    }
+                    SignalKind::Condition if operating && *value == Value::Digital(true) => io.raise(target),
                     SignalKind::Condition => io.clear(target),
                 }
             }

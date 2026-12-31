@@ -58,37 +58,19 @@ impl<B: Bus> Recording<B> {
     /// Wraps `inner`. Once the ring is in OP the first `periods` exchanges are recorded with
     /// the images around them.
     pub fn new(inner: B, until: Until, periods: usize) -> (Recording<B>, TraceHandle) {
-        let shared = Arc::new(Mutex::new(Shared {
-            records: Vec::new(),
-            devices: 0,
-            cyclic: None,
-        }));
-        let handle = TraceHandle {
-            shared: shared.clone(),
-        };
-        let recording = Recording {
-            inner,
-            until,
-            periods,
-            shared,
-        };
+        let shared = Arc::new(Mutex::new(Shared { records: Vec::new(), devices: 0, cyclic: None }));
+        let handle = TraceHandle { shared: shared.clone() };
+        let recording = Recording { inner, until, periods, shared };
         (recording, handle)
     }
 
-    fn step(
-        &mut self,
-        step: Step,
-        pass: impl FnOnce(&mut B) -> Result<(), BusError>,
-    ) -> Result<(), BusError> {
+    fn step(&mut self, step: Step, pass: impl FnOnce(&mut B) -> Result<(), BusError>) -> Result<(), BusError> {
         if self.until == Until::PreOp {
             lock(&self.shared).push(None, Call::Refused(step));
             return Err(BusError("the bus recorder ends the start in PRE-OP".into()));
         }
         let result = pass(&mut self.inner);
-        let call = Call::Step {
-            step,
-            result: result.clone(),
-        };
+        let call = Call::Step { step, result: result.clone() };
         lock(&self.shared).push(None, call);
         result
     }
@@ -104,10 +86,7 @@ impl<B: Bus> Bus for Recording<B> {
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError> {
         let result = self.inner.discover(declared);
         let shared = &mut *lock(&self.shared);
-        shared.push(
-            None,
-            Call::Discover(result.as_ref().map(drop).map_err(Clone::clone)),
-        );
+        shared.push(None, Call::Discover(result.as_ref().map(drop).map_err(Clone::clone)));
         shared.devices = 0;
         for (position, identity) in (0..).zip(result.iter().flatten()) {
             shared.push(Some(position), Call::Identity(identity.clone()));
@@ -118,40 +97,21 @@ impl<B: Bus> Bus for Recording<B> {
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
         let result = self.inner.sdo_read(position, index, sub);
-        let call = Call::SdoRead {
-            index,
-            sub,
-            result: result.clone(),
-        };
+        let call = Call::SdoRead { index, sub, result: result.clone() };
         lock(&self.shared).push(Some(position), call);
         result
     }
 
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError> {
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
         let result = self.inner.sdo_write(position, index, sub, data);
-        let call = Call::SdoWrite {
-            index,
-            sub,
-            data: data.to_vec(),
-            result: result.clone(),
-        };
+        let call = Call::SdoWrite { index, sub, data: data.to_vec(), result: result.clone() };
         lock(&self.shared).push(Some(position), call);
         result
     }
 
     fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError> {
         let result = self.inner.register_write(position, address, data);
-        let call = Call::RegisterWrite {
-            address,
-            data: data.to_vec(),
-            result: result.clone(),
-        };
+        let call = Call::RegisterWrite { address, data: data.to_vec(), result: result.clone() };
         lock(&self.shared).push(Some(position), call);
         result
     }
@@ -169,9 +129,7 @@ impl<B: Bus> Bus for Recording<B> {
     fn go_op(&mut self) -> Result<(), BusError> {
         self.step(Step::Op, B::go_op)?;
         let devices = lock(&self.shared).devices;
-        let sizes: Vec<(usize, usize)> = (0..devices)
-            .map(|position| self.inner.image_sizes(position))
-            .collect();
+        let sizes: Vec<(usize, usize)> = (0..devices).map(|position| self.inner.image_sizes(position)).collect();
         lock(&self.shared).cyclic = Some(Cyclic::new(&sizes, self.periods));
         Ok(())
     }
@@ -213,10 +171,7 @@ impl<B: Bus> Bus for Recording<B> {
     }
 
     fn mailbox(&self) -> RecordingMailbox<B::Mailbox> {
-        RecordingMailbox {
-            inner: self.inner.mailbox(),
-            shared: self.shared.clone(),
-        }
+        RecordingMailbox { inner: self.inner.mailbox(), shared: self.shared.clone() }
     }
 }
 
@@ -233,30 +188,15 @@ impl<M: BusMailbox> BusMailbox for RecordingMailbox<M> {
 
     fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
         let result = self.inner.sdo_read(position, index, sub);
-        let call = Call::MailboxSdoRead {
-            index,
-            sub,
-            result: result.clone(),
-        };
+        let call = Call::MailboxSdoRead { index, sub, result: result.clone() };
         lock(&self.shared).push(Some(position), call);
         result
     }
 
     /// Recorded as a write of the start is: a driver's write to its own device.
-    fn sdo_write(
-        &mut self,
-        position: u16,
-        index: u16,
-        sub: u8,
-        data: &[u8],
-    ) -> Result<(), MailboxError> {
+    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
         let result = self.inner.sdo_write(position, index, sub, data);
-        let call = Call::SdoWrite {
-            index,
-            sub,
-            data: data.to_vec(),
-            result: result.clone(),
-        };
+        let call = Call::SdoWrite { index, sub, data: data.to_vec(), result: result.clone() };
         lock(&self.shared).push(Some(position), call);
         result
     }
@@ -322,10 +262,7 @@ impl Cyclic {
     fn records(&self, into: &mut Vec<Record>) {
         for (exchange, result) in self.results.iter().enumerate() {
             into.extend(self.outputs.records(exchange, Call::Outputs));
-            into.push(Record {
-                position: None,
-                call: Call::Exchange(*result),
-            });
+            into.push(Record { position: None, call: Call::Exchange(*result) });
             into.extend(self.inputs.records(exchange, Call::Inputs));
         }
     }
@@ -381,19 +318,14 @@ impl Images {
     }
 
     /// The images kept for one exchange, in ring order.
-    fn records(
-        &self,
-        exchange: usize,
-        call: impl Fn(Vec<u8>) -> Call,
-    ) -> impl Iterator<Item = Record> {
+    fn records(&self, exchange: usize, call: impl Fn(Vec<u8>) -> Call) -> impl Iterator<Item = Record> {
         let first = exchange * self.positions();
-        (0u16..)
-            .zip(&self.kept[first..first + self.positions()])
-            .filter(|(_, kept)| **kept)
-            .map(move |(position, _)| Record {
+        (0u16..).zip(&self.kept[first..first + self.positions()]).filter(|(_, kept)| **kept).map(
+            move |(position, _)| Record {
                 position: Some(position),
                 call: call(self.bytes[self.range(exchange, usize::from(position))].to_vec()),
-            })
+            },
+        )
     }
 }
 
@@ -441,12 +373,7 @@ mod tests {
             Ok(IDENTITIES.iter().map(identity).collect())
         }
 
-        fn sdo_read(
-            &mut self,
-            position: u16,
-            index: u16,
-            sub: u8,
-        ) -> Result<Vec<u8>, MailboxError> {
+        fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
             self.tell(format!("sdo_read {position} {index} {sub}"));
             match position {
                 0 => Ok(READ.to_vec()),
@@ -454,13 +381,7 @@ mod tests {
             }
         }
 
-        fn sdo_write(
-            &mut self,
-            position: u16,
-            index: u16,
-            sub: u8,
-            data: &[u8],
-        ) -> Result<(), MailboxError> {
+        fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
             self.tell(format!("sdo_write {position} {index} {sub} {data:?}"));
             match position {
                 0 => Ok(()),
@@ -468,12 +389,7 @@ mod tests {
             }
         }
 
-        fn register_write(
-            &mut self,
-            position: u16,
-            address: u16,
-            data: &[u8],
-        ) -> Result<(), BusError> {
+        fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError> {
             self.tell(format!("register_write {position} {address} {data:?}"));
             match position {
                 0 => Ok(()),
@@ -524,9 +440,7 @@ mod tests {
         }
 
         fn mailbox(&self) -> Told {
-            Told {
-                calls: self.calls.clone(),
-            }
+            Told { calls: self.calls.clone() }
         }
     }
 
@@ -535,22 +449,11 @@ mod tests {
             Ok(1)
         }
 
-        fn sdo_read(
-            &mut self,
-            position: u16,
-            index: u16,
-            sub: u8,
-        ) -> Result<Vec<u8>, MailboxError> {
+        fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
             Bus::sdo_read(self, position, index, sub)
         }
 
-        fn sdo_write(
-            &mut self,
-            position: u16,
-            index: u16,
-            sub: u8,
-            data: &[u8],
-        ) -> Result<(), MailboxError> {
+        fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
             Bus::sdo_write(self, position, index, sub, data)
         }
     }
@@ -613,12 +516,7 @@ mod tests {
         let at = |position, call| Record { position, call };
         let mut expected = vec![at(None, Call::Discover(Ok(())))];
         for (position, (name, product)) in (0..).zip(IDENTITIES) {
-            let identity = Identity {
-                name: name.into(),
-                vendor: 1,
-                product,
-                revision: 3,
-            };
+            let identity = Identity { name: name.into(), vendor: 1, product, revision: 3 };
             expected.push(at(Some(position), Call::Identity(identity)));
         }
         let read = [Ok(READ.to_vec()), Err(ABORT)];
@@ -626,65 +524,18 @@ mod tests {
         for (position, (read, registered)) in (0..).zip(read.into_iter().zip(registered)) {
             let written = read.clone().map(drop);
             expected.extend([
-                at(
-                    Some(position),
-                    Call::SdoRead {
-                        index: 0x1018,
-                        sub: 1,
-                        result: read,
-                    },
-                ),
-                at(
-                    Some(position),
-                    Call::SdoWrite {
-                        index: 0x1c12,
-                        sub: 0,
-                        data: vec![4, 5],
-                        result: written,
-                    },
-                ),
-                at(
-                    Some(position),
-                    Call::RegisterWrite {
-                        address: 0x0816,
-                        data: vec![1],
-                        result: registered,
-                    },
-                ),
+                at(Some(position), Call::SdoRead { index: 0x1018, sub: 1, result: read }),
+                at(Some(position), Call::SdoWrite { index: 0x1c12, sub: 0, data: vec![4, 5], result: written }),
+                at(Some(position), Call::RegisterWrite { address: 0x0816, data: vec![1], result: registered }),
             ]);
         }
         let (inputs, outputs) = SIZES[1];
         expected.extend([
-            at(
-                None,
-                Call::Step {
-                    step: Step::MapProcessData,
-                    result: Ok(()),
-                },
-            ),
+            at(None, Call::Step { step: Step::MapProcessData, result: Ok(()) }),
             at(Some(1), Call::ImageSizes { inputs, outputs }),
-            at(
-                None,
-                Call::Step {
-                    step: Step::SafeOp,
-                    result: Err(refusal("SAFE-OP")),
-                },
-            ),
-            at(
-                None,
-                Call::Step {
-                    step: Step::Op,
-                    result: Ok(()),
-                },
-            ),
-            at(
-                Some(0),
-                Call::MailboxSdoRead {
-                    index: 0x6000,
-                    sub: 2,
-                    result: Ok(READ.to_vec()),
-                },
-            ),
+            at(None, Call::Step { step: Step::SafeOp, result: Err(refusal("SAFE-OP")) }),
+            at(None, Call::Step { step: Step::Op, result: Ok(()) }),
+            at(Some(0), Call::MailboxSdoRead { index: 0x6000, sub: 2, result: Ok(READ.to_vec()) }),
             // The first exchange carries no outputs: none were staged before it.
             at(None, Call::Exchange(Err(ExchangeError::Incomplete))),
             at(Some(0), Call::Inputs(vec![0x50, 0x50])),
@@ -707,13 +558,7 @@ mod tests {
         // What the one recorded exchange was followed by; the outputs staged after it belong
         // to the next.
         let images: Vec<_> = trace.records.iter().filter(images).collect();
-        assert_eq!(
-            images,
-            [&Record {
-                position: Some(0),
-                call: Call::Inputs(vec![0x50, 0x50])
-            }]
-        );
+        assert_eq!(images, [&Record { position: Some(0), call: Call::Inputs(vec![0x50, 0x50]) }]);
     }
 
     #[test]

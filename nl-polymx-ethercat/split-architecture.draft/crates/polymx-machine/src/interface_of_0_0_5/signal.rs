@@ -43,7 +43,12 @@ impl MachineOf005 {
     }
 
     /// Sets an analog output to a share of its range.
-    pub(super) async fn dimmed(&self, authority: &Authority, output: &Signal, per_mille: i32) -> Result<Receipt, Status> {
+    pub(super) async fn dimmed(
+        &self,
+        authority: &Authority,
+        output: &Signal,
+        per_mille: i32,
+    ) -> Result<Receipt, Status> {
         if !(0..=FULL_SCALE_PER_MILLE).contains(&per_mille) {
             let outside = format!("{per_mille} is outside 0-{FULL_SCALE_PER_MILLE} per-mille");
             return Err(Status::invalid_argument(outside));

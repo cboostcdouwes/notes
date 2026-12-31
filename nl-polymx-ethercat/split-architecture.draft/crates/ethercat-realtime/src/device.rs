@@ -4,14 +4,12 @@
 //! moments and at decode, apply and encode of every period. It names no model and reads no
 //! value.
 
-use derive_setters::Setters;
-use crate::start::bind::Binder;
 use crate::bus::{BusError, Identity, MailboxError};
 use crate::cycle::target::Target;
 use crate::runtime::device_mail::{DeviceMail, SDO_BYTES, SdoError, SdoRefused, Transfer};
-use ethercat_port::{
-    AxisCommand, AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value,
-};
+use crate::start::bind::Binder;
+use derive_setters::Setters;
+use ethercat_port::{AxisCommand, AxisFeature, AxisState, Limits, Quantity, Reading, Reason, TargetId, Value};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -51,10 +49,7 @@ pub trait Startup {
         if granted == (inputs, outputs) {
             Ok(())
         } else {
-            Err(format!(
-                "the ring maps {granted:?} bytes (in, out), the device works with {:?}",
-                (inputs, outputs)
-            ))
+            Err(format!("the ring maps {granted:?} bytes (in, out), the device works with {:?}", (inputs, outputs)))
         }
     }
 }
@@ -105,14 +100,7 @@ pub trait Device: CloneDevice + Send + 'static {
     /// later period than the asking, after decode and before the commands, also when that
     /// period's exchange failed. A reading set here counts as arrived in this period. Must not
     /// allocate or block.
-    fn sdo_done(
-        &mut self,
-        _index: u16,
-        _sub: u8,
-        _answer: Result<&[u8], SdoError>,
-        _io: &mut DeviceIo,
-    ) {
-    }
+    fn sdo_done(&mut self, _index: u16, _sub: u8, _answer: Result<&[u8], SdoError>, _io: &mut DeviceIo) {}
 
     /// A client's command or a function's set for one of the device's targets. The value is of
     /// a variant the target's kind takes. Either level of a digital output and an axis's stop
@@ -226,12 +214,7 @@ pub struct Homing<Rate = f64> {
 impl<Rate> Homing<Rate> {
     /// A homing with what every one needs. The rest is stated with the setter of its field.
     pub fn new(method: HomingMethod, switch_speed: Rate) -> Homing<Rate> {
-        Homing {
-            method,
-            switch_speed,
-            zero_speed: None,
-            acceleration: None,
-        }
+        Homing { method, switch_speed, zero_speed: None, acceleration: None }
     }
 }
 
@@ -339,7 +322,6 @@ impl<Amount: Copy> AxisReading<Amount> {
 }
 
 impl AxisReading {
-
     pub const INITIAL: AxisReading = AxisReading {
         state: AxisState::NotHomed,
         position: 0,

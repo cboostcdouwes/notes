@@ -6,13 +6,11 @@
 pub mod log_lines;
 
 use ethercat_port::{
-    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
-    axis_part, bus_target,
+    Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value, axis_part, bus_target,
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
-    AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, StartError,
-    Started, WakeUp, build,
+    AxisReading, Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimHandle, StartError, Started, WakeUp, build,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -76,11 +74,7 @@ impl Rig {
         realtime: &RealtimeConfig,
     ) -> Result<Rig, StartError> {
         let (bus, sim) = SimBus::with_ring(ring, config.period());
-        let Started {
-            mut cycle,
-            port,
-            mailbox,
-        } = build(config, bus, realtime)?;
+        let Started { mut cycle, port, mailbox } = build(config, bus, realtime)?;
         let clock = SteppedClock::new();
         let timed_by = clock.clone();
         cycle.time_by(move || timed_by.now());
@@ -132,15 +126,9 @@ impl Rig {
         self.state = Some(update.state.clone());
         for event in update.events {
             match event {
-                Event::Outcome {
-                    id,
-                    outcome,
-                    period,
-                    ..
-                } => assert!(
-                    self.outcomes.insert(id, (outcome, period)).is_none(),
-                    "two outcomes for command {id}"
-                ),
+                Event::Outcome { id, outcome, period, .. } => {
+                    assert!(self.outcomes.insert(id, (outcome, period)).is_none(), "two outcomes for command {id}")
+                }
                 Event::Changed { target, value, .. } => self.changes.push((target, value)),
                 _ => {}
             }
@@ -148,20 +136,9 @@ impl Rig {
     }
 
     pub fn send(&mut self, name: &str, value: Value) -> CommandId {
-        let target = self
-            .port
-            .description
-            .target(name)
-            .unwrap_or_else(|| panic!("no target {name}"));
+        let target = self.port.description.target(name).unwrap_or_else(|| panic!("no target {name}"));
         self.next_id += 1;
-        self.port
-            .commands
-            .submit(Command {
-                id: self.next_id,
-                target,
-                value,
-            })
-            .expect("queue has room");
+        self.port.commands.submit(Command { id: self.next_id, target, value }).expect("queue has room");
         self.next_id
     }
 
@@ -211,9 +188,7 @@ impl Rig {
             other => panic!("{name}'s fault code reads {other:?}"),
         };
         let safe_torque_off = self.reading(&format!("{name}.{}", axis_part::SAFE_TORQUE_OFF));
-        let safe_torque_off = safe_torque_off
-            .fresh_at
-            .map(|_| safe_torque_off.value == Value::Digital(true));
+        let safe_torque_off = safe_torque_off.fresh_at.map(|_| safe_torque_off.value == Value::Digital(true));
         AxisReading {
             state,
             position: measured(axis_part::POSITION).unwrap_or(0),
@@ -237,22 +212,13 @@ impl Rig {
     /// Every value the change events reported for a target so far, in order.
     pub fn changes(&self, name: &str) -> Vec<Value> {
         let target = self.port.description.target(name).unwrap();
-        self.changes
-            .iter()
-            .filter(|(changed, _)| *changed == target)
-            .map(|(_, value)| *value)
-            .collect()
+        self.changes.iter().filter(|(changed, _)| *changed == target).map(|(_, value)| *value).collect()
     }
 
     /// How often a digital signal was reported true and false so far.
     pub fn edges(&self, name: &str) -> (usize, usize) {
         let changes = self.changes(name);
-        let count = |level: bool| {
-            changes
-                .iter()
-                .filter(|value| **value == Value::Digital(level))
-                .count()
-        };
+        let count = |level: bool| changes.iter().filter(|value| **value == Value::Digital(level)).count();
         (count(true), count(false))
     }
 
@@ -270,9 +236,7 @@ impl Rig {
 /// Rules every axis driver keeps, for each driver's tests to run on a rig of its own drive.
 pub mod axis_rules {
     use super::Rig;
-    use ethercat_port::{
-        AxisCommand, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value, axis_part,
-    };
+    use ethercat_port::{AxisCommand, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value, axis_part};
     use ethercat_realtime::{AxisReading, OUTPUTS_LET_GO_AFTER};
     use proptest::prelude::*;
     use proptest::test_runner::{Config, TestCaseError, TestRunner};
@@ -307,10 +271,7 @@ pub mod axis_rules {
     fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
         let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
         rig.send(&setting, Value::Number(Some(speed.into())));
-        let to = AxisCommand::MoveTo {
-            position: position.into(),
-            direction: None,
-        };
+        let to = AxisCommand::MoveTo { position: position.into(), direction: None };
         rig.send(axis, Value::AxisCommand(to))
     }
 
@@ -334,11 +295,7 @@ pub mod axis_rules {
     pub fn moves_given_at_any_time_during_a_move(homed: &dyn Fn() -> Rig, axis: &MovedAxis) {
         let a_move = (0usize..80, axis.positions.clone(), axis.speeds.clone());
         let moves = prop::collection::vec(a_move, 1..=4);
-        let config = Config {
-            cases: SEQUENCES,
-            failure_persistence: None,
-            ..Config::default()
-        };
+        let config = Config { cases: SEQUENCES, failure_persistence: None, ..Config::default() };
         let held = TestRunner::new(config).run(&moves, |moves| {
             let mut rig = homed();
             sequence_holds(&mut rig, axis, &moves)
@@ -348,11 +305,7 @@ pub mod axis_rules {
         }
     }
 
-    fn sequence_holds(
-        rig: &mut Rig,
-        axis: &MovedAxis,
-        moves: &[(usize, i32, i32)],
-    ) -> Result<(), TestCaseError> {
+    fn sequence_holds(rig: &mut Rig, axis: &MovedAxis, moves: &[(usize, i32, i32)]) -> Result<(), TestCaseError> {
         let name = axis.name;
         let mut taken = None;
         for (later, position, speed) in moves.iter().copied() {
@@ -400,9 +353,7 @@ pub mod axis_rules {
         let enabled = rig.send(axis, Value::AxisCommand(AxisCommand::Enable));
         rig.step();
         assert_eq!(reading(rig, axis).state, AxisState::Disabled);
-        rig.step_until("the stage is on again", LATCHED_WITHIN, |rig| {
-            reading(rig, axis).state != AxisState::Disabled
-        });
+        rig.step_until("the stage is on again", LATCHED_WITHIN, |rig| reading(rig, axis).state != AxisState::Disabled);
         assert_eq!(rig.outcome(enabled), Some(Outcome::Applied));
         assert_ne!(reading(rig, axis).state, AxisState::Moving);
         let stands_at = reading(rig, axis).position;
@@ -534,9 +485,7 @@ pub mod axis_rules {
         assert_eq!(outcome_of(rig, taken), Some(Outcome::Applied));
         let busy = Outcome::Rejected(Reason::Axis(AxisRefusal::Busy));
         assert_eq!(rig.outcome(too_early), Some(busy));
-        rig.step_until("the move ends", LONGEST_MOVE, |rig| {
-            reading(rig, axis).state != AxisState::Moving
-        });
+        rig.step_until("the move ends", LONGEST_MOVE, |rig| reading(rig, axis).state != AxisState::Moving);
         assert_eq!(reading(rig, axis).position, first);
     }
 }

@@ -41,12 +41,25 @@ pub type Answered = Box<dyn FnOnce(SdoReply) + Send>;
 /// was carried out it is empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Transfer {
-    ReadObject { index: u16, sub: u8 },
-    WriteObject { index: u16, sub: u8, data: Vec<u8> },
+    ReadObject {
+        index: u16,
+        sub: u8,
+    },
+    WriteObject {
+        index: u16,
+        sub: u8,
+        data: Vec<u8>,
+    },
     /// So many bytes of the registers of the device's EtherCAT controller, from `address` on.
-    ReadRegisters { address: u16, bytes: usize },
+    ReadRegisters {
+        address: u16,
+        bytes: usize,
+    },
     /// `data` to the registers of the device's EtherCAT controller, from `address` on.
-    WriteRegisters { address: u16, data: Vec<u8> },
+    WriteRegisters {
+        address: u16,
+        data: Vec<u8>,
+    },
 }
 
 impl Transfer {
@@ -111,12 +124,7 @@ impl Mailbox {
     /// Queues a read of an object without blocking. Each accepted request gets exactly one
     /// reply on the returned receiver; a receiver that disconnects without one means the thread
     /// ended.
-    pub fn sdo_read(
-        &self,
-        device: u16,
-        index: u16,
-        sub: u8,
-    ) -> Result<Receiver<SdoReply>, MailboxError> {
+    pub fn sdo_read(&self, device: u16, index: u16, sub: u8) -> Result<Receiver<SdoReply>, MailboxError> {
         self.waited_for(device, index, sub, None)
     }
 
@@ -181,14 +189,8 @@ pub struct MailboxEnd {
 pub fn mailbox(capacity: usize) -> (Mailbox, MailboxEnd) {
     let (requests, receiver) = mpsc::sync_channel(capacity);
     let wake = MailboxWake::default();
-    let mailbox = Mailbox {
-        requests,
-        wake: WakesWhenDropped(wake.clone()),
-    };
-    let end = MailboxEnd {
-        requests: receiver,
-        wake,
-    };
+    let mailbox = Mailbox { requests, wake: WakesWhenDropped(wake.clone()) };
+    let end = MailboxEnd { requests: receiver, wake };
     (mailbox, end)
 }
 

@@ -11,13 +11,13 @@ use ethercat_machine_file::Families;
 use ethercat_port::axis_part::{MOVE_END, MOVE_SPEED, POSITION};
 use ethercat_port::bus_target::FAILED_EXCHANGES;
 use ethercat_port::{
-    AxisRefusal, Capacities, CycleEnd, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, State, TargetInfo,
-    TargetKind, Value,
+    AxisRefusal, Capacities, CycleEnd, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, State,
+    TargetInfo, TargetKind, Value,
 };
 use ethercat_realtime::functions::utility;
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
-    SimBus, SimHandle,
+    ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal, SimBus,
+    SimHandle,
 };
 use ethercat_testkit::log_lines::{LogLine, ReadLog};
 use ethercat_testkit::{ring, wait_until_in_control};
@@ -700,9 +700,8 @@ async fn an_axis_is_enabled_homed_and_moved_to_a_position_through_the_interface(
     let there = 2_000.0;
     let speed = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(10_000.0) })) };
     let moved = axis(axis_command::Is::MoveTo(proto::MoveTo { position: there, direction: None }));
-    let at_its_speed = proto::Commands {
-        commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)],
-    };
+    let at_its_speed =
+        proto::Commands { commands: vec![to(&format!("Light1.{MOVE_SPEED}"), speed), to("Light1", moved)] };
     assert_eq!(commanded(&mut client, at_its_speed).await, APPLIED);
     shows(&mut follow, proto::AxisState::Moving).await;
     assert_eq!(measured(&mut client, "Light1", MOVE_END).await, Some(there));
@@ -840,7 +839,8 @@ async fn a_server_started_for_debugging_reads_what_a_caller_wrote_to_a_register(
 async fn a_register_write_that_reaches_the_eeprom_interface_is_answered_as_a_failure_and_writes_nothing() {
     use proto::device_reply::Is;
     let (mut client, cycle, _sim) = lights(for_debugging()).await;
-    let eeprom = proto::RegisterRequest { address: (*EEPROM_INTERFACE_REGISTERS.start()).into(), ..beside_the_eeprom(2) };
+    let eeprom =
+        proto::RegisterRequest { address: (*EEPROM_INTERFACE_REGISTERS.start()).into(), ..beside_the_eeprom(2) };
     let written = client.write_register(current(written_to(&eeprom, vec![0xFF; 2]))).await.unwrap().into_inner();
     assert!(matches!(written.is, Some(Is::Failure(_))), "{written:?}");
     let read = client.read_register(eeprom).await.unwrap().into_inner();
@@ -874,7 +874,8 @@ async fn a_register_write_without_a_compatible_version_fails_and_writes_nothing(
     let register = beside_the_eeprom(2);
     let without = client.write_register(written_to(&register, vec![1; 2])).await.unwrap_err();
     assert_eq!(without.code(), Code::FailedPrecondition);
-    let incompatible = client.write_register(of_version("999.0.0", written_to(&register, vec![1; 2]))).await.unwrap_err();
+    let incompatible =
+        client.write_register(of_version("999.0.0", written_to(&register, vec![1; 2]))).await.unwrap_err();
     assert_eq!(incompatible.code(), Code::FailedPrecondition);
     assert_eq!(client.read_register(register).await.unwrap().into_inner().is, Some(Is::Data(vec![0; 2])));
     stop(cycle);

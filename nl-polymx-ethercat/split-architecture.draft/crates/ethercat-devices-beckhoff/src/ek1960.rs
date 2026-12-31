@@ -5,8 +5,8 @@
 
 use ethercat_port::{Reason, Value};
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment,
-    Startup, TargetSetup,
+    Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment, Startup,
+    TargetSetup,
 };
 use tracing::Level;
 
@@ -124,10 +124,7 @@ struct Entry {
 
 impl Entry {
     fn field(&self) -> Field {
-        Field {
-            bit_offset: self.bit_offset,
-            bits: self.bits,
-        }
+        Field { bit_offset: self.bit_offset, bits: self.bits }
     }
 }
 
@@ -139,12 +136,7 @@ fn entries(pdos: &[Pdo]) -> Vec<Entry> {
         let index = (raw >> 16) as u16;
         let bits = (raw & 0xFF) as usize;
         if index != 0 {
-            found.push(Entry {
-                index,
-                subindex: (raw >> 8) as u8,
-                bit_offset,
-                bits,
-            });
+            found.push(Entry { index, subindex: (raw >> 8) as u8, bit_offset, bits });
         }
         bit_offset += bits;
     }
@@ -153,12 +145,7 @@ fn entries(pdos: &[Pdo]) -> Vec<Entry> {
 
 /// Bytes an image of `entries` occupies, as the sync manager rounds it up.
 fn image_bytes(entries: &[Entry]) -> usize {
-    entries
-        .iter()
-        .map(|entry| entry.bit_offset + entry.bits)
-        .max()
-        .unwrap_or(0)
-        .div_ceil(8)
+    entries.iter().map(|entry| entry.bit_offset + entry.bits).max().unwrap_or(0).div_ceil(8)
 }
 
 /// Bits in a function block's state entry.
@@ -169,16 +156,13 @@ const BLOCK_DIAG_BITS: usize = 16;
 /// The entry mapping `address`, refused by name when the project maps it zero times or more
 /// than once.
 fn entry_of(entries: &[Entry], address: EntryAddress) -> Result<Entry, String> {
-    let mut matching = entries
-        .iter()
-        .filter(|entry| entry.index == address.index && entry.subindex == address.subindex);
+    let mut matching =
+        entries.iter().filter(|entry| entry.index == address.index && entry.subindex == address.subindex);
     let Some(entry) = matching.next() else {
         return Err(format!("the safety project does not map {address}"));
     };
     if matching.next().is_some() {
-        return Err(format!(
-            "{address} is mapped twice, so which copy to read is ambiguous"
-        ));
+        return Err(format!("{address} is mapped twice, so which copy to read is ambiguous"));
     }
     Ok(*entry)
 }
@@ -201,8 +185,7 @@ fn resolve_blocks(inputs: &[Entry], blocks: &[BlockSpec]) -> Result<Vec<(Field, 
         .iter()
         .map(|block| {
             let field = |name: &str, address: EntryAddress, bits: usize| {
-                let entry = entry_of(inputs, address)
-                    .map_err(|problem| format!("{}: {problem}", block.context))?;
+                let entry = entry_of(inputs, address).map_err(|problem| format!("{}: {problem}", block.context))?;
                 if entry.bits != bits {
                     return Err(format!(
                         "{}: its {name} entry {address} is {} bits, where a {name} is {bits}",
@@ -211,10 +194,7 @@ fn resolve_blocks(inputs: &[Entry], blocks: &[BlockSpec]) -> Result<Vec<(Field, 
                 }
                 Ok(entry.field())
             };
-            Ok((
-                field("state", block.state, BLOCK_STATE_BITS)?,
-                field("diag", block.diag, BLOCK_DIAG_BITS)?,
-            ))
+            Ok((field("state", block.state, BLOCK_STATE_BITS)?, field("diag", block.diag, BLOCK_DIAG_BITS)?))
         })
         .collect()
 }
@@ -226,16 +206,12 @@ fn resolve_blocks(inputs: &[Entry], blocks: &[BlockSpec]) -> Result<Vec<(Field, 
 /// image carries (function block and device info data now, the local safe I/O once enabled),
 /// and each of those shifts everything after it.
 fn locate(pdos: &[Pdo], object: u16) -> Result<Option<Field>, String> {
-    let mut signals = entries(pdos)
-        .into_iter()
-        .filter(|entry| entry.index == object);
+    let mut signals = entries(pdos).into_iter().filter(|entry| entry.index == object);
     let Some(entry) = signals.next() else {
         return Ok(None);
     };
     if signals.next().is_some() {
-        return Err(format!(
-            "{object:#06X} is mapped twice, so which copy carries the signals is ambiguous"
-        ));
+        return Err(format!("{object:#06X} is mapped twice, so which copy carries the signals is ambiguous"));
     }
     Ok(Some(entry.field()))
 }
@@ -243,12 +219,7 @@ fn locate(pdos: &[Pdo], object: u16) -> Result<Option<Field>, String> {
 /// Locate `object` and check its width against the count the configuration declares.
 ///
 /// An object that is not mapped carries no signals, so it matches a declared count of zero.
-fn declared_field(
-    pdos: &[Pdo],
-    object: u16,
-    declared: usize,
-    field_name: &str,
-) -> Result<Field, String> {
+fn declared_field(pdos: &[Pdo], object: u16, declared: usize, field_name: &str) -> Result<Field, String> {
     let Some(field) = locate(pdos, object)? else {
         if declared != 0 {
             return Err(format!(
@@ -256,10 +227,7 @@ fn declared_field(
                  {field_name} = {declared}"
             ));
         }
-        return Ok(Field {
-            bit_offset: 0,
-            bits: 0,
-        });
+        return Ok(Field { bit_offset: 0, bits: 0 });
     };
     if field.bits != declared {
         return Err(format!(
@@ -285,24 +253,14 @@ fn mapping_lines(direction: &str, pdos: &[Pdo]) -> Vec<String> {
     let mut lines = Vec::new();
     let mut bit_offset = 0;
     for pdo in pdos {
-        lines.push(format!(
-            "{direction} PDO {:#06X}:00 = {}",
-            pdo.index,
-            pdo.mapping.len()
-        ));
+        lines.push(format!("{direction} PDO {:#06X}:00 = {}", pdo.index, pdo.mapping.len()));
         for (subindex, raw) in (1..).zip(&pdo.mapping) {
             let bits = (raw & 0xFF) as usize;
             let content = match (raw >> 16) as u16 {
                 0 => format!("padding, {bits} bits"),
-                index => format!(
-                    "{index:#06X}:{:02X}, {bits} bits at {direction} bit {bit_offset}",
-                    (raw >> 8) as u8
-                ),
+                index => format!("{index:#06X}:{:02X}, {bits} bits at {direction} bit {bit_offset}", (raw >> 8) as u8),
             };
-            lines.push(format!(
-                "{direction} PDO {:#06X}:{subindex:02X} = {raw:#010X} ({content})",
-                pdo.index
-            ));
+            lines.push(format!("{direction} PDO {:#06X}:{subindex:02X} = {raw:#010X} ({content})", pdo.index));
             bit_offset += bits;
         }
     }
@@ -336,20 +294,11 @@ fn write_bits(image: &mut [u8], field: Field, value: u32) {
 }
 
 /// One SDO value of `N` bytes, little endian as CoE stores it.
-fn sdo_value<const N: usize>(
-    bus: &mut dyn Startup,
-    index: u16,
-    subindex: u8,
-) -> Result<[u8; N], String> {
-    let data = bus
-        .sdo_read(index, subindex)
-        .map_err(|error| format!("reading {index:#06X}:{subindex:02X}: {error}"))?;
-    <[u8; N]>::try_from(data.as_slice()).map_err(|_| {
-        format!(
-            "reading {index:#06X}:{subindex:02X}: {} bytes where {N} belong",
-            data.len()
-        )
-    })
+fn sdo_value<const N: usize>(bus: &mut dyn Startup, index: u16, subindex: u8) -> Result<[u8; N], String> {
+    let data =
+        bus.sdo_read(index, subindex).map_err(|error| format!("reading {index:#06X}:{subindex:02X}: {error}"))?;
+    <[u8; N]>::try_from(data.as_slice())
+        .map_err(|_| format!("reading {index:#06X}:{subindex:02X}: {} bytes where {N} belong", data.len()))
 }
 
 /// Read every PDO assigned at `assignment` (0x1C12 or 0x1C13), with its mapping entries.
@@ -366,10 +315,7 @@ fn read_pdos(bus: &mut dyn Startup, assignment: u16) -> Result<Pdos, String> {
         for entry in 1..=entries {
             mapping.push(u32::from_le_bytes(sdo_value(bus, pdo, entry)?));
         }
-        pdos.push(Pdo {
-            index: pdo,
-            mapping,
-        });
+        pdos.push(Pdo { index: pdo, mapping });
     }
     Ok(pdos)
 }
@@ -408,16 +354,29 @@ pub struct Ek1960Wiring {
 /// What one of the device's targets reads or drives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Wired {
-    Input { channel: usize },
-    Output { channel: usize },
+    Input {
+        channel: usize,
+    },
+    Output {
+        channel: usize,
+    },
     /// Index into the device's blocks.
-    Block { block: usize, info: Info },
+    Block {
+        block: usize,
+        info: Info,
+    },
     /// Index into the device's blocks; latched at the stop trigger's fall. The [`AT_STOP`] part
     /// of the block's signal or of its diagnosis.
-    BlockAtStop { block: usize, info: Info },
+    BlockAtStop {
+        block: usize,
+        info: Info,
+    },
     /// Likewise the [`AT_STOP`] part of the input on this channel. A part is not inverted for
     /// the device, so it is here: `inverted` as the input is.
-    InputAtStop { channel: usize, inverted: bool },
+    InputAtStop {
+        channel: usize,
+        inverted: bool,
+    },
 }
 
 /// Which number of a function block's info data.
@@ -458,10 +417,9 @@ impl Factory for Ek1960Factory {
         binder: &mut Binder<Ek1960Wiring>,
     ) -> Result<Box<dyn Device>, String> {
         let mut errors = Vec::new();
-        for (field, count, widest) in [
-            ("inputs", config.inputs, MAX_INPUT_CHANNELS),
-            ("outputs", config.outputs, MAX_OUTPUT_CHANNELS),
-        ] {
+        for (field, count, widest) in
+            [("inputs", config.inputs, MAX_INPUT_CHANNELS), ("outputs", config.outputs, MAX_OUTPUT_CHANNELS)]
+        {
             if count > widest {
                 errors.push(format!("{model} requires {field} = 0..{widest}"));
             }
@@ -489,9 +447,7 @@ impl Factory for Ek1960Factory {
         for (block, entry) in blocks.iter().zip(&block_entries) {
             for address in [block.state, block.diag] {
                 if !claimed.insert(address) {
-                    errors.push(entry.error(format_args!(
-                        "{address} is already given to another block"
-                    )));
+                    errors.push(entry.error(format_args!("{address} is already given to another block")));
                 }
             }
         }
@@ -501,9 +457,7 @@ impl Factory for Ek1960Factory {
         if trigger.is_some() {
             for target in 0..wired.len() {
                 let (part, unknown) = match wired[target] {
-                    Wired::Block { block, info } => {
-                        (Wired::BlockAtStop { block, info }, Value::whole(0))
-                    }
+                    Wired::Block { block, info } => (Wired::BlockAtStop { block, info }, Value::whole(0)),
                     Wired::Input { channel } => {
                         let part = Wired::InputAtStop { channel, inverted: false };
                         (part, Value::Digital(false))
@@ -554,20 +508,18 @@ fn bind_signal(
                 false => ("inputs", config.inputs),
             };
             if channel >= count {
-                return Err(entry.error(format_args!(
-                    "channel {channel} is past the {count} {direction} the device declares"
-                )));
+                return Err(
+                    entry.error(format_args!("channel {channel} is past the {count} {direction} the device declares"))
+                );
             }
             let taken = wired.iter().any(|w| match (w, output) {
-                (Wired::Input { channel: c, .. }, false) | (Wired::Output { channel: c }, true) => {
-                    *c == channel
-                }
+                (Wired::Input { channel: c, .. }, false) | (Wired::Output { channel: c }, true) => *c == channel,
                 _ => false,
             });
             if taken {
-                return Err(entry.error(format_args!(
-                    "{direction} channel {channel} is already used by another signal"
-                )));
+                return Err(
+                    entry.error(format_args!("{direction} channel {channel} is already used by another signal"))
+                );
             }
             if output {
                 if wiring.stop_trigger {
@@ -593,11 +545,7 @@ fn bind_signal(
             binder.codes(signal, BLOCK_STATES);
             binder.part_of(signal, BLOCK_DIAGNOSIS, false, Value::whole(0));
             let block = blocks.len();
-            blocks.push(BlockSpec {
-                context: entry.error("function block"),
-                state,
-                diag,
-            });
+            blocks.push(BlockSpec { context: entry.error("function block"), state, diag });
             wired.extend([Info::State, Info::Diagnosis].map(|info| Wired::Block { block, info }));
             Ok(None)
         }
@@ -647,21 +595,18 @@ impl Ek1960 {
         let inputs = entries(tx);
         let outputs = entries(rx);
         // Listed before the check, so a refused mapping is in the log to correct against.
-        for line in mapping_lines("input", tx)
-            .into_iter()
-            .chain(mapping_lines("output", rx))
-        {
+        for line in mapping_lines("input", tx).into_iter().chain(mapping_lines("output", rx)) {
             bus.log(Level::INFO, format_args!("{line}"));
         }
         let layout = layout(rx, tx, self.inputs, self.outputs)?;
         self.block_fields = resolve_blocks(&inputs, &self.blocks)?;
-        bus.log(Level::INFO, format_args!(
-            "{} standard inputs at input bit {}, {} standard outputs at output bit {}",
-            layout.inputs.bits,
-            layout.inputs.bit_offset,
-            layout.outputs.bits,
-            layout.outputs.bit_offset
-        ));
+        bus.log(
+            Level::INFO,
+            format_args!(
+                "{} standard inputs at input bit {}, {} standard outputs at output bit {}",
+                layout.inputs.bits, layout.inputs.bit_offset, layout.outputs.bits, layout.outputs.bit_offset
+            ),
+        );
         self.layout = layout;
         self.mapped = (image_bytes(&inputs), image_bytes(&outputs));
         Ok(())
@@ -740,9 +685,7 @@ impl Device for Ek1960 {
                 Value::whole(read_bits(inputs, field) as i32)
             };
             match *wired {
-                Wired::Input { channel } => {
-                    io.set(target, Value::Digital(levels >> channel & 1 != 0))
-                }
+                Wired::Input { channel } => io.set(target, Value::Digital(levels >> channel & 1 != 0)),
                 Wired::Output { .. } => io.touch(target),
                 Wired::Block { block, info } => io.set(target, number(block, info)),
                 Wired::BlockAtStop { block, info } => {
@@ -785,10 +728,7 @@ mod tests {
     /// An example input mapping: one function block's state and diagnosis, then two device
     /// status bytes, with no standard signals.
     fn example_tx() -> Pdos {
-        vec![
-            pdo(0x1BF1, vec![0xF188_0E08, 0xF18C_0E10]),
-            pdo(0x1BFF, vec![0xF100_0108, 0xF100_0208]),
-        ]
+        vec![pdo(0x1BF1, vec![0xF188_0E08, 0xF18C_0E10]), pdo(0x1BFF, vec![0xF100_0108, 0xF100_0208])]
     }
 
     fn pdo(index: u16, mapping: Vec<u32>) -> Pdo {
@@ -796,12 +736,7 @@ mod tests {
     }
 
     fn entry(index: u16, subindex: u8, bit_offset: usize, bits: usize) -> Entry {
-        Entry {
-            index,
-            subindex,
-            bit_offset,
-            bits,
-        }
+        Entry { index, subindex, bit_offset, bits }
     }
 
     fn at(index: u16, subindex: u8) -> EntryAddress {
@@ -812,12 +747,7 @@ mod tests {
     fn every_mapped_entry_is_listed_at_its_offset_in_image_order() {
         assert_eq!(
             entries(&example_tx()),
-            [
-                entry(0xF188, 0x0E, 0, 8),
-                entry(0xF18C, 0x0E, 8, 16),
-                entry(0xF100, 1, 24, 8),
-                entry(0xF100, 2, 32, 8),
-            ]
+            [entry(0xF188, 0x0E, 0, 8), entry(0xF18C, 0x0E, 8, 16), entry(0xF100, 1, 24, 8), entry(0xF100, 2, 32, 8),]
         );
     }
 
@@ -844,10 +774,7 @@ mod tests {
 
     #[test]
     fn an_entry_mapped_twice_is_refused() {
-        let tx = vec![
-            pdo(0x1BFF, vec![0xF100_0108]),
-            pdo(0x1BFE, vec![0xF100_0108]),
-        ];
+        let tx = vec![pdo(0x1BFF, vec![0xF100_0108]), pdo(0x1BFE, vec![0xF100_0108])];
         let problem = entry_of(&entries(&tx), at(0xF100, 1)).unwrap_err();
         assert!(problem.contains("mapped twice"), "{problem}");
     }
@@ -858,41 +785,21 @@ mod tests {
     fn rig_tx() -> Pdos {
         vec![
             pdo(0x1BF0, vec![0xF688_0020]),
-            pdo(
-                0x1BF1,
-                (0x0E..=0x14)
-                    .flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8])
-                    .collect(),
-            ),
+            pdo(0x1BF1, (0x0E..=0x14).flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8]).collect()),
             pdo(0x1BFF, vec![0xF100_0108, 0xF100_0208]),
         ]
     }
 
     /// The rig's output mapping: the logic's standard inputs as one 8-bit entry, then padding.
     fn rig_rx() -> Pdos {
-        vec![
-            pdo(0x17F0, vec![0xF788_0008]),
-            pdo(0x17FF, vec![0x0000_0010]),
-        ]
+        vec![pdo(0x17F0, vec![0xF788_0008]), pdo(0x17FF, vec![0x0000_0010])]
     }
 
     #[test]
     fn the_rigs_standard_signals_are_its_two_packed_entries() {
         let layout = layout(&rig_rx(), &rig_tx(), 32, 8).unwrap();
-        assert_eq!(
-            layout.inputs,
-            Field {
-                bit_offset: 0,
-                bits: 32
-            }
-        );
-        assert_eq!(
-            layout.outputs,
-            Field {
-                bit_offset: 0,
-                bits: 8
-            }
-        );
+        assert_eq!(layout.inputs, Field { bit_offset: 0, bits: 32 });
+        assert_eq!(layout.outputs, Field { bit_offset: 0, bits: 8 });
     }
 
     /// The rig's input mapping with safety program v5, as its start-up log listed it on
@@ -901,12 +808,7 @@ mod tests {
     fn rig_tx_v5() -> Pdos {
         vec![
             pdo(0x1BF0, vec![0xF688_0028]),
-            pdo(
-                0x1BF1,
-                (0x0F..=0x15)
-                    .flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8])
-                    .collect(),
-            ),
+            pdo(0x1BF1, (0x0F..=0x15).flat_map(|fb: u32| [0xF188_0008 | fb << 8, 0xF18C_0010 | fb << 8]).collect()),
             pdo(0x1BFF, vec![0xF100_0108, 0xF100_0208]),
         ]
     }
@@ -919,11 +821,7 @@ mod tests {
 
     /// A block whose state is 0xF188:`fb` and diagnosis 0xF18C:`fb`, as the rig maps them.
     fn block(name: &str, fb: u8) -> BlockSpec {
-        BlockSpec {
-            context: name.to_owned(),
-            state: at(0xF188, fb),
-            diag: at(0xF18C, fb),
-        }
+        BlockSpec { context: name.to_owned(), state: at(0xF188, fb), diag: at(0xF18C, fb) }
     }
 
     #[test]
@@ -933,9 +831,7 @@ mod tests {
 
     #[test]
     fn the_rigs_seven_blocks_are_taken() {
-        let blocks: Vec<_> = (0x0E..=0x14)
-            .map(|fb| block(&format!("FB{fb}"), fb))
-            .collect();
+        let blocks: Vec<_> = (0x0E..=0x14).map(|fb| block(&format!("FB{fb}"), fb)).collect();
         assert!(resolve_blocks(&entries(&rig_tx()), &blocks).is_ok());
     }
 
@@ -949,11 +845,7 @@ mod tests {
     #[test]
     fn a_block_entry_of_the_wrong_width_is_refused() {
         // State and diagnosis swapped: both entries are mapped, neither at its width.
-        let swapped = BlockSpec {
-            context: "FB1".to_owned(),
-            state: at(0xF18C, 0x0E),
-            diag: at(0xF188, 0x0E),
-        };
+        let swapped = BlockSpec { context: "FB1".to_owned(), state: at(0xF18C, 0x0E), diag: at(0xF188, 0x0E) };
         let problem = resolve_blocks(&entries(&example_tx()), &[swapped]).unwrap_err();
         assert!(problem.contains("16 bits, where a state is 8"), "{problem}");
     }
@@ -968,13 +860,7 @@ mod tests {
     #[test]
     fn standard_inputs_are_found_behind_whatever_precedes_them() {
         let layout = layout(&rig_rx(), &example_tx_with_standard_inputs(), 8, 8).unwrap();
-        assert_eq!(
-            layout.inputs,
-            Field {
-                bit_offset: 24,
-                bits: 8
-            }
-        );
+        assert_eq!(layout.inputs, Field { bit_offset: 24, bits: 8 });
     }
 
     #[test]
@@ -1005,11 +891,7 @@ mod tests {
     #[test]
     fn the_log_shows_padding_as_padding() {
         let lines = mapping_lines("output", &rig_rx());
-        assert!(
-            lines[3].ends_with("output PDO 0x17FF:01 = 0x00000010 (padding, 16 bits)"),
-            "{}",
-            lines[3]
-        );
+        assert!(lines[3].ends_with("output PDO 0x17FF:01 = 0x00000010 (padding, 16 bits)"), "{}", lines[3]);
     }
 
     #[test]
@@ -1022,10 +904,7 @@ mod tests {
 
     #[test]
     fn bits_at_an_unaligned_offset_round_trip_without_touching_their_neighbours() {
-        let field = Field {
-            bit_offset: 5,
-            bits: 9,
-        };
+        let field = Field { bit_offset: 5, bits: 9 };
         let mut image = [0xFF_u8; 3];
         write_bits(&mut image, field, 0);
         // Bits 0-4 and 14-23 are outside the field and stay set.
@@ -1036,10 +915,7 @@ mod tests {
 
     #[test]
     fn a_field_with_no_bits_reads_as_nothing_and_writes_nothing() {
-        let field = Field {
-            bit_offset: 0,
-            bits: 0,
-        };
+        let field = Field { bit_offset: 0, bits: 0 };
         let mut image = [0xA5_u8];
         write_bits(&mut image, field, u32::MAX);
         assert_eq!(image, [0xA5]);
@@ -1048,10 +924,7 @@ mod tests {
 
     #[test]
     fn an_entry_address_is_read_as_the_log_writes_it() {
-        assert_eq!(
-            EntryAddress::try_from("0xF188:0F".to_owned()),
-            Ok(at(0xF188, 0x0F))
-        );
+        assert_eq!(EntryAddress::try_from("0xF188:0F".to_owned()), Ok(at(0xF188, 0x0F)));
         assert!(EntryAddress::try_from("F188:0F".to_owned()).is_err());
         assert!(EntryAddress::try_from("0xF188".to_owned()).is_err());
     }

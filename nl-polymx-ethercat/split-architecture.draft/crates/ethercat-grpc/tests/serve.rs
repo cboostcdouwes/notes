@@ -3,9 +3,9 @@
 
 use ethercat_devices_beckhoff::{Channel as TerminalChannel, NoConfig, SimTerminal, Terminals};
 use ethercat_frontend::{ClientLimits, start};
+use ethercat_grpc::proto;
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::machine_server::SERVICE_NAME;
-use ethercat_grpc::proto;
 use ethercat_grpc::proto::value;
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, VERSION_KEY, serve, version};
 use ethercat_port::bus_target::EXCHANGE_FAILED;
@@ -17,13 +17,13 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio_stream::StreamExt;
-use tonic::{Code, Request};
-use tonic::transport::{Channel, Endpoint};
 use tonic::server::NamedService;
+use tonic::transport::{Channel, Endpoint};
+use tonic::{Code, Request};
+use tonic_reflection::pb::v1::ServerReflectionRequest;
 use tonic_reflection::pb::v1::server_reflection_client::ServerReflectionClient;
 use tonic_reflection::pb::v1::server_reflection_request::MessageRequest;
 use tonic_reflection::pb::v1::server_reflection_response::MessageResponse;
-use tonic_reflection::pb::v1::ServerReflectionRequest;
 use tonic_reflection::pb::v1alpha;
 use tonic_reflection::pb::v1alpha::server_reflection_client::ServerReflectionClient as ServerReflectionV1AlphaClient;
 use tonic_reflection::pb::v1alpha::server_reflection_server::ServerReflectionServer;
@@ -122,16 +122,9 @@ async fn assert_told_of(service: &str, served: &Served) {
         host: String::new(),
         message_request: Some(MessageRequest::FileContainingSymbol(service.to_owned())),
     };
-    let mut answers = reflection
-        .server_reflection_info(tokio_stream::once(asked))
-        .await
-        .unwrap()
-        .into_inner();
+    let mut answers = reflection.server_reflection_info(tokio_stream::once(asked)).await.unwrap().into_inner();
     let answer = answers.next().await.expect("an answer").unwrap();
-    assert!(
-        matches!(answer.message_response, Some(MessageResponse::FileDescriptorResponse(_))),
-        "{answer:?}"
-    );
+    assert!(matches!(answer.message_response, Some(MessageResponse::FileDescriptorResponse(_))), "{answer:?}");
 }
 
 /// The older version of the reflection service, which `serve` does not serve by itself.

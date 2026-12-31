@@ -13,11 +13,7 @@ use ethercat_realtime::Config;
 use std::fmt::Write;
 
 /// Writes the description of the machine with this configuration to standard output.
-pub(crate) fn write(
-    config: Config,
-    file: &Machine,
-    abstractions: &[Box<dyn FrontTarget>],
-) -> Result<(), RunError> {
+pub(crate) fn write(config: Config, file: &Machine, abstractions: &[Box<dyn FrontTarget>]) -> Result<(), RunError> {
     print!("{}", markdown(&described_without_a_ring(config, file, abstractions)?));
     Ok(())
 }

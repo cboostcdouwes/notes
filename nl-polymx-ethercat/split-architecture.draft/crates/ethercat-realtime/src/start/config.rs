@@ -8,13 +8,13 @@
 
 use super::bind::{Binder, Signal};
 use crate::conversion::{Attached, AxisMode, Convertible};
-use crate::device::{DeviceSlot, Factory, Homing};
 use crate::cycle::io::{Axis, Input, Io, Limited, Output, StatedLimits};
 use crate::cycle::target::{AxisRecord, MOVE_SETTINGS, Owner, READ_PARTS, Target};
+use crate::device::{DeviceSlot, Factory, Homing};
 use derive_setters::Setters;
 use ethercat_port::{
-    AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId,
-    TargetInfo, TargetKind, Value, axis_part, bus_target, device_condition,
+    AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value,
+    axis_part, bus_target, device_condition,
 };
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -204,10 +204,8 @@ impl Config {
         }
         self.next_position = position + 1;
         if !factory.models().contains(&model) {
-            self.errors.push(format!(
-                "{at}: not a model of this factory (its models: {})",
-                factory.models().join(", ")
-            ));
+            self.errors
+                .push(format!("{at}: not a model of this factory (its models: {})", factory.models().join(", ")));
             return;
         }
         let label = format!("{model}@{position}");
@@ -227,9 +225,7 @@ impl Config {
                 let untaken = signals.iter().zip(&binder.taken);
                 let unused: Vec<String> = untaken
                     .filter(|(_, taken)| !**taken)
-                    .map(|(signal, _)| {
-                        format!("{at}: the device has no use for the signal {}", signal.name)
-                    })
+                    .map(|(signal, _)| format!("{at}: the device has no use for the signal {}", signal.name))
                     .collect();
                 let own = binder.own.clone();
                 binder.condition(device_condition::NOT_ANSWERING);
@@ -401,8 +397,7 @@ impl Config {
         let of = &mut self.targets[usize::from(target)];
         let name = &of.info.name;
         if !of.is_of_a_device() {
-            self.errors
-                .push(format!("{name}: only a device's signal takes a conversion"));
+            self.errors.push(format!("{name}: only a device's signal takes a conversion"));
             return;
         }
         if of.converted {
@@ -447,20 +442,17 @@ impl Config {
         let of = &mut self.targets[usize::from(handle.target())];
         let name = &of.info.name;
         if !of.is_of_a_device() && quantity != Quantity::Value {
-            self.errors
-                .push(format!("{name}: a virtual signal has limits of its value only"));
+            self.errors.push(format!("{name}: a virtual signal has limits of its value only"));
             return;
         }
         match stated {
             StatedLimits::OfAnAxis(..) if of.is_of_a_device() => {
-                self.errors
-                    .push(format!("{name}: only a virtual signal is held to the limits of an axis"));
+                self.errors.push(format!("{name}: only a virtual signal is held to the limits of an axis"));
                 return;
             }
             StatedLimits::OfAnAxis(..) => {}
             StatedLimits::These(_) if of.stated_in_numbers().iter().any(|(what, _)| *what == quantity) => {
-                self.errors
-                    .push(format!("{name}: limits of its {quantity:?} are stated twice"));
+                self.errors.push(format!("{name}: limits of its {quantity:?} are stated twice"));
                 return;
             }
             StatedLimits::These(Limits { min, max }) => {
@@ -502,9 +494,7 @@ impl Config {
     fn function(&mut self, name: &str) -> FunctionId {
         let known = self.functions.iter().position(|info| info.name == name);
         let id = known.unwrap_or_else(|| {
-            self.functions.push(FunctionInfo {
-                name: name.to_owned(),
-            });
+            self.functions.push(FunctionInfo { name: name.to_owned() });
             self.functions.len() - 1
         });
         id as FunctionId

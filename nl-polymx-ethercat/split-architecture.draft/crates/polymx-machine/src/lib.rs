@@ -14,13 +14,13 @@ pub mod interface_of_0_0_5;
 mod light_lift;
 
 pub use interface_of_0_0_5::services_of_0_0_5;
-pub use light_lift::{LIGHT_LIFT, light_lift};
 use light_lift::LIGHT_LIFT_SECOND_HIGHER_BY;
+pub use light_lift::{LIGHT_LIFT, light_lift};
 
-use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
-use ethercat_devices_iolink::Ilr1040;
 use ethercat_devices_axis::ecomodul::{self, EcomodulFactory};
 use ethercat_devices_axis::ix7nh::{self, Ix7nhFactory};
+use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
+use ethercat_devices_iolink::Ilr1040;
 use ethercat_machine_file::{Families, FunctionBlockTypes};
 use ethercat_port::AxisFeature;
 use ethercat_realtime::{DisableWhileMoving, Homing};
@@ -50,8 +50,7 @@ pub const CONFIG_OF_0_0_5: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/config-0
 
 /// The machine file of the switch's first step, in which 0.0.5's clients command the new back end:
 /// kept by hand, without the function blocks 0.0.5 has nothing like.
-pub const MACHINE_FILE_OF_THE_FIRST_STEP: &str =
-    concat!(env!("CARGO_MANIFEST_DIR"), "/first-step/machine.toml");
+pub const MACHINE_FILE_OF_THE_FIRST_STEP: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/first-step/machine.toml");
 
 /// How long a client's heartbeat may stay away, in milliseconds: 0.0.5's default lease, which
 /// it keeps in code (`server/lib/src/sessions.rs`, `DEFAULT_LEASE`).
@@ -383,32 +382,20 @@ fn supervision(machine: &Table) -> Result<Table, String> {
 }
 
 fn table<'a>(from: &'a Table, key: &str) -> Result<&'a Table, String> {
-    from.get(key)
-        .and_then(Value::as_table)
-        .ok_or_else(|| format!("no table {key}"))
+    from.get(key).and_then(Value::as_table).ok_or_else(|| format!("no table {key}"))
 }
 
 fn integer(from: &Table, key: &str) -> Result<i64, String> {
-    from.get(key)
-        .and_then(Value::as_integer)
-        .ok_or_else(|| format!("no integer {key}"))
+    from.get(key).and_then(Value::as_integer).ok_or_else(|| format!("no integer {key}"))
 }
 
 fn text<'a>(from: &'a Table, key: &str) -> Result<&'a str, String> {
-    from.get(key)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("no string {key}"))
+    from.get(key).and_then(Value::as_str).ok_or_else(|| format!("no string {key}"))
 }
 
 /// Copies the keys the split's machine file has on a signal and records the others as
 /// dropped, but for those in `elsewhere`, which the translation puts in another table.
-fn signal(
-    name: &str,
-    from: &Table,
-    keep: &[&str],
-    elsewhere: &[&str],
-    dropped: &mut Vec<String>,
-) -> Table {
+fn signal(name: &str, from: &Table, keep: &[&str], elsewhere: &[&str], dropped: &mut Vec<String>) -> Table {
     let mut signal = Table::new();
     for (key, value) in from {
         if keep.contains(&key.as_str()) {
@@ -449,12 +436,7 @@ fn light_inputs(lift: &Table, axis: usize) -> Result<Table, String> {
 
 /// Builds the split's machine file from 0.0.5's `machine.toml`, `axis.toml` and
 /// `light-lift.toml`. `period_us` is the bus period, which 0.0.5 keeps in code.
-pub fn translate(
-    machine: &str,
-    axis: &str,
-    light_lift: &str,
-    period_us: u64,
-) -> Result<Translated, String> {
+pub fn translate(machine: &str, axis: &str, light_lift: &str, period_us: u64) -> Result<Translated, String> {
     let parse = |text: &str| text.parse::<Table>().map_err(|error| error.to_string());
     let (machine, axis, lift) = (parse(machine)?, parse(axis)?, parse(light_lift)?);
     let mut dropped = Vec::new();
@@ -470,10 +452,7 @@ pub fn translate(
     let mut safety_position = None;
     let mut stop_trigger = None;
 
-    let subdevices = machine
-        .get("subdevice")
-        .and_then(Value::as_array)
-        .ok_or("no subdevice array")?;
+    let subdevices = machine.get("subdevice").and_then(Value::as_array).ok_or("no subdevice array")?;
     // The model at each ring position, for what a signal's translation needs of its terminal.
     let mut models = std::collections::HashMap::new();
     for subdevice in subdevices {
@@ -509,10 +488,8 @@ pub fn translate(
             "ECOMODUL" => {
                 device.insert("axis".into(), light_axes(&lift)?.into());
                 for (number, name) in LIGHTS.iter().enumerate() {
-                    let mut keys = vec![
-                        ("axis", (number as i64 + 1).into()),
-                        ("inputs", light_inputs(&lift, number)?.into()),
-                    ];
+                    let mut keys =
+                        vec![("axis", (number as i64 + 1).into()), ("inputs", light_inputs(&lift, number)?.into())];
                     keys.extend(light_mechanics(&lift)?);
                     signals.insert((*name).into(), on_device(&keys));
                 }
@@ -626,8 +603,5 @@ pub fn translate(
     out.insert("signal".into(), signals.into());
     out.insert("function".into(), functions.into());
     out.insert("abstraction".into(), abstractions.into());
-    Ok(Translated {
-        machine: toml::to_string(&out).map_err(|error| error.to_string())?,
-        dropped,
-    })
+    Ok(Translated { machine: toml::to_string(&out).map_err(|error| error.to_string())?, dropped })
 }

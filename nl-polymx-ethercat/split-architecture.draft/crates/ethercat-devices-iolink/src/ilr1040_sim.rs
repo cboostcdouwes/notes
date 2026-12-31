@@ -52,11 +52,7 @@ impl Default for SimIlr1040 {
 
 impl SimIlr1040 {
     pub fn new() -> SimIlr1040 {
-        SimIlr1040 {
-            distance: SimDistance::Millimeters(0),
-            switching: [false; 2],
-            quality: 0,
-        }
+        SimIlr1040 { distance: SimDistance::Millimeters(0), switching: [false; 2], quality: 0 }
     }
 }
 

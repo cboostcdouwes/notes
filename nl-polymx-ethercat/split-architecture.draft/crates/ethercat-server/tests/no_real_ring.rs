@@ -14,6 +14,7 @@ fn a_server_built_without_the_real_ring_says_so_also_where_the_address_is_taken(
     let arguments = Arguments::try_parse_from(on_a_ring).unwrap();
     let (file, families) = (machine(), families());
     let config = file.config(&families);
-    let result = run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_file(&families));
+    let result =
+        run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_file(&families));
     assert!(matches!(result, Err(RunError::NoRealRing)), "{result:?}");
 }

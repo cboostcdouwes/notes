@@ -13,8 +13,8 @@ use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::proto::machine_client::MachineClient;
 use ethercat_grpc::proto::{self, value};
 use ethercat_grpc::{ExtraServices, ServiceOptions, VERSION_KEY, serve, version};
-use ethercat_port::bus_target;
 use ethercat_machine_file::Machine;
+use ethercat_port::bus_target;
 use ethercat_realtime::Config;
 use polymx_demos::console::{Arguments, USAGE, start_machine};
 use polymx_demos::families;
@@ -179,13 +179,11 @@ async fn give_commands(
         let command = command(signals.commanded, level)?;
         let given = Instant::now();
         let answers = async {
-            tokio::join!(
-                async { (client.command(command).await, given.elapsed()) },
-                async { (follow.message().await, given.elapsed()) },
-            )
+            tokio::join!(async { (client.command(command).await, given.elapsed()) }, async {
+                (follow.message().await, given.elapsed())
+            },)
         };
-        let ((answer, outcome), (told, effect)) =
-            tokio::time::timeout(ANSWERED_WITHIN, answers).await?;
+        let ((answer, outcome), (told, effect)) = tokio::time::timeout(ANSWERED_WITHIN, answers).await?;
         let answered = applied_in(answer?.into_inner())?;
         let told = told?.ok_or("the server ended the follow call")?;
         if digital(&told)? != level {

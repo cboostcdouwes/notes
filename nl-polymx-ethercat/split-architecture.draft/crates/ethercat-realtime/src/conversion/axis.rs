@@ -113,17 +113,13 @@ impl AxisScale {
 
     /// The limits the description shows, from the limits the drive's driver declared.
     pub fn shown_limits(&self, device: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
-        let shown = device
-            .iter()
-            .map(|(quantity, limits)| (*quantity, shown_limits(&self.of(*quantity), *limits)));
+        let shown = device.iter().map(|(quantity, limits)| (*quantity, shown_limits(&self.of(*quantity), *limits)));
         shown.collect()
     }
 
     /// The limits the drive gets, from the limits the machine stated for the axis.
     pub fn device_limits(&self, stated: &[(Quantity, Limits)]) -> Vec<(Quantity, Limits)> {
-        let device = stated
-            .iter()
-            .map(|(quantity, limits)| (*quantity, device_limits(&self.of(*quantity), *limits)));
+        let device = stated.iter().map(|(quantity, limits)| (*quantity, device_limits(&self.of(*quantity), *limits)));
         device.collect()
     }
 }
@@ -143,10 +139,7 @@ mod tests {
     }
 
     fn move_to(position: f64) -> AxisCommand {
-        AxisCommand::MoveTo {
-            position,
-            direction: None,
-        }
+        AxisCommand::MoveTo { position, direction: None }
     }
 
     /// The position a move reaches the drive with, in the drive's units.
@@ -239,13 +232,8 @@ mod tests {
         let push = reversed.command(AxisCommand::Torque { torque: 30.0 });
         assert_eq!(push, Ok(AxisCommand::Torque { torque: -300.0 }));
 
-        let device = AxisReading {
-            position: -40,
-            speed: -16,
-            target: Some(-80),
-            torque: Some(-300),
-            ..AxisReading::INITIAL
-        };
+        let device =
+            AxisReading { position: -40, speed: -16, target: Some(-80), torque: Some(-300), ..AxisReading::INITIAL };
         let shown = reversed.reading(device);
         assert_eq!((shown.position, shown.speed, shown.target, shown.torque), (5.0, 2.0, Some(10.0), Some(30.0)));
 
@@ -266,11 +254,7 @@ mod tests {
 
     #[test]
     fn a_function_block_reads_an_axis_with_the_decimals_of_its_unit() {
-        let device = AxisReading {
-            position: -1499,
-            speed: 1500,
-            ..AxisReading::INITIAL
-        };
+        let device = AxisReading { position: -1499, speed: 1500, ..AxisReading::INITIAL };
         let shown = counting(1000).reading(device);
         assert_eq!((shown.position, shown.speed), (-1.499, 1.5));
     }

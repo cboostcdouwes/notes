@@ -281,7 +281,10 @@ impl Machine for MachineService {
         Ok(Response::new(Box::pin(told)))
     }
 
-    async fn read_object(&self, request: Request<proto::ObjectRequest>) -> Result<Response<proto::DeviceReply>, Status> {
+    async fn read_object(
+        &self,
+        request: Request<proto::ObjectRequest>,
+    ) -> Result<Response<proto::DeviceReply>, Status> {
         let of = request.into_inner();
         let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
         let read = Transfer::ReadObject { index, sub };
@@ -296,7 +299,10 @@ impl Machine for MachineService {
         Ok(device_reply(transferred(self.clients.mailbox(), device, write).await))
     }
 
-    async fn read_register(&self, request: Request<proto::RegisterRequest>) -> Result<Response<proto::DeviceReply>, Status> {
+    async fn read_register(
+        &self,
+        request: Request<proto::RegisterRequest>,
+    ) -> Result<Response<proto::DeviceReply>, Status> {
         let of = request.into_inner();
         let (device, address) = self.register(of.device, of.address)?;
         let bytes = usize::try_from(of.bytes).map_err(|_| Status::invalid_argument("no register is that long"))?;
@@ -304,7 +310,10 @@ impl Machine for MachineService {
         Ok(device_reply(transferred(self.clients.mailbox(), device, read).await))
     }
 
-    async fn write_register(&self, request: Request<proto::RegisterWrite>) -> Result<Response<proto::DeviceReply>, Status> {
+    async fn write_register(
+        &self,
+        request: Request<proto::RegisterWrite>,
+    ) -> Result<Response<proto::DeviceReply>, Status> {
         commanding(&request)?;
         let of = request.into_inner();
         let (device, address) = self.register(of.device, of.address)?;

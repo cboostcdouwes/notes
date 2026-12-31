@@ -6,8 +6,8 @@ use crate::cycle::io::StatedLimits;
 use crate::device::{AxisReading, DriveCommand, Local};
 use crate::start::config::{AxisSetup, DisableWhileMoving};
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, Limits, Origin, Quantity, Reading, Reason, TargetId,
-    TargetInfo, TargetKind, Value, axis_part,
+    AxisCommand, AxisRefusal, AxisState, Limits, Origin, Quantity, Reading, Reason, TargetId, TargetInfo, TargetKind,
+    Value, axis_part,
 };
 
 /// Who takes what is written to a target.
@@ -332,11 +332,7 @@ impl AxisRecord {
     /// motion ([`DisableWhileMoving`]): the command itself, the stop that goes ahead of a
     /// disable, or `None` for a command that changes nothing because the axis is already on its
     /// way to being switched off. `slows_down_within` is in periods.
-    pub fn takes(
-        &mut self,
-        command: AxisCommand,
-        slows_down_within: u32,
-    ) -> Result<Option<AxisCommand>, Reason> {
+    pub fn takes(&mut self, command: AxisCommand, slows_down_within: u32) -> Result<Option<AxisCommand>, Reason> {
         if self.is_to_be_switched_off() {
             return match command {
                 AxisCommand::Stop => Ok(Some(command)),
@@ -347,8 +343,7 @@ impl AxisRecord {
         if command != AxisCommand::Disable || !self.in_motion() {
             return Ok(Some(command));
         }
-        let stop_not_taken =
-            self.braking.is_some_and(|braking| braking.no_slower_for >= slows_down_within);
+        let stop_not_taken = self.braking.is_some_and(|braking| braking.no_slower_for >= slows_down_within);
         match self.setup.as_ref().map(|setup| setup.disable_while_moving).unwrap_or_default() {
             DisableWhileMoving::Refuse if !stop_not_taken => Err(Reason::Axis(AxisRefusal::Busy)),
             DisableWhileMoving::StopFirst => {

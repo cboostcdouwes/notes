@@ -19,7 +19,9 @@ enum Shape {
     DigitalIn,
     DigitalOut,
     /// 16-bit words, with the accepted command range in counts.
-    AnalogOut { counts: (i16, i16) },
+    AnalogOut {
+        counts: (i16, i16),
+    },
     /// Reports on itself only: one bit per condition of the terminal, in the order of these
     /// names, set while the condition lasts. It has no channel for a signal.
     Conditions(&'static [&'static str]),
@@ -33,40 +35,13 @@ struct Row {
 }
 
 const ROWS: &[Row] = &[
-    Row {
-        model: "EK1100",
-        product: 0x044c_2c52,
-        shape: Shape::Passive,
-        channels: 0,
-    },
-    Row {
-        model: "EL1008",
-        product: 0x03f0_3052,
-        shape: Shape::DigitalIn,
-        channels: 8,
-    },
-    Row {
-        model: "EL1084",
-        product: 0x043c_3052,
-        shape: Shape::DigitalIn,
-        channels: 4,
-    },
-    Row {
-        model: "EL2008",
-        product: 0x07d8_3052,
-        shape: Shape::DigitalOut,
-        channels: 8,
-    },
+    Row { model: "EK1100", product: 0x044c_2c52, shape: Shape::Passive, channels: 0 },
+    Row { model: "EL1008", product: 0x03f0_3052, shape: Shape::DigitalIn, channels: 8 },
+    Row { model: "EL1084", product: 0x043c_3052, shape: Shape::DigitalIn, channels: 4 },
+    Row { model: "EL2008", product: 0x07d8_3052, shape: Shape::DigitalOut, channels: 8 },
     // 0-10 V over 0..=32767 counts: Beckhoff's EL40xx documentation, "Presentation function"
     // (full scale value 32767), and a meter on the rig (2026-08-27).
-    Row {
-        model: "EL4002",
-        product: 0x0fa2_3052,
-        shape: Shape::AnalogOut {
-            counts: (0, i16::MAX),
-        },
-        channels: 2,
-    },
+    Row { model: "EL4002", product: 0x0fa2_3052, shape: Shape::AnalogOut { counts: (0, i16::MAX) }, channels: 2 },
     // Supplies the bus and the power contacts to its right. The bits are its process data
     // "Undervoltage" of the supply it names Us, then of the one it names Up: each is set below
     // 17 V (Beckhoff's EL9xxx documentation, chapter EL9400, EL9410).
@@ -80,9 +55,7 @@ const ROWS: &[Row] = &[
 
 impl Row {
     fn find(model: &str) -> &'static Row {
-        ROWS.iter()
-            .find(|row| row.model == model)
-            .expect("the cycle asks a factory only for its own models")
+        ROWS.iter().find(|row| row.model == model).expect("the cycle asks a factory only for its own models")
     }
 
     /// Process data bytes `(inputs, outputs)` under the model's default mapping.
@@ -143,12 +116,7 @@ impl Factory for Terminals {
         (found.vendor, found.product) == (BECKHOFF, Row::find(model).product)
     }
 
-    fn bind(
-        &self,
-        model: &str,
-        _config: NoConfig,
-        binder: &mut Binder<Channel>,
-    ) -> Result<Box<dyn Device>, String> {
+    fn bind(&self, model: &str, _config: NoConfig, binder: &mut Binder<Channel>) -> Result<Box<dyn Device>, String> {
         let row = Row::find(model);
         let conditions = match row.shape {
             Shape::Conditions(names) => names.iter().map(|name| binder.condition(name)).collect(),
@@ -166,22 +134,13 @@ impl Factory for Terminals {
                 continue;
             }
             if wired.iter().any(|w: &Channel| w.channel == wiring.channel) {
-                errors.push(entry.error(format_args!(
-                    "channel {} is already used by another signal",
-                    wiring.channel
-                )));
+                errors.push(entry.error(format_args!("channel {} is already used by another signal", wiring.channel)));
                 continue;
             }
             let declared = match row.shape {
-                Shape::Passive | Shape::Conditions(_) => {
-                    Err(entry.error(format_args!("a {model} has no channels")))
-                }
-                Shape::DigitalIn => {
-                    binder.input(entry, Value::Digital(false))
-                }
-                Shape::DigitalOut => {
-                    binder.output(entry, Value::Digital(false))
-                }
+                Shape::Passive | Shape::Conditions(_) => Err(entry.error(format_args!("a {model} has no channels"))),
+                Shape::DigitalIn => binder.input(entry, Value::Digital(false)),
+                Shape::DigitalOut => binder.output(entry, Value::Digital(false)),
                 Shape::AnalogOut { counts: (min, max) } => {
                     let declared = binder.output(entry, Value::whole(0));
                     if let Ok(target) = declared {
@@ -207,7 +166,6 @@ impl Factory for Terminals {
             image: [0; MAX_OUTPUT_BYTES],
         }))
     }
-
 }
 
 /// Output bytes of the largest row.

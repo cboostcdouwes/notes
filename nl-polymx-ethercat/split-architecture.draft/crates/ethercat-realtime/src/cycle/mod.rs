@@ -12,13 +12,11 @@ use crate::bus::{Bus, ExchangeError};
 use crate::device::{DeviceIo, SdoAccess};
 use crate::runtime::ring_mail::RingMail;
 use crate::start::config::{
-    CYCLE_LONGEST, CYCLE_TIME, CommandFunction, CycleFunction, EXCHANGE_FAILED, EXCHANGE_LONGEST,
-    EXCHANGE_TIME, FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal,
-    WAKE_LATE_LONGEST, WAKE_LATE_TIME,
+    CYCLE_LONGEST, CYCLE_TIME, CommandFunction, CycleFunction, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME,
+    FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
 };
 use ethercat_port::{
-    Command, CommandId, CycleEnd, FunctionId, NotReached, Outcome, Reading, Reason, Taken,
-    TargetId, Value,
+    Command, CommandId, CycleEnd, FunctionId, NotReached, Outcome, Reading, Reason, Taken, TargetId, Value,
 };
 use io::{Core, Io};
 use ring_restore::RingRestore;
@@ -107,10 +105,7 @@ impl LongestOfASecond {
     fn with_a_cycle_every(period: Duration) -> LongestOfASecond {
         let periods = Duration::from_secs(1).as_nanos().div_ceil(period.as_nanos().max(1));
         let periods = usize::try_from(periods).unwrap_or(usize::MAX).max(1);
-        LongestOfASecond {
-            periods: periods as u64,
-            candidates: VecDeque::with_capacity(periods),
-        }
+        LongestOfASecond { periods: periods as u64, candidates: VecDeque::with_capacity(periods) }
     }
 
     /// Notes what `period` took, and gives the longest of the last second.
@@ -152,9 +147,7 @@ impl<B: Bus> Cycle<B> {
         let ring_restore = RingRestore::new(ring_mail, core.devices.len());
         let core = Rc::new(RefCell::new(core));
         let started = every_cycle.into_iter();
-        let every_cycle = started
-            .map(|(id, start)| (id, start(Io { core: core.clone() })))
-            .collect();
+        let every_cycle = started.map(|(id, start)| (id, start(Io { core: core.clone() }))).collect();
         Cycle {
             bus: Some(bus),
             ring_restore,
@@ -373,12 +366,9 @@ impl<B: Bus> Cycle<B> {
             };
             match applied {
                 Ok(Carried::Now) => self.port.outcome(command.id, Outcome::Applied, period),
-                Ok(Carried::NextExchange) => self.pending.push(Pending {
-                    id: command.id,
-                    period,
-                    target: command.target,
-                    value: command.value,
-                }),
+                Ok(Carried::NextExchange) => {
+                    self.pending.push(Pending { id: command.id, period, target: command.target, value: command.value })
+                }
                 Err(reason) => {
                     group_stopped = true;
                     self.port.outcome(command.id, Outcome::Rejected(reason), period);
@@ -417,10 +407,7 @@ impl<B: Bus> Cycle<B> {
         };
         for (function, on_command) in &mut self.every_command {
             self.core.borrow_mut().running = *function;
-            on_command(&self.io, command).map_err(|Refusal(why)| Reason::Refused {
-                function: *function,
-                why,
-            })?;
+            on_command(&self.io, command).map_err(|Refusal(why)| Reason::Refused { function: *function, why })?;
         }
         self.core.borrow_mut().write(command.target, command.value)?;
         Ok(match owner {
@@ -465,10 +452,7 @@ impl<B: Bus> Cycle<B> {
         state.period = period;
         state.at = at;
         for (slot, of) in state.readings.iter_mut().zip(&core.targets) {
-            *slot = Reading {
-                value: of.reported,
-                fresh_at: of.reading.fresh_at,
-            };
+            *slot = Reading { value: of.reported, fresh_at: of.reading.fresh_at };
         }
         self.port.publish();
     }

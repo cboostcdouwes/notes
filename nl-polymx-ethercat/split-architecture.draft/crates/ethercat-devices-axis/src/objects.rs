@@ -5,7 +5,12 @@ use ethercat_realtime::Startup;
 use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireWriteSized};
 use tracing::Level;
 
-pub(crate) fn write<T: EtherCrabWireWriteSized>(bus: &mut dyn Startup, index: u16, sub: u8, value: T) -> Result<(), String> {
+pub(crate) fn write<T: EtherCrabWireWriteSized>(
+    bus: &mut dyn Startup,
+    index: u16,
+    sub: u8,
+    value: T,
+) -> Result<(), String> {
     write_bytes(bus, index, sub, value.pack().as_ref())
 }
 
@@ -80,7 +85,13 @@ impl Setting {
         let held = self.held(bus);
         if held != Ok(true) {
             let bytes = &self.bytes;
-            bus.log(Level::ERROR, format_args!("motion blocked, {} {:#06x}:{:02x} = {:02x?}: {held:?}", self.what, self.index, self.sub, bytes));
+            bus.log(
+                Level::ERROR,
+                format_args!(
+                    "motion blocked, {} {:#06x}:{:02x} = {:02x?}: {held:?}",
+                    self.what, self.index, self.sub, bytes
+                ),
+            );
         }
         held == Ok(true)
     }

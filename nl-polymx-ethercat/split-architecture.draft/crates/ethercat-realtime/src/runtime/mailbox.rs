@@ -8,8 +8,8 @@ use crate::bus::{Bus, BusMailbox, MailboxError};
 use crate::start::set_up_log::SetUpLog;
 use crate::start::{DeclaredRing, RingUp};
 use ethercat_port::{MailboxEnd, MailboxRequest, SdoReply, Transfer};
-use tracing::Level;
 use std::sync::mpsc::TryRecvError;
+use tracing::Level;
 
 /// Serves the transfers the port's mailbox asks for, the SDO transfers the devices ask for and
 /// what the cycle asks about a ring that is not whole, one at a time, off the cycle thread.
@@ -107,15 +107,9 @@ impl<B: Bus> MailboxServer<B> {
         let written = |written: Result<(), _>| written.map(|()| Vec::new());
         match &request.transfer {
             Transfer::ReadObject { index, sub } => self.mailbox.sdo_read(device, *index, *sub),
-            Transfer::WriteObject { index, sub, data } => {
-                written(self.mailbox.sdo_write(device, *index, *sub, data))
-            }
-            Transfer::ReadRegisters { address, bytes } => {
-                self.mailbox.register_read(device, *address, *bytes)
-            }
-            Transfer::WriteRegisters { address, data } => {
-                written(self.mailbox.register_write(device, *address, data))
-            }
+            Transfer::WriteObject { index, sub, data } => written(self.mailbox.sdo_write(device, *index, *sub, data)),
+            Transfer::ReadRegisters { address, bytes } => self.mailbox.register_read(device, *address, *bytes),
+            Transfer::WriteRegisters { address, data } => written(self.mailbox.register_write(device, *address, data)),
         }
     }
 
@@ -156,7 +150,9 @@ impl<B: Bus> MailboxServer<B> {
     fn set_up(&mut self, mut bus: B) -> RingAnswer<B> {
         self.log.line(
             Level::WARN,
-            format_args!("the ring did not become whole by itself: it is set up again, which resets every device on it"),
+            format_args!(
+                "the ring did not become whole by itself: it is set up again, which resets every device on it"
+            ),
         );
         let error = match self.declared.set_up(&mut bus, &mut self.log) {
             Ok(RingUp { devices, mismatches, .. }) if mismatches.is_empty() => {

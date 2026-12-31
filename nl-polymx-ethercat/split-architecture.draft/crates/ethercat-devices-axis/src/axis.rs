@@ -9,8 +9,8 @@
 //! What a model does its own way is its [`Model`].
 
 use crate::cia402::{
-    self, ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, ENABLE_OPERATION, FAULT_RESET, HALT,
-    HOMING, HOMING_ERROR, HomingNumbers, PROFILE_POSITION, QUICK_STOP, SHUTDOWN, START, TARGET_REACHED,
+    self, ACKNOWLEDGE, CHANGE_IMMEDIATELY, DISABLE_VOLTAGE, DriveState, ENABLE_OPERATION, FAULT_RESET, HALT, HOMING,
+    HOMING_ERROR, HomingNumbers, PROFILE_POSITION, QUICK_STOP, SHUTDOWN, START, TARGET_REACHED,
 };
 use ethercat_port::{AxisFeature, AxisRefusal, AxisState, Reason, axis_condition};
 use ethercat_realtime::{AxisReading, DriveCommand, HomingMethod, MoveRates};
@@ -85,7 +85,10 @@ enum Step {
     Replace,
     /// Bit 4 is up: until the drive acknowledges a move, and until it has homed. Homing Attained
     /// and Homing Error may still be the last run's until they were seen low.
-    Start { attained_low: bool, error_low: bool },
+    Start {
+        attained_low: bool,
+        error_low: bool,
+    },
     /// Bit 4 is down for a period before the homing mode ends.
     Release,
     /// The homing is over: until the drive shows the mode of moves.
@@ -122,16 +125,23 @@ enum Off {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Off(Off),
-    ComingOn { waited: u32 },
+    ComingOn {
+        waited: u32,
+    },
     On,
     /// Switched off, and the drive has not shown it off yet. Until then an `Enable` waits, so
     /// that one right behind a `Disable` does not leave on whatever ran.
-    GoingOff { on_again: bool },
+    GoingOff {
+        on_again: bool,
+    },
     /// Fault Reset goes out while the drive is `in_fault`: from the period it shows its fault
     /// state until it has left it, because a drive may look at the bit only now and then (an
     /// ECOMODUL cleared its fault on 2 of 14 resets of one 10 ms period). It waits for the fault
     /// state while the drive still reacts to the fault, and never goes to a later fault.
-    Resetting { in_fault: bool, waited: u32 },
+    Resetting {
+        in_fault: bool,
+        waited: u32,
+    },
 }
 
 /// What the drive reported in an exchange, in its own values.
@@ -713,7 +723,13 @@ mod tests {
         /// As `hears`, until what it sends or shows is so.
         fn hears_until(&mut self, statusword: u16, speed: i32, is_so: impl Fn(&Axis) -> bool) {
             let within = 2 * self.command_periods;
-            assert!((0..within).any(|_| is_so(self) || { self.hears(statusword, speed); false }), "{self:?}");
+            assert!(
+                (0..within).any(|_| is_so(self) || {
+                    self.hears(statusword, speed);
+                    false
+                }),
+                "{self:?}"
+            );
         }
 
         fn shows(&self, state: AxisState) -> bool {

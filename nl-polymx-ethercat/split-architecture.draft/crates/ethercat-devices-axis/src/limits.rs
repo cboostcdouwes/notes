@@ -20,24 +20,16 @@ pub(crate) fn travel(limits: &[(Quantity, Limits)]) -> Result<Option<(i32, i32)>
     };
     match (whole::<i32>(min), whole::<i32>(max)) {
         (Some(min), Some(max)) if min < max => Ok(Some((min, max))),
-        _ => Err(format!(
-            "position limits {min}..={max} must be two 32-bit positions, the lower first"
-        )),
+        _ => Err(format!("position limits {min}..={max} must be two 32-bit positions, the lower first")),
     }
 }
 
 /// The highest the machine states for one of the axis's quantities, in the axis's unit, or
 /// `None` where it states none.
-pub(crate) fn highest(
-    limits: &[(Quantity, Limits)],
-    of: Quantity,
-    name: &str,
-) -> Result<Option<u32>, String> {
+pub(crate) fn highest(limits: &[(Quantity, Limits)], of: Quantity, name: &str) -> Result<Option<u32>, String> {
     let stated = limits.iter().find(|(quantity, _)| *quantity == of);
     let highest = stated.and_then(|(_, limits)| limits.max);
-    let fits = |highest: f64| {
-        whole(highest).ok_or_else(|| format!("the highest {name} {highest} is not 32-bit"))
-    };
+    let fits = |highest: f64| whole(highest).ok_or_else(|| format!("the highest {name} {highest} is not 32-bit"));
     highest.map(fits).transpose()
 }
 

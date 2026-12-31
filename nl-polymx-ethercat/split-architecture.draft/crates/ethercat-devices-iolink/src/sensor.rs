@@ -24,11 +24,7 @@ pub struct PortSettings {
 /// carried in as many whole octets as hold them.
 pub fn pd_octets(pd_length: u8) -> usize {
     let count = usize::from(pd_length & 0x1F);
-    if pd_length & 0x80 != 0 {
-        count + 1
-    } else {
-        count.div_ceil(8)
-    }
+    if pd_length & 0x80 != 0 { count + 1 } else { count.div_ceil(8) }
 }
 
 /// What one signal of a device is to a machine.
@@ -59,9 +55,7 @@ impl SignalKind {
         match self {
             SignalKind::Measurement => Value::Number(None),
             SignalKind::Number => Value::whole(0),
-            SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => {
-                Value::Digital(false)
-            }
+            SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => Value::Digital(false),
         }
     }
 }

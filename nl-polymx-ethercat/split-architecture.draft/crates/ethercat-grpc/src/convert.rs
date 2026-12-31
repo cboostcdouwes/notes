@@ -100,10 +100,7 @@ fn quantity(of: port::Quantity) -> proto::Quantity {
 }
 
 pub(crate) fn reading(of: port::Reading) -> proto::Reading {
-    proto::Reading {
-        value: Some(value(of.value)),
-        fresh_at: of.fresh_at,
-    }
+    proto::Reading { value: Some(value(of.value)), fresh_at: of.fresh_at }
 }
 
 fn value(of: port::Value) -> proto::Value {
@@ -141,10 +138,9 @@ fn axis_command(of: port::AxisCommand) -> proto::AxisCommand {
         port::AxisCommand::Enable => Is::Enable(proto::Nothing {}),
         port::AxisCommand::Disable => Is::Disable(proto::Nothing {}),
         port::AxisCommand::Home => Is::Home(proto::Nothing {}),
-        port::AxisCommand::MoveTo { position, direction: way } => Is::MoveTo(proto::MoveTo {
-            position,
-            direction: way.map(|way| direction(way).into()),
-        }),
+        port::AxisCommand::MoveTo { position, direction: way } => {
+            Is::MoveTo(proto::MoveTo { position, direction: way.map(|way| direction(way).into()) })
+        }
         port::AxisCommand::MoveBy { distance } => Is::MoveBy(proto::MoveBy { distance }),
         port::AxisCommand::Speed { speed } => Is::Speed(speed),
         port::AxisCommand::Torque { torque } => Is::Torque(torque),
@@ -183,18 +179,11 @@ pub(crate) fn queue_full() -> proto::Rejection {
 /// `command` is the place in the call of the command the rejection is for. A refusal names its
 /// function block as `machine` does: the port has the block's place among the machine's
 /// function blocks, a client the name.
-pub(crate) fn rejection(
-    reason: port::Reason,
-    command: Option<usize>,
-    machine: &port::Description,
-) -> proto::Rejection {
+pub(crate) fn rejection(reason: port::Reason, command: Option<usize>, machine: &port::Description) -> proto::Rejection {
     use proto::rejection::Why;
     let plain = |reason: proto::Reason| Why::Reason(reason.into());
     let refused = |function: port::FunctionId| {
-        Why::Refused(proto::Refusal {
-            function_block: block_name(function, machine),
-            why: reason.to_string(),
-        })
+        Why::Refused(proto::Refusal { function_block: block_name(function, machine), why: reason.to_string() })
     };
     let not_reached = |cause: proto::NotReached| Why::NotReached(cause.into());
     let why = match reason {
@@ -406,10 +395,7 @@ mod tests {
     #[test]
     fn a_reading_given_as_a_command_is_rejected_as_the_wrong_kind_of_value() {
         let read = value(port::Value::Axis(port::AxisState::Idle));
-        assert_eq!(
-            command_value(Some(read)),
-            Err(NotACommand::Rejected(port::Reason::WrongValueKind))
-        );
+        assert_eq!(command_value(Some(read)), Err(NotACommand::Rejected(port::Reason::WrongValueKind)));
     }
 
     #[test]

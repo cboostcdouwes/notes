@@ -65,7 +65,9 @@ mod tests {
 
     #[test]
     fn a_rejection_no_function_block_made_is_explained_by_its_reason_alone() {
-        for reason in [Reason::ReadOnly, Reason::Axis(AxisRefusal::Busy), Reason::DevicesNotReached(NotReached::NoFrame)] {
+        for reason in
+            [Reason::ReadOnly, Reason::Axis(AxisRefusal::Busy), Reason::DevicesNotReached(NotReached::NoFrame)]
+        {
             assert_eq!(explanation(reason, &machine()), reason.to_string());
         }
     }

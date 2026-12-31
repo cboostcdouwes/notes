@@ -29,8 +29,7 @@ use polymx_machine::interface_of_0_0_5::proto::{
     bus, diagnostics, distance_sensor, faults, io, light_lift, safety, signal, sled,
 };
 use polymx_machine::{
-    LIGHTS, MACHINE_FILE_OF_THE_FIRST_STEP, SLED, at_stop, distance, families, function_block_types,
-    services_of_0_0_5,
+    LIGHTS, MACHINE_FILE_OF_THE_FIRST_STEP, SLED, at_stop, distance, families, function_block_types, services_of_0_0_5,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -272,8 +271,7 @@ async fn a_command_has_one_line_in_the_log_that_names_the_session_that_gave_it_a
     served.sled().hold(session.request(sled::Empty {})).await.unwrap_err();
 
     let lines = log.lines().split_off(before);
-    let told: Vec<_> =
-        lines.iter().map(|line| (line.level, line.field("target"), line.field("generation"))).collect();
+    let told: Vec<_> = lines.iter().map(|line| (line.level, line.field("target"), line.field("generation"))).collect();
     let generation = session.generation.to_string();
     let by_the_session = Some(generation.as_str());
     let switched = (Level::INFO, Some("FlipperDown; FlipperUp"), by_the_session);
@@ -630,7 +628,8 @@ async fn a_move_with_speed_changes_is_made_and_one_with_too_many_or_none_is_refu
     let session = Session::kept(&served).await;
     served.homed_sled(&session).await;
     let most = served.sled().get_profile_capabilities(sled::Empty {}).await.unwrap().into_inner().max_transitions;
-    let changes = |count: u32| (1..=count).map(|n| sled::SpeedTransition { position_mm: 100 * n as i32, speed_mm_s: 200 });
+    let changes =
+        |count: u32| (1..=count).map(|n| sled::SpeedTransition { position_mm: 100 * n as i32, speed_mm_s: 200 });
     let profile = |count: u32| {
         session.request(sled::MoveProfileRequest {
             position_mm: 400,
@@ -926,7 +925,8 @@ async fn a_blocks_states_have_the_names_0_0_5_gives_them() {
     for signal in ["FB_Door".to_owned(), at_stop("FB_Door")] {
         let described = &machine.targets[usize::from(machine.target(&signal).unwrap())];
         for state in 0..=u8::MAX {
-            let of_0_0_5 = safety::State::try_from(i32::from(state)).ok().map(|state| state.as_str_name().to_lowercase());
+            let of_0_0_5 =
+                safety::State::try_from(i32::from(state)).ok().map(|state| state.as_str_name().to_lowercase());
             assert_eq!(described.meaning_of(state.into()), of_0_0_5.as_deref(), "{signal}: {state}");
         }
     }

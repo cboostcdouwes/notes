@@ -1,13 +1,10 @@
 //! The recorder on the simulated ring of the PolyMX machine.
 
-use ethercat_bus_recorder::{
-    Call, Difference, Kind, Recording, Step, Trace, TraceHandle, Until, compare, polymx,
-};
+use ethercat_bus_recorder::{Call, Difference, Kind, Recording, Step, Trace, TraceHandle, Until, compare, polymx};
 use ethercat_devices_beckhoff::SimEk1960;
 use ethercat_port::{AxisCommand, Command, Event, Port, Reading, TargetId, Value, bus_target};
 use ethercat_realtime::{
-    Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started,
-    WakeUp, build,
+    Bus, Cycle, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, WakeUp, build,
 };
 use ethercat_testkit::{CountingAllocator, count_allocations};
 use polymx_machine::{SLED, families};
@@ -46,11 +43,7 @@ struct Recorded {
     sim: SimHandle,
 }
 
-fn recorded(
-    until: Until,
-    periods: usize,
-    alter: impl FnOnce(&mut Vec<Box<dyn SimDevice>>),
-) -> Recorded {
+fn recorded(until: Until, periods: usize, alter: impl FnOnce(&mut Vec<Box<dyn SimDevice>>)) -> Recorded {
     let mut handle = None;
     let (started, sim) = built(alter, |bus| {
         let (bus, trace) = Recording::new(bus, until, periods);
@@ -65,21 +58,13 @@ fn recorded(
         }
         Err(error) => Some(error),
     };
-    Recorded {
-        trace: handle.trace(),
-        error,
-        sim,
-    }
+    Recorded { trace: handle.trace(), error, sim }
 }
 
 fn unaltered(_: &mut Vec<Box<dyn SimDevice>>) {}
 
 fn count(trace: &Trace, wanted: impl Fn(&Call) -> bool) -> usize {
-    trace
-        .records
-        .iter()
-        .filter(|record| wanted(&record.call))
-        .count()
+    trace.records.iter().filter(|record| wanted(&record.call)).count()
 }
 
 const PERIODS: usize = 20;
@@ -93,13 +78,7 @@ fn two_recordings_of_the_same_start_compare_equal() {
     // The recording holds a start and its exchanges, not nothing twice.
     assert_eq!(first.exchanges(), PERIODS);
     for step in [Step::MapProcessData, Step::SafeOp, Step::Op] {
-        let passed = |call: &Call| {
-            *call
-                == Call::Step {
-                    step,
-                    result: Ok(()),
-                }
-        };
+        let passed = |call: &Call| *call == Call::Step { step, result: Ok(()) };
         assert_eq!(count(&first, passed), 1, "{step:?}");
     }
     for kind in [
@@ -157,23 +136,16 @@ impl SimDevice for Altered {
 }
 
 #[test]
-fn a_device_that_answers_one_object_differently_is_exactly_one_difference_naming_position_and_object()
- {
+fn a_device_that_answers_one_object_differently_is_exactly_one_difference_naming_position_and_object() {
     // The servo amplifier's Quick Stop option, which its driver reads back once and whose
     // value changes no later call.
     let (model, index, sub) = ("ECOMODUL", 0x605A, 0);
     let answer = vec![0x7f, 0x00];
     let mut position = None;
     let alter = |ring: &mut Vec<Box<dyn SimDevice>>| {
-        let at = ring
-            .iter()
-            .position(|device| device.identity().name == model);
+        let at = ring.iter().position(|device| device.identity().name == model);
         let at = at.expect("the machine has the device");
-        let altered = Altered {
-            device: ring.remove(at),
-            object: (index, sub),
-            answer: answer.clone(),
-        };
+        let altered = Altered { device: ring.remove(at), object: (index, sub), answer: answer.clone() };
         ring.insert(at, Box::new(altered));
         position = Some(at as u16);
     };
@@ -181,22 +153,11 @@ fn a_device_that_answers_one_object_differently_is_exactly_one_difference_naming
     let plain = recorded(Until::Op, PERIODS, unaltered).trace;
 
     let differences = compare(&plain, &altered).differences;
-    let [
-        Difference {
-            position: at,
-            device,
-            kind: Kind::Answer { a, b },
-        },
-    ] = &differences[..]
-    else {
+    let [Difference { position: at, device, kind: Kind::Answer { a, b } }] = &differences[..] else {
         panic!("{differences:?}");
     };
     assert_eq!((*at, device.as_deref()), (position, Some(model)));
-    let altered = Call::SdoRead {
-        index,
-        sub,
-        result: Ok(answer),
-    };
+    let altered = Call::SdoRead { index, sub, result: Ok(answer) };
     assert_eq!(*b, altered);
     assert!(matches!(a, Call::SdoRead { index: i, sub: s, .. } if (*i, *s) == (index, sub)));
     assert_ne!(*a, altered);
@@ -214,15 +175,9 @@ fn until_pre_op_the_start_ends_before_safe_op_and_no_exchange_is_recorded() {
         let at = trace.records.iter().position(|record| mapped(&record.call));
         at.expect("the start gets to the process-data mapping")
     };
-    assert_eq!(
-        trace.records[..mapping(&trace)],
-        whole.records[..mapping(&whole)]
-    );
+    assert_eq!(trace.records[..mapping(&trace)], whole.records[..mapping(&whole)]);
     assert_eq!(trace.records.len(), mapping(&trace) + 1);
-    assert_eq!(
-        trace.records[mapping(&trace)].call,
-        Call::Refused(Step::MapProcessData)
-    );
+    assert_eq!(trace.records[mapping(&trace)].call, Call::Refused(Step::MapProcessData));
 
     assert_eq!(trace.exchanges(), 0);
     assert_eq!(sim.exchanges(), 0);
@@ -238,10 +193,7 @@ fn a_recording_of_the_machine_written_to_text_and_read_back_is_equal() {
 
 /// The ring position of the device carrying `signal`.
 fn position(port: &Port, signal: &str) -> u16 {
-    let target = port
-        .description
-        .target(signal)
-        .expect("the machine has the signal");
+    let target = port.description.target(signal).expect("the machine has the signal");
     let device = port.description.targets[usize::from(target)].device;
     device.expect("a device carries the signal")
 }
@@ -250,10 +202,7 @@ fn position(port: &Port, signal: &str) -> u16 {
 /// publishes in every period that doesn't depend on the clock.
 fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> Vec<Published> {
     let safety = position(port, "SafetyActive");
-    let sled = port
-        .description
-        .target(SLED)
-        .expect("the machine has the sled");
+    let sled = port.description.target(SLED).expect("the machine has the sled");
     // What a time reads depends on the clock: every target in the unit of the cycle's own is one.
     let targets = &port.description.targets;
     let time = port.description.target(bus_target::CYCLE_TIME).expect("every machine has it");
@@ -266,11 +215,7 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         match period {
             3 => sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true)),
             6 => {
-                let home = Command {
-                    id: 1,
-                    target: sled,
-                    value: Value::AxisCommand(AxisCommand::Home),
-                };
+                let home = Command { id: 1, target: sled, value: Value::AxisCommand(AxisCommand::Home) };
                 port.commands.submit(home).expect("the queue has room");
             }
             200 => sim.set_failing(true),
@@ -282,10 +227,7 @@ fn scenario<B: Bus>(cycle: &mut Cycle<B>, port: &mut Port, sim: &SimHandle) -> V
         let all = update.state.readings.iter().zip(0..);
         let readings = all.filter(|(_, target)| !timed.contains(target)).map(|(reading, _)| *reading).collect();
         let of_the_clock = |event: &Event| matches!(event, Event::Changed { target, .. } if timed.contains(target));
-        published.push(Published {
-            readings,
-            events: update.events.filter(|event| !of_the_clock(event)).collect(),
-        });
+        published.push(Published { readings, events: update.events.filter(|event| !of_the_clock(event)).collect() });
     }
     published
 }
@@ -299,20 +241,12 @@ struct Published {
 #[test]
 fn the_cycle_publishes_the_same_through_the_wrapper_as_on_the_plain_bus() {
     let (plain, plain_sim) = built(unaltered, |bus| bus);
-    let Started {
-        mut cycle,
-        mut port,
-        ..
-    } = plain.unwrap();
+    let Started { mut cycle, mut port, .. } = plain.unwrap();
     let plain_targets = port.description.targets.clone();
     let on_plain = scenario(&mut cycle, &mut port, &plain_sim);
 
     let (wrapped, wrapped_sim) = built(unaltered, |bus| Recording::new(bus, Until::Op, 300).0);
-    let Started {
-        mut cycle,
-        mut port,
-        ..
-    } = wrapped.unwrap();
+    let Started { mut cycle, mut port, .. } = wrapped.unwrap();
     let through_wrapper = scenario(&mut cycle, &mut port, &wrapped_sim);
 
     assert_eq!(port.description.targets, plain_targets);
@@ -338,14 +272,9 @@ fn recording_a_period_does_not_allocate() {
     });
     let Started { mut cycle, .. } = started.unwrap();
     // Past the recorded exchanges too, where the wrapper only passes the calls on.
-    let allocations: u64 = (0..2 * periods)
-        .map(|_| count_allocations(|| cycle.step(WakeUp::ON_TIME)))
-        .sum();
+    let allocations: u64 = (0..2 * periods).map(|_| count_allocations(|| cycle.step(WakeUp::ON_TIME))).sum();
     assert_eq!(allocations, 0);
-    assert_eq!(
-        handle.expect("the bus was wrapped").trace().exchanges(),
-        periods
-    );
+    assert_eq!(handle.expect("the bus was wrapped").trace().exchanges(), periods);
 }
 
 // -- the binary --
@@ -399,9 +328,7 @@ fn record_ends_the_start_in_pre_op_unless_asked_for_op() {
 fn record_refuses_a_simulated_and_a_real_ring_at_once() {
     let out = scratch("both-rings.txt");
     let files = files();
-    let mut arguments: Vec<&Path> = ["record", "--interface", "none0", "--sim", "--out"]
-        .map(Path::new)
-        .to_vec();
+    let mut arguments: Vec<&Path> = ["record", "--interface", "none0", "--sim", "--out"].map(Path::new).to_vec();
     arguments.push(&out);
     arguments.extend(files.iter().map(PathBuf::as_path));
     let code = tool(&arguments);
@@ -435,8 +362,5 @@ fn a_file_that_is_not_a_recording_fails_with_a_code_of_its_own() {
     let differs = tool(&[Path::new("compare"), &a, &different]);
     assert!(matches!(failed, Some(code) if code != 0), "{failed:?}");
     assert_ne!(failed, differs);
-    assert_eq!(
-        tool(&[Path::new("compare"), &a, &scratch("missing.txt")]),
-        failed
-    );
+    assert_eq!(tool(&[Path::new("compare"), &a, &scratch("missing.txt")]), failed);
 }

@@ -4,14 +4,12 @@
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_iolink::{
-    Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimDistance, SimIlr1040,
-    SimIoLinkSensor, SimulatedSensor, pd_octets,
+    Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimDistance, SimIlr1040, SimIoLinkSensor, SimulatedSensor,
+    pd_octets,
 };
-use ethercat_port::{Origin, Value};
 use ethercat_machine_file::{Families, Machine};
-use ethercat_realtime::{
-    Config, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build,
-};
+use ethercat_port::{Origin, Value};
+use ethercat_realtime::{Config, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build};
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use std::time::Duration;
 
@@ -26,9 +24,7 @@ const SIGNALS: [&str; 3] = ["DistanceA", "DistanceB", "DistanceC"];
 const QUALITIES: [&str; 3] = ["DistanceA.quality", "DistanceB.quality", "DistanceC.quality"];
 
 fn families() -> Families {
-    Families::new()
-        .family(Terminals)
-        .family(El6224Factory::new().with_sensor(Ilr1040))
+    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(Ilr1040))
 }
 
 /// The configuration a machine file gives with these device models.
@@ -38,11 +34,7 @@ fn config(machine: &str, families: &Families) -> Config {
 
 /// A master with a simulated ILR1040 in each of its first `count` ports.
 fn ilr1040s(count: usize) -> SimEl6224 {
-    SimEl6224::new(
-        (0..count)
-            .map(|_| Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>)
-            .collect(),
-    )
+    SimEl6224::new((0..count).map(|_| Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>).collect())
 }
 
 /// The machine file's ring: the coupler, then the master.
@@ -101,9 +93,7 @@ fn without_port_2() -> String {
 fn refused(machine: &str, master: SimEl6224, families: &Families) -> (StartError, SimHandle) {
     let config = config(machine, families);
     let (bus, sim) = SimBus::with_ring(ring_with(master), config.period());
-    let error = build(config, bus, &RealtimeConfig::default())
-        .err()
-        .expect("the start fails");
+    let error = build(config, bus, &RealtimeConfig::default()).err().expect("the start fails");
     (error, sim)
 }
 
@@ -321,9 +311,7 @@ fn a_master_without_sensors_starts_whichever_process_data_it_assigns_at_power_on
 fn a_mapping_write_the_master_refuses_stops_the_start_naming_the_device() {
     let mut master = ilr1040s(3);
     master.refuse_write(0x1C13, 0x03);
-    let error = Rig::start(config(DISTANCE, &families()), ring_with(master))
-        .err()
-        .expect("the start fails");
+    let error = Rig::start(config(DISTANCE, &families()), ring_with(master)).err().expect("the start fails");
     let StartError::Bus(message) = error else {
         panic!("expected a bus error, got {error:?}");
     };
@@ -335,9 +323,7 @@ fn a_mapping_write_the_master_refuses_stops_the_start_naming_the_device() {
 fn a_port_settings_write_the_master_refuses_stops_the_start_naming_the_device() {
     let mut master = ilr1040s(3);
     master.refuse_write(0x8010, 0x24);
-    let error = Rig::start(config(DISTANCE, &families()), ring_with(master))
-        .err()
-        .expect("the start fails");
+    let error = Rig::start(config(DISTANCE, &families()), ring_with(master)).err().expect("the start fails");
     let StartError::Bus(message) = error else {
         panic!("expected a bus error, got {error:?}");
     };
@@ -397,10 +383,7 @@ struct Probe {
     pd_in_length: u8,
 }
 
-const PROBE: Probe = Probe {
-    model: "PROBE",
-    pd_in_length: 0x85,
-};
+const PROBE: Probe = Probe { model: "PROBE", pd_in_length: 0x85 };
 const PROBE_IDENTITY: (u32, u32) = (77, 9);
 const PROBE_UNIT: &str = "um";
 
@@ -422,16 +405,8 @@ impl IoLinkSensor for Probe {
 
     fn signals(&self) -> Vec<Signal> {
         vec![
-            Signal {
-                name: "distance",
-                kind: SignalKind::Measurement,
-                unit: Some(PROBE_UNIT),
-            },
-            Signal {
-                name: "good",
-                kind: SignalKind::DigitalIn,
-                unit: None,
-            },
+            Signal { name: "distance", kind: SignalKind::Measurement, unit: Some(PROBE_UNIT) },
+            Signal { name: "good", kind: SignalKind::DigitalIn, unit: None },
         ]
     }
 
@@ -471,19 +446,12 @@ impl SimIoLinkSensor for SimProbe {
 /// A simulated probe that sends the process data this model declares.
 impl SimulatedSensor for Probe {
     fn simulated(&self) -> Box<dyn SimIoLinkSensor> {
-        Box::new(SimProbe {
-            identity: PROBE_IDENTITY,
-            octets: pd_octets(self.pd_in_length),
-            value: 0,
-            good: false,
-        })
+        Box::new(SimProbe { identity: PROBE_IDENTITY, octets: pd_octets(self.pd_in_length), value: 0, good: false })
     }
 }
 
 fn probe_families(probe: Probe) -> Families {
-    Families::new()
-        .family(Terminals)
-        .family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(probe))
+    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(probe))
 }
 
 /// A master with a simulated probe in each port the machine file populates.
@@ -531,11 +499,7 @@ fn a_sensors_unit_is_declared_on_the_targets_of_its_ports() {
     let description = &rig.port.description;
     for name in SIGNALS {
         let target = description.target(name).unwrap();
-        assert_eq!(
-            description.targets[usize::from(target)].unit.as_deref(),
-            Some(PROBE_UNIT),
-            "{name}"
-        );
+        assert_eq!(description.targets[usize::from(target)].unit.as_deref(), Some(PROBE_UNIT), "{name}");
     }
 }
 
@@ -561,10 +525,7 @@ fn a_sensor_reporting_another_identity_reads_no_measurement() {
 #[test]
 fn a_sensor_with_process_data_of_another_length_reads_on_every_port() {
     // Nine octets: more than one 32-bit entry and a remainder.
-    let probe = Probe {
-        model: "PROBE",
-        pd_in_length: 0x88,
-    };
+    let probe = Probe { model: "PROBE", pd_in_length: 0x88 };
     let ring = ring_with(probes_sending(&probe));
     let mut rig = Rig::new(config(&probe_machine(), &probe_families(probe)), ring);
     for port in 0..SIGNALS.len() {
@@ -583,14 +544,8 @@ fn a_sensor_with_process_data_of_another_length_reads_on_every_port() {
 
 #[test]
 fn a_sensor_sending_another_length_than_its_port_is_told_reads_no_measurement() {
-    let shorter = Probe {
-        model: "PROBE",
-        pd_in_length: 0x84,
-    };
-    let mut rig = Rig::new(
-        config(&probe_machine(), &probe_families(PROBE)),
-        ring_with(probes_sending(&shorter)),
-    );
+    let shorter = Probe { model: "PROBE", pd_in_length: 0x84 };
+    let mut rig = Rig::new(config(&probe_machine(), &probe_families(PROBE)), ring_with(probes_sending(&shorter)));
     rig.step();
     assert_eq!(measurement(&rig, "DistanceA"), None);
     assert_eq!(rig.edges("DistanceA.out_of_operation"), (1, 0));
@@ -611,12 +566,7 @@ fn mixed_machine() -> String {
 }
 
 fn mixed_ring() -> Vec<Box<dyn SimDevice>> {
-    let probe = SimProbe {
-        identity: PROBE_IDENTITY,
-        octets: pd_octets(PROBE.pd_in_length),
-        value: 0,
-        good: true,
-    };
+    let probe = SimProbe { identity: PROBE_IDENTITY, octets: pd_octets(PROBE.pd_in_length), value: 0, good: true };
     ring_with(SimEl6224::on_ports(vec![
         (0, Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>),
         (3, Box::new(probe)),
@@ -682,9 +632,8 @@ impl SimDevice for ShortImage {
 
 #[test]
 fn an_input_image_other_than_the_populated_ports_need_stops_the_start_naming_the_device() {
-    let error = Rig::start(config(DISTANCE, &families()), ring_with(ShortImage(ilr1040s(3))))
-        .err()
-        .expect("the start fails");
+    let error =
+        Rig::start(config(DISTANCE, &families()), ring_with(ShortImage(ilr1040s(3)))).err().expect("the start fails");
     let StartError::Bus(message) = error else {
         panic!("expected a bus error, got {error:?}");
     };

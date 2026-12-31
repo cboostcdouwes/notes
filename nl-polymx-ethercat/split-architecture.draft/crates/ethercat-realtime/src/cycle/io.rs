@@ -184,11 +184,7 @@ impl Core {
     /// queue of their transfers, and gives back those before. Every target of a device is as
     /// after a start, also one that a function block has set since control was lost: that is
     /// where the set-up left the devices.
-    pub fn begin_anew(
-        &mut self,
-        devices: Vec<DeviceSlot>,
-        mail: DeviceMail,
-    ) -> (Vec<DeviceSlot>, DeviceMail) {
+    pub fn begin_anew(&mut self, devices: Vec<DeviceSlot>, mail: DeviceMail) -> (Vec<DeviceSlot>, DeviceMail) {
         for target in &mut self.targets {
             target.begin_anew();
         }
@@ -244,8 +240,7 @@ impl Core {
             u32::try_from(counts).ok().filter(|set| *set > 0)
         };
         let speed = set(speed).ok_or(Reason::Axis(AxisRefusal::SpeedNotStated))?;
-        let acceleration =
-            set(acceleration).ok_or(Reason::Axis(AxisRefusal::AccelerationNotStated))?;
+        let acceleration = set(acceleration).ok_or(Reason::Axis(AxisRefusal::AccelerationNotStated))?;
         Ok(MoveRates { speed, acceleration })
     }
 

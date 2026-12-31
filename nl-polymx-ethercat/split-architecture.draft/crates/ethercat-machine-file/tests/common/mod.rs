@@ -1,11 +1,11 @@
 #![allow(dead_code)]
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value, bus_target};
 use ethercat_machine_file::{Families, Machine};
+use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value, bus_target};
 use ethercat_realtime::{
-    Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError,
-    Started, WakeUp, build, functions,
+    Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, Started, WakeUp, build,
+    functions,
 };
 use ethercat_testkit::SteppedClock;
 use std::collections::HashMap;
@@ -31,12 +31,7 @@ pub const KEEP_CLOSED: &str = "KeepClosed";
 pub fn clamp() -> Config {
     let mut config = devices(CLAMP);
     functions::utility::mutually_exclusive(&mut config, CLAMP_VALVES, &["Close", "Open"]);
-    functions::utility::held_guard(
-        &mut config,
-        KEEP_CLOSED,
-        &[("Close", true), ("Closed", true)],
-        &["Close", "Open"],
-    );
+    functions::utility::held_guard(&mut config, KEEP_CLOSED, &[("Close", true), ("Closed", true)], &["Close", "Open"]);
     config
 }
 
@@ -78,11 +73,7 @@ impl Rig {
         Rig::start(config, clamp_ring(), &RealtimeConfig::default()).unwrap()
     }
 
-    pub fn start(
-        config: Config,
-        ring: Vec<Box<dyn SimDevice>>,
-        realtime: &RealtimeConfig,
-    ) -> Result<Rig, StartError> {
+    pub fn start(config: Config, ring: Vec<Box<dyn SimDevice>>, realtime: &RealtimeConfig) -> Result<Rig, StartError> {
         let (bus, sim) = SimBus::with_ring(ring, config.period());
         let Started { mut cycle, port, mailbox } = build(config, bus, realtime)?;
         let clock = SteppedClock::new();
@@ -103,8 +94,7 @@ impl Rig {
 
     /// Sets what the field wiring presents to an input channel of a simulated terminal.
     pub fn set_input(&self, position: u16, channel: u8, level: bool) {
-        self.sim
-            .with_device::<SimTerminal, _>(position, |terminal| terminal.set_input(channel, level));
+        self.sim.with_device::<SimTerminal, _>(position, |terminal| terminal.set_input(channel, level));
     }
 
     pub fn step(&mut self) {
@@ -147,41 +137,19 @@ impl Rig {
         self.state = Some(update.state.clone());
         for event in update.events {
             match event {
-                Event::Outcome {
-                    id,
-                    outcome,
-                    period,
-                    ..
-                } => assert!(
-                    self.outcomes.insert(id, (outcome, period)).is_none(),
-                    "two outcomes for command {id}"
-                ),
-                Event::Changed {
-                    target,
-                    value,
-                    period,
-                    ..
-                } => self.changed.push((target, value, period)),
+                Event::Outcome { id, outcome, period, .. } => {
+                    assert!(self.outcomes.insert(id, (outcome, period)).is_none(), "two outcomes for command {id}")
+                }
+                Event::Changed { target, value, period, .. } => self.changed.push((target, value, period)),
                 _ => {}
             }
         }
     }
 
     pub fn send(&mut self, name: &str, value: Value) -> CommandId {
-        let target = self
-            .port
-            .description
-            .target(name)
-            .unwrap_or_else(|| panic!("no target {name}"));
+        let target = self.port.description.target(name).unwrap_or_else(|| panic!("no target {name}"));
         self.next_id += 1;
-        self.port
-            .commands
-            .submit(Command {
-                id: self.next_id,
-                target,
-                value,
-            })
-            .expect("queue has room");
+        self.port.commands.submit(Command { id: self.next_id, target, value }).expect("queue has room");
         self.next_id
     }
 
@@ -220,21 +188,13 @@ impl Rig {
     /// Every value the change events reported for a target so far, in order.
     pub fn changes(&self, name: &str) -> Vec<Value> {
         let target = self.port.description.target(name).unwrap();
-        self.changed
-            .iter()
-            .filter(|(changed, ..)| *changed == target)
-            .map(|(_, value, _)| *value)
-            .collect()
+        self.changed.iter().filter(|(changed, ..)| *changed == target).map(|(_, value, _)| *value).collect()
     }
 
     /// The period of every change event for a target so far.
     pub fn change_periods(&self, name: &str) -> Vec<u64> {
         let target = self.port.description.target(name).unwrap();
-        self.changed
-            .iter()
-            .filter(|(changed, ..)| *changed == target)
-            .map(|(.., period)| *period)
-            .collect()
+        self.changed.iter().filter(|(changed, ..)| *changed == target).map(|(.., period)| *period).collect()
     }
 
     /// The function block of this name, as an outcome names it.

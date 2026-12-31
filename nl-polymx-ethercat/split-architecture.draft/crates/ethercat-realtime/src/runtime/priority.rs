@@ -32,8 +32,7 @@ pub(crate) fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 fn set_fifo(priority: i32) -> Result<(), String> {
     use thread_priority::{
-        Error, RealtimeThreadSchedulePolicy, ThreadPriority, ThreadPriorityValue,
-        ThreadSchedulePolicy,
+        Error, RealtimeThreadSchedulePolicy, ThreadPriority, ThreadPriorityValue, ThreadSchedulePolicy,
     };
     let refused = |why: String| format!("SCHED_FIFO priority {priority}: {why}");
     let value = u8::try_from(priority).ok();
@@ -160,11 +159,7 @@ fn thread_stat(stat: &str) -> Result<ThreadStat, String> {
         let text = after_the_name.get(number - FIRST_AFTER_THE_NAME);
         text.and_then(|text| text.parse().ok()).ok_or_else(malformed)
     };
-    Ok(ThreadStat {
-        name: name.to_owned(),
-        policy: field(POLICY)?,
-        priority: field(REALTIME_PRIORITY)?,
-    })
+    Ok(ThreadStat { name: name.to_owned(), policy: field(POLICY)?, priority: field(REALTIME_PRIORITY)? })
 }
 
 /// The `stat` text of every thread of this process.
@@ -179,8 +174,7 @@ fn threads_of_this_process() -> Result<Vec<String>, String> {
             Ok(stat) => stats.push(stat),
             // The thread ended since it was listed.
             Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(nix::libc::ESRCH) => {}
+                if error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(nix::libc::ESRCH) => {}
             Err(error) => return Err(unreadable(error)),
         }
     }
@@ -204,12 +198,12 @@ pub(crate) fn setup_thread(config: &RealtimeConfig) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{setup_thread, spawn_realtime};
     #[cfg(target_os = "linux")]
     use super::{
         BETWEEN_LOOKS, LOOKS_FOR_A_THREAD, ThreadStat, found_realtime, runs_realtime, thread_stat,
         threads_of_this_process,
     };
+    use super::{setup_thread, spawn_realtime};
     use crate::RealtimeConfig;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -218,9 +212,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     use std::time::Duration;
 
-    use thread_priority::{
-        NormalThreadSchedulePolicy, RealtimeThreadSchedulePolicy, ThreadSchedulePolicy,
-    };
+    use thread_priority::{NormalThreadSchedulePolicy, RealtimeThreadSchedulePolicy, ThreadSchedulePolicy};
 
     /// The policy and priority of the calling thread.
     #[cfg(target_os = "linux")]
@@ -231,16 +223,12 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    const FIFO: ThreadSchedulePolicy =
-        ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo);
+    const FIFO: ThreadSchedulePolicy = ThreadSchedulePolicy::Realtime(RealtimeThreadSchedulePolicy::Fifo);
 
     #[test]
     #[cfg(target_os = "linux")]
     fn a_core_the_machine_cannot_have_is_refused() {
-        let config = RealtimeConfig {
-            core: Some(usize::MAX),
-            ..RealtimeConfig::default()
-        };
+        let config = RealtimeConfig { core: Some(usize::MAX), ..RealtimeConfig::default() };
         let error = setup_thread(&config).expect_err("refused");
         assert!(error.contains("core"), "{error}");
     }
@@ -249,28 +237,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn a_thread_without_a_priority_runs_under_the_default_scheduler() {
         let handle = spawn_realtime("test", None, || {
-            assert_eq!(
-                scheduling().0,
-                ThreadSchedulePolicy::Normal(NormalThreadSchedulePolicy::Other)
-            )
+            assert_eq!(scheduling().0, ThreadSchedulePolicy::Normal(NormalThreadSchedulePolicy::Other))
         });
-        handle
-            .expect("spawned")
-            .join()
-            .expect("the body's assertion held");
+        handle.expect("spawned").join().expect("the body's assertion held");
     }
 
     #[test]
     #[cfg(target_os = "linux")]
     #[ignore = "needs CAP_SYS_NICE: run the test binary through ethercat-launch"]
     fn a_thread_with_a_priority_runs_its_body_under_sched_fifo_at_that_priority() {
-        let handle = spawn_realtime("test", Some(10), || {
-            assert_eq!(scheduling(), (FIFO, 10))
-        });
-        handle
-            .expect("spawned")
-            .join()
-            .expect("the body's assertion held");
+        let handle = spawn_realtime("test", Some(10), || assert_eq!(scheduling(), (FIFO, 10)));
+        handle.expect("spawned").join().expect("the body's assertion held");
     }
 
     #[test]
@@ -279,9 +256,7 @@ mod tests {
         let ran = Arc::new(AtomicBool::new(false));
         let body_ran = ran.clone();
         // Above SCHED_FIFO's highest priority, so refused with or without the capability.
-        let result = spawn_realtime("test", Some(100), move || {
-            body_ran.store(true, Ordering::SeqCst)
-        });
+        let result = spawn_realtime("test", Some(100), move || body_ran.store(true, Ordering::SeqCst));
         let error = result.err().expect("refused");
         assert!(error.contains("100"), "{error}");
         assert!(!ran.load(Ordering::SeqCst));
@@ -379,10 +354,7 @@ mod tests {
     /// Runs `check` while a thread named `name`, spawned by `spawn`, is alive, and gives what
     /// that thread itself reads as its scheduling.
     #[cfg(target_os = "linux")]
-    fn while_a_thread_lives<T>(
-        name: &str,
-        check: impl FnOnce((ThreadSchedulePolicy, i32)) -> T,
-    ) -> T {
+    fn while_a_thread_lives<T>(name: &str, check: impl FnOnce((ThreadSchedulePolicy, i32)) -> T) -> T {
         let (read_tx, read_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let thread = std::thread::Builder::new().name(name.into()).spawn(move || {

@@ -21,6 +21,7 @@ fn what_the_build_lacks_is_the_reason_given_also_where_the_address_is_taken() {
     let arguments = on_simulated_devices_at(&taken.local_addr().unwrap().to_string());
     let (file, families) = (machine(), families());
     let config = file.config(&families);
-    let result = run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_file(&families));
+    let result =
+        run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), SimulatedRing::of_the_file(&families));
     assert!(matches!(result, Err(RunError::NoSimulatedRing)), "{result:?}");
 }

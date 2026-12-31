@@ -34,7 +34,13 @@ async fn a_connection_that_cannot_be_taken_does_not_end_the_serving() {
     let clients = start(port, Vec::new(), ClientLimits::default()).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let serving = tokio::spawn(serve(clients, ServiceOptions::default(), ExtraServices::default(), listener, std::future::pending()));
+    let serving = tokio::spawn(serve(
+        clients,
+        ServiceOptions::default(),
+        ExtraServices::default(),
+        listener,
+        std::future::pending(),
+    ));
 
     allow_open_files(128);
     let mut open: Vec<File> = std::iter::from_fn(|| File::open("/dev/null").ok()).collect();

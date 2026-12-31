@@ -1,19 +1,18 @@
 //! The ECOMODUL driver on a simulated ring, through the cycle: startup, both axes homing and
 //! moving, stops, faults, machine file errors and a bus failure.
 
-use ethercat_devices_beckhoff::{SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
+use ethercat_devices_beckhoff::{SimTerminal, Terminals};
+use ethercat_machine_file::Families;
 use ethercat_port::axis_part::{FAULT_CODE, MOVE_ACCELERATION, MOVE_SPEED, SAFE_TORQUE_OFF};
 use ethercat_port::{
     AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, Value,
     axis_condition,
 };
-use ethercat_machine_file::Families;
-use ethercat_realtime::{
-    AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Side, SimDevice,
-    StartError,
-};
 use ethercat_realtime::functions::utility::move_profile;
+use ethercat_realtime::{
+    AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Side, SimDevice, StartError,
+};
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::time::Duration;
 
@@ -35,10 +34,7 @@ fn families() -> Families {
 }
 
 /// The travel the test machine states for each of its lights, in increments.
-const TRAVEL: Limits = Limits {
-    min: Some(0.0),
-    max: Some(600_000.0),
-};
+const TRAVEL: Limits = Limits { min: Some(0.0), max: Some(600_000.0) };
 
 /// The speed and the acceleration the test machine states as the highest of each of its lights,
 /// in increments per second and per second squared.
@@ -48,10 +44,7 @@ const ACCELERATION: u32 = 400_000;
 /// How each light of the test machine finds its reference: on its positive limit switch, in
 /// increments per second and per second squared.
 fn light_setup() -> AxisSetup {
-    let at_the_limit_switch = HomingMethod::LimitSwitch {
-        at: Side::Positive,
-        at_index_pulse: false,
-    };
+    let at_the_limit_switch = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
     let homing = Homing::new(at_the_limit_switch, 40_000.0).zero_speed(800.0).acceleration(400_000.0);
     AxisSetup::default().homing(homing)
 }
@@ -77,10 +70,7 @@ fn set_up(machine: &str, setup: [AxisSetup; 2]) -> Config {
 /// States the highest speed and acceleration of an axis, each `per_unit` to the increment.
 fn state_speeds(config: &mut Config, axis: &str, per_unit: (i64, i64)) {
     let axis = config.axis(axis);
-    let up_to = |max: u32| Limits {
-        min: None,
-        max: Some((i64::from(max) * per_unit.0 / per_unit.1) as f64),
-    };
+    let up_to = |max: u32| Limits { min: None, max: Some((i64::from(max) * per_unit.0 / per_unit.1) as f64) };
     config.limit(axis, Quantity::Speed, up_to(SPEED));
     config.limit(axis, Quantity::Acceleration, up_to(ACCELERATION));
 }
@@ -158,10 +148,7 @@ fn command(rig: &mut Rig, axis: usize, command: AxisCommand) -> Option<Outcome> 
 }
 
 fn move_to(position: i32) -> AxisCommand {
-    AxisCommand::MoveTo {
-        position: position.into(),
-        direction: None,
-    }
+    AxisCommand::MoveTo { position: position.into(), direction: None }
 }
 
 /// Writes one of an axis's two settings.
@@ -172,9 +159,7 @@ fn set(rig: &mut Rig, axis: usize, part: &str, number: u32) -> Option<Outcome> {
 
 fn enable(rig: &mut Rig, number: usize) {
     assert_eq!(command(rig, number, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the power stage is on", 20, |rig| {
-        axis(rig, number).state != AxisState::Disabled
-    });
+    rig.step_until("the power stage is on", 20, |rig| axis(rig, number).state != AxisState::Disabled);
 }
 
 fn home(rig: &mut Rig, number: usize) {
@@ -238,19 +223,12 @@ fn each_axis_gets_its_input_switch_behind_the_axis_switch() {
     let machine: toml::Table = toml::from_str(LIGHTS).unwrap();
     let rig = started(|_| ());
     for number in [1, 2] {
-        let switch = &machine["signal"][format!("Light{number}").as_str()]["inputs"]
-            ["positive_limit"];
+        let switch = &machine["signal"][format!("Light{number}").as_str()]["inputs"]["positive_limit"];
         let input = switch["input"].as_integer().unwrap() as u32;
         let normally_closed = switch["normally_closed"].as_bool().unwrap();
         // Function 3 is the positive limit switch (manual 5.3.8), one nibble per input.
-        assert_eq!(
-            module(&rig, |m| m.switched(number, 0x2169, 1)),
-            3 << ((input - 1) * 4)
-        );
-        assert_eq!(
-            module(&rig, |m| m.switched(number, 0x2170, 1)),
-            u32::from(normally_closed) << (input - 1)
-        );
+        assert_eq!(module(&rig, |m| m.switched(number, 0x2169, 1)), 3 << ((input - 1) * 4));
+        assert_eq!(module(&rig, |m| m.switched(number, 0x2170, 1)), u32::from(normally_closed) << (input - 1));
     }
 }
 
@@ -328,10 +306,7 @@ fn an_axis_reads_nothing_before_the_first_exchange() {
 #[test]
 fn an_axis_without_a_signal_is_never_powered_and_still_reports_its_fault() {
     let (with_axis_1, _) = LIGHTS.split_once("[device.axis.2]").unwrap();
-    let (signals_1, _) = LIGHTS
-        .split_once("[signal.Light1]")
-        .map(|(_, rest)| (rest, ()))
-        .unwrap();
+    let (signals_1, _) = LIGHTS.split_once("[signal.Light1]").map(|(_, rest)| (rest, ())).unwrap();
     let (light_1, _) = signals_1.split_once("[signal.Light2]").unwrap();
     let machine = format!("{with_axis_1}\n[signal.Light1]{light_1}");
     let mut rig = started_on(&machine, |_| ());
@@ -357,8 +332,7 @@ fn software_limit_written(rig: &Rig, index: u16, sub: u8) -> i64 {
 }
 
 #[test]
-fn axes_whose_travel_is_not_stated_start_with_both_software_limits_at_zero_which_switches_them_off()
-{
+fn axes_whose_travel_is_not_stated_start_with_both_software_limits_at_zero_which_switches_them_off() {
     let rig = Rig::start(devices(LIGHTS), ring![SimEcomodul::new()]).expect("the machine starts");
     for limits_object in [0x607D, 0x607D + AXIS_OBJECT_OFFSET] {
         for sub in [1, 2] {
@@ -410,10 +384,7 @@ fn an_unknown_key_in_an_axis_table_is_refused() {
 #[test]
 fn what_is_wired_to_an_axis_and_its_motor_are_not_stated_in_the_modules_table() {
     let channel = "increments_per_revolution = 8000";
-    let of_the_axis = [
-        "inputs = { positive_limit = { input = 1, normally_closed = false } }",
-        "rated_current = 2000",
-    ];
+    let of_the_axis = ["inputs = { positive_limit = { input = 1, normally_closed = false } }", "rated_current = 2000"];
     for key in of_the_axis {
         let machine = LIGHTS.replacen(channel, &format!("{channel}\n{key}"), 1);
         assert_ne!(machine, LIGHTS, "the machine file has no such line");
@@ -436,10 +407,7 @@ fn with_an_end_stop(current: u32, time_ms: u32) -> String {
 
 /// Homing into the negative end stop, which light 1's drive finds by its motor current.
 fn into_the_end_stop() -> AxisSetup {
-    let stop = HomingMethod::Stop {
-        at: Side::Negative,
-        at_index_pulse: false,
-    };
+    let stop = HomingMethod::Stop { at: Side::Negative, at_index_pulse: false };
     AxisSetup::default().homing(Homing::new(stop, 40_000.0).acceleration(400_000.0))
 }
 
@@ -487,9 +455,7 @@ fn an_end_stop_current_in_the_axis_s_device_table_is_refused_as_a_key_it_does_no
     let misplaced = LIGHTS.replace(axis_1, &format!("{axis_1}{end_stop}"));
     // Light 1 homes on its limit switch, so that nothing but the key's place is amiss.
     let error = start_homing(&misplaced, light_setup()).err().expect("the start fails");
-    let StartError::Config(problems) = error else {
-        panic!("the start does not fail on its configuration: {error:?}")
-    };
+    let StartError::Config(problems) = error else { panic!("the start does not fail on its configuration: {error:?}") };
     assert!(problems.iter().any(|problem| problem.contains("end_stop")), "{problems:?}");
 }
 
@@ -539,10 +505,7 @@ fn a_move_given_while_the_module_still_shows_the_homing_is_taken() {
 #[test]
 fn a_home_before_enable_is_refused() {
     let mut rig = started(|_| ());
-    assert_eq!(
-        command(&mut rig, 1, AxisCommand::Home),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
-    );
+    assert_eq!(command(&mut rig, 1, AxisCommand::Home), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled))));
 }
 
 #[test]
@@ -557,10 +520,7 @@ fn a_queued_command_shows_before_the_drive_takes_it() {
 #[test]
 fn a_move_before_enable_is_refused() {
     let mut rig = started(|_| ());
-    assert_eq!(
-        command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled)))
-    );
+    assert_eq!(command(&mut rig, 1, move_to(1000)), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotEnabled))));
 }
 
 #[test]
@@ -568,19 +528,13 @@ fn a_move_before_homing_is_refused() {
     let mut rig = started(|_| ());
     enable(&mut rig, 1);
     assert_eq!(axis(&rig, 1).state, AxisState::NotHomed);
-    assert_eq!(
-        command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHomed)))
-    );
+    assert_eq!(command(&mut rig, 1, move_to(1000)), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::NotHomed))));
 }
 
 #[test]
 fn a_move_outside_the_travel_limits_is_refused() {
     let mut rig = homed();
-    assert_eq!(
-        command(&mut rig, 1, move_to(-1)),
-        Some(Outcome::Rejected(Reason::OutOfRange))
-    );
+    assert_eq!(command(&mut rig, 1, move_to(-1)), Some(Outcome::Rejected(Reason::OutOfRange)));
 }
 
 // -- a move during a move: the rules every axis driver keeps --
@@ -684,10 +638,7 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_once_a_speed_is_wr
     rig.steps(2);
     enable(&mut rig, 1);
     home(&mut rig, 1);
-    assert_eq!(
-        command(&mut rig, 1, move_to(1000)),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SpeedNotStated)))
-    );
+    assert_eq!(command(&mut rig, 1, move_to(1000)), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::SpeedNotStated))));
     assert_eq!(set(&mut rig, 1, MOVE_SPEED, SPEED), Some(Outcome::Applied));
     moved(&mut rig, 1, move_to(1000));
     assert_eq!(module(&rig, |m| m.position(1)), 1000);
@@ -720,12 +671,8 @@ fn a_stop_brakes_with_quick_stop_stays_powered_and_does_not_resume() {
     assert_eq!(command(&mut rig, 1, AxisCommand::Stop), Some(Outcome::Applied));
     rig.step_until("axis 1 stands", 200, |rig| axis(rig, 1).state == AxisState::Idle);
     rig.step();
-    let quick_stops = rig
-        .sim
-        .recorded()
-        .iter()
-        .filter(|images| controlword(&images[usize::from(MODULE)], 1) == QUICK_STOP)
-        .count();
+    let quick_stops =
+        rig.sim.recorded().iter().filter(|images| controlword(&images[usize::from(MODULE)], 1) == QUICK_STOP).count();
     assert!(quick_stops > 0);
     assert_eq!(controlword(&rig.sim.outputs(MODULE), 1), ENABLE_OPERATION);
     assert!(module(&rig, |m| m.powered(1)));
@@ -880,10 +827,7 @@ fn a_fault_on_one_axis_leaves_the_other_moving_is_raised_once_with_its_code_and_
     assert_eq!(rig.edges(&condition(1, "drive_fault")), (1, 0));
     assert_eq!(rig.edges(&condition(2, "drive_fault")), (0, 0));
     assert_eq!(axis(&rig, 2).state, AxisState::Moving);
-    assert_eq!(
-        command(&mut rig, 1, AxisCommand::Enable),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted)))
-    );
+    assert_eq!(command(&mut rig, 1, AxisCommand::Enable), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Faulted))));
 
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
     let needed = periods_of(&rig, FAULT_RESET_HELD_FOR);
@@ -942,10 +886,7 @@ fn a_module_that_stays_in_its_fault_did_not_take_the_reset_until_the_next_one_cl
     rig.steps(5);
     let not_taken = condition(1, "command_not_taken");
     assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Applied));
-    assert_eq!(
-        command(&mut rig, 1, AxisCommand::ResetFault),
-        Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy)))
-    );
+    assert_eq!(command(&mut rig, 1, AxisCommand::ResetFault), Some(Outcome::Rejected(Reason::Axis(AxisRefusal::Busy))));
     let long = periods_of(&rig, Duration::from_secs(10));
     rig.step_until("the reset is given up", long, |rig| rig.edges(&not_taken) == (1, 0));
     assert_eq!(axis(&rig, 1).state, AxisState::Error);
@@ -1024,7 +965,8 @@ fn after_a_stop_or_a_disable_given_while_exchanges_fail_no_start_reaches_the_dri
 #[test]
 fn a_disable_given_while_exchanges_fail_goes_out_in_the_first_exchange_that_works() {
     for later in 1..STARTED_WITHIN {
-        let (rig, sent) = sent_after_failed_exchanges(switched_off_at_once(), move_to(300_000), later, AxisCommand::Disable);
+        let (rig, sent) =
+            sent_after_failed_exchanges(switched_off_at_once(), move_to(300_000), later, AxisCommand::Disable);
         assert_eq!(sent[0], 0, "{later}");
         assert!(!module(&rig, |m| m.powered(1)), "{later}");
     }
@@ -1143,11 +1085,7 @@ fn periods_with_enable_homing_moves_a_stop_a_fault_and_a_reset_dont_allocate() {
         allocations += rig.step_counting_allocations();
     }
     assert_eq!(allocations, 0);
-    let applied = rig
-        .outcomes
-        .values()
-        .filter(|(outcome, _)| *outcome == Outcome::Applied)
-        .count();
+    let applied = rig.outcomes.values().filter(|(outcome, _)| *outcome == Outcome::Applied).count();
     assert_eq!(applied, script.len(), "{:?}", rig.outcomes);
 }
 
@@ -1346,9 +1284,7 @@ fn an_enable_the_drive_does_not_take_in_time_is_given_up_until_the_next_one() {
     let raised = condition(1, axis_condition::COMMAND_NOT_TAKEN);
     let mut rig = started(|m| m.set_answering(false));
     assert_eq!(command(&mut rig, 1, AxisCommand::Enable), Some(Outcome::Applied));
-    rig.step_until("the enable is given up", LONGER_THAN_AN_ENABLE, |rig| {
-        rig.edges(&raised) == (1, 0)
-    });
+    rig.step_until("the enable is given up", LONGER_THAN_AN_ENABLE, |rig| rig.edges(&raised) == (1, 0));
     assert_eq!(axis(&rig, 1).state, AxisState::Disabled);
 
     module(&rig, |m| m.set_answering(true));
