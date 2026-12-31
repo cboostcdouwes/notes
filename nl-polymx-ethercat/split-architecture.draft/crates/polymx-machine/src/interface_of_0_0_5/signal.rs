@@ -32,25 +32,14 @@ impl MachineOf005 {
 
     /// Switches an output. On, the outputs an interlock keeps off with it are switched off
     /// first, in the same period.
-    pub(super) async fn switched(
-        &self,
-        authority: &Authority,
-        name: &str,
-        output: &Signal,
-        on: bool,
-    ) -> Result<Receipt, Status> {
+    pub(super) async fn switched(&self, authority: &Authority, output: &Signal, on: bool) -> Result<Receipt, Status> {
         let partners = output.interlocked_with.iter().filter(|_| on);
         let partners: Vec<&Signal> = partners.filter_map(|partner| self.signals.get(partner)).collect();
         let off = partners.iter().map(|partner| (partner.target, Value::Digital(false)));
         let commands: Vec<(TargetId, Value)> = off.chain([(output.target, Value::Digital(on))]).collect();
         let moved = partners.iter().copied().chain([output]).filter(|moved| moved.credited);
         let places: Vec<Place> = moved.map(|moved| moved.place).collect();
-        let was_on = self.level_of(output);
-        let receipt = self.commanded(authority, &places, &commands).await?;
-        if was_on != on {
-            tracing::info!(generation = authority.generation, "{name} set to {on} by a 0.0.5 session");
-        }
-        Ok(receipt)
+        self.commanded(authority, &places, &commands).await
     }
 
     /// Sets an analog output to a share of its range.
@@ -92,7 +81,7 @@ impl SignalService for MachineOf005 {
         let SignalValue { name, value } = request.into_inner();
         let signal = self.signal(&name)?;
         let receipt = match (signal.used_as, value) {
-            (SignalUse::Output, Some(Given::State(on))) => self.switched(&authority, &name, signal, on).await?,
+            (SignalUse::Output, Some(Given::State(on))) => self.switched(&authority, signal, on).await?,
             (SignalUse::PerMille, Some(Given::PerMille(share))) => self.dimmed(&authority, signal, share).await?,
             (SignalUse::Input, _) => return Err(Status::invalid_argument(format!("{name} is an input"))),
             (_, None) => return Err(Status::invalid_argument(format!("{name}: no value was sent"))),

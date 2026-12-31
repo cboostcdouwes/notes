@@ -8,6 +8,7 @@
 //! - `targets`: abstractions, targets the machine's crate makes of the machine's own targets.
 //!   A machine that has none passes none.
 //! - `explanation`: why a command was rejected, in a sentence for a person.
+//! - `command_log`: the line in the log for the commands of each call.
 //! - `log_allowance`: how many lines in the log one thing gets, for whoever logs above the port.
 //! - `fault_code`: the code an axis reports, from the number its part reads.
 //!
@@ -17,6 +18,7 @@
 #![forbid(unsafe_code)]
 
 mod client;
+mod command_log;
 mod explanation;
 mod fault_code;
 mod log_allowance;
@@ -29,5 +31,5 @@ pub use client::{
 };
 pub use explanation::{block_name, explanation};
 pub use fault_code::fault_code;
-pub use log_allowance::LogAllowance;
+pub use log_allowance::{HeldBack, LogAllowance, LogAllowances};
 pub use pump::{StartError, described, start};

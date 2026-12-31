@@ -9,14 +9,22 @@ pub fn block_name(function: FunctionId, machine: &Description) -> String {
     described.map_or_else(|| function.to_string(), |block| block.name.clone())
 }
 
+/// The name of the function block that rejected a command, where one did.
+pub(crate) fn rejecting_block(reason: Reason, machine: &Description) -> Option<String> {
+    match reason {
+        Reason::Refused { function, .. } | Reason::DevicesNotReached(NotReached::AskedFor(function)) => {
+            Some(block_name(function, machine))
+        }
+        _ => None,
+    }
+}
+
 /// Why a command was rejected, with the name of the function block where one rejected it.
 /// `machine` is the description of the machine that rejected it.
 pub fn explanation(reason: Reason, machine: &Description) -> String {
-    match reason {
-        Reason::Refused { function, .. } | Reason::DevicesNotReached(NotReached::AskedFor(function)) => {
-            format!("{}: {reason}", block_name(function, machine))
-        }
-        _ => reason.to_string(),
+    match rejecting_block(reason, machine) {
+        Some(block) => format!("{block}: {reason}"),
+        None => reason.to_string(),
     }
 }
 

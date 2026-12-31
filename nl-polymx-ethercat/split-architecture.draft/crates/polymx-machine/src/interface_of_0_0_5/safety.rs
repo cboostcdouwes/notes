@@ -1,13 +1,14 @@
 //! `Safety.Safety`: the safety controller's function blocks, and the record of the latest stop.
 
-use super::machine::{MachineOf005, Signal, SignalUse, level, milliseconds};
+use super::machine::{MachineOf005, Signal, SignalUse, level, milliseconds, number};
 use super::on_change::{Changes, on_change, readings};
 use super::proto::safety::safety_server::Safety;
 use super::proto::safety::{Block, Blocks, Empty, StopRecord};
 use crate::at_stop;
+use ethercat_devices_beckhoff::BLOCK_DIAGNOSIS;
 use ethercat_frontend::Clients;
 use ethercat_machine_file::Machine;
-use ethercat_port::{BlockStatus, Description, Reading, TargetId, TargetKind, Value, bus_target};
+use ethercat_port::{Description, Reading, TargetId, bus_target};
 use futures_util::stream;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,13 +23,15 @@ struct LatestStop {
     sequence: u64,
     /// The period of the stop.
     period: u64,
-    /// The blocks and then the inputs, as [`SafetyController`] lists them.
+    /// Of each block its state and its diagnosis, and then the inputs, as [`SafetyController`]
+    /// lists them.
     latched: Vec<Reading>,
 }
 
 pub(super) struct SafetyController {
     /// The blocks' names, in the machine file's order.
     names: Arc<[String]>,
+    /// Of each block its state and its diagnosis.
     blocks: Vec<TargetId>,
     /// The names of the controller's inputs.
     inputs: Arc<[String]>,
@@ -71,19 +74,19 @@ impl SafetyController {
     /// The device that has the machine's safety blocks, where one of its inputs marks a stop.
     pub fn of(clients: &Clients, file: &Machine, signals: &BTreeMap<String, Signal>) -> Option<SafetyController> {
         let machine = clients.description();
-        let block = |name: &String| {
-            let block = machine.target(name)?;
-            let is_one = machine.targets[usize::from(block)].kind == TargetKind::SafetyBlock;
-            is_one.then_some((name.clone(), block))
-        };
-        let (names, blocks): (Vec<String>, Vec<TargetId>) =
-            file.signals.iter().filter_map(|signal| block(&signal.name)).unzip();
+        let diagnosis = |block: &str| format!("{block}.{BLOCK_DIAGNOSIS}");
+        let ids = |names: &[String]| names.iter().map(|name| machine.target(name)).collect::<Option<Vec<TargetId>>>();
+        // Only a block has a diagnosis.
+        let is_block = |name: &String| machine.target(&diagnosis(name)).is_some();
+        let names: Vec<String> = file.signals.iter().map(|signal| signal.name.clone()).filter(is_block).collect();
+        let of_the_blocks: Vec<String> = names.iter().flat_map(|block| [block.clone(), diagnosis(block)]).collect();
+        let blocks = ids(&of_the_blocks)?;
         let device = machine.targets[usize::from(*blocks.first()?)].device;
         let on_it = |signal: &Signal| signal.used_as == SignalUse::Input && Some(signal.place.0) == device;
         let inputs: Vec<String> =
             signals.iter().filter(|(_, signal)| on_it(signal)).map(|(name, _)| name.clone()).collect();
-        let latched = names.iter().chain(&inputs).map(|name| machine.target(&at_stop(name)));
-        let latched = latched.collect::<Option<Vec<TargetId>>>()?;
+        let latched: Vec<String> = of_the_blocks.iter().chain(&inputs).map(|name| at_stop(name)).collect();
+        let latched = ids(&latched)?;
         let is_stop = |target: &ethercat_port::TargetInfo| target.device == device && target.name.ends_with(".stop");
         let stop = TargetId::try_from(machine.targets.iter().position(is_stop)?).ok()?;
         Some(SafetyController {
@@ -96,22 +99,24 @@ impl SafetyController {
     }
 }
 
-fn block(name: &str, reading: &Reading) -> Block {
-    let status = match reading.value {
-        Value::SafetyBlock(status) => status,
-        _ => BlockStatus { state: 0, diag: 0 },
-    };
-    Block { name: name.to_owned(), state: status.state.into(), diag: status.diag.into() }
+/// The blocks of these names, from the readings of the state and the diagnosis of each.
+fn blocks<'a>(names: &'a [String], readings: &'a [Reading]) -> impl Iterator<Item = Block> + 'a {
+    let (readings, _) = readings.as_chunks();
+    names.iter().zip(readings).map(|(name, [state, diag])| Block {
+        name: name.clone(),
+        state: number(state),
+        diag: number(diag) as u32,
+    })
 }
 
 /// The blocks as the last exchange carried them. After one that failed, and before the first,
 /// each is without data and nothing is dated.
-fn current_blocks(machine: &Description, names: &[String], period: u64, blocks: &[Reading]) -> Blocks {
-    let read_at = blocks.first().and_then(|first| first.fresh_at);
+fn current_blocks(machine: &Description, names: &[String], period: u64, readings: &[Reading]) -> Blocks {
+    let read_at = readings.first().and_then(|first| first.fresh_at);
     let current = read_at == Some(period);
-    let shown = names.iter().zip(blocks).map(|(name, reading)| match current {
-        true => block(name, reading),
-        false => Block { name: name.clone(), ..Block::default() },
+    let shown = blocks(names, readings).map(|block| match current {
+        true => block,
+        false => Block { name: block.name, ..Block::default() },
     });
     Blocks {
         cycle: read_at.unwrap_or(0),
@@ -132,14 +137,14 @@ fn record(
     let Some(stop) = stop else {
         return StopRecord::default();
     };
-    let (blocks, levels) = stop.latched.split_at(names.len());
+    let (of_the_blocks, levels) = stop.latched.split_at(stop.latched.len() - inputs.len());
     StopRecord {
         sequence: stop.sequence,
         at_edge: Some(Blocks {
             cycle: stop.period,
             acquired_mono_ms: Some(milliseconds(machine, stop.period)),
             age_ms: Some(milliseconds(machine, now.saturating_sub(stop.period))),
-            blocks: names.iter().zip(blocks).map(|(name, reading)| block(name, reading)).collect(),
+            blocks: blocks(names, of_the_blocks).collect(),
         }),
         signals: inputs.iter().cloned().zip(levels.iter().map(level)).collect(),
     }

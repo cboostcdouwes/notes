@@ -2,7 +2,6 @@
 //! reports nothing before its axis was commanded.
 
 use ethercat_port::axis_part::{MOVE_END, POSITION, REFERENCED};
-use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::{AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reading, Reason, Value};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisReading, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity, Local,
@@ -132,10 +131,9 @@ fn after_a_set_up_of_the_ring_an_axis_reads_as_after_a_start_until_it_is_command
 
     let set_ups = rig.sim.set_ups();
     rig.sim.lose_supply(0);
-    let in_control = |rig: &Rig| rig.reading(IN_CONTROL).value == Value::Digital(true);
-    rig.step_until("control is lost", 1000, |rig| !in_control(rig));
+    rig.step_until("control is lost", 1000, |rig| !rig.in_control());
     rig.sim.return_supply(0);
-    rig.step_until("the ring is set up again", 3000, in_control);
+    rig.step_until("the ring is set up again", 3000, Rig::in_control);
     assert_eq!(rig.sim.set_ups(), set_ups + 1);
     rig.steps(2);
     assert_eq!([rig.reading(AXIS), part(&rig, REFERENCED), part(&rig, POSITION)], after_a_start);

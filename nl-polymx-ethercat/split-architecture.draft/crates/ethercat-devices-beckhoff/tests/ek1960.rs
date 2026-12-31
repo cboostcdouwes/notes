@@ -2,8 +2,8 @@
 //! at startup, standard signals, function blocks, the stop latch, a function gating a terminal
 //! output on a safety bit, and a bus failure.
 
-use ethercat_devices_beckhoff::{Ek1960Factory, SimEk1960, SimTerminal, Terminals};
-use ethercat_port::{BlockStatus, Outcome, Reason, Value};
+use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, Ek1960Factory, SimEk1960, SimTerminal, Terminals};
+use ethercat_port::{Outcome, Reason, Value};
 use ethercat_machine_file::Families;
 use ethercat_realtime::{Config, RealtimeConfig, SimBus, SimHandle, StartError, build};
 use ethercat_testkit::{CountingAllocator, Rig, SimDevice, ring};
@@ -101,15 +101,19 @@ fn stop_trigger_on(signal: &str) -> String {
     )
 }
 
-fn block(rig: &Rig, name: &str) -> BlockStatus {
-    match rig.reading(name).value {
-        Value::SafetyBlock(status) => status,
-        other => panic!("{name} reads {other:?}"),
-    }
+/// A block's state and its diagnosis.
+fn block(rig: &Rig, name: &str) -> (Value, Value) {
+    (rig.reading(name).value, rig.reading(&format!("{name}.{BLOCK_DIAGNOSIS}")).value)
 }
 
-fn status(state: u8, diag: u16) -> BlockStatus {
-    BlockStatus { state, diag }
+/// The same as of the last stop.
+fn block_at_stop(rig: &Rig, name: &str) -> (Value, Value) {
+    let latched = |signal: String| rig.reading(&format!("{signal}.at_stop")).value;
+    (latched(name.to_owned()), latched(format!("{name}.{BLOCK_DIAGNOSIS}")))
+}
+
+fn status(state: u8, diag: u16) -> (Value, Value) {
+    (Value::whole(state.into()), Value::whole(diag.into()))
 }
 
 fn digital(rig: &Rig, name: &str) -> bool {
@@ -332,9 +336,21 @@ fn every_block_reads_no_data_before_the_first_exchange() {
     let mut rig = started_on(SAFETY, |sim| sim.set_block(S11, RUN, 0));
     rig.sim.set_failing(true);
     rig.step();
-    let reading = rig.reading("FB_EStop_S11");
-    assert_eq!(reading.value, Value::SafetyBlock(status(0, 0)));
-    assert_eq!(reading.fresh_at, None);
+    assert_eq!(block(&rig, "FB_EStop_S11"), status(0, 0));
+    assert_eq!(rig.reading("FB_EStop_S11").fresh_at, None);
+}
+
+#[test]
+fn a_state_without_a_name_is_read_as_its_number() {
+    let mut rig = running();
+    let machine = &rig.port.description;
+    let described = &machine.targets[usize::from(machine.target("FB_LightCurtain").unwrap())];
+    let name = |state: u8| described.meaning_of(state.into());
+    assert!(name(RUN).is_some());
+    let unnamed = (0..=u8::MAX).find(|state| name(*state).is_none()).unwrap();
+    ek1960(&rig, |sim| sim.set_block(LIGHT_CURTAIN, unnamed, u16::MAX));
+    rig.step();
+    assert_eq!(block(&rig, "FB_LightCurtain"), status(unnamed, u16::MAX));
 }
 
 #[test]
@@ -367,8 +383,8 @@ fn a_falling_trigger_latches_the_blocks_into_the_at_stop_targets_and_raises_stop
     trip(&mut rig, (SAFE, 0x0001));
     let stopped_at = period(&rig);
     rig.steps(3);
-    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(SAFE, 0x0001));
-    assert_eq!(block(&rig, "FB_EStop_S11.at_stop"), status(RUN, 0));
+    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(SAFE, 0x0001));
+    assert_eq!(block_at_stop(&rig, "FB_EStop_S11"), status(RUN, 0));
     // Fresh as of the period the trigger fell, which dates the latch.
     assert_eq!(
         rig.reading("FB_LightCurtain.at_stop").fresh_at,
@@ -406,7 +422,7 @@ fn later_block_changes_do_not_alter_the_latched_values() {
     ek1960(&rig, |sim| sim.set_block(LIGHT_CURTAIN, START, 0x0002));
     rig.steps(2);
     assert_eq!(block(&rig, "FB_LightCurtain"), status(START, 0x0002));
-    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(SAFE, 0));
+    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(SAFE, 0));
 }
 
 #[test]
@@ -428,7 +444,7 @@ fn a_newer_stop_replaces_the_latched_values() {
     });
     rig.step();
     trip(&mut rig, (4, 0x0003));
-    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(4, 0x0003));
+    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(4, 0x0003));
     assert_eq!(
         rig.reading("FB_LightCurtain.at_stop").fresh_at,
         Some(period(&rig))
@@ -440,7 +456,7 @@ fn a_newer_stop_replaces_the_latched_values() {
 fn a_trigger_low_from_the_first_exchange_raises_stop_and_latches_no_block() {
     let mut rig = started_on(SAFETY, |sim| sim.set_block(LIGHT_CURTAIN, SAFE, 0));
     rig.steps(3);
-    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(0, 0));
+    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(0, 0));
     assert_eq!(rig.reading("FB_LightCurtain.at_stop").fresh_at, None);
     assert_eq!(rig.edges(STOP), (1, 0));
 }
@@ -457,7 +473,7 @@ fn an_active_low_trigger_stops_as_its_signal_falls_which_is_as_its_wire_rises() 
     rig.step();
     assert!(!digital(&rig, "SafetyActive"));
     assert_eq!(rig.edges(STOP), (1, 0));
-    assert_eq!(block(&rig, "FB_LightCurtain.at_stop"), status(SAFE, 0x0001));
+    assert_eq!(block_at_stop(&rig, "FB_LightCurtain"), status(SAFE, 0x0001));
     ek1960(&rig, |sim| sim.set_input(TRIGGER, false));
     rig.step();
     assert_eq!(rig.edges(STOP), (1, 1));

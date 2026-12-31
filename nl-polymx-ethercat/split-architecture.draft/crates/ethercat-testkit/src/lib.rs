@@ -7,7 +7,7 @@ pub mod log_lines;
 
 use ethercat_port::{
     Command, CommandId, Event, FunctionId, Outcome, Port, Reading, State, TargetId, Value,
-    axis_part,
+    axis_part, bus_target,
 };
 pub use ethercat_realtime::SimDevice;
 use ethercat_realtime::{
@@ -187,6 +187,11 @@ impl Rig {
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
     }
 
+    /// Whether the server controlled the machine in the last period.
+    pub fn in_control(&self) -> bool {
+        self.reading(bus_target::CONTROL_LOSS).value == Value::whole(0)
+    }
+
     /// Everything an axis reports, put together from its state and its parts as a client reads
     /// them: for a test that looks at several of them at once. Each amount is rounded to a
     /// whole number of the axis's unit; a test of the decimals reads the part by its name. A
@@ -267,7 +272,6 @@ pub mod axis_rules {
     use super::Rig;
     use ethercat_port::{
         AxisCommand, AxisRefusal, AxisState, CommandId, Outcome, Reason, Value, axis_part,
-        bus_target,
     };
     use ethercat_realtime::{AxisReading, OUTPUTS_LET_GO_AFTER};
     use proptest::prelude::*;
@@ -492,7 +496,7 @@ pub mod axis_rules {
     /// The axis is switched off, takes no move, stands where it is for good, and was started
     /// by nothing since the rig records.
     fn stays_where_it_is(rig: &mut Rig, axis: &str, drive: &DriveSeen, way: &str) {
-        rig.step_until(way, 5, |rig| rig.reading(bus_target::IN_CONTROL).value == Value::Digital(true));
+        rig.step_until(way, 5, Rig::in_control);
         assert_eq!(reading(rig, axis).state, AxisState::Disabled, "{way}");
         let stands_at = reading(rig, axis).position;
         let to = AxisCommand::MoveTo { position: stands_at.into(), direction: None };

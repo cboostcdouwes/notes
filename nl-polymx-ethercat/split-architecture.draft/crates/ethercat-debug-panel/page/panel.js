@@ -59,9 +59,6 @@ function mark(made, key, value) {
   if (made.dataset[key] !== String(value)) made.dataset[key] = value;
 }
 
-// A safety block's state in words: the interface's name for it, or its number where the interface has none.
-const blockState = (block) => (typeof block.state === 'string' ? block.state : `state ${block.state}`);
-
 // ---- what the page knows ----
 
 const panel = {
@@ -241,6 +238,10 @@ const isWrittenLevel = (target) => target.kind === 'digital' && target.writable;
 const isCondition = (target) => isReadLevel(target) && target.virtual && target.device !== null;
 const takesANumber = (target) => target.writable && target.kind === 'number';
 const raised = (target) => isCondition(target) && levelOf(target.name) === true;
+/** What the code a target reads means; undefined for a number that is no code, or one without a name. */
+const meaningOf = (target) => target.codes.find((one) => one.code === valueOf(target.name)?.number)?.text;
+/** A device tells it by a code, as a safety block its state. An axis's fault code is said with the axis. */
+const isState = (target) => target.codes.length > 0 && !target.virtual && target.whole?.kind !== 'axis';
 
 // ---- giving commands ----
 
@@ -393,10 +394,11 @@ function happening(target) {
     const axis = target.name === `${target.whole?.name}.${names.axis_condition.drive_fault}` ? target.whole : null;
     const code = axis && panel.targets.get(part(axis, 'fault_code'));
     const number = code && known(code.name) ? valueOf(code.name).number : 0;
-    const meaning = number && code.codes.find((one) => one.code === number)?.text;
+    const meaning = number && meaningOf(code);
     return ['raised', `raised${number ? `: 0x${number.toString(16).toUpperCase()}${meaning ? ` ${meaning}` : ''}` : ''}`];
   }
-  if (target.kind === 'safety_block') return ['note', blockState(value.safety_block)];
+  if (target.name === panel.description.names.bus.control_loss) return value.number ? ['raised', valueText(target)[0]] : ['note', 'in control'];
+  if (isState(target)) return ['note', valueText(target)[0]];
   if (target.kind === 'axis') return value.axis === 'error' ? ['raised', 'in error'] : null;
   const level = value.digital ? 'on' : 'off';
   if (isReadLevel(target) && target.virtual) return ['note', level];
@@ -512,21 +514,21 @@ function lamp(scoped, target) {
   return made;
 }
 
+/** What the target reads, its unit, and of a code its number: the text is then what the code means. */
 function valueText(target) {
   const value = valueOf(target.name);
   if (!known(target.name)) return null;
   if ('digital' in value) return [value.digital ? 'on' : 'off', null];
   if ('number' in value) {
     if (value.number === null) return ['none', null];
-    const meaning = target.codes.find((code) => code.code === value.number);
-    if (meaning) return [whole(value.number), null, meaning.text];
+    const meaning = meaningOf(target);
+    if (meaning) return [meaning, null, String(value.number)];
     // As many decimals from one reading to the next, for the largest the target can be or was.
     target.hasFractions ||= !Number.isInteger(value.number);
     target.largest = Math.max(target.largest ?? Math.max(0, ...endsOf(target).map(Math.abs)), Math.abs(value.number));
     return [measured(value.number, target.hasFractions ? decimalsFor(target.largest) : 0), unitWords(target.unit)];
   }
   if ('axis' in value) return [words(value.axis), null];
-  if ('safety_block' in value) return [blockState(value.safety_block), null];
   return null;
 }
 
@@ -576,7 +578,8 @@ function liveValue(scoped, target) {
     const now = performance.now();
     // The first value takes the place of none.
     if (shown !== null && now - since > STOOD_FOR_MS) made.classList.add('changed');
-    sayReading(number, text[0]);
+    // What a code means is as long as it is: the place of the longest is not kept.
+    if (text[2]) say(number, text[0]); else sayReading(number, text[0]);
     [shown, since] = [text[0], now];
   });
   return made;
@@ -845,17 +848,14 @@ function controlFor(scoped, target, feedback, under = []) {
     under.push(el('div', { class: 'w-sub' }, field, set, range && el('span', { class: 'hint', text: `within ${range}${target.unit ? ` ${target.unit}` : ''}` })));
     return [name, spacer, liveValue(scoped, target)];
   }
-  if (target.kind === 'safety_block') {
+  if (isState(target)) {
     const state = el('span', { class: 'state' });
-    const diagnosis = el('span', { class: 'hint' });
     scoped.watch([target.name], () => {
-      const block = valueOf(target.name)?.safety_block;
-      const word = known(target.name) && block ? blockState(block) : freshness(target.name) === 'never' ? 'never read' : '—';
+      const word = valueText(target)?.[0] ?? (freshness(target.name) === 'never' ? 'never read' : '—');
       say(state, word);
       mark(state, 'state', word);
-      say(diagnosis, known(target.name) && block ? `diagnosis 0x${block.diag.toString(16).toUpperCase().padStart(4, '0')}` : '');
     });
-    return [name, spacer, diagnosis, state];
+    return [name, spacer, state];
   }
   return [name, spacer, liveValue(scoped, target)];
 }
@@ -1001,8 +1001,8 @@ function axisWidget(scoped, axis) {
   const faultText = el('span', { class: 'fault-text' });
   if (code) scoped.watch([code.name], () => {
     const number = known(code.name) ? valueOf(code.name).number : 0;
-    const meaning = code.codes.find((one) => one.code === number);
-    faultText.textContent = number ? `fault 0x${number.toString(16).toUpperCase()}${meaning ? `: ${meaning.text}` : ''}` : '';
+    const meaning = meaningOf(code);
+    faultText.textContent = number ? `fault 0x${number.toString(16).toUpperCase()}${meaning ? `: ${meaning}` : ''}` : '';
     faultText.title = number ? `${code.name} reads ${number}` : '';
   });
   // A level the axis reports that is no condition: its lamp says it under the part's own name;
@@ -1192,16 +1192,17 @@ function buildTop() {
   const bus = byId('bus');
   bus.replaceChildren();
   const names = description.names.bus;
-  const inControl = panel.targets.get(names.in_control);
-  if (inControl) {
+  const controlLoss = panel.targets.get(names.control_loss);
+  if (controlLoss) {
     const text = el('b', { class: 'plain' });
     const light = el('span', { class: 'lamp', role: 'img' });
-    const made = el('span', { class: 'stat', title: inControl.name }, light, text);
-    scopes.top.watch([inControl.name], () => {
-      const now = levelOf(inControl.name);
-      text.textContent = now === undefined ? 'control —' : now ? 'in control' : 'no control';
-      light.dataset.level = now === undefined ? 'unknown' : now ? 'on' : 'raised';
-      made.dataset.level = now === false ? 'fault' : '';
+    const made = el('span', { class: 'stat', title: controlLoss.name }, light, text);
+    scopes.top.watch([controlLoss.name], () => {
+      const cause = valueText(controlLoss)?.[0];
+      const lost = cause !== undefined && valueOf(controlLoss.name).number !== 0;
+      text.textContent = cause === undefined ? 'control —' : lost ? `no control: ${cause}` : 'in control';
+      light.dataset.level = cause === undefined ? 'unknown' : lost ? 'raised' : 'on';
+      made.dataset.level = lost ? 'fault' : '';
     });
     bus.append(made);
   }
@@ -1210,7 +1211,7 @@ function buildTop() {
   // on, a count that is not zero and a time over half the cycle's period are marked. Of the
   // cycle's times only the longest a period took is here, beside the period; the list has all.
   for (const target of panel.targets.values()) {
-    if (!target.name.startsWith(names.prefix) || target === inControl || target.whole) continue;
+    if (!target.name.startsWith(names.prefix) || target === controlLoss || target.whole) continue;
     if (target.unit === 'us' && target.name !== names.cycle_longest) continue;
     const label = el('span', { text: words(target.name.slice(names.prefix.length)) });
     const isLevel = target.kind === 'digital';
@@ -1530,8 +1531,10 @@ function bindShape(shape, target) {
     if (title) say(title, `${target.name}: ${said}`);
     if (target.kind.startsWith('digital')) mark(shape, 'level', value === null ? 'unknown' : !value.digital ? 'off' : isCondition(target) ? 'raised' : 'on');
     else if (target.kind === 'axis') mark(shape, 'state', value?.axis ?? 'unknown');
-    else if (target.kind === 'safety_block') mark(shape, 'state', typeof value?.safety_block.state === 'string' ? value.safety_block.state : 'unknown');
-    else if (isText) say(shape, shape.dataset.unit === 'none' && text ? text[0] : said);
+    else {
+      if (isState(target)) mark(shape, 'state', (value && meaningOf(target)) ?? 'unknown');
+      if (isText) say(shape, shape.dataset.unit === 'none' && text ? text[0] : said);
+    }
     const place = moves && where() !== null ? placedAt(where()) : null;
     if (place !== null && shape.getAttribute('transform') !== place) shape.setAttribute('transform', place);
   });

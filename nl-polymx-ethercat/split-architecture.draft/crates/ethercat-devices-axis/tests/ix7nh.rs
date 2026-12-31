@@ -2708,8 +2708,8 @@ fn a_fault_code_the_axis_reports_is_explained_in_its_description_and_an_unknown_
     let description = &rig.port.description;
     let reports = description.target(&format!("Slide.{FAULT_CODE}")).unwrap();
     let reports = &description.targets[usize::from(reports)];
-    assert!(reports.fault(code).is_some_and(|text| !text.is_empty()));
-    assert_eq!(reports.fault(u32::MAX), None);
+    assert!(reports.meaning_of(code).is_some_and(|text| !text.is_empty()));
+    assert_eq!(reports.meaning_of(u32::MAX), None);
 }
 
 // -- the power stage on request --

@@ -195,14 +195,14 @@ pub struct TargetInfo {
     pub features: Vec<AxisFeature>,     // of an axis: what it can be used for
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<String>,           // of the target's values, where its kind does not fix one
-    pub fault_codes: &'static [(u32, &'static str)],   // what the device's fault codes mean
+    pub codes: Vec<(u32, String)>,      // what its number means, where it is a code: a drive's faults, a safety block's states
     pub part_of: Option<TargetId>,      // the target it belongs to: an axis for its parts and conditions, a sensor for its
                                         // further signals, an abstraction for what it is made of
     pub measured: bool,                 // it moves in any cycle, so only its coming and going is an event
 }
 
 pub enum TargetKind {
-    Digital, Axis, SafetyBlock,
+    Digital, Axis,
     Number,                             // a measurement, a count, a code, or what a client writes
 }
 
@@ -211,7 +211,6 @@ pub enum Value {
     Axis(AxisState),                    // an axis's state; its other readings are parts of the axis
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
     Number(Option<f64>),                // None: the sensor exchanges but has no measurement; never for a written one
-    SafetyBlock(BlockStatus),           // its state as the safety logic numbers it, and its diagnosis word
 }
 
 pub struct Command {
@@ -223,7 +222,6 @@ pub struct Command {
 pub struct State {
     pub period: u64,                    // counts cycles since the start
     pub at: Instant,
-    pub control_loss: Option<ControlLoss>,   // the last one: how many there were, its cause, how long it lasted
     pub readings: Box<[Reading]>,       // one per target, in Description::targets order
 }
 
@@ -267,8 +265,8 @@ pub enum NotReached {                                      // also the cause of 
 ```
 
 What the ring and the cycle are doing is also a set of targets of the cycle's own, which every machine has
-and which are named `bus.<...>`; `bus_target` in `ethercat-port/src/types.rs` lists them. They are a level
-for whether the server is in control, one for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times
+and which are named `bus.<...>`; `bus_target` in `ethercat-port/src/types.rs` lists them. They are a number
+that tells why the server is not in control, a level for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times
 in microseconds. A client and a function block read and follow them like any target.
 
 - Each time is there twice: as the last period's, and as the longest within the last second. A client that
@@ -281,9 +279,11 @@ in microseconds. A client and a function block read and follow them like any tar
 - The cycle asks a clock wherever it takes one of these times. A test replaces the clock (*Testing without
   hardware*).
 
-A safety block's value is its state, as the safety logic numbers it, and its diagnosis word. The states that
-have a name are one list, `BlockState`, in the port and in the gRPC interface. A number without a name
-reaches a client as that number.
+A code is a number whose meanings are in the target's description (`codes`): the fault code of an axis, the
+state of a safety block, the cause of a loss of control. The start makes the lists, so a cause can name the
+machine's own function blocks. A client goes by the meaning and not by the number of a cause, since the numbers of
+the function blocks follow their order in the machine file. A code without a meaning in the list reaches a client as its number.
+A safety block's diagnosis word is a target of its own, `<block>.diag`.
 
 A command an axis does not have is rejected before it reaches the driver, with `NoSuchCommand`: the same on
 every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
@@ -380,11 +380,9 @@ pub struct Limits {
 | Kind of target | Limited quantities | Meaning |
 |---|---|---|
 | Digital input or output | None | |
-| Number of a device, read (an analog input's counts) | Its value | What the terminal can measure |
-| Number of a device, written (an analog output's counts) | Its value | What may be commanded |
-| Value with decimals, written (a brightness in percent) | Its value | What may be commanded |
+| Number, read (a measurement, an analog input's counts) | Its value | What the device can measure |
+| Number, written (an analog output's counts, a brightness in percent) | Its value | What may be commanded |
 | Axis | Position, speed, acceleration and torque, each on its own | What may be commanded |
-| Value with decimals, read (a measurement) | Its value | What the sensor can measure |
 
 - Limits have two sources. A driver declares what its device fixes, in the device's values: such as
   an analog terminal's range. The machine states what its mechanics fix, on the signal
@@ -435,10 +433,9 @@ For the port as a whole:
 - Targets are numbers. The front end resolves a name once against the description.
 - No command goes ahead of another, a stop included. The server is not a safety system: what must stop a
   machine does not depend on a command arriving.
-- A change event is sent for a target whose value changed, as the value's kind defines a change. A value that
-  moves every cycle is not reported as changes; a client reads it from the state. A position and a measured
-  value are such values. Every change of a number is an event, an analog input's counts included: they have
-  no kind of their own.
+- A change event is sent for a target whose value changed. Of a target that moves in any cycle, such as a position or a
+  measured value, only that its value comes or goes is an event; a client reads the value from the state. The description
+  tells which targets those are (`measured`). Every change of another number is an event, an analog input's counts included.
 - A target can be a part of another, which the description states (`part_of`) and its name shows: a part is
   named `<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the
   sensor's first signal carries that name, and its further signals and its condition are parts of it, such
@@ -661,19 +658,19 @@ each output and each axis waits for its next command. A disturbance shorter than
 
 Until then a command to a device is refused with `DevicesNotReached` and the cause, except an axis's `Stop` and
 `Disable`. Virtual signals take commands as always. Function blocks go on, in every period and at their place in it, and what
-they set on an output stands, until a set-up of the ring (below). They read the level `bus.in_control`, which is off before the first whole exchange too,
+they set on an output stands, until a set-up of the ring (below). They read the number `bus.control_loss`: 0 while the server controls the machine, else the code of the cause. It is not 0 before the first whole exchange either,
 so that a start and a return look the same. What a machine wants beyond the rule is a function block's: cooling
 water that opens, a sequence that begins anew, a signal to another controller.
 
 **A function block can ask for the same state** (`Io::ask_for_start_state`), in every period in which it wants it.
-A command is then refused with that block's name. A block must not ask because `bus.in_control` is off: its asking
-keeps it off.
+A command is then refused with that block's name. A block must not ask because `bus.control_loss` is not 0: its asking
+keeps it so.
 
 **The server's end** is the third way into it: the cycle goes to the start state, runs on until every axis stands
 and is off and an exchange has carried the outputs, or a stated time has passed, and then stops.
 
-**Who is told.** A client by the level and by the reason of each refused command; a person by a log line when
-control is lost and one when it is back, with the cause, the devices that do not answer and how long it lasted
+**Who is told.** A client by that number and by the reason of each refused command; a person by a log line when
+control is lost, one when its cause changes and one when it is back, with the cause and the devices that do not answer
 (`ethercat-server/src/control_losses.rs`).
 
 **Who is missing.** While exchanges come back incomplete the server asks every declared device by its address, off
@@ -820,8 +817,11 @@ machine's description and exits.
   - when a condition is raised or clears, an axis or a safety function block changes its state, an output of a device
     is switched, or a function block states something else than before, such as `Supervision.alive`. A drive fault comes
     with its code and what that means;
-  - for every `Command` call: who gave it, what it asks for and what came of it. A rejected one is a warning. What a
-    client gives over and over, a heartbeat or a speed to follow, is only shown with `ethercat_grpc=debug`.
+  - for every call that gives commands, through whichever interface: who gave it, what it asks for and what came of
+    it. The front end writes it; the interface opens the `tracing` span that says who. A rejected call is a warning.
+    What a client gives over and over, a heartbeat or a speed to follow, is only shown with
+    `info,ethercat_frontend=debug`. A call of the new interface that is refused before it reaches the front end, for
+    an unknown target for instance, gets its line from the gRPC crate.
 
   A change of an input or a number is not logged. What repeats without end is held back and counted
   (`ethercat-frontend/src/log_allowance.rs`), so that it does not fill the log.
@@ -904,10 +904,8 @@ impl SequenceIo {
 |---|---|---|
 | Digital input | `Option<bool>` | |
 | Digital output | `bool` | `bool` |
-| Number of a device, read | `Option<i32>` | |
-| Number of a device, written | `i32` | `i32` |
-| Value with decimals, read (a measurement) | `Option<f64>` | |
-| Value with decimals, written | `f64` | `f64` |
+| Number, read | `Option<f64>` | |
+| Number, written | `f64` | `f64` |
 | Axis | `Option<AxisReading>`: the whole axis in one read | `AxisCommand` |
 | Virtual signal | its value | a value of its kind |
 
@@ -1439,10 +1437,10 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 
 | Part | Kind | Holds |
 |---|---|---|
-| `position` | Value with decimals | Where the axis is, in its unit |
-| `speed` | Value with decimals | How fast it goes, in its unit per second |
-| `torque` | Value with decimals | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
-| `move_end` | Value with decimals | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
+| `position` | Number | Where the axis is, in its unit |
+| `speed` | Number | How fast it goes, in its unit per second |
+| `torque` | Number | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
+| `move_end` | Number | Where its last move ends; none once it was stopped, homed, switched off or in a fault |
 | `held` | Level | A hold was asked for |
 | `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
 | `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |

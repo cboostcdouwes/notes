@@ -58,7 +58,7 @@ starts before the drive is back fail.
 
 Go on only when a step is right.
 
-1. **Nothing commanded.** The log tells that `bus.in_control` is true, and every warning in it is one you can
+1. **Nothing commanded.** The log tells that the server controls the machine, and every warning in it is one you can
    explain, such as the open safety circuit. In the panel the inputs follow the machine: press a button, open the
    door, cover a distance sensor.
 2. **One output:** `StartButtonLight`.

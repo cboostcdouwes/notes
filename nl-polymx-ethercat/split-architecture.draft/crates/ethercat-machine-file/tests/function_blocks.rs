@@ -5,7 +5,6 @@ mod common;
 
 use common::{CLAMP, Rig, clamp_ring, families};
 use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
-use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError};
 use serde::Deserialize;
@@ -251,7 +250,7 @@ fn lose_control(rig: &mut Rig, each: impl Fn(&mut Rig)) {
         each(rig);
         rig.step();
     }
-    assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+    assert!(!rig.in_control());
     rig.sim.set_failing(false);
 }
 
@@ -279,7 +278,8 @@ fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback
     rig.steps(2);
     lose_control(&mut rig, |_| ());
     rig.steps(3);
-    assert_eq!((rig.reading(IN_CONTROL).value, rig.reading(ALIVE).value), (ON, OFF));
+    assert!(rig.in_control());
+    assert_eq!(rig.reading(ALIVE).value, OFF);
     assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
     assert_eq!(rig.reading("Lamp").value, OFF);
 }

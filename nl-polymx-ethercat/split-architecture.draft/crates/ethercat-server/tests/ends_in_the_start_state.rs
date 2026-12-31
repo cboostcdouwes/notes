@@ -7,7 +7,7 @@ mod common;
 use common::{families, on_simulated_devices_at, serves};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_machine_file::Machine;
-use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_realtime::{Identity, SimDevice};
 use ethercat_server::{ExtraServices, SimulatedRing, run};
 use std::net::TcpListener;
@@ -62,10 +62,10 @@ fn a_server_asked_to_end_with_an_output_on_switches_it_off_before_it_ends() {
             Box::new(Shown { device: SimTerminal::new("EL2008"), outputs: shown }),
         ];
         let mut config = file.config(&families());
-        let (in_control, lamp) = (config.input(IN_CONTROL), config.output(LAMP));
+        let (control_loss, lamp) = (config.number_input(CONTROL_LOSS), config.output(LAMP));
         let mut lit = false;
         config.on_cycle("LightsOnce", move |io| {
-            if !lit && io.read(in_control) == Some(true) {
+            if !lit && io.read(control_loss) == Some(0.0) {
                 io.set(lamp, true);
                 lit = true;
             }

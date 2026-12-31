@@ -1,15 +1,15 @@
 //! The whole machine on a simulated ring: every device model behind the device interface, the
 //! machine file translated from the 0.0.5 server's own files.
 
-use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal, Terminals};
+use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTerminal, Terminals};
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_iolink::{SimDistance, SimIlr1040};
 use ethercat_frontend::{ClientLimits, Clients, NotGiven};
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
-use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{
-    AxisCommand, AxisRefusal, AxisState, BlockStatus, Limits, NotReached, Outcome, Quantity,
+    AxisCommand, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity,
     Reason, TargetId, TargetInfo, TargetKind, Value,
 };
 use ethercat_machine_file::{Machine, StatedScale};
@@ -461,7 +461,6 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
         (TargetKind::Number, true),
         (TargetKind::Axis, true),
         (TargetKind::Number, false),
-        (TargetKind::SafetyBlock, false),
     ] {
         assert!(
             description.targets.iter().any(|target| (target.kind, target.writable) == kind),
@@ -625,10 +624,8 @@ fn a_falling_safety_run_bit_stops_the_sled_and_latches_the_blocks_in_the_same_pe
     });
     rig.step();
     let latched_in = rig.state.as_ref().unwrap().period;
-    assert_eq!(
-        rig.reading(&at_stop(block)).value,
-        Value::SafetyBlock(BlockStatus { state: 2, diag: 0x0001 })
-    );
+    assert_eq!(rig.reading(&at_stop(block)).value, Value::whole(2));
+    assert_eq!(rig.reading(&at_stop(&format!("{block}.{BLOCK_DIAGNOSIS}"))).value, Value::whole(1));
     assert_eq!(rig.edges(&stop(&rig)), (1, 0));
     // The image built in the period the bit fell already carries the sled's Halt.
     rig.step();
@@ -850,10 +847,6 @@ fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine
 
 // -- a device that lost its supply --
 
-fn in_control(rig: &Rig) -> bool {
-    rig.reading(IN_CONTROL).value == Value::Digital(true)
-}
-
 /// These devices are without their supply for longer than an output terminal keeps its outputs,
 /// and the ring is set up again once they are back.
 fn lose_their_supply(rig: &mut Rig, positions: &[u16]) {
@@ -861,9 +854,9 @@ fn lose_their_supply(rig: &mut Rig, positions: &[u16]) {
     let period = rig.port.description.period;
     positions.iter().for_each(|position| rig.sim.lose_supply(*position));
     rig.steps(2 * (OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros()) as usize);
-    assert!(!in_control(rig));
+    assert!(!rig.in_control());
     positions.iter().for_each(|position| rig.sim.return_supply(*position));
-    rig.step_until("the machine is in control again", 1000, in_control);
+    rig.step_until("the machine is in control again", 1000, Rig::in_control);
     assert_eq!(rig.sim.set_ups(), set_ups + 1);
 }
 
@@ -985,7 +978,7 @@ fn goes_on_as_after_a_start(mut used: Rig) {
     let safety = position(&fresh, "SafetyActive");
     fresh.sim.with_device::<SimEk1960, _>(safety, |safety| safety.set_input(0, true));
     set_flipper_up(&fresh, true);
-    fresh.step_until("the machine is in control", 5, in_control);
+    fresh.step_until("the machine is in control", 5, Rig::in_control);
 
     let mut both = [used, fresh];
     both.iter().for_each(|rig| rig.sim.record());
@@ -1537,7 +1530,7 @@ async fn a_connected_client_uses_the_lift_again_after_the_lights_module_lost_its
     machine.sim.return_supply(module);
     let refused = machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await;
     assert_eq!(refused, Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing)));
-    machine.until("the machine is in control again", |machine| machine.read(IN_CONTROL) == Value::Digital(true));
+    machine.until("the machine is in control again", |machine| machine.read(CONTROL_LOSS) == Value::whole(0));
     assert_eq!(machine.state(LIGHT_LIFT), AxisState::Disabled);
     let machine = machine.homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);

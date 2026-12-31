@@ -6,8 +6,6 @@ mod common;
 
 use common::{CLAMP, EL2008, Rig, families};
 use ethercat_machine_file::Machine;
-use ethercat_port::Value;
-use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_realtime::{RealtimeConfig, check};
 use std::time::Duration;
 
@@ -47,7 +45,7 @@ fn the_time_after_which_control_is_lost_is_the_files_where_it_states_one() {
         rig.steps(2);
         rig.stall(stated);
         rig.step();
-        rig.reading(IN_CONTROL).value == Value::Digital(true)
+        rig.in_control()
     };
     assert!(in_control_after_a_stall(CLAMP));
     let stating = format!("[realtime]\ncontrol_lost_after_ms = {}\n", stated.as_millis());

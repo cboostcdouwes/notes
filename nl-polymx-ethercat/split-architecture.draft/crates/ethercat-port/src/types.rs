@@ -77,8 +77,10 @@ pub struct TargetInfo {
     /// the positions it is commanded, of a number its own.
     pub unit: Option<String>,
     /// What the codes the target reports mean, by code: of an axis's
-    /// [`axis_part::FAULT_CODE`], its drive's fault codes. Empty where there is no such table.
-    pub fault_codes: &'static [(u32, &'static str)],
+    /// [`axis_part::FAULT_CODE`] its drive's faults, of [`bus_target::CONTROL_LOSS`] the causes,
+    /// of a block of a safety controller its states. Empty where the target reports no codes,
+    /// or none that has a name.
+    pub codes: Vec<(u32, String)>,
     /// The target this one belongs to, which its name starts with: an axis for its parts and
     /// its conditions, a sensor's first signal for the sensor's other signals. A target an
     /// abstraction of the front end is made of belongs to the abstraction and keeps its name.
@@ -100,16 +102,16 @@ impl TargetInfo {
             features: Vec::new(),
             limits: Vec::new(),
             unit: None,
-            fault_codes: &[],
+            codes: Vec::new(),
             part_of: None,
             measured: false,
         }
     }
 
-    /// What a fault code of the target means; `None` for a code its driver doesn't know.
-    pub fn fault(&self, code: u32) -> Option<&'static str> {
-        let found = self.fault_codes.iter().find(|(of, _)| *of == code);
-        found.map(|(_, text)| *text)
+    /// What a code of the target means; `None` for a code without a name.
+    pub fn meaning_of(&self, code: u32) -> Option<&str> {
+        let found = self.codes.iter().find(|(of, _)| *of == code);
+        found.map(|(_, meaning)| meaning.as_str())
     }
 
     /// Of a device's condition [`device_condition::NOT_ANSWERING`] the device, as
@@ -221,8 +223,6 @@ pub enum TargetKind {
     /// ([`Value::Axis`]). What else it reports are its parts ([`axis_part`]) and its conditions
     /// ([`axis_condition`]), each a target of its own.
     Axis,
-    /// One function block of a safety controller's logic.
-    SafetyBlock,
 }
 
 impl TargetKind {
@@ -232,7 +232,6 @@ impl TargetKind {
             Value::Digital(_) => TargetKind::Digital,
             Value::Number(_) => TargetKind::Number,
             Value::Axis(_) | Value::AxisCommand(_) => TargetKind::Axis,
-            Value::SafetyBlock(_) => TargetKind::SafetyBlock,
         }
     }
 
@@ -248,7 +247,6 @@ impl TargetKind {
             TargetKind::Digital => "digital",
             TargetKind::Number => "number",
             TargetKind::Axis => "axis",
-            TargetKind::SafetyBlock => "safety_block",
         }
     }
 }
@@ -271,44 +269,6 @@ pub enum Value {
     /// has no measurement; what is written is never absent. A whole number of 32 bits, signed
     /// or not, is held exactly.
     Number(Option<f64>),
-    SafetyBlock(BlockStatus),
-}
-
-/// A safety function block as the safety logic reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BlockStatus {
-    /// The block's state as the safety logic numbers it. [`BlockState::of`] names it; a state
-    /// only the block's own type has is a number without a name.
-    pub state: u8,
-    /// The block's diagnosis word.
-    pub diag: u16,
-}
-
-/// The states of a safety function block that have a name, each with the number the safety
-/// logic gives it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::VariantArray)]
-#[non_exhaustive]
-#[repr(u8)]
-pub enum BlockState {
-    /// The safety logic gave no data.
-    Undefined = 0,
-    Run = 1,
-    Stop = 2,
-    Safe = 3,
-    Error = 4,
-    Reset = 5,
-    Start = 6,
-}
-
-impl BlockState {
-    /// The state the safety logic gives this number, where it has a name.
-    pub fn of(number: u8) -> Option<BlockState> {
-        Self::ALL.iter().copied().find(|state| state.number() == number)
-    }
-
-    pub const fn number(self) -> u8 {
-        self as u8
-    }
 }
 
 impl Value {
@@ -549,25 +509,8 @@ pub struct State {
     pub period: u64,
     /// Monotonic time at the start of this period.
     pub at: Instant,
-    /// The last time control of the machine was lost ([`bus_target::IN_CONTROL`]). `None` before
-    /// the first: the time from the start to the first whole exchange is none.
-    pub control_loss: Option<ControlLoss>,
     /// One per target, in [`Description::targets`] order.
     pub readings: Box<[Reading]>,
-}
-
-/// A time in which the machine was held in its start state.
-// Provisional name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ControlLoss {
-    /// How many there were since the start, with this one.
-    pub count: u64,
-    pub cause: NotReached,
-    /// From the last whole exchange before it to the period that is in control again, and until
-    /// then to this period.
-    pub lasted: Duration,
-    /// The machine is in control again.
-    pub over: bool,
 }
 
 /// What keeps commands from the devices, and with them the machine from the server's control.
@@ -652,7 +595,7 @@ pub enum Reason {
     },
     /// No command reaches the devices now. Whether that lasted long enough for their outputs
     /// to be at the values they start with, and the axes switched off, is what
-    /// [`bus_target::IN_CONTROL`] tells.
+    /// [`bus_target::CONTROL_LOSS`] tells.
     // Provisional name.
     #[error(transparent)]
     DevicesNotReached(NotReached),
@@ -728,7 +671,7 @@ macro_rules! every_value {
         }
     )*};
 }
-every_value!(Quantity, TargetKind, AxisState, AxisFeature, AxisRefusal, BlockState);
+every_value!(Quantity, TargetKind, AxisState, AxisFeature, AxisRefusal);
 
 impl Value {
     /// One value of every kind.
@@ -737,7 +680,6 @@ impl Value {
         Value::Axis(AxisState::Idle),
         Value::AxisCommand(AxisCommand::Stop),
         Value::Number(Some(1.5)),
-        Value::SafetyBlock(BlockStatus { state: BlockState::Run.number(), diag: 2 }),
     ];
 }
 
@@ -871,13 +813,14 @@ pub mod bus_target {
     /// The longest an exchange with the ring took within the last second, in microseconds. A
     /// measurement, as `FUNCTIONS_LONGEST`. Nothing where the ring is not exchanged with.
     pub const EXCHANGE_LONGEST: &str = "bus.exchange_longest";
-    /// The server controls the machine: the last whole exchange with the ring is recent enough
-    /// and no function block asks for the start state. A level. When it goes off, every output
-    /// of a device goes to the value it starts with and every axis is stopped and switched off;
-    /// while it is off a command to a device is refused, except an axis's stop and disable. It
-    /// is off from the start until the period after the first whole exchange.
-    // Provisional name.
-    pub const IN_CONTROL: &str = "bus.in_control";
+    /// Why the server does not control the machine: 0 while it does, else the code of the
+    /// present cause, which the target's codes name. A number. The server controls the machine
+    /// while the last whole exchange with the ring is recent enough and no function block asks
+    /// for the start state. When it no longer does, every output of a device goes to the value
+    /// it starts with and every axis is stopped and switched off; until it does again a command
+    /// to a device is refused, except an axis's stop and disable. There is a cause from the
+    /// start until the period after the first whole exchange.
+    pub const CONTROL_LOSS: &str = "bus.control_loss";
     /// Every name above.
     pub const ALL: &[&str] = &[
         EXCHANGE_FAILED,
@@ -891,7 +834,7 @@ pub mod bus_target {
         WAKE_LATE_LONGEST,
         EXCHANGE_TIME,
         EXCHANGE_LONGEST,
-        IN_CONTROL,
+        CONTROL_LOSS,
     ];
 }
 
@@ -974,15 +917,6 @@ mod tests {
         assert_eq!(stated.not_answering_device(), Some("EL2008@3"));
         let wired = TargetInfo { origin: Origin::Wired, ..of_the_device };
         assert_eq!(wired.not_answering_device(), None);
-    }
-
-    #[test]
-    fn a_block_state_is_named_by_its_number_and_a_number_without_a_name_by_none() {
-        for state in BlockState::ALL {
-            assert_eq!(BlockState::of(state.number()), Some(*state));
-        }
-        let unnamed = (0..=u8::MAX).find(|number| BlockState::ALL.iter().all(|state| state.number() != *number));
-        assert_eq!(BlockState::of(unnamed.unwrap()), None);
     }
 
     #[test]

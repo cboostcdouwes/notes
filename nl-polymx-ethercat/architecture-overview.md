@@ -109,7 +109,7 @@ commanded anything:
 - commands that wait for their exchange are refused, and so are new ones to a device, as `DevicesNotReached` with
   the cause. An axis still takes `Stop` and `Disable`;
 - function blocks go on, and what they set on an output stands until the ring is set up again. They and
-  clients can read `bus.in_control`.
+  clients can read the number `bus.control_loss`: 0 while the server is in control, otherwise the code of the cause.
 
 **The ring is set up again by itself** where a device lost its supply, since such a device comes back without its
 address and settings. The server does what a start does, while the cycle goes on and clients stay connected. This
@@ -197,7 +197,7 @@ crate. It has five channels. How the threads use them, with the front end still 
 
 | Channel | Direction | Mechanism |
 |---|---|---|
-| Description | up, once | Fixed after the start: every target with its name, kind, whether a client can write it, limits, unit, device and an axis's features; the devices; the function blocks; the boot id; differences between the ring and the configuration |
+| Description | up, once | Fixed after the start: every target with its name, kind, whether a client can write it, limits, unit, device, the meanings of its codes and an axis's features; the devices; the function blocks; the boot id; differences between the ring and the configuration |
 | Commands | down | Bounded queue, one writer, one reader; submitting never blocks; a cycle takes everything queued |
 | State | up, every period | Latest value: the reader gets one whole period and may skip periods |
 | Events | up | Bounded queue: outcomes and changes, in order. An outcome always has a reserved slot; a dropped change is counted |
@@ -210,8 +210,11 @@ The rules that make it safe:
 - Loss is always visible. A full queue returns `Full`, a skipped period shows in the period number, and a
   dropped change is counted in `events_lost`. Outcomes are never dropped.
 - Targets are numbers. Names are resolved once against the description.
-- Values are a closed set (`Value`), and a target's kind fixes which it reports: a level, an axis, a safety block, a
-  whole number or a value with decimals. Whether a client can write the target stands beside the kind.
+- Values are a closed set (`Value`), and a target's kind fixes which it reports: a level, an axis or a
+  number. Whether a client can write the target stands beside the kind.
+- Some numbers are codes: an axis's fault, a safety block's state, the cause of a loss of control. The target's
+  description lists what they mean (`codes`). A client goes by the meaning of a cause and not by its number, since
+  the numbers of the function blocks follow their order in the machine file.
 - The two full queues mean different things. A full command queue makes the front end wait a cycle. A full
   event queue is an error: the front end fell further behind than the machine allows. Dropped changes are counted
   and logged, and nothing more happens.
@@ -221,14 +224,15 @@ the axis's commands. What holds for every drive is done in the realtime crate, s
 again: conversions, limits, an axis's features. A machine cannot add a kind of target
 without changing the port.
 
-**Changes.** A changed value is an event, except for a value with decimals that no client writes, such as an axis's
-position, which is read from the state. One target can have several changes in one period, in order.
+**Changes.** A changed value is an event, except where the description marks the target as `measured`, such as an
+axis's position: that is read from the state, and only its coming and going is an event. One target can have several changes in one period, in order.
 
 **Parts.** A target can be a part of another: the description states it (`part_of`), and its name is
 `<whole>.<part>`. An axis is the main case (section 7). Others are a sensor's further signals, such as
-`Distance0.quality`, and a safety block's copy latched at the last stop, `<block>.at_stop`.
+`Distance0.quality`, and a safety block's diagnosis, `<block>.diag`, and its copy latched at the last stop,
+`<block>.at_stop`.
 
-**The cycle's own targets.** Whether the server is in control, failed exchanges, overruns and the cycle's times are targets named `bus.<name>` on
+**The cycle's own targets.** Why the server is not in control, failed exchanges, overruns and the cycle's times are targets named `bus.<name>` on
 every machine, read and followed like any other (`bus_target` in `ethercat-port/src/types.rs`). The times tell how
 long the function blocks, the exchange and the whole cycle took, and how late the cycle woke. Missed deadlines are
 also logged, at most once a second and never by the cycle thread.
@@ -558,4 +562,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-30, after the call-in about conversions. The draft's code was not read for it.
+on 2026-12-30, after the call-in about codes and `bus.control_loss`. The draft's code was not read for it.

@@ -101,7 +101,7 @@ impl Slot {
         let from = |min: u32| Limits { min: Some(min.into()), max: None };
         binder.limit(target, Quantity::Speed, from(1));
         binder.limit(target, Quantity::Acceleration, from(model.acceleration_step));
-        binder.fault_codes(target, model.fault_codes);
+        binder.codes(target, model.fault_codes);
         let conditions = CONDITIONS.map(|code| binder.condition_of(target, code)).to_vec();
         let axis = Axis::new(model, binder.period());
         Ok((Slot { axis, target: Some(target), conditions, setup: None }, target))

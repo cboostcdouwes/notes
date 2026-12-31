@@ -156,10 +156,12 @@ impl<'a, W> Binder<'a, W> {
         self.targets[usize::from(id)].info.limits.push((quantity, limits));
     }
 
-    /// States what the fault codes a declared target reports mean, by code.
-    pub fn fault_codes(&mut self, target: Local, codes: &'static [(u32, &'static str)]) {
+    /// States what the codes a declared target reports mean, by code; of an axis, its drive's
+    /// fault codes.
+    pub fn codes(&mut self, target: Local, codes: &[(u32, &str)]) {
         let id = self.own[usize::from(target)];
-        self.targets[usize::from(id)].info.fault_codes = codes;
+        let named = codes.iter().map(|(code, meaning)| (*code, (*meaning).to_owned()));
+        self.targets[usize::from(id)].info.codes = named.collect();
     }
 
     /// States the unit of a declared target's values.

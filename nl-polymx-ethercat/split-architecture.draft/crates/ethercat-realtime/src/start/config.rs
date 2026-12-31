@@ -107,7 +107,7 @@ pub(crate) const WAKE_LATE_TIME: usize = 7;
 pub(crate) const WAKE_LATE_LONGEST: usize = 8;
 pub(crate) const EXCHANGE_TIME: usize = 9;
 pub(crate) const EXCHANGE_LONGEST: usize = 10;
-pub(crate) const IN_CONTROL: usize = 11;
+pub(crate) const CONTROL_LOSS: usize = 11;
 /// In the order of the indexes above: name, first value, and of a measurement its unit.
 const CYCLES_OWN: [(&str, Value, Option<&str>); bus_target::ALL.len()] = [
     (bus_target::EXCHANGE_FAILED, Value::Digital(false), None),
@@ -121,7 +121,7 @@ const CYCLES_OWN: [(&str, Value, Option<&str>); bus_target::ALL.len()] = [
     a_time(bus_target::WAKE_LATE_LONGEST),
     a_time(bus_target::EXCHANGE_TIME),
     a_time(bus_target::EXCHANGE_LONGEST),
-    (bus_target::IN_CONTROL, Value::Digital(false), None),
+    (bus_target::CONTROL_LOSS, Value::whole(0), None),
 ];
 
 /// How long after the last whole exchange control of the machine is lost, where the machine
@@ -271,13 +271,13 @@ impl Config {
 
     /// Gives a device's axis its record, and adds its parts: what its reading is published as,
     /// and the settings of its moves. The start settles each, once it knows the axis's unit and
-    /// limits. The table of the drive's fault codes goes to the part that reports the code.
+    /// limits. The names of the drive's fault codes go to the part that reports the code.
     fn add_axis_record(&mut self, axis: TargetId) {
         let record = AxisRecord::new(self.targets.len() as TargetId);
         let nothing_read = record.shown();
         let of = &mut self.targets[usize::from(axis)];
         of.axis = Some(Box::new(record));
-        let fault_codes = std::mem::take(&mut of.info.fault_codes);
+        let mut fault_codes = std::mem::take(&mut of.info.codes);
         let (whole, device) = (of.info.name.clone(), of.info.device);
         let described = |part: &str, kind| TargetInfo {
             device,
@@ -286,10 +286,12 @@ impl Config {
         };
         for part in &READ_PARTS {
             let first = part.reading(&nothing_read, None).value;
-            let fault_codes = if part.name == axis_part::FAULT_CODE { fault_codes } else { &[] };
             let info = TargetInfo {
                 origin: Origin::Wired,
-                fault_codes,
+                codes: match part.name {
+                    axis_part::FAULT_CODE => std::mem::take(&mut fault_codes),
+                    _ => Vec::new(),
+                },
                 measured: part.measured,
                 ..described(part.name, TargetKind::of(&first))
             };

@@ -1,13 +1,12 @@
 //! The interface's messages as the JSON the page gets, and the page's commands as messages.
 //!
 //! A name of the interface (a kind, a state, a quantity) reaches the page as the interface
-//! spells it, in lower case and without its enum's prefix: `KIND_SAFETY_BLOCK` is `safety_block`.
+//! spells it, in lower case and without its enum's prefix: `AXIS_STATE_NOT_HOMED` is `not_homed`.
 
 use crate::machine::Machine;
 use ethercat_grpc::proto::{
-    self, AxisFeature, AxisRefusal, AxisState, BlockState, Description, DeviceReply, Direction, Kind, NotReached,
-    Nothing, Outcome, Quantity, Reason, Target, TargetValue, Told, Welcome, axis_command, device_reply, rejection,
-    value,
+    self, AxisFeature, AxisRefusal, AxisState, Description, DeviceReply, Direction, Kind, NotReached, Nothing,
+    Outcome, Quantity, Reason, Target, TargetValue, Told, Welcome, axis_command, device_reply, rejection, value,
 };
 use ethercat_port::{axis_condition, axis_part, bus_target};
 use serde::Deserialize;
@@ -38,14 +37,6 @@ fn feature(number: i32) -> String {
 fn axis_state(number: i32) -> String {
     let state = AxisState::try_from(number).unwrap_or(AxisState::Unspecified);
     named(state.as_str_name(), "AXIS_STATE_")
-}
-
-/// A safety block's state: its name, or its number where the interface has no name for it.
-fn block_state(number: i32) -> Value {
-    match BlockState::try_from(number) {
-        Ok(state) => named(state.as_str_name(), "BLOCK_STATE_").into(),
-        Err(_) => number.into(),
-    }
 }
 
 /// The whole each target is folded under, in the targets' order: what its `part_of` names, when
@@ -101,7 +92,7 @@ fn target(target: &Target, whole: Option<&str>, parts: &[&str]) -> Value {
         .map(|limit| (quantity(limit.quantity), json!({ "min": limit.min, "max": limit.max })))
         .collect();
     let codes: Vec<Value> =
-        target.fault_codes.iter().map(|code| json!({ "code": code.code, "text": code.text })).collect();
+        target.codes.iter().map(|code| json!({ "code": code.code, "text": code.text })).collect();
     json!({
         "name": target.name,
         "kind": kind(target.kind),
@@ -143,7 +134,7 @@ fn names() -> Value {
             "drive_fault": axis_condition::DRIVE_FAULT,
         },
         "bus": {
-            "in_control": bus_target::IN_CONTROL,
+            "control_loss": bus_target::CONTROL_LOSS,
             "cycle_longest": bus_target::CYCLE_LONGEST,
             "prefix": bus_prefix(),
         },
@@ -210,9 +201,6 @@ fn value(value: &proto::Value) -> Value {
     match &value.is {
         Some(value::Is::Digital(level)) => json!({ "digital": level }),
         Some(value::Is::Axis(state)) => json!({ "axis": axis_state(*state) }),
-        Some(value::Is::SafetyBlock(block)) => {
-            json!({ "safety_block": { "state": block_state(block.state), "diag": block.diag } })
-        }
         Some(value::Is::Number(number)) => json!({ "number": number.value }),
         // A command is never a reading.
         Some(value::Is::AxisCommand(_)) | None => Value::Null,
@@ -408,7 +396,7 @@ mod tests {
 
     #[test]
     fn a_name_of_the_interface_reaches_the_page_in_lower_case_without_its_enums_prefix() {
-        assert_eq!(kind(Kind::SafetyBlock.into()), "safety_block");
+        assert_eq!(kind(Kind::Digital.into()), "digital");
         assert_eq!(axis_state(AxisState::NotHomed.into()), "not_homed");
         assert_eq!(quantity(Quantity::Acceleration.into()), "acceleration");
     }
@@ -417,17 +405,6 @@ mod tests {
     fn a_number_the_interface_gives_no_name_reads_as_unspecified() {
         assert_eq!(kind(4711), "unspecified");
         assert_eq!(axis_state(4711), "unspecified");
-    }
-
-    #[test]
-    fn a_safety_blocks_state_reaches_the_page_by_its_name_and_one_without_a_name_as_its_number() {
-        let state_told = |state: i32| {
-            let block = value::Is::SafetyBlock(proto::SafetyBlock { state, diag: 0 });
-            value(&proto::Value { is: Some(block) })["safety_block"]["state"].clone()
-        };
-        assert_eq!(state_told(BlockState::Stop.into()), json!("stop"));
-        let unnamed = (0..).find(|number| BlockState::try_from(*number).is_err()).unwrap();
-        assert_eq!(state_told(unnamed), json!(unnamed));
     }
 
     #[test]

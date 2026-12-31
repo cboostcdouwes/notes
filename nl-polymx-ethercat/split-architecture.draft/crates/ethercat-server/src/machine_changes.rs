@@ -1,7 +1,8 @@
-//! A line in the log when a condition is raised or clears, an axis or a safety function block
-//! goes to another state, an output of a device is switched, whoever caused it, or a function
-//! block or the cycle states something else than before. They are written beside the cycle, by a task that follows the
-//! machine as any client does: the cycle thread itself logs nothing.
+//! A line in the log when a condition is raised or clears, an axis or another part of a device,
+//! such as a safety function block, goes to another state, an output of a device is switched,
+//! whoever caused it, or a function block or the cycle states something else than before. They are
+//! written beside the cycle, by a task that follows the machine as any client does: the cycle
+//! thread itself logs nothing.
 
 use crate::missed_deadlines::LOOKED_AT_EVERY;
 use ethercat_frontend::{Clients, LogAllowance, Told, fault_code};
@@ -14,8 +15,9 @@ use std::time::{Duration, Instant};
 enum LoggedAs {
     Condition,
     AxisState,
-    /// What the safety logic says of one of its function blocks.
-    SafetyBlock,
+    /// The state of something else than an axis, which a device tells by a code: what the safety
+    /// logic says of one of its function blocks.
+    State,
     Output,
     /// A level clients only read and no device has, such as whether a fallback block hears its
     /// clients.
@@ -29,7 +31,7 @@ impl LoggedAs {
         match target.kind {
             _ if is_condition(target) => Some(LoggedAs::Condition),
             TargetKind::Axis => Some(LoggedAs::AxisState),
-            TargetKind::SafetyBlock => Some(LoggedAs::SafetyBlock),
+            TargetKind::Number if is_state(target) => Some(LoggedAs::State),
             TargetKind::Digital if target.writable && target.origin == Origin::Wired => Some(LoggedAs::Output),
             TargetKind::Digital if !target.writable && target.origin == Origin::Virtual => Some(LoggedAs::StatedLevel),
             _ => None,
@@ -42,6 +44,13 @@ impl LoggedAs {
 fn is_condition(target: &TargetInfo) -> bool {
     let read_level = target.kind == TargetKind::Digital && !target.writable;
     read_level && target.origin == Origin::Virtual && target.device.is_some()
+}
+
+/// Whether it is a number of a device whose codes have names and that no other line tells: an
+/// axis's fault code is told with its fault.
+fn is_state(target: &TargetInfo) -> bool {
+    let of_a_fault = target.name.ends_with(axis_part::FAULT_CODE);
+    target.origin == Origin::Wired && !target.codes.is_empty() && !of_a_fault
 }
 
 struct Followed {
@@ -102,6 +111,8 @@ impl MachineChanges {
         let held_back = (held_back > 0).then_some(held_back);
         let of = &self.clients.description().targets[usize::from(target)];
         let (target, position) = (of.name.as_str(), of.device);
+        // Only a state's number has one.
+        let meaning = value.number().ok().and_then(|code| of.meaning_of(code as u32));
         let change = match (followed.logged_as, value) {
             (LoggedAs::Condition, Value::Digital(true)) => {
                 let fault = self.fault(of);
@@ -112,21 +123,21 @@ impl MachineChanges {
             }
             (LoggedAs::Condition, _) => "condition cleared",
             (LoggedAs::AxisState, _) => "axis changed state",
-            (LoggedAs::SafetyBlock, _) => "safety block changed state",
+            (LoggedAs::State, _) => "state changed",
             (LoggedAs::Output, _) => "output switched",
             (LoggedAs::StatedLevel, _) => "the server states",
         };
-        tracing::info!(target, ?value, position, period, held_back, "{change}");
+        tracing::info!(target, ?value, meaning, position, period, held_back, "{change}");
     }
 
     /// Of an axis's drive fault, the code the drive reports now and what it means.
-    fn fault(&self, condition: &TargetInfo) -> Option<(u32, Option<&'static str>)> {
+    fn fault(&self, condition: &TargetInfo) -> Option<(u32, Option<&str>)> {
         let machine = self.clients.description();
         let axis = condition.name.strip_suffix(axis_condition::DRIVE_FAULT)?;
         let part = machine.target(&format!("{axis}{}", axis_part::FAULT_CODE))?;
         let reading = self.clients.readings(&[part]).1.first().copied().flatten()?;
         let code = fault_code(reading.value)?;
-        Some((code, machine.targets[usize::from(part)].fault(code)))
+        Some((code, machine.targets[usize::from(part)].meaning_of(code)))
     }
 }
 
@@ -163,7 +174,7 @@ pub(crate) async fn log_machine_changes(clients: Clients) {
 mod tests {
     use super::*;
     use ethercat_frontend::ClientLimits;
-    use ethercat_port::{AxisState, BlockState, BlockStatus, Capacities, CycleEnd, Description, State};
+    use ethercat_port::{AxisState, Capacities, CycleEnd, Description, State};
     use ethercat_testkit::log_lines::{LogLine, ReadLog};
     use std::sync::Arc;
     use tracing::Level;
@@ -172,6 +183,7 @@ mod tests {
     const OFF: Value = Value::Digital(false);
     const AXIS_AT: u16 = 2;
     const FAULT: (u32, &str) = (0x2310, "overcurrent");
+    const DOOR_OPEN: (u32, &str) = (2, "stop");
 
     const AXIS: TargetId = 0;
     const DRIVE_FAULT: TargetId = 1;
@@ -207,10 +219,6 @@ mod tests {
         }
     }
 
-    fn block(state: BlockState) -> Value {
-        Value::SafetyBlock(BlockStatus { state: state.number(), diag: 0 })
-    }
-
     /// The front end over a machine with an axis, its drive fault and its fault code, an
     /// output, an input, a virtual signal a client writes, one a function block states, and a
     /// safety function block.
@@ -219,7 +227,11 @@ mod tests {
             writable,
             origin,
             device,
-            fault_codes: if id == FAULT_CODE { &[FAULT] } else { &[] },
+            codes: match id {
+                FAULT_CODE => vec![(FAULT.0, FAULT.1.to_owned())],
+                DOOR => vec![(DOOR_OPEN.0, DOOR_OPEN.1.to_owned())],
+                _ => Vec::new(),
+            },
             ..TargetInfo::new(NAMES[usize::from(id)], kind)
         };
         let (axis_at, terminal_at) = (Some(AXIS_AT), Some(1));
@@ -231,9 +243,9 @@ mod tests {
             target(SWITCH, TargetKind::Digital, false, Origin::Wired, terminal_at),
             target(HEARTBEAT, TargetKind::Digital, true, Origin::Virtual, None),
             target(ALIVE, TargetKind::Digital, false, Origin::Virtual, None),
-            target(DOOR, TargetKind::SafetyBlock, false, Origin::Wired, terminal_at),
+            target(DOOR, TargetKind::Number, false, Origin::Wired, terminal_at),
         ];
-        let first = [Value::Axis(AxisState::Disabled), OFF, Value::whole(0), OFF, OFF, OFF, ON, block(BlockState::Run)];
+        let first = [Value::Axis(AxisState::Disabled), OFF, Value::whole(0), OFF, OFF, OFF, ON, Value::whole(1)];
         let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
         let description = Description {
             machine: String::new(),
@@ -246,7 +258,7 @@ mod tests {
             functions: vec![],
             ring_mismatches: vec![],
         };
-        let initial = State { period: 0, at: Instant::now(), control_loss: None, readings: readings.into() };
+        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
         let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
         let clients = ethercat_frontend::start(port, Vec::new(), limits).unwrap();
         (clients, Cycle { port: cycle, period: 0, readings })
@@ -343,19 +355,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changes_of_an_axis_s_and_a_safety_block_s_state_an_output_and_what_a_function_block_states_are_logged_and_no_others() {
+    async fn changes_of_an_axis_s_and_another_state_of_a_device_an_output_and_what_a_function_block_states_are_logged_and_no_others() {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
         let moving = Value::Axis(AxisState::Moving);
-        let stopped = block(BlockState::Stop);
-        cycle.step(&[(SWITCH, ON), (HEARTBEAT, ON), (AXIS, moving), (ALIVE, OFF), (DOOR, stopped), (VALVE, ON)]);
+        let [fault, open] = [FAULT, DOOR_OPEN].map(|(code, _)| Value::Number(Some(code.into())));
+        cycle.step(&[(SWITCH, ON), (HEARTBEAT, ON), (FAULT_CODE, fault)]);
+        cycle.step(&[(AXIS, moving), (ALIVE, OFF), (DOOR, open), (VALVE, ON)]);
         let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
         let [axis, alive, door, valve] = [AXIS, ALIVE, DOOR, VALVE].map(|target| NAMES[usize::from(target)]);
-        let stopped = format!("{stopped:?}");
+        let open = format!("{open:?}");
         let changes =
-            [(axis, "Axis(Moving)"), (alive, "Digital(false)"), (door, stopped.as_str()), (valve, "Digital(true)")];
+            [(axis, "Axis(Moving)"), (alive, "Digital(false)"), (door, open.as_str()), (valve, "Digital(true)")];
         assert_eq!(told(&lines), changes.map(|(target, value)| (target, Level::INFO, value)));
+        assert_eq!(lines[2].field("meaning"), Some(DOOR_OPEN.1));
     }
 
     #[tokio::test]

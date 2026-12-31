@@ -7,6 +7,7 @@ use ethercat_frontend::{GivenCommands, NotGiven, explanation};
 use ethercat_port::{AxisRefusal, CommandId, Description, Outcome, Reason, TargetId, Value};
 use std::time::Instant;
 use tonic::{Code, Status};
+use tracing::Instrument;
 
 /// The status 0.0.5's clients get for a refusal: 0.0.5's own code where it refuses for the same
 /// reason, and FAILED_PRECONDITION where it has no such refusal. After CANCELLED,
@@ -34,9 +35,18 @@ fn not_given_status(why: NotGiven, machine: &Description) -> Status {
 }
 
 impl MachineOf005 {
-    /// Gives commands together, as one group where they are several.
-    pub(super) async fn give(&self, commands: &[(TargetId, Value)]) -> Result<GivenCommands, Status> {
-        self.clients.give(commands).await.map_err(|why| not_given_status(why, self.clients.description()))
+    /// Gives a session's commands together, as one group where they are several.
+    pub(super) async fn give(
+        &self,
+        authority: &Authority,
+        commands: &[(TargetId, Value)],
+    ) -> Result<GivenCommands, Status> {
+        // At the level that is always written, so that a warning has it where the log starts at
+        // warnings. Around the giving alone: a line about another session, such as one that
+        // expired, is not to be in it.
+        let session = tracing::error_span!("0.0.5 session", generation = authority.generation);
+        let given = self.clients.give(commands).instrument(session).await;
+        given.map_err(|why| not_given_status(why, self.clients.description()))
     }
 
     /// Waits until the devices have the commands.
@@ -75,7 +85,7 @@ impl MachineOf005 {
         commands: &[(TargetId, Value)],
     ) -> Result<Receipt, Status> {
         self.renewed(authority)?;
-        let command = self.applied(self.give(commands).await?).await?;
+        let command = self.applied(self.give(authority, commands).await?).await?;
         self.credited(authority, places, command)
     }
 }

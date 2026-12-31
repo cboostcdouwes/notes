@@ -43,14 +43,17 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
   that the machine does not have raises `UnknownTarget` there. State every name the program
   uses, so that a misspelt one fails at its start and not at its first use. A name given to a
   later call is checked the same way before anything is sent.
-- **Values are plain.** A level is a `bool`, an axis its state as a word, a safety block a
-  `SafetyBlock`. A number is an `int` where it is whole, a `float` where it is not, and `None`
-  while a sensor has no measurement. A target takes `40` and `40.0` alike, and one that takes
+- **Values are plain.** A level is a `bool`, an axis its state as a word. A number is an `int`
+  where it is whole, a `float` where it is not, and `None` while a sensor has no measurement. A
+  target takes `40` and `40.0` alike, and one that takes
   whole numbers only, such as a count, rejects `40.5` with the reason `wrong_value_kind`. A
   number reads back as close to what was set as its device resolves, so a program waits for the
   outcome of its command, not for the same number. The words are the interface's own
   names without their prefix, in lower case. An axis command is made by `axis(...)` with its name
   in the interface.
+- **A code is a number**, such as a safety block's state, a drive's fault code or the cause in
+  `bus.control_loss`. What it means is in the `codes` of its target
+  (`machine.targets[name].codes`); a code that is not there has no name.
 - **A move by a distance** (`axis("move_by", distance=...)`) is taken only by an axis whose
   description lists the feature for it. For any other axis the program reads the axis's
   `move_end` part, or its `position` where that holds none, and gives a `move_to`.

@@ -9,7 +9,7 @@ Quotes are your words, from [`device-support-growth.rounds.md`](device-support-g
 
 ## Not put to you before they were built
 
-Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control`, with the codes' names made at the start ("Accepted."), being built; N10 is open; the others are accepted, N9 with the functions that one crate alone uses moved there
+Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control`, with the codes' names made at the start ("Accepted."), done; N10 is open; the others are accepted, N9 with the functions that one crate alone uses moved there
 (`cycle_times`, `not_answering`, `is_condition` to `ethercat-server`, done).
 
 | Nr | Interface | Change | Reason | Without it |
@@ -44,7 +44,7 @@ Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the num
 | G11 | `Refusal.function_block` is a name, was a number | "Name over gRPC" (2026-12-28, question 2) |
 | G12 | `Rejection.not_reached` with the enum `NotReached`, in place of `REASON_RING_MISMATCH` and `REASON_NOT_EXCHANGING` | The reason on every refused command after a loss of control: "The decision is accepted, go ahead." ([fallback](failure-fallback.md)); one list of causes from the simplifications of 2026-12-30 |
 | G13 | `Target.display_group` | "Do it." (2026-12-28) |
-| G14 | A safety block's state is the enum `BlockState`, was a number | "Could do, if it's not too much extra code." (2026-12-28; it was 132 lines together with G13) |
+| G14 | A safety block's state is the enum `BlockState`, was a number. Since 2026-12-30 a number again, whose names are the target's `codes`, and its diagnosis is the target `<block>.diag` | "Could do, if it's not too much extra code." (2026-12-28; it was 132 lines together with G13) |
 | G15 | `ReadRegister` and `WriteRegister`, with three messages, on a server started for debugging | "I'm thinking also register writes", "Writes, but not the EEPROM" (2026-12-28, questions 23 and 26) |
 | G16 | `part_of` also ties the two lights to the light lift. No new field | "Yes, queue it behind the debug interface." (2026-12-28) |
 | G17 | One `Outcome` for a `Command` call: the cycle, and the rejection if there was one. `Outcomes` and `NotGiven` are gone; a full queue is `REASON_QUEUE_FULL` | "Accepted.", and on the exact messages "This seems right for now." (2026-12-30) |
@@ -64,7 +64,7 @@ The port has the same changes, except G10, G11, G13 and G16, which the front end
 | P4 | `axis_part`: the names of an axis's parts | G3, G4, G5 |
 | P5 | `bus_target`: the names of the cycle's own targets. `BusState` is gone | "Add bus state for clients as number targets" (2026-12-24) |
 | P6 | Eight times among them: functions, cycle, wake-up and exchange, each of the last period and the longest of a second | Your question of 2026-12-28 how to make the timing available; "Add both" (question 46). Their names are provisional |
-| P7 | `bus.in_control`, and `NotReached::AskedFor` for a function block that asks for the start state | The [fallback](failure-fallback.md); "It would probably be good to have this facility" |
+| P7 | `bus.in_control` (since 2026-12-30 the number `bus.control_loss`), and `NotReached::AskedFor` for a function block that asks for the start state | The [fallback](failure-fallback.md); "It would probably be good to have this facility" |
 | P8 | `Transfer`, `EEPROM_INTERFACE_REGISTERS` and `MailboxError::EepromInterface` | G15 |
 | P9 | Four of an axis's conditions are gone: three of speed changes, and safe torque off | G6; safe torque off is a part (G3), so that "unknown" can be told |
 | P10 | `Reason`, `AxisRefusal` and `NotReached` display as a sentence and are errors; an `AxisRefusal` becomes a `Reason` with `?` | "This seems like a single line of `thiserror`: `#[from]`"; on a sentence per refusal in the port: "yes" (2026-12-30) |

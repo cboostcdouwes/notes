@@ -3,7 +3,7 @@
 //! session that ends leaves its outputs and axes as they are. Every session ends when the server
 //! loses control of the machine, since nothing a client commanded is in effect after that.
 
-use super::machine::level;
+use super::machine::number;
 use crate::QUIET_MS;
 use ethercat_frontend::Clients;
 use ethercat_port::{CommandId, bus_target};
@@ -251,12 +251,15 @@ impl Sessions {
     /// Ends the sessions at each loss of control from now on, on a thread of its own that ends
     /// with the realtime part.
     pub fn end_at_each_control_loss(self: &Arc<Self>, clients: &Clients) {
-        let in_control = clients.description().target(bus_target::IN_CONTROL).expect("every machine has it");
-        let mut levels = clients.follow(&[in_control], Duration::ZERO);
+        let control_loss = clients.description().target(bus_target::CONTROL_LOSS).expect("every machine has it");
+        let mut causes = clients.follow(&[control_loss], Duration::ZERO);
         let sessions = self.clone();
         let watching = move || {
-            while let Some(told) = levels.next_blocking() {
-                if !level(&told.reading) {
+            let mut in_control = false;
+            while let Some(told) = causes.next_blocking() {
+                let was_in_control = std::mem::replace(&mut in_control, number(&told.reading) == 0);
+                // Another cause than before is no other loss.
+                if was_in_control && !in_control {
                     sessions.end_with_control(Instant::now());
                 }
             }
@@ -284,6 +287,9 @@ impl Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use ethercat_frontend::ClientLimits;
+    use ethercat_port::{Capacities, Description, Reading, State, TargetInfo, TargetKind, Value};
 
     const VALVE: Place = (3, 5);
 
@@ -361,6 +367,57 @@ mod tests {
         assert_eq!(sessions.renew(&elsewhere, now), Err(SessionRefusal::Unknown));
         assert_eq!(sessions.credit(&elsewhere, &[VALVE], 1, now), Err(SessionRefusal::Unknown));
         assert_eq!(sessions.close(&elsewhere, now), Err(SessionRefusal::Unknown));
+    }
+
+    #[test]
+    fn a_session_opened_while_control_is_lost_outlives_another_cause_and_ends_with_the_next_loss() {
+        let description = Description {
+            machine: String::new(),
+            simulated: true,
+            boot_id: 0,
+            fingerprint: 0,
+            period: Duration::from_millis(1),
+            targets: vec![TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Number)],
+            devices: Vec::new(),
+            functions: Vec::new(),
+            ring_mismatches: Vec::new(),
+        };
+        let readings = [Reading { value: Value::whole(0), fresh_at: Some(0) }];
+        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
+        let (port, mut cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+        let clients = ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap();
+        let (sessions, now) = (Arc::new(sessions()), Instant::now());
+        sessions.end_at_each_control_loss(&clients);
+        let until = |done: &dyn Fn() -> bool| {
+            let begin = Instant::now();
+            while !done() {
+                assert!(begin.elapsed() < Duration::from_secs(20), "{} sessions", sessions.all(now).len());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let mut period = 0;
+        let mut reads = |code| {
+            period += 1;
+            cycle.changed(0, Value::whole(code), period);
+            let state = cycle.state_mut();
+            state.period = period;
+            state.readings[0].value = Value::whole(code);
+            cycle.publish();
+            until(&|| clients.readings(&[]).0 == period);
+        };
+        let left = |count: usize| until(&|| sessions.all(now).len() == count);
+        reads(0);
+        opened(&sessions, "before", now);
+        reads(4);
+        left(0);
+        opened(&sessions, "in-the-loss", now);
+        reads(3);
+        reads(0);
+        // Nothing tells when the last changes were taken.
+        std::thread::sleep(Duration::from_millis(50));
+        left(1);
+        reads(4);
+        left(0);
     }
 
     #[test]

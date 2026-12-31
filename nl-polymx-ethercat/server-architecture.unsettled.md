@@ -175,9 +175,9 @@ The design run's log is `frontend.md`.
 - **Decided** (you, 2026-12-28): access to a production machine is settled by the address the server
   listens on, every address in development and the local one with SSH in production, set by the release
   process; the interface gets no login and the panel no watch-only mode.
-- **To know**, about the log: not in it are reads and writes of a device's objects and registers, an axis's commands
-  given through 0.0.5's interface (only what they cause), and the outputs and axes that go to their start state at the server's own
-  end. A fault code the drive reports later than its fault is missing in the line of the fault. Clients share the
+- **To know**, about the log: not in it are reads and writes of a device's objects and registers, calls through 0.0.5's
+  interface that are refused before their commands are given (an expired session, a value the signal does not take), and the
+  outputs and axes that go to their start state at the server's own end. A fault code the drive reports later than its fault is missing in the line of the fault. Clients share the
   number of lines for commands to one target, so one that floods hides another's.
 - **Not verified on a device**: that a device's refusal of an object reaches a client with the device's own code
   (`abort`). On the real ring it was a text of the bus until 2026-12-30.

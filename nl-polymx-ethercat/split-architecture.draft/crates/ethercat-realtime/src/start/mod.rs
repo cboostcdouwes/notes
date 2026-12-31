@@ -4,6 +4,7 @@
 
 pub(crate) mod bind;
 pub(crate) mod config;
+pub(crate) mod control_loss;
 #[cfg(feature = "simulated-ring")]
 pub(crate) mod drivers_alone;
 pub(crate) mod set_up_log;
@@ -18,7 +19,7 @@ use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSe
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use crate::runtime::ring_mail::ring_mail;
-use config::Config;
+use config::{CONTROL_LOSS, Config};
 use ethercat_port::{
     AxisFeature, Description, Limits, MailboxWake, NotReached, Port, Quantity, Reading, State,
     TargetInfo, TargetKind, Value, axis_part, port,
@@ -146,6 +147,7 @@ pub fn build<B: Bus>(
         running: 0,
         asked_by: None,
     };
+    core.tell_control_loss();
     core.split_axes();
     for target in &mut core.targets {
         target.reported = target.shown();
@@ -157,7 +159,6 @@ pub fn build<B: Bus>(
     let first = State {
         period: 0,
         at: Instant::now(),
-        control_loss: None,
         readings: shown.collect(),
     };
     let capacities = realtime.capacities(core.targets.len());
@@ -208,6 +209,7 @@ fn settled(mut config: Config) -> Result<Config, StartError> {
     );
 
     let targets = &mut config.targets;
+    targets[CONTROL_LOSS].info.codes = control_loss::causes(&config.functions);
     for slot in &mut config.devices {
         for (local, target) in slot.targets.iter().enumerate() {
             let target = &mut targets[usize::from(*target)];

@@ -25,7 +25,6 @@ fn state(readings: usize) -> State {
     State {
         period: 0,
         at: Instant::now(),
-        control_loss: None,
         readings: vec![reading; readings].into(),
     }
 }

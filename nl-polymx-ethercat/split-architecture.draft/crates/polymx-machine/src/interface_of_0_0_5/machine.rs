@@ -244,7 +244,7 @@ pub(super) fn axis_state(reading: &Reading) -> AxisState {
 /// The code an axis's `fault_code` part reads, where it is in a fault, with the drive's text.
 pub(super) fn fault(machine: &Description, part: TargetId, reading: &Reading) -> Option<(u32, String)> {
     let code = fault_code(reading.value)?;
-    let text = machine.targets[usize::from(part)].fault(code);
+    let text = machine.targets[usize::from(part)].meaning_of(code);
     Some((code, text.map_or_else(|| format!("unknown drive alarm 0x{code:04X}"), str::to_owned)))
 }
 

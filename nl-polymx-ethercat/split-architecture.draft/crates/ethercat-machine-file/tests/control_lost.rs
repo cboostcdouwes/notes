@@ -6,7 +6,7 @@ mod common;
 
 use common::{CLAMP, EL2008, EL4002, Rig, clamp, clamp_ring, devices};
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_port::bus_target::{EXCHANGE_FAILED, IN_CONTROL};
+use ethercat_port::bus_target::{CONTROL_LOSS, EXCHANGE_FAILED};
 use ethercat_port::{CommandId, NotReached, Outcome, Reason, Value};
 use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError, check};
 use proptest::prelude::*;
@@ -24,7 +24,7 @@ fn started(mut config: Config) -> Rig {
     config.control_lost_after(LIMIT);
     let mut rig = Rig::new(config);
     rig.steps(2);
-    assert_eq!(rig.reading(IN_CONTROL).value, ON);
+    assert!(rig.in_control());
     rig
 }
 
@@ -101,7 +101,7 @@ fn a_disturbance_shorter_than_the_limit_changes_nothing() {
     rig.step();
     assert_eq!(rig.outcome(waits), Some(Outcome::Applied));
     assert_eq!(outputs(&rig).0[0] & lit.0[0], lit.0[0]);
-    assert_eq!(rig.changes(IN_CONTROL), [ON]);
+    assert_eq!(rig.changes(CONTROL_LOSS), [Value::whole(0)]);
 }
 
 #[test]
@@ -202,10 +202,10 @@ fn while_control_is_lost_a_command_to_a_device_is_refused_and_a_virtual_signal_t
 #[test]
 fn the_period_in_which_control_is_found_lost_is_without_it_to_its_end_though_its_exchange_is_whole() {
     let mut config = clamp();
-    let in_control = config.input(IN_CONTROL);
+    let control_loss = config.number_input(CONTROL_LOSS);
     let without = config.virtual_signal("Without", 0).read_only();
     config.on_cycle("Counts", move |io| {
-        if io.read(in_control) == Some(false) {
+        if io.read(control_loss) != Some(0.0) {
             io.set(without, io.read(without) + 1).unwrap();
         }
     });
@@ -214,7 +214,7 @@ fn the_period_in_which_control_is_found_lost_is_without_it_to_its_end_though_its
     rig.stall(LIMIT);
     assert_eq!(rejected(&mut rig, "Lamp", ON), Reason::DevicesNotReached(NotReached::ServerLate));
     assert_eq!(rig.reading(EXCHANGE_FAILED).value, OFF);
-    assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+    assert!(!rig.in_control());
     assert_eq!(rig.reading("Without").value, Value::whole(before + 1));
     applied(&mut rig, "Lamp", ON);
     assert_eq!(rig.reading("Without").value, Value::whole(before + 1));
@@ -232,7 +232,7 @@ fn what_a_function_sets_on_an_output_while_control_is_lost_stands() {
     let mut rig = started(config);
     silent_for(&mut rig, 2 * LIMIT_PERIODS);
     rig.steps(3);
-    assert_eq!(rig.reading(IN_CONTROL).value, ON);
+    assert!(rig.in_control());
     assert_ne!(outputs(&rig).0, [0]);
 }
 
@@ -242,13 +242,13 @@ fn from_the_start_the_machine_is_out_of_control_until_the_period_after_the_first
     rig.sim.set_failing(true);
     rig.steps(3);
     assert_eq!(rejected(&mut rig, "Lamp", ON), Reason::DevicesNotReached(NotReached::NoExchangeYet));
+    assert_eq!(cause(&rig), Some(NotReached::NoExchangeYet.to_string()));
     rig.sim.set_failing(false);
     rig.step();
-    assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+    assert!(!rig.in_control());
     rig.step();
-    assert_eq!(rig.reading(IN_CONTROL).value, ON);
-    assert_eq!(rig.changes(IN_CONTROL), [ON]);
-    assert_eq!(rig.state.as_ref().unwrap().control_loss, None, "a start is no loss");
+    assert!(rig.in_control());
+    assert_eq!(rig.changes(CONTROL_LOSS), [Value::whole(0)]);
 }
 
 #[test]
@@ -257,8 +257,9 @@ fn on_a_ring_that_is_not_the_machines_the_machine_is_never_in_control() {
     ring[usize::from(EL2008)] = Box::new(SimTerminal::new("EL1008"));
     let mut rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
     rig.steps(3);
-    assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+    assert!(!rig.in_control());
     assert_eq!(rejected(&mut rig, "Lamp", ON), Reason::DevicesNotReached(NotReached::RingMismatch));
+    assert_eq!(cause(&rig), Some(NotReached::RingMismatch.to_string()));
 }
 
 // -- a function block that asks for the start state --
@@ -287,10 +288,10 @@ fn while_a_function_asks_for_it_the_machine_is_in_its_start_state_and_a_refusal_
     let waits = rig.send("Close", ON);
     rig.send("Guard.asks", ON);
     rig.step();
-    assert_eq!(rig.reading(IN_CONTROL).value, ON, "it asked in this period");
+    assert!(rig.in_control(), "it asked in this period");
     for _ in 0..3 * LIMIT_PERIODS {
         rig.step();
-        assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+        assert!(!rig.in_control());
         assert_eq!(outputs(&rig).0, [0]);
     }
     assert_eq!(rig.outcome(waits), Some(asked_for(&rig, "Guard")));
@@ -301,9 +302,9 @@ fn while_a_function_asks_for_it_the_machine_is_in_its_start_state_and_a_refusal_
     // The block no longer asks in the period that takes this, and the next is in control.
     rig.send("Guard.asks", OFF);
     rig.step();
-    assert_eq!(rig.reading(IN_CONTROL).value, OFF);
+    assert!(!rig.in_control());
     rig.steps(2);
-    assert_eq!(rig.reading(IN_CONTROL).value, ON);
+    assert!(rig.in_control());
     assert_eq!(outputs(&rig).0, [0]);
     applied(&mut rig, "Lamp", ON);
 }
@@ -343,52 +344,84 @@ fn a_loss_of_control_while_a_function_asks_puts_the_outputs_at_their_start_value
     assert_eq!(outputs(&rig).0, [0]);
 }
 
-// -- what is published of a loss --
+// -- what is told of a loss --
+
+/// The cause this value of the target names; `None` for control.
+fn cause_told(rig: &Rig, value: Value) -> Option<String> {
+    let machine = &rig.port.description;
+    let target = &machine.targets[usize::from(machine.target(CONTROL_LOSS).unwrap())];
+    target.meaning_of(value.number().unwrap() as u32).map(str::to_owned)
+}
+
+/// The cause the last period tells.
+fn cause(rig: &Rig) -> Option<String> {
+    cause_told(rig, rig.reading(CONTROL_LOSS).value)
+}
 
 #[test]
-fn each_loss_of_control_is_counted_with_its_cause_and_with_how_long_it_lasted() {
-    let mut config = clamp();
-    asks_while(&mut config, "Guard");
-    let mut rig = started(config);
-    let period = rig.port.description.period;
-    let guard = rig.function("Guard");
-    let long = 2 * LIMIT_PERIODS;
-    type Loses = fn(&mut Rig, usize);
-    let causes: [(Loses, NotReached, usize); 4] = [
-        (silent_for, NotReached::NoFrame, long + 1),
+fn a_loss_of_control_is_told_with_its_cause_for_as_long_as_it_lasts_and_then_no_more() {
+    let mut rig = started(clamp());
+    type Loses = fn(&mut Rig);
+    let causes: [(Loses, NotReached); 3] = [
+        (|rig| silent_for(rig, 2 * LIMIT_PERIODS), NotReached::NoFrame),
         (
-            |rig, long| {
+            |rig| {
                 rig.sim.set_silent(EL4002, true);
-                rig.steps(long);
+                rig.steps(2 * LIMIT_PERIODS);
                 rig.sim.set_silent(EL4002, false);
             },
             NotReached::DevicesMissing,
-            long + 1,
         ),
-        (|rig, long| rig.stall(rig.port.description.period * long as u32), NotReached::ServerLate, long + 1),
-        (
-            |rig, long| {
-                rig.send("Guard.asks", ON);
-                rig.steps(long);
-                rig.send("Guard.asks", OFF);
-            },
-            NotReached::AskedFor(guard),
-            long,
-        ),
+        (|rig| rig.stall(LIMIT), NotReached::ServerLate),
     ];
-    for (count, (loses, cause, lasted)) in (1..).zip(causes) {
-        rig.steps(5);
-        loses(&mut rig, long);
-        let loss = |rig: &Rig| rig.state.as_ref().unwrap().control_loss.unwrap();
+    for (loses, cause) in causes {
+        let told_before = rig.changes(CONTROL_LOSS).len();
+        loses(&mut rig);
         rig.step();
-        let while_it_lasts = loss(&rig);
-        assert!(!while_it_lasts.over && while_it_lasts.lasted < period * (lasted + 1) as u32, "{while_it_lasts:?}");
-        rig.steps(3);
-        let after = loss(&rig);
-        assert_eq!((after.count, after.cause, after.over), (count, cause, true));
-        // Until the first period in control: the one after a whole exchange.
-        assert_eq!(after.lasted, period * (lasted + 1) as u32, "{cause:?}");
+        assert!(!rig.in_control(), "{cause:?}: until the period after a whole exchange");
+        rig.step();
+        assert!(rig.in_control(), "{cause:?}");
+        let told = rig.changes(CONTROL_LOSS).split_off(told_before);
+        let told: Vec<_> = told.into_iter().map(|value| cause_told(&rig, value)).collect();
+        assert_eq!(told, [Some(cause.to_string()), None]);
     }
+}
+
+#[test]
+fn the_cause_of_a_loss_names_the_function_block_that_asked_for_the_start_state() {
+    let mut config = clamp();
+    asks_while(&mut config, "First");
+    asks_while(&mut config, "Second");
+    let mut rig = started(config);
+    for (block, other) in [("First", "Second"), ("Second", "First")] {
+        rig.send(&format!("{block}.asks"), ON);
+        rig.steps(2);
+        let told = cause(&rig).unwrap();
+        assert!(told.contains(block) && !told.contains(other), "{told}");
+        assert!(told.contains(&NotReached::AskedFor(rig.function(block)).to_string()), "{told}");
+        rig.send(&format!("{block}.asks"), OFF);
+        rig.steps(2);
+        assert!(rig.in_control());
+    }
+}
+
+#[test]
+fn a_cause_that_changes_while_control_is_lost_is_told() {
+    let mut config = clamp();
+    asks_while(&mut config, "Guard");
+    let mut rig = started(config);
+    rig.send("Guard.asks", ON);
+    rig.steps(2);
+    let asked_for = rig.reading(CONTROL_LOSS).value;
+    silent_for(&mut rig, LIMIT_PERIODS);
+    rig.step();
+    let silent = rig.reading(CONTROL_LOSS).value;
+    assert_eq!(cause(&rig), Some(NotReached::NoFrame.to_string()));
+    rig.steps(2);
+    rig.send("Guard.asks", OFF);
+    rig.steps(2);
+    let control = Value::whole(0);
+    assert_eq!(rig.changes(CONTROL_LOSS), [control, asked_for, silent, asked_for, control]);
 }
 
 // -- the limit --
@@ -477,7 +510,7 @@ impl Lamp {
     /// One period: the lamp on the ring is what it should be after each whole exchange.
     fn step(&mut self, rig: &mut Rig) -> Result<(), TestCaseError> {
         rig.step();
-        if rig.reading(IN_CONTROL).value == OFF {
+        if !rig.in_control() {
             self.lit = false;
         }
         let period = rig.state.as_ref().unwrap().period;
@@ -543,7 +576,7 @@ proptest! {
         // device was lost waits for it until control is lost, and is in control until then.
         let unanswered = |rig: &Rig, lamp: &Lamp| lamp.commands.iter().any(|(id, _)| rig.outcome(*id).is_none());
         let mut waited = 0;
-        while rig.reading(IN_CONTROL).value == OFF || unanswered(&rig, &lamp) {
+        while !rig.in_control() || unanswered(&rig, &lamp) {
             lamp.step(&mut rig)?;
             waited += 1;
             prop_assert!(waited < SET_UP_WITHIN, "not in control again, or a command without an outcome");

@@ -21,8 +21,8 @@ from .machine_pb2_grpc import MachineStub
 
 __all__ = [
     "INTERFACE_VERSION", "Following", "Machine", "MachineError", "MayNotCommand", "NoDebugAccess",
-    "ObjectFailed", "QueueFull", "Reading", "Rejected", "SafetyBlock", "UnknownTarget", "axis",
-    "connect", "pb",
+    "ObjectFailed", "QueueFull", "Reading", "Rejected", "UnknownTarget", "axis", "connect",
+    "pb",
 ]
 
 #: The version of the interface this package was built from.
@@ -96,19 +96,10 @@ class Rejected(MachineError):
 
 
 @dataclass(frozen=True)
-class SafetyBlock:
-    """A safety function block: its state as a word, or as the safety logic's number where the
-    interface has no word for it, and its diagnosis."""
-    state: str | int
-    diag: int
-
-
-@dataclass(frozen=True)
 class Reading:
     target: str
     #: A level is a bool, a number an int where it is whole and a float where it is not, or None
-    #: while a sensor has no measurement, an axis its state as a word, a safety block a
-    #: `SafetyBlock`.
+    #: while a sensor has no measurement, an axis its state as a word.
     value: object
     #: The cycle of the last valid exchange that carried the value. None: it never was read,
     #: and the value must not be shown as a reading.
@@ -147,8 +138,6 @@ def _plain(value: pb.Value) -> object:
         return int(held.value) if held.value.is_integer() else held.value
     if which == "axis":
         return _word(pb.AxisState, held)
-    if which == "safety_block":
-        return SafetyBlock(_word(pb.BlockState, held.state), held.diag)
     return held
 
 

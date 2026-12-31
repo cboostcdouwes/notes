@@ -1,8 +1,9 @@
 //! What a client is given: the answer to a call's commands, and the readings of what it follows.
 
-use crate::pump::{FollowRequest, Mail, Shared};
+use crate::command_log::CommandsLine;
+use crate::pump::{FollowRequest, InTheQueue, Mail, Shared};
 use derive_setters::Setters;
-use ethercat_port::{CommandId, ControlLoss, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
+use ethercat_port::{CommandId, Description, Mailbox, Outcome, Reading, Reason, TargetId, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -49,13 +50,16 @@ pub struct Answer {
 pub struct GivenCommands {
     /// Of two calls, the one whose commands went into the queue later has the higher id.
     pub id: CommandId,
-    pub(crate) answer: oneshot::Receiver<Answer>,
+    answer: oneshot::Receiver<Answer>,
+    line: CommandsLine,
 }
 
 impl GivenCommands {
     /// What came of them. `None` where the realtime part ended before that was known.
     pub async fn answer(self) -> Option<Answer> {
-        self.answer.await.ok()
+        let answer = self.answer.await.ok();
+        self.line.answered(answer);
+        answer
     }
 }
 
@@ -238,11 +242,6 @@ impl Clients {
         (state.period, targets.iter().map(of).collect())
     }
 
-    /// The last time control of the machine was lost, as the latest published state tells it.
-    pub fn control_loss(&self) -> Option<ControlLoss> {
-        self.shared.state().control_loss
-    }
-
     /// Gives the commands of one call. Several are a group, to targets of the machine: one cycle
     /// takes them together, in this order, and stops at the first it rejects, so that no later
     /// one reaches its target. An abstraction takes a command that is given alone.
@@ -250,15 +249,30 @@ impl Clients {
     /// Submits from the caller. While the queue is full it waits, woken by the pump at each
     /// published state, when the cycle has emptied the queue. Panics outside a tokio runtime
     /// that has its timer enabled.
+    ///
+    /// Each call gets a line in the log, with what came of it once that is known. It is written
+    /// in the `tracing` span this is called in, which is to say who gives the commands.
     pub async fn give(&self, commands: &[(TargetId, Value)]) -> Result<GivenCommands, NotGiven> {
+        let line = CommandsLine::new(&self.shared, commands);
+        match self.queued(commands).await {
+            Ok((id, answer)) => Ok(GivenCommands { id, answer, line }),
+            Err(why) => {
+                line.not_given(why);
+                Err(why)
+            }
+        }
+    }
+
+    /// Puts the commands of a call in the queue once it has room.
+    async fn queued(&self, commands: &[(TargetId, Value)]) -> Result<InTheQueue, NotGiven> {
         let (parts, front) = self.shared.parts(commands)?;
         let until = Instant::now() + self.shared.limits.queue_wait;
         let once_there_is_room = async {
             loop {
                 // Made before the try, so that a wake between the try and the wait is not missed.
                 let room = self.shared.room.notified();
-                if let Some(given) = self.shared.try_submit(&parts, front)? {
-                    return Ok(given);
+                if let Some(queued) = self.shared.try_submit(&parts, front)? {
+                    return Ok(queued);
                 }
                 if parts.len() > self.shared.capacity || Instant::now() >= until {
                     return Err(NotGiven::QueueFull);

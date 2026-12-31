@@ -3,7 +3,7 @@
 //! `drivers/ek1960.rs`; the mapping logic is that file's, the edges (startup, readings,
 //! commands, conditions) are the device interface's.
 
-use ethercat_port::{BlockStatus, Reason, Value};
+use ethercat_port::{Reason, Value};
 use ethercat_realtime::{
     Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment,
     Startup, TargetSetup,
@@ -36,10 +36,25 @@ const MAX_OUTPUT_CHANNELS: usize = u32::BITS as usize;
 /// The device's condition raised while the stop trigger is low, also where it is so from the
 /// first exchange on.
 const STOP: &str = "stop";
-/// The part of a block or of a standard input that holds it as it was in the period the stop
-/// trigger last fell, named `<signal>.at_stop`: what to read to find the cause of a stop. Every
-/// block and every standard input has one on a device with a stop trigger.
+/// The part of a function block's signal that holds the block's diagnosis word. The signal
+/// itself holds the block's state.
+pub const BLOCK_DIAGNOSIS: &str = "diag";
+/// The part of a block's signal, of its diagnosis or of a standard input that holds it as it
+/// was in the period the stop trigger last fell, named `<signal>.at_stop`: what to read to find
+/// the cause of a stop. Each of them has one on a device with a stop trigger.
 const AT_STOP: &str = "at_stop";
+/// The states of a function block that have a name, each with the number the safety logic gives
+/// it. A state only the block's own type has is a number without a name.
+const BLOCK_STATES: &[(u32, &str)] = &[
+    // The safety logic gave no data.
+    (0, "undefined"),
+    (1, "run"),
+    (2, "stop"),
+    (3, "safe"),
+    (4, "error"),
+    (5, "reset"),
+    (6, "start"),
+];
 
 /// A CoE object entry, written as the server logs it at start-up: `"0xF188:01"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -396,13 +411,20 @@ enum Wired {
     Input { channel: usize },
     Output { channel: usize },
     /// Index into the device's blocks.
-    Block { block: usize },
-    /// Index into the device's blocks; latched at the stop trigger's fall. The block's
-    /// [`AT_STOP`] part.
-    BlockAtStop { block: usize },
+    Block { block: usize, info: Info },
+    /// Index into the device's blocks; latched at the stop trigger's fall. The [`AT_STOP`] part
+    /// of the block's signal or of its diagnosis.
+    BlockAtStop { block: usize, info: Info },
     /// Likewise the [`AT_STOP`] part of the input on this channel. A part is not inverted for
     /// the device, so it is here: `inverted` as the input is.
     InputAtStop { channel: usize, inverted: bool },
+}
+
+/// Which number of a function block's info data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Info {
+    State,
+    Diagnosis,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -479,9 +501,8 @@ impl Factory for Ek1960Factory {
         if trigger.is_some() {
             for target in 0..wired.len() {
                 let (part, unknown) = match wired[target] {
-                    Wired::Block { block } => {
-                        let unknown = Value::SafetyBlock(BlockStatus { state: 0, diag: 0 });
-                        (Wired::BlockAtStop { block }, unknown)
+                    Wired::Block { block, info } => {
+                        (Wired::BlockAtStop { block, info }, Value::whole(0))
                     }
                     Wired::Input { channel } => {
                         let part = Wired::InputAtStop { channel, inverted: false };
@@ -491,6 +512,9 @@ impl Factory for Ek1960Factory {
                 };
                 let latched = binder.part_of(target as Local, AT_STOP, false, unknown);
                 debug_assert_eq!(usize::from(latched), wired.len());
+                if let Wired::BlockAtStop { info: Info::State, .. } = part {
+                    binder.codes(latched, BLOCK_STATES);
+                }
                 wired.push(part);
             }
         }
@@ -565,14 +589,16 @@ fn bind_signal(
             if wiring.stop_trigger {
                 return Err(entry.error("stop_trigger is for inputs"));
             }
-            binder.input(entry, Value::SafetyBlock(BlockStatus { state: 0, diag: 0 }))?;
+            let signal = binder.input(entry, Value::whole(0))?;
+            binder.codes(signal, BLOCK_STATES);
+            binder.part_of(signal, BLOCK_DIAGNOSIS, false, Value::whole(0));
             let block = blocks.len();
             blocks.push(BlockSpec {
                 context: entry.error("function block"),
                 state,
                 diag,
             });
-            wired.push(Wired::Block { block });
+            wired.extend([Info::State, Info::Diagnosis].map(|info| Wired::Block { block, info }));
             Ok(None)
         }
         _ => Err(entry.error("needs either `channel` or both `state` and `diag`")),
@@ -705,22 +731,23 @@ impl Device for Ek1960 {
         let fell = self.trigger_fell(levels, io);
         for (target, wired) in self.wired.iter().enumerate() {
             let target = target as Local;
-            let status = |block: usize| {
+            let number = |block: usize, info: Info| {
                 let (state, diag) = self.block_fields[block];
-                Value::SafetyBlock(BlockStatus {
-                    state: read_bits(inputs, state) as u8,
-                    diag: read_bits(inputs, diag) as u16,
-                })
+                let field = match info {
+                    Info::State => state,
+                    Info::Diagnosis => diag,
+                };
+                Value::whole(read_bits(inputs, field) as i32)
             };
             match *wired {
                 Wired::Input { channel } => {
                     io.set(target, Value::Digital(levels >> channel & 1 != 0))
                 }
                 Wired::Output { .. } => io.touch(target),
-                Wired::Block { block } => io.set(target, status(block)),
-                Wired::BlockAtStop { block } => {
+                Wired::Block { block, info } => io.set(target, number(block, info)),
+                Wired::BlockAtStop { block, info } => {
                     if fell {
-                        io.set(target, status(block));
+                        io.set(target, number(block, info));
                     }
                 }
                 Wired::InputAtStop { channel, inverted } => {

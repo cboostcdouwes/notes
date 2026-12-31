@@ -5,7 +5,6 @@ use ethercat_bus_recorder::{DriverRecording, Replayed, polymx::families_recorded
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::axis_part::MOVE_SPEED;
-use ethercat_port::bus_target::IN_CONTROL;
 use ethercat_port::{AxisCommand, AxisState, Outcome, Value};
 use ethercat_testkit::{CountingAllocator, Rig};
 use polymx_machine::{CONFIG_OF_0_0_5, LIGHTS, PERIOD_US, SLED, families, function_block_types, translate};
@@ -94,9 +93,7 @@ fn use_the_drives(rig: &mut Rig) {
     rig.sim.lose_supply(drive);
     rig.steps(100);
     rig.sim.return_supply(drive);
-    rig.step_until("the machine is in control again", 1000, |rig| {
-        rig.reading(IN_CONTROL).value == Value::Digital(true)
-    });
+    rig.step_until("the machine is in control again", 1000, Rig::in_control);
     enabled_and_homed(rig, SLED);
     give(rig, SLED, move_to(50));
     until(rig, SLED, AxisState::Idle);

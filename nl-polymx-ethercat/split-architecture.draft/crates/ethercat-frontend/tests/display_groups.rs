@@ -62,7 +62,6 @@ fn clients_with_blocks(targets: Vec<TargetInfo>, blocks: &[&str], abstractions: 
     let initial = State {
         period: 0,
         at: Instant::now(),
-        control_loss: None,
         readings: vec![reading; targets.len()].into(),
     };
     let description = Description {

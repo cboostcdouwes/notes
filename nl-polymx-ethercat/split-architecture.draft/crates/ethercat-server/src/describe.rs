@@ -28,7 +28,6 @@ fn kind(of: TargetKind) -> &'static str {
         TargetKind::Digital => "level",
         TargetKind::Number => "number",
         TargetKind::Axis => "axis",
-        TargetKind::SafetyBlock => "safety block",
         _ => "of a kind this document has no word for",
     }
 }

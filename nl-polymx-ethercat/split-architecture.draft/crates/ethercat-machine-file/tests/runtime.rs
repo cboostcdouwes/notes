@@ -1,7 +1,7 @@
 mod common;
 
 use common::{EL2008, clamp, clamp_ring};
-use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{Command, EEPROM_INTERFACE_REGISTERS, MailboxError, SdoReply, Transfer, Value};
 use ethercat_realtime::*;
 use ethercat_testkit::wait_until_in_control;
@@ -236,9 +236,9 @@ fn a_set_up_of_the_ring_doesnt_delay_a_period() {
     }
     assert!(begin.elapsed() < Duration::from_millis(400), "100 periods took {:?}", begin.elapsed());
     assert_eq!(sim.set_ups(), set_ups, "the set-up was over");
-    let in_control = usize::from(port.description.target(IN_CONTROL).unwrap());
+    let control_loss = usize::from(port.description.target(CONTROL_LOSS).unwrap());
     let until = Instant::now() + Duration::from_secs(5);
-    while port.updates.wait().unwrap().state.readings[in_control].value != Value::Digital(true) {
+    while port.updates.wait().unwrap().state.readings[control_loss].value != Value::whole(0) {
         assert!(Instant::now() < until, "not in control again");
     }
     assert_eq!(sim.set_ups(), set_ups + 1);

@@ -13,12 +13,12 @@ use crate::device::{DeviceIo, SdoAccess};
 use crate::runtime::ring_mail::RingMail;
 use crate::start::config::{
     CYCLE_LONGEST, CYCLE_TIME, CommandFunction, CycleFunction, EXCHANGE_FAILED, EXCHANGE_LONGEST,
-    EXCHANGE_TIME, FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, IN_CONTROL, OVERRUNS,
-    Refusal, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
+    EXCHANGE_TIME, FAILED_EXCHANGES, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS, Refusal,
+    WAKE_LATE_LONGEST, WAKE_LATE_TIME,
 };
 use ethercat_port::{
-    Command, CommandId, ControlLoss, CycleEnd, FunctionId, NotReached, Outcome,
-    Reading, Reason, Taken, TargetId, Value,
+    Command, CommandId, CycleEnd, FunctionId, NotReached, Outcome, Reading, Reason, Taken,
+    TargetId, Value,
 };
 use io::{Core, Io};
 use ring_restore::RingRestore;
@@ -45,8 +45,6 @@ pub struct Cycle<B: Bus> {
     pending: Vec<Pending>,
     period: u64,
     ring_matches: bool,
-    /// The last loss of control, as the state publishes it.
-    control_loss: Option<ControlLoss>,
     /// How long after the last whole exchange control of the machine is lost.
     control_lost_after: Duration,
     /// When the last period whose exchange was whole started.
@@ -57,8 +55,6 @@ pub struct Cycle<B: Bus> {
     held: HeldBy,
     /// Why there was no whole exchange for too long, for as long as there is none.
     no_exchange_because: NotReached,
-    /// When the last period with a whole exchange before the last loss of control started.
-    lost_since: Instant,
     /// The cycle is to end: it holds the machine in its start state until then.
     ends: bool,
     /// The cycle is to end and an exchange has carried the start state, with every axis
@@ -170,14 +166,12 @@ impl<B: Bus> Cycle<B> {
             pending: Vec::with_capacity(outcomes),
             period: 0,
             ring_matches,
-            control_loss: None,
             control_lost_after,
             last_whole: None,
             exchanged: Ok(()),
             // Everything has the value it starts with: a start does not put it there.
             held: HeldBy { no_whole_exchange: true, ..HeldBy::default() },
             no_exchange_because: NotReached::NoExchangeYet,
-            lost_since: Instant::now(),
             ends: false,
             at_rest: false,
             functions_longest: LongestOfASecond::with_a_cycle_every(every),
@@ -267,30 +261,18 @@ impl<B: Bus> Cycle<B> {
             _ if held.the_end => Some(NotReached::ServerEnds),
             asked_by => asked_by.map(NotReached::AskedFor),
         };
-        let in_control = core.not_reached.is_none();
-        core.targets[IN_CONTROL].reading.value = Value::Digital(in_control);
+        core.tell_control_loss();
 
-        let begins = if exchange_lost {
-            Some(self.no_exchange_because)
-        } else if held.the_end && !before.the_end {
-            Some(NotReached::ServerEnds)
-        } else {
-            asked_by.filter(|_| !before.a_function).map(NotReached::AskedFor)
-        };
-        let last = &mut self.control_loss;
-        if let (Some(cause), Some(why)) = (begins, core.not_reached) {
-            let count = last.map_or(0, |loss| loss.count) + 1;
-            *last = Some(ControlLoss { count, cause, lasted: Duration::ZERO, over: false });
-            self.lost_since = self.last_whole.unwrap_or(at);
+        let the_end_begins = held.the_end && !before.the_end;
+        let a_function_begins = held.a_function && !before.a_function;
+        if (exchange_lost || the_end_begins || a_function_begins)
+            && let Some(why) = core.not_reached
+        {
             core.go_to_start_state();
             encode(core, &mut self.bus);
             for pending in self.pending.drain(..) {
                 self.port.outcome(pending.id, Outcome::Rejected(Reason::DevicesNotReached(why)), period);
             }
-        }
-        if let Some(loss) = last.as_mut().filter(|loss| !loss.over) {
-            loss.lasted = at.saturating_duration_since(self.lost_since);
-            loss.over = in_control;
         }
     }
 
@@ -482,7 +464,6 @@ impl<B: Bus> Cycle<B> {
         let state = self.port.state_mut();
         state.period = period;
         state.at = at;
-        state.control_loss = self.control_loss;
         for (slot, of) in state.readings.iter_mut().zip(&core.targets) {
             *slot = Reading {
                 value: of.reported,

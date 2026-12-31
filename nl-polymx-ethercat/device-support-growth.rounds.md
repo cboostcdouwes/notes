@@ -3846,3 +3846,9 @@ two interfaces is put to the user first.
 
 **Merged into the draft (2026-12-30): one conversion for levels and numbers.** Built by the session on the simplifications, read and checked by Claude. On PolyMX's machine the light bars are set as a brightness, 35 to 100 %; 0.0.5's interface
 keeps its per-mille. Suite 1253 passed, 0 failed, 4 ignored; on the simulated machine the light bars read back what was set and refuse 34.9 and 100.1, and homing, a hold and moves went as before. Not seen on the machine.
+
+**Merged into the draft (2026-12-30): two more.** An `Enable` during a move no longer drops the speed changes ahead: found and fixed by the session on the simplifications, merged by Claude without asking, as a fault that touches neither interface.
+The front end logs every call that gives commands, 0.0.5's included: built by an agent, read and checked by Claude. Suite 1264 passed, 0 failed, 4 ignored. Not decided: a line also for a call of 0.0.5 that is refused before its commands are given.
+
+**Merged into the draft (2026-12-30): N7, and codes as numbers with names.** Built by an agent, read and checked by Claude; the port and `machine.proto` changed as the user had accepted, and no further. Suite 1266 passed, 0 failed, 4 ignored; Python client 23
+passed; both recordings of the third machine test replay without a difference. Claude took the duration out of the log line "control is back": it said 10 ms for a server held up for 400. Not put to the user before: that the log no longer says how long.

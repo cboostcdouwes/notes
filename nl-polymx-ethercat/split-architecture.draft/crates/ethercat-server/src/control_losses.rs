@@ -1,32 +1,81 @@
 //! A line in the log when control of the machine is lost, and one when it is back. They are
-//! written beside the cycle, by a task that reads the published state: the cycle thread itself
-//! logs nothing.
+//! written beside the cycle, by a task that follows `bus.control_loss` as any client does: the
+//! cycle thread itself logs nothing.
 
 use crate::missed_deadlines::LOOKED_AT_EVERY;
-use ethercat_frontend::{Clients, explanation};
-use ethercat_port::{ControlLoss, Description, NotReached, Reason, TargetId, Value};
+use ethercat_frontend::{Clients, LogAllowance, fault_code};
+use ethercat_port::{TargetId, Value, bus_target};
+use std::time::{Duration, Instant};
 
-/// The last loss of control as it was last looked at.
-#[derive(Default)]
-struct LastLoss {
-    count: u64,
-    over: bool,
+/// Whether the server controls the machine, as its target was read last.
+#[derive(Clone, Copy)]
+enum Control {
+    /// Not since the start, which is no loss.
+    NotYet,
+    /// `again` where it was lost before.
+    Held { again: bool },
+    /// For the cause of this code.
+    Lost { code: u32 },
 }
 
-/// What there is to tell since the last look.
-#[derive(Debug, PartialEq, Eq)]
-struct ToTell {
-    /// How often control was lost.
-    lost: u64,
-    /// It is back, and that was not told of this loss yet.
-    back: bool,
+struct ControlLosses {
+    clients: Clients,
+    target: TargetId,
+    control: Control,
+    lines: LogAllowance,
 }
 
-impl LastLoss {
-    fn look_at(&mut self, loss: &ControlLoss) -> ToTell {
-        let before = std::mem::replace(self, LastLoss { count: loss.count, over: loss.over });
-        let lost = loss.count - before.count;
-        ToTell { lost, back: loss.over && (lost > 0 || !before.over) }
+impl ControlLosses {
+    /// `None` where the machine has no such target.
+    fn of(clients: Clients) -> Option<ControlLosses> {
+        let target = clients.description().target(bus_target::CONTROL_LOSS)?;
+        Some(ControlLosses { clients, target, control: Control::NotYet, lines: LogAllowance::default() })
+    }
+
+    /// Takes what the target reads, and writes its line where that is news.
+    fn read(&mut self, value: Value, now: Instant) {
+        self.control = match (self.control, fault_code(value)) {
+            (Control::NotYet, None) => Control::Held { again: false },
+            (Control::Lost { .. }, None) => Control::Held { again: true },
+            (Control::Held { .. }, Some(code)) => Control::Lost { code },
+            // Another cause than before, in the same loss.
+            (Control::Lost { code: before }, Some(code)) if code != before => Control::Lost { code },
+            _ => return,
+        };
+        self.write(now);
+    }
+
+    /// Writes how it is now where the last lines were held back, once it may.
+    fn write_held_back(&mut self, now: Instant) {
+        if self.lines.owes_a_line(now) {
+            self.write(now);
+        }
+    }
+
+    /// Writes the line of how it is now, or holds it back.
+    fn write(&mut self, now: Instant) {
+        let Some(held_back) = self.lines.line(now) else { return };
+        let held_back = (held_back > 0).then_some(held_back);
+        match self.control {
+            Control::NotYet => {}
+            Control::Held { again: false } => tracing::info!("the server controls the machine"),
+            Control::Held { again: true } => tracing::warn!(
+                held_back,
+                "control of the machine is back; its outputs and axes wait for new commands"
+            ),
+            Control::Lost { code } => {
+                let cause = self.clients.description().targets[usize::from(self.target)].meaning_of(code);
+                let not_answering = not_answering(&self.clients).join(", ");
+                let not_answering = (!not_answering.is_empty()).then_some(not_answering);
+                tracing::warn!(
+                    cause,
+                    not_answering,
+                    held_back,
+                    "control of the machine is lost; its outputs go to the values they start with, \
+                     and its axes are stopped and switched off"
+                );
+            }
+        }
     }
 }
 
@@ -42,46 +91,26 @@ fn not_answering(clients: &Clients) -> Vec<&str> {
     raised.map(|(device, _)| device).collect()
 }
 
-/// The cause as a rejected command tells it, with the devices that do not answer where they are
-/// the cause.
-fn words(cause: NotReached, machine: &Description, not_answering: &[&str]) -> String {
-    let explained = explanation(Reason::DevicesNotReached(cause), machine);
-    match cause {
-        NotReached::DevicesMissing if !not_answering.is_empty() => {
-            format!("{explained}: {}", not_answering.join(", "))
-        }
-        _ => explained,
-    }
-}
-
-/// Writes a line when control of the machine was lost since the last look, with the cause of
-/// the last time, and one when it is back, with how long it was gone: one pair of lines per
-/// look at most, however often control was lost. Never completes.
+/// Writes a line for every loss of control, down to one that lasts a single period, for every
+/// other cause it gets and for its end, until the realtime part ends. Where control comes and
+/// goes without end the lines are held back, as [`LogAllowance`] says.
 pub(crate) async fn log_control_losses(clients: Clients) {
-    let mut last = LastLoss::default();
-    let mut looks = tokio::time::interval(LOOKED_AT_EVERY);
+    let Some(mut losses) = ControlLosses::of(clients.clone()) else { return };
     loop {
-        looks.tick().await;
-        let Some(loss) = clients.control_loss() else {
-            continue;
-        };
-        let ToTell { lost, back } = last.look_at(&loss);
-        if lost > 0 {
-            let times = match lost {
-                1 => String::new(),
-                times => format!(", the last of {times} times in the {LOOKED_AT_EVERY:?} before"),
-            };
-            tracing::warn!(
-                "control of the machine is lost: {}{times}; its outputs go to the values they start \
-                 with, and its axes are stopped and switched off",
-                words(loss.cause, clients.description(), &not_answering(&clients))
-            );
+        let mut readings = clients.follow(&[losses.target], Duration::ZERO);
+        let mut looks = tokio::time::interval(LOOKED_AT_EVERY);
+        loop {
+            tokio::select! {
+                told = readings.next() => match told {
+                    Some(told) => losses.read(told.reading.value, Instant::now()),
+                    None => break,
+                },
+                _ = looks.tick() => losses.write_held_back(Instant::now()),
+            }
         }
-        if back {
-            tracing::warn!(
-                "control of the machine is back after {} ms; its outputs and axes wait for new commands",
-                loss.lasted.as_millis()
-            );
+        // The first reading of the next round tells how it is now.
+        if !readings.fell_behind() {
+            return;
         }
     }
 }
@@ -90,79 +119,120 @@ pub(crate) async fn log_control_losses(clients: Clients) {
 mod tests {
     use super::*;
     use ethercat_frontend::ClientLimits;
-    use ethercat_port::{Capacities, Reading, State, TargetInfo, TargetKind, device_condition};
+    use ethercat_port::{Capacities, CycleEnd, Description, Reading, State, TargetInfo, TargetKind, device_condition};
+    use ethercat_testkit::log_lines::{LogLine, ReadLog};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use tracing::Level;
 
-    fn loss(count: u64, over: bool) -> ControlLoss {
-        ControlLoss { count, cause: NotReached::NoFrame, lasted: Duration::ZERO, over }
+    const HELD: Value = Value::whole(0);
+    const MISSING: (u32, &str) = (4, "a device is missing");
+    const ASKED: (u32, &str) = (8, "Heartbeat: it asks for the start state");
+
+    fn lost_for((code, _): (u32, &str)) -> Value {
+        Value::Number(Some(code.into()))
     }
 
-    #[test]
-    fn a_loss_that_lasts_over_several_looks_is_told_once_and_so_is_its_end() {
-        let mut last = LastLoss::default();
-        assert_eq!(last.look_at(&loss(1, false)), ToTell { lost: 1, back: false });
-        assert_eq!(last.look_at(&loss(1, false)), ToTell { lost: 0, back: false });
-        assert_eq!(last.look_at(&loss(1, true)), ToTell { lost: 0, back: true });
-        assert_eq!(last.look_at(&loss(1, true)), ToTell { lost: 0, back: false });
-    }
-
-    #[test]
-    fn losses_that_came_and_went_between_two_looks_are_told_together() {
-        let mut last = LastLoss::default();
-        assert_eq!(last.look_at(&loss(3, true)), ToTell { lost: 3, back: true });
-        assert_eq!(last.look_at(&loss(4, true)), ToTell { lost: 1, back: true });
-    }
-
-    #[test]
-    fn a_loss_is_told_with_the_function_block_or_the_devices_that_caused_it() {
-        let blocks = ["Interlock", "Heartbeat"].map(|name| ethercat_port::FunctionInfo { name: name.into() });
-        let machine = Description {
-            machine: String::new(),
-            simulated: true,
-            boot_id: 0,
-            fingerprint: 0,
-            period: Duration::ZERO,
-            targets: Vec::new(),
-            devices: Vec::new(),
-            functions: blocks.into(),
-            ring_mismatches: Vec::new(),
-        };
-        assert!(words(NotReached::AskedFor(1), &machine, &[]).contains("Heartbeat"));
-        let missing = words(NotReached::DevicesMissing, &machine, &["EL2008@3", "EL1008@4"]);
-        assert!(missing.contains("EL2008@3") && missing.contains("EL1008@4"));
-    }
-
-    #[test]
-    fn the_devices_that_do_not_answer_are_those_whose_condition_is_raised() {
-        let of_a_device = |device: &str, position| TargetInfo {
+    /// The front end over a machine of which one device answers and two do not, and the end its
+    /// cycle would have.
+    fn machine() -> (Clients, CycleEnd) {
+        let device = |name: &str, position| TargetInfo {
             device: Some(position),
-            ..TargetInfo::new(format!("{device}.{}", device_condition::NOT_ANSWERING), TargetKind::Digital)
+            ..TargetInfo::new(format!("{name}.{}", device_condition::NOT_ANSWERING), TargetKind::Digital)
         };
+        let codes = [MISSING, ASKED].map(|(code, cause)| (code, cause.to_owned())).into();
+        let control = TargetInfo { codes, ..TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Number) };
         let description = Description {
             machine: String::new(),
             simulated: true,
             boot_id: 0,
             fingerprint: 0,
             period: Duration::from_millis(1),
-            targets: vec![of_a_device("EL2008@3", 3), of_a_device("EL1008@4", 4), TargetInfo::new("Alive", TargetKind::Digital)],
+            targets: vec![device("EL2008@3", 3), device("EL1008@4", 4), device("EL2008@5", 5), control],
             devices: Vec::new(),
             functions: Vec::new(),
             ring_mismatches: Vec::new(),
         };
-        let readings = [false, true, true].map(|level| Reading { value: Value::Digital(level), fresh_at: Some(0) });
-        let initial = State { period: 0, at: Instant::now(), control_loss: None, readings: readings.into() };
-        let (port, mut cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
-        let clients = ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap();
-        let state = cycle.state_mut();
-        state.period = 1;
-        state.readings.copy_from_slice(&readings);
-        cycle.publish();
-        let until = Instant::now() + Duration::from_secs(20);
-        while clients.readings(&[]).0 < 1 {
-            assert!(Instant::now() < until, "the front end reads the period");
-            std::thread::sleep(Duration::from_millis(1));
+        let first = [Value::Digital(false), Value::Digital(true), Value::Digital(true), lost_for(MISSING)];
+        let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
+        let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
+        let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+        (ethercat_frontend::start(port, Vec::new(), ClientLimits::default()).unwrap(), cycle)
+    }
+
+    /// The log's lines of what the target reads.
+    fn lines_of(read: &[Value]) -> Vec<LogLine> {
+        let log = ReadLog::start();
+        let mut losses = ControlLosses::of(machine().0).unwrap();
+        let now = Instant::now();
+        for value in read {
+            losses.read(*value, now);
         }
-        assert_eq!(not_answering(&clients), ["EL1008@4"]);
+        log.lines()
+    }
+
+    #[test]
+    fn a_loss_is_told_with_its_cause_and_the_devices_that_do_not_answer() {
+        let lines = lines_of(&[HELD, lost_for(MISSING)]);
+        let loss = &lines[1];
+        assert_eq!((loss.level, loss.field("cause")), (Level::WARN, Some(MISSING.1)));
+        assert_eq!(loss.field("not_answering"), Some("EL1008@4, EL2008@5"));
+    }
+
+    #[test]
+    fn another_cause_during_a_loss_and_the_return_are_told() {
+        let lines = lines_of(&[HELD, lost_for(MISSING), lost_for(ASKED), lost_for(ASKED), HELD]);
+        let told: Vec<_> = lines[1..].iter().map(|line| (line.level, line.field("cause"))).collect();
+        assert_eq!(told, [(Level::WARN, Some(MISSING.1)), (Level::WARN, Some(ASKED.1)), (Level::WARN, None)]);
+    }
+
+    #[test]
+    fn the_time_from_the_start_until_control_is_there_is_told_as_no_loss() {
+        let lines = lines_of(&[lost_for(MISSING), lost_for(ASKED), HELD, HELD]);
+        assert_eq!(lines.iter().map(|line| line.level).collect::<Vec<_>>(), [Level::INFO]);
+    }
+
+    #[test]
+    fn control_that_comes_and_goes_without_end_does_not_fill_the_log_and_the_last_line_tells_how_it_is() {
+        const LOSSES: usize = 500;
+        let log = ReadLog::start();
+        let mut losses = ControlLosses::of(machine().0).unwrap();
+        let start = Instant::now();
+        for _ in 0..LOSSES {
+            losses.read(HELD, start);
+            losses.read(lost_for(MISSING), start);
+        }
+        let at_once = log.lines().len();
+        assert!(at_once > 0 && at_once < LOSSES / 10, "{at_once} lines");
+        losses.write_held_back(start + Duration::from_secs(3600));
+        let last = log.lines().pop().unwrap();
+        assert_eq!(last.field("cause"), Some(MISSING.1));
+        assert_eq!(last.field("held_back"), Some((2 * LOSSES - at_once).to_string().as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_loss_that_lasts_a_single_period_is_told() {
+        let log = ReadLog::start();
+        let (clients, mut cycle) = machine();
+        let control = clients.description().target(bus_target::CONTROL_LOSS).unwrap();
+        tokio::spawn(log_control_losses(clients.clone()));
+        // It asks for its target before the first period.
+        tokio::task::yield_now().await;
+        let until = Instant::now() + Duration::from_secs(20);
+        for (period, value) in (1..).zip([HELD, lost_for(MISSING), HELD]) {
+            cycle.changed(control, value, period);
+            let state = cycle.state_mut();
+            state.period = period;
+            state.readings[usize::from(control)].value = value;
+            cycle.publish();
+            while clients.readings(&[]).0 < period {
+                assert!(Instant::now() < until, "the front end reads the period");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        while log.lines().len() < 3 {
+            assert!(Instant::now() < until, "{:?}", log.lines());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(log.lines()[1].field("cause"), Some(MISSING.1));
     }
 }

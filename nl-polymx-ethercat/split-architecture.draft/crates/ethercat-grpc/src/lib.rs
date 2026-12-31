@@ -5,7 +5,7 @@
 //! - `version`: the interface's version and which client versions may command.
 //! - `convert`: the port's types as messages, and a command's message as a port value.
 //! - `service`: the calls.
-//! - `call_log`: the lines in the log about who called and what came of it.
+//! - `call_log`: the lines in the log about calls that give the machine no commands.
 //! - `extra_services`: the services a machine has beside this one.
 //! - `serve`: the services on a TCP address.
 //!

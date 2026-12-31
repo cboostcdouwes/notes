@@ -12,6 +12,7 @@ use ethercat_grpc::ServiceOptions;
 use ethercat_machine_file::Machine;
 use ethercat_port::{Quantity, Value, axis_part, bus_target};
 use ethercat_realtime::{CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
+use ethercat_testkit::log_lines::ReadLog;
 use ethercat_testkit::wait_until_in_control;
 use polymx_machine::interface_of_0_0_5::api_version;
 use polymx_machine::interface_of_0_0_5::proto::bus::bus_client::BusClient;
@@ -28,7 +29,8 @@ use polymx_machine::interface_of_0_0_5::proto::{
     bus, diagnostics, distance_sensor, faults, io, light_lift, safety, signal, sled,
 };
 use polymx_machine::{
-    LIGHTS, MACHINE_FILE_OF_THE_FIRST_STEP, SLED, distance, families, function_block_types, services_of_0_0_5,
+    LIGHTS, MACHINE_FILE_OF_THE_FIRST_STEP, SLED, at_stop, distance, families, function_block_types,
+    services_of_0_0_5,
 };
 use std::collections::BTreeSet;
 use std::future::Future;
@@ -39,6 +41,7 @@ use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Code, Request, Response, Status};
+use tracing::Level;
 
 fn file() -> Machine {
     Machine::load(MACHINE_FILE_OF_THE_FIRST_STEP.as_ref()).unwrap()
@@ -257,6 +260,26 @@ fn code<T: std::fmt::Debug>(answer: Result<Response<T>, Status>) -> Code {
 
 // -- the sessions --
 
+#[tokio::test]
+async fn a_command_has_one_line_in_the_log_that_names_the_session_that_gave_it_also_when_it_is_refused() {
+    let log = ReadLog::start();
+    let served = served().await;
+    let _another = Session::quiet(&served).await;
+    let session = Session::kept(&served).await;
+    let before = log.lines().len();
+    served.switch(&session, io::Output::FlipperUp, true).await.unwrap();
+    // The sled is switched off.
+    served.sled().hold(session.request(sled::Empty {})).await.unwrap_err();
+
+    let lines = log.lines().split_off(before);
+    let told: Vec<_> =
+        lines.iter().map(|line| (line.level, line.field("target"), line.field("generation"))).collect();
+    let generation = session.generation.to_string();
+    let by_the_session = Some(generation.as_str());
+    let switched = (Level::INFO, Some("FlipperDown; FlipperUp"), by_the_session);
+    assert_eq!(told, [switched, (Level::WARN, Some(SLED), by_the_session)]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_without_a_session_is_refused_and_switches_nothing() {
     let served = served().await;
@@ -335,10 +358,10 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     let served = served().await;
     let (owner, idle) = (Session::quiet(&served).await, Session::quiet(&served).await);
     served.switch(&owner, io::Output::SledVacuum, true).await.unwrap();
-    let in_control = |is: bool| served.reads(bus_target::IN_CONTROL) == Value::Digital(is);
+    let in_control = || served.reads(bus_target::CONTROL_LOSS) == Value::whole(0);
     let sessions = || async { served.bus().get_sessions(bus::Empty {}).await.unwrap().into_inner().sessions.len() };
     served.sim.set_failing(true);
-    until("control is lost", || async { in_control(false) }).await;
+    until("control is lost", || async { !in_control() }).await;
     until("the sessions ended", || async { sessions().await == 0 }).await;
     for session in [&owner, &idle] {
         let heartbeat = session.request(bus::HeartbeatRequest::default());
@@ -348,7 +371,7 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     let new = Session::kept(&served).await;
     assert_eq!(code(served.switch(&new, io::Output::SledVacuum, true).await), Code::FailedPrecondition);
     served.sim.set_failing(false);
-    until("control is back", || async { in_control(true) }).await;
+    until("control is back", || async { in_control() }).await;
     assert_eq!(served.reads("SledVacuum"), Value::Digital(false));
     let on = served.switch(&new, io::Output::SledVacuum, true).await.unwrap();
     assert!(owned(&on).contains(&served.place("SledVacuum")));
@@ -666,10 +689,11 @@ async fn a_fault_of_the_sleds_drive_is_told_with_its_text_until_it_is_reset() {
     assert_eq!(code(served.sled().reset_fault(reset()).await), Code::FailedPrecondition);
     let part = format!("{SLED}.{}", axis_part::FAULT_CODE);
     let machine = served.clients.description();
-    let (alarm, text) = machine.targets[usize::from(machine.target(&part).unwrap())].fault_codes[0];
+    let part = &machine.targets[usize::from(machine.target(&part).unwrap())];
+    let (alarm, text) = &part.codes[0];
     let unlisted = 0xFFEE;
-    assert!(machine.targets[usize::from(machine.target(&part).unwrap())].fault(unlisted).is_none());
-    for (alarm, says) in [(alarm, text), (unlisted, "0xFFEE")] {
+    assert!(part.meaning_of(unlisted).is_none());
+    for (alarm, says) in [(*alarm, text.as_str()), (unlisted, "0xFFEE")] {
         served.with::<SimIx7nh, _>(SLED, |drive| drive.inject_fault(alarm as u16));
         served.sled_is(sled::State::Error).await;
         let state = served.sled_state().await;
@@ -835,7 +859,8 @@ async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_
     let door = "FB_Door";
     let run = safety::State::Run;
     let entry = block_entry(&served.file, door);
-    served.with::<SimEk1960, _>(door, |controller| controller.set_block(entry, run as u8, 1));
+    let diagnosis = 0x0102;
+    served.with::<SimEk1960, _>(door, |controller| controller.set_block(entry, run as u8, diagnosis));
     let mut followed = served.safety().watch(safety::Empty {}).await.unwrap().into_inner();
     let mut next = async |state: safety::State| loop {
         let told = followed.message().await.unwrap().unwrap();
@@ -848,6 +873,8 @@ async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_
     let names: Vec<&str> = current.blocks.iter().map(|block| block.name.as_str()).collect();
     assert_eq!(names, blocks.map(|signal| signal.name.as_str()).collect::<Vec<_>>());
     assert!(current.acquired_mono_ms.is_some() && current.age_ms.is_some());
+    let block = current.blocks.iter().find(|block| block.name == door).unwrap();
+    assert_eq!(block.diag, u32::from(diagnosis));
 
     served.sim.set_failing(true);
     let failing = next(safety::State::Undefined).await;
@@ -862,23 +889,23 @@ async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_we
     let served = served().await;
     let (door, closed, trigger) = ("FB_Door", "SafetyDoorClosed", "SafetyActive");
     let entry = block_entry(&served.file, door);
-    let set = |running: bool, is_closed: bool, state: safety::State| {
+    let set = |running: bool, is_closed: bool, state: safety::State, diagnosis: u16| {
         served.with::<SimEk1960, _>(door, |controller| {
             controller.set_input(channel_of(&served.file, trigger), running);
             controller.set_input(channel_of(&served.file, closed), is_closed);
-            controller.set_block(entry, state as u8, 0);
+            controller.set_block(entry, state as u8, diagnosis);
         });
     };
     let mut followed = served.safety().watch_stops(safety::Empty {}).await.unwrap().into_inner();
     assert_eq!(followed.message().await.unwrap().unwrap(), safety::StopRecord::default());
-    set(true, true, safety::State::Run);
+    set(true, true, safety::State::Run, 0);
     until("the door is closed", || async { served.reads(closed) == Value::Digital(true) }).await;
 
     for (sequence, is_closed) in [(1, false), (2, true)] {
-        set(false, is_closed, safety::State::Safe);
+        set(false, is_closed, safety::State::Safe, 0x0102);
         let record = followed.message().await.unwrap().unwrap();
         // What happens after the stop is not in its record.
-        set(true, !is_closed, safety::State::Run);
+        set(true, !is_closed, safety::State::Run, 0);
         until("it runs again", || async { served.reads(trigger) == Value::Digital(true) }).await;
         let read = served.safety().get_stop(safety::Empty {}).await.unwrap().into_inner();
         for record in [record, read] {
@@ -887,7 +914,20 @@ async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_we
             let blocks = record.at_edge.unwrap();
             assert!(blocks.acquired_mono_ms.is_some() && blocks.age_ms.is_some());
             let block = blocks.blocks.iter().find(|block| block.name == door).unwrap();
-            assert_eq!(block.state(), safety::State::Safe);
+            assert_eq!((block.state(), block.diag), (safety::State::Safe, 0x0102));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocks_states_have_the_names_0_0_5_gives_them() {
+    let served = served().await;
+    let machine = served.clients.description();
+    for signal in ["FB_Door".to_owned(), at_stop("FB_Door")] {
+        let described = &machine.targets[usize::from(machine.target(&signal).unwrap())];
+        for state in 0..=u8::MAX {
+            let of_0_0_5 = safety::State::try_from(i32::from(state)).ok().map(|state| state.as_str_name().to_lowercase());
+            assert_eq!(described.meaning_of(state.into()), of_0_0_5.as_deref(), "{signal}: {state}");
         }
     }
 }

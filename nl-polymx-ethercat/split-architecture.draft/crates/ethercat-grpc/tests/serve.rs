@@ -94,14 +94,17 @@ async fn a_client_s_hello_and_its_commands_are_logged_with_its_address() {
     client.hello(proto::HelloRequest {}).await.unwrap();
     let on = proto::Value { is: Some(value::Is::Digital(true)) };
     let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
-    let mut given = Request::new(proto::Commands { commands: vec![lit] });
+    let commands = proto::Commands { commands: vec![lit] };
+    let mut given = Request::new(commands.clone());
     given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());
     client.command(given).await.unwrap();
+    // It states no version, so it is refused.
+    client.command(commands).await.unwrap_err();
 
     let clients: Vec<SocketAddr> = log.lines().iter().filter_map(|line| line.field("client")?.parse().ok()).collect();
-    let [hello, command] = clients[..] else { panic!("not two lines of a client: {:?}", log.lines()) };
-    assert_eq!((hello.ip(), hello), (served.address.ip(), command));
-    assert_eq!(log.lines_of(LAMP).len(), 1);
+    let [hello, given, refused] = clients[..] else { panic!("not three lines of a client: {:?}", log.lines()) };
+    assert_eq!((hello.ip(), hello, hello), (served.address.ip(), given, refused));
+    assert_eq!(log.lines_of(LAMP).len(), 2);
     end(served.cycle);
 }
 

@@ -2,7 +2,7 @@
 //! in a later period, one transfer at a time, the errors, and the mailbox thread carrying them
 //! out beside a running cycle thread.
 
-use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{
     ABORT_NO_OBJECT, Binder, Config, Device, DeviceIo, Factory, Identity, Local, RealtimeConfig,
@@ -242,9 +242,9 @@ fn more_bytes_than_a_transfer_carries_are_not_taken() {
 #[test]
 fn a_device_that_asked_while_its_ring_could_not_be_set_up_again_can_ask_once_it_is() {
     let mut config = config();
-    let (in_control, read) = (config.input(IN_CONTROL), config.number_output("Read"));
+    let (control_loss, read) = (config.number_input(CONTROL_LOSS), config.number_output("Read"));
     config.on_cycle("ReadsInTheOutage", move |io| {
-        if io.read(in_control) == Some(false) {
+        if io.read(control_loss) != Some(0.0) {
             let _ = io.set(read, 0.0);
         }
     });
@@ -258,8 +258,7 @@ fn a_device_that_asked_while_its_ring_could_not_be_set_up_again_can_ask_once_it_
     rig.step_until("a set-up fails", 3000, |rig| rig.sim.set_ups() == tries);
     rig.steps(10);
     rig.sim.fail_set_ups_at(None);
-    let in_control = |rig: &Rig| rig.reading(IN_CONTROL).value == Value::Digital(true);
-    rig.step_until("the ring is set up again", 3000, in_control);
+    rig.step_until("the ring is set up again", 3000, Rig::in_control);
     rig.sim.with_device::<SimAsker, _>(0, |device| device.stored = 77);
     assert_eq!(rig.command("Read", Value::whole(0)), Some(Outcome::Applied));
     rig.step();

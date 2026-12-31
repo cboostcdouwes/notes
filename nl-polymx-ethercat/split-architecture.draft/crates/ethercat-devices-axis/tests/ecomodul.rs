@@ -1397,7 +1397,7 @@ fn a_fault_code_either_axis_reports_is_explained_in_that_axis_description() {
         let code = axis(&rig, number).fault_code.expect("the fault has a code");
         let description = &rig.port.description;
         let reports = description.target(&format!("{}.{FAULT_CODE}", LIGHT[number - 1])).unwrap();
-        let explained = description.targets[usize::from(reports)].fault(code);
+        let explained = description.targets[usize::from(reports)].meaning_of(code);
         assert!(explained.is_some_and(|text| !text.is_empty()), "axis {number}");
     }
 }

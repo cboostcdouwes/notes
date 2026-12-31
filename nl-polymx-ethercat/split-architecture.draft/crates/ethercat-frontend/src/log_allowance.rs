@@ -1,6 +1,9 @@
 //! How many lines in the log one thing gets. Something that goes on and on, such as an output
 //! that toggles in every period or a client that repeats a refused command, does not fill it.
 
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How many lines one thing gets in [`STRETCH`].
@@ -35,7 +38,7 @@ impl LogAllowance {
     }
 
     /// Whether the next line in this stretch would be held back.
-    pub fn is_used_up(&self) -> bool {
+    fn is_used_up(&self) -> bool {
         self.left == 0
     }
 
@@ -43,6 +46,35 @@ impl LogAllowance {
     /// to write then writes how things are now, with their count.
     pub fn owes_a_line(&self, now: Instant) -> bool {
         self.held_back > 0 && self.until.is_some_and(|until| now >= until)
+    }
+}
+
+/// What a line says of the lines alike that are not written.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct HeldBack {
+    /// How many there were since the one before.
+    pub before: Option<u64>,
+    /// True where the next one will be, if it comes soon.
+    pub next: Option<bool>,
+}
+
+/// A [`LogAllowance`] for all lines that are alike: those with the same `Alike`.
+#[derive(Debug)]
+pub struct LogAllowances<Alike>(Mutex<HashMap<Alike, LogAllowance>>);
+
+impl<Alike> Default for LogAllowances<Alike> {
+    fn default() -> LogAllowances<Alike> {
+        LogAllowances(Mutex::default())
+    }
+}
+
+impl<Alike: Eq + Hash> LogAllowances<Alike> {
+    /// `None` where the line is held back.
+    pub fn may_write(&self, line: Alike) -> Option<HeldBack> {
+        let mut allowances = self.0.lock().expect("no holder panics");
+        let allowance = allowances.entry(line).or_default();
+        let before = allowance.line(Instant::now())?;
+        Some(HeldBack { before: (before > 0).then_some(before), next: allowance.is_used_up().then_some(true) })
     }
 }
 
@@ -84,5 +116,15 @@ mod tests {
         written(&mut allowance, 2 * LINES, start);
         written(&mut allowance, 1, start + STRETCH);
         assert_eq!(written(&mut allowance, 2 * LINES, start + 2 * STRETCH), LINES);
+    }
+
+    #[test]
+    fn lines_that_are_alike_share_one_allowance_whose_last_line_says_that_the_next_is_held_back() {
+        let allowances = LogAllowances::default();
+        let mut written: Vec<HeldBack> = (0..=LINES).filter_map(|_| allowances.may_write("one")).collect();
+        assert_eq!(written.len(), LINES as usize);
+        assert_eq!(written.pop(), Some(HeldBack { before: None, next: Some(true) }));
+        assert!(written.iter().all(|line| *line == HeldBack::default()));
+        assert_eq!(allowances.may_write("other"), Some(HeldBack::default()));
     }
 }

@@ -7,7 +7,7 @@ mod common;
 use common::{EL2008, KEEP_CLOSED, Rig, clamp};
 use ethercat_realtime::{OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
 use ethercat_port::Value;
-use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::bus_target::CONTROL_LOSS;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -68,7 +68,7 @@ fn a_period_in_which_the_ring_is_looked_at_or_set_up_again_neither_allocates_nor
         rig.read();
     }
     assert!(rig.sim.set_ups() > set_ups + 1, "a set-up failed and one succeeded");
-    assert_eq!(rig.reading(IN_CONTROL).value, Value::Digital(true));
+    assert!(rig.in_control());
     assert_eq!(CALLS.with(Cell::get), 0);
 }
 
@@ -140,7 +140,7 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
         rig.outcomes.len() > 100,
         "the measured periods did real work"
     );
-    let losses = rig.state.as_ref().unwrap().control_loss.unwrap().count;
+    let losses = rig.changes(CONTROL_LOSS).into_iter().filter(|cause| *cause != Value::whole(0)).count();
     assert!(losses >= 5, "control was lost {losses} times");
     let blinked = rig.changes("Blinks").len();
     assert!(blinked > 10, "the sequence ran: {blinked} changes");

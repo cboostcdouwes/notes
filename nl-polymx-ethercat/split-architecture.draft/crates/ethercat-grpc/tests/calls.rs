@@ -11,7 +11,7 @@ use ethercat_machine_file::Families;
 use ethercat_port::axis_part::{MOVE_END, MOVE_SPEED, POSITION};
 use ethercat_port::bus_target::FAILED_EXCHANGES;
 use ethercat_port::{
-    AxisRefusal, Capacities, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, State, TargetInfo,
+    AxisRefusal, Capacities, CycleEnd, Description, EEPROM_INTERFACE_REGISTERS, Limits, Quantity, Reading, State, TargetInfo,
     TargetKind, Value,
 };
 use ethercat_realtime::functions::utility;
@@ -19,6 +19,7 @@ use ethercat_realtime::{
     ABORT_NO_OBJECT, AxisSetup, Config, CycleThread, Homing, HomingMethod, RealtimeConfig, Side, Signal,
     SimBus, SimHandle,
 };
+use ethercat_testkit::log_lines::{LogLine, ReadLog};
 use ethercat_testkit::{ring, wait_until_in_control};
 use hyper_util::rt::TokioIo;
 use std::sync::Arc;
@@ -28,6 +29,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Endpoint, Server};
 use tonic::{Code, Request, Streaming};
+use tracing::Level;
 
 type Client = MachineClient<tonic::transport::Channel>;
 
@@ -430,6 +432,85 @@ async fn a_caller_that_leaves_before_the_outcome_cancels_nothing() {
     stop(cycle);
 }
 
+// -- the log --
+
+/// A reading, which no target takes as a command.
+fn idle() -> proto::Value {
+    proto::Value { is: Some(value::Is::Axis(proto::AxisState::Idle.into())) }
+}
+
+fn group(commands: &[proto::TargetValue]) -> proto::Commands {
+    proto::Commands { commands: commands.to_vec() }
+}
+
+/// The one line that a call leaves in the log.
+async fn line_of(log: &ReadLog, client: &mut Client, call: Request<proto::Commands>) -> LogLine {
+    let before = log.lines().len();
+    // What it is answered with is another test's.
+    let _ = client.command(call).await;
+    match &log.lines()[before..] {
+        [line] => line.clone(),
+        other => panic!("not one line: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_call_has_one_line_in_the_log_wherever_it_is_refused() {
+    let log = ReadLog::start();
+    let (mut client, cycle, _sim) = lamps().await;
+    let applied = line_of(&log, &mut client, current(one("Lamp0", digital(true)))).await;
+    assert_eq!((applied.level, applied.field("reason")), (Level::INFO, None));
+    let on = to("Lamp0", digital(true));
+    for refused in [
+        // By the cycle.
+        current(one(FAILED_EXCHANGES, digital(true))),
+        // Before its commands are given.
+        Request::new(one("Lamp0", digital(true))),
+        current(one("Lamp9", digital(true))),
+        current(one("Lamp0", idle())),
+        current(one("Lamp0", proto::Value { is: None })),
+        current(group(&[])),
+        current(group(&vec![on; 100_000])),
+    ] {
+        let line = line_of(&log, &mut client, refused).await;
+        assert!(line.level == Level::WARN && line.field("reason").is_some(), "{line:?}");
+    }
+    stop(cycle);
+
+    // By the front end.
+    let (clients, _cycle) = with_a_full_queue().await;
+    let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
+    let line = line_of(&log, &mut client, current(one("Switch", digital(true)))).await;
+    assert!(line.level == Level::WARN && line.field("reason").is_some(), "{line:?}");
+}
+
+#[tokio::test]
+async fn the_line_of_a_call_refused_before_its_commands_are_given_tells_which_command_and_what_the_client_is_told() {
+    let log = ReadLog::start();
+    let (mut client, cycle, _sim) = lamps().await;
+    let call = group(&[to("Lamp0", digital(true)), to("Lamp1", idle())]);
+    let line = line_of(&log, &mut client, current(call.clone())).await;
+    let told = outcome(&mut client, call).await.rejection.expect("rejected").explanation;
+    assert_eq!(line.field("target"), Some("Lamp0; Lamp1"));
+    assert_eq!(line.field("rejected_target"), Some("Lamp1"));
+    assert_eq!(line.field("reason"), Some(told.as_str()));
+    stop(cycle);
+}
+
+#[tokio::test]
+async fn a_refused_call_that_is_repeated_does_not_fill_the_log_and_hides_no_other() {
+    const REPEATED: usize = 200;
+    let log = ReadLog::start();
+    let (mut client, cycle, _sim) = lamps().await;
+    for _ in 0..REPEATED {
+        client.command(one("Lamp0", digital(true))).await.unwrap_err();
+    }
+    assert!(log.lines().len() < REPEATED / 10, "{} lines", log.lines().len());
+    client.command(one("Lamp1", digital(true))).await.unwrap_err();
+    assert_eq!(log.lines_of("Lamp1").len(), 1);
+    stop(cycle);
+}
+
 // -- readings --
 
 #[tokio::test]
@@ -472,8 +553,8 @@ async fn a_call_with_more_commands_than_the_queue_holds_is_answered_before_its_c
     stop(cycle);
 }
 
-#[tokio::test]
-async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_given_and_answered_with_the_full_queue() {
+/// A machine of one switch, whose command queue is full and never read, and the cycle's end of it.
+async fn with_a_full_queue() -> (Clients, CycleEnd) {
     let switch = TargetInfo { writable: true, ..TargetInfo::new("Switch", TargetKind::Digital) };
     let description = Description {
         machine: String::new(),
@@ -487,12 +568,16 @@ async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_given_and_answ
         ring_mismatches: vec![],
     };
     let readings = [Reading { value: Value::Digital(false), fresh_at: Some(0) }];
-    let initial = State { period: 0, at: Instant::now(), control_loss: None, readings: readings.into() };
-    // The cycle's end, held and never read: what is queued stays queued.
-    let (port, _cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
+    let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
+    let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());
     let clients = start(port, Vec::new(), ClientLimits::default().queue_wait(Duration::ZERO)).unwrap();
     clients.give(&vec![(0, Value::Digital(true)); clients.most_commands_together()]).await.unwrap();
+    (clients, cycle)
+}
 
+#[tokio::test]
+async fn a_command_that_finds_no_room_in_the_queue_in_time_is_not_given_and_answered_with_the_full_queue() {
+    let (clients, _cycle) = with_a_full_queue().await;
     let mut client = Served::new(clients, ServiceOptions::default()).connect(None).await;
     let answered = tokio::time::timeout(Duration::from_secs(10), outcome(&mut client, one("Switch", digital(true))));
     let answer = answered.await.expect("answered without room in the queue");

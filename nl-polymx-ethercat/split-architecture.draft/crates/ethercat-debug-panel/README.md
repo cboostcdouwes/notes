@@ -29,14 +29,15 @@ computer, and the page's content policy lets only its own script run.
 ## What it shows
 
 - **Always in view**: that the devices are simulated, where they are, the connection to the machine's server, whether this program may command
-  (the server's answer to `Hello`), whether the server has control of the machine, the levels
+  (the server's answer to `Hello`), whether the server has control of the machine or why not, the levels
   and counts the machine keeps about its ring and cycle and the longest a period took (the
   cycle's other times are in the list), every raised condition, the targets the person pinned,
   every level that toggles by itself, and a log.
 - **The log** has every command of this page with its outcome and, for a rejection, who rejected it
-  and why. It also has what the machine did without this page: a condition raised or cleared, an axis in
-  error, a safety block in another state, an output that was switched, what a function block states,
-  and when readings arrived late. The server's own log has the commands of every client.
+  and why. It also has what the machine did without this page: control of the machine lost or back, a
+  condition raised or cleared, an axis in error, a safety block in another state, an output that was
+  switched, what a function block states, and when readings arrived late. The server's own log has the
+  commands of every client.
 - **Schematic**: the machine's drawing with the readings laid over it, when one was given. It is
   then the first view and the one the page opens on. The button in its top left corner gives the
   drawing the whole window and takes everything else of the page away. A click on an output
@@ -111,10 +112,11 @@ What the page does with a named element, by the target's kind:
 
 - A level: sets `data-level` to `on`, `off`, `raised` (a condition that is on) or `unknown`;
   `page/schematic.css` fills the element by it.
-- A number or a measurement on a `<text>`: the text becomes the value with its unit. On another
-  element only `data-travel` applies.
-- An axis or a safety block: sets `data-state` to the state's name; the stylesheet strokes the
-  element by it. On a `<text>`, the text becomes the state.
+- A number or a measurement on a `<text>`: the text becomes the value with its unit, and of a code
+  that has a name its name. On another element only `data-travel` applies.
+- An axis, or a device's number whose codes have names, such as a safety block's state: sets
+  `data-state` to the state's name; the stylesheet strokes the element by it. On a `<text>`, the
+  text becomes the state.
 - Every kind: `data-fresh` is `stale` or `never` where the reading is; the element is dimmed.
 
 A target the drawing names and the machine does not have is listed above the drawing, and its

@@ -433,4 +433,4 @@ dialog button { padding: .35rem .9rem; border-radius: 7px; border: 1px solid var
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
-.w-safety_block .hint, .part .hint { font-family: var(--mono); }
+.part .hint { font-family: var(--mono); }

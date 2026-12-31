@@ -6,13 +6,12 @@ mod common;
 
 use common::{EL2008, EL4002, Rig, clamp, clamp_ring};
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_port::bus_target::IN_CONTROL;
+use ethercat_port::bus_target::CONTROL_LOSS;
 use ethercat_port::device_condition::NOT_ANSWERING;
 use ethercat_port::{MailboxError, NotReached, Outcome, Reason, SdoReply, Value};
 use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, SetUpStep, WakeUp};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
 
 const ON: Value = Value::Digital(true);
 const OFF: Value = Value::Digital(false);
@@ -26,14 +25,10 @@ const SET_UP_WITHIN: usize = 3_000;
 /// The start's set-up of the ring.
 const THE_STARTS: u64 = 1;
 
-fn in_control(rig: &Rig) -> bool {
-    rig.reading(IN_CONTROL).value == ON
-}
-
 fn started(config: Config) -> Rig {
     let mut rig = Rig::new(config);
     rig.steps(2);
-    assert!(in_control(&rig));
+    assert!(rig.in_control());
     rig
 }
 
@@ -56,12 +51,12 @@ fn applied(rig: &mut Rig, name: &str, value: Value) {
 fn loses_its_supply(rig: &mut Rig, position: u16) {
     rig.sim.lose_supply(position);
     rig.steps(LOST);
-    assert!(!in_control(rig));
+    assert!(!rig.in_control());
     rig.sim.return_supply(position);
 }
 
 fn until_in_control(rig: &mut Rig) {
-    rig.step_until("the machine is in control again", SET_UP_WITHIN, in_control);
+    rig.step_until("the machine is in control again", SET_UP_WITHIN, Rig::in_control);
 }
 
 /// The devices whose condition of not answering is raised, by ring position.
@@ -119,7 +114,7 @@ fn a_ring_that_becomes_whole_by_itself_is_not_set_up_again() {
         rig.step();
         assert_eq!(rig.reading("Lamp").value, OFF, "{way}: control was not lost");
         rig.steps(2);
-        assert!(in_control(&rig), "{way}");
+        assert!(rig.in_control(), "{way}");
         rig.steps(SET_UP_WITHIN);
         assert_eq!(rig.sim.set_ups(), THE_STARTS, "{way}");
     }
@@ -153,8 +148,8 @@ fn while_frames_come_and_go_the_ring_is_not_set_up_again() {
 #[test]
 fn while_a_device_is_still_missing_there_is_no_set_up_and_the_others_get_what_functions_set() {
     let mut config = clamp();
-    let (in_control_is, lamp) = (config.input(IN_CONTROL), config.output("Lamp"));
-    config.on_cycle("LampTellsTheLoss", move |io| io.set(lamp, io.read(in_control_is) == Some(false)));
+    let (control_loss, lamp) = (config.number_input(CONTROL_LOSS), config.output("Lamp"));
+    config.on_cycle("LampTellsTheLoss", move |io| io.set(lamp, io.read(control_loss) != Some(0.0)));
     let mut rig = started(config);
     // Of two that lost their supply one comes back.
     rig.sim.lose_supply(1);
@@ -245,7 +240,7 @@ fn a_set_up_that_fails_is_tried_again_until_it_succeeds_and_the_server_serves_me
         loses_its_supply(&mut rig, EL2008);
         for note in 1..10 {
             rig.steps(SET_UP_WITHIN);
-            assert!(!in_control(&rig), "{step:?}");
+            assert!(!rig.in_control(), "{step:?}");
             applied(&mut rig, "Note", Value::whole(note));
             let refused = rig.send("Lamp", ON);
             rig.step();
@@ -286,7 +281,7 @@ fn another_device_in_the_place_of_one_is_not_driven() {
     rig.sim.replace_device(EL2008, Box::new(SimTerminal::new("EL4002")));
     for _ in 0..4 * SET_UP_WITHIN {
         rig.step();
-        assert!(!in_control(&rig));
+        assert!(!rig.in_control());
         let driven = |terminal: &mut SimTerminal| terminal.outputs().iter().any(|byte| *byte != 0);
         assert!(!rig.sim.with_device(EL2008, driven));
     }
@@ -416,17 +411,12 @@ fn a_ring_with_a_device_nothing_declares_is_set_up_again_once_that_one_is_there_
 }
 
 #[test]
-fn the_time_control_was_gone_runs_from_the_loss_over_the_set_up_to_its_return() {
+fn a_loss_of_control_is_told_as_one_with_one_cause_over_the_set_up_of_the_ring() {
     let mut rig = started(clamp());
-    let period = rig.port.description.period;
-    let before = rig.state.as_ref().unwrap().period;
     loses_its_supply(&mut rig, EL2008);
+    let cause = rig.reading(CONTROL_LOSS).value;
     until_in_control(&mut rig);
-    let state = rig.state.as_ref().unwrap();
-    let loss = state.control_loss.unwrap();
-    assert!(loss.over && loss.count == 1);
-    assert_eq!(loss.lasted, period * (state.period - before) as u32);
-    assert!(loss.lasted > Duration::from_millis(LOST as u64));
+    assert_eq!(rig.changes(CONTROL_LOSS), [Value::whole(0), cause, Value::whole(0)]);
 }
 
 /// The cycle thread ends the process on a panic, and a started server finds the ring whole.

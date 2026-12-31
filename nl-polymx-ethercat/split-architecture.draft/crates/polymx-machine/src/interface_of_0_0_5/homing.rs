@@ -56,7 +56,7 @@ impl MachineOf005 {
         let stopped = || Status::aborted("the homing was stopped before the power stage was on");
         let mut ended = axis.ended.subscribe();
         if self.is_off(axis) {
-            self.applied(self.give(&[axis.command(AxisCommand::Enable)]).await?).await?;
+            self.applied(self.give(authority, &[axis.command(AxisCommand::Enable)]).await?).await?;
             tokio::select! {
                 powered = tokio::time::timeout(POWER_STAGE_ON_WITHIN, self.powered(axis)) => {
                     let late = || Status::failed_precondition("the power stage did not come on in time");
@@ -70,7 +70,7 @@ impl MachineOf005 {
             if ended.has_changed().unwrap_or(true) {
                 return Err(stopped());
             }
-            self.give(&[axis.command(AxisCommand::Home)]).await?
+            self.give(authority, &[axis.command(AxisCommand::Home)]).await?
         };
         let command = self.applied(given).await?;
         self.credited(authority, &[axis.place], command)
@@ -87,7 +87,7 @@ impl MachineOf005 {
         let given = {
             let _giving = axis.giving.lock().await;
             axis.ended.send_modify(|count| *count += 1);
-            self.give(&[axis.command(command)]).await?
+            self.give(authority, &[axis.command(command)]).await?
         };
         let command = self.applied(given).await?;
         self.credited(authority, &[axis.place], command)

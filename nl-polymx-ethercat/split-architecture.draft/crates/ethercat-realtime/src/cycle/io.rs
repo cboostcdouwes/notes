@@ -4,6 +4,8 @@
 use super::target::{Owner, READ_PARTS, Target};
 use crate::device::{AxisReading, DeviceIo, DeviceSlot, MoveRates, SdoAccess, drive_command};
 use crate::runtime::device_mail::DeviceMail;
+use crate::start::config::CONTROL_LOSS;
+use crate::start::control_loss::code_of;
 use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, Limits, NotReached, Quantity, Reason, TargetId, Value};
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -208,6 +210,12 @@ impl Core {
         };
         let condition = self.devices[slot].not_answering;
         self.targets[usize::from(condition)].reading.value == Value::Digital(false)
+    }
+
+    /// Has the cycle's own target for it tell what keeps the server from controlling the machine.
+    pub fn tell_control_loss(&mut self) {
+        let code = self.not_reached.map_or(0, code_of);
+        self.targets[CONTROL_LOSS].reading.value = Value::Number(Some(code.into()));
     }
 
     /// Makes every axis's parts of what the axis reads now.
@@ -415,11 +423,11 @@ impl Io {
     /// Asks for the machine's start state, for as long as a function asks in every period: from
     /// the next period on the machine is as after a loss of control. Every output of a device
     /// goes once to the value it starts with, every axis is stopped and switched off,
-    /// `bus.in_control` is off, and a command to a device is refused with the name of the
-    /// function that asked first in the period before. What a function sets on an output
+    /// `bus.control_loss` holds the code of the function that asked first in the period before,
+    /// and a command to a device is refused with its name. What a function sets on an output
     /// stands.
     ///
-    /// Do not ask because `bus.in_control` is off: the asking keeps it off. A function that
+    /// Do not ask because `bus.control_loss` is not 0: the asking keeps it so. A function that
     /// asks because of the ring reads `bus.exchange_failed`.
     // Provisional name.
     pub fn ask_for_start_state(&self) {

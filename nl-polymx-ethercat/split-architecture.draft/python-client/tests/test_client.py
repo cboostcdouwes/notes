@@ -79,6 +79,11 @@ def test_a_number_with_decimals_reads_as_a_float_and_an_absent_one_as_none():
     assert _plain(pb.Value(number=pb.Number())) is None
 
 
+def test_a_safety_blocks_state_reads_as_a_number_the_description_has_the_name_of(machine, stated):
+    block = next(name for name, keys in stated["signal"].items() if "state" in keys)
+    assert machine.read(block)[block].value in [code.code for code in machine.targets[block].codes]
+
+
 def test_a_rejection_in_a_group_names_its_command(machine):
     setting = next(target for target in targets(machine, pb.KIND_NUMBER, writable=True) if highest(target))
     most = highest(setting)

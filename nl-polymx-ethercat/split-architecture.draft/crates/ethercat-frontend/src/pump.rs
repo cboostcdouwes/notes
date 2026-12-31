@@ -1,8 +1,8 @@
 //! The pump thread: the port's one reader. It never waits for a client or for the queue.
 
-use crate::client::{
-    Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, GivenCommands, NotGiven, Told,
-};
+use crate::client::{Answer, CYCLE_DISPLAY_GROUP, ClientLimits, Clients, DescribedMachine, NotGiven, Told};
+use crate::command_log::AlikeCalls;
+use crate::log_allowance::LogAllowances;
 use crate::targets::FrontTarget;
 use ethercat_port::{
     Command, CommandId, Commands, Description, Event, Mailbox, Outcome, Port, Reading, Reason,
@@ -19,6 +19,9 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 /// The place of an abstraction among the front end's own targets, and what a command gives it.
 pub(crate) type ToAbstraction = (usize, Value);
+
+/// The id of a call whose commands are in the queue, and the way its answer comes.
+pub(crate) type InTheQueue = (CommandId, oneshot::Receiver<Answer>);
 
 /// A call whose commands are in the queue.
 struct Call {
@@ -66,6 +69,7 @@ pub(crate) struct Shared {
     targets: Vec<Box<dyn FrontTarget>>,
     pub(crate) mailbox: Mailbox,
     pub(crate) limits: ClientLimits,
+    pub(crate) log_allowances: Arc<LogAllowances<AlikeCalls>>,
     /// Told at every published state, when the cycle has emptied the command queue, and when
     /// the pump ends.
     pub(crate) room: Notify,
@@ -124,7 +128,7 @@ impl Shared {
         &self,
         parts: &[(TargetId, Value)],
         front: Option<ToAbstraction>,
-    ) -> Result<Option<GivenCommands>, NotGiven> {
+    ) -> Result<Option<InTheQueue>, NotGiven> {
         let mut sending = self.sending();
         let id = sending.last_id + 1;
         let commands = (id..).zip(parts).map(|(id, &(target, value))| Command { id, target, value });
@@ -142,7 +146,7 @@ impl Shared {
             let parts = parts.iter().map(|(target, _)| (*target, None)).collect();
             sending.unanswered.insert(id, Call { parts, front, answer: tell });
         }
-        Ok(Some(GivenCommands { id, answer }))
+        Ok(Some((id, answer)))
     }
 }
 
@@ -244,6 +248,7 @@ pub fn start(
         targets,
         mailbox,
         limits,
+        log_allowances: Arc::default(),
         room: Notify::new(),
     });
     let (requests, requested) = std::sync::mpsc::channel();

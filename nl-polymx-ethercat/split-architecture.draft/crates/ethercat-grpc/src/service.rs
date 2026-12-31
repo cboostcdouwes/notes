@@ -7,7 +7,7 @@ use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
 use derive_setters::Setters;
 use ethercat_frontend::{Clients, NotGiven, Told};
-use ethercat_port::{Mailbox, MailboxError, TargetId, Transfer};
+use ethercat_port::{Mailbox, MailboxError, TargetId, Transfer, Value};
 use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
 use std::pin::{Pin, pin};
@@ -15,9 +15,13 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{oneshot, watch};
 use tonic::{Request, Response, Status};
+use tracing::Instrument;
 
 /// The call metadata that carries the version of the interface a client was written for.
 pub const VERSION_KEY: &str = "x-api-semver";
+
+/// What a `Command` call is answered with.
+pub(crate) type Answered = Result<Response<proto::Outcome>, Status>;
 
 /// What a machine's `main` decides about its gRPC service.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Setters)]
@@ -101,6 +105,10 @@ fn device_reply(transferred: Result<Vec<u8>, MailboxError>) -> Response<proto::D
     Response::new(proto::DeviceReply { is: Some(is) })
 }
 
+fn not_given(rejection: proto::Rejection) -> Response<proto::Outcome> {
+    Response::new(convert::not_given(rejection))
+}
+
 impl MachineService {
     fn target(&self, name: &str) -> Result<TargetId, Status> {
         let found = self.clients.description().target(name);
@@ -139,36 +147,54 @@ impl MachineService {
         }
     }
 
-    /// Gives the commands of a call to the machine and waits for what comes of them.
-    async fn carry_out(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcome>, Status> {
-        commanding(&request)?;
-        let machine = self.clients.description().clone();
-        let not_given = |rejection| Response::new(convert::not_given(rejection));
-        let refused = |reason, command| Ok(not_given(convert::rejection(reason, Some(command), &machine)));
-        let asked = request.into_inner().commands;
+    /// The commands a call carries, every one checked. The error is the answer to a call that is
+    /// refused before any is given.
+    fn commands_of(&self, request: &Request<proto::Commands>) -> Result<Vec<(TargetId, Value)>, Answered> {
+        commanding(request).map_err(Err)?;
+        let asked = &request.get_ref().commands;
         // The queue never has room for so many, so none of them is looked at.
         if asked.len() > self.clients.most_commands_together() {
-            return Ok(not_given(convert::queue_full()));
+            return Err(Ok(not_given(convert::queue_full())));
         }
-        // Every command is checked before any is given.
         let mut commands = Vec::new();
-        for (at, command) in asked.into_iter().enumerate() {
-            let target = self.target(&command.target)?;
+        for (at, command) in asked.iter().enumerate() {
+            let target = self.target(&command.target).map_err(Err)?;
             match convert::command_value(command.value) {
                 Ok(value) => commands.push((target, value)),
-                Err(NotACommand::Rejected(reason)) => return refused(reason, at),
+                Err(NotACommand::Rejected(reason)) => {
+                    let rejection = convert::rejection(reason, Some(at), self.clients.description());
+                    return Err(Ok(not_given(rejection)));
+                }
                 Err(NotACommand::Malformed(field)) => {
                     let problem = format!("the command to {} has no valid `{field}`", command.target);
-                    return Err(Status::invalid_argument(problem));
+                    return Err(Err(Status::invalid_argument(problem)));
                 }
             }
         }
-        if commands.is_empty() {
-            return Err(Status::invalid_argument("the call carries no command"));
+        match commands.is_empty() {
+            true => Err(Err(Status::invalid_argument("the call carries no command"))),
+            false => Ok(commands),
         }
+    }
+
+    /// Gives the commands of a call to the machine and waits for what comes of them.
+    async fn carry_out(&self, request: Request<proto::Commands>) -> Answered {
+        let machine = self.clients.description();
+        let commands = match self.commands_of(&request) {
+            Ok(commands) => commands,
+            Err(answer) => {
+                let asked = &request.get_ref().commands;
+                // Of a call with more than can be given its line names the first ones.
+                let named = &asked[..asked.len().min(self.clients.most_commands_together())];
+                self.log.refused(machine, named, &answer);
+                return answer;
+            }
+        };
         let given = match self.clients.give(&commands).await {
             Ok(given) => given,
-            Err(NotGiven::Rejected { reason, command }) => return refused(reason, command),
+            Err(NotGiven::Rejected { reason, command }) => {
+                return Ok(not_given(convert::rejection(reason, Some(command), machine)));
+            }
             Err(NotGiven::QueueFull) => return Ok(not_given(convert::queue_full())),
             // The realtime part ended, or the front end has a reason this interface has no
             // message for.
@@ -177,7 +203,7 @@ impl MachineService {
         // From here the commands are in the queue: a caller that leaves cancels nothing.
         let ended = || Status::unavailable("the realtime part ended before the outcome was known");
         let answer = given.answer().await.ok_or_else(ended)?;
-        Ok(Response::new(convert::outcome(answer, &machine)))
+        Ok(Response::new(convert::outcome(answer, machine)))
     }
 }
 
@@ -197,13 +223,10 @@ impl Machine for MachineService {
     }
 
     async fn command(&self, request: Request<proto::Commands>) -> Result<Response<proto::Outcome>, Status> {
-        let asked = &request.get_ref().commands;
-        // A call with more is refused whole, and its line then names the first ones.
-        let named = &asked[..asked.len().min(self.clients.most_commands_together())];
-        let line = self.log.commands(self.clients.description(), request.remote_addr(), named);
-        let answer = self.carry_out(request).await;
-        line.answered(&answer);
-        answer
+        // At the level that is always written, so that a warning has it where the log starts at
+        // warnings.
+        let call = tracing::error_span!("command", client = request.remote_addr().map(tracing::field::display));
+        self.carry_out(request).instrument(call).await
     }
 
     async fn read(&self, request: Request<proto::TargetNames>) -> Result<Response<proto::Readings>, Status> {

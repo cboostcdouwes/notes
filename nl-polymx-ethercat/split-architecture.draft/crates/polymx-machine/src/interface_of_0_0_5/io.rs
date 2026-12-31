@@ -49,7 +49,7 @@ impl Io for MachineOf005 {
         let request = request.into_inner();
         let name = Output::try_from(request.output).map_err(no_such_number)?.as_str_name();
         let output = self.wired(name, SignalUse::Output)?;
-        let receipt = self.switched(&authority, name, output, request.state).await?;
+        let receipt = self.switched(&authority, output, request.state).await?;
         Ok(answered(Empty {}, &self.sessions, &receipt))
     }
 

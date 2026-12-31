@@ -7,8 +7,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 /// Writes the log to standard error, from here on: the lines of this repository's crates and of
 /// the libraries, the EtherCAT master among them. `RUST_LOG` says which, in the form
 /// [`EnvFilter`] describes: a level per crate or module, or for one device. Without it, every
-/// line from `info` up; `info,ethercat_grpc=debug` adds the commands clients give over and over,
-/// such as a heartbeat.
+/// line from `info` up; `info,ethercat_frontend=debug` adds the commands clients give over and
+/// over, such as a heartbeat. Without its `info` the lines of commands do not say who gave them,
+/// which other crates tell.
 ///
 /// At `trace` the EtherCAT master writes about ten lines for every exchange, on the cycle's own
 /// thread, which waits until each is written: for a bench, not for a machine that works.

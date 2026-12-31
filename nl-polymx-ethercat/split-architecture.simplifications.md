@@ -213,12 +213,12 @@ protection, 0.0.5's calls and sessions, setting up the ring again, wall-clock te
 The gain is in scenarios to compare, not in text: about 950 lines fewer in all, words about the same.
 
 **Wrong in the draft, found on the way:**
-1. An `Enable` during a move makes the server forget where the move ends; the speed changes ahead are dropped (`ethercat-realtime/src/cycle/target.rs`, `took`). **High.** Test and fix: [patch](split-architecture.evidence/enable-keeps-the-move.patch).
+1. An `Enable` during a move makes the server forget where the move ends; the speed changes ahead are dropped (`ethercat-realtime/src/cycle/target.rs`, `took`). **High**, merged: [patch](split-architecture.evidence/enable-keeps-the-move.patch).
 2. An ECOMODUL that brakes by itself leaves the end of the cut-off move, from which a move by a distance would start (`target.rs`, `drop_abandoned_end`). By reading. **Medium.**
 3. A homing the drive never started can read as homing for ever; a stop works (`ethercat-devices-axis/src/axis.rs`, near 552). **Medium.**
 4. No test holds that the error and invalid-data bits of an EL6224 port make its distance invalid (`ethercat-devices-beckhoff/src/el6224.rs`, near 376); the code is right. **Medium.**
 5. A test helper without a time limit hangs the run at a fault (`ethercat-grpc/tests/calls.rs`, `shows`). **Medium.**
-6. A block that asks for the start state while the ring is already silent counts as a second loss with another cause (`ethercat-realtime/src/cycle/mod.rs`, near 278). Low; the user decides what is right.
+6. Settled: the draft no longer counts losses ("Conditions and codes as numbers with names"), so a block that asks for the start state while the ring is already silent is no second loss.
 7. Low: a fault reset clears `power_lost` before the next enable (`axis.rs`, near 478); a follow of more than 1024 targets ends as "fell behind"; a small call can overtake a larger group that waits for room; two pairs of duplicate
    tests (`cycle.rs`, `function_blocks.rs`).
 

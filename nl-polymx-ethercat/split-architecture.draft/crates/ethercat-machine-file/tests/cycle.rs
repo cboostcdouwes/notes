@@ -714,10 +714,9 @@ fn a_new_time_of_the_cycle_is_no_event() {
     let first = microseconds(&rig, CYCLE_TIME);
     rig.step();
     assert_ne!(microseconds(&rig, CYCLE_TIME), first);
-    // No count of the clamp's moves here.
-    for target in &rig.port.description.targets {
-        let changes = rig.changes(&target.name);
-        assert!(!changes.iter().any(|value| matches!(value, Value::Number(_))), "{}: {changes:?}", target.name);
+    let times = rig.port.description.targets.iter().filter(|target| target.unit.as_deref() == Some("us"));
+    for time in times {
+        assert_eq!(rig.changes(&time.name), [], "{}", time.name);
     }
 }
 

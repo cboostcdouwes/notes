@@ -49,7 +49,6 @@ fn machine_with(capacities: Capacities, fresh_at: Option<u64>, targets: Vec<Targ
     let initial = State {
         period: 0,
         at: Instant::now(),
-        control_loss: None,
         readings: readings.into(),
     };
     let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, capacities);

@@ -235,7 +235,6 @@ impl Convertible<Scale> for Axis {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ethercat_port::BlockStatus;
     use std::num::NonZeroI32;
 
     fn per_unit(device: i32) -> Scale {
@@ -261,8 +260,7 @@ mod tests {
     #[test]
     fn a_value_that_is_no_number_passes_a_scale_as_it_is() {
         let scale = counts(1000);
-        let block = Value::SafetyBlock(BlockStatus { state: 1, diag: 0 });
-        assert_eq!(scale.from_device(block), block);
+        assert_eq!(scale.from_device(Value::Digital(true)), Value::Digital(true));
     }
 
     #[test]

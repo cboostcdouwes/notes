@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use ethercat_devices_beckhoff::{SimTerminal, Terminals};
-use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value};
+use ethercat_port::{Command, CommandId, Event, FunctionId, Outcome, Port, Reason, State, Value, bus_target};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_realtime::{
     Config, Cycle, MailboxServer, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError,
@@ -210,6 +210,11 @@ impl Rig {
     pub fn reading(&self, name: &str) -> ethercat_port::Reading {
         let target = self.port.description.target(name).unwrap();
         self.state.as_ref().expect("stepped at least once").readings[usize::from(target)]
+    }
+
+    /// Whether the server controlled the machine in the last period.
+    pub fn in_control(&self) -> bool {
+        self.reading(bus_target::CONTROL_LOSS).value == Value::whole(0)
     }
 
     /// Every value the change events reported for a target so far, in order.
