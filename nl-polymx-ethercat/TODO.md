@@ -59,6 +59,7 @@
 - [ ] Convert the existing tests to the four fixtures (scratch copy `more7-fixtures` in `~/.cache/split-draft-ideas/`)
 - [ ] iX7NH, before the machine: a `Stop` or `Disable` right behind a `Home` or `Move` reads as standing while the drive still begins. Repaired in the scratch copy `more7-driver` by the status bits. The second set's random histories fail on it in about 1 of 30 runs until the repair is merged. User: decide on the merge
 - [ ] Every drive, before the machine: a safety circuit that opens during an `Enable` and closes within 10 s lets the power stage come on without a new `Enable` (`ethercat-devices-axis/src/axis.rs`, `Stage::ComingOn`). Repaired in the same scratch copy. User: decide on the merge
+- [ ] Every drive, low: `Enable`, `Disable`, `Enable` within a few periods leaves the axis off with `power_lost`, and needs one more `Enable`, where the drive acts 4 or more periods late (recorded: 2). It takes the on of the first `Enable` for that of the second (`ethercat-devices-axis/src/axis.rs`, `next_stage`). The random histories hit it about once in 100,000
 - [ ] Next machine test: `Stop` right behind a `Move`, and right behind a `Home`, on the iX7NH, recorded. Not in any recording: whether the drive takes a motion while Halt is on, and what bit 10 then shows
 - [x] User: the gaps in the driver tests are closed in the most general way, and `end-of-a-move-forgotten-once.patch` is merged (2026-12-31)
 - [x] User: the other "Do" rows of that report are accepted (2026-12-31)

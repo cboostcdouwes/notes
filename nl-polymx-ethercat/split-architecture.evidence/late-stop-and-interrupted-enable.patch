@@ -1,6 +1,6 @@
 diff -ruN -x target -x .git -x Cargo.lock -x proptest-regressions more7-combined/crates/ethercat-devices-axis/src/axis.rs more7-driver/crates/ethercat-devices-axis/src/axis.rs
 --- more7-combined/crates/ethercat-devices-axis/src/axis.rs	2026-12-31 21:12:13.453019144 +0100
-+++ more7-driver/crates/ethercat-devices-axis/src/axis.rs	2026-12-31 22:06:07.269570427 +0100
++++ more7-driver/crates/ethercat-devices-axis/src/axis.rs	2026-12-31 22:47:37.073178525 +0100
 @@ -110,12 +110,24 @@
      Held(Move),
  }
@@ -205,7 +205,7 @@ diff -ruN -x target -x .git -x Cargo.lock -x proptest-regressions more7-combined
          for model in MODELS {
 diff -ruN -x target -x .git -x Cargo.lock -x proptest-regressions more7-combined/crates/ethercat-devices-axis/src/drive.rs more7-driver/crates/ethercat-devices-axis/src/drive.rs
 --- more7-combined/crates/ethercat-devices-axis/src/drive.rs	2026-12-31 21:12:13.453019144 +0100
-+++ more7-driver/crates/ethercat-devices-axis/src/drive.rs	2026-12-31 22:06:07.269570427 +0100
++++ more7-driver/crates/ethercat-devices-axis/src/drive.rs	2026-12-31 22:47:37.073178525 +0100
 @@ -272,8 +272,8 @@
  
      fn encode(&mut self, outputs: &mut [u8]) {
@@ -219,8 +219,16 @@ diff -ruN -x target -x .git -x Cargo.lock -x proptest-regressions more7-combined
  }
 diff -ruN -x target -x .git -x Cargo.lock -x proptest-regressions more7-combined/crates/ethercat-devices-axis/tests/every_drive/main.rs more7-driver/crates/ethercat-devices-axis/tests/every_drive/main.rs
 --- more7-combined/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 21:42:12.644147650 +0100
-+++ more7-driver/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 22:06:07.269570427 +0100
-@@ -386,6 +386,28 @@
++++ more7-driver/crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 22:47:37.073178525 +0100
+@@ -30,6 +30,7 @@
+ use proptest::prelude::*;
+ use rstest::rstest;
+ use std::marker::PhantomData;
++use std::mem;
+ 
+ #[global_allocator]
+ static ALLOCATOR: CountingAllocator = CountingAllocator;
+@@ -386,6 +387,28 @@
          (Commanded(Move), Next::AtOnce(1)), (CircuitOpens, THEN),
      ]
  )]
@@ -249,7 +257,97 @@ diff -ruN -x target -x .git -x Cargo.lock -x proptest-regressions more7-combined
  #[case::its_circuit_opened_after_a_fault(
      Behaviour::default(),
      &[
-@@ -740,14 +762,12 @@
+@@ -441,7 +464,8 @@
+ /// acceleration is so low that a stop takes several periods.
+ const TRAVEL: [i32; 2] = [0, 500_000];
+ const MOVE_SPEED: f64 = 100_000.0;
+-const HOMING_PERIODS: u32 = 200;
++/// More than the steps of a random history take, so that a homing ends only where the history says so.
++const HOMING_PERIODS: u32 = 600;
+ 
+ /// More periods than an axis takes to come to what it is after a step.
+ const SETTLED_WITHIN: usize = 150;
+@@ -461,6 +485,9 @@
+     stated: Stated,
+     behaviour: Behaviour,
+     expected: Expected,
++    /// It went off while it stood and still told of a motion. The drive may have been about to begin
++    /// it, or the stop have ended in that period, so the axis may or may not have kept its reference.
++    reference_unsure: bool,
+     /// The last step, where the axis has not come to what it makes of it yet.
+     under_way: Option<Step>,
+     told: Vec<String>,
+@@ -482,6 +509,7 @@
+             stated,
+             behaviour,
+             expected: Expected::AT_THE_START,
++            reference_unsure: false,
+             under_way: None,
+             told: Vec::new(),
+         }
+@@ -544,7 +572,21 @@
+     }
+ 
+     fn as_expected(&self) -> bool {
+-        self.shows() == (self.expected, self.expected.state())
++        let shows = self.shows();
++        let referenced = if self.reference_unsure { shows.0.referenced } else { self.expected.referenced };
++        let expected = Expected { referenced, ..self.expected };
++        shows == (expected, expected.state())
++    }
++
++    /// Expects what a step that happened makes of the axis, with `end` and `braking` as in
++    /// [`Expected::after`]. `stood` is whether it had no speed at the step.
++    fn expects(&mut self, step: Step, end: i32, braking: bool, stood: bool) {
++        let before = self.expected;
++        self.expected = before.after(step, self.stated, end, braking);
++        let could_keep = before.referenced && before.doing != Doing::Homing && self.stated.keeps_reference;
++        let goes_off = matches!(step, Commanded(Disable) | ControlLost | PowerLost | CircuitOpens);
++        self.reference_unsure |= goes_off && braking && stood && could_keep;
++        self.reference_unsure &= !matches!(step, Fault | Commanded(Home) | Arrives);
+     }
+ 
+     fn position(&self) -> i32 {
+@@ -592,7 +634,9 @@
+         };
+         self.told.push(format!("{command:?}: {answer:?}"));
+         if answer == ACCEPTED {
+-            self.expected = self.expected.after(Commanded(command), self.stated, end, braking);
++            // Its speed as the command found it.
++            let stood = self.speed() == 0;
++            self.expects(Commanded(command), end, braking, stood);
+         }
+         answer
+     }
+@@ -602,7 +646,7 @@
+         if !self.expected.can_happen(step) || !self.can(step) {
+             return false;
+         }
+-        let braking = self.moves();
++        let (braking, stood) = (self.moves(), self.speed() == 0);
+         match step {
+             Commanded(command) => {
+                 self.command(command).ok();
+@@ -641,7 +685,7 @@
+             _ => self.drive_does(step),
+         }
+         self.told.push(format!("{step:?}"));
+-        self.expected = self.expected.after(step, self.stated, 0, braking);
++        self.expects(step, 0, braking, stood);
+         true
+     }
+ 
+@@ -727,6 +771,9 @@
+             }
+             periods += 1;
+         }
++        if mem::take(&mut self.reference_unsure) {
++            self.expected.referenced = self.shows().0.referenced;
++        }
+         let position = self.position();
+         if step == Arrives && position != self.expected.move_end.unwrap_or(0) {
+             return Err(self.broken(&format!("arrived at {position}")));
+@@ -740,14 +787,12 @@
  
      /// A step that can happen, and what it makes of the axis.
      fn goes_on(&mut self, step: Step, next: Next) -> Result<(), TestCaseError> {
