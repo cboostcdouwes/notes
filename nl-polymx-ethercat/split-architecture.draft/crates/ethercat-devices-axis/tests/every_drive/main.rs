@@ -7,18 +7,19 @@
 //! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
 
 mod drives;
+mod machine;
 mod rates_and_homing;
+mod refused_at_the_start;
 
 use Command::*;
 use Step::*;
 use drives::{DriveUnderTest, Ecomodul, Ix7nh};
 use ethercat_port::AxisRefusal::{self, *};
-use ethercat_port::{
-    AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reason, Value, axis_condition, axis_part,
-};
+use ethercat_port::{AxisCommand, AxisFeature, AxisState, Outcome, Reason, Value, axis_condition};
 use ethercat_realtime::DisableWhileMoving::{self, AtOnce, Refuse, StopFirst};
 use ethercat_realtime::OUTPUTS_LET_GO_AFTER;
 use ethercat_testkit::{Rig, ring};
+use machine::{AT, AXIS, Machine};
 use proptest::prelude::*;
 use rstest::rstest;
 use std::marker::PhantomData;
@@ -338,14 +339,10 @@ fn a_disable_in_motion_does_what_the_machine_states<D: DriveUnderTest>(
 
 // -- an axis and what happened to it --
 
-/// The one axis of the machine, and where its drive is on the ring.
-const AXIS: &str = "Axis";
-const AT: u16 = 0;
 /// In the drive's units. A move over half of the travel takes longer than a step, and the
 /// acceleration is so low that a stop takes several periods.
 const TRAVEL: [i32; 2] = [0, 500_000];
 const MOVE_SPEED: f64 = 100_000.0;
-const MOVE_ACCELERATION: f64 = 500_000.0;
 const HOMING_PERIODS: u32 = 200;
 
 /// More periods than an axis takes to come to what it is after a step.
@@ -370,33 +367,15 @@ struct History<D> {
 }
 
 impl<D: DriveUnderTest> History<D> {
-    /// A machine with one axis, in control of it.
+    /// The machine, in control of its axis.
     fn started(stated: Stated, behaviour: Behaviour) -> History<D> {
         let mut simulated = D::simulated(HOMING_PERIODS);
         D::behave(&mut simulated, behaviour.of_its_own);
-        let machine = format!(
-            "machine = \"one axis\"\nperiod_us = 10000\n\n\
-             [[device]]\nposition = {AT}\n{}\n\n\
-             [signal.{AXIS}]\ndevice = {AT}\nkind = \"axis\"\n{}\n",
-            D::DEVICE,
-            D::SIGNAL_OF_ITS_HOMING.join("\n")
-        );
-        let mut config = ethercat_machine_file::config(&machine, &D::families()).expect("the machine file loads");
-        let axis = config.axis(AXIS);
-        let setup = D::setup().keeps_reference(stated.keeps_reference).disable_while_moving(stated.disable);
-        config.configure(axis, setup);
-        let [low, high] = TRAVEL.map(|end| Some(f64::from(end)));
-        config.limit(axis, Quantity::Position, Limits { min: low, max: high });
-        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(MOVE_SPEED) });
-        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(MOVE_ACCELERATION) });
-
-        let mut rig = Rig::new(config, ring![simulated]);
+        let machine = Machine::of::<D>()
+            .stating("signal.Axis.keeps_reference", stated.keeps_reference)
+            .disabling_in_motion(stated.disable);
+        let rig = machine.started::<D>(ring![simulated]).expect("the machine starts");
         rig.sim.set_late(AT, behaviour.late);
-        for (setting, rate) in [(axis_part::MOVE_SPEED, MOVE_SPEED), (axis_part::MOVE_ACCELERATION, MOVE_ACCELERATION)]
-        {
-            rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
-        }
-        rig.steps(2);
         History { drive: PhantomData, rig, stated, behaviour, expected: Expected::AT_THE_START, told: Vec::new() }
     }
 

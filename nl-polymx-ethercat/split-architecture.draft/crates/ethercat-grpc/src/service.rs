@@ -1,7 +1,7 @@
 //! The calls of the interface. Each `Command` waits for its own answer and each `Follow` has
 //! readings of its own, so one caller's unread readings or pending answer never hold up another's.
 
-use crate::call_log::CallLog;
+use crate::call_log::{CallLog, EndOfReadings, TransferLine};
 use crate::convert::{self, NotACommand};
 use crate::proto::machine_server::{Machine, MachineServer};
 use crate::{proto, version};
@@ -10,6 +10,7 @@ use ethercat_frontend::{Clients, NotQueued, Told};
 use ethercat_port::{Mailbox, MailboxError, TargetId, Transfer, Value};
 use futures_util::future::{self, Either};
 use futures_util::stream::{self, Stream};
+use std::net::SocketAddr;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,7 +40,7 @@ pub struct MachineService {
     options: ServiceOptions,
     /// True once the server that serves this is ending: every `Follow` call then ends.
     ending: Arc<watch::Sender<bool>>,
-    log: CallLog,
+    log: Arc<CallLog>,
 }
 
 /// The service to add to a tonic server, on whatever that server listens on. Its `Follow`
@@ -57,7 +58,7 @@ pub(crate) fn ending_service(
     options: ServiceOptions,
 ) -> (MachineServer<MachineService>, Arc<watch::Sender<bool>>) {
     let ending = Arc::new(watch::Sender::new(false));
-    let service = MachineService { clients, options, ending: ending.clone(), log: CallLog::default() };
+    let service = MachineService { clients, options, ending: ending.clone(), log: Arc::default() };
     (MachineServer::new(service), ending)
 }
 
@@ -115,8 +116,27 @@ impl MachineService {
         found.ok_or_else(|| Status::not_found(format!("the machine has no target named {name}")))
     }
 
-    fn targets(&self, names: &[String]) -> Result<Vec<TargetId>, Status> {
-        names.iter().map(|name| self.target(name)).collect()
+    /// The targets a call of `client` asks the readings of.
+    fn read_targets(&self, client: Option<SocketAddr>, names: &[String]) -> Result<Vec<TargetId>, Status> {
+        let targets = names.iter().map(|name| self.target(name)).collect::<Result<_, Status>>();
+        targets.inspect_err(|refusal| self.log.readings_refused(client, refusal))
+    }
+
+    /// Carries out one transfer for `client`, with its line in the log.
+    async fn device_reply(
+        &self,
+        client: Option<SocketAddr>,
+        device: u16,
+        transfer: Transfer,
+    ) -> Response<proto::DeviceReply> {
+        let model = self.clients.description().devices.get(usize::from(device)).map(|device| device.name.as_str());
+        // At the level that is always written, so that a warning has it where the log starts at
+        // warnings.
+        let span = tracing::error_span!("device", position = device, model);
+        let line = TransferLine::of(client, &transfer);
+        let reply = transferred(self.clients.mailbox(), device, transfer).await;
+        span.in_scope(|| line.write(&reply));
+        device_reply(reply)
     }
 
     /// Refuses a call that reads or writes a device outside the cycle, unless the server is
@@ -230,8 +250,9 @@ impl Machine for MachineService {
     }
 
     async fn read(&self, request: Request<proto::TargetNames>) -> Result<Response<proto::Readings>, Status> {
+        let client = request.remote_addr();
         let names = request.into_inner().targets;
-        let (period, readings) = self.clients.readings(&self.targets(&names)?);
+        let (period, readings) = self.clients.readings(&self.read_targets(client, &names)?);
         let told = |(target, reading): (String, Option<ethercat_port::Reading>)| {
             let reading = reading.ok_or_else(|| Status::internal(format!("{target} has no reading")))?;
             Ok(proto::Told { target, reading: Some(convert::reading(reading)), period })
@@ -243,39 +264,44 @@ impl Machine for MachineService {
     type FollowStream = Pin<Box<dyn Stream<Item = Result<proto::Told, Status>> + Send>>;
 
     async fn follow(&self, request: Request<proto::FollowRequest>) -> Result<Response<Self::FollowStream>, Status> {
+        let client = request.remote_addr();
         let asked = request.into_inner();
         if asked.targets.is_empty() {
             return Err(Status::invalid_argument("the call names no target"));
         }
-        let targets = self.targets(&asked.targets)?;
+        let targets = self.read_targets(client, &asked.targets)?;
         let followed = self.clients.follow(&targets, Duration::from_millis(asked.at_most_every_ms.into()));
         let description = self.clients.description().clone();
         let ending = self.ending.subscribe();
+        let end = self.log.follows(client, targets.len());
         // The stream is polled only while its caller reads, so a caller that does not read
         // leaves its readings unread, and the pump ends them. The caller that ends the call
         // drops the stream and with it the follow.
-        let told = stream::unfold(Some((followed, ending)), move |following| {
+        let told = stream::unfold(Some((followed, ending, end)), move |following| {
             let description = description.clone();
             async move {
-                let (mut followed, mut ending) = following?;
+                let (mut followed, mut ending, mut end) = following?;
                 let next = {
                     let told = pin!(followed.next());
                     let server_ends = pin!(server_is_ending(&mut ending));
                     match future::select(told, server_ends).await {
                         Either::Left((told, _)) => told,
                         Either::Right(((), _)) => {
-                            let ended = Status::unavailable("the server is ending");
-                            return Some((Err(ended), None));
+                            end.because = EndOfReadings::SERVER_ENDS;
+                            return Some((Err(Status::unavailable(end.because)), None));
                         }
                     }
                 };
                 let Some(Told { target, reading, period }) = next else {
-                    let ended = "ended by the server: the readings were not read, or the realtime part ended";
-                    return Some((Err(Status::aborted(ended)), None));
+                    end.because = match followed.fell_behind() {
+                        true => EndOfReadings::NOT_READ,
+                        false => EndOfReadings::REALTIME_PART_ENDED,
+                    };
+                    return Some((Err(Status::aborted(end.because)), None));
                 };
                 let target = description.targets[usize::from(target)].name.clone();
                 let told = proto::Told { target, reading: Some(convert::reading(reading)), period };
-                Some((Ok(told), Some((followed, ending))))
+                Some((Ok(told), Some((followed, ending, end))))
             }
         });
         Ok(Response::new(Box::pin(told)))
@@ -285,29 +311,32 @@ impl Machine for MachineService {
         &self,
         request: Request<proto::ObjectRequest>,
     ) -> Result<Response<proto::DeviceReply>, Status> {
+        let client = request.remote_addr();
         let of = request.into_inner();
         let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
         let read = Transfer::ReadObject { index, sub };
-        Ok(device_reply(transferred(self.clients.mailbox(), device, read).await))
+        Ok(self.device_reply(client, device, read).await)
     }
 
     async fn write_object(&self, request: Request<proto::ObjectWrite>) -> Result<Response<proto::DeviceReply>, Status> {
         commanding(&request)?;
+        let client = request.remote_addr();
         let of = request.into_inner();
         let (device, index, sub) = self.object(of.device, of.index, of.subindex)?;
         let write = Transfer::WriteObject { index, sub, data: of.data };
-        Ok(device_reply(transferred(self.clients.mailbox(), device, write).await))
+        Ok(self.device_reply(client, device, write).await)
     }
 
     async fn read_register(
         &self,
         request: Request<proto::RegisterRequest>,
     ) -> Result<Response<proto::DeviceReply>, Status> {
+        let client = request.remote_addr();
         let of = request.into_inner();
         let (device, address) = self.register(of.device, of.address)?;
         let bytes = usize::try_from(of.bytes).map_err(|_| Status::invalid_argument("no register is that long"))?;
         let read = Transfer::ReadRegisters { address, bytes };
-        Ok(device_reply(transferred(self.clients.mailbox(), device, read).await))
+        Ok(self.device_reply(client, device, read).await)
     }
 
     async fn write_register(
@@ -315,9 +344,10 @@ impl Machine for MachineService {
         request: Request<proto::RegisterWrite>,
     ) -> Result<Response<proto::DeviceReply>, Status> {
         commanding(&request)?;
+        let client = request.remote_addr();
         let of = request.into_inner();
         let (device, address) = self.register(of.device, of.address)?;
         let write = Transfer::WriteRegisters { address, data: of.data };
-        Ok(device_reply(transferred(self.clients.mailbox(), device, write).await))
+        Ok(self.device_reply(client, device, write).await)
     }
 }

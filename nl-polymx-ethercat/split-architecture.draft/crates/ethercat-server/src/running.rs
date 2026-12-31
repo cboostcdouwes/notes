@@ -1,6 +1,7 @@
 //! The start of a machine's server and its end: the ring, the realtime part, the front end and
 //! the gRPC interface.
 
+use crate::combined_axes::add_combined_axes;
 use crate::control_losses::log_control_losses;
 use crate::falling_behind::log_falling_behind;
 use crate::machine_changes::log_machine_changes;
@@ -100,9 +101,11 @@ fn start_on_interface(
 /// part ends.
 ///
 /// - `config`: the machine's configuration, complete.
-/// - `file`: its machine file, for what the file states beside the configuration: the sizes of
-///   the realtime part's queues, the clients' limits, the groups its signals are shown in.
-/// - `abstractions`: the front end's own targets of this machine.
+/// - `file`: its machine file, for what the file states beside the configuration: its combined
+///   axes, the sizes of the realtime part's queues, the clients' limits, the groups its signals are
+///   shown in.
+/// - `abstractions`: the front end's own targets that the machine's code makes. The file's combined
+///   axes come after them.
 /// - `extra_services`: makes the gRPC services the machine has beside the interface, from the
 ///   handle every service reaches the machine through. `|_| ExtraServices::default()` for none.
 /// - `simulated`: what `--sim` runs on in place of a ring.
@@ -128,14 +131,15 @@ fn start_on_interface(
 ///    any more. The mailbox thread ends once the last client is dropped. These threads are
 ///    not waited for: `run` returns, and the process ends with `main`.
 pub fn run(
-    config: Config,
+    mut config: Config,
     file: &Machine,
     arguments: &Arguments,
-    abstractions: Vec<Box<dyn FrontTarget>>,
+    mut abstractions: Vec<Box<dyn FrontTarget>>,
     extra_services: impl FnOnce(&Clients) -> ExtraServices,
     simulated: SimulatedRing,
 ) -> Result<(), RunError> {
     write_log()?;
+    add_combined_axes(file, &mut config, &mut abstractions);
     if arguments.check {
         return Ok(check(config)?);
     }
@@ -147,6 +151,17 @@ pub fn run(
         Some(_) => real_ring_in_this_build()?,
         None => SimulatedRing::in_this_build()?,
     }
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        file = %arguments.machine.display(),
+        interface = arguments.interface,
+        simulated = arguments.sim,
+        period = ?config.period(),
+        priority = arguments.priority,
+        core = arguments.core,
+        debug_objects = arguments.debug_objects,
+        "the server starts"
+    );
     let listener = TcpListener::bind(arguments.address).map_err(io("binding the address"))?;
     let realtime = file.realtime(RealtimeConfig {
         priority: arguments.priority,
@@ -177,6 +192,7 @@ pub fn run(
     };
     cycle.stop();
     cycle.join();
+    tracing::info!("the cycle has ended");
     served
 }
 
@@ -231,7 +247,7 @@ fn serving(
         let mut ended_unasked = false;
         let until = async {
             tokio::select! {
-                () = asked_to_end => {}
+                signal = asked_to_end => tracing::info!("{signal}: the server ends"),
                 () = watched.ended() => ended_unasked = true,
             }
         };
@@ -247,25 +263,26 @@ fn serving(
     })
 }
 
-/// Completes when the process is asked to end.
+/// Completes when the process is asked to end, with the signal that did.
 #[cfg(unix)]
-fn asked_to_end() -> std::io::Result<impl Future<Output = ()>> {
+fn asked_to_end() -> std::io::Result<impl Future<Output = &'static str>> {
     use tokio::signal::unix::{SignalKind, signal};
     let (mut interrupt, mut terminate) = (signal(SignalKind::interrupt())?, signal(SignalKind::terminate())?);
     Ok(async move {
         tokio::select! {
-            _ = interrupt.recv() => {}
-            _ = terminate.recv() => {}
+            _ = interrupt.recv() => "SIGINT",
+            _ = terminate.recv() => "SIGTERM",
         }
     })
 }
 
 #[cfg(not(unix))]
-fn asked_to_end() -> std::io::Result<impl Future<Output = ()>> {
+fn asked_to_end() -> std::io::Result<impl Future<Output = &'static str>> {
     Ok(async {
         // An error leaves nothing to wait for; the realtime part's end still ends the server.
         if tokio::signal::ctrl_c().await.is_err() {
             std::future::pending::<()>().await;
         }
+        "Ctrl-C"
     })
 }

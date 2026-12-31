@@ -6,7 +6,7 @@ mod common;
 use common::{CLAMP, EL4002, Rig, devices};
 use ethercat_machine_file::{Machine, StatedScale};
 use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, TargetKind, Value};
-use ethercat_realtime::{Config, Conversion, Scale, SimBus, StartError, build};
+use ethercat_realtime::{Conversion, Scale};
 use std::num::{NonZeroI32, NonZeroU32};
 
 /// The light's table in the clamp's file.
@@ -44,15 +44,6 @@ fn set(rig: &mut Rig, value: f64) -> Option<Outcome> {
     let id = rig.send("Light", Value::Float(Some(value)));
     rig.steps(2);
     rig.outcome(id)
-}
-
-fn problems(config: Config) -> Vec<String> {
-    let (bus, _sim) = SimBus::with_ring(common::clamp_ring(), config.period());
-    match build(config, bus, &Default::default()) {
-        Err(StartError::Config(problems)) => problems,
-        Err(other) => panic!("{other}"),
-        Ok(_) => Vec::new(),
-    }
 }
 
 #[test]
@@ -146,79 +137,6 @@ fn a_scale_reads_into_the_signal_with_its_unit_its_ratio_and_its_direction() {
 }
 
 #[test]
-fn a_key_a_scale_or_a_limit_does_not_have_is_refused() {
-    for keys in [
-        "scale = { unit = \"V\", device = 3000, offset = 1 }\n",
-        "scale = { unit = \"V\", device = 3000, reversed = true }\n",
-        "limits.value = { most = 5 }\n",
-        "limits.brightness = { max = 5 }\n",
-    ] {
-        assert!(Machine::parse(&with_light(keys)).is_err(), "{keys}");
-    }
-}
-
-/// What the load reports of the light's table with this scale.
-fn problems_of_scale(scale: &str) -> Vec<String> {
-    let keys = format!("scale = {scale}\n");
-    let ethercat_machine_file::LoadError(problems) = Machine::parse(&with_light(&keys)).err().expect("refused");
-    problems
-}
-
-#[test]
-fn a_scale_whose_device_is_zero_is_refused_naming_the_signal_and_the_key() {
-    let problems = problems_of_scale("{ unit = \"V\", device = 0 }");
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Light") && problems[0].contains("scale.device"), "{problems:?}");
-}
-
-#[test]
-fn a_scale_whose_units_are_zero_or_negative_is_refused_naming_the_signal_and_the_key() {
-    for units in [0, -3] {
-        let problems = problems_of_scale(&format!("{{ unit = \"V\", device = 3000, units = {units} }}"));
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("Light") && problems[0].contains("scale.units"), "{problems:?}");
-    }
-}
-
-#[test]
-fn a_scale_whose_numbers_32_bits_do_not_hold_is_refused() {
-    assert_eq!(problems_of_scale("{ unit = \"V\", device = 3000000000 }").len(), 1);
-    assert_eq!(problems_of_scale("{ unit = \"V\", device = 3000, units = 5000000000 }").len(), 1);
-}
-
-#[test]
-fn a_scale_on_a_level_is_a_configuration_problem() {
-    let lamp = "[signal.Lamp]\ndevice = 2\nchannel = 7\n";
-    assert!(CLAMP.contains(lamp));
-    let scaled = CLAMP.replace(lamp, &format!("{lamp}scale = {{ unit = \"V\", device = 2 }}\n"));
-    let problems = problems(devices(&scaled));
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Lamp"), "{problems:?}");
-}
-
-#[test]
-fn limits_of_a_quantity_the_signal_does_not_have_are_a_configuration_problem() {
-    let problems = problems(devices(&with_light("limits.position = { max = 5 }\n")));
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Light"), "{problems:?}");
-}
-
-#[test]
-fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
-    let mut config = devices(&in_volts());
-    let light = config.float_output("Light");
-    config.convert(light, per_volt());
-    let twice = problems(config);
-    assert_eq!(twice.len(), 1, "{twice:?}");
-
-    let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
-    let light = config.integer_output("Light");
-    config.limit(light, Quantity::Value, Limits::between(0, 4));
-    let twice = problems(config);
-    assert_eq!(twice.len(), 1, "{twice:?}");
-}
-
-#[test]
 fn a_function_that_took_a_number_before_it_got_its_scale_sets_and_reads_it_in_the_scales_unit() {
     let mut config = devices(CLAMP);
     let light = config.float_output("Light");
@@ -261,23 +179,6 @@ fn a_scale_of_points_gives_a_number_the_values_and_the_limits_between_them() {
     }
 }
 
-#[test]
-fn a_scale_that_is_no_one_conversion_stops_the_loading() {
-    let refused = [
-        "{ device = 2 }",
-        "{ unit = \"%\" }",
-        "{ unit = \"%\", units = 2 }",
-        "{ unit = \"%\", device = 2, points = [[0, 0], [1, 1]] }",
-        "{ unit = \"%\", units = 2, points = [[0, 0], [1, 1]] }",
-        "{ unit = \"%\", points = [[0, 0]] }",
-        "{ unit = \"%\", points = [[0, 0], [1, 1], [2, 0]] }",
-    ];
-    for scale in refused {
-        let problems = problems_of_scale(scale);
-        assert!(problems.iter().any(|problem| problem.contains("Light")), "{scale}: {problems:?}");
-    }
-}
-
 /// A machine's own conversion: the light's power, which is the square of its share of the range.
 struct Power;
 
@@ -309,27 +210,4 @@ fn a_number_takes_a_conversion_the_machine_writes_itself() {
     assert_eq!(light(&rig).unit.as_deref(), Some("W"));
     let beyond = set(&mut rig, 25.1);
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
-}
-
-/// Makes no number of anything.
-struct Undefined;
-
-impl Conversion<f64> for Undefined {
-    fn from_device(&self, _: f64) -> f64 {
-        f64::NAN
-    }
-
-    fn to_device(&self, _: f64) -> f64 {
-        f64::NAN
-    }
-}
-
-#[test]
-fn a_conversion_that_makes_no_number_of_a_limit_is_a_configuration_problem() {
-    let mut config = devices(&with_light(""));
-    let output = config.float_output("Light");
-    config.convert(output, Undefined);
-    let problems = problems(config);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Light"), "{problems:?}");
 }

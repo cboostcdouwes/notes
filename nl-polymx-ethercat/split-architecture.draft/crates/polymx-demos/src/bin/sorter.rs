@@ -3,16 +3,14 @@
 //! number of cycles. The client decides what is ejected, in its own time. The cycle decides
 //! when, to the cycle.
 //!
-//! Type `Eject on`, then pass something through the sensor: the valve's output opens `--delay`
+//! A client sets `Eject`, then pass something through the sensor: the valve's output opens `--delay`
 //! cycles after the item left, for `--blast` cycles.
 
-use ethercat_machine_file::Machine;
+use clap::{Args, Parser};
 use ethercat_port::Value;
 use ethercat_realtime::{Config, Refusal, SequenceIo};
-use polymx_demos::console::{self, Arguments, USAGE};
-use polymx_demos::families;
+use polymx_demos::serve;
 use std::error::Error;
-use std::process::ExitCode;
 
 /// The function block's name, as a refusal names it.
 const SORTER: &str = "Sorter";
@@ -26,16 +24,15 @@ const VALVE: &str = "LoopOut";
 const VALVE_LAMP: &str = "Red";
 
 /// In cycles.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Args)]
 struct Timing {
     /// From the cycle that saw the item gone to the cycle that opens the valve.
+    #[arg(long, default_value_t = 500)]
     delay: u32,
     /// How long the valve stays open.
+    #[arg(long, default_value_t = 100)]
     blast: u32,
 }
-
-/// Where the command line gives none.
-const TIMING: Timing = Timing { delay: 500, blast: 100 };
 
 /// Adds the sorter to the machine. An item that passes while an earlier one is being ejected
 /// is not seen.
@@ -73,28 +70,17 @@ fn sorter(config: &mut Config, timing: Timing) {
     config.on_cycle("ValveLamp", move |io| io.set(lamp, io.read(valve)));
 }
 
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(problem) => {
-            eprintln!("{problem}\nusage: sorter {USAGE} [--delay <cycles>] [--blast <cycles>]");
-            ExitCode::FAILURE
-        }
-    }
+#[derive(Parser)]
+struct Arguments {
+    #[command(flatten)]
+    server: ethercat_server::Arguments,
+    #[command(flatten)]
+    timing: Timing,
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let arguments = Arguments::parse(&["--delay", "--blast"])?;
-    let cycles = |option: &str, default: u32| match arguments.number(option) {
-        Some(cycles) => u32::try_from(cycles).map_err(|_| format!("{option} is too large")),
-        None => Ok(default),
-    };
-    let timing = Timing { delay: cycles("--delay", TIMING.delay)?, blast: cycles("--blast", TIMING.blast)? };
-
-    let machine = Machine::load(&arguments.machine)?;
-    let mut config = machine.config(&families());
-    sorter(&mut config, timing);
-    console::run(&arguments, &machine, config, &[SENSOR, EJECT, VALVE, "LoopIn"], &[])
+fn main() -> Result<(), Box<dyn Error>> {
+    let arguments = Arguments::parse();
+    serve(&arguments.server, |config| sorter(config, arguments.timing))
 }
 
 #[cfg(test)]
@@ -106,9 +92,9 @@ mod tests {
     use super::testing::{is_on, machine, rig};
     use super::*;
     use ethercat_devices_beckhoff::SimTerminal;
+    use ethercat_machine_file::Machine;
     use ethercat_port::{Outcome, Reason};
     use ethercat_testkit::Rig;
-    use polymx_demos::wiring;
 
     const MACHINE: &str = include_str!("../../config/machine.toml");
     const ON: Value = Value::Boolean(true);
@@ -123,6 +109,13 @@ mod tests {
     /// The cycle the rig stepped last.
     fn cycle(rig: &Rig) -> u64 {
         rig.state.as_ref().expect("stepped at least once").period
+    }
+
+    /// The ring position and channel a signal of the machine file is wired to.
+    fn wiring(machine: &Machine, signal: &str) -> Option<(u16, u8)> {
+        let signal = machine.signals.iter().find(|entry| entry.name == signal)?;
+        let channel = signal.config.get("channel")?.as_integer()?;
+        Some((signal.device, u8::try_from(channel).ok()?))
     }
 
     /// Sets what the field wiring presents to the sensor's input.

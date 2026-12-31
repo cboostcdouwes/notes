@@ -1,10 +1,10 @@
-//! An abstraction of the machine's crate: the light lift, two axes of a simulated drive as one,
-//! with the lift's height as a part of it.
+//! An abstraction above the port: the combined axis, here a lift of two axes of a simulated drive.
 
 mod common;
 
 use common::{answer, in_time, next};
 use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
+use ethercat_frontend::combined_axis::{AxisWithOffset, combined_axis};
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{Answer, ClientLimits, Clients, FollowedReadings, NotQueued, StartError, start};
 use ethercat_machine_file::Families;
@@ -18,114 +18,6 @@ use std::time::Duration;
 
 const LIGHTS: &str = include_str!("../../ethercat-devices-axis/tests/machines/lights.toml");
 const TRAVEL: Limits = Limits { min: Some(0.0), max: Some(600_000.0) };
-
-/// Two lights as one axis.
-struct Lift {
-    lights: [TargetId; 2],
-}
-
-impl Lift {
-    /// The positions both lights can reach, as the machine describes the lights.
-    fn travel(&self, machine: &Description) -> Limits {
-        // Asked before the front end has checked that the machine has the lights.
-        let of_light = |light: &TargetId| machine.targets.get(usize::from(*light))?.limits_of(Quantity::Position);
-        self.lights.iter().filter_map(of_light).fold(Limits::UNBOUNDED, Limits::within)
-    }
-
-    fn light(&self, readings: &[Reading], light: usize) -> AxisState {
-        match readings[usize::from(self.lights[light])].value {
-            Value::Axis(state) => state,
-            other => panic!("a light reads {other:?}"),
-        }
-    }
-}
-
-impl FrontTarget for Lift {
-    fn info(&self, machine: &Description) -> TargetInfo {
-        TargetInfo {
-            writable: true,
-            limits: vec![(Quantity::Position, self.travel(machine))],
-            ..TargetInfo::new("Lift", TargetKind::Axis)
-        }
-    }
-
-    fn made_of(&self) -> Vec<TargetId> {
-        self.lights.into()
-    }
-
-    fn commands(
-        &self,
-        value: Value,
-        readings: &[Reading],
-        machine: &Description,
-    ) -> Result<Vec<(TargetId, Value)>, Reason> {
-        let command = value.axis_command()?;
-        let to = |lights: &[usize]| lights.iter().map(|light| (self.lights[*light], value)).collect();
-        match command {
-            AxisCommand::ResetFault => {
-                let faulted = |light: &usize| self.light(readings, *light) == AxisState::Error;
-                let faulted: Vec<usize> = (0..2).filter(faulted).collect();
-                match faulted.is_empty() {
-                    true => Err(Reason::Axis(AxisRefusal::NotFaulted)),
-                    false => Ok(to(&faulted)),
-                }
-            }
-            // Checked before anything is sent: a position only one light could reach.
-            AxisCommand::MoveTo { position, .. } if !self.travel(machine).contains(position) => Err(Reason::OutOfRange),
-            AxisCommand::MoveTo { .. }
-            | AxisCommand::Enable
-            | AxisCommand::Disable
-            | AxisCommand::Home
-            | AxisCommand::Stop => Ok(to(&[0, 1])),
-            _ => Err(Reason::NoSuchCommand),
-        }
-    }
-
-    /// Stops the lights that accepted their command; one that refused is left to what it was doing.
-    fn after_a_rejection(&self, _: Value, parts: &[(TargetId, Outcome)]) -> Vec<(TargetId, Value)> {
-        let applied = parts.iter().filter(|(_, outcome)| *outcome == Outcome::Applied);
-        applied.map(|(light, _)| (*light, Value::AxisCommand(AxisCommand::Stop))).collect()
-    }
-
-    /// The state of the pair: what the light that is furthest from standing ready shows.
-    fn reading(&self, readings: &[Reading]) -> Reading {
-        let lights = [self.light(readings, 0), self.light(readings, 1)];
-        let order = [
-            AxisState::Error,
-            AxisState::Homing,
-            AxisState::Moving,
-            AxisState::Disabled,
-            AxisState::NotHomed,
-            AxisState::Idle,
-        ];
-        let of_the_pair = order.into_iter().find(|state| lights.contains(state));
-        let fresh = self.lights.map(|light| readings[usize::from(light)].fresh_at);
-        Reading { value: Value::Axis(of_the_pair.unwrap_or(AxisState::Error)), fresh_at: fresh[0].min(fresh[1]) }
-    }
-}
-
-/// The lift's height: a part of the lift, which reads what the first light's position reads.
-struct LiftHeight {
-    lift: TargetId,
-    first_light_position: TargetId,
-}
-
-impl FrontTarget for LiftHeight {
-    fn info(&self, _: &Description) -> TargetInfo {
-        TargetInfo {
-            part_of: Some(self.lift),
-            ..TargetInfo::new(format!("Lift.{}", axis_part::POSITION), TargetKind::Float)
-        }
-    }
-
-    fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
-        Err(Reason::ReadOnly)
-    }
-
-    fn reading(&self, readings: &[Reading]) -> Reading {
-        readings[usize::from(self.first_light_position)]
-    }
-}
 
 /// A client that follows the lift.
 struct Operator {
@@ -157,10 +49,6 @@ impl Operator {
     }
 }
 
-fn first_light_position() -> String {
-    format!("Light1.{}", axis_part::POSITION)
-}
-
 fn move_to(position: i32) -> AxisCommand {
     AxisCommand::MoveTo { position: position.into(), direction: None }
 }
@@ -188,17 +76,28 @@ fn lights_of(port: &Port) -> [TargetId; 2] {
     ["Light1", "Light2"].map(|name| port.description.target(name).unwrap())
 }
 
+/// The combined axis `name` of these axes at one height, whose parts are those of the lights.
+fn lift_of(name: &str, axes: [TargetId; 2], port: &Port, place: usize) -> Vec<Box<dyn FrontTarget>> {
+    let with_its_parts = |(axis, light): (TargetId, &str)| {
+        let part = |part: &str| port.description.target(&format!("{light}.{part}")).unwrap();
+        AxisWithOffset {
+            axis,
+            offset: 0.0,
+            position: part(axis_part::POSITION),
+            move_speed: part(axis_part::MOVE_SPEED),
+            move_acceleration: part(axis_part::MOVE_ACCELERATION),
+        }
+    };
+    let axes = axes.into_iter().zip(["Light1", "Light2"]).map(with_its_parts);
+    combined_axis(name, None, &axes.collect::<Vec<_>>(), place as TargetId)
+}
+
 /// The lights with the lift above the port, followed by a client.
 fn started() -> (Clients, Operator, CycleThread, SimHandle) {
     let (port, cycle, sim) = lights();
     let light = lights_of(&port);
-    let lift = Lift { lights: light };
-    let height = LiftHeight {
-        // The front end's targets follow the machine's, in the order given.
-        lift: port.description.targets.len() as TargetId,
-        first_light_position: port.description.target(&first_light_position()).unwrap(),
-    };
-    let clients = start(port, vec![Box::new(lift), Box::new(height)], ClientLimits::default()).unwrap();
+    let lift = lift_of("Lift", light, &port, port.description.targets.len());
+    let clients = start(port, lift, ClientLimits::default()).unwrap();
     let lift = clients.description().target("Lift").unwrap();
     let lifts_states = clients.follow(&[lift], Duration::ZERO);
     (clients.clone(), Operator { clients, lifts_states, lift, light }, cycle, sim)
@@ -263,8 +162,12 @@ async fn the_targets_an_abstraction_is_made_of_are_described_as_its_parts() {
 /// Whether the front end starts with lifts made of these targets, one lift each.
 fn starts_with_lifts_made_of(lifts: impl Fn(&Port) -> Vec<[TargetId; 2]>) -> Result<(), StartError> {
     let (port, cycle, _sim) = lights();
-    let lifts = lifts(&port).into_iter().map(|lights| Box::new(Lift { lights }) as _);
-    let started = start(port, lifts.collect(), ClientLimits::default());
+    let mut targets = Vec::new();
+    for (number, lights) in lifts(&port).into_iter().enumerate() {
+        let place = port.description.targets.len() + targets.len();
+        targets.extend(lift_of(&format!("Lift{number}"), lights, &port, place));
+    }
+    let started = start(port, targets, ClientLimits::default());
     stop(cycle);
     started.map(|_| ())
 }
@@ -278,7 +181,7 @@ fn a_target_two_abstractions_are_made_of_is_reported_at_the_start() {
 #[test]
 fn an_abstraction_made_of_a_part_of_another_target_is_reported_at_the_start() {
     let of_a_lights_part = |port: &Port| {
-        let position = port.description.target(&first_light_position()).unwrap();
+        let position = port.description.target(&format!("Light1.{}", axis_part::POSITION)).unwrap();
         vec![[position, lights_of(port)[1]]]
     };
     assert!(matches!(starts_with_lifts_made_of(of_a_lights_part), Err(StartError::MadeOf(_))));

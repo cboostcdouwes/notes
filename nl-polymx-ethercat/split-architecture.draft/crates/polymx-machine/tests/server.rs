@@ -7,7 +7,7 @@ use ethercat_port::bus_target::EXCHANGE_FAILED;
 use polymx_interface_0_0_5::api_version;
 use polymx_interface_0_0_5::proto::bus::HelloRequest;
 use polymx_interface_0_0_5::proto::bus::bus_client::BusClient;
-use polymx_machine::{LIGHT_LIFT, MACHINE_FILE_OF_THE_FIRST_STEP, PERIOD_US, translate};
+use polymx_machine::{LIGHT_LIFT, MACHINE_FILE, MACHINE_FILE_OF_THE_FIRST_STEP};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -15,13 +15,10 @@ use std::time::{Duration, Instant};
 use tonic::transport::{Channel, Endpoint};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_polymx-server");
-const CONFIG: &str = polymx_machine::CONFIG_OF_0_0_5;
 
-/// The machine's file, translated from the copy of the 0.0.5 server's files.
+/// The machine's file.
 fn machine_file() -> String {
-    let read = |name: &str| std::fs::read_to_string(format!("{CONFIG}/{name}")).unwrap();
-    let translated = translate(&read("machine.toml"), &read("axis.toml"), &read("light-lift.toml"), PERIOD_US);
-    translated.unwrap().machine
+    std::fs::read_to_string(MACHINE_FILE).unwrap()
 }
 
 /// Writes a machine file where the server can read it; `test` keeps the tests' files apart.
@@ -37,14 +34,11 @@ fn checked(test: &str, text: &str) -> ExitStatus {
 }
 
 #[test]
-fn a_check_of_the_machines_file_ends_with_success_without_a_ring() {
-    assert!(checked("checked", &machine_file()).success());
-}
-
-#[test]
-fn the_machine_file_of_the_first_step_is_one_the_server_accepts() {
-    let status = Command::new(SERVER).args([MACHINE_FILE_OF_THE_FIRST_STEP, "--check"]).status().unwrap();
-    assert!(status.success());
+fn a_check_of_the_machines_files_ends_with_success_without_a_ring() {
+    for file in [MACHINE_FILE, MACHINE_FILE_OF_THE_FIRST_STEP] {
+        let status = Command::new(SERVER).args([file, "--check"]).stderr(Stdio::null()).status().unwrap();
+        assert!(status.success(), "{file}");
+    }
 }
 
 #[test]
@@ -59,31 +53,15 @@ fn a_check_of_a_file_whose_function_block_names_a_signal_the_machine_lacks_ends_
 }
 
 #[test]
-fn the_translate_program_writes_a_file_the_server_accepts() {
-    let translate = env!("CARGO_BIN_EXE_polymx-translate");
-    let translated = Command::new(translate).arg(CONFIG).stderr(Stdio::null()).output().unwrap();
-    assert!(translated.status.success());
-    let text = String::from_utf8(translated.stdout).unwrap();
-    assert!(checked("from_the_translate_program", &text).success());
-}
-
-#[test]
-fn the_translate_program_without_its_directory_ends_with_a_failure() {
-    let translate = env!("CARGO_BIN_EXE_polymx-translate");
-    assert!(!Command::new(translate).stderr(Stdio::null()).status().unwrap().success());
-}
-
-#[test]
 fn a_file_that_cannot_be_read_ends_with_a_failure() {
     assert!(!checked("unreadable", "machine = ").success());
 }
 
 #[test]
 fn a_log_filter_that_cannot_be_read_ends_with_a_failure() {
-    let file = written("log_filter", &machine_file());
     let filtered = |lines: &str| {
         let mut check = Command::new(SERVER);
-        check.arg(&file).arg("--check").env("RUST_LOG", lines).stderr(Stdio::null());
+        check.args([MACHINE_FILE, "--check"]).env("RUST_LOG", lines).stderr(Stdio::null());
         check.status().unwrap().success()
     };
     assert!(filtered("warn"));
@@ -98,8 +76,7 @@ fn the_log_can_be_narrowed_to_the_lines_of_one_device() {
     let safety = devices.iter().find(|device| device["model"].as_str() == Some("EK1960-0000")).unwrap();
     let position = &safety["position"];
     let mut server = Command::new(SERVER)
-        .arg(written("one_device", &machine_file()))
-        .args(["--sim", "--address", "127.0.0.1:0"])
+        .args([MACHINE_FILE, "--sim", "--address", "127.0.0.1:0"])
         .env("RUST_LOG", format!("off,[device{{position={position}}}]=info"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -123,12 +100,10 @@ struct Served {
     client_of_0_0_5: BusClient<Channel>,
 }
 
-async fn served(test: &str) -> Served {
-    let file = written(test, &machine_file());
+async fn served() -> Served {
     // Port 0: any free port, which the server prints.
     let mut server = Command::new(SERVER)
-        .arg(file)
-        .args(["--sim", "--address", "127.0.0.1:0"])
+        .args([MACHINE_FILE, "--sim", "--address", "127.0.0.1:0"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -157,7 +132,7 @@ impl Served {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn on_the_simulated_ring_the_server_answers_a_client_and_ends_with_success_when_asked_to() {
-    let mut served = served("served").await;
+    let mut served = served().await;
     let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
     let stated: toml::Table = machine_file().parse().unwrap();
     assert_eq!(Some(description.machine.as_str()), stated["machine"].as_str());
@@ -167,7 +142,7 @@ async fn on_the_simulated_ring_the_server_answers_a_client_and_ends_with_success
 
 #[tokio::test(flavor = "multi_thread")]
 async fn every_target_the_server_describes_is_shown_in_a_group() {
-    let mut served = served("grouped").await;
+    let mut served = served().await;
     let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
     let without: Vec<&str> = (description.targets.iter())
         .filter(|target| target.display_group.is_none())
@@ -179,12 +154,11 @@ async fn every_target_the_server_describes_is_shown_in_a_group() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_document_written_without_a_ring_names_every_target_and_function_block_a_client_is_told_of() {
-    let mut served = served("described").await;
+    let mut served = served().await;
     let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
     assert!(served.ended().0.success());
 
-    let file = written("to_describe", &machine_file());
-    let described = Command::new(SERVER).arg(file).arg("--describe").stderr(Stdio::null()).output().unwrap();
+    let described = Command::new(SERVER).args([MACHINE_FILE, "--describe"]).stderr(Stdio::null()).output().unwrap();
     assert!(described.status.success());
     let document = String::from_utf8(described.stdout).unwrap();
     // The machine's abstraction and its function blocks are among them.
@@ -197,7 +171,7 @@ async fn the_document_written_without_a_ring_names_every_target_and_function_blo
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_that_follows_a_target_does_not_keep_the_server_from_ending() {
-    let mut served = served("followed").await;
+    let mut served = served().await;
     let follow = FollowRequest { targets: vec![EXCHANGE_FAILED.to_owned()], at_most_every_ms: 0 };
     let mut told = served.client.follow(follow).await.unwrap().into_inner();
     told.message().await.unwrap().expect("the present reading");
@@ -210,7 +184,7 @@ async fn a_client_that_follows_a_target_does_not_keep_the_server_from_ending() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_of_0_0_5_and_one_of_the_new_interface_are_told_of_the_same_run_of_the_same_machine() {
-    let mut served = served("both_interfaces").await;
+    let mut served = served().await;
     let description = served.client.describe(DescribeRequest {}).await.unwrap().into_inner();
     let request = HelloRequest { api_semver: api_version().to_owned(), ..HelloRequest::default() };
     let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
@@ -222,7 +196,7 @@ async fn a_client_of_0_0_5_and_one_of_the_new_interface_are_told_of_the_same_run
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_of_another_version_than_0_0_5_is_told_it_is_incompatible_and_with_what() {
-    let mut served = served("another_version").await;
+    let mut served = served().await;
     let request = HelloRequest { api_semver: "0.0.4".to_owned(), ..HelloRequest::default() };
     let hello = served.client_of_0_0_5.hello(request).await.unwrap().into_inner();
     assert!(!hello.compatible);
@@ -232,7 +206,6 @@ async fn a_client_of_another_version_than_0_0_5_is_told_it_is_incompatible_and_w
 
 #[test]
 fn a_server_that_is_given_neither_a_ring_nor_a_check_does_not_start() {
-    let file = written("no_ring", &machine_file());
-    let status = Command::new(SERVER).arg(file).stderr(Stdio::null()).status().unwrap();
+    let status = Command::new(SERVER).arg(MACHINE_FILE).stderr(Stdio::null()).status().unwrap();
     assert!(!status.success());
 }

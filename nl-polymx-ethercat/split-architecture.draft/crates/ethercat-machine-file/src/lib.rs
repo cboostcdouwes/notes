@@ -16,10 +16,8 @@
 //! [`FunctionBlockTypes`] lists the types a file may name. A block is still code; the file says
 //! which type, under what name, on which signals.
 //!
-//! An `[abstraction.<name>]` table is the machine's own: the keys of one of the abstractions its
-//! crate makes of its targets for the front end. Only the machine's code reads it
-//! ([`Machine::abstraction`]), and it names the abstractions it has
-//! ([`Machine::abstractions_other_than`]).
+//! A `[combined_axis.<name>]` table makes several axes one for clients ([`CombinedAxis`]). It is
+//! made above the port, by the front end; nothing of it is in the [`Config`].
 //!
 //! What is the machine's and not the computer's beside that: `[realtime]`, the sizes of the
 //! realtime part's queues and when control of the machine is lost, and `[clients]`, how long
@@ -71,17 +69,16 @@ pub struct Machine {
     pub signals: Vec<Signal>,
     /// The file's `[function.<name>]` tables, in file order.
     pub functions: Vec<FunctionBlock>,
-    /// The file's `[abstraction.<name>]` tables as they are written, by name: each is read by
-    /// the machine's own code alone.
-    pub abstractions: IndexMap<String, toml::Table>,
+    /// The file's `[combined_axis.<name>]` tables, in file order.
+    pub combined_axes: Vec<CombinedAxis>,
     /// The file's `[realtime]` table.
     pub realtime: StatedRealtime,
     /// The file's `[clients]` table.
     pub client_limits: StatedClientLimits,
 }
 
-/// The file as it is written. The tables of the devices, the signals and the function blocks are
-/// read one by one, so that a problem in one hides none of another.
+/// The file as it is written. The tables of the devices, the signals, the function blocks and the
+/// combined axes are read one by one, so that a problem in one hides none of another.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -96,7 +93,7 @@ struct File {
     #[serde(default)]
     function: IndexMap<String, toml::Table>,
     #[serde(default)]
-    abstraction: IndexMap<String, toml::Table>,
+    combined_axis: IndexMap<String, toml::Table>,
     #[serde(default)]
     realtime: StatedRealtime,
     #[serde(default)]
@@ -113,6 +110,21 @@ pub struct FunctionBlock {
     /// The rest of the table: the type's keys.
     #[serde(flatten)]
     pub keys: toml::Table,
+}
+
+/// One `[combined_axis.<name>]` table: several axes that clients command as one, each of which
+/// stays a signal they command on its own.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CombinedAxis {
+    #[serde(skip)]
+    pub name: String,
+    /// The group a front end shows it in, with its axes, where they have none of their own.
+    pub group: Option<String>,
+    /// `axes = { Light1 = 0, Light2 = 2000 }`: each axis with where it stands when the combined
+    /// axis stands at 0, in the unit the axes share. A move sends each as much further. The
+    /// position that is read comes from the first.
+    pub axes: IndexMap<String, f64>,
 }
 
 /// What the file states of the realtime part, `None` where it states nothing: the sizes of its
@@ -545,6 +557,12 @@ impl Machine {
             functions.extend(block.map(|block| FunctionBlock { name, ..block }));
         }
 
+        let mut combined_axes = Vec::new();
+        for (name, table) in file.combined_axis {
+            let combined = read_named::<CombinedAxis>(&format!("combined axis {name}"), &table, &mut errors);
+            combined_axes.extend(combined.map(|combined| CombinedAxis { name, ..combined }));
+        }
+
         if !errors.is_empty() {
             return Err(LoadError(errors));
         }
@@ -555,7 +573,7 @@ impl Machine {
             devices,
             signals,
             functions,
-            abstractions: file.abstraction,
+            combined_axes,
             realtime: file.realtime,
             client_limits: file.clients,
         })
@@ -580,23 +598,6 @@ impl Machine {
             Some((signal.name.clone(), group))
         });
         grouped.collect()
-    }
-
-    /// The keys the file states for the machine's abstraction `name`, read into `K`: a `K` that
-    /// refuses unknown fields makes a misspelt key a problem. `K`'s default where the file has
-    /// no table of that name.
-    pub fn abstraction<K: DeserializeOwned + Default>(&self, name: &str) -> Result<K, String> {
-        match self.abstractions.get(name) {
-            Some(keys) => read(keys).map_err(|problem| format!("abstraction {name}: {problem}")),
-            None => Ok(K::default()),
-        }
-    }
-
-    /// The names of the file's `[abstraction.<name>]` tables that are none of `the_machines`:
-    /// tables no code reads, which a machine reports as a problem of its file.
-    pub fn abstractions_other_than(&self, the_machines: &[&str]) -> Vec<&str> {
-        let names = self.abstractions.keys().map(String::as_str);
-        names.filter(|name| !the_machines.contains(name)).collect()
     }
 
     /// The group each device's targets are shown in, for the devices the file gives one: a

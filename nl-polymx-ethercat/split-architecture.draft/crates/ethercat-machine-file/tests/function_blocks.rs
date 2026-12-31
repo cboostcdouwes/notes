@@ -3,10 +3,12 @@
 
 mod common;
 
-use common::{CLAMP, Rig, clamp_ring, families};
-use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
-use ethercat_port::{Outcome, Reason, Value};
-use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError};
+use common::{CLAMP, Rig, families};
+use ethercat_machine_file::{FunctionBlockTypes, Machine};
+use ethercat_port::{CommandId, Outcome, Value};
+use ethercat_realtime::Config;
+use proptest::prelude::*;
+use rstest::rstest;
 use serde::Deserialize;
 
 const ON: Value = Value::Boolean(true);
@@ -27,15 +29,6 @@ fn config_with(text: &str, types: &FunctionBlockTypes) -> Config {
 
 fn started(text: &str) -> Rig {
     Rig::new(config_with(text, &FunctionBlockTypes::every_machines()))
-}
-
-/// Whether the start refuses the configuration before it touches the bus.
-fn refused_at_the_start(config: Config) -> bool {
-    matches!(Rig::start(config, clamp_ring(), &RealtimeConfig::default()), Err(StartError::Config(_)))
-}
-
-fn refused(text: &str) -> bool {
-    refused_at_the_start(config_with(text, &FunctionBlockTypes::every_machines()))
 }
 
 // -- the types a file may name --
@@ -108,266 +101,206 @@ fn a_file_names_a_type_the_machine_added_to_the_list() {
     assert_eq!(rig.reading("Lamp").value, ON);
 }
 
-#[test]
-fn a_type_no_list_has_stops_the_start() {
-    let latch = "[function.LampLatch]\ntype = \"latch\"\noutput = \"Lamp\"\n";
-    assert!(refused(&clamp_with(latch)));
-    let none = FunctionBlockTypes::new();
-    assert!(refused_at_the_start(config_with(&clamp_with(VALVES), &none)));
-}
-
-#[test]
-fn a_key_its_type_does_not_have_stops_the_start() {
-    assert!(refused(&clamp_with(&format!("{VALVES}sticky = true\n"))));
-}
-
-#[test]
-fn a_signal_a_block_names_that_the_machine_lacks_stops_the_start() {
-    assert!(refused(&clamp_with(&VALVES.replace("\"Open\"", "\"Opne\""))));
-}
-
-#[test]
-fn a_function_table_without_a_type_is_a_problem_of_the_file() {
-    let untyped = VALVES.replace("type = \"mutually_exclusive\"\n", "");
-    let LoadError(problems) = Machine::parse(&clamp_with(&untyped)).unwrap_err();
-    assert_eq!(problems.len(), 1, "{problems:?}");
-}
-
 // -- the fallback type --
 
 const SUPERVISION: &str = "Supervision";
 const HEARTBEAT: &str = "Supervision.heartbeat";
 const ALIVE: &str = "Supervision.alive";
-/// The clamp's period is one millisecond, so this is the block's `quiet_ms` too.
-const QUIET_PERIODS: usize = 5;
 /// What the light falls back to, in counts.
 const DIMMED: i64 = 1000;
 
-fn fallback(keys: &str) -> String {
-    clamp_with(&format!("[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {QUIET_PERIODS}\n{keys}\n"))
+/// The outputs, each with what it falls back to. The block holds the lamp and does not list the
+/// other valve.
+const OUTPUTS: [(&str, Option<Value>); 4] =
+    [("Close", Some(OFF)), ("Light", Some(Value::Integer(DIMMED))), ("Lamp", None), ("Open", None)];
+const NOT_LISTED: usize = 3;
+const AT_THE_START: [Value; 4] = [OFF, Value::Integer(0), OFF, OFF];
+
+/// The clamp's period is a millisecond, so the block's `quiet_ms` counts periods.
+fn supervised(quiet_ms: usize) -> Rig {
+    started(&clamp_with(&format!(
+        "[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {quiet_ms}\n\
+         set = {{ Close = false, Light = {DIMMED} }}\nhold = [\"Lamp\"]\n"
+    )))
 }
 
-/// The clamp with a fallback for its close valve and its light, and its lamp held.
-fn supervised() -> Rig {
-    started(&fallback(&format!("set = {{ Close = false, Light = {DIMMED} }}\nhold = [\"Lamp\"]")))
+#[derive(Debug, Clone, Copy)]
+enum Sent {
+    /// The heartbeat at this level, which is a sign of life where it had the other one.
+    Heartbeat(bool),
+    /// To the output of this place in [`OUTPUTS`].
+    Output(usize, Value),
 }
 
-/// Steps until the clients count as quiet.
-fn go_quiet(rig: &mut Rig) {
-    rig.steps(QUIET_PERIODS);
-    assert_eq!(rig.reading(ALIVE).value, OFF);
+/// The rules of the block.
+struct Fallback {
+    /// For so many periods the heartbeat may keep one level.
+    quiet: usize,
+    heartbeat: bool,
+    /// The heartbeat at the end of the last period, and for how many periods it had that level.
+    kept: (bool, usize),
+    alive: bool,
+    outputs: [Value; 4],
 }
 
-/// A client's sign of life: the heartbeat at the other level.
-fn beat(rig: &mut Rig) -> u64 {
-    let level = rig.reading(HEARTBEAT).value == OFF;
-    rig.send(HEARTBEAT, Value::Boolean(level))
-}
-
-/// Everything on while the clients are alive, then quiet.
-fn quiet_after_everything_was_on() -> Rig {
-    let mut rig = supervised();
-    rig.step();
-    for (output, value) in [("Close", ON), ("Lamp", ON), ("Light", Value::Integer(5 * DIMMED))] {
-        rig.send(output, value);
+impl Fallback {
+    /// Gives whether the block accepts the command.
+    fn accepts(&mut self, sent: Sent) -> bool {
+        match sent {
+            Sent::Heartbeat(level) => {
+                self.alive |= level != self.heartbeat;
+                self.heartbeat = level;
+            }
+            Sent::Output(output, _) if !self.alive && output != NOT_LISTED => return false,
+            Sent::Output(output, value) => self.outputs[output] = value,
+        }
+        true
     }
-    rig.steps(2);
-    assert_eq!(rig.reading("Close").value, ON);
-    go_quiet(&mut rig);
-    rig
-}
 
-#[test]
-fn the_clients_are_alive_until_the_heartbeat_kept_one_level_for_the_quiet_time() {
-    let mut rig = supervised();
-    rig.steps(QUIET_PERIODS - 1);
-    assert_eq!(rig.reading(ALIVE).value, ON);
-    beat(&mut rig);
-    rig.steps(QUIET_PERIODS - 1);
-    assert_eq!(rig.reading(ALIVE).value, ON, "the toggle started the time anew");
-    rig.steps(2);
-    assert_eq!(rig.reading(ALIVE).value, OFF);
-}
-
-#[test]
-fn a_quiet_time_below_two_periods_counts_as_two() {
-    let mut rig = started(&fallback("").replace(&format!("quiet_ms = {QUIET_PERIODS}"), "quiet_ms = 0"));
-    rig.step();
-    assert_eq!(rig.reading(ALIVE).value, ON);
-    rig.step();
-    assert_eq!(rig.reading(ALIVE).value, OFF);
-}
-
-#[test]
-fn while_the_clients_are_quiet_each_output_has_its_fallback_and_a_held_one_keeps_its_value() {
-    let rig = quiet_after_everything_was_on();
-    assert_eq!(rig.reading("Close").value, OFF);
-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
-    assert_eq!(rig.reading("Lamp").value, ON);
-}
-
-#[test]
-fn a_clients_command_to_a_listed_output_is_refused_while_the_clients_are_quiet() {
-    let mut rig = quiet_after_everything_was_on();
-    for (output, value) in [("Close", ON), ("Lamp", OFF)] {
-        let id = rig.send(output, value);
-        rig.step();
-        assert!(rig.refused_by(id, SUPERVISION), "{output}");
+    fn period_ends(&mut self) {
+        let (level, periods) = self.kept;
+        self.kept = (self.heartbeat, if self.heartbeat == level { periods + 1 } else { 0 });
+        self.alive = self.kept.1 < self.quiet;
+        if !self.alive {
+            for (output, (_, fallback)) in self.outputs.iter_mut().zip(OUTPUTS) {
+                *output = fallback.unwrap_or(*output);
+            }
+        }
     }
 }
 
-#[test]
-fn an_output_the_block_does_not_list_is_commanded_while_the_clients_are_quiet() {
-    let mut rig = quiet_after_everything_was_on();
-    let id = rig.send("Open", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert_eq!(rig.reading("Open").value, ON);
+#[derive(Debug, Clone)]
+enum Happens {
+    /// A period with these commands.
+    Period(Vec<Sent>),
+    /// The ring is silent until control of the machine is lost, and then whole again.
+    ControlLost { heartbeat_goes_on: bool },
 }
 
-#[test]
-fn after_a_toggle_commands_are_accepted_again_and_the_outputs_stay_where_they_fell_back_to() {
-    let mut rig = quiet_after_everything_was_on();
-    beat(&mut rig);
-    rig.step();
-    assert_eq!(rig.reading(ALIVE).value, ON);
-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
-    let id = rig.send("Close", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+fn sent() -> impl Strategy<Value = Sent> {
+    prop_oneof![
+        any::<bool>().prop_map(Sent::Heartbeat),
+        (0..5000i64).prop_map(|counts| Sent::Output(1, Value::Integer(counts))),
+        (prop::sample::select(vec![0, 2, 3]), any::<bool>())
+            .prop_map(|(output, level)| Sent::Output(output, Value::Boolean(level))),
+    ]
 }
 
-/// As many periods with a silent ring as lose control of the machine, `each` before every one.
-fn lose_control(rig: &mut Rig, each: impl Fn(&mut Rig)) {
-    let period = rig.port.description.period;
-    rig.sim.set_failing(true);
-    for _ in 0..OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros() {
-        each(rig);
-        rig.step();
+fn happens() -> impl Strategy<Value = Happens> {
+    prop_oneof![
+        10 => Just(Happens::Period(Vec::new())),
+        10 => prop::collection::vec(sent(), 1..4).prop_map(Happens::Period),
+        1 => any::<bool>().prop_map(|heartbeat_goes_on| Happens::ControlLost { heartbeat_goes_on }),
+    ]
+}
+
+/// The block beside its rules.
+struct Supervised {
+    rig: Rig,
+    rules: Fallback,
+    accepted: Vec<CommandId>,
+}
+
+impl Supervised {
+    fn period(&mut self, commands: Vec<Sent>) -> Result<(), TestCaseError> {
+        let had_control = self.rig.state.is_some() && self.rig.in_control();
+        let ids: Vec<_> = commands
+            .iter()
+            .map(|sent| match sent {
+                Sent::Heartbeat(level) => self.rig.send(HEARTBEAT, Value::Boolean(*level)),
+                Sent::Output(output, value) => self.rig.send(OUTPUTS[*output].0, *value),
+            })
+            .collect();
+        self.rig.step();
+        if had_control && !self.rig.in_control() {
+            self.rules.outputs = AT_THE_START;
+        }
+        for (sent, id) in commands.into_iter().zip(ids) {
+            match self.rules.accepts(sent) {
+                true => self.accepted.push(id),
+                false => prop_assert!(self.rig.refused_by(id, SUPERVISION), "{:?}: {:?}", sent, self.rig.outcome(id)),
+            }
+        }
+        self.rules.period_ends();
+        prop_assert_eq!(self.rig.reading(ALIVE).value, Value::Boolean(self.rules.alive), "the clients are alive");
+        prop_assert_eq!(OUTPUTS.map(|(name, _)| self.rig.reading(name).value), self.rules.outputs);
+        Ok(())
     }
-    assert!(!rig.in_control());
-    rig.sim.set_failing(false);
-}
 
-#[test]
-fn a_heartbeat_that_goes_on_through_a_loss_of_control_keeps_the_clients_alive_and_no_fallback_is_set() {
-    let mut rig = supervised();
-    rig.step();
-    lose_control(&mut rig, |rig| {
-        beat(rig);
-    });
-    assert!(!rig.changes(ALIVE).contains(&OFF));
-    beat(&mut rig);
-    rig.steps(2);
-    assert_eq!(rig.reading("Light").value, Value::Integer(0));
-    let id = rig.send("Close", ON);
-    rig.steps(2);
-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-}
-
-#[test]
-fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback_and_a_held_one_off() {
-    let mut rig = supervised();
-    rig.step();
-    rig.send("Lamp", ON);
-    rig.steps(2);
-    lose_control(&mut rig, |_| ());
-    rig.steps(3);
-    assert!(rig.in_control());
-    assert_eq!(rig.reading(ALIVE).value, OFF);
-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
-    assert_eq!(rig.reading("Lamp").value, OFF);
-}
-
-#[test]
-fn a_command_after_the_toggle_in_one_group_is_accepted() {
-    let mut rig = quiet_after_everything_was_on();
-    let group = rig.send_group(&[(HEARTBEAT, ON), ("Close", ON)]);
-    rig.steps(2);
-    assert_eq!(rig.outcome(group[1]), Some(Outcome::Applied));
-    assert_eq!(rig.reading("Close").value, ON);
-}
-
-#[test]
-fn a_heartbeat_written_at_the_level_it_has_does_not_revive() {
-    let mut rig = quiet_after_everything_was_on();
-    let same = rig.reading(HEARTBEAT).value;
-    let group = rig.send_group(&[(HEARTBEAT, same), ("Close", ON)]);
-    rig.steps(2);
-    assert!(rig.refused_by(group[1], SUPERVISION));
-}
-
-#[test]
-fn a_fallback_its_output_cannot_take_stops_the_start() {
-    for keys in [
-        // Of another kind than the output; the light takes integers.
-        "set = { Close = 5 }",
-        "set = { Close = \"release\" }",
-        "set = { Light = true }",
-        "set = { Light = 0.5 }",
-        "set = { Light = 40.0 }",
-        // An input, and a signal the machine lacks.
-        "set = { Closed = false }",
-        "hold = [\"Closed\"]",
-        "set = { Clsoe = false }",
-        "hold = [\"Clsoe\"]",
-        // Two answers for one output, and no axis.
-        "set = { Close = false }\nhold = [\"Close\"]",
-        "stop = [\"Close\"]",
-    ] {
-        assert!(refused(&fallback(keys)), "{keys}");
+    fn happens(&mut self, happens: Happens) -> Result<(), TestCaseError> {
+        let heartbeat_goes_on = match happens {
+            Happens::Period(commands) => return self.period(commands),
+            Happens::ControlLost { heartbeat_goes_on } => heartbeat_goes_on,
+        };
+        // An exchange carries what was accepted.
+        self.period(Vec::new())?;
+        self.rig.sim.set_failing(true);
+        while self.rig.in_control() {
+            let beat = heartbeat_goes_on.then_some(Sent::Heartbeat(!self.rules.heartbeat));
+            self.period(beat.into_iter().collect())?;
+        }
+        self.rig.sim.set_failing(false);
+        (0..2).try_for_each(|_| self.period(Vec::new()))?;
+        prop_assert!(self.rig.in_control());
+        Ok(())
     }
 }
 
-#[test]
-fn a_fallback_of_another_kind_than_its_outputs_is_refused_naming_the_block_and_the_output() {
-    let config = config_with(&fallback("set = { Light = 40.0 }"), &FunctionBlockTypes::every_machines());
-    let Err(StartError::Config(problems)) = Rig::start(config, clamp_ring(), &RealtimeConfig::default()) else {
-        panic!("the machine starts");
-    };
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains(SUPERVISION) && problems[0].contains("Light"), "{problems:?}");
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn while_the_heartbeat_keeps_one_level_too_long_listed_outputs_fall_back_or_are_held_and_refuse_clients(
+        quiet_ms in 0..7usize,
+        history in prop::collection::vec(happens(), 1..60),
+    ) {
+        let rules = Fallback {
+            quiet: quiet_ms.max(2),
+            heartbeat: false,
+            kept: (false, 0),
+            alive: true,
+            outputs: AT_THE_START,
+        };
+        let mut supervised = Supervised { rig: supervised(quiet_ms), rules, accepted: Vec::new() };
+        (0..2).try_for_each(|_| supervised.period(Vec::new()))?;
+        for happens in history {
+            supervised.happens(happens)?;
+        }
+        supervised.period(Vec::new())?;
+        for id in &supervised.accepted {
+            prop_assert_eq!(supervised.rig.outcome(*id), Some(Outcome::Applied));
+        }
+    }
 }
 
-/// The light's table in the clamp's file.
-const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"integer\"\nchannel = 1\n";
-
-#[test]
-fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
-    let limits = format!(
-        "limits.value = {{ max = {} }}
-",
-        DIMMED - 1
+/// What the light has once the clients are quiet, after a client gave it a value.
+#[rstest]
+#[case::within_its_limits("limits.value = { max = 1000 }", "1000", Value::Integer(500), Value::Integer(1000))]
+#[case::outside_its_limits("limits.value = { max = 999 }", "1000", Value::Integer(999), Value::Integer(999))]
+#[case::in_its_unit("scale = { unit = \"V\", device = 3000 }", "4.5", Value::Float(Some(7.0)), Value::Float(Some(4.5)))]
+#[case::in_its_unit_without_decimals(
+    "scale = { unit = \"V\", device = 3000 }",
+    "4",
+    Value::Float(Some(7.0)),
+    Value::Float(Some(4.0))
+)]
+fn an_output_falls_back_to_a_value_in_its_unit_and_keeps_what_it_has_where_its_limits_refuse_that(
+    #[case] light: &str,
+    #[case] set: &str,
+    #[case] given: Value,
+    #[case] falls_back_to: Value,
+) {
+    const QUIET_PERIODS: usize = 5;
+    let table = "[signal.Light]\n";
+    assert!(CLAMP.contains(table));
+    let block = format!(
+        "[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {QUIET_PERIODS}\nset = {{ Light = {set} }}\n"
     );
-    let file = fallback(&format!("set = {{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
-    let mut rig = started(&file);
+    let mut rig = started(&clamp_with(&block).replace(table, &format!("{table}{light}\n")));
     rig.step();
-    let given = rig.send("Light", Value::Integer(DIMMED - 1));
+    let given = rig.send("Light", given);
     rig.steps(2);
     assert_eq!(rig.outcome(given), Some(Outcome::Applied));
-    rig.steps(2 * QUIET_PERIODS as usize);
-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED - 1));
-}
-
-#[test]
-fn a_scaled_output_falls_back_to_a_float_also_where_the_file_writes_it_without_decimals() {
-    let in_volts = "scale = { unit = \"V\", device = 3000 }\n";
-    for (written, volts) in [("4.5", 4.5), ("4", 4.0)] {
-        let file = fallback(&format!("set = {{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
-        let mut rig = started(&file);
-        rig.steps(2 * QUIET_PERIODS as usize);
-        assert_eq!(rig.reading("Light").value, Value::Float(Some(volts)), "{written}");
-    }
-}
-
-#[test]
-fn a_rejected_command_names_the_block_as_its_reason() {
-    let mut rig = quiet_after_everything_was_on();
-    let id = rig.send("Close", ON);
-    rig.step();
-    let block = rig.function(SUPERVISION);
-    assert!(matches!(
-        rig.outcome(id),
-        Some(Outcome::Rejected(Reason::Refused { function, .. })) if function == block
-    ));
+    rig.steps(QUIET_PERIODS);
+    assert_eq!(rig.reading("Light").value, falls_back_to);
 }

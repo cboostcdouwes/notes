@@ -3,29 +3,13 @@
 use ethercat_grpc::proto::DescribeRequest;
 use ethercat_grpc::proto::machine_client::MachineClient;
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_ethercat-stock-server");
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/example.toml");
 /// A machine with a device of every family.
 const POLYMX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../polymx-machine/first-step/machine.toml");
-
-/// PolyMX's file, with its abstraction or without.
-fn polymx(test: &str, with_its_abstraction: bool) -> PathBuf {
-    let mut file: toml::Table = std::fs::read_to_string(POLYMX).unwrap().parse().unwrap();
-    assert!(file.contains_key("abstraction"));
-    if !with_its_abstraction {
-        file.remove("abstraction");
-    }
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{test}.toml"));
-    std::fs::write(&path, file.to_string()).unwrap();
-    path
-}
-
-fn accepted(file: &Path) -> bool {
-    Command::new(SERVER).arg(file).arg("--check").stderr(Stdio::null()).status().unwrap().success()
-}
 
 /// Ends the server with the test.
 struct Running(Child);
@@ -55,27 +39,23 @@ async fn described(file: &Path) -> (Vec<String>, Vec<String>) {
     (description.targets.into_iter().map(|target| target.name).collect(), description.function_blocks)
 }
 
-/// The names in a file's table of signals or function blocks.
+/// The names in a file's table of signals, function blocks or combined axes.
 fn names(file: &Path, table: &str) -> Vec<String> {
     let file: toml::Table = std::fs::read_to_string(file).unwrap().parse().unwrap();
-    file[table].as_table().unwrap().keys().cloned().collect()
+    let named = file.get(table).and_then(toml::Value::as_table);
+    named.map(|named| named.keys().cloned().collect()).unwrap_or_default()
 }
 
 #[tokio::test]
-async fn a_machine_file_alone_makes_a_server_with_its_signals_and_function_blocks() {
-    for file in [PathBuf::from(EXAMPLE), polymx("every_family", false)] {
-        let (targets, function_blocks) = described(&file).await;
-        for signal in names(&file, "signal") {
-            assert!(targets.contains(&signal), "{signal}");
+async fn a_machine_file_alone_makes_a_server_with_its_signals_combined_axes_and_function_blocks() {
+    assert!(!names(Path::new(POLYMX), "combined_axis").is_empty());
+    for file in [EXAMPLE, POLYMX].map(Path::new) {
+        let (targets, function_blocks) = described(file).await;
+        for target in names(file, "signal").into_iter().chain(names(file, "combined_axis")) {
+            assert!(targets.contains(&target), "{target}");
         }
-        for block in names(&file, "function") {
+        for block in names(file, "function") {
             assert!(function_blocks.contains(&block), "{block}");
         }
     }
-}
-
-#[test]
-fn a_file_with_an_abstraction_is_refused() {
-    assert!(accepted(&polymx("no_abstraction", false)));
-    assert!(!accepted(&polymx("an_abstraction", true)));
 }

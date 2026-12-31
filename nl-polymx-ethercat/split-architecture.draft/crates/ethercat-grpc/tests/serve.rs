@@ -150,6 +150,23 @@ async fn an_extra_service_and_the_interface_answer_on_one_connection() {
 }
 
 #[tokio::test]
+async fn a_call_the_server_does_not_have_is_logged_with_its_client_and_does_not_fill_the_log() {
+    const CALLS: usize = 100;
+    let log = ReadLog::start();
+    let served = served();
+    // Without `an_extra_service` nobody serves these.
+    let mut missing = ServerReflectionV1AlphaClient::new(connected(&served).await);
+    for _ in 0..CALLS {
+        let nothing = tokio_stream::empty::<v1alpha::ServerReflectionRequest>();
+        assert_eq!(missing.server_reflection_info(nothing).await.unwrap_err().code(), Code::Unimplemented);
+    }
+    let lines: Vec<_> = log.lines().into_iter().filter(|line| line.field("call").is_some()).collect();
+    assert!(!lines.is_empty() && lines.len() < CALLS / 2, "{} lines", lines.len());
+    assert!(lines.iter().all(|line| line.field("client").is_some()));
+    end(served.cycle);
+}
+
+#[tokio::test]
 async fn a_client_without_the_proto_files_is_told_of_the_interface_and_of_an_extra_service() {
     let served = served_with(PERIOD, an_extra_service());
     assert_told_of(SERVICE_NAME, &served).await;

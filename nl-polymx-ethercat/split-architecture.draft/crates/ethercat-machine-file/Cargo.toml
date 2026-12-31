@@ -25,3 +25,4 @@ ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = 
 # The clock the tests' cycles are timed by.
 ethercat-testkit = { path = "../ethercat-testkit" }
 proptest.workspace = true
+rstest = { version = "0.29.1", default-features = false }

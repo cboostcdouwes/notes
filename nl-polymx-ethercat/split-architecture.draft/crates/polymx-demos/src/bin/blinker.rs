@@ -2,16 +2,13 @@
 //! switched on. It uses virtual signals only, so it runs on a ring without a single terminal,
 //! such as the bench of `config/bench.toml`.
 //!
-//! Type `Blink on` and `Blink off`. `Lamp` changes every `--half` cycles; the console prints
-//! each change with the cycles since the one before.
+//! A client sets `Blink`. `Lamp` changes every `--half` cycles.
 
-use ethercat_machine_file::Machine;
+use clap::Parser;
 use ethercat_realtime::Config;
-use polymx_demos::console::{self, Arguments, USAGE};
-use polymx_demos::families;
+use polymx_demos::serve;
 use std::error::Error;
 use std::num::NonZeroU64;
-use std::process::ExitCode;
 
 /// The function block's name.
 const BLINKER: &str = "Blinker";
@@ -19,7 +16,7 @@ const BLINKER: &str = "Blinker";
 const BLINK: &str = "Blink";
 /// The signal that blinks. Only the function block sets it.
 const LAMP: &str = "Lamp";
-/// Cycles `Lamp` stays at a level, where the command line gives none.
+/// Cycles `Lamp` stays at a level, where the command line gives no number.
 const HALF: NonZeroU64 = NonZeroU64::new(500).unwrap();
 
 /// Adds the blinker to the machine. `half` is how many cycles the lamp stays at a level.
@@ -39,26 +36,18 @@ fn blinker(config: &mut Config, half: NonZeroU64) {
     });
 }
 
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(problem) => {
-            eprintln!("{problem}\nusage: blinker {USAGE} [--half <cycles>]");
-            ExitCode::FAILURE
-        }
-    }
+#[derive(Parser)]
+struct Arguments {
+    #[command(flatten)]
+    server: ethercat_server::Arguments,
+    /// Cycles the lamp stays at a level.
+    #[arg(long, default_value_t = HALF)]
+    half: NonZeroU64,
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let arguments = Arguments::parse(&["--half"])?;
-    let half = match arguments.number("--half") {
-        Some(half) => NonZeroU64::new(half).ok_or("--half must be above 0")?,
-        None => HALF,
-    };
-    let machine = Machine::load(&arguments.machine)?;
-    let mut config = machine.config(&families());
-    blinker(&mut config, half);
-    console::run(&arguments, &machine, config, &[BLINK, LAMP], &[(BLINK, false)])
+fn main() -> Result<(), Box<dyn Error>> {
+    let arguments = Arguments::parse();
+    serve(&arguments.server, |config| blinker(config, arguments.half))
 }
 
 #[cfg(test)]

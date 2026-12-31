@@ -92,6 +92,7 @@ impl DeviceMailEnd {
     }
 
     pub fn answer(&mut self, transfer: &Transfer, read: Result<Vec<u8>, MailboxError>) {
+        let Transfer { position, index, sub, .. } = *transfer;
         let mut data = [0; SDO_BYTES];
         let result = match read {
             Ok(bytes) if bytes.len() > SDO_BYTES => Err(SdoError::TooLong),
@@ -99,14 +100,16 @@ impl DeviceMailEnd {
                 data[..bytes.len()].copy_from_slice(&bytes);
                 Ok(bytes.len() as u8)
             }
-            Err(MailboxError::Abort(code)) => Err(SdoError::Abort(code)),
-            Err(error) => {
-                tracing::warn!(
-                    position = transfer.position,
-                    "SDO {:#06X}:{:02X} for the device's driver: {error}",
-                    transfer.index,
-                    transfer.sub
+            Err(MailboxError::Abort(code)) => {
+                // Its driver is told, and may ask on purpose for what a device can lack.
+                tracing::debug!(
+                    position,
+                    "SDO {index:#06X}:{sub:02X} for the device's driver: refused with {code:#010X}"
                 );
+                Err(SdoError::Abort(code))
+            }
+            Err(error) => {
+                tracing::warn!(position, "SDO {index:#06X}:{sub:02X} for the device's driver: {error}");
                 Err(SdoError::Bus)
             }
         };

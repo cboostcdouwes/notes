@@ -3,14 +3,13 @@
 //! is the share of cycles it is on, so the cycle function switches the lamps in every cycle.
 //! The client switches the comet on and off. Everything else happens in the cycle.
 //!
-//! Type `Comet on` and `Comet off`. The head stays on a lamp for `--step` cycles.
+//! A client sets `Comet`. The head stays on a lamp for `--step` cycles.
 
-use ethercat_machine_file::Machine;
+use clap::Parser;
 use ethercat_realtime::Config;
-use polymx_demos::console::{self, Arguments, USAGE};
-use polymx_demos::families;
+use polymx_demos::serve;
 use std::error::Error;
-use std::process::ExitCode;
+use std::num::NonZeroU64;
 
 /// The function block's name, and the client-writable signal that switches the comet on.
 const COMET: &str = "Comet";
@@ -20,15 +19,11 @@ const LAMPS: [&str; 5] = ["Red", "Yellow", "Green", "StartButtonLight", "ResetBu
 const FRAME: u64 = 10;
 /// The level of the lamp the head is on, then of the lamps it left one and two steps ago.
 const LEVELS: [u64; 3] = [FRAME, 4, 1];
-/// Cycles the head stays on a lamp, where the command line gives none.
-const STEP: u64 = 100;
+/// Cycles the head stays on a lamp, where the command line gives no number.
+const STEP: NonZeroU64 = NonZeroU64::new(100).unwrap();
 
 /// Adds the comet to the machine. `step` is how many cycles the head stays on a lamp.
-fn comet(config: &mut Config, step: u64) {
-    if step == 0 {
-        config.problem("the comet's step must be above 0 cycles");
-        return;
-    }
+fn comet(config: &mut Config, step: NonZeroU64) {
     let lamps = LAMPS.map(|lamp| config.output(lamp));
     let on = config.virtual_signal(COMET, false).client_writable();
     // Cycles since the comet was switched on.
@@ -62,23 +57,18 @@ fn level(step: u64, lamp: usize) -> u64 {
     ago.map_or(0, |ago| LEVELS[ago])
 }
 
-fn main() -> ExitCode {
-    match run() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(problem) => {
-            eprintln!("{problem}\nusage: comet {USAGE} [--step <cycles>]");
-            ExitCode::FAILURE
-        }
-    }
+#[derive(Parser)]
+struct Arguments {
+    #[command(flatten)]
+    server: ethercat_server::Arguments,
+    /// Cycles the head stays on a lamp.
+    #[arg(long, default_value_t = STEP)]
+    step: NonZeroU64,
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
-    let arguments = Arguments::parse(&["--step"])?;
-    let machine = Machine::load(&arguments.machine)?;
-    let mut config = machine.config(&families());
-    comet(&mut config, arguments.number("--step").unwrap_or(STEP));
-    // The lamps go dark before the cycle stops.
-    console::run(&arguments, &machine, config, &[COMET], &[(COMET, false)])
+fn main() -> Result<(), Box<dyn Error>> {
+    let arguments = Arguments::parse();
+    serve(&arguments.server, |config| comet(config, arguments.step))
 }
 
 #[cfg(test)]
@@ -99,7 +89,7 @@ mod tests {
     const STEP: u64 = 2 * FRAME;
 
     fn comet() -> Rig {
-        let mut rig = rig(MACHINE, |config| super::comet(config, STEP));
+        let mut rig = rig(MACHINE, |config| super::comet(config, NonZeroU64::new(STEP).unwrap()));
         rig.step();
         rig
     }

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b98ba6be24c1cacaabc3ddc12e26c788b2b6d8de4398dd3065bdd27454b3c85b # shrinks to axes = [(0, 0, 113, 0), (-1, 0, 112, 0)], position = 1
+cc 1b4e5a7224ff1877ae4db2b3d4f2e13b53149bdeaff77a3ea5b560f65c974b16 # shrinks to axes = [(-19, 37, 0, 0), (0, 0, 55, 0)], position = 37

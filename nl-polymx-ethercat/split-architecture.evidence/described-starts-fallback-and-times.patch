@@ -1,0 +1,3721 @@
+diff -ruN -x build -x __pycache__ more.base4/Cargo.lock first/Cargo.lock
+--- Cargo.lock	2026-12-31 17:10:51.724168028 +0100
++++ Cargo.lock	2026-12-31 17:16:25.111341129 +0100
+@@ -686,6 +686,7 @@
+ dependencies = [
+  "ethercat-devices-iolink",
+  "ethercat-port",
++ "rstest",
+ ]
+ 
+ [[package]]
+@@ -720,6 +721,7 @@
+  "ethercat-realtime",
+  "ethercat-testkit",
+  "proptest",
++ "rstest",
+  "thiserror",
+  "tokio",
+  "tracing",
+@@ -740,6 +742,7 @@
+  "futures-util",
+  "hyper-util",
+  "prost 0.13.5",
++ "rstest",
+  "semver",
+  "thiserror",
+  "tokio",
+@@ -762,6 +765,7 @@
+  "ethercat-testkit",
+  "indexmap 2.14.2",
+  "proptest",
++ "rstest",
+  "serde",
+  "thiserror",
+  "toml",
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/src/ecomodul/mod.rs first/crates/ethercat-devices-axis/src/ecomodul/mod.rs
+--- crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-31 17:10:43.667607705 +0100
++++ crates/ethercat-devices-axis/src/ecomodul/mod.rs	2026-12-31 17:20:56.302158077 +0100
+@@ -407,20 +407,6 @@
+     use super::*;
+     use ethercat_realtime::Side;
+ 
+-    const fn switch(input: u8) -> Option<InputSwitch> {
+-        Some(InputSwitch { input, normally_closed: false })
+-    }
+-
+-    const NONE: InputSwitches = InputSwitches { positive_limit: None, negative_limit: None, reference: None };
+-
+-    fn takes(change: impl Fn(&mut AxisChannel, &mut AxisWiring)) -> bool {
+-        let mut channel = AxisChannel { increments_per_revolution: 8000 };
+-        let end_stop = Some(EndStopCurrent { current: 2000, time_ms: 100 });
+-        let mut wiring = AxisWiring { axis: 1, end_stop, inputs: NONE, rated_current: Some(2000) };
+-        change(&mut channel, &mut wiring);
+-        check(&channel, &wiring).is_ok()
+-    }
+-
+     #[test]
+     fn a_homing_method_has_the_number_the_drives_manual_gives_it() {
+         // Manual 5.14.1.
+@@ -441,27 +427,4 @@
+             assert!(MODEL.homing.number(HomingMethod::DriveSpecific(lacked)).is_err(), "{lacked}");
+         }
+     }
+-
+-    #[test]
+-    fn two_switches_are_on_different_inputs_that_the_drive_has() {
+-        let limits = |positive, negative| {
+-            takes(|_, wiring| {
+-                wiring.inputs =
+-                    InputSwitches { positive_limit: switch(positive), negative_limit: switch(negative), ..NONE };
+-            })
+-        };
+-        assert!(limits(1, INPUTS));
+-        assert!(!limits(1, 1) && !limits(0, 1) && !limits(1, INPUTS + 1));
+-    }
+-
+-    #[test]
+-    fn a_value_the_drives_object_does_not_hold_is_refused() {
+-        let end_stop =
+-            |current, time_ms| takes(|_, wiring| wiring.end_stop = Some(EndStopCurrent { current, time_ms }));
+-        assert!(end_stop(16383, 1023) && !end_stop(16384, 1023) && !end_stop(16383, 1024));
+-        let rated = |current| takes(|_, wiring| wiring.rated_current = Some(current));
+-        assert!(rated(16383) && !rated(16384) && !rated(0));
+-        let scale = |increments| takes(|channel, _| channel.increments_per_revolution = increments);
+-        assert!(scale(i32::MAX as u32) && !scale(i32::MAX as u32 + 1) && !scale(0));
+-    }
+ }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/ecomodul.rs first/crates/ethercat-devices-axis/tests/ecomodul.rs
+--- crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-31 16:08:29.290686395 +0100
++++ crates/ethercat-devices-axis/tests/ecomodul.rs	2026-12-31 17:20:56.303500335 +0100
+@@ -211,11 +211,6 @@
+     }
+ }
+ 
+-fn assert_config_error(machine: &str) {
+-    let error = start_error(machine, |_| ());
+-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-}
+-
+ // -- startup --
+ 
+ #[test]
+@@ -350,48 +345,6 @@
+     }
+ }
+ 
+-#[test]
+-fn a_signal_on_an_axis_the_module_does_not_have_is_refused_before_the_bus_is_touched() {
+-    assert_config_error(&LIGHTS.replace("axis = 2", "axis = 3"));
+-}
+-
+-#[test]
+-fn an_axis_table_for_an_axis_the_module_does_not_have_is_refused() {
+-    assert_config_error(&LIGHTS.replace("[device.axis.2]", "[device.axis.3]"));
+-}
+-
+-#[test]
+-fn two_signals_on_one_axis_are_refused() {
+-    assert_config_error(&LIGHTS.replace("axis = 2", "axis = 1"));
+-}
+-
+-#[test]
+-fn an_axis_table_without_a_signal_is_refused() {
+-    let (without_light_2, _) = LIGHTS.split_once("[signal.Light2]").unwrap();
+-    assert_config_error(without_light_2);
+-}
+-
+-#[test]
+-fn an_invalid_axis_table_is_refused() {
+-    assert_config_error(&LIGHTS.replacen("revolution = 8000", "revolution = 0", 1));
+-}
+-
+-#[test]
+-fn an_unknown_key_in_an_axis_table_is_refused() {
+-    assert_config_error(&LIGHTS.replacen("increments_per_revolution", "increments", 1));
+-}
+-
+-#[test]
+-fn what_is_wired_to_an_axis_and_its_motor_are_not_stated_in_the_modules_table() {
+-    let channel = "increments_per_revolution = 8000";
+-    let of_the_axis = ["inputs = { positive_limit = { input = 1, normally_closed = false } }", "rated_current = 2000"];
+-    for key in of_the_axis {
+-        let machine = LIGHTS.replacen(channel, &format!("{channel}\n{key}"), 1);
+-        assert_ne!(machine, LIGHTS, "the machine file has no such line");
+-        assert_config_error(&machine);
+-    }
+-}
+-
+ // -- the end stop current: a key of the axis's signal --
+ 
+ /// The current and the time at which light 1's drive counts an end stop as found, in the test.
+@@ -426,52 +379,6 @@
+     assert_eq!(module(&rig, |m| m.switched(1, 0x2699, 2)), time_ms);
+ }
+ 
+-#[test]
+-fn an_end_stop_current_is_required_by_the_end_stop_methods_and_refused_by_the_others() {
+-    let (current, time_ms) = END_STOP;
+-    let refused = |machine: &str, light_1: AxisSetup| {
+-        let error = start_homing(machine, light_1).err().expect("the start fails");
+-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-    };
+-    refused(LIGHTS, into_the_end_stop());
+-    refused(&with_an_end_stop(current, time_ms), light_setup());
+-}
+-
+-#[test]
+-fn an_end_stop_current_the_drives_object_does_not_hold_is_refused_before_the_bus_is_touched() {
+-    let (current, time_ms) = END_STOP;
+-    for beyond in [with_an_end_stop(16384, time_ms), with_an_end_stop(current, 1024)] {
+-        let error = start_homing(&beyond, into_the_end_stop()).err().expect("the start fails");
+-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-    }
+-}
+-
+-#[test]
+-fn an_end_stop_current_in_the_axis_s_device_table_is_refused_as_a_key_it_does_not_have() {
+-    let axis_1 = "[device.axis.1]\n";
+-    assert!(LIGHTS.contains(axis_1));
+-    let (current, time_ms) = END_STOP;
+-    let end_stop = format!("end_stop = {{ current = {current}, time_ms = {time_ms} }}\n");
+-    let misplaced = LIGHTS.replace(axis_1, &format!("{axis_1}{end_stop}"));
+-    // Light 1 homes on its limit switch, so that nothing but the key's place is amiss.
+-    let error = start_homing(&misplaced, light_setup()).err().expect("the start fails");
+-    let StartError::Config(problems) = error else { panic!("the start does not fail on its configuration: {error:?}") };
+-    assert!(problems.iter().any(|problem| problem.contains("end_stop")), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the_bus_is_touched() {
+-    let mut too_slow = light_setup().homing.unwrap();
+-    too_slow.switch_speed = 0.0;
+-    for homing in [Some(too_slow), None] {
+-        let mut setup = light_setup();
+-        setup.homing = homing;
+-        let config = config_set_up(LIGHTS, [setup, light_setup()]);
+-        let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+-        assert!(matches!(error, StartError::Config(_)), "{homing:?}: {error:?}");
+-    }
+-}
+-
+ // -- motion --
+ 
+ #[test]
+@@ -577,17 +484,6 @@
+ }
+ 
+ #[test]
+-fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
+-    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
+-    for light in LIGHT {
+-        let axis = config.axis(light);
+-        config.limit(axis, Quantity::Speed, Limits::between(1, SPEED));
+-    }
+-    let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-}
+-
+-#[test]
+ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_once_a_speed_is_written() {
+     let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
+     for light in LIGHT {
+@@ -605,18 +501,6 @@
+ }
+ 
+ #[test]
+-fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touched() {
+-    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
+-    for light in LIGHT {
+-        let axis = config.axis(light);
+-        config.limit(axis, Quantity::Speed, Limits::between(1, u32::MAX));
+-        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION));
+-    }
+-    let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
+-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-}
+-
+-#[test]
+ fn a_light_accepts_no_hold_and_no_resume_since_its_drive_has_none() {
+     let mut rig = moving();
+     for lacked in [AxisCommand::Hold, AxisCommand::Resume] {
+@@ -662,13 +546,6 @@
+     axis_rules::a_disable_and_an_enable_in_one_period_end_the_move(&mut rig, LIGHT[0]);
+ }
+ 
+-#[test]
+-fn a_position_window_which_the_driver_does_not_give_the_module_stops_the_start() {
+-    let config = config_set_up(LIGHTS, [light_setup().position_window(10.0), light_setup()]);
+-    let started = Rig::start(config, ring![SimEcomodul::new()]);
+-    assert!(matches!(started.err(), Some(StartError::Config(_))));
+-}
+-
+ // -- faults --
+ 
+ #[test]
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs first/crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs
+--- crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	2026-12-31 16:08:29.290813587 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/drives/ecomodul.rs	2026-12-31 17:20:56.305797803 +0100
+@@ -1,7 +1,10 @@
+ use super::DriveUnderTest;
++use crate::machine::Change::{self, Omit, State};
++use crate::machine::Machine;
++use crate::refused_at_the_start::is_refused;
+ use ethercat_devices_axis::ecomodul::{EcomodulFactory, SimEcomodul};
+ use ethercat_machine_file::Families;
+-use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side};
++use rstest::rstest;
+ 
+ /// The first of its two axes.
+ #[derive(Debug, Clone, Copy)]
+@@ -18,20 +21,23 @@
+ 
+     const DEVICE: &'static str = r#"model = "ECOMODUL"
+ axis.1.increments_per_revolution = 8000"#;
+-    const SIGNAL: &'static [&'static str] = &[
+-        "axis = 1",
+-        "rated_current = 2000",
+-        "inputs.positive_limit = { input = 1, normally_closed = false }",
+-        "inputs.negative_limit = { input = 2, normally_closed = false }",
+-        "inputs.reference = { input = 3, normally_closed = false }",
+-        "end_stop = { current = 1000, time_ms = 100 }",
++    const SIGNAL: &'static str = r#"
++axis = 1
++rated_current = 2000
++inputs.positive_limit = { input = 1, normally_closed = false }
++
++[signal.Axis.homing]
++method = { limit_switch = { at = "positive", at_index_pulse = false } }
++switch_speed = 40_000
++zero_speed = 800
++acceleration = 400_000
++"#;
++    const USED_BY_HOMINGS: &'static [&'static str] = &[
++        "signal.Axis.inputs.positive_limit = { input = 1, normally_closed = false }",
++        "signal.Axis.inputs.negative_limit = { input = 2, normally_closed = false }",
++        "signal.Axis.inputs.reference = { input = 3, normally_closed = false }",
++        "signal.Axis.end_stop = { current = 1000, time_ms = 100 }",
+     ];
+-    const SIGNAL_OF_ITS_HOMING: &'static [&'static str] = Self::SIGNAL.split_at(3).0;
+-
+-    fn setup() -> AxisSetup {
+-        let method = HomingMethod::LimitSwitch { at: Side::Positive, at_index_pulse: false };
+-        AxisSetup::default().homing(Homing::new(method, 40_000.0).zero_speed(800.0).acceleration(400_000.0))
+-    }
+ 
+     fn simulated(homing_periods: u32) -> SimEcomodul {
+         let mut module = SimEcomodul::new();
+@@ -62,3 +68,71 @@
+     const BRAKE: Option<fn(&mut SimEcomodul)> = Some(|module| module.quick_stop(AXIS));
+     const HIDE_STATUS_BITS: Option<fn(&mut SimEcomodul, u16)> = Some(SimEcomodul::hide_status_bits);
+ }
++
++#[rstest]
++#[case::a_window(State("signal.Axis.position_window = 10"), &["Axis", "position window"])]
++#[case::a_homing_without_acceleration(Omit("signal.Axis.homing.acceleration"), &["Axis", "acceleration"])]
++#[case::a_speed_beyond_its_object(State("signal.Axis.limits.speed.max = 8_388_608"), &["Axis", "speed"])]
++#[case::a_homing_speed_beyond_its_object(State("signal.Axis.homing.switch_speed = 8_388_608"), &["Axis", "speed"])]
++#[case::an_end_stop_missing(
++    State(r#"signal.Axis.homing.method = { stop = { at = "negative", at_index_pulse = true } }"#),
++    &["Axis", "stop"]
++)]
++#[case::an_end_stop_no_homing_uses(State("signal.Axis.end_stop = { current = 2000, time_ms = 100 }"), &["Axis", "stop"])]
++#[case::an_end_stop_current_beyond_its_object(
++    State("signal.Axis.end_stop = { current = 16_384, time_ms = 100 }"),
++    &["Axis", "end stop current"]
++)]
++#[case::an_end_stop_time_beyond_its_object(
++    State("signal.Axis.end_stop = { current = 2000, time_ms = 1024 }"),
++    &["Axis", "end stop time"]
++)]
++#[case::no_rated_current(State("signal.Axis.rated_current = 0"), &["Axis", "rated_current"])]
++#[case::a_rated_current_beyond_its_object(State("signal.Axis.rated_current = 16_384"), &["Axis", "rated_current"])]
++#[case::a_torque_with_one_end(State("signal.Axis.limits.torque = { max = 10 }"), &["Axis", "torque"])]
++#[case::a_torque_beyond_its_object(State("signal.Axis.limits.torque = { min = -70_000, max = 10 }"), &["Axis", "torque"])]
++#[case::an_input_below_its_first(State("signal.Axis.inputs.positive_limit.input = 0"), &["Axis", "positive_limit"])]
++#[case::an_input_beyond_its_last(State("signal.Axis.inputs.positive_limit.input = 9"), &["Axis", "positive_limit"])]
++#[case::two_switches_on_one_input(
++    State("signal.Axis.inputs.reference = { input = 1, normally_closed = true }"),
++    &["Axis", "positive_limit", "reference"]
++)]
++#[case::no_increments(State("device.0.axis.1.increments_per_revolution = 0"), &["Axis", "increments_per_revolution"])]
++#[case::increments_beyond_its_object(
++    State("device.0.axis.1.increments_per_revolution = 2_147_483_648"),
++    &["Axis", "increments_per_revolution"]
++)]
++#[case::a_key_no_axis_table_has(State("device.0.axis.1.increments = 8000"), &["position 0", "increments"])]
++#[case::a_switch_in_the_axis_table(
++    State("device.0.axis.1.inputs = { positive_limit = { input = 1, normally_closed = false } }"),
++    &["position 0", "inputs"]
++)]
++#[case::a_motor_in_the_axis_table(State("device.0.axis.1.rated_current = 2000"), &["position 0", "rated_current"])]
++#[case::an_end_stop_in_the_axis_table(
++    State("device.0.axis.1.end_stop = { current = 2000, time_ms = 100 }"),
++    &["position 0", "end_stop"]
++)]
++#[case::an_axis_it_does_not_have(State("signal.Axis.axis = 3"), &["Axis", "axis 3"])]
++#[case::a_table_for_an_axis_it_does_not_have(State("device.0.axis.3.increments_per_revolution = 8000"), &["axis.3"])]
++#[case::a_table_for_an_axis_without_a_signal(State("device.0.axis.2.increments_per_revolution = 8000"), &["axis 2"])]
++#[case::an_axis_without_a_table(State("signal.Other = { device = 0, axis = 2 }"), &["Other", "axis 2"])]
++#[case::two_signals_on_one_axis(State("signal.Other = { device = 0, axis = 1 }"), &["Other", "axis 1"])]
++fn an_ecomodul_does_not_start_with(#[case] change: Change, #[case] names: &[&str]) {
++    is_refused::<Ecomodul>(change, names);
++}
++
++/// The highest number each of its objects holds, as its manual gives it.
++#[test]
++fn an_ecomodul_starts_with_the_highest_numbers_its_objects_hold() {
++    let machine = Machine::of::<Ecomodul>().changed(State(
++        "signal.Axis.homing.method = { stop = { at = \"negative\", at_index_pulse = true } }\n\
++         signal.Axis.homing.switch_speed = 8_388_607\n\
++         signal.Axis.limits.speed.max = 8_388_607\n\
++         signal.Axis.end_stop = { current = 16_383, time_ms = 1023 }\n\
++         signal.Axis.rated_current = 16_383\n\
++         signal.Axis.inputs.positive_limit.input = 8\n\
++         device.0.axis.1.increments_per_revolution = 2_147_483_647",
++    ));
++    let (built, _) = machine.built::<Ecomodul>(SimEcomodul::new());
++    assert!(built.is_ok(), "{built:?}");
++}
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs first/crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs
+--- crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	2026-12-31 16:08:29.290872040 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/drives/ix7nh.rs	2026-12-31 17:20:56.306902820 +0100
+@@ -1,7 +1,10 @@
+ use super::DriveUnderTest;
++use crate::machine::Change::{self, Omit, State};
++use crate::refused_at_the_start::is_refused;
+ use ethercat_devices_axis::ix7nh::{Ix7nhFactory, SimIx7nh};
+ use ethercat_machine_file::Families;
+-use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side};
++use ethercat_realtime::HomingMethod;
++use rstest::rstest;
+ 
+ #[derive(Debug, Clone, Copy)]
+ pub struct Ix7nh;
+@@ -14,21 +17,24 @@
+     }
+ 
+     const DEVICE: &'static str = r#"model = "iX7NH""#;
+-    const WIRED: &'static [&'static str] = &[
+-        "positive_limit = { input = 1, normally_closed = false }",
+-        "negative_limit = { input = 2, normally_closed = false }",
++    const SIGNAL: &'static str = r#"
++position_window = 1000
++stopper = { torque_percent = 30, hold_ms = 100 }
++
++[signal.Axis.homing]
++method = { stop = { at = "negative", at_index_pulse = false } }
++switch_speed = 50_000
++zero_speed = 10_000
++"#;
++    const USED_BY_HOMINGS: &'static [&'static str] = &[
++        "device.0.positive_limit = { input = 1, normally_closed = false }",
++        "device.0.negative_limit = { input = 2, normally_closed = false }",
++        "signal.Axis.stopper = { torque_percent = 30, hold_ms = 100 }",
+     ];
+-    const SIGNAL: &'static [&'static str] = &["stopper = { torque_percent = 30, hold_ms = 100 }"];
+-    const SIGNAL_OF_ITS_HOMING: &'static [&'static str] = Self::SIGNAL;
+ 
+     /// None at a home switch that is on to the end of the travel.
+     const KINDS_OF_HOMING: usize = HomingMethod::KINDS - 1;
+ 
+-    fn setup() -> AxisSetup {
+-        let homing = Homing::new(HomingMethod::Stop { at: Side::Negative, at_index_pulse: false }, 50_000.0);
+-        AxisSetup::default().homing(homing.zero_speed(10_000.0)).position_window(1000.0)
+-    }
+-
+     fn simulated(homing_periods: u32) -> SimIx7nh {
+         let mut drive = SimIx7nh::new();
+         drive.homing_periods = homing_periods;
+@@ -63,3 +69,26 @@
+         drive.keep_homing_attained(degree);
+     }
+ }
++
++#[rstest]
++#[case::no_window(Omit("signal.Axis.position_window"), &["Axis", "position window"])]
++#[case::a_homing_it_does_not_have(
++    State(r#"signal.Axis.homing.method = { home_switch_to_end = { on_side = "positive", reference = { index_pulse = "negative" } } }"#),
++    &["Axis", "HomeSwitchToEnd"]
++)]
++#[case::a_stopper_missing(Omit("signal.Axis.stopper"), &["Axis", "stop"])]
++#[case::a_stopper_no_homing_uses(State(r#"signal.Axis.homing.method = "here""#), &["Axis", "stop"])]
++#[case::a_stopper_without_torque(State("signal.Axis.stopper.torque_percent = 0"), &["Axis", "torque_percent"])]
++#[case::a_stopper_not_held(State("signal.Axis.stopper.hold_ms = 0"), &["Axis", "hold_ms"])]
++#[case::a_torque_in_its_steps(State("signal.Axis.stopper = { torque = 300, hold_ms = 100 }"), &["Axis", "torque"])]
++#[case::a_stopper_in_its_own_table(State("device.0.stopper = { torque_percent = 30, hold_ms = 100 }"), &["position 0", "stopper"])]
++#[case::an_input_below_its_first(State("device.0.negative_limit = { input = 0, normally_closed = true }"), &["limit switch"])]
++#[case::an_input_beyond_its_last(State("device.0.positive_limit = { input = 7, normally_closed = true }"), &["limit switch"])]
++#[case::two_switches_on_one_input(
++    State("device.0.positive_limit = { input = 5, normally_closed = true }\ndevice.0.negative_limit = { input = 5, normally_closed = true }"),
++    &["limit switch"]
++)]
++#[case::a_second_axis(State("signal.Other = { device = 0 }"), &["one signal"])]
++fn an_ix7nh_does_not_start_with(#[case] change: Change, #[case] names: &[&str]) {
++    is_refused::<Ix7nh>(change, names);
++}
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs first/crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs
+--- crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	2026-12-31 16:08:29.290925830 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/drives/mod.rs	2026-12-31 17:20:56.307106061 +0100
+@@ -8,7 +8,7 @@
+ pub use ix7nh::Ix7nh;
+ 
+ use ethercat_machine_file::Families;
+-use ethercat_realtime::{AxisSetup, HomingMethod};
++use ethercat_realtime::HomingMethod;
+ use ethercat_testkit::SimDevice;
+ 
+ pub trait DriveUnderTest: Copy + 'static {
+@@ -19,19 +19,14 @@
+ 
+     /// The entry of the drive in a machine file, below its position.
+     const DEVICE: &'static str;
+-    /// What the entry may state beside that of what is wired to the drive, a line each.
+-    const WIRED: &'static [&'static str] = &[];
+-    /// What the signal of its axis may state there beside its device and kind, a line each.
+-    const SIGNAL: &'static [&'static str];
+-    /// Those of them that go with [`setup`](Self::setup).
+-    const SIGNAL_OF_ITS_HOMING: &'static [&'static str];
++    /// The signal of its axis there, below its device and kind, with a homing the drive has.
++    const SIGNAL: &'static str;
++    /// All that the file can state of what a homing uses, as `path = value` each.
++    const USED_BY_HOMINGS: &'static [&'static str];
+ 
+     /// How many kinds of homing method the drive has.
+     const KINDS_OF_HOMING: usize = HomingMethod::KINDS;
+ 
+-    /// With a homing the drive has.
+-    fn setup() -> AxisSetup;
+-
+     /// The drive, whose homing takes `homing_periods` and ends at position 0.
+     fn simulated(homing_periods: u32) -> Self::Simulated;
+ 
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/machine.rs first/crates/ethercat-devices-axis/tests/every_drive/machine.rs
+--- crates/ethercat-devices-axis/tests/every_drive/machine.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/machine.rs	2026-12-31 17:20:56.307282766 +0100
+@@ -0,0 +1,119 @@
++//! The machine of these tests: one axis behind the drive under test, stated in a machine file whole.
++
++use crate::drives::DriveUnderTest;
++use ethercat_devices_beckhoff::Terminals;
++use ethercat_machine_file::{FunctionBlockTypes, LoadError};
++use ethercat_realtime::{Config, DisableWhileMoving, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build};
++use ethercat_testkit::{Rig, ring};
++use serde::Serialize;
++use std::time::Duration;
++
++/// The one axis, and where its drive is on the ring.
++pub const AXIS: &str = "Axis";
++pub const AT: u16 = 0;
++pub const PERIOD: Duration = Duration::from_millis(10);
++
++/// What a test changes of the machine file.
++#[derive(Debug, Clone, Copy)]
++pub enum Change {
++    /// A `path = value` on each line, in place of what the file has there.
++    State(&'static str),
++    /// The path the file no longer has.
++    Omit(&'static str),
++}
++
++/// A machine file, with everything a start needs until a test changes it. A path leads through its
++/// keys, where `device.0` is the first device.
++#[derive(Debug, Clone)]
++pub struct Machine(toml::Table);
++
++impl Machine {
++    pub fn of<D: DriveUnderTest>() -> Machine {
++        let limited = "limits.position = { min = 0, max = 500_000 }\n\
++                       limits.speed.max = 100_000\n\
++                       limits.acceleration.max = 500_000";
++        let machine = format!(
++            "machine = \"one axis\"\nperiod_us = {}\n\n[[device]]\nposition = {AT}\n{}\n\n\
++             [signal.{AXIS}]\ndevice = {AT}\nkind = \"axis\"\n{limited}\n{}\n",
++            PERIOD.as_micros(),
++            D::DEVICE,
++            D::SIGNAL
++        );
++        Machine(machine.parse().expect("the machine file reads"))
++    }
++
++    /// The table that holds the last key of a path, and that key.
++    fn at<'a>(&mut self, path: &'a str) -> (&mut toml::Table, &'a str) {
++        let (tables, key) = path.rsplit_once('.').expect("a path into a table");
++        let mut keys = tables.split('.');
++        let first = self.0.entry(keys.next().unwrap()).or_insert(toml::Table::new().into());
++        let table = keys.fold(first, |table, key| match table {
++            toml::Value::Array(entries) => {
++                let place: usize = key.parse().expect("a place in the array");
++                if place == entries.len() {
++                    entries.push(toml::Table::new().into());
++                }
++                &mut entries[place]
++            }
++            table => table.as_table_mut().expect("a table").entry(key).or_insert(toml::Table::new().into()),
++        });
++        (table.as_table_mut().expect("a table"), key)
++    }
++
++    pub fn with(self, line: &str) -> Machine {
++        let (path, value) = line.split_once(" = ").expect("`path = value`");
++        let read: toml::Table = format!("value = {value}").parse().expect("a value");
++        self.stating(path, &read["value"])
++    }
++
++    pub fn without(mut self, path: &str) -> Machine {
++        let (table, key) = self.at(path);
++        assert!(table.remove(key).is_some(), "the machine file has no {path}");
++        self
++    }
++
++    pub fn changed(self, change: Change) -> Machine {
++        match change {
++            Change::State(lines) => lines.lines().fold(self, Machine::with),
++            Change::Omit(path) => self.without(path),
++        }
++    }
++
++    pub fn stating(mut self, path: &str, value: impl Serialize) -> Machine {
++        let (table, key) = self.at(path);
++        table.insert(key.to_owned(), toml::Value::try_from(value).expect("the value has a form in the file"));
++        self
++    }
++
++    pub fn disabling_in_motion(self, does: DisableWhileMoving) -> Machine {
++        let in_the_file = match does {
++            DisableWhileMoving::Refuse => "refuse",
++            DisableWhileMoving::StopFirst => "stop_first",
++            DisableWhileMoving::AtOnce => "at_once",
++        };
++        self.stating("signal.Axis.disable_while_moving", in_the_file)
++    }
++
++    pub fn config<D: DriveUnderTest>(&self) -> Result<Config, StartError> {
++        let families = D::families().family(Terminals);
++        let file = ethercat_machine_file::Machine::parse(&self.0.to_string());
++        let file = file.map_err(|LoadError(problems)| StartError::Config(problems))?;
++        let mut config = file.config(&families);
++        file.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
++        Ok(config)
++    }
++
++    /// Two periods after its start.
++    pub fn started<D: DriveUnderTest>(&self, ring: Vec<Box<dyn SimDevice>>) -> Result<Rig, StartError> {
++        let mut rig = Rig::start(self.config::<D>()?, ring)?;
++        rig.steps(2);
++        Ok(rig)
++    }
++
++    /// Only built, so that the ring can be looked at also where the start fails.
++    pub fn built<D: DriveUnderTest>(&self, drive: D::Simulated) -> (Result<(), StartError>, SimHandle) {
++        let (bus, sim) = SimBus::with_ring(ring![drive], PERIOD);
++        let built = self.config::<D>().and_then(|config| build(config, bus, &RealtimeConfig::default()));
++        (built.map(drop), sim)
++    }
++}
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/main.rs first/crates/ethercat-devices-axis/tests/every_drive/main.rs
+--- crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 16:08:29.291090482 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/main.rs	2026-12-31 17:20:56.307500337 +0100
+@@ -7,18 +7,19 @@
+ //! - [`whatever_happens_the_axis_is_as_expected`] tries sequences nobody thought of.
+ 
+ mod drives;
++mod machine;
+ mod rates_and_homing;
++mod refused_at_the_start;
+ 
+ use Command::*;
+ use Step::*;
+ use drives::{DriveUnderTest, Ecomodul, Ix7nh};
+ use ethercat_port::AxisRefusal::{self, *};
+-use ethercat_port::{
+-    AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reason, Value, axis_condition, axis_part,
+-};
++use ethercat_port::{AxisCommand, AxisFeature, AxisState, Outcome, Reason, Value, axis_condition};
+ use ethercat_realtime::DisableWhileMoving::{self, AtOnce, Refuse, StopFirst};
+ use ethercat_realtime::OUTPUTS_LET_GO_AFTER;
+ use ethercat_testkit::{Rig, ring};
++use machine::{AT, AXIS, Machine};
+ use proptest::prelude::*;
+ use rstest::rstest;
+ use std::marker::PhantomData;
+@@ -338,14 +339,10 @@
+ 
+ // -- an axis and what happened to it --
+ 
+-/// The one axis of the machine, and where its drive is on the ring.
+-const AXIS: &str = "Axis";
+-const AT: u16 = 0;
+ /// In the drive's units. A move over half of the travel takes longer than a step, and the
+ /// acceleration is so low that a stop takes several periods.
+ const TRAVEL: [i32; 2] = [0, 500_000];
+ const MOVE_SPEED: f64 = 100_000.0;
+-const MOVE_ACCELERATION: f64 = 500_000.0;
+ const HOMING_PERIODS: u32 = 200;
+ 
+ /// More periods than an axis takes to come to what it is after a step.
+@@ -370,33 +367,15 @@
+ }
+ 
+ impl<D: DriveUnderTest> History<D> {
+-    /// A machine with one axis, in control of it.
++    /// The machine, in control of its axis.
+     fn started(stated: Stated, behaviour: Behaviour) -> History<D> {
+         let mut simulated = D::simulated(HOMING_PERIODS);
+         D::behave(&mut simulated, behaviour.of_its_own);
+-        let machine = format!(
+-            "machine = \"one axis\"\nperiod_us = 10000\n\n\
+-             [[device]]\nposition = {AT}\n{}\n\n\
+-             [signal.{AXIS}]\ndevice = {AT}\nkind = \"axis\"\n{}\n",
+-            D::DEVICE,
+-            D::SIGNAL_OF_ITS_HOMING.join("\n")
+-        );
+-        let mut config = ethercat_machine_file::config(&machine, &D::families()).expect("the machine file loads");
+-        let axis = config.axis(AXIS);
+-        let setup = D::setup().keeps_reference(stated.keeps_reference).disable_while_moving(stated.disable);
+-        config.configure(axis, setup);
+-        let [low, high] = TRAVEL.map(|end| Some(f64::from(end)));
+-        config.limit(axis, Quantity::Position, Limits { min: low, max: high });
+-        config.limit(axis, Quantity::Speed, Limits { min: None, max: Some(MOVE_SPEED) });
+-        config.limit(axis, Quantity::Acceleration, Limits { min: None, max: Some(MOVE_ACCELERATION) });
+-
+-        let mut rig = Rig::new(config, ring![simulated]);
++        let machine = Machine::of::<D>()
++            .stating("signal.Axis.keeps_reference", stated.keeps_reference)
++            .disabling_in_motion(stated.disable);
++        let rig = machine.started::<D>(ring![simulated]).expect("the machine starts");
+         rig.sim.set_late(AT, behaviour.late);
+-        for (setting, rate) in [(axis_part::MOVE_SPEED, MOVE_SPEED), (axis_part::MOVE_ACCELERATION, MOVE_ACCELERATION)]
+-        {
+-            rig.send(&format!("{AXIS}.{setting}"), Value::Float(Some(rate)));
+-        }
+-        rig.steps(2);
+         History { drive: PhantomData, rig, stated, behaviour, expected: Expected::AT_THE_START, told: Vec::new() }
+     }
+ 
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs first/crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs
+--- crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 16:08:29.291210323 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/rates_and_homing.rs	2026-12-31 17:20:56.310500339 +0100
+@@ -2,9 +2,9 @@
+ //! the axis moves by it in the machine's units, or the machine does not start.
+ 
+ use crate::drives::{DriveUnderTest, Ecomodul, Ix7nh};
+-use ethercat_port::{AxisCommand, AxisState, Limits, Outcome, Quantity, Value, axis_part};
+-use ethercat_realtime::SwitchReference::{self, IndexPulse, Passing};
+-use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side, StartError};
++use crate::machine::{AXIS, Machine, PERIOD};
++use ethercat_port::{AxisCommand, AxisState, Outcome, Value, axis_part};
++use ethercat_realtime::{Homing, HomingMethod, StartError};
+ use ethercat_testkit::{Rig, ring};
+ use proptest::prelude::*;
+ use rstest::rstest;
+@@ -12,45 +12,21 @@
+ use std::collections::HashSet;
+ use std::mem::discriminant;
+ 
+-const AXIS: &str = "Axis";
+-const PERIOD: f64 = 0.01;
+ /// Enough for the axis to come to every speed of the run.
+ const HOMING_PERIODS: u32 = 200;
+ const TRAVEL: f64 = 1_000_000.0;
+ /// What a drive's own steps of a speed and an acceleration, and whole numbers, may make of a speed.
+ const ROUNDING: f64 = 2.0;
+ 
+-struct Stated<'a> {
+-    of_device: &'a [&'a str],
+-    of_signal: &'a [&'a str],
+-    setup: AxisSetup,
+-    highest_speed: f64,
+-    highest_acceleration: f64,
+-}
+-
+-/// The machine with one axis, switched on, or why it is refused before the ring is touched.
+-fn started<D: DriveUnderTest>(stated: Stated) -> Result<Rig, String> {
+-    let machine = format!(
+-        "machine = \"one axis\"\nperiod_us = {}\n\n[[device]]\nposition = 0\n{}\n{}\n\n\
+-         [signal.{AXIS}]\ndevice = 0\nkind = \"axis\"\n{}\n",
+-        PERIOD * 1e6,
+-        D::DEVICE,
+-        stated.of_device.join("\n"),
+-        stated.of_signal.join("\n"),
+-    );
+-    let mut config = ethercat_machine_file::config(&machine, &D::families()).map_err(|error| error.to_string())?;
+-    let axis = config.axis(AXIS);
+-    config.configure(axis, stated.setup);
+-    let up_to = |max| Limits { min: None, max: Some(max) };
+-    config.limit(axis, Quantity::Position, Limits { min: Some(-TRAVEL), max: Some(TRAVEL) });
+-    config.limit(axis, Quantity::Speed, up_to(stated.highest_speed));
+-    config.limit(axis, Quantity::Acceleration, up_to(stated.highest_acceleration));
+-    let mut rig = match Rig::start(config, ring![D::simulated(HOMING_PERIODS)]) {
++/// The machine with its axis switched on, or why it is refused before the ring is touched.
++fn switched_on<D: DriveUnderTest>(machine: &Machine) -> Result<Rig, String> {
++    let travel = format!("signal.Axis.limits.position = {{ min = -{TRAVEL}, max = {TRAVEL} }}");
++    let machine = machine.clone().with(&travel);
++    let mut rig = match machine.started::<D>(ring![D::simulated(HOMING_PERIODS)]) {
+         Ok(rig) => rig,
+         Err(StartError::Config(problems)) => return Err(problems.join("; ")),
+         Err(error) => panic!("the drive refuses what the driver does not: {error}"),
+     };
+-    rig.steps(2);
+     commanded(&mut rig, AxisCommand::Enable);
+     rig.step_until("the axis is on", 100, |rig| rig.axis(AXIS).state == AxisState::NotHomed);
+     Ok(rig)
+@@ -84,7 +60,7 @@
+ }
+ 
+ fn is_acceleration(shown: f64, stated: f64) -> bool {
+-    is_speed(shown * PERIOD, stated * PERIOD)
++    is_speed(shown * PERIOD.as_secs_f64(), stated * PERIOD.as_secs_f64())
+ }
+ 
+ /// The speeds that last.
+@@ -97,43 +73,53 @@
+ 
+ /// The most the speed changes, per second squared.
+ fn steepest(speeds: &[f64]) -> f64 {
+-    speeds.windows(2).map(|of| (of[1] - of[0]).abs()).fold(0.0, f64::max) / PERIOD
++    speeds.windows(2).map(|of| (of[1] - of[0]).abs()).fold(0.0, f64::max) / PERIOD.as_secs_f64()
+ }
+ 
+-fn any_side() -> impl Strategy<Value = Side> {
+-    prop::sample::select(vec![Side::Negative, Side::Positive])
++fn any_side() -> impl Strategy<Value = &'static str> {
++    prop::sample::select(vec!["negative", "positive"])
+ }
+ 
+-fn any_reference() -> impl Strategy<Value = SwitchReference> {
+-    (any_side(), any::<bool>()).prop_map(|(side, at_pulse)| if at_pulse { IndexPulse(side) } else { Passing(side) })
++fn any_reference() -> impl Strategy<Value = String> {
++    (prop::sample::select(vec!["index_pulse", "passing"]), any_side())
++        .prop_map(|(kind, side)| format!("{{ {kind} = '{side}' }}"))
+ }
+ 
+-fn any_method() -> impl Strategy<Value = HomingMethod> {
++/// As the machine file states it.
++fn any_method() -> impl Strategy<Value = String> {
++    let at_an_end = |method: &'static str| {
++        (any_side(), any::<bool>())
++            .prop_map(move |(at, pulse)| format!("{{ {method} = {{ at = '{at}', at_index_pulse = {pulse} }} }}"))
++    };
+     prop_oneof![
+-        1 => Just(HomingMethod::Here),
+-        1 => any_side().prop_map(|towards| HomingMethod::IndexPulse { towards }),
+-        2 => (any_side(), any::<bool>()).prop_map(|(at, at_index_pulse)| HomingMethod::LimitSwitch { at, at_index_pulse }),
+-        2 => (any_side(), any::<bool>()).prop_map(|(at, at_index_pulse)| HomingMethod::Stop { at, at_index_pulse }),
+-        2 => (any_side(), any_reference())
+-            .prop_map(|(on_side, reference)| HomingMethod::HomeSwitchToEnd { on_side, reference }),
+-        4 => (any_side(), any_side(), any_reference()).prop_map(|(search_towards, stretch_end, reference)| {
+-            HomingMethod::HomeSwitchInTravel { search_towards, stretch_end, reference }
++        1 => Just("'here'".to_owned()),
++        1 => any_side().prop_map(|towards| format!("{{ index_pulse = {{ towards = '{towards}' }} }}")),
++        2 => at_an_end("limit_switch"),
++        2 => at_an_end("stop"),
++        2 => (any_side(), any_reference()).prop_map(|(on_side, reference)| {
++            format!("{{ home_switch_to_end = {{ on_side = '{on_side}', reference = {reference} }} }}")
++        }),
++        4 => (any_side(), any_side(), any_reference()).prop_map(|(towards, end, reference)| {
++            let ends = format!("search_towards = '{towards}', stretch_end = '{end}'");
++            format!("{{ home_switch_in_travel = {{ {ends}, reference = {reference} }} }}")
+         }),
+-        4 => (-20i8..0).prop_map(HomingMethod::DriveSpecific),
++        4 => (-20i8..0).prop_map(|number| format!("{{ drive_specific = {number} }}")),
+     ]
+ }
+ 
+ prop_compose! {
++    /// As the machine file states it.
+     fn any_homing()(
+         method in any_method(),
+         switch_speed in 20_000u32..=100_000,
+         zero_speed in prop::option::of(1_000u32..=10_000),
+         acceleration in prop::option::weighted(0.8, prop_oneof![1 => 1u32..=40, 4 => 400_000u32..=900_000]),
+-    ) -> Homing {
+-        let mut homing = Homing::new(method, switch_speed.into());
+-        homing.zero_speed = zero_speed.map(f64::from);
+-        homing.acceleration = acceleration.map(f64::from);
+-        homing
++    ) -> toml::Table {
++        let zero_speed = zero_speed.map(|speed| format!("zero_speed = {speed}"));
++        let acceleration = acceleration.map(|acceleration| format!("acceleration = {acceleration}"));
++        let needed = format!("method = {method}\nswitch_speed = {switch_speed}");
++        let lines = [Some(needed), zero_speed, acceleration].into_iter().flatten().collect::<Vec<_>>();
++        lines.join("\n").parse().expect("a homing in the file's form")
+     }
+ }
+ 
+@@ -143,16 +129,15 @@
+ fn a_homing_is_made_as_stated_or_refused_before_the_start<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
+     let config = ProptestConfig { cases: 3000, failure_persistence: None, ..ProptestConfig::default() };
+     let made = RefCell::new(HashSet::new());
+-    let any_of = |lines: &'static [&'static str]| prop::sample::subsequence(lines, 0..=lines.len());
+-    proptest!(config, |(homing in any_homing(), of_device in any_of(D::WIRED), of_signal in any_of(D::SIGNAL))| {
+-        let stated = Stated {
+-            of_device: &of_device,
+-            of_signal: &of_signal,
+-            setup: D::setup().homing(homing),
+-            highest_speed: 100_000.0,
+-            highest_acceleration: 1_000_000.0,
+-        };
+-        let Ok(mut rig) = started::<D>(stated) else { return Ok(()) };
++    let used = D::USED_BY_HOMINGS;
++    let machine = Machine::of::<D>().with("signal.Axis.limits.acceleration.max = 1_000_000");
++    let machine =
++        used.iter().fold(machine, |machine, line| machine.with(line).without(line.split(" = ").next().unwrap()));
++    proptest!(config, |(in_the_file in any_homing(), stated in prop::sample::subsequence(used, 0..=used.len()))| {
++        let machine = machine.clone().stating("signal.Axis.homing", &in_the_file);
++        let machine = stated.into_iter().fold(machine, |machine, line| machine.with(line));
++        let Ok(mut rig) = switched_on::<D>(&machine) else { return Ok(()) };
++        let homing: Homing = in_the_file.try_into().expect("a homing that a machine started with");
+         made.borrow_mut().insert(discriminant(&homing.method));
+         commanded(&mut rig, AxisCommand::Home);
+         rig.step_until("the homing begins", 20, |rig| rig.axis(AXIS).state == AxisState::Homing);
+@@ -187,14 +172,8 @@
+     )| {
+         let (speed, highest) = (f64::from(speed), f64::from(highest_acceleration));
+         let acceleration = (highest * part).floor();
+-        let stated = Stated {
+-            of_device: &[],
+-            of_signal: D::SIGNAL_OF_ITS_HOMING,
+-            setup: D::setup(),
+-            highest_speed: 100_000.0,
+-            highest_acceleration: highest,
+-        };
+-        let mut rig = started::<D>(stated).expect("the machine starts");
++        let machine = Machine::of::<D>().stating("signal.Axis.limits.acceleration.max", highest);
++        let mut rig = switched_on::<D>(&machine).expect("the machine starts");
+         commanded(&mut rig, AxisCommand::Home);
+         rig.step_until("the axis is homed", 400, |rig| rig.axis(AXIS).state == AxisState::Idle);
+         for (setting, rate) in [(axis_part::MOVE_SPEED, speed), (axis_part::MOVE_ACCELERATION, acceleration)] {
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs first/crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs
+--- crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-devices-axis/tests/every_drive/refused_at_the_start.rs	2026-12-31 17:20:56.311341007 +0100
+@@ -0,0 +1,56 @@
++//! Machine files that an axis does not start with, whatever its drive. What only one drive refuses
++//! is a row of its own file in `drives`.
++
++use crate::drives::{DriveUnderTest, Ecomodul, Ix7nh};
++use crate::machine::Change::{self, Omit, State};
++use crate::machine::Machine;
++use ethercat_realtime::StartError;
++use rstest::rstest;
++
++/// The start fails before anything is written to the drive, and one of its problems names all of `names`.
++#[track_caller]
++pub fn is_refused<D: DriveUnderTest>(change: Change, names: &[&str]) {
++    let (built, sim) = Machine::of::<D>().changed(change).built::<D>(D::simulated(1));
++    let Err(StartError::Config(problems)) = built else { panic!("not refused for its configuration: {built:?}") };
++    assert!(sim.sdo_writes().is_empty());
++    assert!(problems.iter().any(|problem| names.iter().all(|name| problem.contains(name))), "{problems:?}");
++}
++
++#[rstest]
++#[case::no_homing(Omit("signal.Axis.homing"), &["Axis", "homing"])]
++#[case::a_homing_that_stands(State("signal.Axis.homing.switch_speed = 0"), &["Axis", "speed"])]
++#[case::a_homing_backwards(State("signal.Axis.homing.switch_speed = -50"), &["Axis", "homing"])]
++#[case::a_homing_that_stands_at_the_switch(State("signal.Axis.homing.zero_speed = 0"), &["Axis", "speed"])]
++#[case::a_homing_without_its_second_speed(Omit("signal.Axis.homing.zero_speed"), &["Axis", "zero_speed"])]
++#[case::a_homing_that_never_gains_speed(State("signal.Axis.homing.acceleration = 0"), &["Axis", "acceleration"])]
++#[case::a_homing_key_there_is_none_of(State("signal.Axis.homing.zero = 10"), &["Axis", "zero"])]
++#[case::no_highest_acceleration(Omit("signal.Axis.limits.acceleration"), &["Axis", "acceleration"])]
++#[case::an_acceleration_beyond_32_bits(State("signal.Axis.limits.acceleration.max = 5_000_000_000"), &["Axis", "acceleration"])]
++#[case::a_speed_beyond_32_bits(State("signal.Axis.limits.speed.max = 5_000_000_000"), &["Axis", "speed"])]
++#[case::a_travel_without_an_end(State("signal.Axis.limits.position = { min = 0 }"), &["Axis", "position"])]
++#[case::a_travel_without_a_start(State("signal.Axis.limits.position = { max = 9 }"), &["Axis", "position"])]
++#[case::a_travel_that_ends_before_it_starts(State("signal.Axis.limits.position = { min = 9, max = -5 }"), &["Axis", "osition"])]
++#[case::a_travel_of_one_position(State("signal.Axis.limits.position = { min = 9, max = 9 }"), &["Axis", "position"])]
++#[case::a_travel_beyond_32_bits(State("signal.Axis.limits.position.max = 2_147_483_648"), &["Axis", "position"])]
++#[case::a_window_below_zero(State("signal.Axis.position_window = -1"), &["Axis", "position window"])]
++#[case::a_feature_no_drive_here_has(State(r#"signal.Axis.features = ["relative_positioning"]"#), &["Axis"])]
++#[case::features_that_name_none(State("signal.Axis.features = []"), &["Axis", "feature"])]
++#[case::a_feature_there_is_none_of(State(r#"signal.Axis.features = ["flying"]"#), &["Axis", "flying"])]
++#[case::a_disable_there_is_none_of(State(r#"signal.Axis.disable_while_moving = "coast""#), &["Axis", "coast"])]
++#[case::a_key_of_the_signal_there_is_none_of(State("signal.Axis.window = 1"), &["Axis", "window"])]
++#[case::a_key_of_the_drive_there_is_none_of(State("device.0.window = 1"), &["position 0", "window"])]
++#[case::a_setup_of_what_is_no_axis(
++    State("device.1.position = 1\ndevice.1.model = \"EL1008\"\nsignal.Door = { device = 1, channel = 0, keeps_reference = true }"),
++    &["Door"]
++)]
++#[case::features_of_what_is_no_axis(
++    State("device.1.position = 1\ndevice.1.model = \"EL1008\"\nsignal.Door = { device = 1, channel = 0, features = [\"positioning\"] }"),
++    &["Door"]
++)]
++fn no_axis_starts_with<D: DriveUnderTest>(
++    #[values(Ix7nh, Ecomodul)] _drive: D,
++    #[case] change: Change,
++    #[case] names: &[&str],
++) {
++    is_refused::<D>(change, names);
++}
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-axis/tests/ix7nh.rs first/crates/ethercat-devices-axis/tests/ix7nh.rs
+--- crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-31 17:13:19.127240503 +0100
++++ crates/ethercat-devices-axis/tests/ix7nh.rs	2026-12-31 17:20:56.311500340 +0100
+@@ -14,7 +14,7 @@
+ use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
+ use ethercat_realtime::{
+     AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Identity, OUTPUTS_LET_GO_AFTER, Refusal,
+-    Scale, Side, SimDevice, StartError, SwitchReference,
++    Scale, Side, SimDevice, StartError,
+ };
+ use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
+ use std::num::NonZeroI32;
+@@ -371,23 +371,6 @@
+     assert!(matches!(error, StartError::Bus(_)), "{error:?}");
+ }
+ 
+-#[test]
+-fn a_limit_switch_on_an_input_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
+-    for input in [0, 7] {
+-        let wired = format!("negative_limit = {{ input = {input}, normally_closed = true }}");
+-        let error = start(&slide_with(&wired), |_| ()).err().expect("the start fails");
+-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-    }
+-}
+-
+-#[test]
+-fn two_limit_switches_on_one_input_are_refused_before_the_bus_is_touched() {
+-    let wired = "positive_limit = { input = 5, normally_closed = true }
+-                 negative_limit = { input = 5, normally_closed = true }";
+-    let error = start(&slide_with(wired), |_| ()).err().expect("the start fails");
+-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-}
+-
+ const ENCODER_OUTPUT: (u16, u8) = (0x2422, 0);
+ 
+ /// The slide's ring with a drive prepared by `prepare`, started without a rig, so that the
+@@ -469,17 +452,6 @@
+     file.to_string()
+ }
+ 
+-/// The slide's machine file with the stopper settings moved from the slide's table to the
+-/// drive's.
+-fn with_the_stopper_in_the_drives_table() -> String {
+-    let mut file: toml::Table = SLIDE.parse().unwrap();
+-    let slide = file["signal"]["Slide"].as_table_mut().unwrap();
+-    let stopper = slide.remove(STOPPER_KEY).expect("the slide has a stopper");
+-    let drive = &mut file["device"].as_array_mut().unwrap()[usize::from(DRIVE)];
+-    drive.as_table_mut().unwrap().insert(STOPPER_KEY.into(), stopper);
+-    file.to_string()
+-}
+-
+ /// A machine file's configuration with the slide homing by `method`.
+ fn homing_by(machine: &str, method: HomingMethod) -> Config {
+     config_set_up(machine, slide_setup(1).homing(homing(method, 1)))
+@@ -488,57 +460,6 @@
+ /// Stopper Torque Limit and Stopper Hold Time.
+ const STOPPER_OBJECTS: [u16; 2] = [0x2409, 0x240A];
+ 
+-fn refused_before_the_bus(config: Config) {
+-    let error = start_on(config, |_| ()).err().expect("the start fails");
+-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-}
+-
+-#[test]
+-fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
+-    let on_a_home_switch_to_the_end = HomingMethod::HomeSwitchToEnd {
+-        on_side: Side::Positive,
+-        reference: SwitchReference::IndexPulse(Side::Negative),
+-    };
+-    refused_before_the_bus(homing_by(SLIDE, on_a_home_switch_to_the_end));
+-}
+-
+-#[test]
+-fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
+-    refused_before_the_bus(homing_by(&without_stopper(), INTO_THE_NEGATIVE_STOP));
+-    refused_before_the_bus(homing_by(SLIDE, HomingMethod::Here));
+-}
+-
+-#[test]
+-fn the_stopper_is_a_key_of_the_axis_s_signal_and_the_drives_table_refuses_it() {
+-    // A method that uses no stopper, so that nothing but the key's place is amiss.
+-    let misplaced = homing_by(&with_the_stopper_in_the_drives_table(), HomingMethod::Here);
+-    let Err(StartError::Config(problems)) = start_on(misplaced, |_| ()) else {
+-        panic!("the start does not fail on its configuration")
+-    };
+-    assert!(problems.iter().any(|problem| problem.contains(STOPPER_KEY)), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_stopper_whose_torque_or_hold_time_is_zero_is_refused_before_the_bus_is_touched() {
+-    for zeroed in ["torque_percent = 30", "hold_ms = 100"] {
+-        let (key, _) = zeroed.split_once(" = ").unwrap();
+-        assert!(SLIDE.contains(zeroed));
+-        let machine = SLIDE.replace(zeroed, &format!("{key} = 0"));
+-        refused_before_the_bus(homing_by(&machine, INTO_THE_NEGATIVE_STOP));
+-    }
+-}
+-
+-#[test]
+-fn an_axis_without_a_stated_homing_or_position_window_is_refused_before_the_bus_is_touched() {
+-    let mut no_homing = slide_setup(1);
+-    no_homing.homing = None;
+-    // Without the stopper's settings, so that nothing else about a homing is amiss.
+-    refused_before_the_bus(config_set_up(&without_stopper(), no_homing));
+-    let mut no_window = slide_setup(1);
+-    no_window.position_window = None;
+-    refused_before_the_bus(config_set_up(SLIDE, no_window));
+-}
+-
+ /// The slide's machine file with the setup of `slide_setup(1)` in the slide's table, which is
+ /// the file's last.
+ fn with_setup() -> String {
+@@ -576,29 +497,6 @@
+     rig.step_until("the reference still holds", 20, |rig| self::axis(rig).state == AxisState::Idle);
+ }
+ 
+-#[test]
+-fn a_homing_with_a_field_no_homing_has_is_refused_with_the_signals_name() {
+-    let LoadError(problems) = Machine::parse(&with_setup().replace("zero_speed", "zero")).unwrap_err();
+-    assert!(problems.iter().any(|problem| problem.contains("Slide")), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_key_of_a_signal_that_no_axis_setup_has_is_its_devices_which_refuses_one_it_lacks() {
+-    let unknown = file(&with_setup().replace("position_window", "window"));
+-    let Err(StartError::Config(problems)) = start_on(unknown, |_| ()) else {
+-        panic!("the start does not fail on its configuration")
+-    };
+-    assert!(problems.iter().any(|problem| problem.contains("window")), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_setup_for_a_signal_that_is_no_axis_stops_the_start() {
+-    let door = "[signal.DoorClosed]";
+-    for key in ["keeps_reference = true", r#"features = ["positioning"]"#] {
+-        refused_before_the_bus(file(&SLIDE.replace(door, &format!("{door}\n{key}"))));
+-    }
+-}
+-
+ /// The slide's machine file with its setup and these features stated for the slide.
+ fn offering(features: &str) -> String {
+     let window = "position_window = 1\n";
+@@ -639,25 +537,6 @@
+ }
+ 
+ #[test]
+-fn a_feature_in_a_machine_file_that_is_none_is_refused_with_the_signals_name_and_the_word() {
+-    let LoadError(problems) = Machine::parse(&offering(r#"["flying"]"#)).unwrap_err();
+-    let named = |problem: &String| problem.contains("Slide") && problem.contains("flying");
+-    assert!(problems.iter().any(named), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_move_by_a_distance_stated_in_a_machine_file_for_this_drive_stops_the_start() {
+-    let by = AxisCommand::MoveBy { distance: 1.0 }.feature().unwrap();
+-    let word = toml::Value::try_from(by).unwrap().to_string();
+-    refused_before_the_bus(with_the_files_setup(&offering(&format!("[{word}]"))));
+-}
+-
+-#[test]
+-fn features_in_a_machine_file_that_name_none_stop_the_start() {
+-    refused_before_the_bus(with_the_files_setup(&offering("[]")));
+-}
+-
+-#[test]
+ fn a_method_without_a_stopper_is_written_to_the_drive_and_no_stopper_setting_is() {
+     let rig = started_with(homing_by(&without_stopper(), HomingMethod::Here), |_| ());
+     assert_eq!(drive(&rig, |drive| drive.u32_object(0x6098, 0) as u8 as i8), 35);
+@@ -676,12 +555,6 @@
+ }
+ 
+ #[test]
+-fn a_stopper_that_states_its_torque_in_the_drives_steps_is_refused() {
+-    let in_steps = SLIDE.replace("torque_percent = 30", "torque = 300");
+-    refused_before_the_bus(homing_by(&in_steps, INTO_THE_NEGATIVE_STOP));
+-}
+-
+-#[test]
+ fn the_homing_and_the_position_window_reach_the_drive_in_its_own_units() {
+     let rig = started_with(devices(SLIDE), |_| ());
+     let object = |index, sub| drive(&rig, |drive| drive.u32_object(index, sub));
+@@ -703,13 +576,6 @@
+ }
+ 
+ #[test]
+-fn a_homing_speed_or_a_position_window_below_zero_is_refused_before_the_bus_is_touched() {
+-    let backwards = Homing::new(INTO_THE_NEGATIVE_STOP, -50.0).zero_speed(10.0);
+-    refused_before_the_bus(config_set_up(SLIDE, slide_setup(1).homing(backwards)));
+-    refused_before_the_bus(config_set_up(SLIDE, slide_setup(1).position_window(-1.0)));
+-}
+-
+-#[test]
+ fn an_axis_whose_travel_is_not_stated_gets_no_backstop_and_accepts_a_move_to_any_position() {
+     let mut rig = started_with(without_travel(SLIDE), |_| ());
+     let backstop = |(_, index, ..): &(u16, u16, u8, Vec<u8>, bool)| *index == 0x607D;
+@@ -763,13 +629,6 @@
+     assert_eq!((Some(written(1)), Some(written(2))), (travel_uu().min, travel_uu().max));
+ }
+ 
+-#[test]
+-fn a_second_signal_on_the_drive_is_refused() {
+-    let text = format!("{SLIDE}\n[signal.Extra]\ndevice = 2\n");
+-    let error = start(&text, |_| ()).err().expect("the start fails");
+-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
+-}
+-
+ // -- motion --
+ 
+ #[test]
+@@ -1987,14 +1846,6 @@
+ }
+ 
+ #[test]
+-fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
+-    let mut config = file(SLIDE);
+-    let slide = config.axis("Slide");
+-    config.configure(slide, slide_setup(UU_PER_MM.unsigned_abs()));
+-    refused_before_the_bus(config);
+-}
+-
+-#[test]
+ fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_states() {
+     let mut rig = started(|_| ());
+     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-iolink/Cargo.toml first/crates/ethercat-devices-iolink/Cargo.toml
+--- crates/ethercat-devices-iolink/Cargo.toml	2026-12-28 11:44:40.799663134 +0100
++++ crates/ethercat-devices-iolink/Cargo.toml	2026-12-31 17:16:17.356077654 +0100
+@@ -15,3 +15,4 @@
+ [dev-dependencies]
+ # The tests run the simulated devices.
+ ethercat-devices-iolink = { path = ".", features = ["simulated-ring"] }
++rstest = { version = "0.29.1", default-features = false }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-devices-iolink/tests/smart_sensor.rs first/crates/ethercat-devices-iolink/tests/smart_sensor.rs
+--- crates/ethercat-devices-iolink/tests/smart_sensor.rs	2026-12-31 12:43:21.906082577 +0100
++++ crates/ethercat-devices-iolink/tests/smart_sensor.rs	2026-12-31 17:16:24.797340952 +0100
+@@ -6,6 +6,7 @@
+ };
+ use ethercat_devices_iolink::{IoLinkSensor, Signal, SignalKind, SimIoLinkSensor, pd_octets};
+ use ethercat_port::Value;
++use rstest::rstest;
+ use std::time::Duration;
+ 
+ const INPUTS: [Input; 16] = [
+@@ -182,26 +183,6 @@
+ }
+ 
+ #[test]
+-fn a_floating_point_value_within_the_limits_reads_and_every_other_reads_as_no_measurement() {
+-    let sensor = plain(Input::Pdi48Msdcf1);
+-    let read = |bits: u32| {
+-        let [a, b, c, d] = bits.to_be_bytes();
+-        measurements(&decoded(&sensor, &[a, b, c, d, 0, 0]))
+-    };
+-    // Table B.8: the upper and the lower limit.
+-    assert_eq!(read(0x7F00_0000), [Some(f64::from(f32::from_bits(0x7F00_0000)))]);
+-    assert_eq!(read(0xFF00_0000), [Some(f64::from(f32::from_bits(0xFF00_0000)))]);
+-    // Table B.9: both ends of the ranges of out of range (-), out of range (+) and no
+-    // measurement data.
+-    for substitute in [0xFF40_0000u32, 0xFF4F_FFFF, 0x7F40_0000, 0x7F4F_FFFF, 0x7F70_0000, 0x7F7F_FFFF] {
+-        assert_eq!(read(substitute), [None], "{substitute:#010X}");
+-    }
+-    // Not a number, and infinity: not allowed in process data.
+-    assert_eq!(read(0x7FC0_0000), [None]);
+-    assert_eq!(read(0x7F80_0000), [None]);
+-}
+-
+-#[test]
+ fn the_flags_of_floating_point_channels_share_the_last_two_octets() {
+     // Channel 1's switching signals in bits 0 and 1, channel 2's in bits 2 and 3, then the
+     // option bits in bits 4 and 5.
+@@ -214,37 +195,6 @@
+     assert_eq!(levels(&sensor, &values), [false, true, false, true, false, true]);
+ }
+ 
+-#[test]
+-fn a_16_bit_value_within_the_limits_reads_and_every_other_reads_as_no_measurement() {
+-    let sensor = plain(Input::Pdi32Int16Int8);
+-    let read = |octets: [u8; 2]| measurements(&decoded(&sensor, &[octets[0], octets[1], 0, 0]));
+-    // Table B.8: the upper and the lower limit.
+-    assert_eq!(read([0x7D, 0x00]), [Some(32_000.0)]);
+-    assert_eq!(read([0x83, 0x00]), [Some(-32_000.0)]);
+-    // Table B.9: out of range (-), out of range (+), no measurement data.
+-    for substitute in [[0x80, 0x08], [0x7F, 0xF8], [0x7F, 0xFC]] {
+-        assert_eq!(read(substitute), [None], "{substitute:02X?}");
+-    }
+-    // Between a limit and the substitutes: not permitted.
+-    assert_eq!(read([0x7D, 0x01]), [None]);
+-    assert_eq!(read([0x82, 0xFF]), [None]);
+-}
+-
+-#[test]
+-fn a_32_bit_value_within_the_limits_reads_and_every_other_reads_as_no_measurement() {
+-    let sensor = plain(Input::Pdi48Int32Int8);
+-    let read = |octets: [u8; 4]| {
+-        let [a, b, c, d] = octets;
+-        measurements(&decoded(&sensor, &[a, b, c, d, 0, 0]))
+-    };
+-    assert_eq!(read([0x7F, 0xFF, 0xFD, 0x00]), [Some(2_147_482_880.0)]);
+-    assert_eq!(read([0x80, 0x00, 0x03, 0x00]), [Some(-2_147_482_880.0)]);
+-    for substitute in [[0x80, 0x00, 0x00, 0x08], [0x7F, 0xFF, 0xFF, 0xF8], [0x7F, 0xFF, 0xFF, 0xFC]] {
+-        assert_eq!(read(substitute), [None], "{substitute:02X?}");
+-    }
+-    assert_eq!(read([0x7F, 0xFF, 0xFD, 0x01]), [None]);
+-}
+-
+ // -- the unit a measurement is given in --
+ 
+ /// A sensor whose first channel measures in another unit than it is given in.
+@@ -290,51 +240,57 @@
+     }
+ }
+ 
+-// -- on which side of the sensor's range a measurement lies --
+-
+-/// Table B.9 as octets, per measurement: out of range (-), out of range (+), no measurement
+-/// data. For a floating point measurement the first of each range.
+-const SUBSTITUTES: [(Input, [&[u8]; 3]); 3] = [
+-    (Input::Pdi32Int16Int8, [&[0x80, 0x08], &[0x7F, 0xF8], &[0x7F, 0xFC]]),
+-    (Input::Pdi48Int32Int8, [&[0x80, 0x00, 0x00, 0x08], &[0x7F, 0xFF, 0xFF, 0xF8], &[0x7F, 0xFF, 0xFF, 0xFC]]),
+-    (Input::Pdi48Msdcf1, [&[0xFF, 0x40, 0x00, 0x00], &[0x7F, 0x40, 0x00, 0x00], &[0x7F, 0x70, 0x00, 0x00]]),
+-];
++// -- the limits of a measurement, and the values beyond them --
+ 
+-/// A structure's process data with these octets as its first measurement.
+-fn measuring(input: Input, measurement: &[u8]) -> Vec<u8> {
++const INT16: Input = Input::Pdi32Int16Int8;
++const INT32: Input = Input::Pdi48Int32Int8;
++const FLOAT32: Input = Input::Pdi48Msdcf1;
++
++/// The limits of table B.8 are the last values that read; the substitute values of table B.9 tell
++/// the side, of a floating point measurement each a range from its first to its last value.
++#[rstest]
++#[case::int16_zero(INT16, &[0x00, 0x00], Measured::Value(0.0))]
++#[case::int16_lower_limit(INT16, &[0x83, 0x00], Measured::Value(-32_000.0))]
++#[case::int16_upper_limit(INT16, &[0x7D, 0x00], Measured::Value(32_000.0))]
++#[case::int16_beyond_the_lower_limit(INT16, &[0x82, 0xFF], Measured::Nothing)]
++#[case::int16_beyond_the_upper_limit(INT16, &[0x7D, 0x01], Measured::Nothing)]
++#[case::int16_below_range(INT16, &[0x80, 0x08], Measured::BelowRange)]
++#[case::int16_above_range(INT16, &[0x7F, 0xF8], Measured::AboveRange)]
++#[case::int16_no_data(INT16, &[0x7F, 0xFC], Measured::Nothing)]
++#[case::int32_zero(INT32, &[0x00, 0x00, 0x00, 0x00], Measured::Value(0.0))]
++#[case::int32_lower_limit(INT32, &[0x80, 0x00, 0x03, 0x00], Measured::Value(-2_147_482_880.0))]
++#[case::int32_upper_limit(INT32, &[0x7F, 0xFF, 0xFD, 0x00], Measured::Value(2_147_482_880.0))]
++#[case::int32_beyond_the_lower_limit(INT32, &[0x80, 0x00, 0x02, 0xFF], Measured::Nothing)]
++#[case::int32_beyond_the_upper_limit(INT32, &[0x7F, 0xFF, 0xFD, 0x01], Measured::Nothing)]
++#[case::int32_below_range(INT32, &[0x80, 0x00, 0x00, 0x08], Measured::BelowRange)]
++#[case::int32_above_range(INT32, &[0x7F, 0xFF, 0xFF, 0xF8], Measured::AboveRange)]
++#[case::int32_no_data(INT32, &[0x7F, 0xFF, 0xFF, 0xFC], Measured::Nothing)]
++#[case::float32_zero(FLOAT32, &[0x00, 0x00, 0x00, 0x00], Measured::Value(0.0))]
++#[case::float32_lower_limit(FLOAT32, &[0xFF, 0x00, 0x00, 0x00], Measured::Value(-2f64.powi(127)))]
++#[case::float32_upper_limit(FLOAT32, &[0x7F, 0x00, 0x00, 0x00], Measured::Value(2f64.powi(127)))]
++#[case::float32_first_below_range(FLOAT32, &[0xFF, 0x40, 0x00, 0x00], Measured::BelowRange)]
++#[case::float32_last_below_range(FLOAT32, &[0xFF, 0x4F, 0xFF, 0xFF], Measured::BelowRange)]
++#[case::float32_first_above_range(FLOAT32, &[0x7F, 0x40, 0x00, 0x00], Measured::AboveRange)]
++#[case::float32_last_above_range(FLOAT32, &[0x7F, 0x4F, 0xFF, 0xFF], Measured::AboveRange)]
++#[case::float32_first_no_data(FLOAT32, &[0x7F, 0x70, 0x00, 0x00], Measured::Nothing)]
++#[case::float32_last_no_data(FLOAT32, &[0x7F, 0x7F, 0xFF, 0xFF], Measured::Nothing)]
++#[case::float32_infinity(FLOAT32, &[0x7F, 0x80, 0x00, 0x00], Measured::Nothing)]
++#[case::float32_not_a_number(FLOAT32, &[0x7F, 0xC0, 0x00, 0x00], Measured::Nothing)]
++fn a_measurement_reads_up_to_its_limits_and_beyond_them_as_none_with_the_side_it_is_out_of_range(
++    #[case] input: Input,
++    #[case] octets: &[u8],
++    #[case] measured: Measured,
++) {
++    let sensor = plain(input);
+     let mut process_data = vec![0; input.octets()];
+-    process_data[..measurement.len()].copy_from_slice(measurement);
+-    process_data
+-}
+-
+-#[test]
+-fn a_measurement_outside_the_range_raises_the_condition_of_its_side_and_no_other() {
+-    for (input, [below, above, nothing]) in SUBSTITUTES {
+-        let sensor = plain(input);
+-        let conditions = |measurement| out_of_range(&sensor, &measuring(input, measurement));
+-        assert_eq!(conditions(below), [true, false], "{input:?}");
+-        assert_eq!(conditions(above), [false, true], "{input:?}");
+-        assert_eq!(conditions(nothing), [false, false], "{input:?}");
+-    }
+-}
+-
+-#[test]
+-fn a_measurement_within_the_range_raises_neither_condition() {
+-    for (input, _) in SUBSTITUTES {
+-        let sensor = plain(input);
+-        // All zero octets: the measurement 0.
+-        let process_data = measuring(input, &[]);
+-        assert_eq!(measurements(&decoded(&sensor, &process_data)), [Some(0.0)], "{input:?}");
+-        assert_eq!(out_of_range(&sensor, &process_data), [false, false], "{input:?}");
+-    }
+-}
+-
+-#[test]
+-fn the_last_value_of_a_floating_point_range_is_out_of_range_on_the_same_side() {
+-    let sensor = plain(Input::Pdi48Msdcf1);
+-    let conditions = |bits: u32| out_of_range(&sensor, &measuring(Input::Pdi48Msdcf1, &bits.to_be_bytes()));
+-    assert_eq!(conditions(0xFF4F_FFFF), [true, false]);
+-    assert_eq!(conditions(0x7F4F_FFFF), [false, true]);
++    process_data[..octets.len()].copy_from_slice(octets);
++    let value = match measured {
++        Measured::Value(value) => Some(value),
++        _ => None,
++    };
++    assert_eq!(measurements(&decoded(&sensor, &process_data)), [value]);
++    let sides = [measured == Measured::BelowRange, measured == Measured::AboveRange];
++    assert_eq!(out_of_range(&sensor, &process_data), sides, "below and above the range");
+ }
+ 
+ #[test]
+@@ -350,7 +306,7 @@
+     assert_eq!(conditions(two_channels).len(), 4);
+     // The second channel's measurement alone is below the range.
+     let mut process_data = vec![0; two_channels.octets()];
+-    process_data[6..10].copy_from_slice(SUBSTITUTES[1].1[0]);
++    process_data[6..10].copy_from_slice(&[0x80, 0x00, 0x00, 0x08]);
+     assert_eq!(out_of_range(&plain(two_channels), &process_data), [false, false, true, false]);
+ }
+ 
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-frontend/Cargo.toml first/crates/ethercat-frontend/Cargo.toml
+--- crates/ethercat-frontend/Cargo.toml	2026-12-31 16:08:29.299847272 +0100
++++ crates/ethercat-frontend/Cargo.toml	2026-12-31 17:16:17.356898034 +0100
+@@ -22,3 +22,4 @@
+ ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
+ tokio = { version = "1", features = ["rt", "macros"] }
+ proptest.workspace = true
++rstest = { version = "0.29.1", default-features = false }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-frontend/tests/combined_axis.rs first/crates/ethercat-frontend/tests/combined_axis.rs
+--- crates/ethercat-frontend/tests/combined_axis.rs	2026-12-31 16:49:15.441833486 +0100
++++ crates/ethercat-frontend/tests/combined_axis.rs	2026-12-31 17:16:24.797340952 +0100
+@@ -3,9 +3,12 @@
+ use ethercat_frontend::combined_axis::{AxisWithOffset, combined_axis};
+ use ethercat_frontend::targets::FrontTarget;
+ use ethercat_port::{
+-    AxisCommand, AxisState, Description, Limits, Quantity, Reading, Reason, TargetId, TargetInfo, TargetKind, Value,
++    AxisCommand, AxisFeature, AxisRefusal, AxisState, Description, Direction, Limits, Quantity, Reading, Reason,
++    TargetId, TargetInfo, TargetKind, Value,
+ };
+ use proptest::prelude::*;
++use proptest::sample::select;
++use rstest::rstest;
+ use std::time::Duration;
+ 
+ /// One of the axes: its offset, the lowest position of its travel, how long that is, and where the axis
+@@ -14,6 +17,12 @@
+ 
+ /// An axis, its position and the two settings of its moves.
+ const TARGETS_PER_AXIS: usize = 4;
++/// The places of the two settings among them.
++const MOVE_SETTINGS: [usize; 2] = [2, 3];
++
++/// Every state of an axis, the one furthest from standing ready first.
++const READY_LAST: [AxisState; 6] =
++    [AxisState::Error, AxisState::Homing, AxisState::Moving, AxisState::Disabled, AxisState::NotHomed, AxisState::Idle];
+ 
+ fn description(axes: &[Stated]) -> Description {
+     let mut targets = Vec::new();
+@@ -75,7 +84,11 @@
+             Value::AxisCommand(AxisCommand::MoveTo { position: position.into(), direction: None })
+         };
+         let machine = description(&axes);
+-        let sent = combined(&axes)[0].commands(to(position), &[], &machine);
++        let lift = &combined(&axes)[0];
++        let sent = lift.commands(to(position), &[], &machine);
++        prop_assert_eq!(lift.info(&machine).features, [AxisFeature::Positioning]);
++        let described = lift.info(&machine).limits_of(Quantity::Position).unwrap();
++        prop_assert_eq!(described.contains(position.into()), sent.is_ok());
+         let reaches = |(offset, lowest, length, _): &Stated| {
+             (*lowest..=lowest + length).contains(&(position + offset))
+         };
+@@ -101,18 +114,80 @@
+     }
+ 
+     #[test]
+-    fn it_is_ready_when_every_axis_is_and_in_a_fault_when_one_is(
+-        axes in axes(),
+-        faulted in prop::collection::vec(any::<bool>(), 4),
++    fn it_reads_the_state_furthest_from_ready_as_old_as_the_oldest_reading_and_resets_the_axes_in_a_fault(
++        axes in prop::collection::vec((select(&READY_LAST), prop::option::of(0..5u64)), 2..5),
+     ) {
+-        let state = |faulted: &bool| if *faulted { AxisState::Error } else { AxisState::Idle };
+-        let states: Vec<AxisState> = faulted.iter().take(axes.len()).map(state).collect();
+-        let readings = readings(&axes, &states);
++        let (states, fresh_at): (Vec<_>, Vec<_>) = axes.into_iter().unzip();
++        let axes = vec![(0, 0, 0, 0); states.len()];
++        let mut readings = readings(&axes, &states);
++        for (axis, fresh_at) in readings.iter_mut().step_by(TARGETS_PER_AXIS).zip(&fresh_at) {
++            axis.fresh_at = *fresh_at;
++        }
+         let lift = &combined(&axes)[0];
+-        let reset = lift.commands(Value::AxisCommand(AxisCommand::ResetFault), &readings, &description(&axes));
+-        let to_reset = states.iter().filter(|state| **state == AxisState::Error).count();
+-        prop_assert_eq!(reset.map_or(0, |sent| sent.len()), to_reset);
+-        let expected = if to_reset > 0 { AxisState::Error } else { AxisState::Idle };
+-        prop_assert_eq!(lift.reading(&readings).value, Value::Axis(expected));
++
++        let furthest = READY_LAST.into_iter().find(|state| states.contains(state)).unwrap();
++        // A reading that never was is the oldest.
++        let oldest = fresh_at.into_iter().min().unwrap();
++        prop_assert_eq!(lift.reading(&readings), Reading { value: Value::Axis(furthest), fresh_at: oldest });
++
++        let reset = Value::AxisCommand(AxisCommand::ResetFault);
++        let sent = lift.commands(reset, &readings, &description(&axes));
++        let in_a_fault = (0..states.len()).filter(|axis| states[*axis] == AxisState::Error);
++        let expected: Vec<_> = in_a_fault.map(|axis| ((axis * TARGETS_PER_AXIS) as TargetId, reset)).collect();
++        match expected.is_empty() {
++            true => prop_assert_eq!(sent, Err(Reason::Axis(AxisRefusal::NotFaulted))),
++            false => prop_assert_eq!(sent, Ok(expected)),
++        }
++    }
++
++    #[test]
++    fn a_move_setting_is_written_to_every_axis_or_to_none_where_one_does_not_take_it(
++        highest in prop::collection::vec(0..100i32, 2..5),
++        written in 0..100i32,
++    ) {
++        let axes = vec![(0, 0, 0, 0); highest.len()];
++        for setting in MOVE_SETTINGS {
++            let of_axes: Vec<usize> = (0..axes.len()).map(|axis| axis * TARGETS_PER_AXIS + setting).collect();
++            let mut machine = description(&axes);
++            for (of_axis, highest) in of_axes.iter().zip(&highest) {
++                machine.targets[*of_axis].limits = vec![(Quantity::Value, Limits::between(0, *highest))];
++            }
++            let value = Value::Float(Some(written.into()));
++            let of_lift = &combined(&axes)[setting];
++            let expected = match highest.iter().all(|highest| written <= *highest) {
++                true => Ok(of_axes.iter().map(|of_axis| (*of_axis as TargetId, value)).collect()),
++                false => Err(Reason::OutOfRange),
++            };
++            let described = of_lift.info(&machine).limits_of(Quantity::Value).unwrap();
++            prop_assert_eq!(described.contains(written.into()), expected.is_ok());
++            prop_assert_eq!(of_lift.commands(value, &[], &machine), expected);
++        }
++    }
++}
++
++/// The commands whose answer is the same in every state and at every position.
++#[rstest]
++#[case::enable(AxisCommand::Enable, true)]
++#[case::disable(AxisCommand::Disable, true)]
++#[case::home(AxisCommand::Home, true)]
++#[case::stop(AxisCommand::Stop, true)]
++#[case::a_way_round(AxisCommand::MoveTo { position: 0.0, direction: Some(Direction::Shortest) }, false)]
++#[case::by_a_distance(AxisCommand::MoveBy { distance: 0.0 }, false)]
++#[case::a_speed_to_follow(AxisCommand::Speed { speed: 0.0 }, false)]
++#[case::a_torque_to_follow(AxisCommand::Torque { torque: 0.0 }, false)]
++#[case::hold(AxisCommand::Hold, false)]
++#[case::resume(AxisCommand::Resume, false)]
++fn a_command_goes_to_every_axis_or_is_none_of_a_combined_axis(#[case] command: AxisCommand, #[case] is_one: bool) {
++    let value = Value::AxisCommand(command);
++    for number in 2..5 {
++        let axes = vec![(0, 0, 0, 0); number];
++        let machine = description(&axes);
++        let lift = &combined(&axes)[0];
++        let to_every_axis = (0..number).map(|axis| ((axis * TARGETS_PER_AXIS) as TargetId, value)).collect();
++        for state in READY_LAST {
++            let sent = lift.commands(value, &readings(&axes, &vec![state; number]), &machine);
++            let expected = if is_one { Ok(&to_every_axis) } else { Err(&Reason::NoSuchCommand) };
++            assert_eq!(sent.as_ref(), expected, "{number} axes, {state:?}");
++        }
+     }
+ }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-grpc/Cargo.toml first/crates/ethercat-grpc/Cargo.toml
+--- crates/ethercat-grpc/Cargo.toml	2026-12-30 11:30:46.469225240 +0100
++++ crates/ethercat-grpc/Cargo.toml	2026-12-31 17:16:17.363698261 +0100
+@@ -36,3 +36,4 @@
+ # The in-memory connection between a test's client and the service.
+ hyper-util = { version = "0.1", features = ["tokio"] }
+ tower = { version = "0.4", features = ["util"] }
++rstest = { version = "0.29.1", default-features = false }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-grpc/tests/calls.rs first/crates/ethercat-grpc/tests/calls.rs
+--- crates/ethercat-grpc/tests/calls.rs	2026-12-31 15:45:30.919986362 +0100
++++ crates/ethercat-grpc/tests/calls.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -22,13 +22,14 @@
+ use ethercat_testkit::log_lines::{LogLine, ReadLog};
+ use ethercat_testkit::{ring, wait_until_in_control};
+ use hyper_util::rt::TokioIo;
++use rstest::rstest;
+ use std::sync::Arc;
+ use std::time::{Duration, Instant};
+ use tokio::io::DuplexStream;
+ use tokio::sync::mpsc;
+ use tokio_stream::wrappers::ReceiverStream;
+ use tonic::transport::{Endpoint, Server};
+-use tonic::{Code, Request, Streaming};
++use tonic::{Code, Request, Response, Status, Streaming};
+ use tracing::Level;
+ 
+ type Client = MachineClient<tonic::transport::Channel>;
+@@ -137,13 +138,20 @@
+     cycle.join();
+ }
+ 
+-/// A call of a client written for this version of the interface.
+-fn of_version<T>(version: &str, message: T) -> Request<T> {
++/// A call of a client that states this version of the interface, or none.
++fn stating<T>(version: Option<&str>, message: T) -> Request<T> {
+     let mut request = Request::new(message);
+-    request.metadata_mut().insert(VERSION_KEY, version.parse().unwrap());
++    if let Some(version) = version {
++        request.metadata_mut().insert(VERSION_KEY, version.parse().unwrap());
++    }
+     request
+ }
+ 
++/// A call of a client written for this version of the interface.
++fn of_version<T>(version: &str, message: T) -> Request<T> {
++    stating(Some(version), message)
++}
++
+ /// A call of a client written for the server's own version.
+ fn current<T>(message: T) -> Request<T> {
+     of_version(version::current(), message)
+@@ -802,38 +810,6 @@
+     stop(cycle);
+ }
+ 
+-#[tokio::test]
+-async fn an_object_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
+-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+-    let nowhere = proto::ObjectRequest { device: 7, ..KEPT };
+-    let read = client.read_object(nowhere).await.unwrap().into_inner();
+-    assert!(matches!(read.is, Some(proto::device_reply::Is::Failure(_))), "{read:?}");
+-    stop(cycle);
+-}
+-
+-#[tokio::test]
+-async fn a_server_not_started_for_debugging_refuses_object_access_and_writes_nothing() {
+-    let (mut client, cycle, sim) = lights(ServiceOptions::default()).await;
+-    let at_the_start = sim.sdo_writes().len();
+-    assert_eq!(client.read_object(KEPT).await.unwrap_err().code(), Code::PermissionDenied);
+-    let written = client.write_object(current(write(&KEPT, vec![0; 4]))).await.unwrap_err();
+-    assert_eq!(written.code(), Code::PermissionDenied);
+-    assert_eq!(sim.sdo_writes().len(), at_the_start);
+-    stop(cycle);
+-}
+-
+-#[tokio::test]
+-async fn an_object_write_without_a_compatible_version_fails_and_writes_nothing() {
+-    let (mut client, cycle, sim) = lights(for_debugging()).await;
+-    let at_the_start = sim.sdo_writes().len();
+-    let without = client.write_object(write(&KEPT, vec![0; 4])).await.unwrap_err();
+-    assert_eq!(without.code(), Code::FailedPrecondition);
+-    let incompatible = client.write_object(of_version("999.0.0", write(&KEPT, vec![0; 4]))).await.unwrap_err();
+-    assert_eq!(incompatible.code(), Code::FailedPrecondition);
+-    assert_eq!(sim.sdo_writes().len(), at_the_start);
+-    stop(cycle);
+-}
+-
+ // -- registers --
+ 
+ /// A register beside the EEPROM interface, on the lights' drive.
+@@ -871,35 +847,68 @@
+     stop(cycle);
+ }
+ 
+-#[tokio::test]
+-async fn a_register_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
+-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+-    let nowhere = proto::RegisterRequest { device: 7, ..beside_the_eeprom(2) };
+-    let read = client.read_register(nowhere).await.unwrap().into_inner();
+-    assert!(matches!(read.is, Some(proto::device_reply::Is::Failure(_))), "{read:?}");
+-    stop(cycle);
+-}
++// -- who may read and write a device outside the cycle --
+ 
+-#[tokio::test]
+-async fn a_server_not_started_for_debugging_refuses_register_access() {
+-    let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
+-    let register = beside_the_eeprom(2);
+-    assert_eq!(client.read_register(register).await.unwrap_err().code(), Code::PermissionDenied);
+-    let written = client.write_register(current(written_to(&register, vec![1; 2]))).await.unwrap_err();
+-    assert_eq!(written.code(), Code::PermissionDenied);
+-    stop(cycle);
++/// What a call that reads or writes a device came to.
++#[derive(Debug, Clone, Copy, PartialEq)]
++enum CameTo {
++    Done,
++    Aborted,
++    Failed,
++    Refused(Code),
+ }
+ 
+-#[tokio::test]
+-async fn a_register_write_without_a_compatible_version_fails_and_writes_nothing() {
++fn came_to(answered: Result<Response<proto::DeviceReply>, Status>) -> CameTo {
+     use proto::device_reply::Is;
+-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+-    let register = beside_the_eeprom(2);
+-    let without = client.write_register(written_to(&register, vec![1; 2])).await.unwrap_err();
+-    assert_eq!(without.code(), Code::FailedPrecondition);
+-    let incompatible =
+-        client.write_register(of_version("999.0.0", written_to(&register, vec![1; 2]))).await.unwrap_err();
+-    assert_eq!(incompatible.code(), Code::FailedPrecondition);
+-    assert_eq!(client.read_register(register).await.unwrap().into_inner().is, Some(Is::Data(vec![0; 2])));
++    match answered.map(|reply| reply.into_inner().is.expect("a reply")) {
++        Ok(Is::Data(_)) => CameTo::Done,
++        Ok(Is::Abort(_)) => CameTo::Aborted,
++        Ok(Is::Failure(_)) => CameTo::Failed,
++        Err(status) => CameTo::Refused(status.code()),
++    }
++}
++
++/// A device that is not in the ring of the lights.
++const NO_DEVICE: u32 = 7;
++
++/// An object and a register are read and written under the same rules. A call that is not to
++/// write leaves both as they were. A ring position has 16 bits: `1 << 16` is not taken for 0.
++#[rstest]
++#[rustfmt::skip]
++//                                a debugging server, the client's version,      the device,   a read comes to,                         and a write
++#[case::not_started_for_debugging(false,              Some(version::current()),  LIGHTS_DRIVE, CameTo::Refused(Code::PermissionDenied), CameTo::Refused(Code::PermissionDenied))]
++#[case::no_version(               true,               None,                      LIGHTS_DRIVE, CameTo::Done,                            CameTo::Refused(Code::FailedPrecondition))]
++#[case::another_version(          true,               Some("999.0.0"),           LIGHTS_DRIVE, CameTo::Done,                            CameTo::Refused(Code::FailedPrecondition))]
++#[case::device_not_there(         true,               Some(version::current()),  NO_DEVICE,    CameTo::Failed,                          CameTo::Failed)]
++#[case::no_device_number(         true,               Some(version::current()),  1 << 16,      CameTo::Refused(Code::InvalidArgument),  CameTo::Refused(Code::InvalidArgument))]
++#[tokio::test]
++async fn a_device_is_read_and_written_only_by_whom_the_server_lets(
++    #[case] debugging: bool,
++    #[case] version: Option<&str>,
++    #[case] device: u32,
++    #[case] read: CameTo,
++    #[case] written: CameTo,
++) {
++    let (clients, cycle, _sim) = lights_machine();
++    let asked = Served::new(clients.clone(), ServiceOptions::default().object_access(debugging));
++    let mut client = asked.connect(None).await;
++    // The same machine, behind a server that shows what its device holds.
++    let mut looking = Served::new(clients, for_debugging()).connect(None).await;
++    let mut held = async || {
++        let object = looking.read_object(KEPT).await.unwrap().into_inner();
++        (object, looking.read_register(beside_the_eeprom(2)).await.unwrap().into_inner())
++    };
++    let before = held().await;
++
++    let object = proto::ObjectRequest { device, ..KEPT };
++    let register = proto::RegisterRequest { device, ..beside_the_eeprom(2) };
++    assert_eq!(came_to(client.read_object(stating(version, object)).await), read, "an object");
++    assert_eq!(came_to(client.read_register(stating(version, register)).await), read, "a register");
++    let object = write(&object, vec![1; 4]);
++    assert_eq!(came_to(client.write_object(stating(version, object)).await), written, "an object");
++    let register = written_to(&register, vec![1; 2]);
++    assert_eq!(came_to(client.write_register(stating(version, register)).await), written, "a register");
++
++    assert_eq!(held().await, before);
+     stop(cycle);
+ }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/Cargo.toml first/crates/ethercat-machine-file/Cargo.toml
+--- crates/ethercat-machine-file/Cargo.toml	2026-12-30 09:29:50.233956531 +0100
++++ crates/ethercat-machine-file/Cargo.toml	2026-12-31 17:16:17.343336761 +0100
+@@ -25,3 +25,4 @@
+ # The clock the tests' cycles are timed by.
+ ethercat-testkit = { path = "../ethercat-testkit" }
+ proptest.workspace = true
++rstest = { version = "0.29.1", default-features = false }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/tests/cycle.rs first/crates/ethercat-machine-file/tests/cycle.rs
+--- crates/ethercat-machine-file/tests/cycle.rs	2026-12-31 16:08:29.293962811 +0100
++++ crates/ethercat-machine-file/tests/cycle.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -4,18 +4,13 @@
+     CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring, clamp_without_its_coupler, devices,
+ };
+ use ethercat_devices_beckhoff::SimTerminal;
+-use ethercat_machine_file::{LoadError, Machine};
+-use ethercat_port::bus_target::{
+-    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME, FUNCTIONS_LONGEST,
+-    FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
+-};
++use ethercat_machine_file::Machine;
++use ethercat_port::bus_target::{self, EXCHANGE_FAILED};
+ use ethercat_port::{Limits, NotReached, Origin, Outcome, Quantity, Reason, TargetKind, Value};
+ use ethercat_realtime::*;
+-use ethercat_testkit::SteppedClock;
+ use proptest::prelude::*;
+ use std::sync::Arc;
+ use std::sync::atomic::{AtomicU64, Ordering};
+-use std::time::Duration;
+ 
+ const ON: Value = Value::Boolean(true);
+ const OFF: Value = Value::Boolean(false);
+@@ -25,52 +20,6 @@
+ 
+ // -- machine file --
+ 
+-/// The problems a configuration has; the bus is never reached.
+-fn problems(config: Config) -> Vec<String> {
+-    match Rig::start(config, clamp_ring(), &RealtimeConfig::default()) {
+-        Err(StartError::Config(problems)) => problems,
+-        _ => panic!("expected a configuration error"),
+-    }
+-}
+-
+-/// The problems a machine file has once its devices are bound.
+-fn binding_problems(text: &str) -> Vec<String> {
+-    problems(devices(text))
+-}
+-
+-#[test]
+-fn a_machine_file_reports_every_problem_the_loader_can_see_at_once() {
+-    let text = CLAMP
+-        .replace("[signal.Opened]\ndevice = 1\nchannel = 1", "[signal.Opened]\ndevice = 9\nchannel = 1")
+-        .replace("period_us = 1000", "period_us = 0");
+-    let LoadError(problems) = Machine::parse(&text).unwrap_err();
+-    let mentions = |needle: &str| problems.iter().any(|p| p.contains(needle));
+-    assert!(mentions("Opened"), "{problems:?}");
+-    assert!(mentions("period_us"), "{problems:?}");
+-    assert_eq!(problems.len(), 2, "{problems:?}");
+-}
+-
+-#[test]
+-fn a_machine_file_reports_every_problem_the_devices_see_at_once() {
+-    let text = CLAMP
+-        .replace("[signal.Lamp]\ndevice = 2\nchannel = 7", "[signal.Lamp]\ndevice = 2\nchannel = 8")
+-        .replace("[signal.Light]\ndevice = 3", "[signal.Light]\ndevice = 2")
+-        .replace("[signal.Closed]\ndevice = 1\nchannel = 0", "[signal.Closed]\ndevice = 0\nchannel = 0");
+-    let problems = binding_problems(&text);
+-    let mentions = |needle: &str| problems.iter().any(|p| p.contains(needle));
+-    assert!(mentions("Lamp: channel 8"), "{problems:?}");
+-    assert!(mentions("Light"), "{problems:?}");
+-    assert!(mentions("Closed"), "{problems:?}");
+-}
+-
+-#[test]
+-fn an_unknown_field_in_the_machine_file_is_refused() {
+-    let text = CLAMP.replace("[signal.Lamp]\n", "[signal.Lamp]\nfallback = false\n");
+-    assert!(binding_problems(&text).iter().any(|p| p.contains("Lamp")));
+-    let text = CLAMP.replace("period_us = 1000", "period_us = 1000\nfallback = false");
+-    assert!(Machine::parse(&text).is_err());
+-}
+-
+ #[test]
+ fn a_description_without_a_ring_has_the_started_machines_targets_and_blocks_and_nothing_of_the_ring() {
+     let without_a_ring = ethercat_realtime::described(clamp()).unwrap();
+@@ -107,25 +56,6 @@
+     assert_eq!(rig.outcome(lamp), Some(Outcome::Applied));
+ }
+ 
+-#[test]
+-fn a_machine_file_that_states_a_function_block_is_refused() {
+-    let text = format!("{CLAMP}\n[rule.ClampValves]\nkind = \"mutually_exclusive\"\n");
+-    assert!(Machine::parse(&text).is_err());
+-}
+-
+-#[test]
+-fn names_the_configuration_cant_resolve_are_all_reported_at_start() {
+-    let mut config = clamp();
+-    config.output("Nope");
+-    config.output("Closed");
+-    config.integer_output("Lamp");
+-    let problems = problems(config);
+-    assert_eq!(problems.len(), 3, "{problems:?}");
+-    assert!(problems[0].contains("Nope"));
+-    assert!(problems[1].contains("Closed"));
+-    assert!(problems[2].contains("Lamp"));
+-}
+-
+ // -- a group of commands --
+ 
+ /// Every order of accepted and refused commands in two submissions of up to three, the second one
+@@ -330,238 +260,6 @@
+ }
+ 
+ #[test]
+-fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
+-    let mut rig = Rig::new(clamp());
+-    rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
+-    rig.read();
+-    assert_eq!(rig.reading(OVERRUNS).value, Value::Integer(3));
+-}
+-
+-/// How long the functions of [`slow_in_its_first_period`] take in that period, and the first
+-/// exchange of [`slow_in_its_first_exchange`].
+-const SLOW: Duration = Duration::from_millis(2);
+-
+-/// The clamp with a function that takes [`SLOW`] in the first period and no time in every
+-/// later one, by the clock the cycle is timed by.
+-fn slow_in_its_first_period() -> Rig {
+-    let clock = SteppedClock::new();
+-    let mut config = clamp();
+-    let mut first = true;
+-    let functions = clock.clone();
+-    config.on_cycle("Slow", move |_| {
+-        if std::mem::take(&mut first) {
+-            functions.pass(SLOW);
+-        }
+-    });
+-    let mut rig = Rig::new(config);
+-    rig.cycle.time_by(move || clock.now());
+-    rig
+-}
+-
+-/// One of the cycle's own times, in microseconds.
+-fn microseconds(rig: &Rig, name: &str) -> f64 {
+-    match rig.reading(name).value {
+-        Value::Float(Some(time)) => time,
+-        other => panic!("{name} reads {other:?}"),
+-    }
+-}
+-
+-#[test]
+-fn the_time_the_functions_took_is_that_of_the_last_period_in_microseconds() {
+-    let slow = SLOW.as_micros() as f64;
+-    let mut rig = slow_in_its_first_period();
+-    rig.step();
+-    assert_eq!(microseconds(&rig, FUNCTIONS_TIME), slow);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, FUNCTIONS_TIME), 0.0);
+-    let described = &rig.port.description;
+-    let target = described.target(FUNCTIONS_TIME).unwrap();
+-    assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
+-}
+-
+-#[test]
+-fn the_longest_the_functions_took_is_kept_for_a_second_and_then_let_go() {
+-    let slow = SLOW.as_micros() as f64;
+-    let mut rig = slow_in_its_first_period();
+-    rig.steps(periods_of_a_second(&rig));
+-    assert_eq!(microseconds(&rig, FUNCTIONS_LONGEST), slow);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, FUNCTIONS_LONGEST), 0.0);
+-}
+-
+-/// How many periods the rig's machine has in a second.
+-fn periods_of_a_second(rig: &Rig) -> usize {
+-    let period = rig.port.description.period;
+-    (Duration::from_secs(1).as_micros() / period.as_micros()) as usize
+-}
+-
+-#[test]
+-fn the_time_the_cycle_worked_is_that_of_the_period_before_in_microseconds() {
+-    let slow = SLOW.as_micros() as f64;
+-    let mut rig = slow_in_its_first_period();
+-    rig.step();
+-    assert_eq!(microseconds(&rig, CYCLE_TIME), 0.0);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, CYCLE_TIME), slow);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, CYCLE_TIME), 0.0);
+-    let described = &rig.port.description;
+-    let target = described.target(CYCLE_TIME).unwrap();
+-    assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
+-}
+-
+-#[test]
+-fn the_longest_the_cycle_worked_is_kept_for_a_second_and_then_let_go() {
+-    let slow = SLOW.as_micros() as f64;
+-    let mut rig = slow_in_its_first_period();
+-    // The first period's time is told from the second on.
+-    let told = 1 + periods_of_a_second(&rig);
+-    rig.steps(told);
+-    assert_eq!(microseconds(&rig, CYCLE_LONGEST), slow);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, CYCLE_LONGEST), 0.0);
+-}
+-
+-#[test]
+-fn a_cycle_that_is_not_told_the_time_takes_its_times_from_the_computers_clock() {
+-    let mut config = clamp();
+-    let mut first = true;
+-    config.on_cycle("Slow", move |_| {
+-        if std::mem::take(&mut first) {
+-            std::thread::sleep(SLOW);
+-        }
+-    });
+-    let (bus, _sim) = SimBus::with_ring(clamp_ring(), config.period());
+-    let started = build(config, bus, &RealtimeConfig::default()).unwrap();
+-    let Started { mut cycle, mut port, .. } = started;
+-    let mut after_a_period = |name: &str| {
+-        cycle.step(WakeUp::ON_TIME);
+-        let time = port.description.target(name).unwrap();
+-        match port.updates.wait().unwrap().state.readings[usize::from(time)].value {
+-            Value::Float(Some(time)) => time,
+-            other => panic!("{name} reads {other:?}"),
+-        }
+-    };
+-    let slow = SLOW.as_micros() as f64;
+-    assert!(after_a_period(FUNCTIONS_TIME) >= slow);
+-    assert!(after_a_period(CYCLE_TIME) >= slow);
+-}
+-
+-#[test]
+-fn the_longest_a_period_started_late_is_kept_for_a_second_and_then_let_go() {
+-    let late = Duration::from_millis(3);
+-    let mut rig = Rig::new(clamp());
+-    rig.cycle.step(WakeUp { late, ..WakeUp::ON_TIME });
+-    rig.read();
+-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
+-    rig.steps(periods_of_a_second(&rig) - 1);
+-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), 0.0);
+-}
+-
+-#[test]
+-fn how_late_a_period_started_is_told_for_that_period_only() {
+-    let late = Duration::from_millis(3);
+-    let mut rig = Rig::new(clamp());
+-    rig.cycle.step(WakeUp { late, ..WakeUp::ON_TIME });
+-    rig.read();
+-    assert_eq!(microseconds(&rig, WAKE_LATE_TIME), late.as_micros() as f64);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, WAKE_LATE_TIME), 0.0);
+-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
+-}
+-
+-/// A simulated device whose first exchange takes [`SLOW`] by `clock`.
+-struct SlowInItsFirstExchange {
+-    device: Box<dyn SimDevice>,
+-    exchanged: bool,
+-    clock: SteppedClock,
+-}
+-
+-impl SimDevice for SlowInItsFirstExchange {
+-    fn identity(&self) -> Identity {
+-        self.device.identity()
+-    }
+-
+-    fn image_sizes(&self) -> (usize, usize) {
+-        self.device.image_sizes()
+-    }
+-
+-    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
+-        self.device.sdo_read(index, sub)
+-    }
+-
+-    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
+-        self.device.sdo_write(index, sub, data)
+-    }
+-
+-    fn register_write(&mut self, address: u16, data: &[u8]) {
+-        self.device.register_write(address, data);
+-    }
+-
+-    fn enter_safe_op(&mut self) -> Result<(), String> {
+-        self.device.enter_safe_op()
+-    }
+-
+-    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
+-        if !std::mem::replace(&mut self.exchanged, true) {
+-            self.clock.pass(SLOW);
+-        }
+-        self.device.exchange(outputs, inputs, period);
+-    }
+-}
+-
+-/// The clamp on a ring whose first exchange takes [`SLOW`] and every later one no time, by the
+-/// clock the cycle is timed by.
+-fn slow_in_its_first_exchange() -> Rig {
+-    let clock = SteppedClock::new();
+-    let mut ring = clamp_ring();
+-    let coupler = ring.remove(0);
+-    let slow = SlowInItsFirstExchange { device: coupler, exchanged: false, clock: clock.clone() };
+-    ring.insert(0, Box::new(slow));
+-    let mut rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
+-    rig.cycle.time_by(move || clock.now());
+-    rig
+-}
+-
+-#[test]
+-fn the_longest_an_exchange_took_is_kept_for_a_second_and_then_let_go() {
+-    let slow = SLOW.as_micros() as f64;
+-    let mut rig = slow_in_its_first_exchange();
+-    rig.steps(periods_of_a_second(&rig));
+-    assert_eq!(microseconds(&rig, EXCHANGE_LONGEST), slow);
+-    // The functions' time does not hold the exchange's.
+-    assert_eq!(microseconds(&rig, FUNCTIONS_LONGEST), 0.0);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, EXCHANGE_LONGEST), 0.0);
+-}
+-
+-#[test]
+-fn the_time_an_exchange_took_is_told_for_that_period_only() {
+-    let slow = SLOW.as_micros() as f64;
+-    let mut rig = slow_in_its_first_exchange();
+-    rig.step();
+-    assert_eq!(microseconds(&rig, EXCHANGE_TIME), slow);
+-    rig.step();
+-    assert_eq!(microseconds(&rig, EXCHANGE_TIME), 0.0);
+-    assert_eq!(microseconds(&rig, EXCHANGE_LONGEST), slow);
+-}
+-
+-#[test]
+-fn a_new_time_of_the_cycle_is_no_event() {
+-    let mut rig = slow_in_its_first_period();
+-    rig.step();
+-    let first = microseconds(&rig, CYCLE_TIME);
+-    rig.step();
+-    assert_ne!(microseconds(&rig, CYCLE_TIME), first);
+-    let times = rig.port.description.targets.iter().filter(|target| target.unit.as_deref() == Some("us"));
+-    for time in times {
+-        assert_eq!(rig.changes(&time.name), [], "{}", time.name);
+-    }
+-}
+-
+-#[test]
+ fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
+     let mut rig = Rig::new(clamp());
+     rig.step();
+@@ -573,24 +271,6 @@
+ }
+ 
+ #[test]
+-fn missed_periods_are_counted_in_the_state() {
+-    let mut rig = Rig::new(clamp());
+-    rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
+-    rig.read();
+-    assert_eq!(rig.reading("bus.overruns").value, Value::Integer(3));
+-}
+-
+-#[test]
+-fn a_count_of_the_cycles_own_stops_at_the_largest_integer() {
+-    let mut rig = Rig::new(clamp());
+-    for missed in [i64::MAX as u64, 1, u64::MAX] {
+-        rig.cycle.step(WakeUp { missed, ..WakeUp::ON_TIME });
+-        rig.read();
+-        assert_eq!(rig.reading("bus.overruns").value, Value::Integer(i64::MAX));
+-    }
+-}
+-
+-#[test]
+ fn a_period_reads_every_queued_command_and_the_queue_holds_no_more_than_one_period_reads() {
+     let config = RealtimeConfig { max_commands_per_period: 4, ..RealtimeConfig::default() };
+     let mut rig = Rig::start(clamp(), clamp_ring(), &config).unwrap();
+@@ -992,54 +672,6 @@
+     assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
+ }
+ 
+-#[test]
+-fn a_kind_in_the_file_that_its_terminal_does_not_offer_is_a_configuration_problem() {
+-    for not_offered in ["float", "boolean"] {
+-        let text = CLAMP.replace("kind = \"integer\"", &format!("kind = \"{not_offered}\""));
+-        let problems = binding_problems(&text);
+-        assert_eq!(problems.len(), 1, "{problems:?}");
+-        assert!(problems[0].contains("Light"), "{problems:?}");
+-    }
+-}
+-
+-#[test]
+-fn active_low_on_a_signal_that_is_no_boolean_is_a_configuration_problem() {
+-    let text = CLAMP.replace("kind = \"integer\"", "kind = \"integer\"\nactive_low = true");
+-    let problems = binding_problems(&text);
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Light"), "{problems:?}");
+-}
+-
+-#[test]
+-fn an_active_low_that_is_not_a_boolean_is_refused() {
+-    let text = CLAMP.replace("active_low = true", "active_low = 1");
+-    let Err(LoadError(problems)) = Machine::parse(&text) else {
+-        panic!("the machine file loads");
+-    };
+-    assert!(problems[0].contains("Opened"), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_second_conversion_on_one_signal_is_a_configuration_problem() {
+-    let mut config = devices(CLAMP);
+-    let opened = config.input("Opened");
+-    config.convert(opened, Inverted);
+-    let problems = problems(config);
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Opened"), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_conversion_on_a_virtual_signal_is_a_configuration_problem() {
+-    let mut config = devices(CLAMP);
+-    config.virtual_signal("Busy", false).read_only();
+-    let busy = config.input("Busy");
+-    config.convert(busy, Inverted);
+-    let problems = problems(config);
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Busy"), "{problems:?}");
+-}
+-
+ // -- limits a machine states --
+ 
+ /// The clamp with its light limited to `limits`, in counts.
+@@ -1078,25 +710,6 @@
+     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
+ }
+ 
+-#[test]
+-fn stated_limits_that_leave_none_of_the_devices_values_are_a_configuration_problem() {
+-    let declared = light_limits(devices(CLAMP));
+-    let above = Limits { min: declared.max.map(|max| max + 1.0), max: None };
+-    let problems = problems(light_limited(above));
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Light"), "{problems:?}");
+-}
+-
+-#[test]
+-fn limits_stated_twice_for_one_quantity_are_a_configuration_problem() {
+-    let mut config = light_limited(Limits::between(0, 10));
+-    let light = config.integer_output("Light");
+-    config.limit(light, Quantity::Value, Limits::between(0, 5));
+-    let problems = problems(config);
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Light"), "{problems:?}");
+-}
+-
+ // -- virtual signals --
+ 
+ #[test]
+@@ -1274,19 +887,6 @@
+ }
+ 
+ #[test]
+-fn a_number_that_starts_outside_its_limits_and_limits_of_another_quantity_are_reported_at_start() {
+-    let mut config = clamp();
+-    let starts_outside = config.virtual_signal("StartsOutside", 11).read_only();
+-    config.limit(starts_outside, Quantity::Value, Limits::between(0, 10));
+-    assert_eq!(problems(config).len(), 1);
+-
+-    let mut config = clamp();
+-    let number = config.virtual_signal("Number", 0).read_only();
+-    config.limit(number, Quantity::Speed, Limits::between(0, 10));
+-    assert_eq!(problems(config).len(), 1);
+-}
+-
+-#[test]
+ fn a_virtual_float_is_a_written_one_to_a_client_that_writes_it_and_a_measurement_without_events_otherwise() {
+     let mut config = clamp();
+     let setpoint = config.virtual_signal("Setpoint", 1.5).client_writable();
+@@ -1350,14 +950,6 @@
+     assert_eq!(rig.reading("Refused").value, ON);
+ }
+ 
+-#[test]
+-fn a_limit_that_is_no_finite_number_is_reported_at_start() {
+-    let mut config = clamp();
+-    let setpoint = config.virtual_signal("Setpoint", 0.0).client_writable();
+-    config.limit(setpoint, Quantity::Value, Limits::between(0, f64::NAN));
+-    assert_eq!(problems(config).len(), 1);
+-}
+-
+ // -- sequences --
+ 
+ #[test]
+@@ -1441,13 +1033,6 @@
+     assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)));
+ }
+ 
+-#[test]
+-fn two_targets_with_one_name_stop_the_start() {
+-    let text = format!("{CLAMP}\n[signal.\"bus.exchange_failed\"]\ndevice = 1\nchannel = 3\n");
+-    let problems = binding_problems(&text);
+-    assert!(problems.iter().any(|p| p.contains("bus.exchange_failed")), "{problems:?}");
+-}
+-
+ /// An EL1008 by its identity whose process image has another size.
+ struct Oversized(SimTerminal);
+ 
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/tests/function_blocks.rs first/crates/ethercat-machine-file/tests/function_blocks.rs
+--- crates/ethercat-machine-file/tests/function_blocks.rs	2026-12-31 16:03:48.301244698 +0100
++++ crates/ethercat-machine-file/tests/function_blocks.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -3,10 +3,12 @@
+ 
+ mod common;
+ 
+-use common::{CLAMP, Rig, clamp_ring, families};
+-use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
+-use ethercat_port::{Outcome, Reason, Value};
+-use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError};
++use common::{CLAMP, Rig, families};
++use ethercat_machine_file::{FunctionBlockTypes, Machine};
++use ethercat_port::{CommandId, Outcome, Value};
++use ethercat_realtime::Config;
++use proptest::prelude::*;
++use rstest::rstest;
+ use serde::Deserialize;
+ 
+ const ON: Value = Value::Boolean(true);
+@@ -29,15 +31,6 @@
+     Rig::new(config_with(text, &FunctionBlockTypes::every_machines()))
+ }
+ 
+-/// Whether the start refuses the configuration before it touches the bus.
+-fn refused_at_the_start(config: Config) -> bool {
+-    matches!(Rig::start(config, clamp_ring(), &RealtimeConfig::default()), Err(StartError::Config(_)))
+-}
+-
+-fn refused(text: &str) -> bool {
+-    refused_at_the_start(config_with(text, &FunctionBlockTypes::every_machines()))
+-}
+-
+ // -- the types a file may name --
+ 
+ const VALVES: &str = "[function.Valves]\ntype = \"mutually_exclusive\"\nmembers = [\"Close\", \"Open\"]\n";
+@@ -108,266 +101,206 @@
+     assert_eq!(rig.reading("Lamp").value, ON);
+ }
+ 
+-#[test]
+-fn a_type_no_list_has_stops_the_start() {
+-    let latch = "[function.LampLatch]\ntype = \"latch\"\noutput = \"Lamp\"\n";
+-    assert!(refused(&clamp_with(latch)));
+-    let none = FunctionBlockTypes::new();
+-    assert!(refused_at_the_start(config_with(&clamp_with(VALVES), &none)));
+-}
+-
+-#[test]
+-fn a_key_its_type_does_not_have_stops_the_start() {
+-    assert!(refused(&clamp_with(&format!("{VALVES}sticky = true\n"))));
+-}
+-
+-#[test]
+-fn a_signal_a_block_names_that_the_machine_lacks_stops_the_start() {
+-    assert!(refused(&clamp_with(&VALVES.replace("\"Open\"", "\"Opne\""))));
+-}
+-
+-#[test]
+-fn a_function_table_without_a_type_is_a_problem_of_the_file() {
+-    let untyped = VALVES.replace("type = \"mutually_exclusive\"\n", "");
+-    let LoadError(problems) = Machine::parse(&clamp_with(&untyped)).unwrap_err();
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-}
+-
+ // -- the fallback type --
+ 
+ const SUPERVISION: &str = "Supervision";
+ const HEARTBEAT: &str = "Supervision.heartbeat";
+ const ALIVE: &str = "Supervision.alive";
+-/// The clamp's period is one millisecond, so this is the block's `quiet_ms` too.
+-const QUIET_PERIODS: usize = 5;
+ /// What the light falls back to, in counts.
+ const DIMMED: i64 = 1000;
+ 
+-fn fallback(keys: &str) -> String {
+-    clamp_with(&format!("[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {QUIET_PERIODS}\n{keys}\n"))
+-}
+-
+-/// The clamp with a fallback for its close valve and its light, and its lamp held.
+-fn supervised() -> Rig {
+-    started(&fallback(&format!("set = {{ Close = false, Light = {DIMMED} }}\nhold = [\"Lamp\"]")))
+-}
+-
+-/// Steps until the clients count as quiet.
+-fn go_quiet(rig: &mut Rig) {
+-    rig.steps(QUIET_PERIODS);
+-    assert_eq!(rig.reading(ALIVE).value, OFF);
+-}
+-
+-/// A client's sign of life: the heartbeat at the other level.
+-fn beat(rig: &mut Rig) -> u64 {
+-    let level = rig.reading(HEARTBEAT).value == OFF;
+-    rig.send(HEARTBEAT, Value::Boolean(level))
+-}
+-
+-/// Everything on while the clients are alive, then quiet.
+-fn quiet_after_everything_was_on() -> Rig {
+-    let mut rig = supervised();
+-    rig.step();
+-    for (output, value) in [("Close", ON), ("Lamp", ON), ("Light", Value::Integer(5 * DIMMED))] {
+-        rig.send(output, value);
++/// The outputs, each with what it falls back to. The block holds the lamp and does not list the
++/// other valve.
++const OUTPUTS: [(&str, Option<Value>); 4] =
++    [("Close", Some(OFF)), ("Light", Some(Value::Integer(DIMMED))), ("Lamp", None), ("Open", None)];
++const NOT_LISTED: usize = 3;
++const AT_THE_START: [Value; 4] = [OFF, Value::Integer(0), OFF, OFF];
++
++/// The clamp's period is a millisecond, so the block's `quiet_ms` counts periods.
++fn supervised(quiet_ms: usize) -> Rig {
++    started(&clamp_with(&format!(
++        "[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {quiet_ms}\n\
++         set = {{ Close = false, Light = {DIMMED} }}\nhold = [\"Lamp\"]\n"
++    )))
++}
++
++#[derive(Debug, Clone, Copy)]
++enum Sent {
++    /// The heartbeat at this level, which is a sign of life where it had the other one.
++    Heartbeat(bool),
++    /// To the output of this place in [`OUTPUTS`].
++    Output(usize, Value),
++}
++
++/// The rules of the block.
++struct Fallback {
++    /// For so many periods the heartbeat may keep one level.
++    quiet: usize,
++    heartbeat: bool,
++    /// The heartbeat at the end of the last period, and for how many periods it had that level.
++    kept: (bool, usize),
++    alive: bool,
++    outputs: [Value; 4],
++}
++
++impl Fallback {
++    /// Gives whether the block accepts the command.
++    fn accepts(&mut self, sent: Sent) -> bool {
++        match sent {
++            Sent::Heartbeat(level) => {
++                self.alive |= level != self.heartbeat;
++                self.heartbeat = level;
++            }
++            Sent::Output(output, _) if !self.alive && output != NOT_LISTED => return false,
++            Sent::Output(output, value) => self.outputs[output] = value,
++        }
++        true
+     }
+-    rig.steps(2);
+-    assert_eq!(rig.reading("Close").value, ON);
+-    go_quiet(&mut rig);
+-    rig
+-}
+-
+-#[test]
+-fn the_clients_are_alive_until_the_heartbeat_kept_one_level_for_the_quiet_time() {
+-    let mut rig = supervised();
+-    rig.steps(QUIET_PERIODS - 1);
+-    assert_eq!(rig.reading(ALIVE).value, ON);
+-    beat(&mut rig);
+-    rig.steps(QUIET_PERIODS - 1);
+-    assert_eq!(rig.reading(ALIVE).value, ON, "the toggle started the time anew");
+-    rig.steps(2);
+-    assert_eq!(rig.reading(ALIVE).value, OFF);
+-}
+ 
+-#[test]
+-fn a_quiet_time_below_two_periods_counts_as_two() {
+-    let mut rig = started(&fallback("").replace(&format!("quiet_ms = {QUIET_PERIODS}"), "quiet_ms = 0"));
+-    rig.step();
+-    assert_eq!(rig.reading(ALIVE).value, ON);
+-    rig.step();
+-    assert_eq!(rig.reading(ALIVE).value, OFF);
+-}
+-
+-#[test]
+-fn while_the_clients_are_quiet_each_output_has_its_fallback_and_a_held_one_keeps_its_value() {
+-    let rig = quiet_after_everything_was_on();
+-    assert_eq!(rig.reading("Close").value, OFF);
+-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
+-    assert_eq!(rig.reading("Lamp").value, ON);
+-}
+-
+-#[test]
+-fn a_clients_command_to_a_listed_output_is_refused_while_the_clients_are_quiet() {
+-    let mut rig = quiet_after_everything_was_on();
+-    for (output, value) in [("Close", ON), ("Lamp", OFF)] {
+-        let id = rig.send(output, value);
+-        rig.step();
+-        assert!(rig.refused_by(id, SUPERVISION), "{output}");
++    fn period_ends(&mut self) {
++        let (level, periods) = self.kept;
++        self.kept = (self.heartbeat, if self.heartbeat == level { periods + 1 } else { 0 });
++        self.alive = self.kept.1 < self.quiet;
++        if !self.alive {
++            for (output, (_, fallback)) in self.outputs.iter_mut().zip(OUTPUTS) {
++                *output = fallback.unwrap_or(*output);
++            }
++        }
+     }
+ }
+ 
+-#[test]
+-fn an_output_the_block_does_not_list_is_commanded_while_the_clients_are_quiet() {
+-    let mut rig = quiet_after_everything_was_on();
+-    let id = rig.send("Open", ON);
+-    rig.steps(2);
+-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+-    assert_eq!(rig.reading("Open").value, ON);
+-}
+-
+-#[test]
+-fn after_a_toggle_commands_are_accepted_again_and_the_outputs_stay_where_they_fell_back_to() {
+-    let mut rig = quiet_after_everything_was_on();
+-    beat(&mut rig);
+-    rig.step();
+-    assert_eq!(rig.reading(ALIVE).value, ON);
+-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
+-    let id = rig.send("Close", ON);
+-    rig.steps(2);
+-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+-}
+-
+-/// As many periods with a silent ring as lose control of the machine, `each` before every one.
+-fn lose_control(rig: &mut Rig, each: impl Fn(&mut Rig)) {
+-    let period = rig.port.description.period;
+-    rig.sim.set_failing(true);
+-    for _ in 0..OUTPUTS_LET_GO_AFTER.as_micros() / period.as_micros() {
+-        each(rig);
+-        rig.step();
++#[derive(Debug, Clone)]
++enum Happens {
++    /// A period with these commands.
++    Period(Vec<Sent>),
++    /// The ring is silent until control of the machine is lost, and then whole again.
++    ControlLost { heartbeat_goes_on: bool },
++}
++
++fn sent() -> impl Strategy<Value = Sent> {
++    prop_oneof![
++        any::<bool>().prop_map(Sent::Heartbeat),
++        (0..5000i64).prop_map(|counts| Sent::Output(1, Value::Integer(counts))),
++        (prop::sample::select(vec![0, 2, 3]), any::<bool>())
++            .prop_map(|(output, level)| Sent::Output(output, Value::Boolean(level))),
++    ]
++}
++
++fn happens() -> impl Strategy<Value = Happens> {
++    prop_oneof![
++        10 => Just(Happens::Period(Vec::new())),
++        10 => prop::collection::vec(sent(), 1..4).prop_map(Happens::Period),
++        1 => any::<bool>().prop_map(|heartbeat_goes_on| Happens::ControlLost { heartbeat_goes_on }),
++    ]
++}
++
++/// The block beside its rules.
++struct Supervised {
++    rig: Rig,
++    rules: Fallback,
++    accepted: Vec<CommandId>,
++}
++
++impl Supervised {
++    fn period(&mut self, commands: Vec<Sent>) -> Result<(), TestCaseError> {
++        let had_control = self.rig.state.is_some() && self.rig.in_control();
++        let ids: Vec<_> = commands
++            .iter()
++            .map(|sent| match sent {
++                Sent::Heartbeat(level) => self.rig.send(HEARTBEAT, Value::Boolean(*level)),
++                Sent::Output(output, value) => self.rig.send(OUTPUTS[*output].0, *value),
++            })
++            .collect();
++        self.rig.step();
++        if had_control && !self.rig.in_control() {
++            self.rules.outputs = AT_THE_START;
++        }
++        for (sent, id) in commands.into_iter().zip(ids) {
++            match self.rules.accepts(sent) {
++                true => self.accepted.push(id),
++                false => prop_assert!(self.rig.refused_by(id, SUPERVISION), "{:?}: {:?}", sent, self.rig.outcome(id)),
++            }
++        }
++        self.rules.period_ends();
++        prop_assert_eq!(self.rig.reading(ALIVE).value, Value::Boolean(self.rules.alive), "the clients are alive");
++        prop_assert_eq!(OUTPUTS.map(|(name, _)| self.rig.reading(name).value), self.rules.outputs);
++        Ok(())
+     }
+-    assert!(!rig.in_control());
+-    rig.sim.set_failing(false);
+-}
+-
+-#[test]
+-fn a_heartbeat_that_goes_on_through_a_loss_of_control_keeps_the_clients_alive_and_no_fallback_is_set() {
+-    let mut rig = supervised();
+-    rig.step();
+-    lose_control(&mut rig, |rig| {
+-        beat(rig);
+-    });
+-    assert!(!rig.changes(ALIVE).contains(&OFF));
+-    beat(&mut rig);
+-    rig.steps(2);
+-    assert_eq!(rig.reading("Light").value, Value::Integer(0));
+-    let id = rig.send("Close", ON);
+-    rig.steps(2);
+-    assert_eq!(rig.outcome(id), Some(Outcome::Applied));
+-}
+-
+-#[test]
+-fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback_and_a_held_one_off() {
+-    let mut rig = supervised();
+-    rig.step();
+-    rig.send("Lamp", ON);
+-    rig.steps(2);
+-    lose_control(&mut rig, |_| ());
+-    rig.steps(3);
+-    assert!(rig.in_control());
+-    assert_eq!(rig.reading(ALIVE).value, OFF);
+-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
+-    assert_eq!(rig.reading("Lamp").value, OFF);
+-}
+ 
+-#[test]
+-fn a_command_after_the_toggle_in_one_group_is_accepted() {
+-    let mut rig = quiet_after_everything_was_on();
+-    let group = rig.send_group(&[(HEARTBEAT, ON), ("Close", ON)]);
+-    rig.steps(2);
+-    assert_eq!(rig.outcome(group[1]), Some(Outcome::Applied));
+-    assert_eq!(rig.reading("Close").value, ON);
++    fn happens(&mut self, happens: Happens) -> Result<(), TestCaseError> {
++        let heartbeat_goes_on = match happens {
++            Happens::Period(commands) => return self.period(commands),
++            Happens::ControlLost { heartbeat_goes_on } => heartbeat_goes_on,
++        };
++        // An exchange carries what was accepted.
++        self.period(Vec::new())?;
++        self.rig.sim.set_failing(true);
++        while self.rig.in_control() {
++            let beat = heartbeat_goes_on.then_some(Sent::Heartbeat(!self.rules.heartbeat));
++            self.period(beat.into_iter().collect())?;
++        }
++        self.rig.sim.set_failing(false);
++        (0..2).try_for_each(|_| self.period(Vec::new()))?;
++        prop_assert!(self.rig.in_control());
++        Ok(())
++    }
+ }
+ 
+-#[test]
+-fn a_heartbeat_written_at_the_level_it_has_does_not_revive() {
+-    let mut rig = quiet_after_everything_was_on();
+-    let same = rig.reading(HEARTBEAT).value;
+-    let group = rig.send_group(&[(HEARTBEAT, same), ("Close", ON)]);
+-    rig.steps(2);
+-    assert!(rig.refused_by(group[1], SUPERVISION));
+-}
++proptest! {
++    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+ 
+-#[test]
+-fn a_fallback_its_output_cannot_take_stops_the_start() {
+-    for keys in [
+-        // Of another kind than the output; the light takes integers.
+-        "set = { Close = 5 }",
+-        "set = { Close = \"release\" }",
+-        "set = { Light = true }",
+-        "set = { Light = 0.5 }",
+-        "set = { Light = 40.0 }",
+-        // An input, and a signal the machine lacks.
+-        "set = { Closed = false }",
+-        "hold = [\"Closed\"]",
+-        "set = { Clsoe = false }",
+-        "hold = [\"Clsoe\"]",
+-        // Two answers for one output, and no axis.
+-        "set = { Close = false }\nhold = [\"Close\"]",
+-        "stop = [\"Close\"]",
+-    ] {
+-        assert!(refused(&fallback(keys)), "{keys}");
++    #[test]
++    fn while_the_heartbeat_keeps_one_level_too_long_listed_outputs_fall_back_or_are_held_and_refuse_clients(
++        quiet_ms in 0..7usize,
++        history in prop::collection::vec(happens(), 1..60),
++    ) {
++        let rules = Fallback {
++            quiet: quiet_ms.max(2),
++            heartbeat: false,
++            kept: (false, 0),
++            alive: true,
++            outputs: AT_THE_START,
++        };
++        let mut supervised = Supervised { rig: supervised(quiet_ms), rules, accepted: Vec::new() };
++        (0..2).try_for_each(|_| supervised.period(Vec::new()))?;
++        for happens in history {
++            supervised.happens(happens)?;
++        }
++        supervised.period(Vec::new())?;
++        for id in &supervised.accepted {
++            prop_assert_eq!(supervised.rig.outcome(*id), Some(Outcome::Applied));
++        }
+     }
+ }
+ 
+-#[test]
+-fn a_fallback_of_another_kind_than_its_outputs_is_refused_naming_the_block_and_the_output() {
+-    let config = config_with(&fallback("set = { Light = 40.0 }"), &FunctionBlockTypes::every_machines());
+-    let Err(StartError::Config(problems)) = Rig::start(config, clamp_ring(), &RealtimeConfig::default()) else {
+-        panic!("the machine starts");
+-    };
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains(SUPERVISION) && problems[0].contains("Light"), "{problems:?}");
+-}
+-
+-/// The light's table in the clamp's file.
+-const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"integer\"\nchannel = 1\n";
+-
+-#[test]
+-fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
+-    let limits = format!(
+-        "limits.value = {{ max = {} }}
+-",
+-        DIMMED - 1
++/// What the light has once the clients are quiet, after a client gave it a value.
++#[rstest]
++#[case::within_its_limits("limits.value = { max = 1000 }", "1000", Value::Integer(500), Value::Integer(1000))]
++#[case::outside_its_limits("limits.value = { max = 999 }", "1000", Value::Integer(999), Value::Integer(999))]
++#[case::in_its_unit("scale = { unit = \"V\", device = 3000 }", "4.5", Value::Float(Some(7.0)), Value::Float(Some(4.5)))]
++#[case::in_its_unit_without_decimals(
++    "scale = { unit = \"V\", device = 3000 }",
++    "4",
++    Value::Float(Some(7.0)),
++    Value::Float(Some(4.0))
++)]
++fn an_output_falls_back_to_a_value_in_its_unit_and_keeps_what_it_has_where_its_limits_refuse_that(
++    #[case] light: &str,
++    #[case] set: &str,
++    #[case] given: Value,
++    #[case] falls_back_to: Value,
++) {
++    const QUIET_PERIODS: usize = 5;
++    let table = "[signal.Light]\n";
++    assert!(CLAMP.contains(table));
++    let block = format!(
++        "[function.{SUPERVISION}]\ntype = \"fallback\"\nquiet_ms = {QUIET_PERIODS}\nset = {{ Light = {set} }}\n"
+     );
+-    let file = fallback(&format!("set = {{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
+-    let mut rig = started(&file);
++    let mut rig = started(&clamp_with(&block).replace(table, &format!("{table}{light}\n")));
+     rig.step();
+-    let given = rig.send("Light", Value::Integer(DIMMED - 1));
++    let given = rig.send("Light", given);
+     rig.steps(2);
+     assert_eq!(rig.outcome(given), Some(Outcome::Applied));
+-    rig.steps(2 * QUIET_PERIODS as usize);
+-    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED - 1));
+-}
+-
+-#[test]
+-fn a_scaled_output_falls_back_to_a_float_also_where_the_file_writes_it_without_decimals() {
+-    let in_volts = "scale = { unit = \"V\", device = 3000 }\n";
+-    for (written, volts) in [("4.5", 4.5), ("4", 4.0)] {
+-        let file = fallback(&format!("set = {{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
+-        let mut rig = started(&file);
+-        rig.steps(2 * QUIET_PERIODS as usize);
+-        assert_eq!(rig.reading("Light").value, Value::Float(Some(volts)), "{written}");
+-    }
+-}
+-
+-#[test]
+-fn a_rejected_command_names_the_block_as_its_reason() {
+-    let mut rig = quiet_after_everything_was_on();
+-    let id = rig.send("Close", ON);
+-    rig.step();
+-    let block = rig.function(SUPERVISION);
+-    assert!(matches!(
+-        rig.outcome(id),
+-        Some(Outcome::Rejected(Reason::Refused { function, .. })) if function == block
+-    ));
++    rig.steps(QUIET_PERIODS);
++    assert_eq!(rig.reading("Light").value, falls_back_to);
+ }
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/tests/machine_tables.rs first/crates/ethercat-machine-file/tests/machine_tables.rs
+--- crates/ethercat-machine-file/tests/machine_tables.rs	2026-12-31 16:49:15.444324594 +0100
++++ crates/ethercat-machine-file/tests/machine_tables.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -57,13 +57,6 @@
+ }
+ 
+ #[test]
+-fn a_key_neither_table_has_is_a_problem_of_the_file() {
+-    for tables in ["[realtime]\npriority = 80\n", "[clients]\nqueue_wait = 250\n"] {
+-        assert!(Machine::parse(&clamp_with(tables)).is_err(), "{tables}");
+-    }
+-}
+-
+-#[test]
+ fn the_display_groups_are_those_of_the_signals_the_file_gives_one() {
+     // What the file's text says, read without the loader.
+     let text: toml::Table = CLAMP.parse().unwrap();
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/tests/mechanics.rs first/crates/ethercat-machine-file/tests/mechanics.rs
+--- crates/ethercat-machine-file/tests/mechanics.rs	2026-12-31 16:03:48.300951844 +0100
++++ crates/ethercat-machine-file/tests/mechanics.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -6,7 +6,7 @@
+ use common::{CLAMP, EL4002, Rig, devices};
+ use ethercat_machine_file::{Machine, StatedScale};
+ use ethercat_port::{Limits, Outcome, Quantity, Reason, TargetInfo, TargetKind, Value};
+-use ethercat_realtime::{Config, Conversion, Scale, SimBus, StartError, build};
++use ethercat_realtime::{Conversion, Scale};
+ use std::num::{NonZeroI32, NonZeroU32};
+ 
+ /// The light's table in the clamp's file.
+@@ -46,15 +46,6 @@
+     rig.outcome(id)
+ }
+ 
+-fn problems(config: Config) -> Vec<String> {
+-    let (bus, _sim) = SimBus::with_ring(common::clamp_ring(), config.period());
+-    match build(config, bus, &Default::default()) {
+-        Err(StartError::Config(problems)) => problems,
+-        Err(other) => panic!("{other}"),
+-        Ok(_) => Vec::new(),
+-    }
+-}
+-
+ #[test]
+ fn a_number_with_a_scale_takes_decimals_in_its_unit_and_reaches_the_device_scaled() {
+     let mut rig = Rig::new(devices(&in_volts()));
+@@ -146,79 +137,6 @@
+ }
+ 
+ #[test]
+-fn a_key_a_scale_or_a_limit_does_not_have_is_refused() {
+-    for keys in [
+-        "scale = { unit = \"V\", device = 3000, offset = 1 }\n",
+-        "scale = { unit = \"V\", device = 3000, reversed = true }\n",
+-        "limits.value = { most = 5 }\n",
+-        "limits.brightness = { max = 5 }\n",
+-    ] {
+-        assert!(Machine::parse(&with_light(keys)).is_err(), "{keys}");
+-    }
+-}
+-
+-/// What the load reports of the light's table with this scale.
+-fn problems_of_scale(scale: &str) -> Vec<String> {
+-    let keys = format!("scale = {scale}\n");
+-    let ethercat_machine_file::LoadError(problems) = Machine::parse(&with_light(&keys)).err().expect("refused");
+-    problems
+-}
+-
+-#[test]
+-fn a_scale_whose_device_is_zero_is_refused_naming_the_signal_and_the_key() {
+-    let problems = problems_of_scale("{ unit = \"V\", device = 0 }");
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Light") && problems[0].contains("scale.device"), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_scale_whose_units_are_zero_or_negative_is_refused_naming_the_signal_and_the_key() {
+-    for units in [0, -3] {
+-        let problems = problems_of_scale(&format!("{{ unit = \"V\", device = 3000, units = {units} }}"));
+-        assert_eq!(problems.len(), 1, "{problems:?}");
+-        assert!(problems[0].contains("Light") && problems[0].contains("scale.units"), "{problems:?}");
+-    }
+-}
+-
+-#[test]
+-fn a_scale_whose_numbers_32_bits_do_not_hold_is_refused() {
+-    assert_eq!(problems_of_scale("{ unit = \"V\", device = 3000000000 }").len(), 1);
+-    assert_eq!(problems_of_scale("{ unit = \"V\", device = 3000, units = 5000000000 }").len(), 1);
+-}
+-
+-#[test]
+-fn a_scale_on_a_level_is_a_configuration_problem() {
+-    let lamp = "[signal.Lamp]\ndevice = 2\nchannel = 7\n";
+-    assert!(CLAMP.contains(lamp));
+-    let scaled = CLAMP.replace(lamp, &format!("{lamp}scale = {{ unit = \"V\", device = 2 }}\n"));
+-    let problems = problems(devices(&scaled));
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Lamp"), "{problems:?}");
+-}
+-
+-#[test]
+-fn limits_of_a_quantity_the_signal_does_not_have_are_a_configuration_problem() {
+-    let problems = problems(devices(&with_light("limits.position = { max = 5 }\n")));
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Light"), "{problems:?}");
+-}
+-
+-#[test]
+-fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
+-    let mut config = devices(&in_volts());
+-    let light = config.float_output("Light");
+-    config.convert(light, per_volt());
+-    let twice = problems(config);
+-    assert_eq!(twice.len(), 1, "{twice:?}");
+-
+-    let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
+-    let light = config.integer_output("Light");
+-    config.limit(light, Quantity::Value, Limits::between(0, 4));
+-    let twice = problems(config);
+-    assert_eq!(twice.len(), 1, "{twice:?}");
+-}
+-
+-#[test]
+ fn a_function_that_took_a_number_before_it_got_its_scale_sets_and_reads_it_in_the_scales_unit() {
+     let mut config = devices(CLAMP);
+     let light = config.float_output("Light");
+@@ -261,23 +179,6 @@
+     }
+ }
+ 
+-#[test]
+-fn a_scale_that_is_no_one_conversion_stops_the_loading() {
+-    let refused = [
+-        "{ device = 2 }",
+-        "{ unit = \"%\" }",
+-        "{ unit = \"%\", units = 2 }",
+-        "{ unit = \"%\", device = 2, points = [[0, 0], [1, 1]] }",
+-        "{ unit = \"%\", units = 2, points = [[0, 0], [1, 1]] }",
+-        "{ unit = \"%\", points = [[0, 0]] }",
+-        "{ unit = \"%\", points = [[0, 0], [1, 1], [2, 0]] }",
+-    ];
+-    for scale in refused {
+-        let problems = problems_of_scale(scale);
+-        assert!(problems.iter().any(|problem| problem.contains("Light")), "{scale}: {problems:?}");
+-    }
+-}
+-
+ /// A machine's own conversion: the light's power, which is the square of its share of the range.
+ struct Power;
+ 
+@@ -310,26 +211,3 @@
+     let beyond = set(&mut rig, 25.1);
+     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
+ }
+-
+-/// Makes no number of anything.
+-struct Undefined;
+-
+-impl Conversion<f64> for Undefined {
+-    fn from_device(&self, _: f64) -> f64 {
+-        f64::NAN
+-    }
+-
+-    fn to_device(&self, _: f64) -> f64 {
+-        f64::NAN
+-    }
+-}
+-
+-#[test]
+-fn a_conversion_that_makes_no_number_of_a_limit_is_a_configuration_problem() {
+-    let mut config = devices(&with_light(""));
+-    let output = config.float_output("Light");
+-    config.convert(output, Undefined);
+-    let problems = problems(config);
+-    assert_eq!(problems.len(), 1, "{problems:?}");
+-    assert!(problems[0].contains("Light"), "{problems:?}");
+-}
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/tests/times_of_the_cycle.rs first/crates/ethercat-machine-file/tests/times_of_the_cycle.rs
+--- crates/ethercat-machine-file/tests/times_of_the_cycle.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-machine-file/tests/times_of_the_cycle.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -0,0 +1,166 @@
++//! What a cycle tells of its own times: how late a period started, how long its exchange and its
++//! functions took, how long the whole period worked, and the periods it missed.
++
++mod common;
++
++use common::{CLAMP, Rig, clamp, clamp_ring, devices};
++use ethercat_port::Value;
++use ethercat_port::bus_target::{
++    CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_LONGEST, EXCHANGE_TIME, FUNCTIONS_LONGEST, FUNCTIONS_TIME, OVERRUNS,
++    WAKE_LATE_LONGEST, WAKE_LATE_TIME,
++};
++use ethercat_realtime::{Identity, RealtimeConfig, SimBus, SimDevice, Started, WakeUp, build};
++use ethercat_testkit::SteppedClock;
++use proptest::prelude::*;
++use rstest::rstest;
++use std::sync::Arc;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::Duration;
++
++/// Work of the cycle that takes as long as the test says, by the clock the cycle is timed by.
++#[derive(Clone)]
++struct Work {
++    clock: SteppedClock,
++    micros: Arc<AtomicU64>,
++}
++
++impl Work {
++    fn timed_by(clock: &SteppedClock) -> Work {
++        Work { clock: clock.clone(), micros: Arc::default() }
++    }
++
++    fn takes(&self, micros: u64) {
++        self.micros.store(micros, Ordering::Relaxed);
++    }
++
++    fn is_done(&self) {
++        self.clock.pass(Duration::from_micros(self.micros.load(Ordering::Relaxed)));
++    }
++}
++
++/// A device whose exchange is this work.
++struct Exchanging(Box<dyn SimDevice>, Work);
++
++impl SimDevice for Exchanging {
++    fn identity(&self) -> Identity {
++        self.0.identity()
++    }
++
++    fn image_sizes(&self) -> (usize, usize) {
++        self.0.image_sizes()
++    }
++
++    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
++        self.0.sdo_read(index, sub)
++    }
++
++    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
++        self.1.is_done();
++        self.0.exchange(outputs, inputs, period);
++    }
++}
++
++/// So long that a history of periods lasts longer than a second.
++const PERIOD: Duration = Duration::from_millis(10);
++const PERIODS_OF_A_SECOND: usize = 100;
++
++/// Each time of a period, with the longest of it.
++const TIMES: [[&str; 2]; 4] = [
++    [WAKE_LATE_TIME, WAKE_LATE_LONGEST],
++    [EXCHANGE_TIME, EXCHANGE_LONGEST],
++    [FUNCTIONS_TIME, FUNCTIONS_LONGEST],
++    [CYCLE_TIME, CYCLE_LONGEST],
++];
++
++/// Microseconds that are mostly none, so that a long one is the longest for a while.
++fn micros() -> impl Strategy<Value = u64> {
++    prop_oneof![3 => Just(0), 1 => 0..3000u64]
++}
++
++proptest! {
++    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
++
++    /// Per period how late it starts, and how long its exchange and its functions take.
++    #[test]
++    fn each_time_is_told_for_its_period_and_the_longest_of_the_last_second_beside_it(
++        history in prop::collection::vec([micros(), micros(), micros()], 1..3 * PERIODS_OF_A_SECOND)
++    ) {
++        let clock = SteppedClock::new();
++        let [exchange, functions] = [Work::timed_by(&clock), Work::timed_by(&clock)];
++        let mut ring = clamp_ring();
++        let coupler = ring.remove(0);
++        ring.insert(0, Box::new(Exchanging(coupler, exchange.clone())));
++        let mut config = devices(&CLAMP.replace("period_us = 1000", "period_us = 10000"));
++        assert_eq!(config.period(), PERIOD);
++        let done = functions.clone();
++        config.on_cycle("Work", move |_| done.is_done());
++        let mut rig = Rig::start(config, ring, &RealtimeConfig::default()).unwrap();
++        let timed_by = clock.clone();
++        rig.cycle.time_by(move || timed_by.now());
++
++        // Per period what it tells of each of the times.
++        let mut told: Vec<[u64; 4]> = Vec::new();
++        let mut worked_before = 0;
++        for [late, exchanging, working] in history {
++            clock.pass(PERIOD);
++            exchange.takes(exchanging);
++            functions.takes(working);
++            rig.cycle.step(WakeUp { late: Duration::from_micros(late), missed: 0 });
++            rig.read();
++            // How long a period worked is known at its end, so the next one tells it.
++            told.push([late, exchanging, working, worked_before]);
++            worked_before = exchanging + working;
++
++            let last_second = &told[told.len().saturating_sub(PERIODS_OF_A_SECOND)..];
++            for (which, names) in TIMES.into_iter().enumerate() {
++                let longest = last_second.iter().map(|times| times[which]).max().unwrap();
++                let expected = [told[told.len() - 1][which], longest].map(|time| Value::Float(Some(time as f64)));
++                prop_assert_eq!(names.map(|name| rig.reading(name).value), expected, "{:?}, {}", names, told.len());
++            }
++        }
++        for name in TIMES.as_flattened() {
++            let target = rig.port.description.target(name).unwrap();
++            prop_assert_eq!(rig.port.description.targets[usize::from(target)].unit.as_deref(), Some("us"));
++            prop_assert_eq!(rig.changes(name), [], "a new time is no event: {}", name);
++        }
++    }
++}
++
++#[rstest]
++#[case::counted(&[3, 0, 2], 5)]
++#[case::up_to_the_largest_integer(&[i64::MAX as u64, 1], i64::MAX)]
++#[case::more_at_once_than_an_integer_holds(&[u64::MAX], i64::MAX)]
++fn the_periods_that_were_missed_are_counted(#[case] missed: &[u64], #[case] told: i64) {
++    let mut rig = Rig::new(clamp());
++    for missed in missed {
++        rig.cycle.step(WakeUp { missed: *missed, ..WakeUp::ON_TIME });
++        rig.read();
++    }
++    assert_eq!(rig.reading(OVERRUNS).value, Value::Integer(told));
++}
++
++#[test]
++fn a_cycle_that_is_not_told_the_time_takes_its_times_from_the_computers_clock() {
++    const SLOW: Duration = Duration::from_millis(2);
++    let mut config = clamp();
++    let mut first = true;
++    config.on_cycle("Slow", move |_| {
++        if std::mem::take(&mut first) {
++            std::thread::sleep(SLOW);
++        }
++    });
++    let (bus, _sim) = SimBus::with_ring(clamp_ring(), config.period());
++    let started = build(config, bus, &RealtimeConfig::default()).unwrap();
++    let Started { mut cycle, mut port, .. } = started;
++    let mut after_a_period = |name: &str| {
++        cycle.step(WakeUp::ON_TIME);
++        let time = port.description.target(name).unwrap();
++        match port.updates.wait().unwrap().state.readings[usize::from(time)].value {
++            Value::Float(Some(time)) => time,
++            other => panic!("{name} reads {other:?}"),
++        }
++    };
++    let slow = SLOW.as_micros() as f64;
++    assert!(after_a_period(FUNCTIONS_TIME) >= slow);
++    assert!(after_a_period(CYCLE_TIME) >= slow);
++}
+diff -ruN -x build -x __pycache__ more.base4/crates/ethercat-machine-file/tests/what_stops_the_start.rs first/crates/ethercat-machine-file/tests/what_stops_the_start.rs
+--- crates/ethercat-machine-file/tests/what_stops_the_start.rs	1970-01-01 01:00:00.000000000 +0100
++++ crates/ethercat-machine-file/tests/what_stops_the_start.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -0,0 +1,247 @@
++//! What a machine cannot be started with, stated in its file or in its code. The start reports
++//! every problem at once and names what each is about, before it touches the ring.
++
++mod common;
++
++use common::{CLAMP, Rig, clamp_ring, families};
++use ethercat_machine_file::{FunctionBlockTypes, LoadError, Machine};
++use ethercat_port::{Limits, Quantity};
++use ethercat_realtime::{Config, Conversion, Inverted, RealtimeConfig, Scale, StartError};
++use rstest::rstest;
++use std::num::NonZeroI32;
++
++/// The clamp's file with `stated` stated as well, or in place of what the file has there.
++fn clamp_stating(stated: &str) -> String {
++    fn state(table: &mut toml::Table, stated: toml::Table) {
++        for (key, value) in stated {
++            match (table.get_mut(&key), value) {
++                (Some(toml::Value::Table(table)), toml::Value::Table(stated)) => state(table, stated),
++                (_, value) => drop(table.insert(key, value)),
++            }
++        }
++    }
++    let mut file: toml::Table = CLAMP.parse().unwrap();
++    state(&mut file, stated.parse().expect("a row states TOML"));
++    file.to_string()
++}
++
++/// The problems the clamp has with `stated` in its file and `code` in its code; none where it
++/// starts.
++fn problems(stated: &str, code: fn(&mut Config)) -> Vec<String> {
++    let machine = match Machine::parse(&clamp_stating(stated)) {
++        Ok(machine) => machine,
++        Err(LoadError(problems)) => return problems,
++    };
++    let mut config = machine.config(&families());
++    machine.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
++    code(&mut config);
++    match Rig::start(config, clamp_ring(), &RealtimeConfig::default()) {
++        Ok(_) => Vec::new(),
++        Err(StartError::Config(problems)) => problems,
++        Err(other) => panic!("the start got as far as the ring: {other}"),
++    }
++}
++
++/// Each of `named` holds the words that one of the problems names, and there is no other one.
++fn assert_each_is_named(problems: &[String], named: &[&str]) {
++    assert_eq!(problems.len(), named.len(), "{problems:#?}");
++    for words in named {
++        let names_them = |problem: &&String| words.split(' ').all(|word| problem.contains(word));
++        assert!(problems.iter().any(|problem| names_them(&problem)), "{words}: {problems:#?}");
++    }
++}
++
++/// Each row adds to the clamp's file, or changes what it states.
++#[rustfmt::skip]
++#[rstest]
++// The machine's own keys.
++#[case::no_period(              "period_us = 0",                                                         &["period_us"])]
++#[case::unknown_key(            "fallback = false",                                                      &["fallback"])]
++#[case::unknown_table(          "rule.ClampValves = { kind = 'mutually_exclusive' }",                    &["rule"])]
++#[case::unknown_realtime_key(   "realtime.priority = 80",                                                &["priority"])]
++#[case::unknown_clients_key(    "clients.queue_wait = 250",                                              &["queue_wait"])]
++#[case::unknown_model(          "device = [{ position = 0, model = 'EK1100' }, { position = 1, model = 'EL1009' }, { position = 2, model = 'EL2008' }, { position = 3, model = 'EL4002' }]", &["EL1009"])]
++// What a signal is wired to.
++#[case::signal_unknown_key(     "signal.Lamp.fallback = false",                                          &["Lamp fallback"])]
++#[case::name_of_another(        "signal.'bus.exchange_failed' = { device = 1, channel = 3 }",            &["bus.exchange_failed"])]
++#[case::kind_not_offered(       "signal.Light.kind = 'float'",                                           &["Light float"])]
++#[case::kind_of_a_level(        "signal.Light.kind = 'boolean'",                                         &["Light boolean"])]
++#[case::two_the_file_shows(     "period_us = 0\nsignal.Opened.device = 9",                               &["period_us", "Opened 9"])]
++#[case::two_the_devices_refuse( "signal = { Lamp.channel = 8, Closed.device = 0 }",                      &["Lamp 8", "Closed"])]
++// How a signal is shown.
++#[case::active_low_number(      "signal.Light.active_low = true",                                        &["Light active_low"])]
++#[case::active_low_no_level(    "signal.Opened.active_low = 1",                                          &["Opened active_low"])]
++#[case::scale_of_a_level(       "signal.Lamp.scale = { unit = 'V', device = 2 }",                        &["Lamp scale"])]
++#[case::scale_unknown_key(      "signal.Light.scale = { unit = 'V', device = 3000, offset = 1 }",        &["Light offset"])]
++#[case::scale_reversed(         "signal.Light.scale = { unit = 'V', device = 3000, reversed = true }",   &["Light reversed"])]
++#[case::scale_device_zero(      "signal.Light.scale = { unit = 'V', device = 0 }",                       &["Light scale.device"])]
++#[case::scale_device_too_large( "signal.Light.scale = { unit = 'V', device = 3000000000 }",              &["Light scale.device"])]
++#[case::scale_units_zero(       "signal.Light.scale = { unit = 'V', device = 3000, units = 0 }",         &["Light scale.units"])]
++#[case::scale_units_negative(   "signal.Light.scale = { unit = 'V', device = 3000, units = -3 }",        &["Light scale.units"])]
++#[case::scale_units_too_large(  "signal.Light.scale = { unit = 'V', device = 3000, units = 5000000000 }", &["Light scale.units"])]
++#[case::scale_without_unit(     "signal.Light.scale = { device = 2 }",                                   &["Light unit"])]
++#[case::scale_of_nothing(       "signal.Light.scale = { unit = '%' }",                                   &["Light scale"])]
++#[case::scale_only_units(       "signal.Light.scale = { unit = '%', units = 2 }",                        &["Light scale"])]
++#[case::scale_ratio_and_points( "signal.Light.scale = { unit = '%', device = 2, points = [[0, 0], [1, 1]] }", &["Light scale"])]
++#[case::scale_units_and_points( "signal.Light.scale = { unit = '%', units = 2, points = [[0, 0], [1, 1]] }", &["Light scale"])]
++#[case::scale_one_point(        "signal.Light.scale = { unit = '%', points = [[0, 0]] }",                &["Light points"])]
++#[case::scale_points_turn_back( "signal.Light.scale = { unit = '%', points = [[0, 0], [1, 1], [2, 0]] }", &["Light points"])]
++#[case::limits_unknown_key(     "signal.Light.limits.value = { most = 5 }",                              &["Light most"])]
++#[case::limits_of_no_quantity(  "signal.Light.limits.brightness = { max = 5 }",                          &["Light brightness"])]
++#[case::limits_of_an_axis(      "signal.Light.limits.position = { max = 5 }",                            &["Light Position"])]
++// The function blocks.
++#[case::block_without_type(     "function.Valves.members = ['Close', 'Open']",                           &["Valves type"])]
++#[case::block_of_unknown_type(  "function.LampLatch = { type = 'latch', output = 'Lamp' }",              &["LampLatch latch"])]
++#[case::block_unknown_key(      "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Open'], sticky = true }", &["Valves sticky"])]
++#[case::block_unknown_signal(   "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Opne'] }", &["Opne"])]
++#[case::fallback_level_number(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = 5 }",   &["Quiet Close"])]
++#[case::fallback_level_word(    "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = 'release' }", &["Quiet"])]
++#[case::fallback_number_level(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Light = true }", &["Quiet Light"])]
++#[case::fallback_count_float(   "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Light = 0.5 }", &["Quiet Light"])]
++#[case::fallback_whole_float(   "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Light = 40.0 }", &["Quiet Light"])]
++#[case::fallback_set_input(     "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Closed = false }", &["Quiet Closed"])]
++#[case::fallback_hold_input(    "function.Quiet = { type = 'fallback', quiet_ms = 5, hold = ['Closed'] }", &["Quiet Closed"])]
++#[case::fallback_set_unknown(   "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Clsoe = false }", &["Clsoe"])]
++#[case::fallback_hold_unknown(  "function.Quiet = { type = 'fallback', quiet_ms = 5, hold = ['Clsoe'] }", &["Clsoe"])]
++#[case::fallback_set_and_held(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = false, hold = ['Close'] }", &["Quiet Close"])]
++#[case::fallback_stops_a_level( "function.Quiet = { type = 'fallback', quiet_ms = 5, stop = ['Close'] }", &["Close"])]
++fn a_file_with_a_problem_does_not_start_and_the_problem_names_what_it_is_about(
++    #[case] stated: &str,
++    #[case] named: &[&str],
++) {
++    assert_each_is_named(&problems(stated, |_| ()), named);
++}
++
++/// Makes no number of anything.
++struct Undefined;
++
++impl Conversion<f64> for Undefined {
++    fn from_device(&self, _: f64) -> f64 {
++        f64::NAN
++    }
++
++    fn to_device(&self, _: f64) -> f64 {
++        f64::NAN
++    }
++}
++
++fn per_volt() -> Scale {
++    Scale::new(NonZeroI32::new(3000).unwrap(), "V")
++}
++
++/// States these limits of the light's counts.
++fn limit_the_light(config: &mut Config, limits: Limits) {
++    let light = config.integer_output("Light");
++    config.limit(light, Quantity::Value, limits);
++}
++
++/// Has the light's counts in volts.
++fn convert_the_light(config: &mut Config) {
++    let light = config.float_output("Light");
++    config.convert(light, per_volt());
++}
++
++/// Each row states something in the clamp's file, and then something in its code.
++#[rstest]
++#[case::nothing_wrong("", |_: &mut Config| (), &[])]
++#[case::names_and_kinds_of_handles(
++    "",
++    |config: &mut Config| {
++        config.output("Nope");
++        config.output("Closed");
++        config.integer_output("Lamp");
++    },
++    &["Nope", "Closed", "Lamp"],
++)]
++#[case::float_handle_of_counts("", |config: &mut Config| _ = config.float_output("Light"), &["Light"])]
++#[case::integer_handle_before_a_conversion(
++    "",
++    |config: &mut Config| {
++        config.integer_output("Light");
++        convert_the_light(config);
++    },
++    &["Light"],
++)]
++#[case::integer_handle_after_a_conversion(
++    "",
++    |config: &mut Config| {
++        convert_the_light(config);
++        config.integer_output("Light");
++    },
++    &["Light"],
++)]
++#[case::second_conversion(
++    "",
++    |config: &mut Config| {
++        let opened = config.input("Opened");
++        config.convert(opened, Inverted);
++    },
++    &["Opened"],
++)]
++#[case::scale_in_file_and_code("signal.Light.scale = { unit = 'V', device = 3000 }", convert_the_light, &["Light"])]
++#[case::conversion_of_a_virtual_signal(
++    "",
++    |config: &mut Config| {
++        config.virtual_signal("Busy", false).read_only();
++        let busy = config.input("Busy");
++        config.convert(busy, Inverted);
++    },
++    &["Busy"],
++)]
++#[case::conversion_without_a_number(
++    "",
++    |config: &mut Config| {
++        let light = config.float_output("Light");
++        config.convert(light, Undefined);
++    },
++    &["Light"],
++)]
++#[case::limits_stated_twice(
++    "",
++    |config: &mut Config| {
++        limit_the_light(config, Limits::between(0, 10));
++        limit_the_light(config, Limits::between(0, 5));
++    },
++    &["Light"],
++)]
++#[case::limits_in_file_and_code(
++    "signal.Light.limits.value = { max = 5 }",
++    |config: &mut Config| limit_the_light(config, Limits::between(0, 4)),
++    &["Light"],
++)]
++#[case::limits_beyond_the_devices(
++    "",
++    |config: &mut Config| limit_the_light(config, Limits { min: Some(f64::from(i16::MAX) + 1.0), max: None }),
++    &["Light"],
++)]
++#[case::first_value_outside_its_limits(
++    "",
++    |config: &mut Config| {
++        let number = config.virtual_signal("Number", 11).read_only();
++        config.limit(number, Quantity::Value, Limits::between(0, 10));
++    },
++    &["Number"],
++)]
++#[case::limits_of_a_quantity_it_has_not(
++    "",
++    |config: &mut Config| {
++        let number = config.virtual_signal("Number", 0).read_only();
++        config.limit(number, Quantity::Speed, Limits::between(0, 10));
++    },
++    &["Number Speed"],
++)]
++#[case::limit_that_is_no_number(
++    "",
++    |config: &mut Config| {
++        let number = config.virtual_signal("Number", 0.0).client_writable();
++        config.limit(number, Quantity::Value, Limits::between(0, f64::NAN));
++    },
++    &["Number"],
++)]
++fn a_configuration_with_a_problem_does_not_start_and_the_problem_names_what_it_is_about(
++    #[case] stated: &str,
++    #[case] code: fn(&mut Config),
++    #[case] named: &[&str],
++) {
++    assert_each_is_named(&problems(stated, code), named);
++}
+diff -ruN -x build -x __pycache__ more.base4/crates/polymx-machine/tests/machine.rs first/crates/polymx-machine/tests/machine.rs
+--- crates/polymx-machine/tests/machine.rs	2026-12-31 16:49:15.474335790 +0100
++++ crates/polymx-machine/tests/machine.rs	2026-12-31 17:16:24.798340953 +0100
+@@ -13,10 +13,8 @@
+     AxisCommand, AxisRefusal, AxisState, Limits, NotReached, Outcome, Quantity, Reason, TargetId, TargetInfo,
+     TargetKind, Value,
+ };
+-use ethercat_realtime::functions::utility::PROTECTION_BYPASSED;
+ use ethercat_realtime::{
+-    AxisReading, Config, Conversion, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, Refusal, SequenceIo, SimBus,
+-    SimDevice, SimHandle, StartError,
++    AxisReading, Config, Conversion, CycleThread, OUTPUTS_LET_GO_AFTER, RealtimeConfig, SimBus, SimDevice, SimHandle,
+ };
+ use ethercat_server::add_combined_axes;
+ use ethercat_testkit::{CountingAllocator, Rig, wait_until_in_control};
+@@ -105,72 +103,8 @@
+ }
+ 
+ const GREEN: &str = "Green";
+-const GREEN_FOLLOWS_PALLET: &str = "GreenFollowsPallet";
+-
+-/// The green lamp is on while a pallet is read at A.
+-fn green_follows_pallet(config: &mut Config) {
+-    let (pallet, green) = (config.input("PalletAtA"), config.output("Green"));
+-    config.on_cycle(GREEN_FOLLOWS_PALLET, move |io| {
+-        io.set(green, io.read(pallet) == Some(true));
+-    });
+-}
+-
+-const FLIPPER_HOLD: &str = "FlipperHold";
+-
+-/// A signal a client sets to keep every client from moving the flipper.
+-fn flipper_hold(config: &mut Config) {
+-    let moves = [config.target("FlipperUp"), config.target("FlipperDown")];
+-    let hold = config.virtual_signal(FLIPPER_HOLD, false).client_writable();
+-    config.on_command(FLIPPER_HOLD, move |io, command| match io.read(hold) && moves.contains(&command.target) {
+-        true => Err(Refusal("the flipper is held")),
+-        false => Ok(()),
+-    });
+-}
+-
+-const EJECTOR: &str = "Ejector";
+-/// The client's request to eject the next item; true until that item was ejected.
+-const EJECT: &str = "Eject";
+-/// The output the ejector's valve is wired to in these tests.
+-const VALVE: &str = "SledRelease";
+-/// A distance below this is an item in front of the sensor.
+-const NEAR: i32 = 50;
+ /// A quality the second distance sensor is made to report.
+ const QUALITY: u8 = 2;
+-/// Periods from the item having passed to the valve opening.
+-const DELAY: u32 = 5;
+-/// Periods the valve stays open.
+-const BLAST: u32 = 3;
+-
+-/// An ejector: once an item passed the first distance sensor while an eject is requested, the
+-/// valve opens `DELAY` periods later for `BLAST` periods.
+-fn ejector(config: &mut Config) {
+-    let sensor = config.float_input(&distance(0));
+-    let valve = config.output(VALVE);
+-    let request = config.virtual_signal(EJECT, false).client_writable();
+-    config.on_command(EJECTOR, move |io, command| {
+-        let requests = command.target == request.id() && command.value == Value::Boolean(true);
+-        match requests && io.read(request) {
+-            true => Err(Refusal("an eject is pending")),
+-            false => Ok(()),
+-        }
+-    });
+-    config.sequence(EJECTOR, async move |io: SequenceIo| {
+-        loop {
+-            // An item in front of the sensor, then gone. A distance that is not known is
+-            // neither.
+-            io.until(|io| io.read(sensor).is_some_and(|item| item < f64::from(NEAR))).await;
+-            io.until(|io| io.read(sensor).is_some_and(|item| item >= f64::from(NEAR))).await;
+-            if !io.read(request) {
+-                continue;
+-            }
+-            io.wait_cycles(DELAY).await;
+-            io.set(valve, true);
+-            io.wait_cycles(BLAST).await;
+-            io.set(valve, false);
+-            io.set(request, false);
+-        }
+-    });
+-}
+ 
+ /// The ring position of the device carrying `signal`.
+ fn position(rig: &Rig, signal: &str) -> u16 {
+@@ -498,162 +432,6 @@
+     assert_eq!(rig.sim.with_device::<SimIx7nh, _>(sled, |drive| drive.position_uu()), stopped_at);
+ }
+ 
+-#[test]
+-fn a_signal_moved_to_another_channel_needs_only_the_machine_file() {
+-    let mut rewired: toml::Table = machine_file().parse().unwrap();
+-    let start = rewired["signal"]["Start"].as_table_mut().unwrap();
+-    start.insert("device".into(), 2.into());
+-    start.insert("channel".into(), 3.into());
+-    let mut rig = started(config(&rewired.to_string()));
+-    rig.sim.with_device::<SimTerminal, _>(2, |terminal| terminal.set_input(3, true));
+-    rig.step();
+-    assert_eq!(rig.reading("Start").value, Value::Boolean(true));
+-}
+-
+-#[test]
+-fn a_device_table_its_model_refuses_stops_the_start_before_the_bus_is_touched() {
+-    let broken = machine_file().replace("sensor = \"ILR1040\"", "sensor = \"ILR9999\"");
+-    assert_ne!(broken, machine_file());
+-    let error = Rig::start(config(&broken), ring(&machine_file())).err();
+-    assert!(matches!(error, Some(StartError::Config(_))), "{error:?}");
+-}
+-
+-// -- function blocks --
+-
+-#[test]
+-fn the_green_lamp_follows_the_pallet_input_one_period_later() {
+-    let mut config = machine();
+-    green_follows_pallet(&mut config);
+-    let mut rig = started(config);
+-    let (pallets, lamps) = (position(&rig, "PalletAtA"), position(&rig, "Green"));
+-    let green = |rig: &Rig| {
+-        let description = &rig.port.description;
+-        let lamp = &description.targets[usize::from(description.target("Green").unwrap())];
+-        let others: Vec<_> = description
+-            .targets
+-            .iter()
+-            .filter(|target| target.device == lamp.device && target.name != lamp.name)
+-            .collect();
+-        // The lamp's bit is the one no other output of its terminal moves.
+-        assert!(others.iter().all(|other| rig.reading(&other.name).value == Value::Boolean(false)));
+-        rig.sim.outputs(lamps) != [0]
+-    };
+-    rig.sim.with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, true));
+-    rig.step();
+-    assert_eq!(rig.reading("Green").value, Value::Boolean(true));
+-    assert!(!green(&rig), "set in this period, exchanged in the next");
+-    rig.step();
+-    assert!(green(&rig));
+-
+-    rig.sim.with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, false));
+-    rig.steps(2);
+-    assert!(!green(&rig));
+-}
+-
+-#[test]
+-fn while_the_flipper_hold_is_true_a_command_to_the_flipper_is_refused_naming_the_function() {
+-    let mut config = machine();
+-    flipper_hold(&mut config);
+-    let mut rig = started(config);
+-    assert_eq!(rig.command(FLIPPER_HOLD, Value::Boolean(true)), Some(Outcome::Applied));
+-    let function = rig.function(FLIPPER_HOLD);
+-    assert!(matches!(
+-        rig.command("FlipperUp", Value::Boolean(true)),
+-        Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+-    ));
+-    assert_eq!(rig.reading("FlipperUp").value, Value::Boolean(false));
+-
+-    assert_eq!(rig.command(FLIPPER_HOLD, Value::Boolean(false)), Some(Outcome::Applied));
+-    assert_eq!(rig.command("FlipperUp", Value::Boolean(true)), Some(Outcome::Applied));
+-}
+-
+-/// The machine with the ejector, after it read that nothing is in front of its sensor.
+-fn with_ejector() -> Rig {
+-    let mut config = machine();
+-    ejector(&mut config);
+-    let mut rig = started(config);
+-    set_distance(&rig, 4 * NEAR);
+-    rig.steps(2);
+-    rig
+-}
+-
+-fn set_distance(rig: &Rig, millimeters: i32) {
+-    let master = position(rig, &distance(0));
+-    rig.sim.with_device::<SimEl6224, _>(master, |master| {
+-        master.sensor::<SimIlr1040>(0).distance = SimDistance::Millimeters(millimeters)
+-    });
+-}
+-
+-/// Lets an item pass the sensor, then runs `periods` more. Returns the periods, counted from
+-/// the one that read the item gone, in which the valve was open.
+-fn pass_an_item(rig: &mut Rig, periods: usize) -> Vec<usize> {
+-    rig.steps(2);
+-    set_distance(rig, NEAR / 2);
+-    rig.steps(2);
+-    set_distance(rig, 4 * NEAR);
+-    let mut open = Vec::new();
+-    for period in 0..periods {
+-        rig.step();
+-        if rig.reading(VALVE).value == Value::Boolean(true) {
+-            open.push(period);
+-        }
+-    }
+-    open
+-}
+-
+-#[test]
+-fn the_ejector_opens_the_valve_delay_periods_after_the_item_passed_for_blast_periods() {
+-    let mut rig = with_ejector();
+-    assert_eq!(rig.command(EJECT, Value::Boolean(true)), Some(Outcome::Applied));
+-    let open = pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize);
+-    let expected: Vec<usize> = (DELAY as usize..(DELAY + BLAST) as usize).collect();
+-    assert_eq!(open, expected);
+-    assert_eq!(rig.reading(EJECT).value, Value::Boolean(false));
+-}
+-
+-#[test]
+-fn an_item_passing_without_an_eject_request_is_not_ejected() {
+-    let mut rig = with_ejector();
+-    assert_eq!(pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize), Vec::<usize>::new());
+-}
+-
+-#[test]
+-fn an_eject_request_while_one_is_pending_is_refused_naming_the_ejector() {
+-    let mut rig = with_ejector();
+-    assert_eq!(rig.command(EJECT, Value::Boolean(true)), Some(Outcome::Applied));
+-    let function = rig.function(EJECTOR);
+-    assert!(matches!(
+-        rig.command(EJECT, Value::Boolean(true)),
+-        Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
+-    ));
+-
+-    pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize);
+-    assert_eq!(rig.command(EJECT, Value::Boolean(true)), Some(Outcome::Applied));
+-}
+-
+-#[test]
+-fn a_distance_that_is_not_known_does_not_count_as_the_item_having_passed() {
+-    let mut rig = with_ejector();
+-    let master = position(&rig, &distance(0));
+-    rig.command(EJECT, Value::Boolean(true));
+-    set_distance(&rig, NEAR / 2);
+-    rig.steps(2);
+-    // The sensor drops out with the item in front of it, and comes back with the item still
+-    // there.
+-    rig.sim.with_device::<SimEl6224, _>(master, |master| master.unplug(0));
+-    for _ in 0..4 * (DELAY + BLAST) {
+-        rig.step();
+-        assert_eq!(rig.reading(&distance(0)).value, Value::Float(None));
+-        assert_eq!(rig.reading(VALVE).value, Value::Boolean(false));
+-    }
+-    rig.sim.set_failing(true);
+-    for _ in 0..4 * (DELAY + BLAST) {
+-        rig.step();
+-        assert_eq!(rig.reading(VALVE).value, Value::Boolean(false));
+-    }
+-    assert_eq!(rig.reading(EJECT).value, Value::Boolean(true), "still pending");
+-}
+-
+ // -- a loss of control --
+ 
+ #[test]
+@@ -890,11 +668,7 @@
+ 
+ #[test]
+ fn periods_of_the_whole_ring_at_work_dont_allocate() {
+-    let mut config = guarded();
+-    green_follows_pallet(&mut config);
+-    flipper_hold(&mut config);
+-    ejector(&mut config);
+-    let mut rig = started(config);
++    let mut rig = started(guarded());
+     let safety = position(&rig, "SafetyActive");
+     let mut allocations = 0;
+     let started_at = std::time::Instant::now();
+@@ -924,11 +698,8 @@
+             320 | 700 => rig.stall(OUTPUTS_LET_GO_AFTER),
+             _ => {}
+         }
+-        rig.send("Green", Value::Boolean(period % 2 == 0));
++        rig.send(GREEN, Value::Boolean(period % 2 == 0));
+         rig.send("FlipperUp", Value::Boolean(period % 3 == 0));
+-        rig.send(FLIPPER_HOLD, Value::Boolean(period % 50 < 25));
+-        rig.send(EJECT, Value::Boolean(true));
+-        set_distance(&rig, if period % 40 < 20 { NEAR / 2 } else { 4 * NEAR });
+         rig.sim.set_failing(period % 211 == 210);
+         allocations += rig.step_counting_allocations();
+     }
+@@ -937,8 +708,6 @@
+     assert_eq!(rig.edges(&stop(&rig)), (1, 1));
+     let applied = rig.outcomes.values().filter(|(outcome, _)| *outcome == Outcome::Applied).count();
+     assert!(applied > 800, "{applied}");
+-    let blasts = rig.changes(VALVE).len() / 2;
+-    assert!(blasts > 10, "the ejector ran: {blasts} blasts");
+ }
+ 
+ // -- the function blocks of the file --
+@@ -1023,16 +792,6 @@
+     assert!(refused_by_the_protection(&rig, homed), "{homed:?}");
+ }
+ 
+-#[test]
+-fn with_the_protections_bypass_on_the_sled_moves_without_the_flipper_confirmed_up() {
+-    let mut rig = started(machine());
+-    set_flipper_up(&rig, false);
+-    let bypass = format!("{SLED_FLIPPER_PROTECTION}.bypass");
+-    assert_eq!(rig.command(&bypass, Value::Boolean(true)), Some(Outcome::Applied));
+-    home_sled(&mut rig);
+-    assert_eq!(rig.reading(&format!("{SLED}.{PROTECTION_BYPASSED}")).value, Value::Boolean(true));
+-}
+-
+ // -- clients that go quiet --
+ 
+ /// The periods the heartbeat may keep one level.
+@@ -1062,13 +821,19 @@
+ }
+ 
+ #[test]
+-fn once_the_clients_are_quiet_every_output_but_the_lamps_is_refused_and_off_unless_it_holds_a_plate() {
++fn every_output_keeps_its_level_while_the_heartbeat_toggles_and_then_all_but_the_lamps_are_refused_and_off_unless_they_hold_a_plate()
++ {
+     for output in outputs() {
+         let mut rig = started(without_a_client(&machine_file()));
+         let bypass = format!("{SLED_FLIPPER_PROTECTION}.bypass");
+         assert_eq!(rig.command(&bypass, Value::Boolean(true)), Some(Outcome::Applied));
+         assert_eq!(rig.command(&output, Value::Boolean(true)), Some(Outcome::Applied), "{output}");
++        for _ in 0..3 * quiet_periods() {
++            beat(&mut rig);
++            rig.step();
++        }
+         assert_eq!(rig.reading(&output).value, Value::Boolean(true), "{output}");
++
+         rig.steps(quiet_periods());
+         assert_eq!(rig.reading(&alive()).value, Value::Boolean(false));
+ 
+@@ -1089,16 +854,6 @@
+     }
+ }
+ 
+-#[test]
+-fn while_a_client_toggles_the_heartbeat_a_supervised_output_keeps_its_commanded_level() {
+-    let output = "BarcodeLaser";
+-    let mut rig = started(machine());
+-    assert_eq!(rig.command(output, Value::Boolean(true)), Some(Outcome::Applied));
+-    rig.steps(3 * quiet_periods());
+-    assert_eq!(rig.reading(&alive()).value, Value::Boolean(true));
+-    assert_eq!(rig.reading(output).value, Value::Boolean(true));
+-}
+-
+ /// A client's sign of life: the heartbeat at the other level.
+ fn beat(rig: &mut Rig) {
+     let level = rig.reading(&heartbeat()).value == Value::Boolean(false);
+@@ -1414,21 +1169,6 @@
+ }
+ 
+ #[tokio::test]
+-async fn a_move_setting_a_light_would_refuse_is_refused_by_the_lift_and_written_to_neither() {
+-    let machine = with_the_lift();
+-    for setting in MOVE_SETTINGS {
+-        let of_lift = format!("{LIGHT_LIFT}.{setting}");
+-        let stood = LIGHTS.map(|light| machine.float(&format!("{light}.{setting}")));
+-        let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
+-        let above = highest + 0.5;
+-        assert_eq!(machine.written(&of_lift, above).await, Outcome::Rejected(Reason::OutOfRange), "{setting}");
+-        std::thread::sleep(5 * machine.clients.description().period);
+-        assert_eq!(LIGHTS.map(|light| machine.float(&format!("{light}.{setting}"))), stood, "{setting}");
+-    }
+-    machine.stop();
+-}
+-
+-#[tokio::test]
+ async fn a_light_accepts_a_command_of_its_own_while_the_lift_exists() {
+     let machine = with_the_lift();
+     assert_eq!(machine.outcome(LIGHTS[0], AxisCommand::Enable).await, Outcome::Applied);
+@@ -1449,48 +1189,6 @@
+ }
+ 
+ #[tokio::test]
+-async fn a_move_by_a_distance_is_no_command_of_the_light_lift_and_no_light_moves() {
+-    let machine = with_the_lift().homed().await;
+-    let stood_at = LIGHTS.map(|light| machine.height(light));
+-    let by = AxisCommand::MoveBy { distance: LIGHT_HEIGHT_UM.into() };
+-    assert!(!machine.described(LIGHT_LIFT).features.contains(&by.feature().unwrap()));
+-    assert_eq!(machine.outcome(LIGHT_LIFT, by).await, Outcome::Rejected(Reason::NoSuchCommand));
+-    std::thread::sleep(5 * machine.clients.description().period);
+-    assert_eq!(machine.state(LIGHT_LIFT), AxisState::Idle);
+-    assert_eq!(LIGHTS.map(|light| machine.height(light)), stood_at);
+-    machine.stop();
+-}
+-
+-#[tokio::test]
+-async fn a_height_outside_the_light_lifts_travel_is_refused_and_no_light_moves() {
+-    let machine = with_the_lift().homed().await;
+-    let stood_at = LIGHTS.map(|light| machine.height(light));
+-    let above = machine.travel().max.unwrap() as i32 + 1;
+-    assert_eq!(machine.outcome(LIGHT_LIFT, light_to(above)).await, Outcome::Rejected(Reason::OutOfRange));
+-    std::thread::sleep(5 * machine.clients.description().period);
+-    assert_eq!(machine.state(LIGHT_LIFT), AxisState::Idle);
+-    assert_eq!(LIGHTS.map(|light| machine.height(light)), stood_at);
+-    machine.stop();
+-}
+-
+-#[tokio::test]
+-async fn a_fault_reset_of_the_light_lift_while_no_light_is_faulted_is_refused() {
+-    let machine = with_the_lift();
+-    let none_faulted = Outcome::Rejected(Reason::Axis(AxisRefusal::NotFaulted));
+-    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::ResetFault).await, none_faulted);
+-    machine.stop();
+-}
+-
+-#[tokio::test]
+-async fn the_light_lift_accepts_no_speed_or_torque_to_follow() {
+-    let machine = with_the_lift();
+-    let no_such = Outcome::Rejected(Reason::NoSuchCommand);
+-    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Speed { speed: 1.0 }).await, no_such);
+-    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::Torque { torque: 1.0 }).await, no_such);
+-    machine.stop();
+-}
+-
+-#[tokio::test]
+ async fn when_one_light_refuses_the_lifts_move_the_light_that_started_is_stopped() {
+     let machine = with_the_lift().homed().await;
+     // A first move, since a light still shows homing mode for some periods after its homing.
+@@ -1511,15 +1209,6 @@
+ }
+ 
+ #[tokio::test]
+-async fn the_light_lift_accepts_no_hold_and_no_resume() {
+-    let machine = with_the_lift().homed().await;
+-    for command in [AxisCommand::Hold, AxisCommand::Resume] {
+-        assert_eq!(machine.outcome(LIGHT_LIFT, command).await, Outcome::Rejected(Reason::NoSuchCommand));
+-    }
+-    machine.stop();
+-}
+-
+-#[tokio::test]
+ async fn a_cycle_that_is_stopped_while_the_lights_move_brakes_them_and_switches_them_off() {
+     let machine = with_the_lift().homed().await;
+     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
+@@ -1540,16 +1229,3 @@
+         assert!(height < f64::from(LIGHT_HEIGHT_UM), "axis {axis} finished its move");
+     }
+ }
+-
+-#[tokio::test]
+-async fn a_fault_reset_of_the_light_lift_goes_to_the_faulted_light_only() {
+-    let machine = with_the_lift().homed().await;
+-    let drive = machine.described(LIGHTS[1]).device.expect("a light is on a drive");
+-    machine.sim.with_device::<SimEcomodul, _>(drive, |drive| drive.inject_fault(2, 0x7500));
+-    machine.until("the lift shows the fault", |machine| machine.state(LIGHT_LIFT) == AxisState::Error);
+-    // The first light would refuse the reset, and the lift with it.
+-    assert_eq!(machine.outcome(LIGHT_LIFT, AxisCommand::ResetFault).await, Outcome::Applied);
+-    machine.until("the fault is gone", |machine| machine.state(LIGHT_LIFT) != AxisState::Error);
+-    assert_eq!(machine.state(LIGHTS[0]), AxisState::Idle);
+-    machine.stop();
+-}

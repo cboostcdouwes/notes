@@ -1,0 +1,305 @@
+# The PolyMX machine: the devices on its ring, the signals wired to them, and the rules for commanding
+# them. The server reads it at its start, so a change takes a restart:
+#
+#   polymx-server machine.toml --check       what is wrong with the file; touches no ring
+#   polymx-server machine.toml --describe    the signals with their units and limits, for clients
+#
+# The names of the signals and the function blocks are the ones clients use. Which keys there are:
+# `Machine` in `crates/ethercat-machine-file/src/lib.rs` for every table, and the device's own file
+# under `crates/ethercat-devices-*` for what one device model adds.
+
+machine = "polymx"
+period_us = 10000
+
+# -- The ring --
+#
+# In the order of the cable, from position 0. Inserting or removing a device moves every position
+# after it, here and in the `device` of the signals.
+#
+# `group` is the heading a display shows a device's signals under, where a signal has none itself.
+
+device = [
+    { position = 0, model = "EK1100" },
+    { position = 1, model = "EL1008" },
+    { position = 2, model = "EL1008" },
+    { position = 3, model = "EL2008" },
+    { position = 4, model = "EL2008" },
+    { position = 5, model = "EL2008" },
+    { position = 6, model = "EL4002" },
+    { position = 7, model = "EL6224", group = "Distance sensors", sensors = [
+        { port = 0, sensor = "ILR1040" },
+        { port = 1, sensor = "ILR1040" },
+        { port = 2, sensor = "ILR1040" },
+    ] },
+    { position = 8, model = "EL1084" },
+    # `inputs` and `outputs` are the widths of the standard entries that the safety project (v5) maps:
+    # 0xF688 with 33 bits in use and 7 of padding, and 0xF788 with 3 in use.
+    { position = 9, model = "EK1960-0000", group = "Safety", inputs = 40, outputs = 8 },
+    # 8000 increments a revolution is 0.125 um each, at the lights' 1 mm per revolution.
+    { position = 10, model = "ECOMODUL", axis.1.increments_per_revolution = 8000, axis.2.increments_per_revolution = 8000 },
+    # The laser scanner is wired to the encoder output. The sled's moves don't depend on it.
+    { position = 11, model = "iX7NH", group = "Sled", encoder_output_pulses = 1024 },
+]
+
+# -- Signals --
+#
+# By device and channel. Channels count from 0; the terminals' own labels count from 1.
+
+[signal]
+
+# Start, Stop and Reset are normally open: a cut cable reads as not pressed. Stop is the stop to
+# idle, not an emergency stop, which is the safety controller's.
+Start                = { device = 1, channel = 0, group = "Operator panel" }
+Stop                 = { device = 1, channel = 1, group = "Operator panel" }
+Reset                = { device = 1, channel = 2, group = "Operator panel" }
+# What a circuit pulls, whatever its valve was commanded to.
+RobotVacuumPresent   = { device = 1, channel = 3, group = "Robot gripper" }
+FlipperVacuumPresent = { device = 1, channel = 4, group = "Flipper" }
+SledVacuumPresent    = { device = 1, channel = 5, group = "Sled vacuum" }
+# The ends of the flipper's stroke: both are off in between.
+FlipperAtUp          = { device = 1, channel = 6, group = "Flipper" }
+FlipperAtDown        = { device = 1, channel = 7, group = "Flipper" }
+
+# Normally closed: a cut cable reads as pressed.
+RobotGripperPressed = { device = 2, channel = 0, group = "Robot gripper", active_low = true }
+UPSBatteryFail      = { device = 2, channel = 7, group = "UPS" }
+
+Red            = { device = 3, channel = 0, group = "Operator panel" }
+Yellow         = { device = 3, channel = 1, group = "Operator panel" }
+Green          = { device = 3, channel = 2, group = "Operator panel" }
+FlipperUp      = { device = 3, channel = 3, group = "Flipper" }
+FlipperDown    = { device = 3, channel = 4, group = "Flipper" }
+FlipperVacuum  = { device = 3, channel = 5, group = "Flipper" }
+FlipperRelease = { device = 3, channel = 6, group = "Flipper" }
+SledVacuum     = { device = 3, channel = 7, group = "Sled vacuum" }
+
+RobotVacuum           = { device = 4, channel = 0, group = "Robot gripper" }
+RobotRelease          = { device = 4, channel = 1, group = "Robot gripper" }
+SledRelease           = { device = 4, channel = 2, group = "Sled vacuum" }
+StartButtonLight      = { device = 4, channel = 3, group = "Operator panel" }
+# These two switch the light bars on and off; how bright they are is on device 6.
+VisionLightTopEnable  = { device = 4, channel = 4, group = "Vision" }
+VisionLightSideEnable = { device = 4, channel = 5, group = "Vision" }
+ResetButtonLight      = { device = 4, channel = 6, group = "Operator panel" }
+BarcodeLaser          = { device = 4, channel = 7, group = "Barcode" }
+
+# A light bar's brightness. It dims as the voltage rises: 100 % at 0 V, which is count 0, and 35 % at
+# 10 V, the terminal's highest count.
+VisionLightTop  = { device = 6, channel = 0, group = "Vision", scale = { unit = "%", points = [[0, 100], [32767, 35]] } }
+VisionLightSide = { device = 6, channel = 1, group = "Vision", scale = { unit = "%", points = [[0, 100], [32767, 35]] } }
+
+Distance0 = { device = 7, port = 0 }
+Distance1 = { device = 7, port = 1 }
+Distance2 = { device = 7, port = 2 }
+
+# -B21 to -B24. On is a pallet present.
+PalletAtA = { device = 8, channel = 0, group = "Pallet" }
+PalletAtC = { device = 8, channel = 1, group = "Pallet" }
+PalletAtD = { device = 8, channel = 2, group = "Pallet" }
+PalletAtB = { device = 8, channel = 3, group = "Pallet" }
+
+# The function blocks of the safety project, each at its state and diagnosis entries. The project gives
+# them out when it is built, so check these after every rebuild against the server's start-up log,
+# which lists the entries. Their order is assumed to be the blocks' order in the project: confirm it by
+# tripping each block once.
+FB_EStop_S11    = { device = 9, state = "0xF188:0F", diag = "0xF18C:0F" }
+FB_EStop_S12    = { device = 9, state = "0xF188:10", diag = "0xF18C:10" }
+FB_EStop_S15    = { device = 9, state = "0xF188:11", diag = "0xF18C:11" }
+FB_EStop_S16    = { device = 9, state = "0xF188:12", diag = "0xF18C:12" }
+FB_EStop_Robot  = { device = 9, state = "0xF188:13", diag = "0xF18C:13" }
+FB_LightCurtain = { device = 9, state = "0xF188:14", diag = "0xF18C:14" }
+FB_Door         = { device = 9, state = "0xF188:15", diag = "0xF18C:15" }
+
+# What the safety logic tells, each with its name in the safety project. The safety outputs are on
+# while SafetyActive is; when it falls, the state of every block is kept as it was then (`at_stop`).
+SafetyActive                  = { device = 9, channel = 0, group = "Safety", stop_trigger = true } # saf_run_enabled
+SafetyRestartPossible         = { device = 9, channel = 1, group = "Safety" }                      # saf_restart_possible
+SafetyEthercatSafeEcho        = { device = 9, channel = 2, group = "Safety" }                      # saf_ethercat_safe_echo
+SafetyEstop1Ok                = { device = 9, channel = 3, group = "Safety" }                      # saf_estop1_ok
+SafetyEstop2Ok                = { device = 9, channel = 4, group = "Safety" }                      # saf_estop2_ok
+SafetyEstop3Ok                = { device = 9, channel = 5, group = "Safety" }                      # saf_estop3_ok
+SafetyEstop4Ok                = { device = 9, channel = 6, group = "Safety" }                      # saf_estop4_ok
+SafetyRobotEstopOk            = { device = 9, channel = 7, group = "Safety" }                      # saf_robot_estop_ok
+SafetyLightCurtainClear       = { device = 9, channel = 8, group = "Safety" }                      # saf_lc_clear
+SafetyDoorClosed              = { device = 9, channel = 9, group = "Safety" }                      # saf_door_closed
+SafetyEdmClosed               = { device = 9, channel = 10, group = "Safety" }                     # saf_edm_closed
+SafetyDumpValveSensorE        = { device = 9, channel = 11, group = "Safety" }                     # saf_dv_sen_e
+SafetyDumpValveSensor2        = { device = 9, channel = 12, group = "Safety" }                     # saf_dv_sen_2
+SafetyReset1Pressed           = { device = 9, channel = 13, group = "Safety" }                     # saf_reset1_pressed
+SafetyReset2Pressed           = { device = 9, channel = 14, group = "Safety" }                     # saf_reset2_pressed
+SafetyEstop1Fault             = { device = 9, channel = 15, group = "Safety" }                     # saf_estop1_fault
+SafetyEstop2Fault             = { device = 9, channel = 16, group = "Safety" }                     # saf_estop2_fault
+SafetyEstop3Fault             = { device = 9, channel = 17, group = "Safety" }                     # saf_estop3_fault
+SafetyEstop4Fault             = { device = 9, channel = 18, group = "Safety" }                     # saf_estop4_fault
+SafetyRobotEstopFault         = { device = 9, channel = 19, group = "Safety" }                     # saf_robot_estop_fault
+SafetyLightCurtainFault       = { device = 9, channel = 20, group = "Safety" }                     # saf_lc_fault
+SafetyDoorFault               = { device = 9, channel = 21, group = "Safety" }                     # saf_door_fault
+SafetyDumpValveFault          = { device = 9, channel = 22, group = "Safety" }                     # saf_dv_fault
+SafetyResetStep1Done          = { device = 9, channel = 23, group = "Safety" }                     # saf_reset_step1_done
+SafetyResetLightCurtainPassed = { device = 9, channel = 24, group = "Safety" }                     # saf_reset_lc_passed
+SafetyResetWindowExpired      = { device = 9, channel = 25, group = "Safety" }                     # saf_reset_window_expired
+SafetyDumpValveTestRunning    = { device = 9, channel = 26, group = "Safety" }                     # saf_dv_test_running
+SafetyDumpValveTestPassed     = { device = 9, channel = 27, group = "Safety" }                     # saf_dv_test_passed
+SafetyDumpValveTestFailed     = { device = 9, channel = 28, group = "Safety" }                     # saf_dv_test_failed
+# The two door locks (-B12, -B18) lock at reset step 1 (-S13), only with the door closed, stay locked
+# while the cell runs, and unlock 5 s after a stop. There is no command to unlock them.
+# Locked is both locks reporting it. The fault is that report not following the command for 1 s: it
+# blocks a restart until the next reset step 1.
+SafetyDoorLocked              = { device = 9, channel = 29, group = "Safety" }                     # saf_door_locked
+SafetyDoorLockCommanded       = { device = 9, channel = 30, group = "Safety" }                     # saf_lock_cmd
+SafetyDoorUnlockDelayRunning  = { device = 9, channel = 31, group = "Safety" }                     # saf_unlock_delay_running
+SafetyDoorLockFault           = { device = 9, channel = 32, group = "Safety" }                     # saf_lock_fault
+
+# What the safety logic is told. `output` tells them from the inputs of the same channels.
+SafetyErrorAcknowledge = { device = 9, channel = 0, group = "Safety", output = true } # ErrorAcknowledgement
+# The safety logic stops the cell while this is off.
+SafetyEthercatSafe     = { device = 9, channel = 1, group = "Safety", output = true } # saf_ethercat_safe
+SafetyDumpValveTest    = { device = 9, channel = 2, group = "Safety", output = true } # saf_cmd_dv_test
+
+# -- The axes --
+#
+# Everything of an axis is in the `unit` of its scale: per second for a speed, per second squared for
+# an acceleration. The sides a homing method names are the drive's.
+
+# The two light lifts have the same mechanics, so their tables differ only in `axis` and `inputs`. A
+# height is above the light's own homing sensor, which is at the bottom.
+[signal.Light1]
+device = 10
+axis = 1
+# Moves only: a speed or a torque that a drive follows is held to no travel.
+features = ["positioning"]
+# `device` is negative because the drive counts downwards where the light goes up. A revolution of the
+# motor, 8000 increments, is the spindle's lead of 1 mm.
+scale = { unit = "um", device = -8000, units = 1000 }
+# The sensor is 11 mm above the bottom end of the travel; 78 mm above it leaves 1 mm to the top end
+# (measured 2026-11-11 and 2026-11-18).
+limits.position = { min = 0, max = 78000 }
+# At 10 mm/s the motor stalls at the drive's stepper currents.
+limits.speed.max = 5000
+# Of the moves and of a stop, which takes 2.5 mm from full speed. Homing has its own, higher one: at
+# this one it would take much longer.
+limits.acceleration.max = 5000
+homing.method.limit_switch = { at = "positive", at_index_pulse = false }
+homing.switch_speed = 5000
+homing.zero_speed = 100
+homing.acceleration = 50000
+# The homing sensor. The drive numbers its inputs across both axes.
+inputs.positive_limit = { input = 1, normally_closed = false }
+# The worm screw holds the light while its power is off, so it need not be homed again.
+keeps_reference = true
+# A drive that is switched off in a move doesn't brake, and without an encoder nobody knows where the
+# light ends up.
+disable_while_moving = "refuse"
+
+[signal.Light2]
+device = 10
+axis = 2
+features = ["positioning"]
+scale = { unit = "um", device = -8000, units = 1000 }
+limits.position = { min = 0, max = 78000 }
+limits.speed.max = 5000
+limits.acceleration.max = 5000
+homing.method.limit_switch = { at = "positive", at_index_pulse = false }
+homing.switch_speed = 5000
+homing.zero_speed = 100
+homing.acceleration = 50000
+inputs.positive_limit = { input = 2, normally_closed = false }
+keeps_reference = true
+disable_while_moving = "refuse"
+
+[signal.Sled]
+device = 11
+# `hold` lets a client pause a move. As for the lights, no speed or torque to follow.
+features = ["positioning", "hold"]
+# Encoder pulses per millimetre, measured on the axis.
+scale = { unit = "mm", device = 40330 }
+# The axis is 1207 mm from stopper to stopper (measured 2026-08-18). These limits keep it clear of both,
+# because a sled sent onto a stopper goes on pushing against it. They were found safe on the machine.
+# Homing ends on the stopper, at 0: outside the limits, which the first move enters.
+limits.position = { min = 5, max = 1206 }
+# The gearbox allows about 1083 mm/s.
+limits.speed.max = 1000
+# The highest tried with a plate on the sled.
+limits.acceleration.max = 6000
+# How close to its target the sled counts as there: 10000 pulses.
+position_window = 0.248
+# Against the stopper at the start of the travel: found once the torque, in percent of the rated
+# torque, was at its limit for so long.
+homing.method.stop = { at = "negative", at_index_pulse = false }
+homing.switch_speed = 12.398
+homing.zero_speed = 0.124
+stopper = { torque_percent = 100.0, hold_ms = 1000 }
+
+# -- Function blocks --
+#
+# The rules the server holds every client to, in the order they run. The last has the last word.
+
+# Both solenoids of the flipper's cylinder.
+[function.Interlock1]
+type = "mutually_exclusive"
+members = ["FlipperUp", "FlipperDown"]
+
+# Suction and release of one circuit: a client switches the one off before the other on.
+[function.Interlock2]
+type = "mutually_exclusive"
+members = ["FlipperVacuum", "FlipperRelease"]
+
+[function.Interlock3]
+type = "mutually_exclusive"
+members = ["RobotVacuum", "RobotRelease"]
+
+[function.SledVacuumInterlock]
+type = "mutually_exclusive"
+members = ["SledVacuum", "SledRelease"]
+
+# Moves of the sled that change speed on the way. A client sends the changes with each move.
+[function.SledProfile]
+type = "move_profile"
+axis = "Sled"
+
+# The flipper is not lowered onto a sled that is partly under it, and the sled moves only while the
+# flipper is confirmed up. After SledProfile, which sends the sled moves, so that its stop holds.
+#
+# `partly_under` are the sled's positions at which the lowered flipper would come down on the edge of
+# its carriage, verified on the machine. At the end of the travel, past them, the flipper lies on the
+# middle of the carriage and may be lowered.
+[function.SledFlipperProtection]
+type = "collision_protection"
+axis = "Sled"
+partly_under = { from = 506, to = 1204 }
+lowers = "FlipperDown"
+confirms_clear = "FlipperAtUp"
+
+# What happens when no client has toggled `Supervision.heartbeat` for `quiet_ms`. Listed is what acts on
+# the machine; lamps and light bars are not, because one that is left on harms nothing. What is listed
+# also refuses commands until the heartbeat is there.
+#
+# This is no safety function: that is the safety controller's.
+[function.Supervision]
+type = "fallback"
+quiet_ms = 200
+# These hold a plate, and letting go would drop it.
+hold = ["FlipperVacuum", "SledVacuum", "RobotVacuum"]
+stop = ["Sled", "Light1", "Light2"]
+
+# Off, the releases too: blowing a plate off is not for a moment when nobody is watching.
+[function.Supervision.set]
+FlipperUp = false
+FlipperDown = false
+FlipperRelease = false
+RobotRelease = false
+SledRelease = false
+BarcodeLaser = false
+SafetyErrorAcknowledge = false
+SafetyDumpValveTest = false
+# The safety logic then stops the cell, which takes a safety reset.
+SafetyEthercatSafe = false
+
+# -- Combined axes --
+
+# The two lights as one axis for clients; each can still be commanded on its own. `axes` tells where each
+# stands when the lift is at 0. Light2's homing sensor is mounted 2 mm lower than Light1's, so at 2000
+# above its own sensor it is level with Light1 (measured 2026-11-18).
+[combined_axis.LightLift]
+group = "Light lift"
+axes = { Light1 = 0, Light2 = 2000 }

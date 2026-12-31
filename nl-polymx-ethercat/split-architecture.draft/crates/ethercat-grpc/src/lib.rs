@@ -28,5 +28,5 @@ mod service;
 pub mod version;
 
 pub use extra_services::ExtraServices;
-pub use serve::{ServeError, serve};
+pub use serve::{DESCRIPTOR_SET, ServeError, serve};
 pub use service::{MachineService, ServiceOptions, VERSION_KEY, service};

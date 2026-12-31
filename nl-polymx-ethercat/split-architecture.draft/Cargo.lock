@@ -637,11 +637,11 @@ dependencies = [
  "ethercat-testkit",
  "futures-util",
  "http-body-util",
+ "prost-reflect",
  "roxmltree",
  "serde",
  "serde_json",
  "tokio",
- "tokio-stream",
  "tonic",
  "tower 0.5.3",
  "tracing",
@@ -658,7 +658,6 @@ dependencies = [
  "ethercat-port",
  "ethercat-realtime",
  "ethercat-testkit",
- "ethercrab-wire",
  "proptest",
  "rstest",
  "serde",
@@ -687,6 +686,7 @@ version = "0.1.0"
 dependencies = [
  "ethercat-devices-iolink",
  "ethercat-port",
+ "rstest",
 ]
 
 [[package]]
@@ -721,6 +721,7 @@ dependencies = [
  "ethercat-realtime",
  "ethercat-testkit",
  "proptest",
+ "rstest",
  "thiserror",
  "tokio",
  "tracing",
@@ -730,6 +731,7 @@ dependencies = [
 name = "ethercat-grpc"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "derive_setters",
  "ethercat-devices-axis",
  "ethercat-devices-beckhoff",
@@ -740,7 +742,8 @@ dependencies = [
  "ethercat-testkit",
  "futures-util",
  "hyper-util",
- "prost",
+ "prost 0.13.5",
+ "rstest",
  "semver",
  "thiserror",
  "tokio",
@@ -763,6 +766,7 @@ dependencies = [
  "ethercat-testkit",
  "indexmap 2.14.2",
  "proptest",
+ "rstest",
  "serde",
  "thiserror",
  "toml",
@@ -805,6 +809,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "ethercat-bus-recorder",
+ "ethercat-devices-axis",
  "ethercat-devices-beckhoff",
  "ethercat-frontend",
  "ethercat-grpc",
@@ -815,6 +820,7 @@ dependencies = [
  "flate2",
  "thiserror",
  "tokio",
+ "toml",
  "tracing",
  "tracing-subscriber",
 ]
@@ -1452,6 +1458,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
+name = "ordered-float"
+version = "2.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68f19d67e5a2795c94e73e0bb1cc1a7edeb2e28efd39e2e1c9b7a40c1108b11c"
+dependencies = [
+ "num-traits",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1570,17 +1585,17 @@ dependencies = [
 name = "polymx-demos"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "ethercat-devices-beckhoff",
  "ethercat-frontend",
  "ethercat-grpc",
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
+ "ethercat-server",
  "ethercat-testkit",
- "libc",
  "tokio",
  "tonic",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -1595,13 +1610,13 @@ dependencies = [
  "ethercat-machine-file",
  "ethercat-port",
  "ethercat-realtime",
+ "ethercat-server",
  "ethercat-testkit",
  "futures-util",
  "polymx-machine",
- "prost",
+ "prost 0.13.5",
  "tokio",
  "tokio-stream",
- "toml",
  "tonic",
  "tonic-build",
  "tracing",
@@ -1624,7 +1639,6 @@ dependencies = [
  "ethercat-testkit",
  "polymx-interface-0-0-5",
  "polymx-machine",
- "serde",
  "tokio",
  "toml",
  "tonic",
@@ -1681,7 +1695,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2796faa41db3ec313a31f7624d9286acf277b52de526150b7e69f3debf891ee5"
 dependencies = [
  "bytes",
- "prost-derive",
+ "prost-derive 0.13.5",
+]
+
+[[package]]
+name = "prost"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
+dependencies = [
+ "bytes",
+ "prost-derive 0.14.6",
 ]
 
 [[package]]
@@ -1697,8 +1721,8 @@ dependencies = [
  "once_cell",
  "petgraph",
  "prettyplease",
- "prost",
- "prost-types",
+ "prost 0.13.5",
+ "prost-types 0.13.5",
  "regex",
  "syn 2.0.119",
  "tempfile",
@@ -1718,12 +1742,47 @@ dependencies = [
 ]
 
 [[package]]
+name = "prost-derive"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
+dependencies = [
+ "anyhow",
+ "itertools",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "prost-reflect"
+version = "0.16.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01b80ea363c31af2de2b92e3c07ed1156628f7838c4afb4df75ee78a37fedbd1"
+dependencies = [
+ "base64",
+ "prost 0.14.6",
+ "prost-types 0.14.6",
+ "serde",
+ "serde-value",
+]
+
+[[package]]
 name = "prost-types"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "52c2c1bf36ddb1a1c396b3601a3cec27c2462e45f07c386894ec3ccf5332bd16"
 dependencies = [
- "prost",
+ "prost 0.13.5",
+]
+
+[[package]]
+name = "prost-types"
+version = "0.14.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
+dependencies = [
+ "prost 0.14.6",
 ]
 
 [[package]]
@@ -1956,6 +2015,16 @@ checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
 dependencies = [
  "serde_core",
  "serde_derive",
+]
+
+[[package]]
+name = "serde-value"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a1a3341211875ef120e117ea7fd5228530ae7e7036a779fdc9117be6b3282c"
+dependencies = [
+ "ordered-float",
+ "serde",
 ]
 
 [[package]]
@@ -2383,7 +2452,7 @@ dependencies = [
  "hyper-util",
  "percent-encoding",
  "pin-project",
- "prost",
+ "prost 0.13.5",
  "socket2 0.5.10",
  "tokio",
  "tokio-stream",
@@ -2402,7 +2471,7 @@ dependencies = [
  "prettyplease",
  "proc-macro2",
  "prost-build",
- "prost-types",
+ "prost-types 0.13.5",
  "quote",
  "syn 2.0.119",
 ]
@@ -2413,8 +2482,8 @@ version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "878d81f52e7fcfd80026b7fdb6a9b578b3c3653ba987f87f0dce4b64043cba27"
 dependencies = [
- "prost",
- "prost-types",
+ "prost 0.13.5",
+ "prost-types 0.13.5",
  "tokio",
  "tokio-stream",
  "tonic",

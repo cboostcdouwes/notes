@@ -11,10 +11,11 @@ pub use sim::SimIx7nh;
 use crate::axis::{Brake, Model};
 use crate::cia402::{HomingNumbers, Switches};
 use crate::drive::{Drive, Drives, Setup, Slot};
-use crate::objects::{IfRefused, Setting, read, setting, write, write_all};
+use crate::objects::{IfRefused, Setting, setting, write_all};
 use crate::process_data::Entry;
 use ethercat_port::{AxisFeature, Limits, Quantity};
-use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
+use ethercat_realtime::coe::{read, write};
+use ethercat_realtime::{Binder, Device, Factory, Homing, Identity, Startup};
 use tracing::Level;
 
 /// The name the drive reports on the ring.
@@ -41,11 +42,6 @@ pub(crate) static MODEL: Model = Model {
     features: &[AxisFeature::Positioning, AxisFeature::Hold, AxisFeature::Speed, AxisFeature::Torque],
     fault_codes: &faults::ALARMS,
 };
-
-/// The name of the drive's homing method `number`.
-pub fn homing_method(number: i8) -> HomingMethod {
-    MODEL.homing.method(number)
-}
 
 /// What Maximum Torque (0x6072) holds after every power-on (manual: initial value 3000, not
 /// saved): the torque limit the drive has where the machine states none, in 0.1% of rated torque.
@@ -283,9 +279,10 @@ impl Drive for Ix7nh {
             setting(0x1C33, 1, 0u16, "free run of the inputs").or(IfRefused::IsLogged),
             setting(0x6067, 0, setup.window.unwrap_or(0), "position window").or(IfRefused::IsLogged),
             setting(0x2400, 0, limits, "which software position limits are used"),
-            // The limit where Torque Limit Function Select (0x2110) is 0 or 1; that select is left
-            // as the drive has it stored.
             setting(0x6072, 0, setup.most_torque.ok_or("the axis has no torque limits")?, "maximum torque"),
+            // By Torque Limit Function Select's factory value, 2, the drive goes by two limits of
+            // its own instead (manual 6.9).
+            setting(0x2110, 0, 1u16, "maximum torque as the torque limit"),
         ];
         settings.extend(setup.settings(&MODEL, IfRefused::IsLogged, setup.travel));
         if let Some(stopper) = self.stopper {
@@ -382,6 +379,7 @@ impl Factory for Ix7nhFactory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ethercat_realtime::HomingMethod;
     use ethercat_realtime::Side::{Negative, Positive};
 
     #[test]

@@ -108,6 +108,18 @@ fn device_of(machine: &Description, target: TargetId) -> Option<u16> {
     machine.targets[usize::from(target)].device
 }
 
+/// The axis of this name, in the unit 0.0.5's clients command it in: they send bare numbers, so in
+/// another unit it would go somewhere else than they say.
+fn axis_in(machine: &Description, unit: &str, name: &str) -> Option<TargetId> {
+    let axis = machine.target(name)?;
+    let stated = machine.targets[usize::from(axis)].unit.as_deref();
+    if stated != Some(unit) {
+        tracing::error!(target = name, unit = stated, "not served to 0.0.5's clients, who command it in {unit}");
+        return None;
+    }
+    Some(axis)
+}
+
 /// For each output, the others of its `mutually_exclusive` blocks.
 fn interlocked_with(file: &Machine, output: &str) -> Vec<String> {
     let interlocks = file.functions.iter().filter(|block| block.block_type == "mutually_exclusive");
@@ -158,7 +170,7 @@ fn speed_changes(machine: &Description) -> Option<SpeedChanges> {
 }
 
 fn sled(machine: &Description) -> Option<Sled> {
-    let axis = machine.target(SLED)?;
+    let axis = axis_in(machine, "mm", SLED)?;
     let of = |name: &str| part(machine, SLED, name);
     Some(Sled {
         homed: HomedAxis::new(axis, (device_of(machine, axis)?, AXIS_CHANNEL)),
@@ -174,21 +186,22 @@ fn sled(machine: &Description) -> Option<Sled> {
     })
 }
 
-fn light_lift(machine: &Description, second_light_higher_by: f64) -> Option<LightLift> {
-    let lift = machine.target(LIGHT_LIFT)?;
+fn light_lift(machine: &Description, file: &Machine) -> Option<LightLift> {
+    let lift = axis_in(machine, "um", LIGHT_LIFT)?;
     let [first, second] = LIGHTS;
+    let axes = &file.combined_axes.iter().find(|combined| combined.name == LIGHT_LIFT)?.axes;
     let device = device_of(machine, machine.target(first)?)?;
     let fault_code = |light: &str| part(machine, light, axis_part::FAULT_CODE);
     Some(LightLift {
         homed: HomedAxis::new(lift, (device, AXIS_CHANNEL)),
         height: part(machine, LIGHT_LIFT, axis_part::POSITION)?,
         fault_codes: [fault_code(first)?, fault_code(second)?],
-        offset_um: whole(second_light_higher_by),
+        offset_um: whole(axes.get(second)? - axes.get(first)?),
     })
 }
 
 impl MachineOf005 {
-    pub fn new(clients: Clients, file: &Machine, second_light_higher_by: f64) -> MachineOf005 {
+    pub fn new(clients: Clients, file: &Machine) -> MachineOf005 {
         let machine = clients.description().clone();
         let signals = signals(&machine, file);
         let sessions = Arc::new(Sessions::new(machine.boot_id.to_string()));
@@ -196,7 +209,7 @@ impl MachineOf005 {
         MachineOf005 {
             sessions,
             sled: sled(&machine),
-            light_lift: light_lift(&machine, second_light_higher_by),
+            light_lift: light_lift(&machine, file),
             safety: SafetyController::of(&clients, file, &signals),
             diagnostics: ReadDevices::new(&machine, file, &signals),
             signals,

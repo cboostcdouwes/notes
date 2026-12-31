@@ -63,7 +63,8 @@ async fn served() -> Served {
     let file = file();
     let mut config = file.config(&families());
     file.function_blocks(&mut config, &function_block_types());
-    let lift = polymx_machine::light_lift(&mut config, &file);
+    let mut lift = Vec::new();
+    ethercat_server::add_combined_axes(&file, &mut config, &mut lift);
     let ring = families().simulated_ring(&file).unwrap();
     let (bus, sim) = SimBus::with_ring(ring, config.period());
     let safety = device_of(&file, "SafetyActive");
@@ -257,7 +258,7 @@ fn code<T: std::fmt::Debug>(answer: Result<Response<T>, Status>) -> Code {
 // -- the sessions --
 
 #[tokio::test]
-async fn a_command_has_one_line_in_the_log_that_names_the_session_that_gave_it_also_when_it_is_refused() {
+async fn the_log_names_the_session_that_gave_a_command_and_every_call_that_is_refused() {
     let log = ReadLog::start();
     let served = served().await;
     let _another = Session::quiet(&served).await;
@@ -267,12 +268,23 @@ async fn a_command_has_one_line_in_the_log_that_names_the_session_that_gave_it_a
     // The sled is switched off.
     served.sled().hold(session.request(sled::Empty {})).await.unwrap_err();
 
+    let without_a_session = io::SetOutputRequest { output: io::Output::Green.into(), state: true };
+    served.io().set_output(without_a_session).await.unwrap_err();
+
     let lines = log.lines().split_off(before);
-    let told: Vec<_> = lines.iter().map(|line| (line.level, line.field("target"), line.field("generation"))).collect();
+    let (commands, refused): (Vec<_>, Vec<_>) = lines.iter().partition(|line| line.field("target").is_some());
+    let told: Vec<_> =
+        commands.iter().map(|line| (line.level, line.field("target"), line.field("generation"))).collect();
     let generation = session.generation.to_string();
     let by_the_session = Some(generation.as_str());
     let switched = (Level::INFO, Some("FlipperDown; FlipperUp"), by_the_session);
     assert_eq!(told, [switched, (Level::WARN, Some(SLED), by_the_session)]);
+    let refused: Vec<_> = refused.iter().map(|line| (line.level, line.field("call").unwrap())).collect();
+    let calls =
+        [sled::sled_server::SERVICE_NAME.to_owned() + "/Hold", io::io_server::SERVICE_NAME.to_owned() + "/SetOutput"];
+    assert_eq!(refused, calls.each_ref().map(|call| (Level::WARN, call.as_str())));
+    let clients: BTreeSet<_> = lines.iter().map(|line| line.field("client").expect("its client")).collect();
+    assert_eq!(clients.len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -722,7 +734,7 @@ async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_cli
     let session = Session::kept(&served).await;
     let off = served.lift_state().await;
     assert_eq!(off.state(), light_lift::State::Disabled);
-    let offset = served.file.abstractions["LightLift"]["second_light_higher_by"].as_integer().unwrap();
+    let offset = served.file.combined_axes[0].axes[LIGHTS[1]] as i64;
     assert_eq!(i64::from(off.offset_um), offset);
     let set = session.request(light_lift::SetOffsetRequest { offset_um: 0 });
     assert_eq!(code(served.lift().set_offset(set).await), Code::FailedPrecondition);
@@ -1035,21 +1047,6 @@ async fn the_history_of_faults_is_not_served() {
 }
 
 // -- the machine file --
-
-#[test]
-fn the_file_of_the_first_step_has_every_signal_0_0_5_names() {
-    let source = std::fs::read_to_string(format!("{}/machine.toml", polymx_machine::CONFIG_OF_0_0_5)).unwrap();
-    let source: toml::Table = source.parse().unwrap();
-    let file = file();
-    for section in ["input", "output", "analog"] {
-        for (name, wired) in source[section].as_table().unwrap() {
-            let signal = file.signals.iter().find(|signal| signal.name == *name);
-            let signal = signal.unwrap_or_else(|| panic!("{name}"));
-            assert_eq!(Some(i64::from(signal.device)), wired["device"].as_integer(), "{name}");
-            assert_eq!(signal.config["channel"], wired["channel"], "{name}");
-        }
-    }
-}
 
 #[test]
 fn the_file_of_the_first_step_has_no_block_a_client_of_0_0_5_cannot_satisfy() {

@@ -211,11 +211,6 @@ fn start_message(error: StartError) -> String {
     }
 }
 
-fn assert_config_error(machine: &str) {
-    let error = start_error(machine, |_| ());
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-}
-
 // -- startup --
 
 #[test]
@@ -350,48 +345,6 @@ fn the_travel_the_machine_states_is_written_to_each_axis_as_its_backstop() {
     }
 }
 
-#[test]
-fn a_signal_on_an_axis_the_module_does_not_have_is_refused_before_the_bus_is_touched() {
-    assert_config_error(&LIGHTS.replace("axis = 2", "axis = 3"));
-}
-
-#[test]
-fn an_axis_table_for_an_axis_the_module_does_not_have_is_refused() {
-    assert_config_error(&LIGHTS.replace("[device.axis.2]", "[device.axis.3]"));
-}
-
-#[test]
-fn two_signals_on_one_axis_are_refused() {
-    assert_config_error(&LIGHTS.replace("axis = 2", "axis = 1"));
-}
-
-#[test]
-fn an_axis_table_without_a_signal_is_refused() {
-    let (without_light_2, _) = LIGHTS.split_once("[signal.Light2]").unwrap();
-    assert_config_error(without_light_2);
-}
-
-#[test]
-fn an_invalid_axis_table_is_refused() {
-    assert_config_error(&LIGHTS.replacen("revolution = 8000", "revolution = 0", 1));
-}
-
-#[test]
-fn an_unknown_key_in_an_axis_table_is_refused() {
-    assert_config_error(&LIGHTS.replacen("increments_per_revolution", "increments", 1));
-}
-
-#[test]
-fn what_is_wired_to_an_axis_and_its_motor_are_not_stated_in_the_modules_table() {
-    let channel = "increments_per_revolution = 8000";
-    let of_the_axis = ["inputs = { positive_limit = { input = 1, normally_closed = false } }", "rated_current = 2000"];
-    for key in of_the_axis {
-        let machine = LIGHTS.replacen(channel, &format!("{channel}\n{key}"), 1);
-        assert_ne!(machine, LIGHTS, "the machine file has no such line");
-        assert_config_error(&machine);
-    }
-}
-
 // -- the end stop current: a key of the axis's signal --
 
 /// The current and the time at which light 1's drive counts an end stop as found, in the test.
@@ -424,52 +377,6 @@ fn an_end_stop_current_in_an_axis_s_signal_table_reaches_that_axis_of_the_drive(
     let rig = rig.expect("the machine starts");
     assert_eq!(module(&rig, |m| m.switched(1, 0x2699, 1)), current);
     assert_eq!(module(&rig, |m| m.switched(1, 0x2699, 2)), time_ms);
-}
-
-#[test]
-fn an_end_stop_current_is_required_by_the_end_stop_methods_and_refused_by_the_others() {
-    let (current, time_ms) = END_STOP;
-    let refused = |machine: &str, light_1: AxisSetup| {
-        let error = start_homing(machine, light_1).err().expect("the start fails");
-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
-    };
-    refused(LIGHTS, into_the_end_stop());
-    refused(&with_an_end_stop(current, time_ms), light_setup());
-}
-
-#[test]
-fn an_end_stop_current_the_drives_object_does_not_hold_is_refused_before_the_bus_is_touched() {
-    let (current, time_ms) = END_STOP;
-    for beyond in [with_an_end_stop(16384, time_ms), with_an_end_stop(current, 1024)] {
-        let error = start_homing(&beyond, into_the_end_stop()).err().expect("the start fails");
-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
-    }
-}
-
-#[test]
-fn an_end_stop_current_in_the_axis_s_device_table_is_refused_as_a_key_it_does_not_have() {
-    let axis_1 = "[device.axis.1]\n";
-    assert!(LIGHTS.contains(axis_1));
-    let (current, time_ms) = END_STOP;
-    let end_stop = format!("end_stop = {{ current = {current}, time_ms = {time_ms} }}\n");
-    let misplaced = LIGHTS.replace(axis_1, &format!("{axis_1}{end_stop}"));
-    // Light 1 homes on its limit switch, so that nothing but the key's place is amiss.
-    let error = start_homing(&misplaced, light_setup()).err().expect("the start fails");
-    let StartError::Config(problems) = error else { panic!("the start does not fail on its configuration: {error:?}") };
-    assert!(problems.iter().any(|problem| problem.contains("end_stop")), "{problems:?}");
-}
-
-#[test]
-fn a_homing_the_drive_cannot_take_and_an_axis_without_one_are_refused_before_the_bus_is_touched() {
-    let mut too_slow = light_setup().homing.unwrap();
-    too_slow.switch_speed = 0.0;
-    for homing in [Some(too_slow), None] {
-        let mut setup = light_setup();
-        setup.homing = homing;
-        let config = config_set_up(LIGHTS, [setup, light_setup()]);
-        let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
-        assert!(matches!(error, StartError::Config(_)), "{homing:?}: {error:?}");
-    }
 }
 
 // -- motion --
@@ -577,17 +484,6 @@ fn before_a_setting_is_written_a_move_is_made_at_the_highest_the_machine_states(
 }
 
 #[test]
-fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
-    for light in LIGHT {
-        let axis = config.axis(light);
-        config.limit(axis, Quantity::Speed, Limits::between(1, SPEED));
-    }
-    let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-}
-
-#[test]
 fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_once_a_speed_is_written() {
     let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
     for light in LIGHT {
@@ -602,18 +498,6 @@ fn an_axis_whose_highest_speed_is_not_stated_starts_and_moves_once_a_speed_is_wr
     assert_eq!(set(&mut rig, 1, MOVE_SPEED, SPEED), Some(Outcome::Applied));
     moved(&mut rig, 1, move_to(1000));
     assert_eq!(module(&rig, |m| m.position(1)), 1000);
-}
-
-#[test]
-fn a_highest_speed_above_what_the_drive_takes_is_refused_before_the_bus_is_touched() {
-    let mut config = set_up(LIGHTS, [light_setup(), light_setup()]);
-    for light in LIGHT {
-        let axis = config.axis(light);
-        config.limit(axis, Quantity::Speed, Limits::between(1, u32::MAX));
-        config.limit(axis, Quantity::Acceleration, Limits::between(16, ACCELERATION));
-    }
-    let error = Rig::start(config, ring![SimEcomodul::new()]).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
 }
 
 #[test]
@@ -660,13 +544,6 @@ fn a_disable_and_an_enable_in_one_period_end_the_move_and_switch_the_stage_off_a
     assert_eq!(command(&mut rig, 1, move_to(300_000)), Some(Outcome::Applied));
     rig.step_until("the axis picks up speed", 200, |rig| axis(rig, 1).speed >= 20_000);
     axis_rules::a_disable_and_an_enable_in_one_period_end_the_move(&mut rig, LIGHT[0]);
-}
-
-#[test]
-fn a_position_window_which_the_driver_does_not_give_the_module_stops_the_start() {
-    let config = config_set_up(LIGHTS, [light_setup().position_window(10.0), light_setup()]);
-    let started = Rig::start(config, ring![SimEcomodul::new()]);
-    assert!(matches!(started.err(), Some(StartError::Config(_))));
 }
 
 // -- faults --

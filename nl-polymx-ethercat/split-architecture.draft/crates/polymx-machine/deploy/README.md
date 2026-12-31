@@ -78,12 +78,12 @@ Go on only when a step is right.
 ## The log
 
 Every command is in it with its outcome, a rejected one as a warning with the reason, and so is every change of an
-axis's state, a safety block's state, an output or a condition. The panel's own tells which page had the heartbeat toggled and
+axis's state, a safety block's state, an output, an input of the safety controller or a condition. The panel's own tells which page had the heartbeat toggled and
 why that stopped. Keep both before the containers are removed: `docker compose logs --timestamps server > server.log`, and
 the same with `panel`.
 
 For more about one device, by its position on the ring:
-`RUST_LOG='info,[device{position=11}]=debug' docker compose up -d server`. This starts the server anew.
+`RUST_LOG='info,[device{model=EK1960-0000}]=debug,[device{position=11}]=debug' docker compose up -d server`. This starts the server anew.
 
 ## The recordings
 

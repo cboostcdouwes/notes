@@ -13,16 +13,24 @@
 //!   the two, thread priorities.
 //! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
 //! - `device`: what a device's driver implements and is given, at the start and in a period.
+//! - `coe`: a device's objects as a driver reads, writes and maps them at the start, and as bytes.
+//! - `coe_sim`: a simulated device's objects, for simulated devices only.
 //! - `device_sim`: what a device family offers its simulated devices through. Like the
 //!   simulated ring it is behind the feature `simulated-ring`: a build without it holds
 //!   nothing of simulation.
 //! - `functions`: sequences and ready-made function blocks, written against what this crate
-//!   exports. The one public module: a caller names `functions::utility`, and so sees that such
-//!   a block is no part of the core.
+//!   exports.
+//!
+//! `functions`, `coe` and `coe_sim` are public modules: a caller names `functions::utility`, and
+//! so sees that such a block is no part of the core, and whether it takes the driver's side of the
+//! objects or the device's.
 
 #![forbid(unsafe_code)]
 
 mod bus;
+pub mod coe;
+#[cfg(feature = "simulated-ring")]
+pub mod coe_sim;
 mod conversion;
 mod cycle;
 mod device;

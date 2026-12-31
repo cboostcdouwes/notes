@@ -15,7 +15,7 @@
 - [x] The new end of homing tried on the machine (2026-12-30): 143 of 143 moves taken, the bit cleared 9 times; logs and recordings in [the second test](machine-test-2026-12-30-second-test/)
 - [ ] After the refactor's pull requests, in one of its own (user, 2026-12-30): `zero_speed_um_s` 2000 in place of 100 in 0.0.5's `light-lift.toml` (tried on the machine, 2026-12-30: 9.4 s from 40 mm, was 23.6 s by calculation)
 - [ ] Decide: 0.0.5 has the same fault without a deadline, the first move after a homing never starts (8 of 64 with its order of commands, 2026-12-30); repair it there, or leave it to the new server
-- [ ] Decide: the server's log also tells the safety logic's fault bits (`Safety…Fault`), so that a stop's cause is in it (2026-12-30: a stop by the dump valve could be read in the panel only)
+- [x] The server's log tells the safety logic's fault bits: input changes at `debug`, turned on for the safety controller in PolyMX's `compose.yaml` (2026-12-31)
 - [x] The panel gives several commands in one group (2026-12-30, **Together**)
 - [x] A test run with the bus recorder on, with a hold and a resume of the sled (2026-12-30, [recording](machine-test-2026-12-30-second-test/recordings/)); copy the longer one after the last machine test
 - [x] Port the prototype of the one axis state machine to the current draft (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
@@ -50,7 +50,9 @@
 - [x] Merged (2026-12-31): `one-table-and-sequences-for-every-drive.patch` ([evidence](split-architecture.evidence/))
 - [x] Merged (2026-12-31): `send-queue-accept-ignore.patch` and `end-of-a-move-forgotten-once.patch` ([evidence](split-architecture.evidence/))
 - [x] Merged (2026-12-31), in this order: the four patches with the tests of the three driver gaps and the other "Do" rows of "Tests combined into described systems" (user, 2026-12-31): [homing-rates-and-models](split-architecture.evidence/homing-rates-and-models.patch), [described-control-and-queues](split-architecture.evidence/described-control-and-queues.patch), [described-iolink-and-safety-controller](split-architecture.evidence/described-iolink-and-safety-controller.patch), [described-followers-and-wire-names](split-architecture.evidence/described-followers-and-wire-names.patch). Sent to the split session on 2026-12-31. The port is not changed
-- [ ] User: the tests listed as "worth doing" in that report (about 65) and the 10 to delete
+- [x] User: combine the tests listed as "worth doing" in that report and delete the 10 (2026-12-31)
+- [x] Merged (2026-12-31): [described-starts-fallback-and-times](split-architecture.evidence/described-starts-fallback-and-times.patch): those tests; 9 of the 10 deleted, since the interlock test now names the machine's own protected pairs.
+- [ ] User: decide on the second set, redundant and more general tests found by going over all tests (asked by the user, 2026-12-31), after seeing examples
 - [x] User: the gaps in the driver tests are closed in the most general way, and `end-of-a-move-forgotten-once.patch` is merged (2026-12-31)
 - [x] User: the other "Do" rows of that report are accepted (2026-12-31)
 - [x] Combined test of the names on the wire (`ethercat-grpc/src/convert.rs`), when it is moved to the draft: also the three directions of a move, and the commands by name, since a round trip does not see two that are swapped both ways. Needs the user's yes, because the port changes: drop `Value::ONE_OF_EACH`, generate `NotReached::ONE_OF_EACH` (suggested by the split session, 2026-12-31). Built without a change of the port (2026-12-31), also the directions and the commands by name
@@ -62,14 +64,21 @@
 - [ ] Recorder, in a third pull request of its own: it records on the bus (user, 2026-12-31), every device, while the server is in normal use, to check the simulated devices with. Built in the draft ([crate](split-architecture.draft/crates/ethercat-bus-recorder/)), not yet used on the machine. The recording of the drives' drivers and its replay go once the axis driver is reviewed and tested on the machine
 - [x] One `Conversion<T>` with `Points`; the light bars set as a brightness (merged 2026-12-30). With integers as a kind of their own, how it is attached to a device's number changes ([three kinds](device-support-growth.rounds.md))
 - [x] The draft formatted with `cargo fmt` (user, 2026-12-31). Before a patch or copy from before that day is merged: format its base and its patched files with the draft's `rustfmt.toml` too
-- [ ] User: `cargo fmt --check` in the checks of the split's pull requests (proposed 2026-12-31)
+- [ ] `cargo fmt --check` in the checks of the split's pull requests (user, 2026-12-31: yes)
+- [ ] On the machine: that the sled's drive takes the 1 the driver writes to 0x2110 (built 2026-12-31)
+- [x] Logging wherever it can be of use (user, 2026-12-31). The drivers' own lines are left until the narrower driver interface is merged
+- [ ] The drivers' own log lines (`ethercat-devices-*`), after that merge
 - [x] 0.0.5's interface is a crate of its own in the draft, `polymx-interface-0-0-5` (2026-12-31)
 - [x] Merged (2026-12-30): the test that the simulated drives answer the recorded start-up ([patch](split-architecture.evidence/simulated-drives-answer-the-recorded-start-up.patch)), before "One CoE module" and the shared object dictionary
-- [ ] Merge the shared object dictionary for the simulated drives, approved by the user on 2026-12-30 on two conditions ([report](split-architecture.simplifications.md), "Found last"). The first condition is built here, after "One CoE module" and "One simulated CiA 402 drive"; suggested by the session on the simplifications: a device's own rule for an object is asked before the standard's check (`coe_sim.rs`, `Objects::check`) and answers take, refuse with a code, or as the standard says
+- [x] Merged (2026-12-31): one CoE module, one simulated CiA 402 axis, and the shared object dictionary for the simulated devices, on the user's two conditions
 - [x] `move_profile` as a sequence is merged (2026-12-30), with tests for the five faults nothing noticed
 - [ ] A slow move of the sled with speed changes, one of them with a hold, on the machine with the draft: `move_profile` was rewritten since it last ran there
 - [x] Merged (2026-12-31): the stock server that runs any machine file ([crate](split-architecture.draft/crates/ethercat-stock-server/)), and one log task for dropped changes and missed deadlines
-- [ ] The rest of the approved list, all accepted (user, 2026-12-31): core types and inherited priority, one CoE module with the simulated drives, the panel on JSON, the narrower driver interface, demos on the normal server, several axes as one in the file, a device as a table, no translation of 0.0.5's configuration, the EK1960's places (bench first)
+- [x] Merged (2026-12-31): core types and inherited priority; PolyMX's machine file by hand, no translation of 0.0.5's configuration, and several axes as one in the file; the panel passes the gRPC interface on as JSON, with a heartbeat that ends with its page
+- [ ] The panel's page tests (`node --test`) in the checks of the split's pull requests, beside `cargo test`
+- [ ] Idea, waits for the user's answer (2026-12-31): watch a recording of the ring in the debug panel, with simulated devices that answer from the recording. Outputs, an axis's moving and homing, and function blocks would not show as they were
+- [ ] The rest of the approved list, all accepted (user, 2026-12-31): the narrower driver interface, a device as a table, the EK1960's places (bench first)
+- [x] The demos on the normal server (2026-12-31)
 - [ ] Usability test, after the rest of the approved list (user, 2026-12-31): an agent makes the PolyMX machine with the draft and a description of the machine, without access to our version
 - [ ] User: decide on the section "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
@@ -121,7 +130,7 @@
 - [ ] Idea: a generated description file of the machine for client authors (git hook), with the hardware setup; not worked out
 - [x] iX7NH: a changed encoder output setting restarts the drive and stops the start; the laser scanner is wired to that output (2026-12-23)
 - [ ] iX7NH on the rig: that Software Reset (0x2700 = 9) makes a saved setting active, and what the ring sees meanwhile
-- [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file as translated: [polymx-machine.translated.toml](polymx-machine.translated.toml))
+- [ ] Configuration: how a machine states it and how each part gets it (asked 2026-12-23; PolyMX's file: [machine.toml](split-architecture.draft/crates/polymx-machine/machine.toml))
 - [x] The seven questions of the [configuration proposal](machine-configuration.proposal.md) answered (2026-12-24)
 - [x] The configuration built in the trial, steps 1 to 4 (2026-12-24); proposal accepted 2026-12-28
 - [x] Stop-detection keys on the axis's signal; the audit of the trial for hand-copied facts; the debug interface `ethercat-debug-panel` with ring view and schematic (2026-12-28; [screenshots](debug-panel.screenshots/))
@@ -272,7 +281,7 @@
 - [x] The hand-written file of hardware facts: `polymx-machine/hardware.md` (2026-12-30)
 - [x] 0.0.5's log on the rig from 2026-12-14 to 30 has no "Failed to claim receiving frame" (2026-12-30)
 - [x] The simplifications of `~/.cache/split-draft-simplify/` are merged (2026-12-30, [record](device-support-growth.rounds.md))
-- [ ] The gRPC interface's version: still 0.1.0 after changes that break it
+- [x] The gRPC interface's version stays 0.1.0, which is itself the bump of this pull request (user, 2026-12-31)
 - [ ] Step 3, after a test with the drives on the machine: the devices' own stored settings, in the device table
 - [x] Review of the draft (`split-architecture.review.md`): section 1 and most of section 2 fixed (2026-12-29); finding 1 is `failure-fallback.md`
 - [ ] The review's sections 3 to 5 (drivers against their manuals, smaller points, test gaps): nothing fixed there yet

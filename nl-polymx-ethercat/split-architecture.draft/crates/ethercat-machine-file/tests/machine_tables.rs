@@ -1,6 +1,6 @@
 //! What a machine file states beside its devices, signals and function blocks: the sizes of the
 //! realtime part's queues, when control of the machine is lost, how long clients may keep things waiting, the groups its signals and
-//! its devices are shown in, and the tables of the machine's own abstractions.
+//! its devices are shown in, and its combined axes.
 
 mod common;
 
@@ -57,13 +57,6 @@ fn the_clients_limits_are_read_where_the_file_states_them() {
 }
 
 #[test]
-fn a_key_neither_table_has_is_a_problem_of_the_file() {
-    for tables in ["[realtime]\npriority = 80\n", "[clients]\nqueue_wait = 250\n"] {
-        assert!(Machine::parse(&clamp_with(tables)).is_err(), "{tables}");
-    }
-}
-
-#[test]
 fn the_display_groups_are_those_of_the_signals_the_file_gives_one() {
     // What the file's text says, read without the loader.
     let text: toml::Table = CLAMP.parse().unwrap();
@@ -98,36 +91,19 @@ fn a_devices_group_that_is_no_text_is_a_problem_of_the_file() {
     assert!(Machine::parse(&clamp_with_on_its_outputs("group = 3")).is_err());
 }
 
-/// The keys of a machine's own abstraction, as the machine's code would read them.
-#[derive(Debug, Default, PartialEq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GripKeys {
-    #[serde(default)]
-    force: i64,
+#[test]
+fn a_combined_axis_is_its_group_and_its_axes_with_their_offsets_in_the_files_order() {
+    let lift = "[combined_axis.Lift]\ngroup = \"Lift\"\naxes = { Second = 2, First = 0.5 }\n";
+    let combined = Machine::parse(&clamp_with(lift)).unwrap().combined_axes.remove(0);
+    assert_eq!((combined.name.as_str(), combined.group.as_deref()), ("Lift", Some("Lift")));
+    let axes: Vec<(&str, f64)> = combined.axes.iter().map(|(axis, offset)| (axis.as_str(), *offset)).collect();
+    assert_eq!(axes, [("Second", 2.0), ("First", 0.5)]);
 }
 
 #[test]
-fn an_abstractions_table_is_handed_to_the_machines_code_as_it_is_written() {
-    let machine = Machine::parse(&clamp_with("[abstraction.Grip]\nforce = 40\n")).unwrap();
-    assert_eq!(machine.abstraction::<GripKeys>("Grip"), Ok(GripKeys { force: 40 }));
-}
-
-#[test]
-fn an_abstraction_the_file_has_no_table_for_gets_its_keys_defaults() {
-    let machine = Machine::parse(CLAMP).unwrap();
-    assert_eq!(machine.abstraction::<GripKeys>("Grip"), Ok(GripKeys::default()));
-}
-
-#[test]
-fn a_key_an_abstraction_does_not_have_is_a_problem_that_names_the_abstraction() {
-    let machine = Machine::parse(&clamp_with("[abstraction.Grip]\nforse = 40\n")).unwrap();
-    let problem = machine.abstraction::<GripKeys>("Grip").unwrap_err();
-    assert!(problem.contains("Grip"), "{problem}");
-}
-
-#[test]
-fn the_tables_of_abstractions_the_machine_does_not_have_are_told_by_name() {
-    let machine = Machine::parse(&clamp_with("[abstraction.Grip]\n[abstraction.Gripp]\n")).unwrap();
-    assert_eq!(machine.abstractions_other_than(&["Grip"]), ["Gripp"]);
-    assert!(machine.abstractions_other_than(&["Grip", "Gripp"]).is_empty());
+fn what_is_wrong_with_one_combined_axis_hides_nothing_of_another() {
+    let two = "[combined_axis.Lift]\nheight = 1\naxes = {}\n[combined_axis.Table]\n";
+    let problems = Machine::parse(&clamp_with(two)).unwrap_err().0;
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems[0].contains("Lift") && problems[1].contains("Table"), "{problems:?}");
 }

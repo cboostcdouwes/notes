@@ -1,6 +1,7 @@
 //! Serving the interface on a TCP address: what is gRPC's about a machine's start.
 
 use crate::ExtraServices;
+use crate::call_log::logged;
 use crate::service::{ServiceOptions, ending_service};
 use ethercat_frontend::Clients;
 use futures_util::Stream;
@@ -14,8 +15,9 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tonic::transport::Server;
 
-/// The interface as the build read it from `proto/machine.proto`.
-const DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/machine_descriptor.bin"));
+/// The interface as the build read it from `proto/machine.proto`: an encoded descriptor set, for a
+/// program that works with whatever messages it has.
+pub const DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/machine_descriptor.bin"));
 
 /// How often a connection is probed, and how long a probe may stay unanswered before the
 /// connection is closed. A client that went away without closing is found this way, and its
@@ -110,7 +112,7 @@ pub async fn serve(
         .http2_keepalive_interval(Some(PROBE_EVERY))
         .http2_keepalive_timeout(Some(PROBE_ANSWERED_WITHIN))
         .http2_max_pending_accept_reset_streams(Some(CALLS_GIVEN_UP_AT_ONCE))
-        .add_routes(routes.add_service(reflection).add_service(service))
+        .add_routes(logged(routes).add_service(reflection).add_service(service))
         .serve_with_incoming_shutdown(connections(listener), until);
     let out_of_time = async move {
         // An error says nothing can tell any more: the server has ended by itself.

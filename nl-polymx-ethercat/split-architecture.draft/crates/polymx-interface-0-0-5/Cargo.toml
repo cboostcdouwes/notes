@@ -25,8 +25,8 @@ tonic-build = "0.12"
 [dev-dependencies]
 # The machine the interface is served on, on its simulated ring.
 polymx-machine = { path = "../polymx-machine", default-features = false, features = ["simulated-ring"] }
+ethercat-server = { path = "../ethercat-server", default-features = false }
 ethercat-devices-axis = { path = "../ethercat-devices-axis" }
 ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
 ethercat-testkit = { path = "../ethercat-testkit" }
-toml.workspace = true
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }

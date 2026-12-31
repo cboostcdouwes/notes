@@ -29,200 +29,107 @@
 //! - A port out of operation keeps its last process data bytes in the image.
 //! - A device gets its port's output process data from the first exchange in operation.
 
-use crate::el6224::{BUS_NAME, El6224Config, El6224Factory, IO_LINK_MODE, PORTS};
+use crate::el6224::{BUS_NAME, El6224Config, El6224Factory};
 use ethercat_devices_iolink::{SimIoLinkSensor, pd_octets};
-use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
+use ethercat_realtime::coe::Mapped;
+use ethercat_realtime::coe_sim::{ABORT_RANGE, INPUT_ASSIGNMENT, OUTPUT_ASSIGNMENT, Objects, OwnRule};
+use ethercat_realtime::{Identity, SimDevice, SimulatedFamily};
 use std::any::Any;
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 const BECKHOFF: u32 = 0x0000_0002;
 /// The EL6224's product code; nothing in the cycle reads it.
 const PRODUCT: u32 = 0x1850_3052;
 
-/// Data type does not match, length of service parameter does not match.
-const ABORT_LENGTH: u32 = 0x0607_0010;
-/// Subindex does not exist.
-const ABORT_NO_SUB: u32 = 0x0609_0011;
-/// Subindex cannot be written, SI0 must be 0 for write access.
-const ABORT_COUNT_NOT_ZERO: u32 = 0x0601_0003;
-/// The object cannot be mapped to the PDO.
-const ABORT_NOT_MAPPABLE: u32 = 0x0604_0041;
-/// Value range of parameter exceeded.
-const ABORT_VALUE_RANGE: u32 = 0x0609_0030;
-/// Data cannot be transferred in the present device state.
-const ABORT_DEVICE_STATE: u32 = 0x0800_0022;
 /// The general refusal a test can inject.
 const ABORT_GENERAL: u32 = 0x0800_0000;
 
+const PORTS: u16 = 4;
 const STATUS_PDO: u16 = 0x1A80;
 const PORT_PDO: u16 = 0x1A00;
 const PORT_OUTPUT_PDO: u16 = 0x1600;
 const PORT_INPUTS: u16 = 0x6000;
 const PORT_OUTPUTS: u16 = 0x7000;
 const PORT_SETTINGS: u16 = 0x8000;
+/// Each port's own objects lie this far behind those of the port before it.
+const PORT_STRIDE: u16 = 0x10;
 const PORT_STATUS: u16 = 0xF100;
 /// Entries a port's PDO takes: what the longest process data needs in 32 and 8 bit entries.
-const PORT_PDO_ENTRIES: usize = 10;
+const PORT_PDO_ENTRIES: u8 = 10;
 /// Octets of the longest process data a length byte can declare.
 const MAX_PROCESS_DATA: usize = 32;
+
+/// In a port's settings block: what the port expects of its device, and the port's mode.
+const DEVICE_ID: u8 = 0x04;
+const VENDOR_ID: u8 = 0x05;
+const PD_IN_LENGTH: u8 = 0x24;
+const MODE: u8 = 0x28;
+const IO_LINK_MODE: u32 = 3;
 
 const DISABLED: u8 = 0;
 const OPERATE: u8 = 3;
 const COMSTOP: u8 = 4;
-/// What a port's settings block holds.
-#[derive(Debug, Clone, Copy, Default)]
-struct Settings {
-    device_id: u32,
-    vendor_id: u32,
-    version: u8,
-    min_cycle_time: u8,
-    pd_in_length: u8,
-    pd_out_length: u8,
-    start: u16,
-}
-
-/// One PDO's mapping.
-#[derive(Debug, Clone, Copy)]
-struct Mapping {
-    count: u8,
-    entries: [u32; PORT_PDO_ENTRIES],
-}
-
-impl Mapping {
-    fn mapped(&self) -> &[u32] {
-        &self.entries[..usize::from(self.count)]
-    }
-
-    /// Octets the mapped entries carry.
-    fn octets(&self) -> usize {
-        self.mapped().iter().map(|entry| (entry & 0xFF) as usize / 8).sum()
-    }
-
-    fn read(&self, sub: u8) -> Result<Vec<u8>, u32> {
-        match sub {
-            0 => Ok(vec![self.count]),
-            _ => self.entries.get(usize::from(sub) - 1).map(|entry| entry.to_le_bytes().to_vec()).ok_or(ABORT_NO_SUB),
-        }
-    }
-
-    /// `objects` is the first port's object of the kind this PDO maps.
-    fn write(&mut self, sub: u8, data: &[u8], objects: u16, ports: usize) -> Result<(), u32> {
-        if sub == 0 {
-            let count = u8::from_le_bytes(exact(data)?);
-            if usize::from(count) > PORT_PDO_ENTRIES || self.entries[..usize::from(count)].contains(&0) {
-                return Err(ABORT_VALUE_RANGE);
-            }
-            self.count = count;
-            return Ok(());
-        }
-        let Some(slot) = self.entries.get_mut(usize::from(sub) - 1) else {
-            return Err(ABORT_NO_SUB);
-        };
-        if self.count != 0 {
-            return Err(ABORT_COUNT_NOT_ZERO);
-        }
-        let entry = u32::from_le_bytes(exact(data)?);
-        if !mappable(entry, objects, ports) {
-            return Err(ABORT_NOT_MAPPABLE);
-        }
-        *slot = entry;
-        Ok(())
-    }
-}
-
-/// The PDOs assigned to one sync manager.
-#[derive(Debug, Clone)]
-struct Assignment {
-    count: u8,
-    pdos: Vec<u16>,
-}
-
-impl Assignment {
-    fn assigned(&self) -> &[u16] {
-        &self.pdos[..usize::from(self.count)]
-    }
-
-    fn read(&self, sub: u8) -> Result<Vec<u8>, u32> {
-        match sub {
-            0 => Ok(vec![self.count]),
-            _ => self.pdos.get(usize::from(sub) - 1).map(|pdo| pdo.to_le_bytes().to_vec()).ok_or(ABORT_NO_SUB),
-        }
-    }
-
-    fn write(&mut self, sub: u8, data: &[u8], assignable: impl Fn(u16) -> bool) -> Result<(), u32> {
-        if sub == 0 {
-            let count = u8::from_le_bytes(exact(data)?);
-            if usize::from(count) > self.pdos.len() || self.pdos[..usize::from(count)].contains(&0) {
-                return Err(ABORT_VALUE_RANGE);
-            }
-            self.count = count;
-            return Ok(());
-        }
-        let Some(slot) = self.pdos.get_mut(usize::from(sub) - 1) else {
-            return Err(ABORT_NO_SUB);
-        };
-        if self.count != 0 {
-            return Err(ABORT_COUNT_NOT_ZERO);
-        }
-        let pdo = u16::from_le_bytes(exact(data)?);
-        if !assignable(pdo) {
-            return Err(ABORT_VALUE_RANGE);
-        }
-        *slot = pdo;
-        Ok(())
-    }
-}
 
 struct Port {
     sensor: Option<Box<dyn SimIoLinkSensor>>,
     plugged: bool,
-    settings: Settings,
     status: u8,
     process_data: [u8; MAX_PROCESS_DATA],
-    /// The output process data of the last exchange.
-    outputs: [u8; MAX_PROCESS_DATA],
-    inputs_mapping: Mapping,
-    outputs_mapping: Mapping,
 }
 
 impl Port {
-    /// Port `n` after power-on.
-    fn powered_on(n: usize, sensor: Option<Box<dyn SimIoLinkSensor>>, plugged: bool) -> Port {
-        Port {
-            sensor,
-            plugged,
-            settings: Settings::default(),
-            status: DISABLED,
-            process_data: [0; MAX_PROCESS_DATA],
-            outputs: [0; MAX_PROCESS_DATA],
-            inputs_mapping: own_entries(n),
-            outputs_mapping: Mapping { count: 0, entries: [0; PORT_PDO_ENTRIES] },
-        }
+    fn powered_on(sensor: Option<Box<dyn SimIoLinkSensor>>, plugged: bool) -> Port {
+        Port { sensor, plugged, status: DISABLED, process_data: [0; MAX_PROCESS_DATA] }
     }
-}
-
-/// Where one run of input bytes comes from.
-#[derive(Debug, Clone, Copy)]
-enum Segment {
-    /// Every port's status byte.
-    Status,
-    /// Bytes of a port's process data.
-    ProcessData { port: usize, from: usize, len: usize },
 }
 
 pub struct SimEl6224 {
     ports: Vec<Port>,
-    inputs: Assignment,
-    inputs_at_power_on: Assignment,
-    outputs: Assignment,
-    safe_op: bool,
-    /// The input image, fixed when the master enters SAFE-OP.
-    layout: Vec<Segment>,
-    /// The output image, fixed with it: each assigned port and the octets its RxPDO carries.
-    outputs_layout: Vec<(usize, usize)>,
-    /// Writes a test makes the master refuse.
-    refused: BTreeMap<(u16, u8), u32>,
+    objects: Objects,
+    assigned_at_power_on: Vec<u16>,
+}
+
+fn identity() -> Identity {
+    Identity { name: BUS_NAME.to_owned(), vendor: BECKHOFF, product: PRODUCT, revision: 0x0010_0000 }
+}
+
+/// Whether a mapping entry is of 8 or 32 bits and names a subindex of one of the ports' objects.
+fn is_of_a_port(entry: u32, first_object: u16) -> bool {
+    let Mapped { index, sub, bits } = entry.into();
+    let object = (0..PORTS).any(|port| index == first_object + PORT_STRIDE * port);
+    object && sub != 0 && matches!(bits, 8 | 32)
+}
+
+/// The master's objects at power-on.
+fn at_power_on(assigned: &[u16]) -> Objects {
+    let mut objects = Objects::of(&identity());
+    for port in 0..PORTS {
+        let own = PORT_INPUTS + PORT_STRIDE * port;
+        let own = [(1, 32), (2, 8), (3, 8)].map(|(sub, bits)| u32::from(Mapped { index: own, sub, bits }));
+        objects.list(PORT_PDO + port, PORT_PDO_ENTRIES, &own, |entry| is_of_a_port(entry, PORT_INPUTS));
+        let none: &[u32] = &[];
+        objects.list(PORT_OUTPUT_PDO + port, PORT_PDO_ENTRIES, none, |entry| is_of_a_port(entry, PORT_OUTPUTS));
+        let settings = PORT_SETTINGS + PORT_STRIDE * port;
+        for sub in [DEVICE_ID, VENDOR_ID] {
+            objects.set(settings, sub, 0u32);
+        }
+        // Revision, minimum cycle time, and the lengths of the process data.
+        for sub in [0x20, 0x22, PD_IN_LENGTH, 0x25] {
+            objects.set(settings, sub, 0u8);
+        }
+        objects.set(settings, MODE, 0u16);
+        objects.set(PORT_STATUS, port as u8 + 1, DISABLED);
+    }
+    let status: Vec<u32> = (1..=PORTS as u8).map(|sub| Mapped { index: PORT_STATUS, sub, bits: 8 }.into()).collect();
+    objects.list(STATUS_PDO, PORTS as u8, &status, |_| false);
+    objects.read_only(STATUS_PDO);
+    objects.read_only(PORT_STATUS);
+    let of_a_port = |pdo: u32, first: u16| (first..first + PORTS).contains(&(pdo as u16));
+    let takes = move |pdo| pdo == STATUS_PDO.into() || of_a_port(pdo, PORT_PDO);
+    objects.list(INPUT_ASSIGNMENT, 1 + PORTS as u8, assigned, takes);
+    let none: &[u16] = &[];
+    objects.list(OUTPUT_ASSIGNMENT, PORTS as u8, none, move |pdo| of_a_port(pdo, PORT_OUTPUT_PDO));
+    objects
 }
 
 impl SimEl6224 {
@@ -234,39 +141,24 @@ impl SimEl6224 {
     /// A master with each sensor plugged into the port given with it; the other ports are
     /// empty.
     pub fn on_ports(sensors: Vec<(usize, Box<dyn SimIoLinkSensor>)>) -> SimEl6224 {
-        let mut sensors: Vec<_> = sensors.into_iter().map(|(port, sensor)| (port, Some(sensor))).collect();
-        let all: Vec<Port> = (0..PORTS)
-            .map(|n| {
-                let sensor = sensors.iter_mut().find(|(port, _)| *port == n);
-                Port::powered_on(n, sensor.and_then(|(_, sensor)| sensor.take()), true)
-            })
-            .collect();
-        let mut inputs = vec![0; 1 + PORTS];
-        inputs[0] = STATUS_PDO;
-        let inputs = Assignment { count: 1, pdos: inputs };
-        SimEl6224 {
-            ports: all,
-            inputs: inputs.clone(),
-            inputs_at_power_on: inputs,
-            outputs: no_outputs(),
-            safe_op: false,
-            layout: Vec::new(),
-            outputs_layout: Vec::new(),
-            refused: BTreeMap::new(),
+        let mut ports: Vec<Port> = (0..PORTS).map(|_| Port::powered_on(None, true)).collect();
+        for (port, sensor) in sensors {
+            ports[port].sensor = Some(sensor);
         }
+        let assigned_at_power_on = vec![STATUS_PDO];
+        SimEl6224 { ports, objects: at_power_on(&assigned_at_power_on), assigned_at_power_on }
     }
 
     /// The input PDOs the master assigns at power-on, as a newer one does with every port's
     /// (EL6224 v3.5.0, p. 88: five or six of them).
     pub fn assign_at_power_on(&mut self, pdos: &[u16]) {
-        self.inputs_at_power_on.pdos[..pdos.len()].copy_from_slice(pdos);
-        self.inputs_at_power_on.count = pdos.len() as u8;
-        self.inputs = self.inputs_at_power_on.clone();
+        self.assigned_at_power_on = pdos.to_vec();
+        self.objects.lose_supply(at_power_on(pdos));
     }
 
     /// The master refuses this write.
     pub fn refuse_write(&mut self, index: u16, sub: u8) {
-        self.refused.insert((index, sub), ABORT_GENERAL);
+        self.objects.refuse_write(index, sub, ABORT_GENERAL);
     }
 
     /// Pulls the sensor's cable from a port.
@@ -291,250 +183,90 @@ impl SimEl6224 {
     }
 
     fn evaluate(&mut self, port: usize) {
-        let port = &mut self.ports[port];
-        let settings = port.settings;
-        port.status = if settings.start != IO_LINK_MODE {
-            DISABLED
-        } else {
-            match &port.sensor {
-                Some(sensor)
-                    if port.plugged
-                        && sensor.identity() == (settings.device_id, settings.vendor_id)
-                        && pd_octets(settings.pd_in_length) == sensor.process_data_bytes() =>
-                {
-                    OPERATE
-                }
-                _ => COMSTOP,
-            }
+        let setting = |sub| self.objects.number(PORT_SETTINGS + PORT_STRIDE * port as u16, sub);
+        let fits = |sensor: &dyn SimIoLinkSensor| {
+            sensor.identity() == (setting(DEVICE_ID), setting(VENDOR_ID))
+                && pd_octets(setting(PD_IN_LENGTH) as u8) == sensor.process_data_bytes()
         };
+        let Port { sensor, plugged, .. } = &self.ports[port];
+        let status = match sensor {
+            _ if setting(MODE) != IO_LINK_MODE => DISABLED,
+            Some(sensor) if *plugged && fits(&**sensor) => OPERATE,
+            _ => COMSTOP,
+        };
+        self.ports[port].status = status;
+        self.objects.set(PORT_STATUS, port as u8 + 1, status);
     }
 
-    /// The input image the current assignment lays out.
-    fn segments(&self) -> Vec<Segment> {
-        let mut segments = Vec::new();
-        for &pdo in self.inputs.assigned() {
-            if pdo == STATUS_PDO {
-                segments.push(Segment::Status);
-                continue;
-            }
-            let port = usize::from(pdo - PORT_PDO);
-            let len = self.ports[port].inputs_mapping.octets();
-            segments.push(Segment::ProcessData { port, from: 0, len });
+    /// Assumed: the master takes no count over an entry that is not set or that it does not have.
+    fn own_rule(&self, index: u16, sub: u8, data: &[u8]) -> OwnRule {
+        let set = |sub| self.objects.read(index, sub).is_ok_and(|entry| entry.iter().any(|byte| *byte != 0));
+        let changes = matches!(index, INPUT_ASSIGNMENT | OUTPUT_ASSIGNMENT)
+            || [PORT_PDO, PORT_OUTPUT_PDO].iter().any(|first| (*first..first + PORTS).contains(&index));
+        match (sub, data) {
+            (0, [count]) if changes && !(1..=*count).all(set) => OwnRule::Refuse(ABORT_RANGE),
+            _ => OwnRule::AsTheStandardSays,
         }
-        segments
     }
-
-    /// The output image the current assignment lays out.
-    fn output_segments(&self) -> Vec<(usize, usize)> {
-        self.outputs
-            .assigned()
-            .iter()
-            .map(|pdo| {
-                let port = usize::from(pdo - PORT_OUTPUT_PDO);
-                (port, self.ports[port].outputs_mapping.octets())
-            })
-            .collect()
-    }
-
-    fn port_settings_write(&mut self, port: usize, sub: u8, data: &[u8]) -> Result<(), u32> {
-        let settings = &mut self.ports[port].settings;
-        match sub {
-            0x04 => settings.device_id = u32::from_le_bytes(exact(data)?),
-            0x05 => settings.vendor_id = u32::from_le_bytes(exact(data)?),
-            0x20 => settings.version = u8::from_le_bytes(exact(data)?),
-            0x22 => settings.min_cycle_time = u8::from_le_bytes(exact(data)?),
-            0x24 => settings.pd_in_length = u8::from_le_bytes(exact(data)?),
-            0x25 => settings.pd_out_length = u8::from_le_bytes(exact(data)?),
-            0x28 => {
-                settings.start = u16::from_le_bytes(exact(data)?);
-                self.evaluate(port);
-            }
-            _ => return Err(ABORT_NO_SUB),
-        }
-        Ok(())
-    }
-
-    fn port_settings_read(&self, port: usize, sub: u8) -> Result<Vec<u8>, u32> {
-        let settings = &self.ports[port].settings;
-        Ok(match sub {
-            0x04 => settings.device_id.to_le_bytes().to_vec(),
-            0x05 => settings.vendor_id.to_le_bytes().to_vec(),
-            0x20 => vec![settings.version],
-            0x22 => vec![settings.min_cycle_time],
-            0x24 => vec![settings.pd_in_length],
-            0x25 => vec![settings.pd_out_length],
-            0x28 => settings.start.to_le_bytes().to_vec(),
-            _ => return Err(ABORT_NO_SUB),
-        })
-    }
-}
-
-/// The assignment of output PDOs at power-on.
-fn no_outputs() -> Assignment {
-    Assignment { count: 0, pdos: vec![0; PORTS] }
-}
-
-/// Port `n`'s TxPDO at power-on: its own input object's three subindices.
-fn own_entries(n: usize) -> Mapping {
-    let index = u32::from(PORT_INPUTS) + 0x10 * n as u32;
-    let mut entries = [0; PORT_PDO_ENTRIES];
-    entries[..3].copy_from_slice(&[index << 16 | 0x0120, index << 16 | 0x0208, index << 16 | 0x0308]);
-    Mapping { count: 3, entries }
-}
-
-/// An entry of 8 or 32 bits naming a subindex of one of the ports' objects.
-fn mappable(entry: u32, objects: u16, ports: usize) -> bool {
-    let index = (entry >> 16) as u16;
-    let object = (0..ports).any(|n| index == objects + 0x10 * n as u16);
-    object && (entry >> 8) & 0xFF != 0 && matches!(entry & 0xFF, 8 | 32)
-}
-fn exact<const N: usize>(data: &[u8]) -> Result<[u8; N], u32> {
-    data.try_into().map_err(|_| ABORT_LENGTH)
-}
-
-/// Which port an object in a per-port range belongs to.
-fn port_of(index: u16, base: u16, stride: u16, ports: usize) -> Option<usize> {
-    let offset = index.checked_sub(base)?;
-    let port = usize::from(offset / stride);
-    (offset % stride == 0 && port < ports).then_some(port)
 }
 
 impl SimDevice for SimEl6224 {
     fn identity(&self) -> Identity {
-        Identity { name: BUS_NAME.to_owned(), vendor: BECKHOFF, product: PRODUCT, revision: 0x0010_0000 }
+        identity()
     }
 
     fn image_sizes(&self) -> (usize, usize) {
-        let inputs = self
-            .segments()
-            .iter()
-            .map(|segment| match segment {
-                Segment::Status => self.ports.len(),
-                Segment::ProcessData { len, .. } => *len,
-            })
-            .sum();
-        let outputs = self.output_segments().iter().map(|(_, len)| len).sum();
-        (inputs, outputs)
+        self.objects.image_sizes()
     }
 
     fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
-        let ports = self.ports.len();
-        if let Some(port) = port_of(index, PORT_PDO, 1, ports) {
-            return self.ports[port].inputs_mapping.read(sub);
-        }
-        if let Some(port) = port_of(index, PORT_OUTPUT_PDO, 1, ports) {
-            return self.ports[port].outputs_mapping.read(sub);
-        }
-        if let Some(port) = port_of(index, PORT_SETTINGS, 0x10, ports) {
-            return self.port_settings_read(port, sub);
-        }
-        let identity = self.identity();
-        match (index, sub) {
-            (0x1008, 0) => Ok(identity.name.into_bytes()),
-            (0x1018, 1) => Ok(identity.vendor.to_le_bytes().to_vec()),
-            (0x1018, 2) => Ok(identity.product.to_le_bytes().to_vec()),
-            (0x1018, 3) => Ok(identity.revision.to_le_bytes().to_vec()),
-            (STATUS_PDO, 0) => Ok(vec![ports as u8]),
-            (STATUS_PDO, sub) if usize::from(sub) <= ports => {
-                Ok((u32::from(PORT_STATUS) << 16 | u32::from(sub) << 8 | 8).to_le_bytes().to_vec())
-            }
-            (0x1C12, sub) => self.outputs.read(sub),
-            (0x1C13, sub) => self.inputs.read(sub),
-            (PORT_STATUS, sub) if (1..=ports).contains(&usize::from(sub)) => {
-                Ok(vec![self.ports[usize::from(sub) - 1].status])
-            }
-            (STATUS_PDO | PORT_STATUS, _) => Err(ABORT_NO_SUB),
-            _ => Err(ABORT_NO_OBJECT),
-        }
+        self.objects.read(index, sub)
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
-        if let Some(abort) = self.refused.get(&(index, sub)) {
-            return Err(*abort);
+        let own = self.own_rule(index, sub, data);
+        self.objects.write(index, sub, data, own)?;
+        let port = (0..PORTS).find(|port| index == PORT_SETTINGS + PORT_STRIDE * port);
+        if let (Some(port), MODE) = (port, sub) {
+            self.evaluate(port.into());
         }
-        let ports = self.ports.len();
-        let pre_op = if self.safe_op { Err(ABORT_DEVICE_STATE) } else { Ok(()) };
-        if let Some(port) = port_of(index, PORT_PDO, 1, ports) {
-            pre_op?;
-            return self.ports[port].inputs_mapping.write(sub, data, PORT_INPUTS, ports);
-        }
-        if let Some(port) = port_of(index, PORT_OUTPUT_PDO, 1, ports) {
-            pre_op?;
-            return self.ports[port].outputs_mapping.write(sub, data, PORT_OUTPUTS, ports);
-        }
-        if let Some(port) = port_of(index, PORT_SETTINGS, 0x10, ports) {
-            return self.port_settings_write(port, sub, data);
-        }
-        let port_pdos = |base: u16| move |pdo: u16| (base..base + ports as u16).contains(&pdo);
-        match index {
-            0x1C12 => {
-                pre_op?;
-                self.outputs.write(sub, data, port_pdos(PORT_OUTPUT_PDO))
-            }
-            0x1C13 => {
-                pre_op?;
-                let ports = port_pdos(PORT_PDO);
-                self.inputs.write(sub, data, |pdo| pdo == STATUS_PDO || ports(pdo))
-            }
-            0x1008 | 0x1018 | STATUS_PDO | PORT_STATUS => Err(ABORT_READ_ONLY),
-            _ => Err(ABORT_NO_OBJECT),
-        }
+        Ok(())
     }
 
     fn enter_pre_op(&mut self) {
-        self.safe_op = false;
-        for port in &mut self.ports {
-            port.outputs = [0; MAX_PROCESS_DATA];
-        }
+        self.objects.enter_pre_op();
     }
 
     /// The sensors lose their supply with the master; what they measure is the world's.
     fn lose_supply(&mut self) {
-        for (n, port) in self.ports.iter_mut().enumerate() {
-            *port = Port::powered_on(n, port.sensor.take(), port.plugged);
+        for port in &mut self.ports {
+            *port = Port::powered_on(port.sensor.take(), port.plugged);
         }
-        self.inputs = self.inputs_at_power_on.clone();
-        self.outputs = no_outputs();
-        self.safe_op = false;
+        self.objects.lose_supply(at_power_on(&self.assigned_at_power_on));
     }
 
     fn enter_safe_op(&mut self) -> Result<(), String> {
-        self.safe_op = true;
-        self.layout = self.segments();
-        self.outputs_layout = self.output_segments();
-        Ok(())
+        self.objects.enter_safe_op()
     }
 
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
-        let mut at = 0;
-        let mut carried = [0; PORTS];
-        for &(port, len) in &self.outputs_layout {
-            self.ports[port].outputs[..len].copy_from_slice(&outputs[at..at + len]);
-            carried[port] = len;
-            at += len;
+        let mut carried: [&[u8]; PORTS as usize] = Default::default();
+        for pdo in self.objects.outputs() {
+            carried[usize::from(pdo.index - PORT_OUTPUT_PDO)] = &outputs[pdo.bytes()];
         }
         for (port, carried) in self.ports.iter_mut().zip(carried) {
-            if port.status != OPERATE {
-                continue;
-            }
-            if let Some(sensor) = &mut port.sensor {
+            if let (OPERATE, Some(sensor)) = (port.status, &mut port.sensor) {
                 let bytes = sensor.process_data_bytes();
-                sensor.exchange(period, &port.outputs[..carried], &mut port.process_data[..bytes]);
+                sensor.exchange(period, carried, &mut port.process_data[..bytes]);
             }
         }
-        let mut at = 0;
-        for segment in &self.layout {
-            match *segment {
-                Segment::Status => {
-                    for port in &self.ports {
-                        inputs[at] = port.status;
-                        at += 1;
-                    }
-                }
-                Segment::ProcessData { port, from, len } => {
-                    inputs[at..at + len].copy_from_slice(&self.ports[port].process_data[from..from + len]);
-                    at += len;
-                }
+        for pdo in self.objects.inputs() {
+            let image = &mut inputs[pdo.bytes()];
+            if pdo.index == STATUS_PDO {
+                image.iter_mut().zip(&self.ports).for_each(|(byte, port)| *byte = port.status);
+            } else {
+                let sent = &self.ports[usize::from(pdo.index - PORT_PDO)].process_data;
+                image.copy_from_slice(&sent[..image.len()]);
             }
         }
     }

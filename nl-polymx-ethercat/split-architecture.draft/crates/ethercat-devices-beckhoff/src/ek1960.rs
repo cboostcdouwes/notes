@@ -4,6 +4,7 @@
 //! commands, conditions) are the device interface's.
 
 use ethercat_port::{Reason, Value};
+use ethercat_realtime::coe::{self, INPUT_ASSIGNMENT, Mapped, OUTPUT_ASSIGNMENT, Place};
 use ethercat_realtime::{
     Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment, Startup,
     TargetSetup,
@@ -19,14 +20,10 @@ pub(crate) const BUS_NAME: &str = "EK1960-0000";
 ///
 /// Named from the logic's side, as the object dictionary does, which is the opposite of this
 /// server's: what the logic reads is what the server outputs.
-pub(crate) const STANDARD_OUTPUTS: u16 = 0xF788;
+const STANDARD_OUTPUTS: u16 = 0xF788;
 /// The bits the safety logic reports to this server, its "Standard Outputs", laid out as
 /// [`STANDARD_OUTPUTS`].
-pub(crate) const STANDARD_INPUTS: u16 = 0xF688;
-/// The RxPDOs (master to device) assigned to the output sync manager.
-pub(crate) const RX_PDO_ASSIGNMENT: u16 = 0x1C12;
-/// The TxPDOs (device to master) assigned to the input sync manager.
-pub(crate) const TX_PDO_ASSIGNMENT: u16 = 0x1C13;
+const STANDARD_INPUTS: u16 = 0xF688;
 
 /// The widest standard signal entry a direction can carry: a 64-bit input word, a 32-bit
 /// output word.
@@ -85,27 +82,18 @@ impl std::fmt::Display for EntryAddress {
     }
 }
 
-/// Where one object sits in a process image, in bits from the start of that image.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Field {
-    bit_offset: usize,
-    bits: usize,
-}
-
 /// Where the standard signals sit in the EK1960's process images, from this server's side.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct Layout {
-    inputs: Field,
-    outputs: Field,
+    inputs: Place,
+    outputs: Place,
 }
 
-/// One assigned PDO with its raw mapping entries.
-///
-/// An entry is `index << 16 | subindex << 8 | bit length`, as CoE stores it.
+/// One assigned PDO with its mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Pdo {
     index: u16,
-    mapping: Vec<u32>,
+    mapping: Vec<Mapped>,
 }
 
 /// One direction's PDOs, in assignment order. The image is their entries laid end to end in
@@ -117,35 +105,26 @@ type Pdos = Vec<Pdo>;
 struct Entry {
     index: u16,
     subindex: u8,
-    /// Bits from the start of this direction's image.
-    bit_offset: usize,
-    bits: usize,
-}
-
-impl Entry {
-    fn field(&self) -> Field {
-        Field { bit_offset: self.bit_offset, bits: self.bits }
-    }
+    place: Place,
 }
 
 /// Every object entry one direction carries, in image order, padding left out.
 fn entries(pdos: &[Pdo]) -> Vec<Entry> {
     let mut found = Vec::new();
     let mut bit_offset = 0;
-    for raw in pdos.iter().flat_map(|pdo| &pdo.mapping) {
-        let index = (raw >> 16) as u16;
-        let bits = (raw & 0xFF) as usize;
+    for Mapped { index, sub, bits } in pdos.iter().flat_map(|pdo| &pdo.mapping).copied() {
+        let place = Place { bit_offset, bits: bits.into() };
         if index != 0 {
-            found.push(Entry { index, subindex: (raw >> 8) as u8, bit_offset, bits });
+            found.push(Entry { index, subindex: sub, place });
         }
-        bit_offset += bits;
+        bit_offset += place.bits;
     }
     found
 }
 
 /// Bytes an image of `entries` occupies, as the sync manager rounds it up.
 fn image_bytes(entries: &[Entry]) -> usize {
-    entries.iter().map(|entry| entry.bit_offset + entry.bits).max().unwrap_or(0).div_ceil(8)
+    entries.iter().map(|entry| entry.place.bit_offset + entry.place.bits).max().unwrap_or(0).div_ceil(8)
 }
 
 /// Bits in a function block's state entry.
@@ -180,32 +159,32 @@ struct BlockSpec {
 
 /// Where each declared function block's state and diagnosis entries sit in the input image,
 /// refusing by the block's signal an entry that is not mapped at its width.
-fn resolve_blocks(inputs: &[Entry], blocks: &[BlockSpec]) -> Result<Vec<(Field, Field)>, String> {
+fn resolve_blocks(inputs: &[Entry], blocks: &[BlockSpec]) -> Result<Vec<(Place, Place)>, String> {
     blocks
         .iter()
         .map(|block| {
-            let field = |name: &str, address: EntryAddress, bits: usize| {
+            let place = |name: &str, address: EntryAddress, bits: usize| {
                 let entry = entry_of(inputs, address).map_err(|problem| format!("{}: {problem}", block.context))?;
-                if entry.bits != bits {
+                if entry.place.bits != bits {
                     return Err(format!(
                         "{}: its {name} entry {address} is {} bits, where a {name} is {bits}",
-                        block.context, entry.bits
+                        block.context, entry.place.bits
                     ));
                 }
-                Ok(entry.field())
+                Ok(entry.place)
             };
-            Ok((field("state", block.state, BLOCK_STATE_BITS)?, field("diag", block.diag, BLOCK_DIAG_BITS)?))
+            Ok((place("state", block.state, BLOCK_STATE_BITS)?, place("diag", block.diag, BLOCK_DIAG_BITS)?))
         })
         .collect()
 }
 
-/// The field `object`'s one packed entry occupies in the image `pdos` describe, or `None` if
+/// The place `object`'s one packed entry has in the image `pdos` describe, or `None` if
 /// the project does not map it.
 ///
 /// Found by index rather than by position, because the safety project decides what else the
 /// image carries (function block and device info data now, the local safe I/O once enabled),
 /// and each of those shifts everything after it.
-fn locate(pdos: &[Pdo], object: u16) -> Result<Option<Field>, String> {
+fn locate(pdos: &[Pdo], object: u16) -> Result<Option<Place>, String> {
     let mut signals = entries(pdos).into_iter().filter(|entry| entry.index == object);
     let Some(entry) = signals.next() else {
         return Ok(None);
@@ -213,37 +192,37 @@ fn locate(pdos: &[Pdo], object: u16) -> Result<Option<Field>, String> {
     if signals.next().is_some() {
         return Err(format!("{object:#06X} is mapped twice, so which copy carries the signals is ambiguous"));
     }
-    Ok(Some(entry.field()))
+    Ok(Some(entry.place))
 }
 
 /// Locate `object` and check its width against the count the configuration declares.
 ///
 /// An object that is not mapped carries no signals, so it matches a declared count of zero.
-fn declared_field(pdos: &[Pdo], object: u16, declared: usize, field_name: &str) -> Result<Field, String> {
-    let Some(field) = locate(pdos, object)? else {
+fn declared_place(pdos: &[Pdo], object: u16, declared: usize, field_name: &str) -> Result<Place, String> {
+    let Some(place) = locate(pdos, object)? else {
         if declared != 0 {
             return Err(format!(
                 "the safety project does not map {object:#06X}, but the configuration declares \
                  {field_name} = {declared}"
             ));
         }
-        return Ok(Field { bit_offset: 0, bits: 0 });
+        return Ok(Place::default());
     };
-    if field.bits != declared {
+    if place.bits != declared {
         return Err(format!(
             "the safety project maps {} bits of {object:#06X}, but the configuration declares \
              {field_name} = {declared}",
-            field.bits
+            place.bits
         ));
     }
-    Ok(field)
+    Ok(place)
 }
 
 /// The standard signals' layout, checked against the counts the configuration declares.
 fn layout(rx: &[Pdo], tx: &[Pdo], inputs: usize, outputs: usize) -> Result<Layout, String> {
     Ok(Layout {
-        inputs: declared_field(tx, STANDARD_INPUTS, inputs, "inputs")?,
-        outputs: declared_field(rx, STANDARD_OUTPUTS, outputs, "outputs")?,
+        inputs: declared_place(tx, STANDARD_INPUTS, inputs, "inputs")?,
+        outputs: declared_place(rx, STANDARD_OUTPUTS, outputs, "outputs")?,
     })
 }
 
@@ -254,51 +233,18 @@ fn mapping_lines(direction: &str, pdos: &[Pdo]) -> Vec<String> {
     let mut bit_offset = 0;
     for pdo in pdos {
         lines.push(format!("{direction} PDO {:#06X}:00 = {}", pdo.index, pdo.mapping.len()));
-        for (subindex, raw) in (1..).zip(&pdo.mapping) {
-            let bits = (raw & 0xFF) as usize;
-            let content = match (raw >> 16) as u16 {
+        for (subindex, entry) in (1..).zip(&pdo.mapping) {
+            let Mapped { index, sub, bits } = *entry;
+            let content = match index {
                 0 => format!("padding, {bits} bits"),
-                index => format!("{index:#06X}:{:02X}, {bits} bits at {direction} bit {bit_offset}", (raw >> 8) as u8),
+                _ => format!("{index:#06X}:{sub:02X}, {bits} bits at {direction} bit {bit_offset}"),
             };
+            let raw = u32::from(*entry);
             lines.push(format!("{direction} PDO {:#06X}:{subindex:02X} = {raw:#010X} ({content})", pdo.index));
-            bit_offset += bits;
+            bit_offset += usize::from(bits);
         }
     }
     lines
-}
-
-/// The bits of `field` in `image`, bit N of the result being the field's bit N. A field wider
-/// than 64 bits keeps only its low 64.
-fn read_bits(image: &[u8], field: Field) -> u64 {
-    let mut value = 0_u64;
-    for bit in 0..field.bits.min(u64::BITS as usize) {
-        let at = field.bit_offset + bit;
-        if image[at / 8] & (1 << (at % 8)) != 0 {
-            value |= 1 << bit;
-        }
-    }
-    value
-}
-
-/// Write `value` into the bits of `field` in `image`, leaving every other bit as it was.
-fn write_bits(image: &mut [u8], field: Field, value: u32) {
-    for bit in 0..field.bits {
-        let at = field.bit_offset + bit;
-        let mask = 1 << (at % 8);
-        if value & (1 << bit) != 0 {
-            image[at / 8] |= mask;
-        } else {
-            image[at / 8] &= !mask;
-        }
-    }
-}
-
-/// One SDO value of `N` bytes, little endian as CoE stores it.
-fn sdo_value<const N: usize>(bus: &mut dyn Startup, index: u16, subindex: u8) -> Result<[u8; N], String> {
-    let data =
-        bus.sdo_read(index, subindex).map_err(|error| format!("reading {index:#06X}:{subindex:02X}: {error}"))?;
-    <[u8; N]>::try_from(data.as_slice())
-        .map_err(|_| format!("reading {index:#06X}:{subindex:02X}: {} bytes where {N} belong", data.len()))
 }
 
 /// Read every PDO assigned at `assignment` (0x1C12 or 0x1C13), with its mapping entries.
@@ -306,18 +252,13 @@ fn sdo_value<const N: usize>(bus: &mut dyn Startup, index: u16, subindex: u8) ->
 /// Reads only: the manual warns that changing CoE objects on this device can put it in a
 /// permanent Fail-Stop, so the layout the safety project left is taken as it is.
 fn read_pdos(bus: &mut dyn Startup, assignment: u16) -> Result<Pdos, String> {
-    let [count] = sdo_value::<1>(bus, assignment, 0)?;
-    let mut pdos = Vec::new();
-    for slot in 1..=count {
-        let pdo = u16::from_le_bytes(sdo_value(bus, assignment, slot)?);
-        let [entries] = sdo_value::<1>(bus, pdo, 0)?;
-        let mut mapping = Vec::new();
-        for entry in 1..=entries {
-            mapping.push(u32::from_le_bytes(sdo_value(bus, pdo, entry)?));
-        }
-        pdos.push(Pdo { index: pdo, mapping });
-    }
-    Ok(pdos)
+    let count: u8 = coe::read(bus, assignment, 0)?;
+    let pdos = (1..=count).map(|slot| {
+        let index = coe::read(bus, assignment, slot)?;
+        let mapping = coe::read_list::<u32>(bus, index)?;
+        Ok(Pdo { index, mapping: mapping.into_iter().map(Mapped::from).collect() })
+    });
+    pdos.collect()
 }
 
 /// The controller's configuration: what 0.0.5's `[[subdevice]]` entry carried.
@@ -575,7 +516,7 @@ struct Ek1960 {
     /// Read from the device at [`Moment::PreOp`], before any period runs.
     layout: Layout,
     /// Where each block's info entries sit in the input image, resolved at [`Moment::PreOp`].
-    block_fields: Vec<(Field, Field)>,
+    block_fields: Vec<(Place, Place)>,
     /// Bytes `(inputs, outputs)` the mapped entries cover.
     mapped: (usize, usize),
     /// Bytes `(inputs, outputs)` the ring granted at [`Moment::BeforeSafeOp`], at least
@@ -648,8 +589,8 @@ impl Device for Ek1960 {
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {
         match moment {
             Moment::PreOp => {
-                let rx = read_pdos(bus, RX_PDO_ASSIGNMENT)?;
-                let tx = read_pdos(bus, TX_PDO_ASSIGNMENT)?;
+                let rx = read_pdos(bus, OUTPUT_ASSIGNMENT)?;
+                let tx = read_pdos(bus, INPUT_ASSIGNMENT)?;
                 self.adopt(&rx, &tx, bus)
             }
             Moment::BeforeSafeOp => {
@@ -672,17 +613,17 @@ impl Device for Ek1960 {
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo) {
         debug_assert_eq!(inputs.len(), self.sizes.0);
         // Whole: bind and startup hold the standard inputs to at most 64 bits.
-        let levels = read_bits(inputs, self.layout.inputs);
+        let levels = self.layout.inputs.get(inputs);
         let fell = self.trigger_fell(levels, io);
         for (target, wired) in self.wired.iter().enumerate() {
             let target = target as Local;
             let number = |block: usize, info: Info| {
                 let (state, diag) = self.block_fields[block];
-                let field = match info {
+                let place = match info {
                     Info::State => state,
                     Info::Diagnosis => diag,
                 };
-                let read = i64::try_from(read_bits(inputs, field));
+                let read = i64::try_from(place.get(inputs));
                 Value::Integer(read.expect("a state and a diagnosis have fewer bits than an `i64`"))
             };
             match *wired {
@@ -718,7 +659,7 @@ impl Device for Ek1960 {
 
     fn encode(&mut self, outputs: &mut [u8]) {
         debug_assert_eq!(outputs.len(), self.sizes.1);
-        write_bits(outputs, self.layout.outputs, self.output_levels);
+        self.layout.outputs.put(outputs, self.output_levels.into());
     }
 }
 
@@ -733,7 +674,7 @@ mod tests {
     }
 
     fn pdo(index: u16, mapping: Vec<u32>) -> Pdo {
-        Pdo { index, mapping }
+        Pdo { index, mapping: mapping.into_iter().map(Mapped::from).collect() }
     }
 
     fn at(index: u16, subindex: u8) -> EntryAddress {
@@ -781,8 +722,8 @@ mod tests {
     #[test]
     fn the_rigs_standard_signals_are_its_two_packed_entries() {
         let layout = layout(&rig_rx(), &rig_tx(), 32, 8).unwrap();
-        assert_eq!(layout.inputs, Field { bit_offset: 0, bits: 32 });
-        assert_eq!(layout.outputs, Field { bit_offset: 0, bits: 8 });
+        assert_eq!(layout.inputs, Place { bit_offset: 0, bits: 32 });
+        assert_eq!(layout.outputs, Place { bit_offset: 0, bits: 8 });
     }
 
     /// The rig's input mapping with safety program v5, as its start-up log listed it on
@@ -865,15 +806,6 @@ mod tests {
         tx.push(pdo(0x1BFE, vec![0xF688_0020]));
         let problem = layout(&rig_rx(), &tx, 32, 8).unwrap_err();
         assert!(problem.contains("0xF688 is mapped twice"), "{problem}");
-    }
-
-    #[test]
-    fn a_field_with_no_bits_reads_as_nothing_and_writes_nothing() {
-        let field = Field { bit_offset: 0, bits: 0 };
-        let mut image = [0xA5_u8];
-        write_bits(&mut image, field, u32::MAX);
-        assert_eq!(image, [0xA5]);
-        assert_eq!(read_bits(&image, field), 0);
     }
 
     #[test]

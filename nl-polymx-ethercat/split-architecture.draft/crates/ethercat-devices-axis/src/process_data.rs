@@ -3,8 +3,8 @@
 //! give the image its size, and say where each value is.
 
 use crate::axis::{Reported, Sent};
-use crate::objects::write;
 use ethercat_realtime::Startup;
+use ethercat_realtime::coe::{self, INPUT_ASSIGNMENT, Mapped, OUTPUT_ASSIGNMENT};
 use tracing::Level;
 
 /// An object at the first axis's index, and its width in bits.
@@ -77,37 +77,40 @@ impl ProcessData {
     /// entries are left out where the drive refuses them.
     pub fn map(&mut self, bus: &mut dyn Startup, axes: usize, optional: usize) -> Result<(), String> {
         let needed = self.reported.len() - optional;
-        for axis in 0..axes as u16 {
-            map_pdo(bus, 0x1600, axis, &self.received, self.received.len())?;
-            let taken = map_pdo(bus, 0x1A00, axis, &self.reported, needed)?;
+        let axes = 0..axes as u16;
+        let pdo = |first: u16, axis: u16| first + axis * AXIS_PDO;
+        for axis in axes.clone() {
+            coe::write_list(bus, pdo(0x1600, axis), &mapping(&self.received, axis))?;
+            let taken = map_what_it_takes(bus, pdo(0x1A00, axis), &mapping(&self.reported, axis), needed)?;
             self.reported.truncate(taken);
         }
-        for (assign, first) in [(0x1C12, 0x1600), (0x1C13, 0x1A00)] {
-            write(bus, assign, 0, 0u8)?;
-            for axis in 0..axes as u16 {
-                write(bus, assign, axis as u8 + 1, first + axis * AXIS_PDO)?;
-            }
-            write(bus, assign, 0, axes as u8)?;
+        for (assignment, first) in [(OUTPUT_ASSIGNMENT, 0x1600), (INPUT_ASSIGNMENT, 0x1A00)] {
+            let assigned: Vec<u16> = axes.clone().map(|axis| pdo(first, axis)).collect();
+            coe::write_list(bus, assignment, &assigned)?;
         }
         Ok(())
     }
 }
 
-/// Maps `entries` into an axis's PDO, and how many the drive took. The count goes to 0 first,
-/// because a mapping takes entries only while it counts none, and is raised only over entries the
-/// drive took.
-fn map_pdo(bus: &mut dyn Startup, first: u16, axis: u16, entries: &[Entry], needed: usize) -> Result<usize, String> {
-    let pdo = first + axis * AXIS_PDO;
-    write(bus, pdo, 0, 0u8)?;
+/// The entries as the mapping of an axis's PDO holds them.
+fn mapping(entries: &[Entry], axis: u16) -> Vec<u32> {
+    let mapped = |(object, bits): &Entry| Mapped { index: object + axis * AXIS_OBJECTS, sub: 0, bits: *bits }.into();
+    entries.iter().map(mapped).collect()
+}
+
+/// Writes a PDO's mapping as [`coe::write_list`] does, but goes without the entries from `needed`
+/// on that the drive refuses. How many it took.
+fn map_what_it_takes(bus: &mut dyn Startup, pdo: u16, mapping: &[u32], needed: usize) -> Result<usize, String> {
+    coe::write(bus, pdo, 0, 0u8)?;
     let mut taken = 0;
-    for (object, bits) in entries {
-        let entry = u32::from(object + axis * AXIS_OBJECTS) << 16 | u32::from(*bits);
-        match write(bus, pdo, taken as u8 + 1, entry) {
+    for entry in mapping {
+        match coe::write(bus, pdo, taken as u8 + 1, *entry) {
             Ok(()) => taken += 1,
             Err(error) if taken >= needed => {
+                let object = Mapped::from(*entry).index;
                 bus.log(
                     Level::WARN,
-                    format_args!("{error}; the drive runs without what it reports in {object:#06x} and after it"),
+                    format_args!("{error}; the drive runs without what it reports in {object:#06X} and after it"),
                 );
                 break;
             }
@@ -115,11 +118,11 @@ fn map_pdo(bus: &mut dyn Startup, first: u16, axis: u16, entries: &[Entry], need
         }
     }
     loop {
-        match write(bus, pdo, 0, taken as u8) {
+        match coe::write(bus, pdo, 0, taken as u8) {
             Ok(()) => return Ok(taken),
             Err(error) if taken > needed => {
                 bus.log(Level::WARN, format_args!("{error}; mapping one entry fewer"));
-                let _ = write(bus, pdo, taken as u8, 0u32);
+                let _ = coe::write(bus, pdo, taken as u8, 0u32);
                 taken -= 1;
             }
             Err(error) => return Err(error),

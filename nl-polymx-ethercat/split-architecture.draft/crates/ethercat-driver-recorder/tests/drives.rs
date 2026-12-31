@@ -7,7 +7,7 @@ use ethercat_machine_file::{Families, Machine};
 use ethercat_port::axis_part::MOVE_SPEED;
 use ethercat_port::{AxisCommand, AxisState, Outcome, Value};
 use ethercat_testkit::{CountingAllocator, Rig};
-use polymx_machine::{CONFIG_OF_0_0_5, LIGHTS, PERIOD_US, SLED, families, function_block_types, translate};
+use polymx_machine::{LIGHTS, MACHINE_FILE, SLED, families, function_block_types};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -18,10 +18,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 /// The machine's file without its function blocks: they refuse moves until a client is there
 /// and the flipper is up.
 fn machine_file() -> String {
-    let read = |name: &str| std::fs::read_to_string(format!("{CONFIG_OF_0_0_5}/{name}")).unwrap();
-    let files = ["machine.toml", "axis.toml", "light-lift.toml"].map(read);
-    let translated = translate(&files[0], &files[1], &files[2], PERIOD_US).unwrap();
-    let mut file: toml::Table = translated.machine.parse().unwrap();
+    let mut file: toml::Table = std::fs::read_to_string(MACHINE_FILE).unwrap().parse().unwrap();
     file.remove("function");
     file.to_string()
 }
@@ -191,14 +188,8 @@ fn the_drives_behave_with_a_recording_as_without() {
 #[test]
 fn a_killed_recording_server_leaves_a_recording_that_can_be_replayed() {
     let directory = directory("server");
-    let translated = {
-        let read = |name: &str| std::fs::read_to_string(format!("{CONFIG_OF_0_0_5}/{name}")).unwrap();
-        translate(&read("machine.toml"), &read("axis.toml"), &read("light-lift.toml"), PERIOD_US)
-    };
-    let machine = directory.join("machine.toml");
-    std::fs::write(&machine, translated.unwrap().machine).unwrap();
     let mut server = Command::new(env!("CARGO_BIN_EXE_polymx-server-recording"))
-        .arg(&machine)
+        .arg(MACHINE_FILE)
         .args(["--sim", "--address", "127.0.0.1:0", "--record-in"])
         .arg(&directory)
         .stdout(Stdio::piped())

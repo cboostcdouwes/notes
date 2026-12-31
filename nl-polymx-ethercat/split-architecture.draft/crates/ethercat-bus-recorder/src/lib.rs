@@ -74,7 +74,9 @@ impl Recording {
     /// Starts a recording in a new file in `directory`, named after the present time.
     pub fn start(directory: &Path) -> io::Result<Recording> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let file = File::create_new(directory.join(format!("ring-{now}.txt.gz")))?;
+        let path = directory.join(format!("ring-{now}.txt.gz"));
+        let file = File::create_new(&path)?;
+        tracing::info!("the ring is recorded in {}", path.display());
         let shared = Arc::new(Shared {
             waiting: Mutex::new(String::with_capacity(WAITING)),
             exchanges: AtomicU64::new(0),
@@ -222,24 +224,6 @@ impl<B: Bus> Bus for RecordedBus<B> {
         }
         declared.clone_into(&mut self.declared);
         found
-    }
-
-    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        let answer = self.bus.sdo_read(position, index, sub);
-        self.lines.call(position, format_args!("sdo-read {index:#06x}:{sub:02x}"), &answer);
-        answer
-    }
-
-    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
-        let answer = self.bus.sdo_write(position, index, sub, data);
-        self.lines.call(position, format_args!("sdo-write {index:#06x}:{sub:02x} {data:02x?}"), &answer);
-        answer
-    }
-
-    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError> {
-        let answer = self.bus.register_write(position, address, data);
-        self.lines.call(position, format_args!("register-write {address:#06x} {data:02x?}"), &answer);
-        answer
     }
 
     fn map_process_data(&mut self) -> Result<(), BusError> {

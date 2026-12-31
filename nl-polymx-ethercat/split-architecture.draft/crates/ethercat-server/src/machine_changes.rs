@@ -1,7 +1,8 @@
 //! A line in the log when a condition is raised or clears, an axis or another part of a device,
 //! such as a safety function block, goes to another state, an output of a device is switched,
-//! whoever caused it, or a function block or the cycle states something else than before. They are
-//! written beside the cycle, by a task that follows the machine as any client does: the cycle
+//! whoever caused it, or a function block or the cycle states something else than before; at `debug`
+//! also when an input changes. A line about a device stands in that device's span, by which
+//! `RUST_LOG` chooses. They are written beside the cycle, by a task that follows the machine as any client does: the cycle
 //! thread itself logs nothing.
 
 use crate::falling_behind::LOOKED_AT_EVERY;
@@ -19,6 +20,8 @@ enum LoggedAs {
     /// logic says of one of its function blocks.
     State,
     Output,
+    /// A level a device tells. Many change in normal work, so these are for whoever asks for them.
+    Input,
     /// A level clients only read and no device has, such as whether a fallback block hears its
     /// clients.
     StatedLevel,
@@ -33,6 +36,7 @@ impl LoggedAs {
             TargetKind::Axis => Some(LoggedAs::AxisState),
             TargetKind::Integer if is_state(target) => Some(LoggedAs::State),
             TargetKind::Boolean if target.writable && target.origin == Origin::Wired => Some(LoggedAs::Output),
+            TargetKind::Boolean if target.origin == Origin::Wired => Some(LoggedAs::Input),
             TargetKind::Boolean if !target.writable && target.origin == Origin::Virtual => Some(LoggedAs::StatedLevel),
             _ => None,
         }
@@ -110,7 +114,11 @@ impl MachineChanges {
         let Some(held_back) = followed.lines.line(now) else { return };
         let held_back = (held_back > 0).then_some(held_back);
         let of = &self.clients.description().targets[usize::from(target)];
-        let (target, position) = (of.name.as_str(), of.device);
+        let _device = of.device.map(|position| {
+            let device = self.clients.description().devices.get(usize::from(position));
+            tracing::error_span!("device", position, model = device.map(|device| device.name.as_str())).entered()
+        });
+        let target = of.name.as_str();
         // Only a state's code has one.
         let code = value.integer().ok().and_then(|code| u32::try_from(code).ok());
         let meaning = code.and_then(|code| of.meaning_of(code));
@@ -119,16 +127,20 @@ impl MachineChanges {
                 let fault = self.fault(of);
                 let fault_code = fault.map(|(code, _)| tracing::field::display(format!("{code:#X}")));
                 let fault = fault.and_then(|(_, meaning)| meaning);
-                tracing::warn!(target, ?value, position, period, held_back, fault_code, fault, "condition raised");
+                tracing::warn!(target, ?value, period, held_back, fault_code, fault, "condition raised");
                 return;
             }
             (LoggedAs::Condition, _) => "condition cleared",
             (LoggedAs::AxisState, _) => "axis changed state",
             (LoggedAs::State, _) => "state changed",
             (LoggedAs::Output, _) => "output switched",
+            (LoggedAs::Input, _) => {
+                tracing::debug!(target, ?value, period, held_back, "input changed");
+                return;
+            }
             (LoggedAs::StatedLevel, _) => "the server states",
         };
-        tracing::info!(target, ?value, meaning, position, period, held_back, "{change}");
+        tracing::info!(target, ?value, meaning, period, held_back, "{change}");
     }
 
     /// Of an axis's drive fault, the code the drive reports now and what it means.
@@ -357,22 +369,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn changes_of_an_axis_s_and_another_state_of_a_device_an_output_and_what_a_function_block_states_are_logged_and_no_others()
+    async fn a_change_of_an_input_is_logged_for_who_asks_for_it_and_one_of_a_level_a_client_writes_or_a_fault_code_never()
      {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
         let moving = Value::Axis(AxisState::Moving);
         let [fault, open] = [FAULT, DOOR_OPEN].map(|(code, _)| Value::Integer(code.into()));
-        cycle.step(&[(SWITCH, ON), (HEARTBEAT, ON), (FAULT_CODE, fault)]);
-        cycle.step(&[(AXIS, moving), (ALIVE, OFF), (DOOR, open), (VALVE, ON)]);
+        cycle.step(&[(HEARTBEAT, ON), (FAULT_CODE, fault)]);
+        cycle.step(&[(SWITCH, ON), (AXIS, moving), (ALIVE, OFF), (DOOR, open), (VALVE, ON)]);
         let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
-        let [axis, alive, door, valve] = [AXIS, ALIVE, DOOR, VALVE].map(|target| NAMES[usize::from(target)]);
+        let [switch, axis, alive, door, valve] =
+            [SWITCH, AXIS, ALIVE, DOOR, VALVE].map(|target| NAMES[usize::from(target)]);
         let open = format!("{open:?}");
-        let changes =
-            [(axis, "Axis(Moving)"), (alive, "Boolean(false)"), (door, open.as_str()), (valve, "Boolean(true)")];
-        assert_eq!(told(&lines), changes.map(|(target, value)| (target, Level::INFO, value)));
-        assert_eq!(lines[2].field("meaning"), Some(DOOR_OPEN.1));
+        let changes = [
+            (switch, Level::DEBUG, "Boolean(true)"),
+            (axis, Level::INFO, "Axis(Moving)"),
+            (alive, Level::INFO, "Boolean(false)"),
+            (door, Level::INFO, open.as_str()),
+            (valve, Level::INFO, "Boolean(true)"),
+        ];
+        assert_eq!(told(&lines), changes);
+        assert_eq!(lines[3].field("meaning"), Some(DOOR_OPEN.1));
     }
 
     #[tokio::test]

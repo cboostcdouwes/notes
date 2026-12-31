@@ -22,13 +22,14 @@ use ethercat_realtime::{
 use ethercat_testkit::log_lines::{LogLine, ReadLog};
 use ethercat_testkit::{ring, wait_until_in_control};
 use hyper_util::rt::TokioIo;
+use rstest::rstest;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::DuplexStream;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Endpoint, Server};
-use tonic::{Code, Request, Streaming};
+use tonic::{Code, Request, Response, Status, Streaming};
 use tracing::Level;
 
 type Client = MachineClient<tonic::transport::Channel>;
@@ -137,11 +138,18 @@ fn stop(cycle: CycleThread) {
     cycle.join();
 }
 
+/// A call of a client that states this version of the interface, or none.
+fn stating<T>(version: Option<&str>, message: T) -> Request<T> {
+    let mut request = Request::new(message);
+    if let Some(version) = version {
+        request.metadata_mut().insert(VERSION_KEY, version.parse().unwrap());
+    }
+    request
+}
+
 /// A call of a client written for this version of the interface.
 fn of_version<T>(version: &str, message: T) -> Request<T> {
-    let mut request = Request::new(message);
-    request.metadata_mut().insert(VERSION_KEY, version.parse().unwrap());
-    request
+    stating(Some(version), message)
 }
 
 /// A call of a client written for the server's own version.
@@ -534,6 +542,59 @@ async fn a_refused_call_that_is_repeated_does_not_fill_the_log_and_hides_no_othe
     stop(cycle);
 }
 
+/// Waits until the log has `count` lines with this field, and gives them.
+async fn lines_with(log: &ReadLog, field: &str, count: usize) -> Vec<LogLine> {
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        let lines: Vec<_> = log.lines().into_iter().filter(|line| line.field(field).is_some()).collect();
+        if lines.len() >= count {
+            return lines;
+        }
+        assert!(Instant::now() < until, "{lines:?}");
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+}
+
+#[tokio::test]
+async fn the_log_tells_who_follows_readings_and_why_they_end() {
+    let log = ReadLog::start();
+    let (mut client, cycle, _sim) = lamps().await;
+    client.follow(proto::FollowRequest { targets: names(&["Lamp9"]), at_most_every_ms: 0 }).await.unwrap_err();
+    assert_eq!(log.lines().last().map(|line| line.level), Some(Level::WARN));
+
+    let left = following(&mut client, &["Lamp0", "Lamp1"], 0).await;
+    assert_eq!(log.lines().last().and_then(|line| line.field("targets").map(str::to_owned)), Some("2".to_owned()));
+    drop(left);
+    lines_with(&log, "because", 1).await;
+    let _cut_off = following(&mut client, &["Lamp0"], 0).await;
+    stop(cycle);
+    let ends = lines_with(&log, "because", 2).await;
+    assert_ne!(ends[0].field("because"), ends[1].field("because"));
+}
+
+#[rstest]
+#[case::written(KEPT, Level::INFO, None)]
+#[case::refused_by_the_device(proto::ObjectRequest { index: 0x5FFF, ..KEPT }, Level::WARN, Some(()))]
+#[tokio::test]
+async fn a_write_to_a_device_is_logged_with_its_data_and_a_read_for_whoever_debugs(
+    #[case] object: proto::ObjectRequest,
+    #[case] level: Level,
+    #[case] problem: Option<()>,
+) {
+    let log = ReadLog::start();
+    let (mut client, cycle, _sim) = lights(for_debugging()).await;
+    client.write_object(current(write(&object, vec![0x40, 0x0A, 0, 0]))).await.unwrap();
+    client.read_object(object).await.unwrap();
+    let [written, read] = &lines_with(&log, "of", 2).await[..] else { panic!("{:?}", log.lines()) };
+    assert_eq!((written.level, written.field("written")), (level, Some("40 0a 00 00")));
+    assert_eq!(read.level, Level::DEBUG);
+    for line in [written, read] {
+        assert_eq!(line.field("problem").map(drop), problem);
+        assert_eq!(line.field("position"), Some(object.device.to_string().as_str()));
+    }
+    stop(cycle);
+}
+
 // -- readings --
 
 #[tokio::test]
@@ -802,38 +863,6 @@ async fn an_object_the_device_lacks_is_answered_with_the_devices_abort_code() {
     stop(cycle);
 }
 
-#[tokio::test]
-async fn an_object_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
-    let nowhere = proto::ObjectRequest { device: 7, ..KEPT };
-    let read = client.read_object(nowhere).await.unwrap().into_inner();
-    assert!(matches!(read.is, Some(proto::device_reply::Is::Failure(_))), "{read:?}");
-    stop(cycle);
-}
-
-#[tokio::test]
-async fn a_server_not_started_for_debugging_refuses_object_access_and_writes_nothing() {
-    let (mut client, cycle, sim) = lights(ServiceOptions::default()).await;
-    let at_the_start = sim.sdo_writes().len();
-    assert_eq!(client.read_object(KEPT).await.unwrap_err().code(), Code::PermissionDenied);
-    let written = client.write_object(current(write(&KEPT, vec![0; 4]))).await.unwrap_err();
-    assert_eq!(written.code(), Code::PermissionDenied);
-    assert_eq!(sim.sdo_writes().len(), at_the_start);
-    stop(cycle);
-}
-
-#[tokio::test]
-async fn an_object_write_without_a_compatible_version_fails_and_writes_nothing() {
-    let (mut client, cycle, sim) = lights(for_debugging()).await;
-    let at_the_start = sim.sdo_writes().len();
-    let without = client.write_object(write(&KEPT, vec![0; 4])).await.unwrap_err();
-    assert_eq!(without.code(), Code::FailedPrecondition);
-    let incompatible = client.write_object(of_version("999.0.0", write(&KEPT, vec![0; 4]))).await.unwrap_err();
-    assert_eq!(incompatible.code(), Code::FailedPrecondition);
-    assert_eq!(sim.sdo_writes().len(), at_the_start);
-    stop(cycle);
-}
-
 // -- registers --
 
 /// A register beside the EEPROM interface, on the lights' drive.
@@ -871,35 +900,68 @@ async fn a_register_write_that_reaches_the_eeprom_interface_is_answered_as_a_fai
     stop(cycle);
 }
 
-#[tokio::test]
-async fn a_register_of_a_device_the_ring_lacks_is_answered_as_a_failure() {
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
-    let nowhere = proto::RegisterRequest { device: 7, ..beside_the_eeprom(2) };
-    let read = client.read_register(nowhere).await.unwrap().into_inner();
-    assert!(matches!(read.is, Some(proto::device_reply::Is::Failure(_))), "{read:?}");
-    stop(cycle);
+// -- who may read and write a device outside the cycle --
+
+/// What a call that reads or writes a device came to.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum CameTo {
+    Done,
+    Aborted,
+    Failed,
+    Refused(Code),
 }
 
-#[tokio::test]
-async fn a_server_not_started_for_debugging_refuses_register_access() {
-    let (mut client, cycle, _sim) = lights(ServiceOptions::default()).await;
-    let register = beside_the_eeprom(2);
-    assert_eq!(client.read_register(register).await.unwrap_err().code(), Code::PermissionDenied);
-    let written = client.write_register(current(written_to(&register, vec![1; 2]))).await.unwrap_err();
-    assert_eq!(written.code(), Code::PermissionDenied);
-    stop(cycle);
-}
-
-#[tokio::test]
-async fn a_register_write_without_a_compatible_version_fails_and_writes_nothing() {
+fn came_to(answered: Result<Response<proto::DeviceReply>, Status>) -> CameTo {
     use proto::device_reply::Is;
-    let (mut client, cycle, _sim) = lights(for_debugging()).await;
-    let register = beside_the_eeprom(2);
-    let without = client.write_register(written_to(&register, vec![1; 2])).await.unwrap_err();
-    assert_eq!(without.code(), Code::FailedPrecondition);
-    let incompatible =
-        client.write_register(of_version("999.0.0", written_to(&register, vec![1; 2]))).await.unwrap_err();
-    assert_eq!(incompatible.code(), Code::FailedPrecondition);
-    assert_eq!(client.read_register(register).await.unwrap().into_inner().is, Some(Is::Data(vec![0; 2])));
+    match answered.map(|reply| reply.into_inner().is.expect("a reply")) {
+        Ok(Is::Data(_)) => CameTo::Done,
+        Ok(Is::Abort(_)) => CameTo::Aborted,
+        Ok(Is::Failure(_)) => CameTo::Failed,
+        Err(status) => CameTo::Refused(status.code()),
+    }
+}
+
+/// A device that is not in the ring of the lights.
+const NO_DEVICE: u32 = 7;
+
+/// An object and a register are read and written under the same rules. A call that is not to
+/// write leaves both as they were. A ring position has 16 bits: `1 << 16` is not taken for 0.
+#[rstest]
+#[rustfmt::skip]
+//                                a debugging server, the client's version,      the device,   a read comes to,                         and a write
+#[case::not_started_for_debugging(false,              Some(version::current()),  LIGHTS_DRIVE, CameTo::Refused(Code::PermissionDenied), CameTo::Refused(Code::PermissionDenied))]
+#[case::no_version(               true,               None,                      LIGHTS_DRIVE, CameTo::Done,                            CameTo::Refused(Code::FailedPrecondition))]
+#[case::another_version(          true,               Some("999.0.0"),           LIGHTS_DRIVE, CameTo::Done,                            CameTo::Refused(Code::FailedPrecondition))]
+#[case::device_not_there(         true,               Some(version::current()),  NO_DEVICE,    CameTo::Failed,                          CameTo::Failed)]
+#[case::no_device_number(         true,               Some(version::current()),  1 << 16,      CameTo::Refused(Code::InvalidArgument),  CameTo::Refused(Code::InvalidArgument))]
+#[tokio::test]
+async fn a_device_is_read_and_written_only_by_whom_the_server_lets(
+    #[case] debugging: bool,
+    #[case] version: Option<&str>,
+    #[case] device: u32,
+    #[case] read: CameTo,
+    #[case] written: CameTo,
+) {
+    let (clients, cycle, _sim) = lights_machine();
+    let asked = Served::new(clients.clone(), ServiceOptions::default().object_access(debugging));
+    let mut client = asked.connect(None).await;
+    // The same machine, behind a server that shows what its device holds.
+    let mut looking = Served::new(clients, for_debugging()).connect(None).await;
+    let mut held = async || {
+        let object = looking.read_object(KEPT).await.unwrap().into_inner();
+        (object, looking.read_register(beside_the_eeprom(2)).await.unwrap().into_inner())
+    };
+    let before = held().await;
+
+    let object = proto::ObjectRequest { device, ..KEPT };
+    let register = proto::RegisterRequest { device, ..beside_the_eeprom(2) };
+    assert_eq!(came_to(client.read_object(stating(version, object)).await), read, "an object");
+    assert_eq!(came_to(client.read_register(stating(version, register)).await), read, "a register");
+    let object = write(&object, vec![1; 4]);
+    assert_eq!(came_to(client.write_object(stating(version, object)).await), written, "an object");
+    let register = written_to(&register, vec![1; 2]);
+    assert_eq!(came_to(client.write_register(stating(version, register)).await), written, "a register");
+
+    assert_eq!(held().await, before);
     stop(cycle);
 }

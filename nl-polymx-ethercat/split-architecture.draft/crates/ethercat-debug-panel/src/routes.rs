@@ -1,29 +1,30 @@
-//! What the program serves: the page's files, and the page's JSON interface to the machine.
+//! What the program serves: the page's files, the calls of the machine's gRPC interface as JSON,
+//! and what is the panel's own.
 //!
 //! | Request | Answer |
 //! |---|---|
 //! | `GET /` and the page's files | The page. It fetches nothing from anywhere else. |
-//! | `GET /api/description` | The machine's description, whether this program may command, the page's views in their order, and what the drawing names that the machine lacks. |
-//! | `GET /api/readings` | Server-sent events, for so many pages of one `browser` at a time: `page` (the page's number and the machine's boot id), `readings` (what changed), `fresh` (every reading with its freshness, at an interval), `standing_in` (a toggled level's commands start or stop being applied, or the toggling ended), `ended` (the machine's server ended the stream). |
-//! | `POST /api/commands` | One group of commands; answered at its outcome. |
-//! | `POST /api/stand_in` | Toggle a level at an interval for a page, or stop. |
-//! | `POST /api/here` | A page says that it is there: what toggles for it goes on. |
-//! | `POST /api/rate` | How often a page takes a target's reading, from now on. |
-//! | `POST /api/object/read`, `/api/object/write` | An object of a device's dictionary. |
-//! | `GET /api/schematic` | The machine's drawing, where the program was given one. |
+//! | `GET /panel.json` | What the page is told by this program and not by the machine: [`about`]. |
+//! | `GET /schematic.svg` | The machine's drawing, where the program was given one. |
+//! | `POST /api/<Call>` | That call of `machine.proto`, its message and its reply as JSON. A stream is answered with a line of JSON for each reply; where it ends with an error, the last line is `{"error": …}`. `Follow?page=<number>&browser=<number>` is a page's stream of readings: the page is open for as long as it holds one, and one `browser` has only so many. |
+//! | `POST /page/stand_in` | Toggle a level at an interval for a page that is open, or stop: [`StandIn`]. |
+//! | `POST /page/here` | A page says that it is there, so what toggles for it goes on; answered with how each of its levels fares. |
+//!
+//! What is not carried out is answered with an HTTP error and `{"code": …, "message": …}`, a gRPC
+//! status: 502 for the machine's server's own, or for one that does not answer.
 
-use crate::json::{self, RequestedCommand};
 use crate::machine::Machine;
-use crate::pages::{NoSuchPage, Opened, Pages, STREAMS_OF_A_BROWSER, Told, TooManyOfABrowser};
+use crate::pages::{NoSuchPage, PAGES_OF_A_BROWSER, Pages, TooManyOfABrowser};
 use crate::schematic::Schematic;
-use axum::extract::{Query, Request, State};
+use axum::body::Body;
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{MethodRouter, get, post};
 use axum::{Json, Router};
-use ethercat_grpc::proto::{ObjectRequest, ObjectWrite};
+use ethercat_grpc::version;
+use ethercat_port::{axis_condition, axis_part, bus_target};
 use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,13 +32,12 @@ use std::convert::Infallible;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc;
-use tokio_stream::wrappers::ReceiverStream;
+use tonic::Status;
 
-const PAGE: &str = include_str!("../page/index.html");
-const STYLE: &str = include_str!("../page/panel.css");
-const SCRIPT: &str = include_str!("../page/panel.js");
-const DRAWING_STYLE: &str = include_str!("../page/schematic.css");
+const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml; charset=utf-8";
 
 /// What the browser may load and run for the page: its own files, and nothing written into
 /// the page. A drawing or a name from a machine can then not run as script. No other page may
@@ -46,18 +46,18 @@ const CONTENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src '
                               img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; \
                               frame-ancestors 'none'";
 
-/// The most readings one event carries; what is ready beyond it goes in the next.
-const READINGS_PER_EVENT: usize = 512;
+/// The most replies of a stream that are sent in one piece; what is ready beyond it goes in the next.
+const REPLIES_AT_ONCE: usize = 512;
 
 /// What a machine's panel is started with.
 #[derive(Debug, Clone)]
 pub struct PanelOptions {
-    /// The least time between two readings of one target that a page is sent, until the page
-    /// asks for another.
+    /// The least time between two readings of one target that a page starts with.
     pub at_most_every: Duration,
-    /// How often a page gets every reading with its freshness. The stream of changes does not
-    /// say when a reading stops being fresh.
-    pub freshness_every: Duration,
+    /// How long a level goes on toggling for a page that does not say it is there. A page says it
+    /// every second; a wireless connection that is gone for a few seconds takes up to twice as
+    /// long to carry anything again.
+    pub there_within: Duration,
     /// The names a browser may reach the panel by, beside `localhost` and any IP address.
     pub host_names: Vec<String>,
     /// The machine's drawing.
@@ -68,43 +68,39 @@ impl Default for PanelOptions {
     fn default() -> Self {
         PanelOptions {
             at_most_every: Duration::from_millis(20),
-            freshness_every: Duration::from_secs(1),
+            there_within: Duration::from_secs(10),
             host_names: Vec::new(),
             schematic: None,
         }
     }
 }
 
-/// How many freshness events in a row a page may miss before it is no longer there. A wireless
-/// connection that is gone for a few seconds takes up to twice as long to carry anything again.
-const THERE_FOR_EVENTS: u32 = 10;
-
+#[derive(Clone)]
 struct Panel {
     machine: Machine,
-    options: PanelOptions,
-    pages: Pages,
+    pages: Arc<Pages>,
 }
 
 /// The panel of the machine `machine`, to serve on any address.
 pub fn panel(machine: Machine, options: PanelOptions) -> Router {
-    let host_names: Arc<[String]> = options.host_names.clone().into();
-    let pages = Pages::new(THERE_FOR_EVENTS * options.freshness_every);
-    let panel = Panel { machine, options, pages };
-    Router::new()
-        .route("/", get(page))
-        .route("/panel.css", get(|| async { file("text/css; charset=utf-8", STYLE) }))
-        .route("/panel.js", get(|| async { file("text/javascript; charset=utf-8", SCRIPT) }))
-        .route("/schematic.css", get(|| async { file("text/css; charset=utf-8", DRAWING_STYLE) }))
-        .route("/api/description", get(description))
-        .route("/api/readings", get(readings))
-        .route("/api/commands", post(commands))
-        .route("/api/stand_in", post(stand_in))
-        .route("/api/here", post(here))
-        .route("/api/rate", post(rate))
-        .route("/api/object/read", post(read_object))
-        .route("/api/object/write", post(write_object))
-        .route("/api/schematic", get(schematic))
-        .with_state(Arc::new(panel))
+    let about = about(&machine, &options);
+    let mut routes = Router::new()
+        .route("/", file(HTML, include_str!("../page/index.html")))
+        .route("/panel.css", file(CSS, include_str!("../page/panel.css")))
+        .route("/panel.js", file(JAVASCRIPT, include_str!("../page/panel.js")))
+        .route("/messages.mjs", file(JAVASCRIPT, include_str!("../page/messages.mjs")))
+        .route("/numbers.mjs", file(JAVASCRIPT, include_str!("../page/numbers.mjs")))
+        .route("/schematic.css", file(CSS, include_str!("../page/schematic.css")))
+        .route("/panel.json", get(|| async { Json(about) }))
+        .route("/api/:call", post(call))
+        .route("/page/stand_in", post(stand_in))
+        .route("/page/here", post(here));
+    if let Some(schematic) = options.schematic {
+        routes = routes.route("/schematic.svg", file(SVG, schematic.svg()));
+    }
+    let host_names: Arc<[String]> = options.host_names.into();
+    routes
+        .with_state(Panel { machine, pages: Arc::new(Pages::new(options.there_within)) })
         .layer(middleware::from_fn_with_state(host_names, asked_of_this_program))
 }
 
@@ -127,169 +123,121 @@ async fn asked_of_this_program(State(host_names): State<Arc<[String]>>, request:
         true => next.run(request).await,
         false => {
             let why = "the panel is not served under this name; start it with --host-name to add one";
-            (StatusCode::MISDIRECTED_REQUEST, Json(json!({ "outcome": "failed", "why": why }))).into_response()
+            (StatusCode::MISDIRECTED_REQUEST, why).into_response()
         }
     }
 }
 
-fn file(kind: &'static str, text: &'static str) -> Response {
-    ([(header::CONTENT_TYPE, HeaderValue::from_static(kind))], text).into_response()
-}
-
-async fn page() -> Response {
+fn file(kind: &'static str, text: &str) -> MethodRouter<Panel> {
+    let text: Arc<str> = text.into();
     let headers = [
-        (header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8")),
+        (header::CONTENT_TYPE, HeaderValue::from_static(kind)),
         (header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CONTENT_POLICY)),
     ];
-    (headers, PAGE).into_response()
+    get(move || async move { (headers, text.to_string()) })
 }
 
-async fn schematic(State(panel): State<Arc<Panel>>) -> Response {
-    match &panel.options.schematic {
-        Some(schematic) => {
-            let kind = HeaderValue::from_static("image/svg+xml; charset=utf-8");
-            ([(header::CONTENT_TYPE, kind)], schematic.svg().to_owned()).into_response()
-        }
-        None => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-/// A call that did not reach the machine's server, or that it did not carry out.
-fn unanswered(status: &tonic::Status) -> Response {
-    (StatusCode::BAD_GATEWAY, Json(json::failed(status))).into_response()
-}
-
-async fn description(State(panel): State<Arc<Panel>>) -> Response {
-    let described = match panel.machine.describe().await {
-        Ok(described) => described,
-        Err(status) => return unanswered(&status),
-    };
-    // A server that does not answer the question is one this program does not command.
-    let welcome = panel.machine.welcome().await.unwrap_or_default();
-    let described_targets: Vec<String> = described.targets.iter().map(|target| target.name.clone()).collect();
-    let views = json::views(panel.options.schematic.is_some(), described.object_access);
-    let mut described = json::description(&described, &welcome, &panel.machine);
-    described["views"] = json!(views);
-    // What the drawing names and the machine does not have, for the page to say so.
-    let lacking: Vec<&String> = match &panel.options.schematic {
-        Some(schematic) => {
-            let has = |name: &String| described_targets.iter().any(|target| target == name);
-            schematic.targets().iter().filter(|name| !has(name)).collect()
-        }
-        None => Vec::new(),
-    };
-    described["schematic_lacks"] = json!(lacking);
-    described["at_most_every_ms"] = json!(panel.options.at_most_every.as_millis() as u64);
-    described["at_most_every_ms_highest"] = json!(panel.options.freshness_every.as_millis() as u64);
-    Json(described).into_response()
-}
-
-fn event(name: &str, data: Value) -> Event {
-    Event::default().event(name).data(data.to_string())
-}
-
-fn standing_in(told: &Told) -> Value {
+/// What the page is told by this program: where the machine's server is, the version of the
+/// interface it calls it with, the rate a page starts at, whether there is a drawing, and the names
+/// every machine's targets go by, from the crate that defines them.
+fn about(machine: &Machine, options: &PanelOptions) -> Value {
     json!({
-        "target": told.target,
-        "every_ms": told.every.as_millis() as u64,
-        "applied": told.applied,
-        "ended": told.silent_for.is_some(),
-        "silent_ms": told.silent_for.map(|silent| silent.as_millis() as u64),
+        "server": machine.address(),
+        "panel_version": version::current(),
+        "at_most_every_ms": options.at_most_every.as_millis() as u64,
+        "schematic": options.schematic.is_some(),
+        "names": {
+            "axis_part": {
+                "position": axis_part::POSITION,
+                "speed": axis_part::SPEED,
+                "torque": axis_part::TORQUE,
+                "move_end": axis_part::MOVE_END,
+                "held": axis_part::HELD,
+                "fault_code": axis_part::FAULT_CODE,
+                "safe_torque_off": axis_part::SAFE_TORQUE_OFF,
+                "move_speed": axis_part::MOVE_SPEED,
+                "move_acceleration": axis_part::MOVE_ACCELERATION,
+            },
+            "axis_condition": {
+                "drive_fault": axis_condition::DRIVE_FAULT,
+            },
+            "bus": {
+                "control_loss": bus_target::CONTROL_LOSS,
+                "cycle_longest": bus_target::CYCLE_LONGEST,
+                "prefix": bus_prefix(),
+            },
+        },
     })
 }
 
-/// One page's stream, until the page leaves or the machine's server ends it.
-async fn stream(panel: Arc<Panel>, browser: Option<u64>, to_page: mpsc::Sender<Event>) {
-    let ended = |why: Value| event("ended", why);
-    let opened = panel.pages.open(browser, panel.options.at_most_every);
-    let Opened { number, mut tells, mut at_most_every } = match opened {
-        Ok(opened) => opened,
-        Err(TooManyOfABrowser) => {
-            let why = format!("this browser shows {STREAMS_OF_A_BROWSER} other pages of the panel; close one of them");
-            let _ = to_page.send(ended(json!({ "outcome": "failed", "why": why }))).await;
-            return;
-        }
-    };
-    let result: Result<(), Event> = async {
-        let sent = |event: Event| {
-            let to_page = to_page.clone();
-            async move { to_page.send(event).await.map_err(|_| ended(json!({ "why": "the page left" }))) }
-        };
-        let described = panel.machine.describe().await.map_err(|status| ended(json::failed(&status)))?;
-        sent(event("page", json!({ "page": number, "boot_id": described.boot_id.to_string() }))).await?;
-        let names: Vec<String> = described.targets.iter().map(|target| target.name.clone()).collect();
-        let machine = &panel.machine;
-        let followed = |at_most_every: Duration| {
-            let names = names.clone();
-            async move {
-                let follow = machine.follow(names, at_most_every).await;
-                Ok(follow.map_err(|status| ended(json::failed(&status)))?.ready_chunks(READINGS_PER_EVENT))
-            }
-        };
-        let asked = *at_most_every.borrow_and_update();
-        let mut changes = followed(asked).await?;
-        let mut freshness = tokio::time::interval(panel.options.freshness_every);
-        loop {
-            tokio::select! {
-                _ = to_page.closed() => return Ok(()),
-                changed = changes.next() => {
-                    let Some(changed) = changed else {
-                        return Err(ended(json!({ "outcome": "failed", "why": "the machine's server ended the stream" })));
-                    };
-                    let mut readings = Vec::with_capacity(changed.len());
-                    for told in changed {
-                        readings.push(json::told(&told.map_err(|status| ended(json::failed(&status)))?));
-                    }
-                    sent(event("readings", Value::Array(readings))).await?;
-                }
-                _ = freshness.tick() => {
-                    let read = panel.machine.read(names.clone()).await.map_err(|status| ended(json::failed(&status)))?;
-                    let readings: Vec<Value> = read.readings.iter().map(json::told).collect();
-                    sent(event("fresh", Value::Array(readings))).await?;
-                }
-                Some(told) = tells.recv() => sent(event("standing_in", standing_in(&told))).await?,
-                // The page asked for its readings at another rate: they are followed anew.
-                Ok(()) = at_most_every.changed() => {
-                    let asked = *at_most_every.borrow_and_update();
-                    changes = followed(asked).await?;
-                }
-            }
-        }
-    }
-    .await;
-    if let Err(last) = result {
-        let _ = to_page.send(last).await;
-    }
-    panel.pages.close(number);
+/// What the name of every target about the ring and the cycle starts with: the part of the
+/// exchange level's name up to its first dot, with the dot.
+fn bus_prefix() -> &'static str {
+    let name = bus_target::EXCHANGE_FAILED;
+    name.find('.').map_or(name, |dot| &name[..=dot])
+}
+
+fn told(status: &Status) -> Value {
+    json!({ "code": format!("{:?}", status.code()), "message": status.message() })
+}
+
+fn not_carried_out(answer: StatusCode, status: Status) -> Response {
+    (answer, Json(told(&status))).into_response()
 }
 
 #[derive(Debug, Deserialize)]
-struct FromBrowser {
+struct ForPage {
+    /// The number the page gave itself, no other page's.
+    page: Option<u64>,
     /// A number every page of one browser gives, and no page of another.
     browser: Option<u64>,
 }
 
-async fn readings(
-    State(panel): State<Arc<Panel>>,
-    Query(FromBrowser { browser }): Query<FromBrowser>,
-) -> Sse<impl futures_util::Stream<Item = Result<Event, Infallible>>> {
-    let (to_page, events) = mpsc::channel(32);
-    tokio::spawn(stream(panel, browser, to_page));
-    Sse::new(ReceiverStream::new(events).map(Ok)).keep_alive(KeepAlive::default())
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RequestedCommands {
-    commands: Vec<RequestedCommand>,
-}
-
-async fn commands(State(panel): State<Arc<Panel>>, Json(requested): Json<RequestedCommands>) -> Response {
-    let group = requested.commands.iter().map(RequestedCommand::message).collect();
-    match panel.machine.command(group).await {
-        Ok(outcome) => Json(json::outcome(&outcome)).into_response(),
-        Err(status) => unanswered(&status),
+async fn call(
+    State(Panel { machine, pages }): State<Panel>,
+    Path(name): Path<String>,
+    Query(ForPage { page, browser }): Query<ForPage>,
+    Json(message): Json<Value>,
+) -> Response {
+    let Some(call) = machine.call(&name) else {
+        return not_carried_out(StatusCode::NOT_FOUND, Status::unimplemented("the interface has no such call"));
+    };
+    let message = match call.message(message) {
+        Ok(message) => message,
+        Err(why) => return not_carried_out(StatusCode::BAD_REQUEST, Status::invalid_argument(why.to_string())),
+    };
+    if !call.is_followed() {
+        return match call.answered(message).await {
+            Ok(reply) => Json(reply).into_response(),
+            Err(status) => not_carried_out(StatusCode::BAD_GATEWAY, status),
+        };
     }
+    let open = match page.map(|page| pages.open(page, browser)).transpose() {
+        Ok(open) => open,
+        Err(TooManyOfABrowser) => {
+            let why = format!("this browser shows {PAGES_OF_A_BROWSER} other pages of the panel; close one of them");
+            return not_carried_out(StatusCode::TOO_MANY_REQUESTS, Status::resource_exhausted(why));
+        }
+    };
+    let replies = match call.followed(message).await {
+        Ok(replies) => replies,
+        Err(status) => return not_carried_out(StatusCode::BAD_GATEWAY, status),
+    };
+    let lines = replies.ready_chunks(REPLIES_AT_ONCE).map(move |replies| {
+        // The page is open until it leaves, or the replies end: then this is dropped.
+        let _open = &open;
+        let line = |reply: Result<Value, Status>| {
+            let line = reply.unwrap_or_else(|status| json!({ "error": told(&status) }));
+            format!("{line}\n")
+        };
+        Ok::<String, Infallible>(replies.into_iter().map(line).collect())
+    });
+    Body::from_stream(lines).into_response()
+}
+
+/// The answer to a page whose stream of readings is not open.
+fn page_gone(_: NoSuchPage) -> Response {
+    not_carried_out(StatusCode::NOT_FOUND, Status::not_found("this page's stream of readings is not open"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -301,11 +249,11 @@ struct StandIn {
     every_ms: Option<u64>,
 }
 
-async fn stand_in(State(panel): State<Arc<Panel>>, Json(asked): Json<StandIn>) -> Response {
+async fn stand_in(State(panel): State<Panel>, Json(asked): Json<StandIn>) -> Response {
     let every = asked.every_ms.filter(|every| *every > 0).map(Duration::from_millis);
-    match panel.pages.stand_in(asked.page, &panel.machine, &asked.target, every) {
-        Ok(()) => Json(json!({ "standing_in": every.is_some() })).into_response(),
-        Err(NoSuchPage) => page_gone(),
+    match panel.pages.stand_in(asked.page, &panel.machine, asked.target, every) {
+        Ok(()) => Json(json!({})).into_response(),
+        Err(gone) => page_gone(gone),
     }
 }
 
@@ -315,70 +263,22 @@ struct Here {
     page: u64,
 }
 
-async fn here(State(panel): State<Arc<Panel>>, Json(Here { page }): Json<Here>) -> Response {
+async fn here(State(panel): State<Panel>, Json(Here { page }): Json<Here>) -> Response {
     match panel.pages.is_there(page) {
-        Ok(()) => Json(json!({ "here": true })).into_response(),
-        Err(NoSuchPage) => page_gone(),
+        Ok(levels) => Json(levels).into_response(),
+        Err(gone) => page_gone(gone),
     }
 }
 
-/// The answer to a page whose stream of readings is not open.
-fn page_gone() -> Response {
-    let gone = json!({ "outcome": "failed", "why": "this page's stream of readings is not open" });
-    (StatusCode::NOT_FOUND, Json(gone)).into_response()
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Rate {
-    page: u64,
-    /// The least time between two readings of one target.
-    at_most_every_ms: u64,
-}
-
-/// The shortest time between two readings of one target a page can ask for. The longest is
-/// `PanelOptions::freshness_every`: a page gets every reading at that interval anyway.
-const SHORTEST_BETWEEN_READINGS: Duration = Duration::from_millis(1);
-
-async fn rate(State(panel): State<Arc<Panel>>, Json(asked): Json<Rate>) -> Response {
-    let at_most_every = Duration::from_millis(asked.at_most_every_ms);
-    if !(SHORTEST_BETWEEN_READINGS..=panel.options.freshness_every).contains(&at_most_every) {
-        let why = format!(
-            "at_most_every_ms is from {} to {}",
-            SHORTEST_BETWEEN_READINGS.as_millis(),
-            panel.options.freshness_every.as_millis()
-        );
-        return (StatusCode::BAD_REQUEST, Json(json!({ "outcome": "failed", "why": why }))).into_response();
-    }
-    match panel.pages.read_at_most_every(asked.page, at_most_every) {
-        Ok(()) => Json(json!({ "at_most_every_ms": asked.at_most_every_ms })).into_response(),
-        Err(NoSuchPage) => page_gone(),
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Object {
-    device: u32,
-    index: u32,
-    subindex: u32,
-    /// The bytes to write, in the order the device takes them.
-    #[serde(default)]
-    data: Vec<u8>,
-}
-
-async fn read_object(State(panel): State<Arc<Panel>>, Json(object): Json<Object>) -> Response {
-    let asked = ObjectRequest { device: object.device, index: object.index, subindex: object.subindex };
-    match panel.machine.read_object(asked).await {
-        Ok(reply) => Json(json::device_reply(&reply)).into_response(),
-        Err(status) => unanswered(&status),
-    }
-}
-
-async fn write_object(State(panel): State<Arc<Panel>>, Json(object): Json<Object>) -> Response {
-    let Object { device, index, subindex, data } = object;
-    match panel.machine.write_object(ObjectWrite { device, index, subindex, data }).await {
-        Ok(reply) => Json(json::device_reply(&reply)).into_response(),
-        Err(status) => unanswered(&status),
+    #[test]
+    fn every_bus_target_named_by_the_port_starts_with_the_bus_prefix() {
+        for name in bus_target::ALL {
+            assert!(name.starts_with(bus_prefix()), "{name}");
+        }
+        assert!(bus_prefix().ends_with('.'));
     }
 }

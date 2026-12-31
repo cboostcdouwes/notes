@@ -1,12 +1,13 @@
 //! What a function block is called with: [`Io`] reads and sets any signal, wired or virtual,
 //! through the typed handles the configuration gave out.
 
+use super::control::Control;
 use super::target::{Owner, READ_PARTS, Target};
 use crate::device::{AxisReading, DeviceIo, DeviceSlot, MoveRates, SdoAccess, drive_command};
 use crate::runtime::device_mail::DeviceMail;
 use crate::start::config::CONTROL_LOSS;
 use crate::start::control_loss::code_of;
-use ethercat_port::{AxisCommand, AxisRefusal, FunctionId, Limits, NotReached, Quantity, Reason, TargetId, Value};
+use ethercat_port::{AxisCommand, AxisRefusal, Command, FunctionId, Limits, Quantity, Reason, TargetId, Value};
 use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
@@ -38,12 +39,24 @@ impl<T: SignalValue> Output<T> {
     pub fn id(self) -> TargetId {
         self.0
     }
+
+    /// What this command is to set the signal to; `None` for a command to another target.
+    // Provisional name.
+    pub fn commanded_by(self, command: &Command) -> Option<T> {
+        T::of(command.value).filter(|_| command.target == self.0)
+    }
 }
 
 impl Axis {
     /// The target behind the handle, to recognise it in a command.
     pub fn id(self) -> TargetId {
         self.0
+    }
+
+    /// What this command has the axis do; `None` for a command to another target.
+    // Provisional name.
+    pub fn commanded_by(self, command: &Command) -> Option<AxisCommand> {
+        command.value.axis_command().ok().filter(|_| command.target == self.0)
     }
 
     /// The limits this axis has for one quantity once the machine has started, to hold another
@@ -175,12 +188,9 @@ pub(crate) struct Core {
     pub devices: Vec<DeviceSlot>,
     /// The devices' SDO transfers to the mailbox thread, and its answers.
     pub mail: DeviceMail,
-    /// What keeps commands from the devices in this period.
-    pub not_reached: Option<NotReached>,
+    pub control: Control,
     /// The function that is being called.
     pub running: FunctionId,
-    /// The first function that asked for the start state since this period started.
-    pub asked_by: Option<FunctionId>,
 }
 
 impl Core {
@@ -214,7 +224,7 @@ impl Core {
 
     /// Has the cycle's own target for it tell what keeps the server from controlling the machine.
     pub fn tell_control_loss(&mut self) {
-        let code = self.not_reached.map_or(0, code_of);
+        let code = self.control.lost_because().map_or(0, code_of);
         self.targets[CONTROL_LOSS].reading.value = Value::Integer(code.into());
     }
 
@@ -313,7 +323,7 @@ impl Core {
         let Owner::Device { slot, local } = of.owner else {
             return Ok(());
         };
-        let Some(why) = self.not_reached else {
+        let Some(why) = self.control.not_reached() else {
             return Ok(());
         };
         let value = of.to_device(value)?;
@@ -422,7 +432,7 @@ impl Io {
     // Provisional name.
     pub fn ask_for_start_state(&self) {
         let core = &mut *self.core.borrow_mut();
-        core.asked_by.get_or_insert(core.running);
+        core.control.ask_for_start_state(core.running);
     }
 
     /// Where `command` would have the axis's move end, in the axis's unit: for an `on_command`

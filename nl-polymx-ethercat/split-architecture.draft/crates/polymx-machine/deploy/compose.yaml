@@ -22,7 +22,8 @@ services:
       # Reads and writes of the drives' objects, for the checks in the README. Not for production.
       - --debug-objects
     environment:
-      RUST_LOG: ${RUST_LOG:-info}
+      # With every input of the safety controller, whose fault bits tell why the cell stopped.
+      RUST_LOG: ${RUST_LOG:-info,[device{model=EK1960-0000}]=debug}
       RUST_BACKTRACE: "1"
     volumes:
       - ./machine.toml:/app/machine.toml:ro

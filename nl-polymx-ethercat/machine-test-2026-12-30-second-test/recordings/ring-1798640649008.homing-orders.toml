@@ -624,5 +624,6 @@ SafetyErrorAcknowledge = false
 SafetyDumpValveTest = false
 SafetyEthercatSafe = false
 
-[abstraction.LightLift]
-second_light_higher_by = 2000
+[combined_axis.LightLift]
+group = "Light lift"
+axes = { Light1 = 0, Light2 = 2000 }

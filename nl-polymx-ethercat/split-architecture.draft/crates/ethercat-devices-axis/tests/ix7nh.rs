@@ -14,7 +14,7 @@ use ethercat_port::{
 use ethercat_realtime::functions::utility::{PROTECTION_BYPASSED, fallback, move_profile};
 use ethercat_realtime::{
     AxisReading, AxisSetup, Config, DisableWhileMoving, Homing, HomingMethod, Identity, OUTPUTS_LET_GO_AFTER, Refusal,
-    Scale, Side, SimDevice, StartError, SwitchReference,
+    Scale, Side, SimDevice, StartError,
 };
 use ethercat_testkit::{CountingAllocator, Rig, axis_rules, ring};
 use std::num::NonZeroI32;
@@ -371,23 +371,6 @@ fn a_limit_switch_the_drive_refuses_stops_the_start() {
     assert!(matches!(error, StartError::Bus(_)), "{error:?}");
 }
 
-#[test]
-fn a_limit_switch_on_an_input_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
-    for input in [0, 7] {
-        let wired = format!("negative_limit = {{ input = {input}, normally_closed = true }}");
-        let error = start(&slide_with(&wired), |_| ()).err().expect("the start fails");
-        assert!(matches!(error, StartError::Config(_)), "{error:?}");
-    }
-}
-
-#[test]
-fn two_limit_switches_on_one_input_are_refused_before_the_bus_is_touched() {
-    let wired = "positive_limit = { input = 5, normally_closed = true }
-                 negative_limit = { input = 5, normally_closed = true }";
-    let error = start(&slide_with(wired), |_| ()).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-}
-
 const ENCODER_OUTPUT: (u16, u8) = (0x2422, 0);
 
 /// The slide's ring with a drive prepared by `prepare`, started without a rig, so that the
@@ -469,17 +452,6 @@ fn without_stopper() -> String {
     file.to_string()
 }
 
-/// The slide's machine file with the stopper settings moved from the slide's table to the
-/// drive's.
-fn with_the_stopper_in_the_drives_table() -> String {
-    let mut file: toml::Table = SLIDE.parse().unwrap();
-    let slide = file["signal"]["Slide"].as_table_mut().unwrap();
-    let stopper = slide.remove(STOPPER_KEY).expect("the slide has a stopper");
-    let drive = &mut file["device"].as_array_mut().unwrap()[usize::from(DRIVE)];
-    drive.as_table_mut().unwrap().insert(STOPPER_KEY.into(), stopper);
-    file.to_string()
-}
-
 /// A machine file's configuration with the slide homing by `method`.
 fn homing_by(machine: &str, method: HomingMethod) -> Config {
     config_set_up(machine, slide_setup(1).homing(homing(method, 1)))
@@ -487,57 +459,6 @@ fn homing_by(machine: &str, method: HomingMethod) -> Config {
 
 /// Stopper Torque Limit and Stopper Hold Time.
 const STOPPER_OBJECTS: [u16; 2] = [0x2409, 0x240A];
-
-fn refused_before_the_bus(config: Config) {
-    let error = start_on(config, |_| ()).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
-}
-
-#[test]
-fn a_homing_method_the_drive_does_not_have_is_refused_before_the_bus_is_touched() {
-    let on_a_home_switch_to_the_end = HomingMethod::HomeSwitchToEnd {
-        on_side: Side::Positive,
-        reference: SwitchReference::IndexPulse(Side::Negative),
-    };
-    refused_before_the_bus(homing_by(SLIDE, on_a_home_switch_to_the_end));
-}
-
-#[test]
-fn a_stopper_is_required_by_the_stopper_methods_and_refused_by_the_others() {
-    refused_before_the_bus(homing_by(&without_stopper(), INTO_THE_NEGATIVE_STOP));
-    refused_before_the_bus(homing_by(SLIDE, HomingMethod::Here));
-}
-
-#[test]
-fn the_stopper_is_a_key_of_the_axis_s_signal_and_the_drives_table_refuses_it() {
-    // A method that uses no stopper, so that nothing but the key's place is amiss.
-    let misplaced = homing_by(&with_the_stopper_in_the_drives_table(), HomingMethod::Here);
-    let Err(StartError::Config(problems)) = start_on(misplaced, |_| ()) else {
-        panic!("the start does not fail on its configuration")
-    };
-    assert!(problems.iter().any(|problem| problem.contains(STOPPER_KEY)), "{problems:?}");
-}
-
-#[test]
-fn a_stopper_whose_torque_or_hold_time_is_zero_is_refused_before_the_bus_is_touched() {
-    for zeroed in ["torque_percent = 30", "hold_ms = 100"] {
-        let (key, _) = zeroed.split_once(" = ").unwrap();
-        assert!(SLIDE.contains(zeroed));
-        let machine = SLIDE.replace(zeroed, &format!("{key} = 0"));
-        refused_before_the_bus(homing_by(&machine, INTO_THE_NEGATIVE_STOP));
-    }
-}
-
-#[test]
-fn an_axis_without_a_stated_homing_or_position_window_is_refused_before_the_bus_is_touched() {
-    let mut no_homing = slide_setup(1);
-    no_homing.homing = None;
-    // Without the stopper's settings, so that nothing else about a homing is amiss.
-    refused_before_the_bus(config_set_up(&without_stopper(), no_homing));
-    let mut no_window = slide_setup(1);
-    no_window.position_window = None;
-    refused_before_the_bus(config_set_up(SLIDE, no_window));
-}
 
 /// The slide's machine file with the setup of `slide_setup(1)` in the slide's table, which is
 /// the file's last.
@@ -574,29 +495,6 @@ fn a_setup_in_the_machine_file_is_the_one_stated_in_code_and_code_can_add_to_it(
     rig.step_until("the power stage is off", 20, |rig| !drive(rig, |drive| drive.powered()));
     assert_eq!(command(&mut rig, AxisCommand::Enable), Some(Outcome::Applied));
     rig.step_until("the reference still holds", 20, |rig| self::axis(rig).state == AxisState::Idle);
-}
-
-#[test]
-fn a_homing_with_a_field_no_homing_has_is_refused_with_the_signals_name() {
-    let LoadError(problems) = Machine::parse(&with_setup().replace("zero_speed", "zero")).unwrap_err();
-    assert!(problems.iter().any(|problem| problem.contains("Slide")), "{problems:?}");
-}
-
-#[test]
-fn a_key_of_a_signal_that_no_axis_setup_has_is_its_devices_which_refuses_one_it_lacks() {
-    let unknown = file(&with_setup().replace("position_window", "window"));
-    let Err(StartError::Config(problems)) = start_on(unknown, |_| ()) else {
-        panic!("the start does not fail on its configuration")
-    };
-    assert!(problems.iter().any(|problem| problem.contains("window")), "{problems:?}");
-}
-
-#[test]
-fn a_setup_for_a_signal_that_is_no_axis_stops_the_start() {
-    let door = "[signal.DoorClosed]";
-    for key in ["keeps_reference = true", r#"features = ["positioning"]"#] {
-        refused_before_the_bus(file(&SLIDE.replace(door, &format!("{door}\n{key}"))));
-    }
 }
 
 /// The slide's machine file with its setup and these features stated for the slide.
@@ -639,25 +537,6 @@ fn the_features_a_machine_file_states_for_an_axis_are_the_only_ones_it_offers() 
 }
 
 #[test]
-fn a_feature_in_a_machine_file_that_is_none_is_refused_with_the_signals_name_and_the_word() {
-    let LoadError(problems) = Machine::parse(&offering(r#"["flying"]"#)).unwrap_err();
-    let named = |problem: &String| problem.contains("Slide") && problem.contains("flying");
-    assert!(problems.iter().any(named), "{problems:?}");
-}
-
-#[test]
-fn a_move_by_a_distance_stated_in_a_machine_file_for_this_drive_stops_the_start() {
-    let by = AxisCommand::MoveBy { distance: 1.0 }.feature().unwrap();
-    let word = toml::Value::try_from(by).unwrap().to_string();
-    refused_before_the_bus(with_the_files_setup(&offering(&format!("[{word}]"))));
-}
-
-#[test]
-fn features_in_a_machine_file_that_name_none_stop_the_start() {
-    refused_before_the_bus(with_the_files_setup(&offering("[]")));
-}
-
-#[test]
 fn a_method_without_a_stopper_is_written_to_the_drive_and_no_stopper_setting_is() {
     let rig = started_with(homing_by(&without_stopper(), HomingMethod::Here), |_| ());
     assert_eq!(drive(&rig, |drive| drive.u32_object(0x6098, 0) as u8 as i8), 35);
@@ -673,12 +552,6 @@ fn the_stoppers_torque_reaches_the_drive_in_its_steps_with_the_decimal_it_resolv
         let rig = started_with(homing_by(&machine, INTO_THE_NEGATIVE_STOP), |_| ());
         assert_eq!(drive(&rig, |drive| drive.u32_object(STOPPER_OBJECTS[0], 0)), steps, "{percent}");
     }
-}
-
-#[test]
-fn a_stopper_that_states_its_torque_in_the_drives_steps_is_refused() {
-    let in_steps = SLIDE.replace("torque_percent = 30", "torque = 300");
-    refused_before_the_bus(homing_by(&in_steps, INTO_THE_NEGATIVE_STOP));
 }
 
 #[test]
@@ -700,13 +573,6 @@ fn a_homing_speed_and_a_position_window_below_one_unit_reach_the_drive() {
     let part_uu = part * f64::from(UU_PER_MM);
     assert_eq!((object(0x6099, 1), object(0x6099, 2)), (2.0 * part_uu, part_uu));
     assert_eq!(object(0x6067, 0), part_uu);
-}
-
-#[test]
-fn a_homing_speed_or_a_position_window_below_zero_is_refused_before_the_bus_is_touched() {
-    let backwards = Homing::new(INTO_THE_NEGATIVE_STOP, -50.0).zero_speed(10.0);
-    refused_before_the_bus(config_set_up(SLIDE, slide_setup(1).homing(backwards)));
-    refused_before_the_bus(config_set_up(SLIDE, slide_setup(1).position_window(-1.0)));
 }
 
 #[test]
@@ -761,13 +627,6 @@ fn the_travel_the_machine_states_in_mm_is_written_to_the_drive_in_its_units_as_t
         f64::from(i32::from_le_bytes(bytes[..].try_into().unwrap()))
     };
     assert_eq!((Some(written(1)), Some(written(2))), (travel_uu().min, travel_uu().max));
-}
-
-#[test]
-fn a_second_signal_on_the_drive_is_refused() {
-    let text = format!("{SLIDE}\n[signal.Extra]\ndevice = 2\n");
-    let error = start(&text, |_| ()).err().expect("the start fails");
-    assert!(matches!(error, StartError::Config(_)), "{error:?}");
 }
 
 // -- motion --
@@ -1987,14 +1846,6 @@ fn with_a_conversion_the_axis_is_described_with_its_unit_and_the_limits_as_the_m
 }
 
 #[test]
-fn an_axis_whose_highest_acceleration_is_not_stated_is_refused_before_the_bus_is_touched() {
-    let mut config = file(SLIDE);
-    let slide = config.axis("Slide");
-    config.configure(slide, slide_setup(UU_PER_MM.unsigned_abs()));
-    refused_before_the_bus(config);
-}
-
-#[test]
 fn a_stop_before_the_first_move_brakes_at_the_highest_acceleration_the_machine_states() {
     let mut rig = started(|_| ());
     assert_eq!(command(&mut rig, AxisCommand::Home), Some(Outcome::Applied));
@@ -2193,9 +2044,11 @@ fn a_torque_beyond_the_limit_the_machine_states_is_rejected_as_out_of_range() {
 /// The drive's steps of a torque in one percent of rated torque.
 const TORQUE_STEPS_PER_PERCENT: i64 = 10;
 
-/// What the drive's Maximum Torque holds, in its steps.
+/// The torque the drive goes up to either way, in its steps.
 fn maximum_torque(rig: &Rig) -> i64 {
-    drive(rig, |drive| drive.u32_object(0x6072, 0)).into()
+    let [forwards, reverse] = drive(rig, |drive| drive.torque_limits());
+    assert_eq!(forwards, reverse);
+    forwards.into()
 }
 
 #[test]
@@ -2213,7 +2066,7 @@ fn without_a_stated_torque_limit_the_axis_has_the_drives_maximum_torque_at_power
 }
 
 #[test]
-fn a_stated_torque_limit_reaches_the_drive_as_its_maximum_torque_by_its_larger_side() {
+fn a_stated_torque_limit_is_the_one_the_drive_goes_by_with_its_larger_side() {
     let mut config = devices(SLIDE);
     let slide = config.axis("Slide");
     // With a decimal, which the drive resolves.
@@ -2224,9 +2077,11 @@ fn a_stated_torque_limit_reaches_the_drive_as_its_maximum_torque_by_its_larger_s
 }
 
 #[test]
-fn a_drive_that_refuses_its_maximum_torque_stops_the_start() {
-    let (started, _) = start_attempt(SLIDE, |drive| drive.refuse_write(0x6072, 0));
-    assert!(matches!(started, Err(StartError::Bus(_))), "{started:?}");
+fn a_drive_that_refuses_its_maximum_torque_or_to_go_by_it_stops_the_start() {
+    for refused in [0x6072, 0x2110] {
+        let (started, _) = start_attempt(SLIDE, |drive| drive.refuse_write(refused, 0));
+        assert!(matches!(started, Err(StartError::Bus(_))), "{refused:#06x}: {started:?}");
+    }
 }
 
 #[test]

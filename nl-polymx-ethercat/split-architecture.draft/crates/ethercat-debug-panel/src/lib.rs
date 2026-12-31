@@ -1,24 +1,21 @@
-//! A debug panel for any machine on the generic server. The program is a plain client of the
-//! gRPC interface: it needs nothing in a machine's `main`, and knows no machine. Everything a
-//! page shows comes from the machine's description.
+//! A debug panel for any machine on the generic server: a web page, and the machine's gRPC
+//! interface as JSON for it. The program is a plain client of that interface: it needs nothing in
+//! a machine's `main`, and knows no machine and none of the messages it passes on. What the page
+//! shows, the page makes of the machine's description itself.
 //!
-//! - `machine`: the calls to the machine's server.
-//! - `json`: the interface's messages as the JSON the page gets, and the page's commands as
-//!   messages.
-//! - `pages`: what an open page has of its own: how often it takes a reading, and the levels it
-//!   has the program toggle in place of a client the machine expects.
+//! - `machine`: the calls of the machine's server, their messages as JSON.
+//! - `pages`: the pages that are open, and the levels the program toggles for each in place of a
+//!   client the machine expects.
 //! - `schematic`: the machine's own drawing, which the page lays its readings over.
-//! - `routes`: what the program serves: the page's files and its JSON interface.
+//! - `routes`: what the program serves: the page's files, the calls, and what is the panel's own.
 
 #![forbid(unsafe_code)]
 
-mod json;
 mod machine;
 mod pages;
 mod routes;
 mod schematic;
 
-pub use json::view;
 pub use machine::Machine;
 pub use routes::{PanelOptions, panel};
 pub use schematic::{NotServed, Refused, Schematic};

@@ -1,6 +1,7 @@
 // The debug panel's page. Everything it shows comes from the machine's description, which the
-// panel program hands over; no machine's names are written here.
-'use strict';
+// panel program passes on; no machine's names are written here.
+import * as messages from './messages.mjs';
+import { decimalsFor, integerText, limitsHint, measured, neat, notSendable, numberIn, step as stepFrom, typed, whole } from './numbers.mjs';
 
 // ---- small tools ----
 
@@ -23,22 +24,6 @@ function el(tag, props = {}, ...children) {
   return made;
 }
 
-const THIN = '\u202f';
-const grouped = (text) => text.replace(/,/g, THIN);
-// Adding 0 turns a negative zero, which a scale that counts the other way gives, into zero.
-const whole = (number) => grouped((Math.round(number) + 0).toLocaleString('en-US'));
-/** An integer of the machine, every digit of it: it has up to 64 bits, and this browser's numbers are exact to 53. */
-const integerText = (integer) => grouped(BigInt(integer).toLocaleString('en-US'));
-/** With how many decimals a value of this size is given. */
-const decimalsFor = (size) => (size >= 1000 ? 1 : size >= 10 ? 2 : 3);
-/** A measured value; a whole one has no decimals unless it is given them. */
-function measured(number, decimals = Number.isInteger(number) ? 0 : decimalsFor(Math.abs(number))) {
-  if (!decimals) return whole(number);
-  number += 0;
-  return grouped(number.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }));
-}
-/** A number as it was typed, with every decimal. */
-const typed = (number) => (typeof number === 'bigint' ? integerText(number) : Number.isInteger(number) ? whole(number) : String(number));
 const words = (name) => String(name).replace(/_/g, ' ');
 
 /** Sets an element's text where it is another one: a text set anew is laid out anew. */
@@ -64,6 +49,8 @@ function mark(made, key, value) {
 // ---- what the page knows ----
 
 const panel = {
+  /** What the panel program says about itself, and the machine as it is described. */
+  about: null,
   description: null,
   targets: new Map(),
   readings: new Map(),
@@ -72,7 +59,6 @@ const panel = {
   behind: new Set(),
   dirty: new Set(),
   drawing: false,
-  page: null,
   /** Without the machine's server: every reading is one from before. */
   away: false,
   rate: null,
@@ -182,6 +168,7 @@ function took(readings) {
   const changed = [];
   for (const told of readings) {
     const before = panel.readings.get(told.target);
+    if (messages.isOlder(told, before)) continue;
     const wasFresh = freshness(told.target);
     const same = before && JSON.stringify(before.value) === JSON.stringify(told.value);
     const changedAt = before && !same ? Date.now() : before?.changedAt ?? 0;
@@ -208,11 +195,11 @@ function keep(what, names) {
 }
 
 // How often this page takes a target's reading, in milliseconds between two of them: from the
-// cycle's period, below which nothing changes, up to the interval at which the program sends
-// every reading anyway. The person's pick is kept in this browser for the machine.
+// cycle's period, below which nothing changes, up to the interval at which the page reads
+// every target anyway. The person's pick is kept in this browser for the machine.
 function offeredRates() {
   const description = panel.description;
-  const [fastest, slowest] = [Math.max(1, Math.ceil(description.period_us / 1000)), description.at_most_every_ms_highest];
+  const [fastest, slowest] = [Math.max(1, Math.ceil(description.period_us / 1000)), READ_EVERY_MS];
   const steps = [fastest, 20, 50, 100, 200, 500, slowest].filter((ms) => ms >= fastest && ms <= slowest);
   return [...new Set([...steps, description.at_most_every_ms])].sort((a, b) => a - b);
 }
@@ -224,16 +211,21 @@ function keptRate() {
     return null;
   }
 }
-/** Has the program send this page its readings at the page's rate. */
-async function askRate() {
-  if (panel.page === null) return;
-  const answer = await ask('/api/rate', { page: panel.page, at_most_every_ms: panel.rate });
-  if (answer.outcome === 'failed') logged(`readings every ${panel.rate} ms`, 'failed', inWords(answer));
-}
-function setRate(ms) {
+/** Follows the readings anew at another rate. The stream before it is closed once the new one is
+ *  open, so the page never goes without one, which would end what toggles for it. */
+async function setRate(ms) {
   panel.rate = ms;
   try { localStorage.setItem(keptAs('rate'), String(ms)); } catch { /* a private window keeps nothing */ }
-  askRate();
+  if (!stream) return;
+  try {
+    const opened = await openReadings();
+    if (!stream || ms !== panel.rate) return opened.close();
+    const before = stream;
+    stream = opened;
+    before.close();
+  } catch (error) {
+    logged(`readings every ${ms} ms`, 'failed', `✗ ${whyGone(error)}`);
+  }
 }
 function buildRate() {
   panel.rate = keptRate() ?? panel.description.at_most_every_ms;
@@ -245,8 +237,6 @@ const isReadLevel = (target) => target.kind === 'boolean' && !target.writable;
 const isWrittenLevel = (target) => target.kind === 'boolean' && target.writable;
 const isCondition = (target) => isReadLevel(target) && target.virtual && target.device !== null;
 const takesANumber = (target) => target.writable && ['integer', 'float'].includes(target.kind);
-/** A number that was typed as the value a target of its kind accepts. */
-const asValue = (target, number) => (target.kind === 'integer' ? { integer: String(number) } : { float: number });
 const raised = (target) => isCondition(target) && levelOf(target.name) === true;
 /** What the code a target reads means; undefined for a number that is no code, or one without a name. */
 const meaningOf = (target) => target.codes.find((one) => one.code === numberOf(target.name))?.text;
@@ -271,49 +261,45 @@ function show(feedback, state, text, block = null) {
   }
 }
 
-function inWords(result) {
-  switch (result.outcome) {
-    case 'applied': return `✓ applied in cycle ${whole(result.period)}`;
-    case 'done': return '✓ done';
-    case 'rejected': return `✗ rejected: ${result.why}`;
-    case 'not_queued': return `✗ not queued: ${result.why}`;
-    case 'aborted': return `✗ ${result.why}`;
-    default: return `✗ ${result.why ?? 'no answer'}`;
-  }
-}
-
-/** How long an answer is waited for, a command's and a device's object. What is not answered by
- *  then is given up: a request the browser still kept back is then never sent. */
+/** How long an answer is waited for: a command's, a device's object, and what the machine is or
+ *  reads, for which the panel program itself says when the machine's server does not answer. What is
+ *  not answered by then is given up: a request the browser still kept back is then never sent. */
 const COMMAND_ANSWERED_WITHIN_MS = 3000;
 const OBJECT_ANSWERED_WITHIN_MS = 15000;
+const READ_ANSWERED_WITHIN_MS = 10000;
 
-/** Asks the panel program. `goes` says how: `within` milliseconds, `first` ahead of what the
- *  browser keeps back, and `until` a signal that gives it up. */
+const JSON_IN = { 'content-type': 'application/json' };
+const NO_PANEL_PROGRAM = 'the panel program does not answer';
+
+/** Asks the panel program: a call of the machine's interface under `/api/`, or its own. Gives the
+ *  reply, or `outcome: 'failed'` with why, and the server's `code` where it gave one. `goes` says
+ *  how: `within` milliseconds, `first` ahead of what the browser keeps back, and `until` a signal
+ *  that gives it up. */
 async function ask(path, body, { within = COMMAND_ANSWERED_WITHIN_MS, first = false, until = null } = {}) {
   const late = AbortSignal.timeout(within);
   try {
     const answer = await fetch(path, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: JSON_IN,
       body: JSON.stringify(body),
       priority: first ? 'high' : 'low',
       signal: until ? AbortSignal.any([late, until]) : late,
     });
-    return await answer.json();
+    const reply = await answer.json();
+    return answer.ok ? reply : messages.notCarriedOut(reply, panel.about.panel_version);
   } catch {
     if (until?.aborted) return { outcome: 'failed', why: 'given up for a stop; it may have been carried out before it' };
     if (late.aborted) return { outcome: 'failed', why: `no answer within ${within / 1000} s; it may have been carried out` };
-    return { outcome: 'failed', why: 'the panel program does not answer' };
+    return { outcome: 'failed', why: NO_PANEL_PROGRAM };
   }
 }
 
 /** The commands of this page that have no answer yet, for a stop to give up. */
 let unanswered = new AbortController();
-const isStop = ({ value }) => value.axis_command === 'stop';
 
 /** Sends a control's commands, or puts them with the others while a group is collected. A stop waits for no group. */
 function send(commands, feedback, what) {
-  if (!panel.collected || commands.some(isStop)) {
+  if (!messages.isCollected(commands, panel.collected)) {
     sendNow(commands, [feedback], what);
     return;
   }
@@ -330,15 +316,14 @@ async function sendNow(commands, feedbacks, what) {
   const tell = (...came) => feedbacks.forEach((feedback) => show(feedback, ...came));
   tell('pending', 'sent, waiting for its outcome…');
   for (const { target, value } of commands) if ('boolean' in value) panel.commanded.set(target, { level: value.boolean, at: Date.now() });
-  const stops = commands.some(isStop);
+  const stops = messages.hasStop(commands);
   if (stops) {
     unanswered.abort();
     unanswered = new AbortController();
   }
-  const result = await ask('/api/commands', { commands }, { first: stops, until: unanswered.signal });
-  // Of a group, which of its commands the rejection is for.
-  const rejected = commands.length > 1 ? commands[result.rejected_command] : undefined;
-  const came = inWords(result) + (rejected ? ` (the command to ${rejected.target})` : '');
+  const reply = await ask('/api/Command', { commands }, { first: stops, until: unanswered.signal });
+  const result = reply.outcome === 'failed' ? reply : messages.outcomeOf(reply, commands);
+  const came = messages.inWords(result);
   tell(result.outcome, came, result.function_block);
   logged(what, result.outcome, came);
   return result;
@@ -349,9 +334,8 @@ async function giveCollected() {
   const group = panel.collected;
   panel.collected = [];
   touched('collected');
-  const result = await sendNow(group.flatMap((one) => one.commands), group.map((one) => one.feedback), group.map((one) => one.what).join(', '));
-  if (result.outcome !== 'applied') panel.collected = [...group, ...(panel.collected ?? [])];
-  else if (!panel.collected?.length) panel.collected = null;
+  const result = await sendNow(messages.together(group), group.map((one) => one.feedback), group.map((one) => one.what).join(', '));
+  panel.collected = messages.leftToSend(group, panel.collected, result.outcome);
   touched('collected');
 }
 
@@ -442,15 +426,7 @@ const notCarriedOut = el('div', { class: 'not-carried-out', role: 'status', hidd
 // ---- moving an axis by pointing at where it is to go ----
 
 const moveTo = (axis, position, feedback) =>
-  send([{ target: axis.name, value: { axis_command: { move_to: { position } } } }], feedback, `${axis.name} ← move to ${measured(position)}`);
-
-/** A position along a travel as a round number, as fine as one pixel of the travel tells apart, within the limits. */
-function neat(position, perPixel, limits) {
-  const fine = perPixel > 0 && Number.isFinite(perPixel) ? 10 ** Math.floor(Math.log10(perPixel)) : 1;
-  // The digits a product of a power of ten leaves behind are cut off.
-  const round = Number((Math.round(position / fine) * fine).toPrecision(12));
-  return Math.min(limits.max, Math.max(limits.min, round));
-}
+  send([messages.moveTo(axis, position)], feedback, `${axis.name} ← move to ${measured(position)}`);
 
 /** The position a held pointer aims at, shown at the pointer. */
 const aimedAt = el('div', { class: 'aimed-at', hidden: true });
@@ -638,13 +614,6 @@ function widgetOwner(target) {
   return owner;
 }
 
-function limitsHint(limits) {
-  if (!limits || (limits.min === null && limits.max === null)) return null;
-  const low = limits.min === null ? '−∞' : measured(limits.min);
-  const high = limits.max === null ? '∞' : measured(limits.max);
-  return `${low} … ${high}`;
-}
-
 /** A field for a number, which is a float unless `kind` says that it is an integer. */
 function numberField(limits, label, kind = 'float') {
   const typing = kind === 'integer' ? { step: 1, inputmode: 'numeric' } : { step: 'any', inputmode: 'decimal' };
@@ -654,34 +623,23 @@ function numberField(limits, label, kind = 'float') {
   });
 }
 
-/** The number typed in a field: of an integer a BigInt, which has all its digits. */
-const typedIn = (field) => (field.dataset.takes === 'integer' ? BigInt(field.value) : Number(field.value));
-
 /** Why what is typed in a field cannot be sent, in words; null when it can. */
-function notSendable(field) {
-  if (field.value === '') return field.validity.badInput ? 'that is not a number' : 'type a number first';
-  if (field.dataset.takes === 'integer' && !/^-?\d+$/.test(field.value)) return 'it takes an integer, digits only';
-  const number = typedIn(field);
-  if (typeof number === 'bigint' && BigInt.asIntN(64, number) !== number) return 'an integer has 64 bits at most';
-  if (number === Infinity || number === -Infinity) return 'that is not a number';
-  const low = field.min === '' ? null : Number(field.min);
-  const high = field.max === '' ? null : Number(field.max);
-  if ((low !== null && number < low) || (high !== null && number > high)) {
-    return `${typed(number)} is outside ${limitsHint({ min: low, max: high })}`;
-  }
-  return null;
+function whyNotSendable(field) {
+  if (field.validity.badInput) return 'that is not a number';
+  const limit = (text) => (text === '' ? null : Number(text));
+  return notSendable(field.value, field.dataset.takes, { min: limit(field.min), max: limit(field.max) });
 }
 
 /** A field with a button that sends what is typed; Enter sends it too. What cannot be sent is said beside it. */
 function sending(field, button, feedback, act) {
   const run = () => {
-    const why = notSendable(field);
+    const why = whyNotSendable(field);
     field.setAttribute('aria-invalid', String(why !== null));
     if (why) {
       show(feedback, 'not_queued', `✗ not sent: ${why}`);
       return;
     }
-    act(typedIn(field));
+    act(numberIn(field.value, field.dataset.takes));
   };
   button.addEventListener('click', run);
   field.addEventListener('keydown', (event) => event.key === 'Enter' && run());
@@ -696,12 +654,12 @@ const TOGGLE_EVERY_MS = 100;
 /** Has the program toggle a level at an interval for this page; 0 stops it. */
 async function setToggling(target, every_ms, feedback) {
   const before = panel.standing.get(target.name);
-  // Before the answer: the program may tell what came of the first toggle ahead of it.
+  // Before the answer: what came of the first toggle may be told ahead of it.
   if (every_ms) panel.standing.set(target.name, { every_ms, applied: null });
-  const answer = await ask('/api/stand_in', { page: panel.page, target: target.name, every_ms });
+  const answer = await ask('/page/stand_in', { page: PAGE, target: target.name, every_ms });
   if (answer.outcome === 'failed') {
     if (every_ms && !before) panel.standing.delete(target.name);
-    show(feedback, 'failed', inWords(answer));
+    show(feedback, 'failed', messages.inWords(answer));
     return;
   }
   if (!every_ms) panel.standing.delete(target.name);
@@ -838,7 +796,7 @@ function levelSwitch(scoped, target, feedback) {
   scoped.watch([target.name], () => flip.setAttribute('aria-checked', known(target.name) ? String(levelOf(target.name)) : 'mixed'));
   flip.addEventListener('click', () => {
     const to = !levelOf(target.name);
-    send([{ target: target.name, value: { boolean: to } }], feedback, `${target.name} ← ${to ? 'on' : 'off'}`);
+    send([messages.switchTo(target, to)], feedback, `${target.name} ← ${to ? 'on' : 'off'}`);
   });
   return flip;
 }
@@ -859,7 +817,7 @@ function controlFor(scoped, target, feedback, under = []) {
     const limits = target.limits.value;
     const field = numberField(limits, `A value for ${target.name}`, target.kind);
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    sending(field, set, feedback, (number) => send([{ target: target.name, value: asValue(target, number) }], feedback, `${target.name} ← ${typed(number)}`));
+    sending(field, set, feedback, (number) => send([messages.setTo(target, number)], feedback, `${target.name} ← ${typed(number)}`));
     field.placeholder = 'a new value';
     const range = limitsHint(limits);
     under.push(el('div', { class: 'w-sub' }, field, set, range && el('span', { class: 'hint', text: `within ${range}${target.unit ? ` ${target.unit}` : ''}` })));
@@ -899,9 +857,9 @@ function axisWidget(scoped, axis) {
   const feedback = el('div', { class: 'fb', role: 'status' });
   const root = el('div', { class: 'w w-axis' });
   const state = el('span', { class: 'state' });
-  const command = (text, value, klass = '') => {
+  const command = (text, name, klass = '') => {
     const button = el('button', { class: `btn ${klass}`, type: 'button', text, disabled: !may });
-    button.addEventListener('click', () => send([{ target: axis.name, value: { axis_command: value } }], feedback, `${axis.name} ← ${words(typeof value === 'string' ? value : Object.keys(value)[0])}${typeof value === 'string' ? '' : ' ' + whole(Object.values(Object.values(value)[0])[0] ?? Object.values(value)[0])}`));
+    button.addEventListener('click', () => send([messages.tell(axis, name)], feedback, `${axis.name} ← ${words(name)}`));
     return button;
   };
   const buttons = {
@@ -988,11 +946,9 @@ function axisWidget(scoped, axis) {
   const by = (sign) => el('button', {
     class: 'btn', type: 'button', text: sign > 0 ? '+ step' : '− step', disabled: !may,
     onclick: () => {
-      const distance = sign * Math.abs(Number(step.value));
-      const from = measuredNow(the('move_end')) ?? measuredNow(position);
-      if (!distance) show(feedback, 'not_queued', '✗ not sent: type the size of a step first');
-      else if (from === null) show(feedback, 'failed', '✗ where the axis is is not known');
-      else moveTo(axis, from + distance, feedback);
+      const { position: to, why } = stepFrom(measuredNow(the('move_end')) ?? measuredNow(position), step.value, sign);
+      if (why) show(feedback, 'not_queued', `✗ not sent: ${why}`);
+      else moveTo(axis, to, feedback);
     },
   });
   const setting = (key, label) => {
@@ -1003,14 +959,14 @@ function axisWidget(scoped, axis) {
     field.placeholder = 'new';
     field.title = limitsHint(target.limits.value) ? `within ${limitsHint(target.limits.value)}` : '';
     const set = el('button', { class: 'btn small', type: 'button', text: 'Set', disabled: !may });
-    sending(field, set, feedback, (number) => send([{ target: target.name, value: asValue(target, number) }], feedback, `${target.name} ← ${typed(number)}`));
+    sending(field, set, feedback, (number) => send([messages.setTo(target, number)], feedback, `${target.name} ← ${typed(number)}`));
     return el('div', { class: 'row setting' }, el('label', { text: label }), liveValue(scoped, target), field, set);
   };
   const following = (key, label, limits) => {
     const field = numberField(null, `${label} for ${axis.name} to follow`);
     field.placeholder = limits?.max ? `± ${measured(limits.max)}` : label;
     const follow = el('button', { class: 'btn small', type: 'button', text: `Follow ${label}`, disabled: !may });
-    sending(field, follow, feedback, (number) => send([{ target: axis.name, value: { axis_command: { [key]: number } } }], feedback, `${axis.name} ← follow ${label} ${measured(number)}`));
+    sending(field, follow, feedback, (number) => send([messages.follow(axis, key, number)], feedback, `${axis.name} ← follow ${label} ${measured(number)}`));
     return el('div', { class: 'row' }, field, follow);
   };
 
@@ -1310,15 +1266,15 @@ function setLink(state, text) {
   byId('link-text').textContent = text;
 }
 
-// A view's title and the count beside it, by the name the panel program gives the view.
+// A view's title and the count beside it, by its name in the machine's `views`.
 const VIEWS = {
   schematic: ['Schematic', () => ''],
   targets: ['Targets', () => panel.targets.size],
   ring: ['Ring', () => panel.description.devices.length],
   objects: ['Objects', () => ''],
 };
-/** The machine's views in the order the panel program gives them; the page opens on the first. */
-const shownViews = () => (panel.description?.views ?? []).filter((key) => VIEWS[key]);
+/** The machine's views in their order; the page opens on the first. */
+const shownViews = () => panel.description?.views ?? [];
 
 function buildViews() {
   const nav = byId('views');
@@ -1454,7 +1410,7 @@ async function buildSchematic() {
   if (!shownViews().includes('schematic')) return;
   let text;
   try {
-    text = await (await fetch('/api/schematic')).text();
+    text = await (await fetch('/schematic.svg')).text();
   } catch {
     view.append(el('p', { class: 'empty', text: 'The drawing could not be fetched from the panel program.' }));
     return;
@@ -1472,14 +1428,18 @@ async function buildSchematic() {
   const inside = frame.attachShadow({ mode: 'open' });
   inside.append(el('link', { rel: 'stylesheet', href: 'schematic.css' }), svg);
   panel.drawn = inside;
+  const lacks = new Set();
   for (const shape of svg.querySelectorAll('[data-target]')) {
     const target = panel.targets.get(shape.dataset.target);
-    if (target) bindShape(shape, target);
-    else shape.dataset.lacking = 'true';
+    if (target) {
+      bindShape(shape, target);
+    } else {
+      shape.dataset.lacking = 'true';
+      lacks.add(shape.dataset.target);
+    }
   }
-  const lacks = panel.description.schematic_lacks;
-  if (lacks.length) {
-    view.append(el('div', { class: 'notice' }, el('b', { text: 'The drawing names targets this machine does not have: ' }), lacks.join(', ')));
+  if (lacks.size) {
+    view.append(el('div', { class: 'notice' }, el('b', { text: 'The drawing names targets this machine does not have: ' }), [...lacks].join(', ')));
   }
   const full = Boolean(document.body.dataset.full);
   const toFull = el('button', { class: 'schematic-full', type: 'button', 'aria-pressed': String(full), title: full ? FULL_LEAVE : FULL_TAKE, 'aria-label': full ? FULL_LEAVE : FULL_TAKE });
@@ -1626,24 +1586,28 @@ function buildObjects() {
     if (bytes.length > 4 && bytes.every((byte) => byte === 0 || (byte >= 32 && byte < 127))) lines.push(line('text', String.fromCharCode(...bytes.filter(Boolean))));
     result.replaceChildren(...lines);
   };
+  const asked = async (call, message) => {
+    const reply = await ask(`/api/${call}`, message, { within: OBJECT_ANSWERED_WITHIN_MS });
+    return reply.outcome === 'failed' ? reply : messages.deviceAnswerOf(reply);
+  };
   const read = el('button', { class: 'btn primary', type: 'button', text: 'Read', onclick: async () => {
     if (!valid()) return;
     show(feedback, 'pending', 'asked, waiting for the device…');
-    const answer = await ask('/api/object/read', which(), { within: OBJECT_ANSWERED_WITHIN_MS });
-    show(feedback, answer.outcome, inWords(answer));
-    logged(`read ${named(which())}`, answer.outcome, inWords(answer));
+    const answer = await asked('ReadObject', which());
+    show(feedback, answer.outcome, messages.inWords(answer));
+    logged(`read ${named(which())}`, answer.outcome, messages.inWords(answer));
     if (answer.outcome === 'done') shown(answer.data); else result.replaceChildren();
   } });
   const write = el('button', { class: 'btn', type: 'button', text: 'Write', disabled: !may, onclick: async () => {
-    const bytes = data.value.trim().split(/[\s,]+/).filter(Boolean).map((byte) => parseInt(byte, 16));
-    if (!valid() || !bytes.length || bytes.some((byte) => !(byte >= 0 && byte <= 255))) {
+    const bytes = messages.bytesTyped(data.value);
+    if (!valid() || !bytes) {
       show(feedback, 'failed', '✗ give the bytes as hexadecimal pairs, such as 01 00');
       return;
     }
     show(feedback, 'pending', 'sent, waiting for the device…');
-    const answer = await ask('/api/object/write', { ...which(), data: bytes }, { within: OBJECT_ANSWERED_WITHIN_MS });
-    show(feedback, answer.outcome, inWords(answer));
-    logged(`write ${named(which())} ← ${data.value.trim()}`, answer.outcome, inWords(answer));
+    const answer = await asked('WriteObject', { ...which(), data: messages.bytesAsText(bytes) });
+    show(feedback, answer.outcome, messages.inWords(answer));
+    logged(`write ${named(which())} ← ${data.value.trim()}`, answer.outcome, messages.inWords(answer));
   } });
   view.append(el('div', { class: 'objects' },
     el('h2', { text: 'An object of a device\'s dictionary' }),
@@ -1664,16 +1628,11 @@ function adopt(description) {
   panel.inspectorScope?.drop();
   panel.watchers.clear();
   panel.readings.clear();
-  panel.targets.clear();
   panel.commanded.clear();
   panel.collected = null;
   panel.changesLogged.clear();
   panel.inspected = null;
-  for (const target of description.targets) panel.targets.set(target.name, { ...target });
-  for (const target of panel.targets.values()) {
-    target.whole = panel.targets.get(target.part_of) ?? null;
-    target.parts = target.parts.map((name) => panel.targets.get(name));
-  }
+  panel.targets = messages.targetsOf(description.targets);
   panel.pinned = kept('pinned').filter((name) => panel.targets.has(name));
   panel.shutGroups = new Set(kept('shut-groups'));
   buildRate();
@@ -1698,65 +1657,147 @@ function browserNumber() {
   }
 }
 
+/** This page's number, which no other page has. */
+const PAGE = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+
+/** The stream of readings the page follows; null while it has none. */
+let stream = null;
+
+/** Opens a stream of every target's readings at the page's rate. */
+async function openReadings() {
+  const over = new AbortController();
+  const answer = await fetch(`/api/Follow?page=${PAGE}&browser=${browserNumber()}`, {
+    method: 'POST',
+    headers: JSON_IN,
+    body: JSON.stringify({ targets: [...panel.targets.keys()], at_most_every_ms: panel.rate }),
+    signal: over.signal,
+  });
+  if (!answer.ok) throw new Error(messages.notCarriedOut(await answer.json(), panel.about.panel_version).why);
+  const opened = { text: answer.body.pipeThrough(new TextDecoderStream()).getReader(), why: null };
+  /** Ends it, for `why` where that is not the page's own doing. */
+  opened.close = (why = null) => { opened.why = why; over.abort(); };
+  return opened;
+}
+
+/** Why a request did not go through. A browser gives no reason for one that reached nobody. */
+const whyGone = (error) => (error instanceof TypeError ? NO_PANEL_PROGRAM : error.message);
+
+/** Takes a stream's readings until it ends; says why it did. */
+async function takeReadings(from) {
+  const messagesOf = messages.messagesByLine();
+  try {
+    for (;;) {
+      const { done, value } = await from.text.read();
+      if (done) return 'the machine\'s server ended the stream';
+      const arrived = messagesOf(value);
+      took(arrived.filter((one) => !one.error).map(messages.readingOf));
+      const last = arrived.find((one) => one.error);
+      if (last) return messages.notCarriedOut(last.error, panel.about.panel_version).why;
+      keepUp();
+    }
+  } catch (error) {
+    return from.why ?? whyGone(error);
+  }
+}
+
+/** How often the page reads every target, which tells when a reading stops being fresh: the stream
+ *  carries changes only. As often it says that it is there, for what toggles for it. */
+const READ_EVERY_MS = 1000;
 /** The readings that come at an interval are late once so many of them did not arrive. */
 const LATE_READINGS = 2;
+let keptUpAt = -Infinity;
+let reads = false;
+let lastReadAt = null;
 
-function followed() {
-  return new Promise((ended) => {
-    const stream = new EventSource(`/api/readings?browser=${browserNumber()}`);
-    const over = (why) => { stream.close(); ended(why); };
-    const data = (event) => JSON.parse(event.data);
-    stream.addEventListener('page', (event) => {
-      const said = data(event);
-      if (said.boot_id !== panel.description.boot_id) return over('the machine\'s server started anew');
-      panel.page = said.page;
-      setLink('live', `live · ${panel.description.server}`);
-      if (panel.rate !== panel.description.at_most_every_ms) askRate();
-    });
-    stream.addEventListener('readings', (event) => took(data(event)));
-    let lastFresh = null;
-    stream.addEventListener('fresh', (event) => {
-      took(data(event));
-      if (panel.standing.size) ask('/api/here', { page: panel.page }, { first: true });
-      const now = performance.now();
-      const waited = lastFresh === null ? 0 : now - lastFresh;
-      lastFresh = now;
-      if (waited > LATE_READINGS * panel.description.at_most_every_ms_highest) {
-        logged('readings', 'failed', `none arrived for ${(waited / 1000).toFixed(1)} s: the connection to this browser, or the page, stood still`);
-      }
-    });
-    stream.addEventListener('standing_in', (event) => {
-      const said = data(event);
-      const on = panel.standing.get(said.target);
-      if (!on) return;
-      if (said.ended) {
-        panel.standing.delete(said.target);
-        logged(`${said.target} ← toggle by itself`, 'failed', `✗ stopped: the panel program heard nothing from this page for ${(said.silent_ms / 1000).toFixed(1)} s`);
-        touched(`standing:${said.target}`), touched('standing');
-        return;
-      }
-      if (on.applied !== null && on.applied !== said.applied) logged(`${said.target} ← toggle by itself`, said.applied ? 'applied' : 'rejected', said.applied ? '✓ its commands are applied again' : '✗ its commands are rejected');
+/** Called by a timer and at whatever arrives: a browser holds back the timers of a page that is not
+ *  shown. A page that hangs does neither. */
+function keepUp() {
+  const now = performance.now();
+  if (!stream || now - keptUpAt < READ_EVERY_MS) return;
+  keptUpAt = now;
+  if (panel.standing.size) sayHere();
+  if (!reads) readAll();
+}
+
+async function readAll() {
+  const [of, boot] = [stream, panel.description.boot_id];
+  reads = true;
+  const answer = await ask('/api/Read', { targets: [...panel.targets.keys()] }, { within: READ_ANSWERED_WITHIN_MS });
+  reads = false;
+  if (!stream || panel.description.boot_id !== boot) return;
+  if (answer.outcome === 'failed') {
+    // The machine's server did not carry it out. A connection to this browser that stands still
+    // ends nothing: it can come back.
+    if (answer.code) of.close(answer.why);
+    return;
+  }
+  took(answer.readings.map(messages.readingOf));
+  const now = performance.now();
+  const waited = lastReadAt === null ? 0 : now - lastReadAt;
+  lastReadAt = now;
+  if (waited > LATE_READINGS * READ_EVERY_MS) {
+    logged('readings', 'failed', `none arrived for ${(waited / 1000).toFixed(1)} s: the connection to this browser, or the page, stood still`);
+  }
+}
+
+/** Says that this page is there, and takes how the levels that toggle for it fare. */
+async function sayHere() {
+  const levels = await ask('/page/here', { page: PAGE }, { first: true });
+  if (levels.outcome === 'failed') return;
+  for (const [name, said] of Object.entries(levels)) {
+    const on = panel.standing.get(name);
+    if (!on) continue;
+    if (said.silent_ms !== null) {
+      panel.standing.delete(name);
+      logged(`${name} ← toggle by itself`, 'failed', `✗ stopped: the panel program heard nothing from this page for ${(said.silent_ms / 1000).toFixed(1)} s`);
+    } else if (on.applied !== said.applied) {
+      if (on.applied !== null) logged(`${name} ← toggle by itself`, said.applied ? 'applied' : 'rejected', said.applied ? '✓ its commands are applied again' : '✗ its commands are rejected');
       on.applied = said.applied;
-      touched(`standing:${said.target}`), touched('standing');
-    });
-    stream.addEventListener('ended', (event) => over(data(event).why ?? 'the stream ended'));
-    stream.onerror = () => over('the panel program does not answer');
-  });
+    } else {
+      continue;
+    }
+    touched(`standing:${name}`), touched('standing');
+  }
+}
+
+/** What a call says about the machine; an error where it is not answered. */
+async function asksMachine(call) {
+  const reply = await ask(`/api/${call}`, {}, { within: READ_ANSWERED_WITHIN_MS });
+  if (reply.outcome === 'failed') throw new Error(reply.why);
+  return reply;
+}
+
+/** Follows the readings until they end; says why they did. */
+async function followed() {
+  stream = await openReadings();
+  try {
+    if ((await asksMachine('Describe')).boot_id !== panel.description.boot_id) return 'the machine\'s server started anew';
+    setLink('live', `live · ${panel.description.server}`);
+    [keptUpAt, lastReadAt] = [-Infinity, null];
+    for (;;) {
+      const from = stream;
+      const why = await takeReadings(from);
+      // At another rate the page has taken another stream.
+      if (stream === from) return why;
+    }
+  } finally {
+    stream.close();
+    stream = null;
+  }
 }
 
 async function run() {
   for (;;) {
+    let why;
     try {
-      const answer = await fetch('/api/description');
-      const description = await answer.json();
-      if (!answer.ok) throw new Error(description.why ?? 'the machine\'s server does not answer');
-      adopt(description);
-      const why = await followed();
-      setLink('away', `reconnecting · ${why}`);
+      panel.about = await (await fetch('/panel.json')).json();
+      const description = await asksMachine('Describe');
+      adopt(messages.machineOf(panel.about, description, await ask('/api/Hello', {})));
+      why = await followed();
     } catch (error) {
-      const gone = error instanceof TypeError;
-      setLink('away', gone ? 'the panel program does not answer' : `reconnecting · ${error.message}`);
+      why = whyGone(error);
     }
+    setLink('away', `reconnecting · ${why}`);
     // What toggled by itself did so for the stream that ended.
     for (const name of [...panel.standing.keys()]) { panel.standing.delete(name); touched(`standing:${name}`), touched('standing'); }
     await sleep(1000);
@@ -1802,6 +1843,7 @@ function wire() {
   if (asked.get('filter')) { filter.value = asked.get('filter'); panel.filter = filter.value; }
   if (asked.get('active') === 'only') panel.activeOnly = true, byId('active-only').setAttribute('aria-pressed', 'true');
   setInterval(() => panel.activeOnly && applyFilter(), 1000);
+  setInterval(keepUp, READ_EVERY_MS);
   // What sticks under the top of the page starts below it, and what lies over a view's foot ends
   // above the log, whatever their heights.
   document.body.append(aimedAt);

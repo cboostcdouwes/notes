@@ -12,10 +12,10 @@ use std::time::{Duration, Instant};
 enum Control {
     /// Not since the start, which is no loss.
     NotYet,
-    /// `again` where it was lost before.
-    Held { again: bool },
+    /// `lost_for`: how long it was lost just before, where it was.
+    Held { lost_for: Option<Duration> },
     /// For the cause of this code.
-    Lost { code: u32 },
+    Lost { code: u32, since: Instant },
 }
 
 struct ControlLosses {
@@ -35,11 +35,11 @@ impl ControlLosses {
     /// Takes what the target reads, and writes its line where that is news.
     fn read(&mut self, value: Value, now: Instant) {
         self.control = match (self.control, fault_code(value)) {
-            (Control::NotYet, None) => Control::Held { again: false },
-            (Control::Lost { .. }, None) => Control::Held { again: true },
-            (Control::Held { .. }, Some(code)) => Control::Lost { code },
+            (Control::NotYet, None) => Control::Held { lost_for: None },
+            (Control::Lost { since, .. }, None) => Control::Held { lost_for: Some(now - since) },
+            (Control::Held { .. }, Some(code)) => Control::Lost { code, since: now },
             // Another cause than before, in the same loss.
-            (Control::Lost { code: before }, Some(code)) if code != before => Control::Lost { code },
+            (Control::Lost { code: before, since }, Some(code)) if code != before => Control::Lost { code, since },
             _ => return,
         };
         self.write(now);
@@ -58,11 +58,15 @@ impl ControlLosses {
         let held_back = (held_back > 0).then_some(held_back);
         match self.control {
             Control::NotYet => {}
-            Control::Held { again: false } => tracing::info!("the server controls the machine"),
-            Control::Held { again: true } => {
-                tracing::warn!(held_back, "control of the machine is back; its outputs and axes wait for new commands")
+            Control::Held { lost_for: None } => tracing::info!("the server controls the machine"),
+            Control::Held { lost_for: Some(lost_for) } => {
+                tracing::warn!(
+                    ?lost_for,
+                    held_back,
+                    "control of the machine is back; its outputs and axes wait for new commands"
+                )
             }
-            Control::Lost { code } => {
+            Control::Lost { code, .. } => {
                 let cause = self.clients.description().targets[usize::from(self.target)].meaning_of(code);
                 let not_answering = not_answering(&self.clients).join(", ");
                 let not_answering = (!not_answering.is_empty()).then_some(not_answering);
@@ -183,6 +187,20 @@ mod tests {
         let lines = lines_of(&[HELD, lost_for(MISSING), lost_for(ASKED), lost_for(ASKED), HELD]);
         let told: Vec<_> = lines[1..].iter().map(|line| (line.level, line.field("cause"))).collect();
         assert_eq!(told, [(Level::WARN, Some(MISSING.1)), (Level::WARN, Some(ASKED.1)), (Level::WARN, None)]);
+    }
+
+    #[test]
+    fn the_return_of_control_tells_how_long_the_whole_loss_lasted() {
+        const LASTED: Duration = Duration::from_millis(250);
+        let log = ReadLog::start();
+        let mut losses = ControlLosses::of(machine().0).unwrap();
+        let start = Instant::now();
+        losses.read(HELD, start);
+        losses.read(lost_for(MISSING), start);
+        losses.read(lost_for(ASKED), start + LASTED / 2);
+        losses.read(HELD, start + LASTED);
+        let back = log.lines().pop().unwrap();
+        assert_eq!(back.field("lost_for"), Some(format!("{LASTED:?}").as_str()));
     }
 
     #[test]

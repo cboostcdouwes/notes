@@ -1,7 +1,7 @@
 //! A simulated ECOMODUL-EtherCAT, written from CiA-402, ETG.1000.6 and the object dictionary
 //! manual (20080048-6.92-OBJen-019), not from the driver: the object dictionary with what the
 //! module refuses, process data laid out by the mapping and assignment objects (at most 8
-//! objects and 32 bytes a PDO), and per axis the power state machine with Quick Stop, homing
+//! objects a PDO), and per axis the power state machine with Quick Stop, homing
 //! with its error bit, Profile Position with its setpoint handshake, whose speed and ramps count
 //! from the start edge on, the velocity mode, the current mode, and faults.
 //!
@@ -19,6 +19,7 @@
 //! - while the axis switch selects axis 2, an SDO to axis 1's copy of a 0x6000-range object
 //!   reaches axis 2's (manual 5.2.31.2: the switched axis is addressed with the normal object
 //!   set), and axis 2's own copy stays where it is;
+//! - a controlword with the Fault Reset bit carries no command;
 //! - the Quick Stop option takes 0..=8; 5..=8 stay in Quick Stop Active at standstill and take
 //!   Enable Operation back to Operation Enabled, every other option switches the power stage off
 //!   at standstill; a Quick Stop discards the running setpoint;
@@ -45,21 +46,13 @@
 //!   whether it covers a silent ring is not known.
 
 use super::{BUS_NAME, EcomodulConfig, EcomodulFactory};
+use crate::cia402_sim::{Command, Homing, Power, Setpoint, SimAxis, mode_bits};
 use crate::homing_sim::{HomingRun, Switch, switches_of};
-use ethercat_realtime::{ABORT_NO_OBJECT, ABORT_READ_ONLY, Identity, SimDevice, SimulatedFamily};
-use std::collections::{BTreeMap, BTreeSet};
+use ethercat_realtime::coe_sim::{
+    ABORT_NOT_MAPPABLE, ABORT_RANGE, INPUT_ASSIGNMENT, OUTPUT_ASSIGNMENT, Objects, OwnRule, number,
+};
+use ethercat_realtime::{Identity, SimDevice, SimulatedFamily};
 use std::time::Duration;
-
-/// Data type does not match, length of service parameter does not match.
-const ABORT_LENGTH: u32 = 0x0607_0010;
-/// The object cannot be mapped to the PDO.
-const ABORT_NOT_MAPPABLE: u32 = 0x0604_0041;
-/// The number and length of the mapped objects exceed the PDO length.
-const ABORT_PDO_LENGTH: u32 = 0x0604_0042;
-/// Value range of parameter exceeded.
-const ABORT_RANGE: u32 = 0x0609_0030;
-/// Data cannot be transferred in the present device state.
-const ABORT_DEVICE_STATE: u32 = 0x0800_0022;
 
 /// The module's axis count, as the 2-axis variant reports it in 0x3000:00.
 const AXES: usize = 2;
@@ -73,28 +66,12 @@ const OBJECT_STRIDE: u16 = 0x800;
 const PDO_STRIDE: u16 = 0x10;
 const RX_PDO: u16 = 0x1600;
 const TX_PDO: u16 = 0x1A00;
-const RX_ASSIGN: u16 = 0x1C12;
-const TX_ASSIGN: u16 = 0x1C13;
 const MAPPING_ENTRIES: u8 = 8;
-/// The most bytes one PDO holds.
-const MAPPING_BYTES: u32 = 32;
-/// The objects behind the axis switch: input functions, polarity, end stop current and time.
-const SWITCHED: [(u16, u8); 4] = [(0x2169, 1), (0x2170, 1), (0x2699, 1), (0x2699, 2)];
 
-/// Axis 1's mappable objects, with their width in bytes.
-const RX_MAPPABLE: [(u16, usize); 8] =
-    [(0x6040, 2), (0x607A, 4), (0x6060, 1), (0x6081, 4), (0x6083, 4), (0x6084, 4), (0x60FF, 4), (0x6071, 2)];
-const TX_MAPPABLE: [(u16, usize); 5] = [(0x6041, 2), (0x6061, 1), (0x6064, 4), (0x606C, 4), (0x603F, 2)];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Power {
-    SwitchOnDisabled,
-    ReadyToSwitchOn,
-    SwitchedOn,
-    OperationEnabled,
-    QuickStopActive,
-    Fault,
-}
+/// Axis 1's mappable objects, as entries of a mapping.
+const RX_MAPPABLE: [u32; 8] =
+    [0x6040_0010, 0x607A_0020, 0x6060_0008, 0x6081_0020, 0x6083_0020, 0x6084_0020, 0x60FF_0020, 0x6071_0010];
+const TX_MAPPABLE: [u32; 5] = [0x6041_0010, 0x6061_0008, 0x6064_0020, 0x606C_0020, 0x603F_0010];
 
 /// How long the Fault Reset bit (controlword bit 7) has to stay set before the module clears a
 /// fault. Measured on one module, with fault 0x5442 after its safety circuit had opened and
@@ -104,146 +81,36 @@ enum Power {
 /// 100 ms.
 pub const FAULT_RESET_HELD_FOR: Duration = Duration::from_millis(110);
 
-/// A Profile Position setpoint as the start edge latched it, in increments, increments per
-/// second and per second squared.
-#[derive(Debug, Clone, Copy)]
-struct Trajectory {
-    target: i32,
-    velocity: f64,
-    acceleration: f64,
-    deceleration: f64,
-}
-
 /// One axis of the module.
-#[derive(Debug)]
-struct SimAxis {
-    power: Power,
-    /// The controlword of the last exchange, and the one this exchange carries.
-    controlword: u16,
-    received: u16,
-    target_position: i32,
-    /// Target Velocity (0x60FF), in inc/64 s.
-    target_velocity: i32,
-    /// Target Current (0x6071), in the drive's current scale.
-    target_current: i16,
+#[derive(Debug, Default)]
+struct ModuleAxis {
+    cia402: SimAxis,
     requested_mode: i8,
-    mode: i8,
     /// How long another mode has been requested of an axis that shows it is homed.
     leaving_homing: Duration,
-    position: f64,
-    /// In increments per second.
-    velocity: f64,
-    /// The latched Profile Position setpoint.
-    trajectory: Option<Trajectory>,
-    setpoint_ack: bool,
-    homing_left: Option<u32>,
-    homing_attained: bool,
-    homing_error: bool,
-    fail_homing: bool,
-    error_code: u16,
-    /// How long the Fault Reset bit has stayed set since it was set in the fault state; `None`
-    /// while it is clear, and while it was set before the fault.
-    reset_held: Option<Duration>,
-    /// What caused the fault is still there: no reset clears it.
-    fault_lasts: bool,
 }
 
-impl SimAxis {
-    fn new() -> SimAxis {
-        SimAxis {
-            power: Power::SwitchOnDisabled,
-            controlword: 0,
-            received: 0,
-            target_position: 0,
-            target_velocity: 0,
-            target_current: 0,
-            requested_mode: 0,
-            mode: 0,
-            leaving_homing: Duration::ZERO,
-            position: 0.0,
-            velocity: 0.0,
-            trajectory: None,
-            setpoint_ack: false,
-            homing_left: None,
-            homing_attained: false,
-            homing_error: false,
-            fail_homing: false,
-            error_code: 0,
-            reset_held: None,
-            fault_lasts: false,
+impl ModuleAxis {
+    /// Takes the requested mode, after a homing only [`LEAVES_HOMING_AFTER`] it was requested.
+    fn change_mode(&mut self, period: Duration) {
+        let asks_for_another = matches!(self.requested_mode, 1 | 3 | 4 | 6) && self.cia402.mode != self.requested_mode;
+        let shows_homed = self.cia402.mode == 6 && self.cia402.homing_attained;
+        if asks_for_another && shows_homed && self.leaving_homing < LEAVES_HOMING_AFTER {
+            self.leaving_homing += period;
+            return;
+        }
+        self.leaving_homing = Duration::ZERO;
+        if asks_for_another {
+            self.cia402.mode = self.requested_mode;
         }
     }
-
-    fn stop_dead(&mut self) {
-        self.velocity = 0.0;
-        self.trajectory = None;
-        self.homing_left = None;
-    }
-
-    fn statusword(&self) -> u16 {
-        // Bit 4, voltage enabled, is always set; bit 5 is clear only in Quick Stop Active.
-        let mut word = match self.power {
-            Power::SwitchOnDisabled => 0x0050,
-            Power::ReadyToSwitchOn => 0x0031,
-            Power::SwitchedOn => 0x0033,
-            Power::OperationEnabled => 0x0037,
-            Power::QuickStopActive => 0x0017,
-            Power::Fault => 0x0018,
-        };
-        let standing = self.velocity == 0.0;
-        let (reached, bit12) = match self.mode {
-            6 => {
-                if self.homing_error {
-                    word |= 1 << 13;
-                }
-                (self.homing_left.is_none() && standing, self.homing_attained)
-            }
-            // The velocity setpoint has been reached; velocity zero reached.
-            3 => {
-                let off = self.velocity - f64::from(self.target_velocity) / 64.0;
-                (off.abs() < 0.5, standing)
-            }
-            4 => (false, false),
-            _ => {
-                let at_target =
-                    self.trajectory.is_none_or(|trajectory| (self.position - f64::from(trajectory.target)).abs() < 0.5);
-                (standing && at_target, self.setpoint_ack)
-            }
-        };
-        if reached {
-            word |= 1 << 10;
-        }
-        if bit12 {
-            word |= 1 << 12;
-        }
-        word
-    }
-}
-
-/// The parameters an axis moves with, read from its objects, in increments per second and per
-/// second squared.
-#[derive(Debug, Clone, Copy)]
-struct Ramp {
-    velocity: f64,
-    acceleration: f64,
-    deceleration: f64,
-    homing: HomingRun,
-    quick_stop_option: i16,
 }
 
 pub struct SimEcomodul {
-    objects: BTreeMap<(u16, u8), Vec<u8>>,
+    objects: Objects,
     /// The objects behind the axis switch, per axis.
-    switched: [BTreeMap<(u16, u8), Vec<u8>>; AXES],
-    read_only: BTreeSet<(u16, u8)>,
-    /// Writes a test makes the module refuse, with the abort code.
-    refused: BTreeMap<(u16, u8), u32>,
-    /// Writes a test makes the module accept without keeping.
-    forgotten: BTreeSet<(u16, u8)>,
-    /// The process data layout `(outputs, inputs)` as `(object index, bytes)`, fixed when the
-    /// module enters SAFE-OP.
-    layout: (Vec<(u16, usize)>, Vec<(u16, usize)>),
-    axes: [SimAxis; AXES],
+    switched: [Objects; AXES],
+    axes: [ModuleAxis; AXES],
     /// How many exchanges a homing run takes.
     pub homing_periods: u32,
     /// The acceleration, in increments/s², that one unit of target current gives an axis in the
@@ -269,112 +136,82 @@ fn axis_object(index: u16) -> Option<(usize, u16)> {
     Some((axis, index - axis as u16 * OBJECT_STRIDE))
 }
 
-/// The axis and direction of a mapping object: `Some((axis, receive))`.
-fn mapping_object(index: u16) -> Option<(usize, bool)> {
-    (0..AXES).find_map(|axis| {
-        let offset = axis as u16 * PDO_STRIDE;
-        if index == RX_PDO + offset {
-            Some((axis, true))
-        } else if index == TX_PDO + offset {
-            Some((axis, false))
-        } else {
-            None
-        }
-    })
-}
-
-fn value(bytes: &[u8]) -> u32 {
-    let mut word = [0; 4];
-    word[..bytes.len()].copy_from_slice(bytes);
-    u32::from_le_bytes(word)
-}
-
 impl SimEcomodul {
     pub fn new() -> SimEcomodul {
-        let mut objects = BTreeMap::new();
-        let mut object = |index: u16, sub: u8, value: &[u8]| {
-            objects.insert((index, sub), value.to_vec());
-        };
-        object(0x3000, 0, &[AXES as u8]);
-        for (axis, id) in NODE_IDS.iter().enumerate() {
-            object(0x3000, axis as u8 + 1, &id.to_le_bytes());
-        }
-        object(0x3001, 0, &[NODE_IDS[0] as u8]);
+        let mut objects = Objects::default();
+        objects.set(0x3000, 0, AXES as u8);
+        objects.read_only(0x3000);
         for axis in 0..AXES as u16 {
             let at = |index: u16| index + axis * OBJECT_STRIDE;
             // Factory values.
-            object(at(0x6040), 0, &0u16.to_le_bytes());
-            object(at(0x6041), 0, &0u16.to_le_bytes());
-            object(at(0x603F), 0, &0u16.to_le_bytes());
-            object(at(0x6060), 0, &0i8.to_le_bytes());
-            object(at(0x6061), 0, &0i8.to_le_bytes());
-            object(at(0x6064), 0, &0i32.to_le_bytes());
-            object(at(0x606C), 0, &0i32.to_le_bytes());
-            object(at(0x607A), 0, &0i32.to_le_bytes());
-            object(at(0x60FF), 0, &0i32.to_le_bytes());
-            object(at(0x6071), 0, &0i16.to_le_bytes());
-            object(at(0x605A), 0, &2i16.to_le_bytes());
-            object(at(0x607D), 1, &i32::MIN.to_le_bytes());
-            object(at(0x607D), 2, &i32::MAX.to_le_bytes());
-            object(at(0x6081), 0, &640_000u32.to_le_bytes());
-            object(at(0x6083), 0, &10_000u32.to_le_bytes());
-            object(at(0x6084), 0, &10_000u32.to_le_bytes());
-            object(at(0x608F), 1, &4096u32.to_le_bytes());
-            object(at(0x608F), 2, &1u32.to_le_bytes());
-            object(at(0x6098), 0, &34i8.to_le_bytes());
-            object(at(0x6099), 1, &64_000u32.to_le_bytes());
-            object(at(0x6099), 2, &6_400u32.to_le_bytes());
-            object(at(0x609A), 0, &10_000u32.to_le_bytes());
-            for pdo in [RX_PDO, TX_PDO] {
-                let pdo = pdo + axis * PDO_STRIDE;
-                object(pdo, 0, &[0]);
-                for sub in 1..=MAPPING_ENTRIES {
-                    object(pdo, sub, &0u32.to_le_bytes());
-                }
+            objects.set(at(0x6040), 0, 0u16);
+            objects.set(at(0x6060), 0, 0i8);
+            objects.set(at(0x607A), 0, 0i32);
+            objects.set(at(0x60FF), 0, 0i32);
+            objects.set(at(0x6071), 0, 0i16);
+            objects.set(at(0x605A), 0, 2i16);
+            objects.set(at(0x607D), 1, i32::MIN);
+            objects.set(at(0x607D), 2, i32::MAX);
+            objects.set(at(0x6081), 0, 640_000u32);
+            objects.set(at(0x6083), 0, 10_000u32);
+            objects.set(at(0x6084), 0, 10_000u32);
+            objects.set(at(0x608F), 1, 4096u32);
+            objects.set(at(0x608F), 2, 1u32);
+            objects.set(at(0x6098), 0, 34i8);
+            objects.set(at(0x6099), 1, 64_000u32);
+            objects.set(at(0x6099), 2, 6_400u32);
+            objects.set(at(0x609A), 0, 10_000u32);
+            // What the axis reports.
+            objects.set(at(0x6041), 0, 0u16);
+            objects.set(at(0x603F), 0, 0u16);
+            objects.set(at(0x6061), 0, 0i8);
+            objects.set(at(0x6064), 0, 0i32);
+            objects.set(at(0x606C), 0, 0i32);
+            for index in [0x6041, 0x603F, 0x6061, 0x6064, 0x606C] {
+                objects.read_only(at(index));
             }
         }
-        for (assign, pdo) in [(RX_ASSIGN, RX_PDO), (TX_ASSIGN, TX_PDO)] {
-            object(assign, 0, &[8]);
-            for axis in 0..AXES as u16 {
-                object(assign, axis as u8 + 1, &(pdo + axis * PDO_STRIDE).to_le_bytes());
+        for (assignment, first, mappable) in
+            [(OUTPUT_ASSIGNMENT, RX_PDO, &RX_MAPPABLE[..]), (INPUT_ASSIGNMENT, TX_PDO, &TX_MAPPABLE[..])]
+        {
+            let pdos: [u16; AXES] = std::array::from_fn(|axis| first + axis as u16 * PDO_STRIDE);
+            for (axis, pdo) in (0..).zip(pdos) {
+                let offset = u32::from(axis * OBJECT_STRIDE) << 16;
+                objects.list::<u32>(pdo, MAPPING_ENTRIES, &[], move |entry| {
+                    entry == 0 || mappable.iter().any(|object| object + offset == entry)
+                });
             }
+            objects.list(assignment, AXES as u8, &pdos, move |pdo| pdos.contains(&(pdo as u16)));
+            objects.set(assignment, 0, 8u8);
         }
         let switched = std::array::from_fn(|_| {
-            SWITCHED
-                .iter()
-                .map(|&(index, sub)| {
-                    let width = if index == 0x2699 { 2 } else { 4 };
-                    ((index, sub), vec![0; width])
-                })
-                .collect()
+            let mut objects = Objects::default();
+            // Input functions, polarity, end stop current and time.
+            objects.set(0x2169, 1, 0u32);
+            objects.set(0x2170, 1, 0u32);
+            objects.set(0x2699, 1, 0u16);
+            objects.set(0x2699, 2, 0u16);
+            objects
         });
-        let mut read_only = BTreeSet::from([(0x3000, 0), (0x3000, 1), (0x3000, 2)]);
-        for axis in 0..AXES as u16 {
-            for index in [0x6041, 0x6061, 0x6064, 0x606C, 0x603F] {
-                read_only.insert((index + axis * OBJECT_STRIDE, 0));
-            }
-        }
-        SimEcomodul {
+        let mut module = SimEcomodul {
             objects,
             switched,
-            read_only,
-            refused: BTreeMap::new(),
-            forgotten: BTreeSet::new(),
-            layout: (Vec::new(), Vec::new()),
-            axes: std::array::from_fn(|_| SimAxis::new()),
+            axes: Default::default(),
             homing_periods: 20,
             acceleration_per_current: 100.0,
             answering: true,
             hidden_status_bits: 0,
-        }
+        };
+        module.set_node_ids(NODE_IDS);
+        module
     }
 
     /// Gives the axes other node IDs than [`NODE_IDS`].
     pub fn set_node_ids(&mut self, ids: [u16; AXES]) {
         for (sub, id) in (1..).zip(ids) {
-            self.objects.insert((0x3000, sub), id.to_le_bytes().to_vec());
+            self.objects.set(0x3000, sub, id);
         }
-        self.objects.insert((0x3001, 0), vec![ids[0] as u8]);
+        self.objects.set(0x3001, 0, ids[0] as u8);
     }
 
     fn node_ids(&self) -> [u16; AXES] {
@@ -383,36 +220,37 @@ impl SimEcomodul {
 
     /// A module of another variant, which reports `count` axes in 0x3000:00.
     pub fn set_axis_count(&mut self, count: u8) {
-        self.objects.insert((0x3000, 0), vec![count]);
+        self.objects.set(0x3000, 0, count);
     }
 
     /// Makes the module refuse every write to this object.
     pub fn refuse_write(&mut self, index: u16, sub: u8) {
-        self.refused.insert((index, sub), ABORT_NOT_MAPPABLE);
+        self.every_copy().for_each(|objects| objects.refuse_write(index, sub, ABORT_NOT_MAPPABLE));
     }
 
     /// Makes the module accept writes to this object without keeping them. For an object behind
     /// the axis switch, on every axis.
     pub fn forget(&mut self, index: u16, sub: u8) {
-        self.forgotten.insert((index, sub));
+        self.every_copy().for_each(|objects| objects.forget(index, sub));
+    }
+
+    fn every_copy(&mut self) -> impl Iterator<Item = &mut Objects> {
+        std::iter::once(&mut self.objects).chain(&mut self.switched)
     }
 
     /// Axis `axis` (counted from 1) trips with this error code.
     pub fn inject_fault(&mut self, axis: usize, error_code: u16) {
-        let axis = &mut self.axes[axis - 1];
-        axis.error_code = error_code;
-        axis.power = Power::Fault;
-        axis.stop_dead();
+        self.axes[axis - 1].cia402.trip(error_code);
     }
 
     /// Whether what caused axis `axis`'s fault is still there, so that no reset clears it.
     pub fn keep_fault(&mut self, axis: usize, lasts: bool) {
-        self.axes[axis - 1].fault_lasts = lasts;
+        self.axes[axis - 1].cia402.fault_lasts = lasts;
     }
 
     /// Axis `axis`'s next homing run ends in the homing error.
     pub fn fail_next_homing(&mut self, axis: usize) {
-        self.axes[axis - 1].fail_homing = true;
+        self.axes[axis - 1].cia402.fail_homing = true;
     }
 
     /// The next statusword lacks these bits.
@@ -428,41 +266,39 @@ impl SimEcomodul {
 
     /// Takes axis `axis`'s power stage off, as a lost enable signal would.
     pub fn drop_power(&mut self, axis: usize) {
-        let axis = &mut self.axes[axis - 1];
-        axis.power = Power::SwitchOnDisabled;
-        axis.stop_dead();
+        self.axes[axis - 1].cia402.switch_off();
     }
 
     /// The module brakes axis `axis` by a Quick Stop of its own, as it can at a limit switch.
     pub fn quick_stop(&mut self, axis: usize) {
-        let axis = &mut self.axes[axis - 1];
-        axis.trajectory = None;
+        let axis = &mut self.axes[axis - 1].cia402;
+        axis.setpoint = None;
         axis.homing_left = None;
         axis.power = Power::QuickStopActive;
     }
 
     pub fn position(&self, axis: usize) -> i32 {
-        self.axes[axis - 1].position.round() as i32
+        self.axes[axis - 1].cia402.position.round() as i32
     }
 
-    /// The speed of the Profile Position setpoint axis `axis` has latched, in increments per
-    /// second.
+    /// The speed of the Profile Position setpoint axis `axis` has latched and not reached, in
+    /// increments per second.
     pub fn setpoint_speed(&self, axis: usize) -> Option<u32> {
-        self.axes[axis - 1].trajectory.map(|trajectory| trajectory.velocity as u32)
+        self.axes[axis - 1].cia402.setpoint.map(|setpoint| setpoint.velocity as u32)
     }
 
     /// Whether axis `axis`'s power stage is on.
     pub fn powered(&self, axis: usize) -> bool {
-        matches!(self.axes[axis - 1].power, Power::OperationEnabled | Power::QuickStopActive)
+        self.axes[axis - 1].cia402.powered()
     }
 
     /// Axis `axis`'s copy of an object behind the axis switch.
     pub fn switched(&self, axis: usize, index: u16, sub: u8) -> u32 {
-        value(&self.switched[axis - 1][&(index, sub)])
+        self.switched[axis - 1].number(index, sub)
     }
 
     fn object(&self, index: u16, sub: u8) -> u32 {
-        value(&self.objects[&(index, sub)])
+        self.objects.number(index, sub)
     }
 
     /// The axis the axis switch selects now.
@@ -471,43 +307,25 @@ impl SimEcomodul {
         self.node_ids().iter().position(|id| *id == node).expect("the axis switch takes only node IDs")
     }
 
-    /// The object an SDO to `index` reaches: of the 0x6000-range objects without an offset, the
-    /// copy of the axis the axis switch selects.
-    fn addressed(&self, index: u16) -> u16 {
-        match axis_object(index) {
-            Some((0, base)) => base + self.selected() as u16 * OBJECT_STRIDE,
-            _ => index,
+    /// Where an SDO to `index` ends, with the index there: at the axis the axis switch selects for
+    /// an object behind the switch and for a 0x6000-range object without an offset.
+    fn addressed(&mut self, index: u16) -> (&mut Objects, u16) {
+        let selected = self.selected();
+        match (index, axis_object(index)) {
+            (0x2169 | 0x2170 | 0x2699, _) => (&mut self.switched[selected], index),
+            (_, Some((0, base))) => (&mut self.objects, base + selected as u16 * OBJECT_STRIDE),
+            _ => (&mut self.objects, index),
         }
     }
 
-    /// The entries of the PDOs assigned to a sync manager, as `(object index, bytes)`, or
-    /// `None` for an assignment the module cannot lay out.
-    fn mapped(&self, assign: u16) -> Option<Vec<(u16, usize)>> {
-        let count = self.object(assign, 0) as u8;
-        let mut entries = Vec::new();
-        for sub in 1..=count {
-            let pdo = self.objects.get(&(assign, sub))?;
-            let pdo = value(pdo) as u16;
-            let mapped = self.object(pdo, 0) as u8;
-            if mapped == 0 {
-                return None;
-            }
-            for sub in 1..=mapped {
-                let entry = self.object(pdo, sub);
-                entries.push(((entry >> 16) as u16, (entry & 0xFF) as usize / 8));
-            }
-        }
-        Some(entries)
-    }
-
-    fn ramp(&self, axis: usize) -> Ramp {
+    /// The setpoint a start edge would latch, from the axis's objects.
+    fn offered_setpoint(&self, axis: usize) -> Setpoint {
         let at = |index: u16| index + axis as u16 * OBJECT_STRIDE;
-        Ramp {
+        Setpoint {
+            target: self.object(at(0x607A), 0) as i32,
             velocity: f64::from(self.object(at(0x6081), 0)) / 64.0,
             acceleration: f64::from(self.object(at(0x6083), 0)) * 16.0,
             deceleration: f64::from(self.object(at(0x6084), 0)) * 16.0,
-            homing: self.homing_run(axis),
-            quick_stop_option: self.object(at(0x605A), 0) as u16 as i16,
         }
     }
 
@@ -516,7 +334,7 @@ impl SimEcomodul {
     fn homing_run(&self, axis: usize) -> HomingRun {
         let at = |index: u16| index + axis as u16 * OBJECT_STRIDE;
         let method = self.object(at(0x6098), 0) as u8 as i8;
-        let functions = value(&self.switched[axis][&(0x2169, 1)]);
+        let functions = self.switched[axis].number(0x2169, 1);
         let assigned = |switch: &Switch| {
             let function = match switch {
                 Switch::PositiveLimit => 3,
@@ -525,7 +343,7 @@ impl SimEcomodul {
             };
             (0..8).any(|input| functions >> (4 * input) & 0xF == function)
         };
-        let finds_a_stop = value(&self.switched[axis][&(0x2699, 1)]) > 0;
+        let finds_a_stop = self.switched[axis].number(0x2699, 1) > 0;
         HomingRun {
             switch_speed: f64::from(self.object(at(0x6099), 1)) / 64.0,
             zero_speed: f64::from(self.object(at(0x6099), 2)) / 64.0,
@@ -538,103 +356,83 @@ impl SimEcomodul {
         }
     }
 
-    /// A write the module refuses for its value, with the abort code.
-    fn check_range(&self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
-        let raw = value(data);
+    /// The module refuses a number outside the range its manual gives the object.
+    fn own_rule(&self, index: u16, sub: u8, data: &[u8]) -> OwnRule {
+        let raw = number(data);
         let base = axis_object(index).map_or(index, |(_, base)| base);
         let within = match (base, sub) {
             (0x6081, 0) | (0x6099, _) => raw <= (1 << 29) - 1,
             (0x6083 | 0x6084 | 0x609A, 0) => (1..=(1 << 29) - 1).contains(&raw),
-            (0x6098, 0) => matches!(raw as u8 as i8, 1..=34 | -18..=-1),
-            (0x605A, 0) => (0..=8).contains(&(raw as u16 as i16)),
+            (0x6098, 0) => matches!(raw as i8, 1..=34 | -18..=-1),
+            (0x605A, 0) => (0..=8).contains(&(raw as i16)),
             (0x608F, 1) => (1..=i32::MAX as u32).contains(&raw),
             (0x2699, 1) => raw <= 16383,
             (0x2699, 2) => raw <= 1023,
             (0x3001, 0) => self.node_ids().contains(&(raw as u16)),
             _ => true,
         };
-        if within { Ok(()) } else { Err(ABORT_RANGE) }
+        if within { OwnRule::AsTheStandardSays } else { OwnRule::Refuse(ABORT_RANGE) }
     }
 
-    fn write_mapping(&self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
-        let (axis, receive) = mapping_object(index).expect("a mapping object");
-        if sub == 0 {
-            let bits: u32 = (1..=data[0].min(MAPPING_ENTRIES)).map(|entry| self.object(index, entry) & 0xFF).sum();
-            if data[0] > MAPPING_ENTRIES || bits > MAPPING_BYTES * 8 {
-                return Err(ABORT_PDO_LENGTH);
-            }
-            return Ok(());
-        }
-        if self.object(index, 0) != 0 {
-            return Err(ABORT_DEVICE_STATE);
-        }
-        let entry = value(data);
-        if entry == 0 {
-            return Ok(());
-        }
-        let (object, entry_sub, bits) = ((entry >> 16) as u16, (entry >> 8) as u8, (entry & 0xFF) as usize);
-        let mappable: &[(u16, usize)] = if receive { &RX_MAPPABLE } else { &TX_MAPPABLE };
-        let fits = axis_object(object).is_some_and(|(owner, base)| {
-            owner == axis && entry_sub == 0 && mappable.iter().any(|&(index, bytes)| index == base && bytes * 8 == bits)
-        });
-        if fits { Ok(()) } else { Err(ABORT_NOT_MAPPABLE) }
+    /// The target velocity (0x60FF, in inc/64 s), per second.
+    fn target_velocity(&self, axis: usize) -> f64 {
+        f64::from(self.object(0x60FF + axis as u16 * OBJECT_STRIDE, 0) as i32) / 64.0
     }
 
-    fn write_assignment(&self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
-        if sub == 0 {
-            if usize::from(data[0]) > AXES {
-                return Err(ABORT_PDO_LENGTH);
-            }
-            return Ok(());
-        }
-        if self.object(index, 0) != 0 {
-            return Err(ABORT_DEVICE_STATE);
-        }
-        let first = if index == RX_ASSIGN { RX_PDO } else { TX_PDO };
-        let pdo = value(data) as u16;
-        let known = (0..AXES as u16).any(|axis| pdo == first + axis * PDO_STRIDE);
-        if known { Ok(()) } else { Err(ABORT_RANGE) }
+    fn statusword(&self, number: usize) -> u16 {
+        let axis = &self.axes[number].cia402;
+        let mode = match axis.mode {
+            6 => axis.homing_bits(),
+            // The velocity setpoint has been reached; velocity zero reached.
+            3 => mode_bits((axis.velocity - self.target_velocity(number)).abs() < 0.5, axis.stands()),
+            4 => 0,
+            _ => mode_bits(axis.stands() && axis.off_target() < 0.5, axis.setpoint_acknowledged),
+        };
+        // Bit 4, voltage enabled, is always set.
+        0x0010 | axis.state_bits() | mode
     }
 
     /// One axis's period: the power state machine, then the mode's motion.
     fn advance(&mut self, number: usize, period: Duration) {
         let seconds = period.as_secs_f64();
-        let ramp = self.ramp(number);
-        let homing_periods = self.homing_periods;
-        let per_current = self.acceleration_per_current;
-        let axis = &mut self.axes[number];
-        let controlword = axis.received;
-        let rising = controlword & !axis.controlword;
-        axis.controlword = controlword;
-        let asks_for_another = matches!(axis.requested_mode, 1 | 3 | 4 | 6) && axis.mode != axis.requested_mode;
-        let shows_homed = axis.mode == 6 && axis.homing_attained;
-        if asks_for_another && shows_homed && axis.leaving_homing < LEAVES_HOMING_AFTER {
-            axis.leaving_homing += period;
-        } else {
-            axis.leaving_homing = Duration::ZERO;
-            if asks_for_another {
-                axis.mode = axis.requested_mode;
-                axis.trajectory = None;
-            }
+        let offered = self.offered_setpoint(number);
+        let homing_run = self.homing_run(number);
+        let quick_stop_option = self.object(0x605A + number as u16 * OBJECT_STRIDE, 0) as i16;
+        let stays_in_quick_stop = (5..=8).contains(&quick_stop_option);
+        let target_velocity = self.target_velocity(number);
+        let target_current = self.object(0x6071 + number as u16 * OBJECT_STRIDE, 0) as i16;
+
+        self.axes[number].change_mode(period);
+        let axis = &mut self.axes[number].cia402;
+        let command = Some(Command::of(axis.controlword)).filter(|_| axis.controlword & 0x80 == 0);
+        let enable_asked = command == Some(Command::EnableOperation);
+        if axis.power == Power::QuickStopActive && enable_asked && axis.stands() && stays_in_quick_stop {
+            axis.power = Power::OperationEnabled;
         }
-        power_transition(axis, controlword, rising, ramp, period);
-        match axis.power {
-            Power::OperationEnabled if axis.mode == 6 => {
-                axis.trajectory = None;
-                homing(axis, controlword, rising, ramp, homing_periods, seconds);
+        axis.change_power(command, FAULT_RESET_HELD_FOR, period);
+        if (axis.power, axis.mode) != (Power::OperationEnabled, 1) {
+            axis.setpoint = None;
+        }
+        match (axis.power, axis.mode) {
+            (Power::OperationEnabled, 6) => match axis.home(homing_run, self.homing_periods, false, seconds) {
+                Homing::Ran => axis.travel(seconds),
+                Homing::Interrupted => axis.stand(),
+                Homing::NotStarted => {}
+            },
+            (Power::OperationEnabled, 1) => axis.follow_setpoint(offered, false, seconds),
+            (Power::OperationEnabled, 3) => {
+                axis.ramp_to(target_velocity, offered.acceleration, offered.deceleration, seconds);
+                axis.travel(seconds);
             }
-            Power::OperationEnabled if axis.mode == 1 => {
-                profile_position(axis, controlword, rising, ramp, seconds);
+            (Power::OperationEnabled, 4) => {
+                axis.velocity += f64::from(target_current) * self.acceleration_per_current * seconds;
+                axis.travel(seconds);
             }
-            Power::OperationEnabled if axis.mode == 3 => velocity_mode(axis, ramp, seconds),
-            Power::OperationEnabled if axis.mode == 4 => {
-                axis.velocity += f64::from(axis.target_current) * per_current * seconds;
-                axis.position += axis.velocity * seconds;
-            }
-            Power::QuickStopActive => {
+            (Power::QuickStopActive, _) => {
                 axis.homing_left = None;
-                brake(axis, ramp.deceleration, seconds);
-                if axis.velocity == 0.0 && !(5..=8).contains(&ramp.quick_stop_option) {
+                axis.brake(offered.deceleration, seconds);
+                axis.travel(seconds);
+                if axis.stands() && !stays_in_quick_stop {
                     axis.power = Power::SwitchOnDisabled;
                 }
             }
@@ -643,203 +441,35 @@ impl SimEcomodul {
     }
 }
 
-/// CiA-402 power state transitions on the controlword's command bits, in an exchange that
-/// stands for `period`. A fault is left once the Fault Reset bit has stayed set for
-/// [`FAULT_RESET_HELD_FOR`].
-fn power_transition(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, period: Duration) {
-    axis.reset_held = match (axis.power, controlword & 0x80 != 0) {
-        (Power::Fault, true) if rising & 0x80 != 0 => Some(period),
-        (Power::Fault, true) => axis.reset_held.map(|held| held + period),
-        _ => None,
-    };
-    let shutdown = controlword & 0x87 == 0x06;
-    let switch_on = controlword & 0x8F == 0x07;
-    let enable_operation = controlword & 0x8F == 0x0F;
-    let disable_voltage = controlword & 0x82 == 0x00;
-    let quick_stop = controlword & 0x86 == 0x02;
-    axis.power = match axis.power {
-        Power::Fault if !axis.fault_lasts && axis.reset_held.is_some_and(|held| held >= FAULT_RESET_HELD_FOR) => {
-            axis.error_code = 0;
-            axis.reset_held = None;
-            Power::SwitchOnDisabled
-        }
-        Power::Fault => Power::Fault,
-        _ if disable_voltage => Power::SwitchOnDisabled,
-        Power::ReadyToSwitchOn | Power::SwitchedOn if quick_stop => Power::SwitchOnDisabled,
-        Power::OperationEnabled if quick_stop => {
-            axis.trajectory = None;
-            Power::QuickStopActive
-        }
-        Power::QuickStopActive
-            if enable_operation && axis.velocity == 0.0 && (5..=8).contains(&ramp.quick_stop_option) =>
-        {
-            Power::OperationEnabled
-        }
-        Power::SwitchOnDisabled if shutdown => Power::ReadyToSwitchOn,
-        Power::ReadyToSwitchOn if switch_on => Power::SwitchedOn,
-        Power::SwitchedOn if enable_operation => Power::OperationEnabled,
-        Power::SwitchedOn | Power::OperationEnabled if shutdown => Power::ReadyToSwitchOn,
-        Power::OperationEnabled if switch_on => Power::SwitchedOn,
-        power => power,
-    };
-    if !matches!(axis.power, Power::OperationEnabled | Power::QuickStopActive) {
-        axis.stop_dead();
-    }
-}
-
-fn homing(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, homing_periods: u32, seconds: f64) {
-    if rising & (1 << 4) != 0 {
-        axis.homing_attained = false;
-        axis.homing_error = false;
-        axis.homing_left = Some(homing_periods);
-    }
-    let Some(left) = axis.homing_left else {
-        return;
-    };
-    if controlword & (1 << 4) == 0 {
-        // Interrupted: no reference.
-        axis.homing_left = None;
-        axis.velocity = 0.0;
-    } else if left == 0 {
-        axis.homing_left = None;
-        axis.velocity = 0.0;
-        if std::mem::take(&mut axis.fail_homing) || !ramp.homing.possible {
-            axis.homing_error = true;
-        } else {
-            axis.position = 0.0;
-            axis.homing_attained = true;
-        }
-    } else {
-        axis.homing_left = Some(left - 1);
-        axis.velocity = ramp.homing.speed(axis.velocity, left, homing_periods, seconds);
-        axis.position += axis.velocity * seconds;
-    }
-}
-
-fn profile_position(axis: &mut SimAxis, controlword: u16, rising: u16, ramp: Ramp, seconds: f64) {
-    if rising & (1 << 4) != 0 {
-        // Without Change Set Immediately a setpoint waits for the running one; this model
-        // acts on it once the axis stands.
-        if controlword & (1 << 5) != 0 || axis.velocity == 0.0 {
-            axis.trajectory = Some(Trajectory {
-                target: axis.target_position,
-                velocity: ramp.velocity,
-                acceleration: ramp.acceleration,
-                deceleration: ramp.deceleration,
-            });
-        }
-        axis.setpoint_ack = true;
-    } else if controlword & (1 << 4) == 0 {
-        axis.setpoint_ack = false;
-    }
-    let Some(trajectory) = axis.trajectory else {
-        axis.velocity = 0.0;
-        return;
-    };
-    let remaining = f64::from(trajectory.target) - axis.position;
-    let direction = if remaining < 0.0 { -1.0 } else { 1.0 };
-    // The speed from which the deceleration ramp still ends on the target.
-    let braking = (2.0 * trajectory.deceleration * remaining.abs()).sqrt();
-    let wanted = direction * trajectory.velocity.min(braking);
-    ramp_towards(axis, wanted, trajectory.acceleration, trajectory.deceleration, seconds);
-    let travel = axis.velocity * seconds;
-    if travel.abs() >= remaining.abs() {
-        axis.position = f64::from(trajectory.target);
-        axis.velocity = 0.0;
-    } else {
-        axis.position += travel;
-    }
-}
-
-/// One period of the velocity mode: towards the target velocity on the profile ramps.
-fn velocity_mode(axis: &mut SimAxis, ramp: Ramp, seconds: f64) {
-    let wanted = f64::from(axis.target_velocity) / 64.0;
-    ramp_towards(axis, wanted, ramp.acceleration, ramp.deceleration, seconds);
-    axis.position += axis.velocity * seconds;
-}
-
-/// Changes the axis's velocity towards `wanted` by one period of the ramp that applies: the
-/// deceleration where it slows down or turns around, the acceleration otherwise.
-fn ramp_towards(axis: &mut SimAxis, wanted: f64, acceleration: f64, deceleration: f64, seconds: f64) {
-    let slowing = wanted.abs() < axis.velocity.abs() || wanted * axis.velocity < 0.0;
-    let step = if slowing { deceleration } else { acceleration } * seconds;
-    axis.velocity += (wanted - axis.velocity).clamp(-step, step);
-}
-
-/// Decelerate to standstill.
-fn brake(axis: &mut SimAxis, deceleration: f64, seconds: f64) {
-    let step = deceleration * seconds;
-    if axis.velocity.abs() <= step {
-        axis.velocity = 0.0;
-    } else {
-        axis.velocity -= axis.velocity.signum() * step;
-    }
-    axis.position += axis.velocity * seconds;
-}
-
 impl SimDevice for SimEcomodul {
     fn identity(&self) -> Identity {
         Identity { name: BUS_NAME.to_owned(), vendor: 0x004A_4154, product: 0x4D4F_44E2, revision: 11 }
     }
 
     fn image_sizes(&self) -> (usize, usize) {
-        let bytes = |assign| self.mapped(assign).map_or(0, |entries| entries.iter().map(|(_, bytes)| bytes).sum());
-        (bytes(TX_ASSIGN), bytes(RX_ASSIGN))
+        self.objects.image_sizes()
     }
 
     fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
-        if SWITCHED.contains(&(index, sub)) {
-            return Ok(self.switched[self.selected()][&(index, sub)].clone());
-        }
-        self.objects.get(&(self.addressed(index), sub)).cloned().ok_or(ABORT_NO_OBJECT)
+        let (objects, index) = self.addressed(index);
+        objects.read(index, sub)
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
-        let index = self.addressed(index);
-        let key = (index, sub);
-        let switched = SWITCHED.contains(&key);
-        let current = if switched {
-            &self.switched[self.selected()][&key]
-        } else {
-            self.objects.get(&key).ok_or(ABORT_NO_OBJECT)?
+        // A range is one of numbers as wide as the object: any other write is the standard's to refuse.
+        let own = match self.sdo_read(index, sub) {
+            Ok(held) if held.len() == data.len() => self.own_rule(index, sub, data),
+            _ => OwnRule::AsTheStandardSays,
         };
-        if let Some(abort) = self.refused.get(&key) {
-            return Err(*abort);
-        }
-        if self.read_only.contains(&key) {
-            return Err(ABORT_READ_ONLY);
-        }
-        if current.len() != data.len() {
-            return Err(ABORT_LENGTH);
-        }
-        self.check_range(index, sub, data)?;
-        if mapping_object(index).is_some() {
-            self.write_mapping(index, sub, data)?;
-        }
-        if matches!(index, RX_ASSIGN | TX_ASSIGN) {
-            self.write_assignment(index, sub, data)?;
-        }
-        if self.forgotten.contains(&key) {
-            return Ok(());
-        }
-        if switched {
-            let selected = self.selected();
-            self.switched[selected].insert(key, data.to_vec());
-        } else {
-            self.objects.insert(key, data.to_vec());
-        }
-        Ok(())
+        let (objects, index) = self.addressed(index);
+        objects.write(index, sub, data, own)
     }
 
     /// The power stages go off.
     fn enter_pre_op(&mut self) {
+        self.objects.enter_pre_op();
         for axis in &mut self.axes {
-            axis.controlword = 0;
-            axis.received = 0;
-            if axis.power != Power::Fault {
-                axis.power = Power::SwitchOnDisabled;
-                axis.stop_dead();
-            }
+            axis.cia402.enter_pre_op();
         }
     }
 
@@ -847,69 +477,60 @@ impl SimDevice for SimEcomodul {
     /// the axis stands, and no axis has a reference.
     fn lose_supply(&mut self) {
         let SimEcomodul { objects, switched, axes, .. } = SimEcomodul::new();
-        self.objects = objects;
-        self.switched = switched;
+        self.objects.lose_supply(objects);
+        for (held, at_power_on) in self.switched.iter_mut().zip(switched) {
+            held.lose_supply(at_power_on);
+        }
         self.axes = axes;
     }
 
-    /// An assignment the module cannot lay out is refused.
+    /// The module refuses to exchange a PDO without entries.
     fn enter_safe_op(&mut self) -> Result<(), String> {
-        let (Some(outputs), Some(inputs)) = (self.mapped(RX_ASSIGN), self.mapped(TX_ASSIGN)) else {
-            return Err("invalid output or input configuration (AL status code 0x001D)".into());
-        };
-        self.layout = (outputs, inputs);
-        Ok(())
+        for assignment in [OUTPUT_ASSIGNMENT, INPUT_ASSIGNMENT] {
+            let image = self.objects.image(assignment).unwrap_or_default();
+            if let Some(empty) = image.iter().find(|pdo| pdo.entries.is_empty()) {
+                return Err(format!("PDO {:#06X} is assigned and empty (AL status code 0x001D)", empty.index));
+            }
+        }
+        self.objects.enter_safe_op()
     }
 
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
-        let mut at = 0;
-        for &(index, bytes) in self.layout.0.iter().filter(|_| self.answering) {
-            let received = &outputs[at..at + bytes];
-            let raw = value(received);
-            // Process data writes its object, which is where the ramps are read from.
-            if let Some(object) = self.objects.get_mut(&(index, 0)) {
-                object.copy_from_slice(received);
-            }
-            if let Some((number, base)) = axis_object(index) {
-                let axis = &mut self.axes[number];
-                match base {
-                    0x6040 => axis.received = raw as u16,
-                    0x607A => axis.target_position = raw as i32,
-                    0x6060 => axis.requested_mode = raw as u8 as i8,
-                    0x60FF => axis.target_velocity = raw as i32,
-                    0x6071 => axis.target_current = raw as u16 as i16,
-                    _ => {}
-                }
-            }
-            at += bytes;
+        if self.answering {
+            self.objects.take_outputs(outputs);
         }
         for number in 0..AXES {
+            let at = |index: u16| index + number as u16 * OBJECT_STRIDE;
+            let (controlword, mode) = (self.object(at(0x6040), 0) as u16, self.object(at(0x6060), 0) as i8);
+            let axis = &mut self.axes[number];
+            if self.answering {
+                axis.requested_mode = mode;
+                axis.cia402.hear(controlword);
+            } else {
+                axis.cia402.hear_nothing();
+            }
             self.advance(number, period);
         }
         let hidden = std::mem::take(&mut self.hidden_status_bits);
-        let mut at = 0;
-        for &(index, bytes) in &self.layout.1 {
-            let raw: u32 = match axis_object(index) {
-                Some((number, base)) => {
-                    let axis = &self.axes[number];
-                    match base {
-                        0x6041 => u32::from(axis.statusword() & !hidden),
-                        0x6061 => axis.mode as u8 as u32,
-                        0x6064 => axis.position.round() as i32 as u32,
-                        0x606C => (axis.velocity * 64.0).round() as i32 as u32,
-                        0x603F => u32::from(axis.error_code),
-                        _ => 0,
-                    }
-                }
-                None => 0,
+        self.objects.give_inputs(inputs, |entry| {
+            let Some((number, index)) = axis_object(entry.index) else {
+                return 0;
             };
-            inputs[at..at + bytes].copy_from_slice(&raw.to_le_bytes()[..bytes]);
-            at += bytes;
-        }
+            let axis = &self.axes[number].cia402;
+            match index {
+                0x6041 => (self.statusword(number) & !hidden).into(),
+                0x6061 => axis.mode as u64,
+                0x6064 => axis.position.round() as i32 as u64,
+                0x606C => (axis.velocity * 64.0).round() as i32 as u64,
+                0x603F => axis.error_code.into(),
+                _ => 0,
+            }
+        });
     }
 
     fn without_a_frame(&mut self, passed: Duration) {
         for number in 0..AXES {
+            self.axes[number].cia402.hear_nothing();
             self.advance(number, passed);
         }
     }
@@ -918,5 +539,45 @@ impl SimDevice for SimEcomodul {
 impl SimulatedFamily for EcomodulFactory {
     fn simulated(&self, _model: &str, _config: &EcomodulConfig) -> Result<Box<dyn SimDevice>, String> {
         Ok(Box::new(SimEcomodul::new()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ethercat_realtime::coe_sim::ABORT_LENGTH;
+
+    /// The ends of a range of the manual, on each axis, and what is no number for the object.
+    #[test]
+    fn a_number_outside_the_range_of_the_manual_is_refused() {
+        let homing_method = |method: i8| (0x6098, method.to_le_bytes().to_vec());
+        let acceleration = |number: u32| (0x6083, number.to_le_bytes().to_vec());
+        for offset in [0, OBJECT_STRIDE] {
+            for ((index, data), answer) in [
+                (homing_method(34), Ok(())),
+                (homing_method(35), Err(ABORT_RANGE)),
+                (homing_method(0), Err(ABORT_RANGE)),
+                (acceleration(1), Ok(())),
+                (acceleration(0), Err(ABORT_RANGE)),
+                ((0x6083, vec![0, 0]), Err(ABORT_LENGTH)),
+            ] {
+                let given = SimEcomodul::new().sdo_write(index + offset, 0, &data);
+                assert_eq!(given, answer, "{:#06X} = {data:?}", index + offset);
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_pdo_that_is_assigned_keeps_the_module_out_of_safe_op() {
+        let mut module = SimEcomodul::new();
+        for assignment in [OUTPUT_ASSIGNMENT, INPUT_ASSIGNMENT] {
+            module.sdo_write(assignment, 0, &[1]).unwrap();
+        }
+        assert!(module.enter_safe_op().is_err());
+        for (pdo, entry) in [(RX_PDO, RX_MAPPABLE[0]), (TX_PDO, TX_MAPPABLE[0])] {
+            module.sdo_write(pdo, 1, &entry.to_le_bytes()).unwrap();
+            module.sdo_write(pdo, 0, &[1]).unwrap();
+        }
+        assert_eq!(module.enter_safe_op(), Ok(()));
     }
 }

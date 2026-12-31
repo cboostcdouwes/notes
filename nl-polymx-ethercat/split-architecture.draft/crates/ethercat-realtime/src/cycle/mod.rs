@@ -3,9 +3,11 @@
 //! thread calls it at every period; tests call it directly. Everything in this module and below it runs in every period: it must not allocate
 //! or block.
 
+pub(crate) mod control;
 pub(crate) mod io;
 mod ring_restore;
 pub(crate) mod target;
+mod timing;
 pub(crate) mod virtual_signal;
 
 use crate::bus::{Bus, ExchangeError};
@@ -21,10 +23,10 @@ use ethercat_port::{
 use io::{Core, Io};
 use ring_restore::RingRestore;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use target::Owner;
+use timing::Timing;
 
 /// Stays on the thread that built it: a sequence's future is not required to be `Send`.
 pub struct Cycle<B: Bus> {
@@ -43,25 +45,13 @@ pub struct Cycle<B: Bus> {
     pending: Vec<Pending>,
     period: u64,
     ring_matches: bool,
-    /// How long after the last whole exchange control of the machine is lost.
-    control_lost_after: Duration,
-    /// When the last period whose exchange was whole started.
-    last_whole: Option<Instant>,
-    /// What came of the last period's exchange.
-    exchanged: Result<(), ExchangeError>,
-    /// What held the machine in its start state in the last period.
-    held: HeldBy,
-    /// Why there was no whole exchange for too long, for as long as there is none.
-    no_exchange_because: NotReached,
-    /// The cycle is to end: it holds the machine in its start state until then.
-    ends: bool,
     /// The cycle is to end and an exchange has carried the start state, with every axis
     /// switched off.
     at_rest: bool,
-    functions_longest: LongestOfASecond,
-    cycle_longest: LongestOfASecond,
-    wake_late_longest: LongestOfASecond,
-    exchange_longest: LongestOfASecond,
+    functions_time: Timing,
+    cycle_time: Timing,
+    wake_late_time: Timing,
+    exchange_time: Timing,
     /// Asked for the time wherever the cycle takes one of its own times.
     clock: Box<dyn FnMut() -> Instant>,
 }
@@ -78,48 +68,6 @@ pub struct WakeUp {
 impl WakeUp {
     /// A period that starts at its planned time, with none missed before it.
     pub const ON_TIME: WakeUp = WakeUp { missed: 0, late: Duration::ZERO };
-}
-
-/// What holds the machine in its start state. Each of them, when it begins, puts it there once.
-#[derive(Clone, Copy, Default)]
-struct HeldBy {
-    /// There was no whole exchange yet, or none for too long.
-    no_whole_exchange: bool,
-    /// The cycle is to end.
-    the_end: bool,
-    /// A function asked for it in the period before.
-    a_function: bool,
-}
-
-/// The longest of the times noted in the periods of the last second.
-struct LongestOfASecond {
-    /// How many periods a second has.
-    periods: u64,
-    /// The periods of the last second that can still be the longest, with their times: each
-    /// time is longer than every one after it, so the first is the longest.
-    candidates: VecDeque<(u64, Duration)>,
-}
-
-impl LongestOfASecond {
-    /// Room for every period of a second, so that noting a time never allocates.
-    fn with_a_cycle_every(period: Duration) -> LongestOfASecond {
-        let periods = Duration::from_secs(1).as_nanos().div_ceil(period.as_nanos().max(1));
-        let periods = usize::try_from(periods).unwrap_or(usize::MAX).max(1);
-        LongestOfASecond { periods: periods as u64, candidates: VecDeque::with_capacity(periods) }
-    }
-
-    /// Notes what `period` took, and gives the longest of the last second.
-    fn note(&mut self, period: u64, took: Duration) -> Duration {
-        // A time that is not longer than this one, and older, can no longer be the longest.
-        while self.candidates.back().is_some_and(|(_, time)| *time <= took) {
-            self.candidates.pop_back();
-        }
-        if self.candidates.front().is_some_and(|(at, _)| at + self.periods <= period) {
-            self.candidates.pop_front();
-        }
-        self.candidates.push_back((period, took));
-        self.candidates.front().map_or(took, |(_, time)| *time)
-    }
 }
 
 struct Pending {
@@ -142,7 +90,6 @@ impl<B: Bus> Cycle<B> {
         ring_matches: bool,
         outcomes: usize,
         every: Duration,
-        control_lost_after: Duration,
     ) -> Cycle<B> {
         let ring_restore = RingRestore::new(ring_mail, core.devices.len());
         let core = Rc::new(RefCell::new(core));
@@ -159,18 +106,11 @@ impl<B: Bus> Cycle<B> {
             pending: Vec::with_capacity(outcomes),
             period: 0,
             ring_matches,
-            control_lost_after,
-            last_whole: None,
-            exchanged: Ok(()),
-            // Everything has the value it starts with: a start does not put it there.
-            held: HeldBy { no_whole_exchange: true, ..HeldBy::default() },
-            no_exchange_because: NotReached::NoExchangeYet,
-            ends: false,
             at_rest: false,
-            functions_longest: LongestOfASecond::with_a_cycle_every(every),
-            cycle_longest: LongestOfASecond::with_a_cycle_every(every),
-            wake_late_longest: LongestOfASecond::with_a_cycle_every(every),
-            exchange_longest: LongestOfASecond::with_a_cycle_every(every),
+            functions_time: Timing::new(FUNCTIONS_TIME, FUNCTIONS_LONGEST, every),
+            cycle_time: Timing::new(CYCLE_TIME, CYCLE_LONGEST, every),
+            wake_late_time: Timing::new(WAKE_LATE_TIME, WAKE_LATE_LONGEST, every),
+            exchange_time: Timing::new(EXCHANGE_TIME, EXCHANGE_LONGEST, every),
             clock: Box::new(Instant::now),
         }
     }
@@ -185,7 +125,7 @@ impl<B: Bus> Cycle<B> {
 
     /// Holds the machine in its start state from the next period on, for a cycle that is to end.
     pub(crate) fn end(&mut self) {
-        self.ends = true;
+        self.core.borrow_mut().control.end();
     }
 
     /// Whether a cycle that is to end can: every axis is switched off, and an exchange carried
@@ -203,15 +143,14 @@ impl<B: Bus> Cycle<B> {
             let core = &mut *self.core.borrow_mut();
             core.period = period;
             count(core, OVERRUNS, woke.missed);
-            time(core, WAKE_LATE_TIME, woke.late);
-            time(core, WAKE_LATE_LONGEST, self.wake_late_longest.note(period, woke.late));
+            self.wake_late_time.note(core, woke.late);
         }
 
         if self.ring_matches {
             self.look_at_control(period, at);
-            self.exchange(period, at);
+            let exchanged = self.exchange(period, at);
             self.answer_devices(period);
-            if matches!(self.exchanged, Ok(()) | Err(ExchangeError::Incomplete)) {
+            if matches!(exchanged, Ok(()) | Err(ExchangeError::Incomplete)) {
                 self.core.borrow_mut().switch_off_stopped_axes();
             }
         }
@@ -223,9 +162,7 @@ impl<B: Bus> Cycle<B> {
         self.publish(period, at);
         // Known only now, so the next period's state tells it.
         let took = (self.clock)().saturating_duration_since(at);
-        let core = &mut *self.core.borrow_mut();
-        time(core, CYCLE_TIME, took);
-        time(core, CYCLE_LONGEST, self.cycle_longest.note(period, took));
+        self.cycle_time.note(&mut self.core.borrow_mut(), took);
     }
 
     /// Before the exchange: whether the server controls the machine in this period. In the first
@@ -233,34 +170,9 @@ impl<B: Bus> Cycle<B> {
     /// period's exchange, and the commands that wait for an exchange are refused.
     fn look_at_control(&mut self, period: u64, at: Instant) {
         let core = &mut *self.core.borrow_mut();
-        let asked_by = core.asked_by.take();
-        let too_long = |whole| at.saturating_duration_since(whole) >= self.control_lost_after;
-        let held = HeldBy {
-            no_whole_exchange: self.last_whole.is_none_or(too_long),
-            the_end: self.ends,
-            a_function: asked_by.is_some(),
-        };
-        let before = std::mem::replace(&mut self.held, held);
-
-        let exchange_lost = held.no_whole_exchange && !before.no_whole_exchange;
-        if exchange_lost {
-            self.no_exchange_because = match self.exchanged {
-                Ok(()) => NotReached::ServerLate,
-                Err(error) => why_failed(error),
-            };
-        }
-        core.not_reached = match asked_by {
-            _ if held.no_whole_exchange => Some(self.no_exchange_because),
-            _ if held.the_end => Some(NotReached::ServerEnds),
-            asked_by => asked_by.map(NotReached::AskedFor),
-        };
+        let begins = core.control.look(at);
         core.tell_control_loss();
-
-        let the_end_begins = held.the_end && !before.the_end;
-        let a_function_begins = held.a_function && !before.a_function;
-        if (exchange_lost || the_end_begins || a_function_begins)
-            && let Some(why) = core.not_reached
-        {
+        if let Some(why) = begins {
             core.go_to_start_state();
             encode(core, &mut self.bus);
             for pending in self.pending.drain(..) {
@@ -271,31 +183,27 @@ impl<B: Bus> Cycle<B> {
 
     /// Steps 1 and 2: exchange, and decode the inputs. A failed exchange leaves every reading's
     /// `fresh_at` where it was. `started` is when the period started, which is with the exchange.
-    fn exchange(&mut self, period: u64, started: Instant) {
+    fn exchange(&mut self, period: u64, started: Instant) -> Result<(), ExchangeError> {
         let core = &mut *self.core.borrow_mut();
         self.ring_restore.take_answer(started, &mut self.bus, core);
         let switches_axes_off = core.switches_axes_off();
-        self.exchanged = match &mut self.bus {
+        let exchanged = match &mut self.bus {
             Some(bus) => bus.exchange(),
             None => Err(ExchangeError::Incomplete),
         };
         let took = (self.clock)().saturating_duration_since(started);
-        time(core, EXCHANGE_TIME, took);
-        time(core, EXCHANGE_LONGEST, self.exchange_longest.note(period, took));
-        core.targets[EXCHANGE_FAILED].reading.value = Value::Boolean(self.exchanged.is_err());
-        if !self.ends {
-            let lost = self.held.no_whole_exchange;
-            let ring = &mut self.ring_restore;
-            ring.after_exchange(started, self.exchanged, lost, &mut self.bus, core);
+        self.exchange_time.note(core, took);
+        core.targets[EXCHANGE_FAILED].reading.value = Value::Boolean(exchanged.is_err());
+        core.control.exchanged(exchanged, started);
+        if !core.control.ends() {
+            self.ring_restore.after_exchange(started, exchanged, &mut self.bus, core);
         }
-        if let Err(error) = self.exchanged {
+        if exchanged.is_err() {
             count(core, FAILED_EXCHANGES, 1);
-            core.not_reached.get_or_insert(why_failed(error));
-            return;
+            return exchanged;
         }
         let bus = self.bus.as_mut().expect("the exchange was made on it");
-        self.last_whole = Some(started);
-        self.at_rest = self.held.the_end && !switches_axes_off;
+        self.at_rest = core.control.ends() && !switches_axes_off;
 
         for (index, slot) in core.devices.iter_mut().enumerate() {
             bus.read_inputs(slot.position, &mut slot.inputs);
@@ -324,6 +232,7 @@ impl<B: Bus> Cycle<B> {
             }
             !carried
         });
+        exchanged
     }
 
     /// Every answer the mailbox thread has for a device's SDO transfer, to that device.
@@ -396,10 +305,10 @@ impl<B: Bus> Cycle<B> {
             // What is waiting for an exchange is not accepted a second time: nothing would change,
             // and every outcome that waits takes a place from the commands after it.
             let waits = |pending: &Pending| (pending.target, pending.value) == (command.target, command.value);
-            if let Err(error) = self.exchanged
+            if core.control.exchange_failed()
                 && self.pending.iter().any(waits)
+                && let Some(why) = core.control.not_reached()
             {
-                let why = core.not_reached.unwrap_or(why_failed(error));
                 return Err(Reason::DevicesNotReached(why));
             }
             of.owner
@@ -425,9 +334,7 @@ impl<B: Bus> Cycle<B> {
             on_cycle(&self.io);
         }
         let took = (self.clock)().saturating_duration_since(started);
-        let core = &mut *self.core.borrow_mut();
-        time(core, FUNCTIONS_TIME, took);
-        time(core, FUNCTIONS_LONGEST, self.functions_longest.note(self.period, took));
+        self.functions_time.note(&mut self.core.borrow_mut(), took);
     }
 
     /// Step 6: the state, and a change event for every target whose value changed as
@@ -457,24 +364,11 @@ impl<B: Bus> Cycle<B> {
     }
 }
 
-/// Why an exchange that failed carried no command to every device.
-fn why_failed(error: ExchangeError) -> NotReached {
-    match error {
-        ExchangeError::Incomplete => NotReached::DevicesMissing,
-        ExchangeError::NoResponse | ExchangeError::Bus => NotReached::NoFrame,
-    }
-}
-
 /// Adds to one of the cycle's own counters.
 fn count(core: &mut Core, own: usize, more: u64) {
     if let Value::Integer(counted) = &mut core.targets[own].reading.value {
         *counted = counted.saturating_add_unsigned(more);
     }
-}
-
-/// Sets one of the cycle's own times.
-fn time(core: &mut Core, own: usize, took: Duration) {
-    core.targets[own].reading.value = Value::Float(Some(took.as_micros() as f64));
 }
 
 /// Step 5: the outputs for the next exchange. Without a bus there is none to come: once the ring

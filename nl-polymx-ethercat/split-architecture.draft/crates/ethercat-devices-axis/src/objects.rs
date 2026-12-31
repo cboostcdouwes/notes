@@ -2,27 +2,8 @@
 //! of the start where the drive refuses them.
 
 use ethercat_realtime::Startup;
-use ethercrab_wire::{EtherCrabWireRead, EtherCrabWireWriteSized};
+use ethercat_realtime::coe::{self, Number};
 use tracing::Level;
-
-pub(crate) fn write<T: EtherCrabWireWriteSized>(
-    bus: &mut dyn Startup,
-    index: u16,
-    sub: u8,
-    value: T,
-) -> Result<(), String> {
-    write_bytes(bus, index, sub, value.pack().as_ref())
-}
-
-fn write_bytes(bus: &mut dyn Startup, index: u16, sub: u8, bytes: &[u8]) -> Result<(), String> {
-    let written = bus.sdo_write(index, sub, bytes);
-    written.map_err(|error| format!("writing {index:#06x}:{sub:02x} = {bytes:02x?}: {error}"))
-}
-
-pub(crate) fn read<T: EtherCrabWireRead>(bus: &mut dyn Startup, index: u16, sub: u8) -> Result<T, String> {
-    let bytes = bus.sdo_read(index, sub).map_err(|error| format!("reading {index:#06x}:{sub:02x}: {error}"))?;
-    T::unpack_from_slice(&bytes).map_err(|error| format!("{index:#06x}:{sub:02x} holds {bytes:02x?}: {error:?}"))
-}
 
 /// What becomes of the start where the drive refuses a setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,8 +24,8 @@ pub(crate) struct Setting {
     what: &'static str,
 }
 
-pub(crate) fn setting<T: EtherCrabWireWriteSized>(index: u16, sub: u8, value: T, what: &'static str) -> Setting {
-    Setting { index, sub, bytes: value.pack().as_ref().to_vec(), if_refused: IfRefused::StopsTheStart, what }
+pub(crate) fn setting<T: Number>(index: u16, sub: u8, value: T, what: &'static str) -> Setting {
+    Setting { index, sub, bytes: value.bytes(), if_refused: IfRefused::StopsTheStart, what }
 }
 
 impl Setting {
@@ -60,7 +41,7 @@ impl Setting {
     }
 
     pub fn write(&self, bus: &mut dyn Startup) -> Result<(), String> {
-        let written = write_bytes(bus, self.index, self.sub, &self.bytes);
+        let written = coe::write_bytes(bus, self.index, self.sub, &self.bytes);
         match written {
             Err(error) if self.if_refused == IfRefused::StopsTheStart => Err(format!("{}: {error}", self.what)),
             Err(error) => {
@@ -73,7 +54,7 @@ impl Setting {
 
     /// Whether the drive holds the setting's value.
     pub fn held(&self, bus: &mut dyn Startup) -> Result<bool, String> {
-        let held = bus.sdo_read(self.index, self.sub);
+        let held = coe::read_bytes(bus, self.index, self.sub);
         held.map(|held| held == self.bytes).map_err(|error| format!("{}: {error}", self.what))
     }
 
@@ -88,7 +69,7 @@ impl Setting {
             bus.log(
                 Level::ERROR,
                 format_args!(
-                    "motion blocked, {} {:#06x}:{:02x} = {:02x?}: {held:?}",
+                    "motion blocked, {} {:#06X}:{:02X} = {:02X?}: {held:?}",
                     self.what, self.index, self.sub, bytes
                 ),
             );

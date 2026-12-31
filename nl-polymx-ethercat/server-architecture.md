@@ -479,10 +479,9 @@ while let Some(told) = every_change.next().await { /* the target, its reading an
   command is not queued and the client is told. Commands sent one after the other's return keep their order;
   between callers that wait at the same moment the order is not kept. No kind of command goes ahead of another. A client that
   leaves cancels no command it gave.
-- **Abstractions live above the port**, in code of the machine's crate: the light lift's two axes as one, for
-  instance. That code turns one command into the machine's commands, checks what it can from limits and
-  readings before anything is sent, and sends what the abstraction states when one part was rejected: the
-  light lift stops the light that started.
+- **Abstractions live above the port:** several axes as one, for instance. An abstraction turns one command into
+  the machine's commands, checks what it can from limits and readings before anything is sent, and sends what it
+  states when one part was rejected: a combined axis stops the axes that accepted.
   Abstractions are not realtime code: they can become complex, and nothing in them needs the cycle. A function
   block cannot use one.
 - **An abstraction is a target of the front end's own** (`FrontTarget` in `ethercat-frontend/src/targets.rs`).
@@ -490,13 +489,14 @@ while let Some(told) = every_change.next().await { /* the target, its reading an
   follows it like any other. It states which of the machine's targets it is made of: those are described as
   its parts, keep their names, and stay targets a client reads and commands on their own. A target is a part
   of one target only; an abstraction made of a target the machine lacks, or of one that is a part already,
-  stops the front end's start. What an abstraction needs from the machine file is a table of its own there,
-  which only the machine's code reads (*The machine file*).
-- **PolyMX's light lift** is such an abstraction (`polymx-machine/src/light_lift.rs`): one axis made of the
-  two lights. It reads as the state of the light that is furthest from standing ready, its height is the
-  first light's, and its two move settings write those of both lights. How much higher the second light goes
-  than the first is a key of the lift's table; it is found by moving the lights one by one. In 0.0.5 that
-  offset is in `light-lift.toml` and a client can set it.
+  stops the front end's start. One that a machine writes itself is code of its crate, given to `run`; the machine
+  file has no table for it.
+- **Several axes as one** is an abstraction every machine can have (`ethercat-frontend/src/combined_axis.rs`,
+  provisional name): a `[combined_axis.<name>]` table of the machine file names the axes and where each stands when
+  the combined one is at 0. It reads as the state of the axis that is furthest from standing ready, its position is
+  the first axis's less its offset, and its two move settings write those of every axis. The axes start together and
+  are not kept together on the way. PolyMX's light lift is one; in 0.0.5 its offset is in `light-lift.toml` and a
+  client can set it.
 - **Display groups.** A target can have a group that a display shows it in. The front end keeps the groups
   and a transport passes them on; nothing below the transports reads them. A target's own group counts
   first, then that of the nearest target it is a part of, then its device's. A target's own group is a
@@ -570,7 +570,10 @@ the same computer or another.
   and a test of PolyMX holds that it names only targets the machine describes.
 - It commands like any client and has no login: whoever reaches its page commands the machine.
 - A person can stand in for a client the machine expects: any written level can be set to toggle at an
-  interval, a heartbeat for one. The page commands nothing else by itself.
+  interval, a heartbeat for one. The page commands nothing else by itself. The panel's program does the toggling,
+  and ends it when the page is closed or has not said for some seconds that it is there.
+- The program knows none of the interface's messages: it passes every call of `machine.proto` on as JSON, so a new
+  call needs no change of it.
 - Its view of a device's objects needs the server's debug access.
 
 **The Python client** (`python-client/`, beside the crates; its README is the source) is one package for
@@ -762,7 +765,7 @@ code back.
 3. Adds the machine's own function blocks, in code.
 4. Adds the function blocks the file names, giving the types the file may use. Last, so that a block from the
    file that must have the last word, the fallback for clients that go quiet, has it.
-5. Makes the machine's abstractions for the front end, where it has any.
+5. Makes the abstractions the machine has in code, where it has any. `run` adds the file's combined axes.
 6. Calls `run`, which is the same for every machine: it opens the real or the simulated bus, starts the
    realtime part and the front end, serves the gRPC interface, and when the process is asked to end takes the
    machine to its start state and stops all of it.
@@ -787,13 +790,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     // last word over every block above.
     file.function_blocks(&mut config, &function_block_types());
 
-    // The machine's abstractions: the light lift, the two lights as one axis for clients.
-    let abstractions = light_lift(&mut config, &file);
+    // Targets the machine makes of its own for clients would go to `run` here. PolyMX has none: its
+    // light lift is two axes as one, which its file states.
+    let abstractions = Vec::new();
 
     // The ring, the realtime part, the front end and the gRPC interface with 0.0.5's services
     // beside it, until the process is asked to end. Where the arguments ask for simulated
     // devices in place of the ring, they are the ones the device families offer for the file.
     let simulated = SimulatedRing::of_the_file(&families);
+    let services_of_0_0_5 = |clients: &Clients| services_of_0_0_5(clients, &file);
     Ok(run(config, &file, &arguments, abstractions, services_of_0_0_5, simulated)?)
 }
 ```
@@ -820,10 +825,13 @@ machine's description and exits.
   itself only; which address a machine listens on in production is its release's to set.
 - `run` writes the log to standard error, through the `tracing` crate: from `info` up, or what the environment
   variable `RUST_LOG` asks for, per crate, per module or per device (`ethercat-server/src/written_log.rs`). What
-  EtherCrab logs is in it. A line from a device's start-up stands in a span with the device's position and model, so
-  `warn,[device{position=11}]=info` shows one drive's start-up beside every warning. Lines about the running machine
+  EtherCrab logs is in it. A line about a device stands in a span with the device's position and model: `warn,[device{position=11}]=info`
+  shows one drive's start-up beside every warning, and `info,[device{model=EK1960-0000}]=debug` the changes of the
+  safety controller's inputs, which only `debug` has. Lines about the running machine
   are written beside the cycle, which itself logs nothing:
-  - when control is lost and when it is back (*When control is lost*);
+  - what the server starts with, what it finds on the ring, when every declared device is in OP, which signal
+    asked it to end and when the cycle has ended;
+  - when control is lost, and when it is back with how long it was lost (*When control is lost*);
   - when the cycle missed deadlines or the front end was too late for changes, at most one line of each a second, with
     their count, and for the deadlines the cycle's times;
   - when a condition is raised or clears, an axis or a safety function block changes its state, an output of a device
@@ -833,9 +841,14 @@ machine's description and exits.
     it. The front end writes it; the interface opens the `tracing` span that says who. A rejected call is a warning.
     What a client sends over and over, a heartbeat or a speed to follow, is only shown with
     `info,ethercat_frontend=debug`. A call of the new interface that is refused before it reaches the front end, for
-    an unknown target for instance, gets its line from the gRPC crate.
+    an unknown target for instance, gets its line from the gRPC crate;
+  - when a client says hello, starts to follow readings, and stops, with why the readings ended;
+  - for every write to a device's objects or registers, with the bytes; reads are at `debug`;
+  - for every refused call to a service the machine has beside the interface, 0.0.5's for PolyMX, or to one the
+    server does not have. A command refused by the machine there has two lines: its own, and that of the call. All
+    lines of such a call name the client and the call.
 
-  A change of an input or a number is not logged. What repeats without end is held back and counted
+  A change of an input is at `debug`, and one of a number is not logged. What repeats without end is held back and counted
   (`ethercat-frontend/src/log_allowance.rs`), so that it does not fill the log.
 - When the process is asked to end, the gRPC interface first takes no new call and ends its follows while
   the cycle still runs, so a command that was queued gets its answer; then the cycle takes the
@@ -938,9 +951,9 @@ config.on_cycle("GreenFollowsPallet", move |io| {
 
 ```rust
 let service = config.virtual_signal("Service", false).client_writable();
-let open = config.target("Open");
+let open = config.output("Open");
 config.on_command("NoOpeningInService", move |io, command| {
-    if command.target == open && io.read(service) {
+    if open.commanded_by(command).is_some() && io.read(service) {
         return Err(Refusal("the machine is in service"));
     }
     Ok(())
@@ -1265,7 +1278,7 @@ pub struct Ek1960Config {
 
 - A function block of a type that exists already is named in the file, with the signals it works on: `[function.<name>]` with `type` and the type's keys. The types come from a list `main` builds, as the device families do; the generic server's own are those of `FunctionBlockTypes::every_machines` (`ethercat-machine-file/src/lib.rs`). A block the machine writes itself is code.
 - Optional tables state what is the machine's and not the computer's: `[realtime]` for the queue sizes and for when control is lost, `[clients]` for the client limits. `group` on a signal or on a device is a display group (*The front end*).
-- What one of the machine's abstractions needs from the file is a table of that abstraction, `[abstraction.<name>]`. The loader hands it to the machine's code as it is written; no generic code reads it.
+- Several axes that clients command as one are a `[combined_axis.<name>]` table (*The front end*).
 
 ### The machine file's format
 
@@ -1280,7 +1293,7 @@ for every key; this section says what kinds of table there are and who defines t
 | `[[device]]` | One device of the ring: its position, its model, and what that model needs to know | Position, model and display group: the loader. The rest: the model's driver, as the fields of its configuration type |
 | `[signal.<name>]` | One signal: its device, how it is wired to it, and what the machine's mechanics make of it | The device and the display group: the loader. The wiring: the device's driver. The mechanics: the generic server, the same for every device |
 | `[function.<name>]` | One function block of a type that exists already, with the signals it works on | `type`: the loader. The rest: the function block type |
-| `[abstraction.<name>]` | What one abstraction of the machine's front end needs to know | The machine's own code, which also tells the names it has, so that a table for none of them stops the start |
+| `[combined_axis.<name>]` | Several axes as one for clients: the axes, and where each stands when the combined axis is at 0 | The server crate's `run`, which makes a target of the front end of it |
 | `[realtime]`, `[clients]` | The queue sizes, when control is lost, and the client limits, where the machine wants others than the defaults | The generic server |
 
 **A signal's mechanics** are the keys every device's signals share:
@@ -1653,17 +1666,11 @@ EtherCrab, and a simulated ring. Nothing outside the real implementation names a
 ```rust
 // Provisional names.
 pub trait Bus: Send + 'static {
-    type Mailbox: BusMailbox;
+    type Mailbox: BusMailbox + 'static;
 
     /// What is on the ring, in ring order. Leaves the ring in PRE-OP. Only the devices at the
     /// `declared` positions take part in anything after it.
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError>;
-
-    // For a set-up of the ring only, blocking.
-    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
-    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8])
-        -> Result<(), MailboxError>;
-    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError>;
 
     /// Lays out the process image from the mappings the devices declare now. Still PRE-OP.
     fn map_process_data(&mut self) -> Result<(), BusError>;
@@ -1685,12 +1692,16 @@ pub trait Bus: Send + 'static {
     fn read_inputs(&mut self, position: u16, into: &mut [u8]);     // of the last exchange
     fn write_outputs(&mut self, position: u16, from: &[u8]);       // for the next exchange
 
-    /// SDO access for the mailbox thread, usable while the cycle runs.
+    /// Access to the devices for the mailbox thread, usable while the cycle runs.
     fn mailbox(&self) -> Self::Mailbox;
+
+    /// The same access during a set-up, between two of its steps. It borrows the bus, because
+    /// nobody may hold it while the ring takes a step.
+    fn devices(&mut self) -> impl BusMailbox { self.mailbox() }
 }
 
 /// Access to a device outside the cycle. Blocking.
-pub trait BusMailbox: Send + 'static {
+pub trait BusMailbox: Send {
     /// How many devices are on the ring now, also those without an address. Changes nothing there.
     fn count_devices(&mut self) -> Result<usize, MailboxError>;
 
@@ -1709,13 +1720,11 @@ pub trait BusMailbox: Send + 'static {
 - A set-up of the ring is a fixed order: discover (every device is reset, the ring is in PRE-OP and the mailbox
   usable), lay out the process image from what the devices then declare, SAFE-OP, OP. The start makes the first
   one. The mailbox thread makes any later one, with the bus handed over by the cycle until it succeeds.
-- SDO and register access through the bus is for a set-up only and may block.
 - One exchange per cycle moves the whole ring's process data. An exchange that not every device acknowledged is
   an error. It must not allocate.
-- Access to a device's objects and registers while the cycle runs goes through a separate handle, used by
-  the mailbox thread and never by the cycle thread: for a device's own driver, and for a client on a server
-  started for debugging (*The gRPC interface*). On the real ring the register access is compiled and has
-  not run.
+- Access to a device's objects and registers may block. A set-up of the ring uses it between its steps; while the
+  cycle runs the mailbox thread does, and never the cycle thread: for a device's own driver, and for a client on a server
+  started for debugging (*The gRPC interface*).
 
 The two implementations, as `main` or a test opens them:
 
@@ -1747,9 +1756,9 @@ its supply and returns takes part again after a set-up of the ring (*When contro
 
 **The thread that sends and receives.** On a real ring one thread of its own sends the frames and takes them
 back, with EtherCrab's loop for a raw socket (`ethercat-realtime/src/bus/ethercrab.rs`). That loop waits on a
-helper thread of the library it is built on. When the machine asks for a realtime priority, the start makes
-that helper thread come up at the cycle's priority and checks from `/proc` that it did
-(`ethercat-realtime/src/runtime/priority.rs`, `runs_realtime`); a helper at the default priority stalls the
+helper thread of the library it is built on. When the machine asks for a realtime priority, both are started from a
+thread that has it, and so inherit it, and the start has the helper thread tell its own priority
+(`async_io_thread_runs_at` in the same file); a helper at the default priority stalls the
 exchange for milliseconds on a busy computer, so the start refuses to run that way. A frame that does not
 come back fails that exchange and no later one: after a cable was out the ring exchanges again by itself,
 and an
@@ -1774,7 +1783,7 @@ lost*).
 | `server/lib` and `server/src` | Generic crates, and one server crate per machine |
 | Sessions, leases, heartbeats, outputs with a fallback, the health output | Not in the generic server. A machine that wants supervision adds it as a function block |
 | The `Diagnostics` handlers that hold the EtherCrab main device | A client reads and writes a device's objects and its controller's registers only on a server started with a debug flag; without it, as in production, none. A request goes through the port and is served by the mailbox thread off the cycle (*The gRPC interface*). 0.0.5's diagnostics as a service: TODO |
-| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is an abstraction above the port, in PolyMX's crate, with its offset in the lift's table of the machine file (*The front end*). A light bar is set as a brightness in percent, by points on its signal (*Conversions*); 0.0.5's own interface keeps the per-mille, a share of the voltage |
+| Machine logic in the handlers: the light lift as one axis with its offset, the analog lights in per-mille | The lift is a combined axis of the machine file, made above the port, with its offset there (*The front end*). A light bar is set as a brightness in percent, by points on its signal (*Conversions*); 0.0.5's own interface keeps the per-mille, a share of the voltage |
 | The gRPC services and the Python client | First kept as they are, on the new back end; then the new gRPC interface and its Python client (*The front end*, *The gRPC interface*, *Clients that come with the server*) |
 | The light lift's handler refuses a `Disable` while a light moves | What a disable during a move does is a key of the axis's signal, carried out by the cycle (*Axes*) |
 | The debug panel written for PolyMX's services (`client/debug_panel.py`) | The debug panel, a program of its own that works on any machine from its description (*Clients that come with the server*) |
@@ -1832,11 +1841,9 @@ What else the tests rest on:
 - **Time.** The cycle asks a clock wherever it takes one of its own times. A test that steps the cycle gives
   it a clock that stands still until told (`Cycle::time_by`), so a test of the cycle's times does not depend
   on how busy the computer is.
-- **PolyMX's translation** of 0.0.5's three configuration files is tested against a copy of them kept with
-  PolyMX's crate (`polymx-machine/config-0.0.5/`, whose README names the commit it comes from), and not
-  against what 0.0.5's repository has checked out.
-- **The Python client's tests** start PolyMX's server on its simulated ring themselves. The debug panel's
-  page has no automated test.
+- **The Python client's tests** start PolyMX's server on its simulated ring themselves. What the debug panel's
+  page decides is tested without a browser (`node --test crates/ethercat-debug-panel/tests/`); what it draws has no
+  automated test.
 
 ## TODO: section about converting 0.0.5, step by step
 

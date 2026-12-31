@@ -26,7 +26,7 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
 
     try:
         # One group: one cycle carries out both, in this order.
-        machine.command([("Sled.move_speed", 200_000), ("Sled", axis("move_to", position=600_000))])
+        machine.command([("Sled.move_speed", 200.0), ("Sled", axis("move_to", position=600.0))])
     except Rejected as rejected:
         print(rejected)                                # which command, and why in a sentence
 

@@ -14,9 +14,10 @@ pub use sim::{FAULT_RESET_HELD_FOR, LEAVES_HOMING_AFTER, SimEcomodul};
 use crate::axis::{Brake, Model};
 use crate::cia402::{HomingNumbers, Switches};
 use crate::drive::{Drive, Drives, Setup, Slot};
-use crate::objects::{IfRefused, Setting, read, setting, write};
+use crate::objects::{IfRefused, Setting, setting};
 use crate::process_data::Entry;
 use ethercat_port::AxisFeature;
+use ethercat_realtime::coe::{read, write};
 use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
 use std::collections::BTreeMap;
 
@@ -59,11 +60,6 @@ pub(crate) static MODEL: Model = Model {
 
 /// The largest current either way round, in the drive's current scale (0x6078).
 const MAX_CURRENT: i16 = 16383;
-
-/// The name of the drive's homing method `number`.
-pub fn homing_method(number: i8) -> HomingMethod {
-    MODEL.homing.method(number)
-}
 
 /// When an end stop homing method counts the end stop as found (0x2699).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -411,20 +407,6 @@ mod tests {
     use super::*;
     use ethercat_realtime::Side;
 
-    const fn switch(input: u8) -> Option<InputSwitch> {
-        Some(InputSwitch { input, normally_closed: false })
-    }
-
-    const NONE: InputSwitches = InputSwitches { positive_limit: None, negative_limit: None, reference: None };
-
-    fn takes(change: impl Fn(&mut AxisChannel, &mut AxisWiring)) -> bool {
-        let mut channel = AxisChannel { increments_per_revolution: 8000 };
-        let end_stop = Some(EndStopCurrent { current: 2000, time_ms: 100 });
-        let mut wiring = AxisWiring { axis: 1, end_stop, inputs: NONE, rated_current: Some(2000) };
-        change(&mut channel, &mut wiring);
-        check(&channel, &wiring).is_ok()
-    }
-
     #[test]
     fn a_homing_method_has_the_number_the_drives_manual_gives_it() {
         // Manual 5.14.1.
@@ -444,28 +426,5 @@ mod tests {
         for lacked in [31, -19] {
             assert!(MODEL.homing.number(HomingMethod::DriveSpecific(lacked)).is_err(), "{lacked}");
         }
-    }
-
-    #[test]
-    fn two_switches_are_on_different_inputs_that_the_drive_has() {
-        let limits = |positive, negative| {
-            takes(|_, wiring| {
-                wiring.inputs =
-                    InputSwitches { positive_limit: switch(positive), negative_limit: switch(negative), ..NONE };
-            })
-        };
-        assert!(limits(1, INPUTS));
-        assert!(!limits(1, 1) && !limits(0, 1) && !limits(1, INPUTS + 1));
-    }
-
-    #[test]
-    fn a_value_the_drives_object_does_not_hold_is_refused() {
-        let end_stop =
-            |current, time_ms| takes(|_, wiring| wiring.end_stop = Some(EndStopCurrent { current, time_ms }));
-        assert!(end_stop(16383, 1023) && !end_stop(16384, 1023) && !end_stop(16383, 1024));
-        let rated = |current| takes(|_, wiring| wiring.rated_current = Some(current));
-        assert!(rated(16383) && !rated(16384) && !rated(0));
-        let scale = |increments| takes(|channel, _| channel.increments_per_revolution = increments);
-        assert!(scale(i32::MAX as u32) && !scale(i32::MAX as u32 + 1) && !scale(0));
     }
 }

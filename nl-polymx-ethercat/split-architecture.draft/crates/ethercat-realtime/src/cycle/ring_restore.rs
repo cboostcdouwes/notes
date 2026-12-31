@@ -70,13 +70,13 @@ impl<B: Bus> RingRestore<B> {
     }
 
     /// After that period's exchange: asks for the next look or set-up where the frame came back
-    /// and the ring is not whole. A set-up needs control of the machine to be `lost` and every
-    /// axis to have braked, since it takes the power off the drives; it takes the bus along.
+    /// and the ring is not whole. A set-up takes the power off the drives, so it needs control
+    /// of the machine to be lost for want of a whole exchange, and every axis to have braked. It
+    /// takes the bus along.
     pub fn after_exchange(
         &mut self,
         at: Instant,
         exchanged: Result<(), ExchangeError>,
-        lost: bool,
         bus: &mut Option<B>,
         core: &mut Core,
     ) {
@@ -92,7 +92,10 @@ impl<B: Bus> RingRestore<B> {
         let paused = |since: Instant| at.saturating_duration_since(since) >= LOOKS_APART;
         let task = if self.under_way {
             return;
-        } else if self.looks_with_everyone >= LOOKS_BEFORE_A_SET_UP && lost && !core.brakes_an_axis() {
+        } else if self.looks_with_everyone >= LOOKS_BEFORE_A_SET_UP
+            && core.control.no_whole_exchange()
+            && !core.brakes_an_axis()
+        {
             RingTask::SetUp(bus.take())
         } else if self.answered.is_none_or(paused) {
             let answering = std::mem::take(&mut self.answering);

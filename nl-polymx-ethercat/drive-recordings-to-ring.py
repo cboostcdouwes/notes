@@ -77,7 +77,10 @@ def ring_lines(recorded, position: dict[str, int]) -> list[str]:
 
 
 def in_the_present_format(text: str) -> str:
-    """`unit` goes into the scale, and a fallback block lists what it sets, holds and stops."""
+    """`unit` goes into the scale, a fallback block lists what it sets, holds and stops, and the light
+    lift is a combined axis."""
+    lift = r"\[abstraction\.LightLift\]\nsecond_light_higher_by = (\d+)\n"
+    text = re.sub(lift, r'[combined_axis.LightLift]\ngroup = "Light lift"\naxes = { Light1 = 0, Light2 = \1 }\n', text)
     lines, unit = [], None
     for line in text.splitlines():
         if line.startswith("unit = "):

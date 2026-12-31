@@ -268,26 +268,6 @@ impl Bus for SimBus {
         Ok(found)
     }
 
-    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        lock(&self.world).device(position)?.sdo_read(index, sub).map_err(MailboxError::Abort)
-    }
-
-    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
-        let world = &mut *lock(&self.world);
-        let device = world.device(position)?;
-        let result = device.sdo_write(index, sub, data).map_err(MailboxError::Abort);
-        world.sdo_writes.push((position, index, sub, data.to_vec(), result.is_ok()));
-        result
-    }
-
-    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError> {
-        lock(&self.world)
-            .device(position)
-            .map_err(|error| BusError(format!("position {position}: {error}")))?
-            .register_write(address, data);
-        Ok(())
-    }
-
     fn map_process_data(&mut self) -> Result<(), BusError> {
         let world = &mut *lock(&self.world);
         world.reach(SetUpStep::ProcessData)?;

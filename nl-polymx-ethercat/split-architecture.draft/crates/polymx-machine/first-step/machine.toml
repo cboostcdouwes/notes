@@ -199,26 +199,25 @@ at_index_pulse = false
 [signal.Sled]
 device = 11
 features = ["positioning", "hold"]
-position_window = 247
+position_window = 0.248
 
 [signal.Sled.scale]
-unit = "um"
+unit = "mm"
 device = 40330
-units = 1000
 
 [signal.Sled.limits.position]
 min = 0
-max = 1207000
+max = 1207
 
 [signal.Sled.limits.speed]
-max = 1000000
+max = 1000
 
 [signal.Sled.limits.acceleration]
-max = 6000000
+max = 6000
 
 [signal.Sled.homing]
-switch_speed = 12397
-zero_speed = 123
+switch_speed = 12.398
+zero_speed = 0.124
 
 [signal.Sled.homing.method.stop]
 at = "negative"
@@ -601,5 +600,6 @@ members = ["SledVacuum", "SledRelease"]
 type = "move_profile"
 axis = "Sled"
 
-[abstraction.LightLift]
-second_light_higher_by = 2000
+[combined_axis.LightLift]
+group = "Light lift"
+axes = { Light1 = 0, Light2 = 2000 }

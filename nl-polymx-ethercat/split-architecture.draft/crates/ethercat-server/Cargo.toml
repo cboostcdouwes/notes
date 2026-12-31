@@ -38,3 +38,6 @@ flate2.workspace = true
 ethercat-testkit = { path = "../ethercat-testkit" }
 # The tests' machine: terminals, and their simulated devices for a ring a machine supplies.
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
+# Two axes for a combined one.
+ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
+toml.workspace = true

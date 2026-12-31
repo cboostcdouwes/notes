@@ -161,14 +161,7 @@ impl Bus for MachineOf005 {
             return Err(Status::invalid_argument("too many held outputs"));
         }
         let holding = holding.into_iter().map(place).collect::<Result<Vec<Place>, Status>>()?;
-        let renewed = self.sessions.renew(&authority, Instant::now()).map_err(refused);
-        let receipt = renewed.inspect_err(|refusal| {
-            tracing::warn!(
-                generation = authority.generation,
-                "0.0.5 session's heartbeat refused: {}",
-                refusal.message()
-            );
-        })?;
+        let receipt = self.sessions.renew(&authority, Instant::now()).map_err(refused)?;
         let owns = &receipt.owns;
         let reply = HeartbeatResponse {
             renewed: !owns.is_empty(),

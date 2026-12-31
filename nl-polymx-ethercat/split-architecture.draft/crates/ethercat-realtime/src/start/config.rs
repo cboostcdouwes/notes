@@ -59,7 +59,7 @@ pub struct AxisSetup {
 /// machine is lost every axis is stopped first and then switched off, whatever is stated here.
 // Provisional names.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "machine-file", derive(serde::Deserialize, serde::Serialize))]
+#[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(rename_all = "snake_case"))]
 pub enum DisableWhileMoving {
     /// The command is rejected as [`AxisRefusal::Busy`](ethercat_port::AxisRefusal): whoever

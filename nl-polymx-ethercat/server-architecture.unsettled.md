@@ -26,18 +26,16 @@ interface version's value.
 - **Decided** (you, 2026-12-29): PolyMX's sled is left without `keeps_reference` for now, so it homes again
   after every time its power stage was off, as in 0.0.5. Torque gets no rated-torque key: reading it in mNm
   would be a scale.
-- **Open**: PolyMX's stretch for `SledFlipperProtection` (506 to 1204 mm) stays provisional until
-  it is measured on the machine ("Good enough for now"). At the end of the sled's limits, 1206 mm, the flipper
-  may be lowered.
+- **Settled** (you, 2026-12-31): PolyMX's stretch for `SledFlipperProtection` (506 to 1204 mm) is verified and good. At the
+  end of the sled's limits, 1206 mm, the flipper may be lowered.
 - **To review**: the sled's limits are those of 0.0.5's panel, 5 to 1206 mm, in place of the stoppers themselves (you, 2026-12-30:
   "The limits of the sled are at the end stops, so commanding either end makes a large torque, the old debug panel has
   an offset for this"). They hold for every client, 0.0.5's among them, which may go to the stoppers today. The application
   loads at 1206 mm and scans from 5 to 1206 mm.
 - **Open**: where in a machine's release its drawing lies. It is a file of the release, beside the machine
   file (you, 2026-12-28); PolyMX's is `polymx-machine/polymx-schematic.svg`.
-- **Decided** (you, 2026-12-28): PolyMX's machine file is kept by hand. The first step's is built
-  (`polymx-machine/first-step/machine.toml`), without `Supervision` and `SledFlipperProtection`; the full
-  machine's is still translated.
+- **Decided** (you, 2026-12-28): PolyMX's machine files are kept by hand: `polymx-machine/machine.toml`, and the first
+  step's (`first-step/machine.toml`), without `Supervision` and `SledFlipperProtection`.
 - **Not built**: a conversion on a virtual signal.
 - **Not verified**: all of it on a drive or the real bus, the lights under a reversed scale included;
   `--interface` is only compiled.
@@ -56,11 +54,10 @@ Nothing open.
   leave following out itself.
 - An axis follows the last speed for good when nothing gives a next one. A fallback block stops it when the
   clients go quiet; nothing else supervises the giver.
-- The iX7NH's declared torque limit is written to 0x6072, which the manual states as the limit where the
-  drive's torque limit select (0x2110) is 0 or 1. The drive's default is 2, for which the manual does not
-  say that 0x6072 applies; the driver leaves the select as stored. Read on the machine, 2026-12-30: the select is 2,
-  and the limits it then uses (0x2111, 0x2112) are 300 %, as 0x6072 is. So nothing is wrong today, but a lower limit
-  in the machine file would do nothing. Proposed: the driver writes 1 to the select, by which 0x6072 alone counts.
+- **To check on the machine**: the iX7NH's driver writes 1 to its torque limit select (0x2110), by which the torque
+  limit of the machine file (0x6072) alone counts (you, 2026-12-31). The drive has not been seen to take it; a drive
+  that refuses it stops the start. The select was 2 on the machine, with its own limits (0x2111, 0x2112) at 300 %, as
+  0x6072 is, so the sled's torque does not change by it.
 - A test helper in `ethercat-frontend/tests/abstraction.rs` waits without a bound, so a drive that never
   leaves a state hangs the suite where it should fail.
 - The ECOMODUL declares no torque limit and writes no maximum current.
@@ -103,7 +100,7 @@ declares.
   kept theirs through a safety stop (2026-12-30: `Idle` after the `Enable`); that their height was still right was not measured.
 - The held fault reset with the draft's driver. Verified on the machine with 0.0.5: the lights' drive cleared 50 of 50
   resets held until it left its fault, the sled's drive 81 of 81 of one period, for one alarm (2026-12-30).
-- **Open, from the library's source**: an emergency message of a device that arrives in place of the answer to an
+- **To know, from the library's source; left to a fix in EtherCrab** (you, 2026-12-31: not realistic to hit in practice): an emergency message of a device that arrives in place of the answer to an
   object read or write breaks EtherCrab 0.7.1 (`src/mailbox/coe/mod.rs`, `mailbox_write_read`). Three bits of the
   message's error code decide how: with 1 to 4 there it panics (`assert_ne!(.., CoeService::Emergency)`), else the read
   fails with a decoding error, which is what was seen on the sled's drive after an alarm (0.0.5, 2026-12-30). The lights'
@@ -172,9 +169,8 @@ The design run's log is `frontend.md`.
 - **Decided** (you, 2026-12-28): access to a production machine is settled by the address the server
   listens on, every address in development and the local one with SSH in production, set by the release
   process; the interface gets no login and the panel no watch-only mode.
-- **To know**, about the log: not in it are reads and writes of a device's objects and registers, calls through 0.0.5's
-  interface that are refused before their commands are given (an expired session, a value the signal does not take), and the
-  outputs and axes that go to their start state at the server's own end. A fault code the drive reports later than its fault is missing in the line of the fault. Clients share the
+- **To know**, about the log: not in it are the outputs and axes that go to their start state at the server's own
+  end, and object and register calls refused because the server is not started for debugging. A fault code the drive reports later than its fault is missing in the line of the fault. Clients share the
   number of lines for commands to one target, so one that floods hides another's.
 - **Not verified on a device**: that a device's refusal of an object reaches a client with the device's own code
   (`abort`). On the real ring it was a text of the bus until 2026-12-30.
@@ -183,7 +179,7 @@ The design run's log is `frontend.md`.
 - **Open**: a client built on tonic that stops reading a follow while the machine is at rest has its whole
   connection closed by its own HTTP/2 library after about 150 s. The debug panel's pages share one
   connection, so by the code one page that stops reading would take the others with it; not tested.
-- **Open**: the interface version's value. A refusal's block went from a number to a name on the same field,
+- **Settled** (you, 2026-12-31): the interface version stays 0.1.0, which is itself the bump of this pull request. A refusal's block went from a number to a name on the same field,
   which breaks that message, and on 2026-12-30 the kinds, the values and the refusal while the devices are not
   reached changed too; the value is still 0.1.0.
 - **Limits of `serve`'s end**: a peer that stopped answering keeps its connection until the keepalive closes
@@ -237,8 +233,10 @@ The design run's log is `frontend.md`.
   the draft counted every exchange as failed from the moment the EL2008 dropped off, rejected all 79
   commands after it. A coupler without process data that goes silent adds nothing to the counter; the
   terminals behind it show it.
-- **Open, small**: `what_proc_tells_of_a_thread_...` (`ethercat-realtime/src/runtime/priority.rs`) fails in 2 to 5
-  of 60 runs: it looks through `/proc` once, where the start's own check looks again.
+- **Not verified on a real ring**: the start since 2026-12-31. Its threads inherit the cycle's priority, async-io's thread
+  tells its own, and the start reaches the devices as the mailbox thread does. To see with `--priority 80`:
+  `ps -eLo tid,cls,rtprio,comm` shows `async-io`, `ethercat-txrx` and `ethercat-cycle` at `FF 80` and `ethercat-mailbox`
+  at `TS`; without the privilege the start fails; under load no overrun; the iX7NH's register writes at the start pass.
 - **Open, small**: three tests still depend on real time or on a thread's speed and can fail on a loaded PC:
   `ethercat-frontend/tests/abstraction.rs` (`when_one_part_is_rejected_...`) and two in
   `ethercat-machine-file/tests/runtime.rs` with upper bounds on real time. The tests of the cycle's times no

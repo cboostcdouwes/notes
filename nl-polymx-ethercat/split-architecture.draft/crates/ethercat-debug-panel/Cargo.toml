@@ -6,12 +6,15 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The interface's messages, its client, and the version this panel was built with.
+# The interface as it is described, and the version this panel was built with.
 ethercat-grpc = { path = "../ethercat-grpc" }
 # The names of the targets every machine has, and of an axis's parts.
 ethercat-port.workspace = true
 tonic = "0.12"
-# The page's side: files, JSON calls and a stream of server-sent events.
+# The interface's messages as JSON, by protobuf's own rules for it. Its `prost` is another version than
+# tonic's; only a message's bytes go from the one to the other.
+prost-reflect = { version = "0.16", features = ["serde"] }
+# The page's side: files, and calls as JSON.
 axum = { version = "0.7", default-features = false, features = ["http1", "json", "query", "tokio"] }
 serde.workspace = true
 serde_json = "1"
@@ -20,7 +23,6 @@ roxmltree = "0.20"
 clap = { version = "4.6", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "net", "sync", "time", "signal"] }
-tokio-stream = "0.1"
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

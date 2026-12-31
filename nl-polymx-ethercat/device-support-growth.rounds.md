@@ -3912,3 +3912,29 @@ Suite 1248 passed, 0 failed, 4 ignored; Python client 23 passed; all five record
 The usability test: after the list, because some of it changes what a machine's author writes. The agent gets the draft without the PolyMX crates, demos and examples, and a description of the machine: its devices, wiring, mechanics and required behavior.
 
 **The user on what comes after these three (2026-12-31):** "All are accepted, do them when possible if that was not already the plan." So also: the narrower driver interface, the demos on the normal server, several axes as one in the machine file, a device as a table (with its condition of 2026-12-30), no translation of 0.0.5's configuration, and the places in process data of the EK1960. A change of the port or of `machine.proto` that one of them needs is still put to the user first.
+
+**The user's decisions (2026-12-31),** on the list of what is left before the pull requests:
+- The driver of the sled's drive writes 1 to 0x2110: "yes".
+- An emergency message that arrives during an object read: "I believe this one was not realistic to hit in practice, so just wait for an ethercrab fix."
+- The log also tells the safety logic's fault bits: "yes". `cargo fmt --check` in CI: "yes".
+- The version of `machine.proto`: "0.1.0 is already a version bump in the PR, so no second bump is needed."
+- The stretch where the sled is partly under the flipper: "This was already verified, the current limits are good."
+- "One more thing I thought of is adding proper logging everywhere where it might potentially be useful."
+
+**Merged into the draft (2026-12-31): the smaller core ideas.** Threads inherit the cycle's priority, and the start asks async-io's thread itself for its priority instead of reading `/proc`; `Control` and `Timing` are types; a command in a guard is read with its own type (`commanded_by`, provisional name); the start and the running server reach the devices in one way. Control of the machine compared between old and new over 120 random histories of the simulated PolyMX machine: identical. Not tried on a real ring: the bench was not connected.
+
+**The user on the log of inputs (2026-12-31),** about a key in the machine file by which any machine can have an input's changes logged: "Couldn't this just be a debug flag in the environment filter?" Yes: every input's changes are logged at `debug` within its device's span, without a key. PolyMX's `compose.yaml` turns them on for the safety controller, since a stop's cause has to be in the log before anybody looks for it.
+
+**Merged into the draft (2026-12-31): the machine file by hand and the combined axis.** Parsed, the hand-written file equals the translated one but for the order of the signals, so the targets' numbers changed. The first step's file had the sled in micrometers where 0.0.5's interface passes millimeters on; corrected, and the interface now refuses an axis in another unit.
+
+**Merged into the draft (2026-12-31): the panel on JSON.** Also fixed: bytes typed for an object write that are no bytes, such as `1G`, were written as `01`; they are refused now.
+
+**The user (2026-12-31):** "Mildly crazy idea: can replay files be watched through the simulated server debug panel?" Answered: yes for what the devices report; outputs, an axis's moving and homing, and function blocks would show what the replaying server commands and not what was commanded then. A first version without those was suggested for after the approved list; it waits for the user's answer.
+
+**Merged into the draft (2026-12-31): one CoE module, one simulated CiA 402 axis, one object dictionary for the simulated devices.** What the drivers send is the same as before in 300 random histories per drive, and both recordings of the third machine test replay with 0 differences. After it the write of 1 to 0x2110 was added, which is the one difference those replays give now.
+
+**Merged into the draft (2026-12-31): the simplifications session's first test patch,** with the tests that describe what stops the start and the times of the cycle.
+
+**Built (2026-12-31): the log lines** the user asked for ("adding proper logging everywhere where it might potentially be useful"), in every crate but the drivers', which are being changed at the same time. Tried on the simulated ring only.
+
+**Done (2026-12-31): the demos on the normal server,** by the abstractions session. The code they had of their own for starting a server is gone.

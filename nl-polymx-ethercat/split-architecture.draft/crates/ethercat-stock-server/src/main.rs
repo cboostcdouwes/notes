@@ -28,9 +28,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     let families = families();
     let mut config = file.config(&families);
     file.function_blocks(&mut config, &FunctionBlockTypes::every_machines());
-    for abstraction in file.abstractions_other_than(&[]) {
-        config.problem(format_args!("abstraction {abstraction}: an abstraction takes a server of the machine's own"));
-    }
     let simulated = SimulatedRing::of_the_file(&families);
     Ok(run(config, &file, &arguments, Vec::new(), |_| ExtraServices::default(), simulated)?)
 }

@@ -3,25 +3,32 @@
 Demonstrations of function blocks on a few plain terminals of the PolyMX-QC ring, and two for a
 bench on a development PC. Laid out as a machine's own server crate would be: a machine file
 (`config/machine.toml` for the rig, `config/bench.toml` for the bench) and one binary per
-demonstration. A binary's main file holds its function block and its tests, and its `main` loads
-the machine file, adds the function block and starts. What has run on hardware is in
-`RESULTS.md`; nothing has run on the rig.
+demonstration. A binary's main file holds its function block and its tests, and its `main` runs
+the normal server (`ethercat-server`) with it, so every demonstration has that server's arguments
+(`--help`), log and gRPC interface. What has run on hardware is in `RESULTS.md`; nothing has run on
+the rig.
 
-`client_latency` serves its machine with the front end and gRPC. The others use `src/console.rs`
-in place of a front end: it holds the port, sends each typed
-line `<signal> on|off` as a command, and prints every outcome and every change of the signals the
-demonstration watches, with its cycle and the cycles since the change before it. A line
-`sdo <position> <index> <subindex>` (decimal, or hexadecimal with `0x`) reads an object of a declared
-device through the port's mailbox and prints the reply's bytes or its error.
+A client gives the commands and shows the signals. With the debug panel, beside a running
+demonstration:
+
+    cargo run --offline -p ethercat-debug-panel -- --server 127.0.0.1:50051
+
+and its page at the address it prints.
 
 ## The demonstrations
 
-| Binary | Main file | What to type | What happens |
+| Binary | Main file | What to set | What happens |
 |---|---|---|---|
-| `sorter` | `src/bin/sorter.rs` | `Eject on`, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject on` while one is pending is refused by the function block. |
-| `comet` | `src/bin/comet.rs` | `Comet on`, `Comet off` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
-| `blinker` | `src/bin/blinker.rs` | `Blink on`, `Blink off` | The virtual signal `Lamp` changes level every `--half` cycles. No terminal is involved, so it runs with either machine file. |
-| `client_latency` | `src/bin/client_latency.rs` | Nothing: it ends by itself | A gRPC client in the same process sends `--rounds` commands, spread evenly over the cycle, and prints how long each took to its outcome and to the change it caused. A function block repeats the commanded signal in the followed one; both are virtual. Where the machine file has the output `BenchOutput`, the same is measured for that output, whose outcome comes once the terminal received the level. The cycle's own figures over the run follow each. |
+| `sorter` | `src/bin/sorter.rs` | `Eject` on, then pass something through the pallet sensor at A | `LoopOut` and the red lamp go on `--delay` cycles after the item left, for `--blast` cycles; `Eject` goes off. A second `Eject` on while one is pending is refused by the function block. |
+| `comet` | `src/bin/comet.rs` | `Comet` | A bright spot runs along the three stack lamps and the two button lights and back, with a fading tail. The head stays on a lamp for `--step` cycles. |
+| `blinker` | `src/bin/blinker.rs` | `Blink` | The virtual signal `Lamp` changes level every `--half` cycles. No terminal is involved, so it runs with either machine file. |
+| `repeater` | `src/bin/repeater.rs` | Nothing: `client_latency` commands it | The virtual signal `Returned` repeats the virtual signal `Sent`. |
+
+`client_latency` (`src/bin/client_latency.rs`) is no server but a client of a running one, at
+`--address`. It sends `--rounds` commands, spread evenly over the cycle, to the digital target
+`--commanded`, and prints how long each took to its outcome and to the change of `--followed`,
+with the cycle's own figures over the run. Without the two it uses the repeater's signals. The
+outcome of a command to an output comes once the terminal received the level.
 
 The comet switches each lamp up to once per brightness frame (`FRAME` in `src/bin/comet.rs`, in
 cycles). Whether the lamps take that is not checked.
@@ -30,20 +37,22 @@ cycles). Whether the lamps take that is not checked.
 
     cargo run --offline -p polymx-demos --bin sorter -- crates/polymx-demos/config/machine.toml --sim
 
-A line that names a wired input sets that input's level in place of the field wiring, so
-`PalletAtA on` and `PalletAtA off` let an item pass. The simulated ring has no loop wire: `LoopIn`
-does not follow `LoopOut` there.
+Nothing sets the level of a wired input there, so no item passes the sorter's sensor outside its
+tests, and `LoopIn` does not follow `LoopOut`.
 
 ## On the bench
 
 A ring that holds anything else than `config/bench.toml` declares is refused.
 
     blinker crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
-    client_latency crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
+    repeater crates/polymx-demos/config/bench.toml --interface <interface> [--priority <1-99>]
 
 started as a user that may open a raw socket, or on a development PC through `ethercat-launch`
-(`capability-launcher.draft/` in the notes). `quit` or Ctrl-C ends `blinker` and prints the cycles run,
-the failed exchanges, the overrun cycles and the longest the cycle functions took.
+(`capability-launcher.draft/` in the notes). Ctrl-C ends them. Beside the repeater, once for its
+signals and once for the output:
+
+    client_latency
+    client_latency --commanded BenchOutput --followed BenchOutput
 
 ## On the rig
 
@@ -63,12 +72,11 @@ outputs. The file does not name them, so they stay off.
 
    `--priority` runs the cycle thread and the TX/RX thread under `SCHED_FIFO` with all memory
    locked, and needs the rights for both.
-5. `quit` or Ctrl-C ends it: the closing commands are sent (the comet goes dark), the cycle stops,
-   and the terminals' own watchdogs switch off whatever output was still on.
+   The gRPC interface is reached from that computer only, unless `--address` says otherwise.
+5. Ctrl-C ends it: every output goes to the level it starts with, off, and then the cycle stops.
 6. Start the production server again.
 
-The start prints the machine as the port describes it. A declared position that holds another
-device ends the demonstration before anything goes to OP.
+A declared position that holds another device ends the demonstration before anything goes to OP.
 
 ## Tests
 

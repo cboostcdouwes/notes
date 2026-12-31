@@ -9,8 +9,8 @@
 
 use ethercat_devices_iolink::{Fittable, IoLinkSensor, Signal, SignalKind, pd_octets};
 use ethercat_port::{Reason, Value};
+use ethercat_realtime::coe::{self, INPUT_ASSIGNMENT, Mapped, OUTPUT_ASSIGNMENT};
 use ethercat_realtime::{Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup};
-use std::fmt::Debug;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -18,10 +18,10 @@ use std::sync::Arc;
 pub(crate) const BUS_NAME: &str = "EL6224";
 
 /// IO-Link ports this model has.
-pub(crate) const PORTS: usize = 4;
+const PORTS: usize = 4;
 
 /// The port operating mode (0x80n0:28) that runs a port as IO-Link.
-pub(crate) const IO_LINK_MODE: u16 = 3;
+const IO_LINK_MODE: u16 = 3;
 
 /// The object a port's TxPDO entries name. Every port's TxPDO names port 0's input object, as
 /// 0.0.5's driver does on the rig.
@@ -36,10 +36,9 @@ fn entries(object: u16, octets: usize) -> Vec<u32> {
     let mut entries = Vec::new();
     let mut left = octets;
     while left > 0 {
-        let bits: u32 = if left >= 4 { 32 } else { 8 };
-        let sub = entries.len() as u32 + 1;
-        entries.push(u32::from(object) << 16 | sub << 8 | bits);
-        left -= bits as usize / 8;
+        let bits = if left >= 4 { 32 } else { 8 };
+        entries.push(Mapped { index: object, sub: entries.len() as u8 + 1, bits }.into());
+        left -= usize::from(bits) / 8;
     }
     entries
 }
@@ -253,42 +252,7 @@ struct El6224 {
     ports: Vec<FittedPort>,
 }
 
-/// Writes one CoE object during startup. A refusal comes back naming the object and the value.
-fn sdo_write(bus: &mut dyn Startup, index: u16, sub: u8, data: &[u8], value: impl Debug) -> Result<(), String> {
-    bus.sdo_write(index, sub, data).map_err(|error| format!("writing {index:#06X}:{sub:02X} = {value:?}: {error}"))
-}
-
-fn write_u8(bus: &mut dyn Startup, index: u16, sub: u8, value: u8) -> Result<(), String> {
-    sdo_write(bus, index, sub, &[value], value)
-}
-
-fn write_u16(bus: &mut dyn Startup, index: u16, sub: u8, value: u16) -> Result<(), String> {
-    sdo_write(bus, index, sub, &value.to_le_bytes(), value)
-}
-
-fn write_u32(bus: &mut dyn Startup, index: u16, sub: u8, value: u32) -> Result<(), String> {
-    sdo_write(bus, index, sub, &value.to_le_bytes(), value)
-}
-
 impl El6224 {
-    /// Writes one PDO's entries, with its count at 0 while they change.
-    fn map(bus: &mut dyn Startup, pdo: u16, entries: &[u32]) -> Result<(), String> {
-        write_u8(bus, pdo, 0x00, 0)?;
-        for (sub, entry) in (1u8..).zip(entries) {
-            write_u32(bus, pdo, sub, *entry)?;
-        }
-        write_u8(bus, pdo, 0x00, entries.len() as u8)
-    }
-
-    /// Assigns the PDOs to a sync manager, with the count at 0 while they change.
-    fn assign(bus: &mut dyn Startup, assignment: u16, pdos: &[u16]) -> Result<(), String> {
-        write_u8(bus, assignment, 0x00, 0)?;
-        for (sub, pdo) in (1u8..).zip(pdos) {
-            write_u16(bus, assignment, sub, *pdo)?;
-        }
-        write_u8(bus, assignment, 0x00, pdos.len() as u8)
-    }
-
     /// PRE-OP: each fitted port's TxPDO, then the input assignment, also where no port is
     /// fitted: what a master assigns at power-on differs between its versions; each RxPDO of a port whose
     /// device takes a signal, then the output assignment.
@@ -296,23 +260,23 @@ impl El6224 {
         let mut inputs = vec![PORT_STATUS_PDO];
         for port in &self.ports {
             let pdo = 0x1A00 + u16::from(port.port);
-            El6224::map(bus, pdo, &entries(INPUT_OBJECT, port.inputs.len()))?;
+            coe::write_list(bus, pdo, &entries(INPUT_OBJECT, port.inputs.len()))?;
             // Each port's own PDO: 0x1A00 for every port leaves all but the last empty.
             inputs.push(pdo);
         }
-        El6224::assign(bus, 0x1C13, &inputs)?;
+        coe::write_list(bus, INPUT_ASSIGNMENT, &inputs)?;
 
         let mut outputs = Vec::new();
         for port in self.ports.iter().filter(|port| !port.outputs.is_empty()) {
             let pdo = 0x1600 + u16::from(port.port);
             let object = OUTPUT_OBJECT + 0x10 * u16::from(port.port);
-            El6224::map(bus, pdo, &entries(object, port.outputs.len()))?;
+            coe::write_list(bus, pdo, &entries(object, port.outputs.len()))?;
             outputs.push(pdo);
         }
         if outputs.is_empty() {
             return Ok(());
         }
-        El6224::assign(bus, 0x1C12, &outputs)
+        coe::write_list(bus, OUTPUT_ASSIGNMENT, &outputs)
     }
 
     /// OP: each fitted port is told which device to expect and how to run it. The values are
@@ -322,13 +286,13 @@ impl El6224 {
         for port in &self.ports {
             let settings = port.sensor.settings();
             let block: u16 = 0x8000 + 0x10 * u16::from(port.port);
-            write_u32(bus, block, 0x04, settings.device_id)?;
-            write_u32(bus, block, 0x05, settings.vendor_id)?;
-            write_u8(bus, block, 0x20, settings.version)?;
-            write_u8(bus, block, 0x22, settings.min_cycle_time)?;
-            write_u8(bus, block, 0x24, settings.pd_in_length)?;
-            write_u8(bus, block, 0x25, settings.pd_out_length)?;
-            write_u16(bus, block, 0x28, IO_LINK_MODE)?;
+            coe::write(bus, block, 0x04, settings.device_id)?;
+            coe::write(bus, block, 0x05, settings.vendor_id)?;
+            coe::write(bus, block, 0x20, settings.version)?;
+            coe::write(bus, block, 0x22, settings.min_cycle_time)?;
+            coe::write(bus, block, 0x24, settings.pd_in_length)?;
+            coe::write(bus, block, 0x25, settings.pd_out_length)?;
+            coe::write(bus, block, 0x28, IO_LINK_MODE)?;
         }
         Ok(())
     }

@@ -10,9 +10,10 @@ pub(crate) mod drivers_alone;
 pub(crate) mod set_up_log;
 
 use crate::RealtimeConfig;
-use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
+use crate::bus::{Bus, BusError, BusMailbox, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 use crate::conversion::{AxisMode, AxisScale, SignalConversion, device_limits, shown_limits, whole_for_device};
 use crate::cycle::Cycle;
+use crate::cycle::control::Control;
 use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
 use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target, within};
 use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
@@ -131,12 +132,14 @@ pub fn build<B: Bus>(config: Config, mut bus: B, realtime: &RealtimeConfig) -> R
         targets,
         devices,
         mail,
-        not_reached: Some(match description.ring_mismatches.is_empty() {
-            true => NotReached::NoExchangeYet,
-            false => NotReached::RingMismatch,
-        }),
+        control: Control::new(
+            control_lost_after,
+            match ring_matches {
+                true => NotReached::NoExchangeYet,
+                false => NotReached::RingMismatch,
+            },
+        ),
         running: 0,
-        asked_by: None,
     };
     core.tell_control_loss();
     core.split_axes();
@@ -167,7 +170,6 @@ pub fn build<B: Bus>(config: Config, mut bus: B, realtime: &RealtimeConfig) -> R
         ring_matches,
         capacities.events,
         period,
-        control_lost_after,
     );
     Ok(Started { cycle, port, mailbox })
 }
@@ -435,15 +437,16 @@ fn in_device_units(scale: &AxisScale, homing: Homing) -> Option<Homing<u32>> {
 }
 
 /// A device's view of the bus during startup.
-struct BusStartup<'a, B: Bus> {
-    bus: &'a mut B,
+struct BusStartup<'a, D> {
+    devices: &'a mut D,
     position: u16,
     identity: &'a Identity,
-    mapped: bool,
+    /// `None` until the process image is laid out.
+    image_sizes: Option<(usize, usize)>,
     log: &'a mut SetUpLog,
 }
 
-impl<B: Bus> Startup for BusStartup<'_, B> {
+impl<D: BusMailbox> Startup for BusStartup<'_, D> {
     fn log(&mut self, level: Level, line: std::fmt::Arguments) {
         self.log.line_of(Some(self.position), level, line);
     }
@@ -453,20 +456,20 @@ impl<B: Bus> Startup for BusStartup<'_, B> {
     }
 
     fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError> {
-        self.bus.sdo_read(self.position, index, sub)
+        self.devices.sdo_read(self.position, index, sub)
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
-        self.bus.sdo_write(self.position, index, sub, data)
+        self.devices.sdo_write(self.position, index, sub, data)
     }
 
     fn register_write(&mut self, address: u16, data: &[u8]) -> Result<(), BusError> {
-        self.bus.register_write(self.position, address, data)
+        let written = self.devices.register_write(self.position, address, data);
+        written.map_err(|error| BusError(error.to_string()))
     }
 
     fn image_sizes(&self) -> (usize, usize) {
-        assert!(self.mapped, "the process image is laid out after Moment::PreOp");
-        self.bus.image_sizes(self.position)
+        self.image_sizes.expect("the process image is laid out after Moment::PreOp")
     }
 }
 
@@ -503,6 +506,8 @@ impl DeclaredRing {
         if discovered.len() > bus.max_devices() {
             return Err(format!("the ring has {} devices, the bus carries {}", discovered.len(), bus.max_devices()));
         }
+        let found = (0..).zip(&discovered).map(|(position, found): (usize, _)| format!("{}@{position}", found.name));
+        log.line(Level::INFO, format_args!("found on the ring: {}", found.collect::<Vec<_>>().join(", ")));
         let mut mismatches = ring_mismatches(&devices, &discovered);
         let undeclared = undeclared(&devices, &discovered);
         if self.allow_undeclared {
@@ -514,6 +519,7 @@ impl DeclaredRing {
         }
         if mismatches.is_empty() {
             bring_up(bus, &mut devices, &discovered, log)?;
+            log.line(Level::INFO, format_args!("every declared device is in OP"));
         }
         Ok(RingUp { devices, discovered, mismatches })
     }
@@ -527,16 +533,17 @@ fn bring_up<B: Bus>(
     discovered: &[Identity],
     log: &mut SetUpLog,
 ) -> Result<(), String> {
-    let mut call = |bus: &mut B, slots: &mut [DeviceSlot], moment: Moment| {
+    let call = |bus: &mut B, slots: &mut [DeviceSlot], log: &mut SetUpLog, moment: Moment| {
         for slot in slots.iter_mut() {
             // At the level that is always written, so that a warning has it where the log starts
             // at warnings.
             let _device = tracing::error_span!("device", position = slot.position, model = slot.model).entered();
+            let image_sizes = (moment != Moment::PreOp).then(|| bus.image_sizes(slot.position));
             let mut startup = BusStartup {
-                bus,
+                devices: &mut bus.devices(),
                 position: slot.position,
                 identity: &discovered[usize::from(slot.position)],
-                mapped: moment != Moment::PreOp,
+                image_sizes,
                 log,
             };
             slot.device
@@ -545,17 +552,18 @@ fn bring_up<B: Bus>(
         }
         Ok::<(), String>(())
     };
-    call(bus, slots, Moment::PreOp)?;
+    call(bus, slots, log, Moment::PreOp)?;
     bus.map_process_data().map_err(|error| format!("laying out the process image: {error}"))?;
     let sizes = slots.iter().map(|slot| bus.image_sizes(slot.position));
     let needed: usize = sizes.map(|(inputs, outputs)| inputs + outputs).sum();
     if needed > bus.pdi_len() {
         return Err(format!("the ring exchanges {needed} bytes of process data, the bus carries {}", bus.pdi_len()));
     }
-    call(bus, slots, Moment::BeforeSafeOp)?;
+    log.line(Level::DEBUG, format_args!("the devices are set up in PRE-OP and exchange {needed} bytes"));
+    call(bus, slots, log, Moment::BeforeSafeOp)?;
     bus.go_safe_op().map_err(|error| format!("going to SAFE-OP: {error}"))?;
     bus.go_op().map_err(|error| format!("going to OP: {error}"))?;
-    call(bus, slots, Moment::Op)?;
+    call(bus, slots, log, Moment::Op)?;
 
     for slot in slots {
         let (inputs, outputs) = bus.image_sizes(slot.position);

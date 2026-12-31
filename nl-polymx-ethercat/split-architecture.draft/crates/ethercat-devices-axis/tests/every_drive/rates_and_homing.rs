@@ -2,9 +2,9 @@
 //! the axis moves by it in the machine's units, or the machine does not start.
 
 use crate::drives::{DriveUnderTest, Ecomodul, Ix7nh};
-use ethercat_port::{AxisCommand, AxisState, Limits, Outcome, Quantity, Value, axis_part};
-use ethercat_realtime::SwitchReference::{self, IndexPulse, Passing};
-use ethercat_realtime::{AxisSetup, Homing, HomingMethod, Side, StartError};
+use crate::machine::{AXIS, Machine, PERIOD};
+use ethercat_port::{AxisCommand, AxisState, Outcome, Value, axis_part};
+use ethercat_realtime::{Homing, HomingMethod, StartError};
 use ethercat_testkit::{Rig, ring};
 use proptest::prelude::*;
 use rstest::rstest;
@@ -12,45 +12,21 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::mem::discriminant;
 
-const AXIS: &str = "Axis";
-const PERIOD: f64 = 0.01;
 /// Enough for the axis to come to every speed of the run.
 const HOMING_PERIODS: u32 = 200;
 const TRAVEL: f64 = 1_000_000.0;
 /// What a drive's own steps of a speed and an acceleration, and whole numbers, may make of a speed.
 const ROUNDING: f64 = 2.0;
 
-struct Stated<'a> {
-    of_device: &'a [&'a str],
-    of_signal: &'a [&'a str],
-    setup: AxisSetup,
-    highest_speed: f64,
-    highest_acceleration: f64,
-}
-
-/// The machine with one axis, switched on, or why it is refused before the ring is touched.
-fn started<D: DriveUnderTest>(stated: Stated) -> Result<Rig, String> {
-    let machine = format!(
-        "machine = \"one axis\"\nperiod_us = {}\n\n[[device]]\nposition = 0\n{}\n{}\n\n\
-         [signal.{AXIS}]\ndevice = 0\nkind = \"axis\"\n{}\n",
-        PERIOD * 1e6,
-        D::DEVICE,
-        stated.of_device.join("\n"),
-        stated.of_signal.join("\n"),
-    );
-    let mut config = ethercat_machine_file::config(&machine, &D::families()).map_err(|error| error.to_string())?;
-    let axis = config.axis(AXIS);
-    config.configure(axis, stated.setup);
-    let up_to = |max| Limits { min: None, max: Some(max) };
-    config.limit(axis, Quantity::Position, Limits { min: Some(-TRAVEL), max: Some(TRAVEL) });
-    config.limit(axis, Quantity::Speed, up_to(stated.highest_speed));
-    config.limit(axis, Quantity::Acceleration, up_to(stated.highest_acceleration));
-    let mut rig = match Rig::start(config, ring![D::simulated(HOMING_PERIODS)]) {
+/// The machine with its axis switched on, or why it is refused before the ring is touched.
+fn switched_on<D: DriveUnderTest>(machine: &Machine) -> Result<Rig, String> {
+    let travel = format!("signal.Axis.limits.position = {{ min = -{TRAVEL}, max = {TRAVEL} }}");
+    let machine = machine.clone().with(&travel);
+    let mut rig = match machine.started::<D>(ring![D::simulated(HOMING_PERIODS)]) {
         Ok(rig) => rig,
         Err(StartError::Config(problems)) => return Err(problems.join("; ")),
         Err(error) => panic!("the drive refuses what the driver does not: {error}"),
     };
-    rig.steps(2);
     commanded(&mut rig, AxisCommand::Enable);
     rig.step_until("the axis is on", 100, |rig| rig.axis(AXIS).state == AxisState::NotHomed);
     Ok(rig)
@@ -84,7 +60,7 @@ fn is_speed(shown: f64, stated: f64) -> bool {
 }
 
 fn is_acceleration(shown: f64, stated: f64) -> bool {
-    is_speed(shown * PERIOD, stated * PERIOD)
+    is_speed(shown * PERIOD.as_secs_f64(), stated * PERIOD.as_secs_f64())
 }
 
 /// The speeds that last.
@@ -97,43 +73,53 @@ fn kept(speeds: &[f64]) -> Vec<f64> {
 
 /// The most the speed changes, per second squared.
 fn steepest(speeds: &[f64]) -> f64 {
-    speeds.windows(2).map(|of| (of[1] - of[0]).abs()).fold(0.0, f64::max) / PERIOD
+    speeds.windows(2).map(|of| (of[1] - of[0]).abs()).fold(0.0, f64::max) / PERIOD.as_secs_f64()
 }
 
-fn any_side() -> impl Strategy<Value = Side> {
-    prop::sample::select(vec![Side::Negative, Side::Positive])
+fn any_side() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec!["negative", "positive"])
 }
 
-fn any_reference() -> impl Strategy<Value = SwitchReference> {
-    (any_side(), any::<bool>()).prop_map(|(side, at_pulse)| if at_pulse { IndexPulse(side) } else { Passing(side) })
+fn any_reference() -> impl Strategy<Value = String> {
+    (prop::sample::select(vec!["index_pulse", "passing"]), any_side())
+        .prop_map(|(kind, side)| format!("{{ {kind} = '{side}' }}"))
 }
 
-fn any_method() -> impl Strategy<Value = HomingMethod> {
+/// As the machine file states it.
+fn any_method() -> impl Strategy<Value = String> {
+    let at_an_end = |method: &'static str| {
+        (any_side(), any::<bool>())
+            .prop_map(move |(at, pulse)| format!("{{ {method} = {{ at = '{at}', at_index_pulse = {pulse} }} }}"))
+    };
     prop_oneof![
-        1 => Just(HomingMethod::Here),
-        1 => any_side().prop_map(|towards| HomingMethod::IndexPulse { towards }),
-        2 => (any_side(), any::<bool>()).prop_map(|(at, at_index_pulse)| HomingMethod::LimitSwitch { at, at_index_pulse }),
-        2 => (any_side(), any::<bool>()).prop_map(|(at, at_index_pulse)| HomingMethod::Stop { at, at_index_pulse }),
-        2 => (any_side(), any_reference())
-            .prop_map(|(on_side, reference)| HomingMethod::HomeSwitchToEnd { on_side, reference }),
-        4 => (any_side(), any_side(), any_reference()).prop_map(|(search_towards, stretch_end, reference)| {
-            HomingMethod::HomeSwitchInTravel { search_towards, stretch_end, reference }
+        1 => Just("'here'".to_owned()),
+        1 => any_side().prop_map(|towards| format!("{{ index_pulse = {{ towards = '{towards}' }} }}")),
+        2 => at_an_end("limit_switch"),
+        2 => at_an_end("stop"),
+        2 => (any_side(), any_reference()).prop_map(|(on_side, reference)| {
+            format!("{{ home_switch_to_end = {{ on_side = '{on_side}', reference = {reference} }} }}")
         }),
-        4 => (-20i8..0).prop_map(HomingMethod::DriveSpecific),
+        4 => (any_side(), any_side(), any_reference()).prop_map(|(towards, end, reference)| {
+            let ends = format!("search_towards = '{towards}', stretch_end = '{end}'");
+            format!("{{ home_switch_in_travel = {{ {ends}, reference = {reference} }} }}")
+        }),
+        4 => (-20i8..0).prop_map(|number| format!("{{ drive_specific = {number} }}")),
     ]
 }
 
 prop_compose! {
+    /// As the machine file states it.
     fn any_homing()(
         method in any_method(),
         switch_speed in 20_000u32..=100_000,
         zero_speed in prop::option::of(1_000u32..=10_000),
         acceleration in prop::option::weighted(0.8, prop_oneof![1 => 1u32..=40, 4 => 400_000u32..=900_000]),
-    ) -> Homing {
-        let mut homing = Homing::new(method, switch_speed.into());
-        homing.zero_speed = zero_speed.map(f64::from);
-        homing.acceleration = acceleration.map(f64::from);
-        homing
+    ) -> toml::Table {
+        let zero_speed = zero_speed.map(|speed| format!("zero_speed = {speed}"));
+        let acceleration = acceleration.map(|acceleration| format!("acceleration = {acceleration}"));
+        let needed = format!("method = {method}\nswitch_speed = {switch_speed}");
+        let lines = [Some(needed), zero_speed, acceleration].into_iter().flatten().collect::<Vec<_>>();
+        lines.join("\n").parse().expect("a homing in the file's form")
     }
 }
 
@@ -143,16 +129,15 @@ prop_compose! {
 fn a_homing_is_made_as_stated_or_refused_before_the_start<D: DriveUnderTest>(#[values(Ix7nh, Ecomodul)] _drive: D) {
     let config = ProptestConfig { cases: 3000, failure_persistence: None, ..ProptestConfig::default() };
     let made = RefCell::new(HashSet::new());
-    let any_of = |lines: &'static [&'static str]| prop::sample::subsequence(lines, 0..=lines.len());
-    proptest!(config, |(homing in any_homing(), of_device in any_of(D::WIRED), of_signal in any_of(D::SIGNAL))| {
-        let stated = Stated {
-            of_device: &of_device,
-            of_signal: &of_signal,
-            setup: D::setup().homing(homing),
-            highest_speed: 100_000.0,
-            highest_acceleration: 1_000_000.0,
-        };
-        let Ok(mut rig) = started::<D>(stated) else { return Ok(()) };
+    let used = D::USED_BY_HOMINGS;
+    let machine = Machine::of::<D>().with("signal.Axis.limits.acceleration.max = 1_000_000");
+    let machine =
+        used.iter().fold(machine, |machine, line| machine.with(line).without(line.split(" = ").next().unwrap()));
+    proptest!(config, |(in_the_file in any_homing(), stated in prop::sample::subsequence(used, 0..=used.len()))| {
+        let machine = machine.clone().stating("signal.Axis.homing", &in_the_file);
+        let machine = stated.into_iter().fold(machine, |machine, line| machine.with(line));
+        let Ok(mut rig) = switched_on::<D>(&machine) else { return Ok(()) };
+        let homing: Homing = in_the_file.try_into().expect("a homing that a machine started with");
         made.borrow_mut().insert(discriminant(&homing.method));
         commanded(&mut rig, AxisCommand::Home);
         rig.step_until("the homing begins", 20, |rig| rig.axis(AXIS).state == AxisState::Homing);
@@ -187,14 +172,8 @@ fn an_axis_moves_and_brakes_at_the_stated_rates<D: DriveUnderTest>(#[values(Ix7n
     )| {
         let (speed, highest) = (f64::from(speed), f64::from(highest_acceleration));
         let acceleration = (highest * part).floor();
-        let stated = Stated {
-            of_device: &[],
-            of_signal: D::SIGNAL_OF_ITS_HOMING,
-            setup: D::setup(),
-            highest_speed: 100_000.0,
-            highest_acceleration: highest,
-        };
-        let mut rig = started::<D>(stated).expect("the machine starts");
+        let machine = Machine::of::<D>().stating("signal.Axis.limits.acceleration.max", highest);
+        let mut rig = switched_on::<D>(&machine).expect("the machine starts");
         commanded(&mut rig, AxisCommand::Home);
         rig.step_until("the axis is homed", 400, |rig| rig.axis(AXIS).state == AxisState::Idle);
         for (setting, rate) in [(axis_part::MOVE_SPEED, speed), (axis_part::MOVE_ACCELERATION, acceleration)] {

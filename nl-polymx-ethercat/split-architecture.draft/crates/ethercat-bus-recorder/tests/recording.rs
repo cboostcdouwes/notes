@@ -22,6 +22,9 @@ struct Echo {
 
 struct EchoMailbox;
 
+/// The one object the device has.
+const READABLE: u16 = 0x605a;
+
 impl Bus for Echo {
     type Mailbox = EchoMailbox;
 
@@ -30,15 +33,6 @@ impl Bus for Echo {
     }
     fn discover(&mut self, _: &[u16]) -> Result<Vec<Identity>, BusError> {
         Ok(Vec::new())
-    }
-    fn sdo_read(&mut self, _: u16, _: u16, _: u8) -> Result<Vec<u8>, MailboxError> {
-        Ok(vec![0x0a, 0])
-    }
-    fn sdo_write(&mut self, _: u16, _: u16, _: u8, _: &[u8]) -> Result<(), MailboxError> {
-        Ok(())
-    }
-    fn register_write(&mut self, _: u16, _: u16, _: &[u8]) -> Result<(), BusError> {
-        Ok(())
     }
     fn map_process_data(&mut self) -> Result<(), BusError> {
         Ok(())
@@ -76,8 +70,11 @@ impl BusMailbox for EchoMailbox {
     fn count_devices(&mut self) -> Result<usize, MailboxError> {
         Ok(1)
     }
-    fn sdo_read(&mut self, _: u16, _: u16, _: u8) -> Result<Vec<u8>, MailboxError> {
-        Err(MailboxError::Abort(0x0602_0000))
+    fn sdo_read(&mut self, _: u16, index: u16, _: u8) -> Result<Vec<u8>, MailboxError> {
+        match index {
+            READABLE => Ok(vec![0x0a, 0]),
+            _ => Err(MailboxError::Abort(0x0602_0000)),
+        }
     }
     fn sdo_write(&mut self, _: u16, _: u16, _: u8, _: &[u8]) -> Result<(), MailboxError> {
         Ok(())
@@ -148,7 +145,7 @@ fn an_exchange_is_recorded_where_it_fails_and_where_it_succeeds_again() {
 #[test]
 fn what_is_asked_outside_the_period_is_recorded_with_its_answer() {
     let lines = recorded("asked", |bus| {
-        bus.sdo_read(POSITION, 0x605a, 0).unwrap();
+        bus.devices().sdo_read(POSITION, READABLE, 0).unwrap();
         bus.go_op().unwrap_err();
         bus.exchange().unwrap();
         bus.mailbox().sdo_read(POSITION, 0x2000, 1).unwrap_err();
@@ -164,7 +161,7 @@ fn a_recording_that_was_not_ended_can_be_read_up_to_what_was_written() {
     let directory = directory_for("not_ended");
     let recording = Recording::start(&directory).unwrap();
     let mut bus = recording.of(Echo::default());
-    bus.sdo_read(POSITION, 0x605a, 0).unwrap();
+    bus.devices().sdo_read(POSITION, READABLE, 0).unwrap();
     let begin = Instant::now();
     let end = loop {
         let (text, end) = read(&directory);

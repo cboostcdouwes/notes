@@ -7,6 +7,8 @@
 
 mod axis;
 mod cia402;
+#[cfg(feature = "simulated-ring")]
+mod cia402_sim;
 mod drive;
 pub mod ecomodul;
 #[cfg(feature = "simulated-ring")]

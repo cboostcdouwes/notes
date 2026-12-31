@@ -65,7 +65,7 @@ per machine name, what is pinned and which groups the person shut; the view is k
 address, so a reload or a link opens the same one.
 
 The list beside the filter sets how often this page takes a target's reading: from the cycle's
-period, below which nothing changes, to the interval at which the program sends every reading
+period, below which nothing changes, to the interval at which the page reads every target
 anyway. It holds for this page only and is kept in the browser per machine name.
 
 An axis with travel limits moves by its travel bar: a click on the bar, or a press released
@@ -87,10 +87,12 @@ new description.
 
 The page commands nothing by itself. The one exception is asked for: any written level can be
 set to toggle at an interval (the ⟳ beside its switch), in place of a client the machine
-expects, a heartbeat for one. The program does the toggling for the page that asked and stops
-when that page closes, its stream ends, the server goes away, or the page has not been heard for
-`THERE_FOR_EVENTS` (`src/routes.rs`) readings in a row, as when a phone is locked; a pinned level does
-not start toggling again by itself. Why a toggling stopped is in the page's log and in the program's.
+expects, a heartbeat for one. The program does the toggling for the page that asked, and stops when
+that page closes, its stream ends, the server goes away, or the page hangs: while something toggles
+for it, a page says every second that it is there, and the toggling ends once it was silent for
+`PanelOptions::there_within` (`src/routes.rs`), as when a phone is locked. A pinned level
+does not start toggling again by itself. Why a toggling stopped is in the page's log and in the
+program's.
 
 ## The schematic
 
@@ -140,23 +142,28 @@ ethercat-debug-panel --server 127.0.0.1:50051 --schematic crates/polymx-machine/
 
 ## The page's interface to the program
 
-JSON over HTTP; `src/routes.rs` lists the requests and `src/json.rs` the messages. A name of the
-gRPC interface (a kind, a state, a reason) is spelled as the interface spells it, in lower case
-without its enum's prefix.
+The program passes the calls of the machine's gRPC interface on as they are, and knows none of
+their messages: `POST /api/<Call>` is that call of `ethercat-grpc/proto/machine.proto`.
 
-- `GET /api/description`: the machine's description with, for every target, the whole it is
-  folded under and its parts, and the page's views in their order.
-- `GET /api/readings`: server-sent events. One `Follow` call per page.
-- A value is `{"boolean":true}`, `{"integer":"1200"}` or `{"float":40.5}`; an axis reads
-  `{"axis":"idle"}` and is sent `{"axis_command":"enable"}`. An integer is text, since a page's
-  numbers are exact up to 2^53 only. An absent measurement reads `{"float":null}`.
-- `POST /api/commands`: `{"commands":[{"target":"Lamp","value":{"boolean":true}}]}`, answered at
-  the group's outcome: `applied`, `rejected`, `not_queued` or `failed`, with `by`, `reason` and `why`,
-  which of a rejection is the server's own sentence.
-- `POST /api/stand_in`: `{"page":1,"target":"Heartbeat","every_ms":100}`; 0 stops.
-- `POST /api/rate`: `{"page":1,"at_most_every_ms":50}`; the page's readings are followed anew.
-- `POST /api/object/read`, `/api/object/write`: `{"device":0,"index":24701,"subindex":2,"data":[1,0]}`.
-- `GET /api/schematic`: the drawing.
+```
+curl -H 'content-type: application/json' 127.0.0.1:8080/api/Command \
+  -d '{"commands":[{"target":"Lamp","value":{"boolean":true}}]}'
+```
+
+The JSON is protobuf's own mapping, with the names of the proto file: an enum's value by its name, a
+64-bit integer as text, since a page's numbers are exact up to 2^53 only, bytes as base64, and an
+optional field that is not set left out. As in any message of the interface, a number a command
+leaves out arrives as 0. `Follow` is answered with a line of JSON for each reading.
+
+`src/routes.rs` lists the few requests that are the panel's own: the page's files, what the program
+says about itself, the drawing, and the toggling.
+
+What the page makes of the messages is in `page/messages.mjs`, and of numbers that are typed or pointed
+at in `page/numbers.mjs`; both are without the DOM. Their tests are not part of `cargo test`:
+
+```
+node --test crates/ethercat-debug-panel/tests/
+```
 
 ## What it cannot do
 
@@ -164,6 +171,7 @@ without its enum's prefix.
 - It shows one machine per program.
 - It records nothing: no trend of a value over time, and the page's log is gone with the page.
 - An axis's `MoveTo` direction (for a rotary axis) is in the interface and not on the page.
-- A device's registers can be read and written through the interface; the page has objects only.
+- A device's registers can be read and written with `/api/ReadRegister` and `/api/WriteRegister`; the page has
+  objects only.
 - It tells a condition from another virtual level by a rule of its own (a virtual read level
   with a device): the description does not say which a level is.

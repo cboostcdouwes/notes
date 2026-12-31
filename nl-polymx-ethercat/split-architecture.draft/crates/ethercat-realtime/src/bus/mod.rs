@@ -70,7 +70,7 @@ pub enum ExchangeError {
 /// then declare, [`go_safe_op`](Bus::go_safe_op) and [`go_op`](Bus::go_op) follow. The steps can
 /// be gone through again from `discover` on, from whatever step the ring is at.
 pub trait Bus: Send + 'static {
-    type Mailbox: BusMailbox;
+    type Mailbox: BusMailbox + 'static;
 
     /// Whether it simulates its devices. Clients are told.
     fn simulated(&self) -> bool;
@@ -80,15 +80,6 @@ pub trait Bus: Send + 'static {
     /// anything after it. Every other device stays in PRE-OP and every later call that names its
     /// position finds no device there.
     fn discover(&mut self, declared: &[u16]) -> Result<Vec<Identity>, BusError>;
-
-    /// Startup only, blocking.
-    fn sdo_read(&mut self, position: u16, index: u16, sub: u8) -> Result<Vec<u8>, MailboxError>;
-
-    /// Startup only, blocking.
-    fn sdo_write(&mut self, position: u16, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError>;
-
-    /// Startup only, blocking.
-    fn register_write(&mut self, position: u16, address: u16, data: &[u8]) -> Result<(), BusError>;
 
     /// Lays out the process image from the mappings the devices declare now. Still PRE-OP.
     fn map_process_data(&mut self) -> Result<(), BusError>;
@@ -119,14 +110,20 @@ pub trait Bus: Send + 'static {
     /// Sets the outputs for the next exchange.
     fn write_outputs(&mut self, position: u16, from: &[u8]);
 
-    /// SDO access for the mailbox thread, usable while the cycle runs and until the ring is
-    /// set up again.
+    /// Access to the devices for the mailbox thread, usable while the cycle runs and until the
+    /// ring is set up again.
     fn mailbox(&self) -> Self::Mailbox;
+
+    /// The same access during the set-up, between two of its steps. It borrows the bus, because
+    /// nobody may hold it while the ring takes a step.
+    fn devices(&mut self) -> impl BusMailbox {
+        self.mailbox()
+    }
 }
 
 /// Access to a device outside the cycle: its objects (SDO) and the registers of its EtherCAT
 /// controller. Blocking.
-pub trait BusMailbox: Send + 'static {
+pub trait BusMailbox: Send {
     /// How many devices are on the ring now, also those that have no address. Nothing on the
     /// ring changes by it. An error where no frame came back.
     fn count_devices(&mut self) -> Result<usize, MailboxError>;

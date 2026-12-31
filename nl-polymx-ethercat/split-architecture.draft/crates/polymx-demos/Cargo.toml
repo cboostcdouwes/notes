@@ -8,21 +8,19 @@ publish.workspace = true
 [features]
 default = ["ethercrab"]
 # The real ring, for `--interface`. Off, the binaries run on the simulated ring only.
-ethercrab = ["ethercat-realtime/ethercrab"]
+ethercrab = ["ethercat-server/ethercrab"]
 
 [dependencies]
 ethercat-port.workspace = true
 ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
 ethercat-machine-file.workspace = true
-ethercat-frontend.workspace = true
+ethercat-server = { path = "../ethercat-server", default-features = false, features = ["simulated-ring"] }
 ethercat-grpc = { path = "../ethercat-grpc" }
 ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "simulated-ring"] }
-tracing-subscriber.workspace = true
+clap = { version = "4.6", features = ["derive"] }
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros"] }
 tonic = "0.12"
 
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 [dev-dependencies]
+ethercat-frontend.workspace = true
 ethercat-testkit = { path = "../ethercat-testkit" }

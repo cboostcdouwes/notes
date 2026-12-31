@@ -6,6 +6,7 @@ use ethercat_devices_iolink::smart_sensor::{
 };
 use ethercat_devices_iolink::{IoLinkSensor, Signal, SignalKind, SimIoLinkSensor, pd_octets};
 use ethercat_port::Value;
+use rstest::rstest;
 use std::time::Duration;
 
 const INPUTS: [Input; 16] = [
@@ -182,26 +183,6 @@ fn a_floating_point_measurement_is_four_octets_highest_first_and_has_no_scale() 
 }
 
 #[test]
-fn a_floating_point_value_within_the_limits_reads_and_every_other_reads_as_no_measurement() {
-    let sensor = plain(Input::Pdi48Msdcf1);
-    let read = |bits: u32| {
-        let [a, b, c, d] = bits.to_be_bytes();
-        measurements(&decoded(&sensor, &[a, b, c, d, 0, 0]))
-    };
-    // Table B.8: the upper and the lower limit.
-    assert_eq!(read(0x7F00_0000), [Some(f64::from(f32::from_bits(0x7F00_0000)))]);
-    assert_eq!(read(0xFF00_0000), [Some(f64::from(f32::from_bits(0xFF00_0000)))]);
-    // Table B.9: both ends of the ranges of out of range (-), out of range (+) and no
-    // measurement data.
-    for substitute in [0xFF40_0000u32, 0xFF4F_FFFF, 0x7F40_0000, 0x7F4F_FFFF, 0x7F70_0000, 0x7F7F_FFFF] {
-        assert_eq!(read(substitute), [None], "{substitute:#010X}");
-    }
-    // Not a number, and infinity: not allowed in process data.
-    assert_eq!(read(0x7FC0_0000), [None]);
-    assert_eq!(read(0x7F80_0000), [None]);
-}
-
-#[test]
 fn the_flags_of_floating_point_channels_share_the_last_two_octets() {
     // Channel 1's switching signals in bits 0 and 1, channel 2's in bits 2 and 3, then the
     // option bits in bits 4 and 5.
@@ -212,37 +193,6 @@ fn the_flags_of_floating_point_channels_share_the_last_two_octets() {
     assert_eq!(measurements(&values), [Some(1.0), Some(2.0)]);
     // Per channel: both switching signals, then the uncertainty flag.
     assert_eq!(levels(&sensor, &values), [false, true, false, true, false, true]);
-}
-
-#[test]
-fn a_16_bit_value_within_the_limits_reads_and_every_other_reads_as_no_measurement() {
-    let sensor = plain(Input::Pdi32Int16Int8);
-    let read = |octets: [u8; 2]| measurements(&decoded(&sensor, &[octets[0], octets[1], 0, 0]));
-    // Table B.8: the upper and the lower limit.
-    assert_eq!(read([0x7D, 0x00]), [Some(32_000.0)]);
-    assert_eq!(read([0x83, 0x00]), [Some(-32_000.0)]);
-    // Table B.9: out of range (-), out of range (+), no measurement data.
-    for substitute in [[0x80, 0x08], [0x7F, 0xF8], [0x7F, 0xFC]] {
-        assert_eq!(read(substitute), [None], "{substitute:02X?}");
-    }
-    // Between a limit and the substitutes: not permitted.
-    assert_eq!(read([0x7D, 0x01]), [None]);
-    assert_eq!(read([0x82, 0xFF]), [None]);
-}
-
-#[test]
-fn a_32_bit_value_within_the_limits_reads_and_every_other_reads_as_no_measurement() {
-    let sensor = plain(Input::Pdi48Int32Int8);
-    let read = |octets: [u8; 4]| {
-        let [a, b, c, d] = octets;
-        measurements(&decoded(&sensor, &[a, b, c, d, 0, 0]))
-    };
-    assert_eq!(read([0x7F, 0xFF, 0xFD, 0x00]), [Some(2_147_482_880.0)]);
-    assert_eq!(read([0x80, 0x00, 0x03, 0x00]), [Some(-2_147_482_880.0)]);
-    for substitute in [[0x80, 0x00, 0x00, 0x08], [0x7F, 0xFF, 0xFF, 0xF8], [0x7F, 0xFF, 0xFF, 0xFC]] {
-        assert_eq!(read(substitute), [None], "{substitute:02X?}");
-    }
-    assert_eq!(read([0x7F, 0xFF, 0xFD, 0x01]), [None]);
 }
 
 // -- the unit a measurement is given in --
@@ -290,51 +240,57 @@ fn an_integer_measurement_is_the_nearest_number_to_its_decimal_value_in_the_stat
     }
 }
 
-// -- on which side of the sensor's range a measurement lies --
+// -- the limits of a measurement, and the values beyond them --
 
-/// Table B.9 as octets, per measurement: out of range (-), out of range (+), no measurement
-/// data. For a floating point measurement the first of each range.
-const SUBSTITUTES: [(Input, [&[u8]; 3]); 3] = [
-    (Input::Pdi32Int16Int8, [&[0x80, 0x08], &[0x7F, 0xF8], &[0x7F, 0xFC]]),
-    (Input::Pdi48Int32Int8, [&[0x80, 0x00, 0x00, 0x08], &[0x7F, 0xFF, 0xFF, 0xF8], &[0x7F, 0xFF, 0xFF, 0xFC]]),
-    (Input::Pdi48Msdcf1, [&[0xFF, 0x40, 0x00, 0x00], &[0x7F, 0x40, 0x00, 0x00], &[0x7F, 0x70, 0x00, 0x00]]),
-];
+const INT16: Input = Input::Pdi32Int16Int8;
+const INT32: Input = Input::Pdi48Int32Int8;
+const FLOAT32: Input = Input::Pdi48Msdcf1;
 
-/// A structure's process data with these octets as its first measurement.
-fn measuring(input: Input, measurement: &[u8]) -> Vec<u8> {
+/// The limits of table B.8 are the last values that read; the substitute values of table B.9 tell
+/// the side, of a floating point measurement each a range from its first to its last value.
+#[rstest]
+#[case::int16_zero(INT16, &[0x00, 0x00], Measured::Value(0.0))]
+#[case::int16_lower_limit(INT16, &[0x83, 0x00], Measured::Value(-32_000.0))]
+#[case::int16_upper_limit(INT16, &[0x7D, 0x00], Measured::Value(32_000.0))]
+#[case::int16_beyond_the_lower_limit(INT16, &[0x82, 0xFF], Measured::Nothing)]
+#[case::int16_beyond_the_upper_limit(INT16, &[0x7D, 0x01], Measured::Nothing)]
+#[case::int16_below_range(INT16, &[0x80, 0x08], Measured::BelowRange)]
+#[case::int16_above_range(INT16, &[0x7F, 0xF8], Measured::AboveRange)]
+#[case::int16_no_data(INT16, &[0x7F, 0xFC], Measured::Nothing)]
+#[case::int32_zero(INT32, &[0x00, 0x00, 0x00, 0x00], Measured::Value(0.0))]
+#[case::int32_lower_limit(INT32, &[0x80, 0x00, 0x03, 0x00], Measured::Value(-2_147_482_880.0))]
+#[case::int32_upper_limit(INT32, &[0x7F, 0xFF, 0xFD, 0x00], Measured::Value(2_147_482_880.0))]
+#[case::int32_beyond_the_lower_limit(INT32, &[0x80, 0x00, 0x02, 0xFF], Measured::Nothing)]
+#[case::int32_beyond_the_upper_limit(INT32, &[0x7F, 0xFF, 0xFD, 0x01], Measured::Nothing)]
+#[case::int32_below_range(INT32, &[0x80, 0x00, 0x00, 0x08], Measured::BelowRange)]
+#[case::int32_above_range(INT32, &[0x7F, 0xFF, 0xFF, 0xF8], Measured::AboveRange)]
+#[case::int32_no_data(INT32, &[0x7F, 0xFF, 0xFF, 0xFC], Measured::Nothing)]
+#[case::float32_zero(FLOAT32, &[0x00, 0x00, 0x00, 0x00], Measured::Value(0.0))]
+#[case::float32_lower_limit(FLOAT32, &[0xFF, 0x00, 0x00, 0x00], Measured::Value(-2f64.powi(127)))]
+#[case::float32_upper_limit(FLOAT32, &[0x7F, 0x00, 0x00, 0x00], Measured::Value(2f64.powi(127)))]
+#[case::float32_first_below_range(FLOAT32, &[0xFF, 0x40, 0x00, 0x00], Measured::BelowRange)]
+#[case::float32_last_below_range(FLOAT32, &[0xFF, 0x4F, 0xFF, 0xFF], Measured::BelowRange)]
+#[case::float32_first_above_range(FLOAT32, &[0x7F, 0x40, 0x00, 0x00], Measured::AboveRange)]
+#[case::float32_last_above_range(FLOAT32, &[0x7F, 0x4F, 0xFF, 0xFF], Measured::AboveRange)]
+#[case::float32_first_no_data(FLOAT32, &[0x7F, 0x70, 0x00, 0x00], Measured::Nothing)]
+#[case::float32_last_no_data(FLOAT32, &[0x7F, 0x7F, 0xFF, 0xFF], Measured::Nothing)]
+#[case::float32_infinity(FLOAT32, &[0x7F, 0x80, 0x00, 0x00], Measured::Nothing)]
+#[case::float32_not_a_number(FLOAT32, &[0x7F, 0xC0, 0x00, 0x00], Measured::Nothing)]
+fn a_measurement_reads_up_to_its_limits_and_beyond_them_as_none_with_the_side_it_is_out_of_range(
+    #[case] input: Input,
+    #[case] octets: &[u8],
+    #[case] measured: Measured,
+) {
+    let sensor = plain(input);
     let mut process_data = vec![0; input.octets()];
-    process_data[..measurement.len()].copy_from_slice(measurement);
-    process_data
-}
-
-#[test]
-fn a_measurement_outside_the_range_raises_the_condition_of_its_side_and_no_other() {
-    for (input, [below, above, nothing]) in SUBSTITUTES {
-        let sensor = plain(input);
-        let conditions = |measurement| out_of_range(&sensor, &measuring(input, measurement));
-        assert_eq!(conditions(below), [true, false], "{input:?}");
-        assert_eq!(conditions(above), [false, true], "{input:?}");
-        assert_eq!(conditions(nothing), [false, false], "{input:?}");
-    }
-}
-
-#[test]
-fn a_measurement_within_the_range_raises_neither_condition() {
-    for (input, _) in SUBSTITUTES {
-        let sensor = plain(input);
-        // All zero octets: the measurement 0.
-        let process_data = measuring(input, &[]);
-        assert_eq!(measurements(&decoded(&sensor, &process_data)), [Some(0.0)], "{input:?}");
-        assert_eq!(out_of_range(&sensor, &process_data), [false, false], "{input:?}");
-    }
-}
-
-#[test]
-fn the_last_value_of_a_floating_point_range_is_out_of_range_on_the_same_side() {
-    let sensor = plain(Input::Pdi48Msdcf1);
-    let conditions = |bits: u32| out_of_range(&sensor, &measuring(Input::Pdi48Msdcf1, &bits.to_be_bytes()));
-    assert_eq!(conditions(0xFF4F_FFFF), [true, false]);
-    assert_eq!(conditions(0x7F4F_FFFF), [false, true]);
+    process_data[..octets.len()].copy_from_slice(octets);
+    let value = match measured {
+        Measured::Value(value) => Some(value),
+        _ => None,
+    };
+    assert_eq!(measurements(&decoded(&sensor, &process_data)), [value]);
+    let sides = [measured == Measured::BelowRange, measured == Measured::AboveRange];
+    assert_eq!(out_of_range(&sensor, &process_data), sides, "below and above the range");
 }
 
 #[test]
@@ -350,7 +306,7 @@ fn each_channel_with_a_measurement_has_its_own_two_conditions_and_one_without_ha
     assert_eq!(conditions(two_channels).len(), 4);
     // The second channel's measurement alone is below the range.
     let mut process_data = vec![0; two_channels.octets()];
-    process_data[6..10].copy_from_slice(SUBSTITUTES[1].1[0]);
+    process_data[6..10].copy_from_slice(&[0x80, 0x00, 0x00, 0x08]);
     assert_eq!(out_of_range(&plain(two_channels), &process_data), [false, false, true, false]);
 }
 

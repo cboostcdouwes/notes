@@ -1,12 +1,9 @@
 //! The PolyMX machine's server: how the machine is built, step by step.
-//!
-//! Its machine file is in the split's format. Until one is written by hand it comes from the
-//! 0.0.5 server's three files, through `polymx-translate`.
 
 use ethercat_frontend::Clients;
 use ethercat_machine_file::Machine;
 use ethercat_server::{Arguments, Parser, SimulatedRing, run};
-use polymx_machine::{families, function_block_types, light_lift, services_of_0_0_5};
+use polymx_machine::{families, function_block_types, services_of_0_0_5};
 use std::error::Error;
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -28,8 +25,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // last word over every block above.
     file.function_blocks(&mut config, &function_block_types());
 
-    // The machine's abstractions: the light lift, the two lights as one axis for clients.
-    let abstractions = light_lift(&mut config, &file);
+    // Targets the machine makes of its own for clients would go to `run` here. PolyMX has none: its
+    // light lift is two axes as one, which its file states.
+    let abstractions = Vec::new();
 
     // The ring, the realtime part, the front end and the gRPC interface with 0.0.5's services
     // beside it, until the process is asked to end. Where the arguments ask for simulated

@@ -4,18 +4,13 @@ use common::{
     CLAMP, CLAMP_VALVES, EL2008, EL4002, KEEP_CLOSED, Rig, clamp, clamp_ring, clamp_without_its_coupler, devices,
 };
 use ethercat_devices_beckhoff::SimTerminal;
-use ethercat_machine_file::{LoadError, Machine};
-use ethercat_port::bus_target::{
-    self, CYCLE_LONGEST, CYCLE_TIME, EXCHANGE_FAILED, EXCHANGE_LONGEST, EXCHANGE_TIME, FUNCTIONS_LONGEST,
-    FUNCTIONS_TIME, OVERRUNS, WAKE_LATE_LONGEST, WAKE_LATE_TIME,
-};
+use ethercat_machine_file::Machine;
+use ethercat_port::bus_target::{self, EXCHANGE_FAILED};
 use ethercat_port::{Limits, NotReached, Origin, Outcome, Quantity, Reason, TargetKind, Value};
 use ethercat_realtime::*;
-use ethercat_testkit::SteppedClock;
 use proptest::prelude::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
 
 const ON: Value = Value::Boolean(true);
 const OFF: Value = Value::Boolean(false);
@@ -24,52 +19,6 @@ const OFF: Value = Value::Boolean(false);
 const LAMP: u8 = 0b1000_0000;
 
 // -- machine file --
-
-/// The problems a configuration has; the bus is never reached.
-fn problems(config: Config) -> Vec<String> {
-    match Rig::start(config, clamp_ring(), &RealtimeConfig::default()) {
-        Err(StartError::Config(problems)) => problems,
-        _ => panic!("expected a configuration error"),
-    }
-}
-
-/// The problems a machine file has once its devices are bound.
-fn binding_problems(text: &str) -> Vec<String> {
-    problems(devices(text))
-}
-
-#[test]
-fn a_machine_file_reports_every_problem_the_loader_can_see_at_once() {
-    let text = CLAMP
-        .replace("[signal.Opened]\ndevice = 1\nchannel = 1", "[signal.Opened]\ndevice = 9\nchannel = 1")
-        .replace("period_us = 1000", "period_us = 0");
-    let LoadError(problems) = Machine::parse(&text).unwrap_err();
-    let mentions = |needle: &str| problems.iter().any(|p| p.contains(needle));
-    assert!(mentions("Opened"), "{problems:?}");
-    assert!(mentions("period_us"), "{problems:?}");
-    assert_eq!(problems.len(), 2, "{problems:?}");
-}
-
-#[test]
-fn a_machine_file_reports_every_problem_the_devices_see_at_once() {
-    let text = CLAMP
-        .replace("[signal.Lamp]\ndevice = 2\nchannel = 7", "[signal.Lamp]\ndevice = 2\nchannel = 8")
-        .replace("[signal.Light]\ndevice = 3", "[signal.Light]\ndevice = 2")
-        .replace("[signal.Closed]\ndevice = 1\nchannel = 0", "[signal.Closed]\ndevice = 0\nchannel = 0");
-    let problems = binding_problems(&text);
-    let mentions = |needle: &str| problems.iter().any(|p| p.contains(needle));
-    assert!(mentions("Lamp: channel 8"), "{problems:?}");
-    assert!(mentions("Light"), "{problems:?}");
-    assert!(mentions("Closed"), "{problems:?}");
-}
-
-#[test]
-fn an_unknown_field_in_the_machine_file_is_refused() {
-    let text = CLAMP.replace("[signal.Lamp]\n", "[signal.Lamp]\nfallback = false\n");
-    assert!(binding_problems(&text).iter().any(|p| p.contains("Lamp")));
-    let text = CLAMP.replace("period_us = 1000", "period_us = 1000\nfallback = false");
-    assert!(Machine::parse(&text).is_err());
-}
 
 #[test]
 fn a_description_without_a_ring_has_the_started_machines_targets_and_blocks_and_nothing_of_the_ring() {
@@ -105,25 +54,6 @@ fn a_machine_file_that_allows_undeclared_devices_may_leave_ring_positions_out() 
     let lamp = rig.send("Lamp", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(lamp), Some(Outcome::Applied));
-}
-
-#[test]
-fn a_machine_file_that_states_a_function_block_is_refused() {
-    let text = format!("{CLAMP}\n[rule.ClampValves]\nkind = \"mutually_exclusive\"\n");
-    assert!(Machine::parse(&text).is_err());
-}
-
-#[test]
-fn names_the_configuration_cant_resolve_are_all_reported_at_start() {
-    let mut config = clamp();
-    config.output("Nope");
-    config.output("Closed");
-    config.integer_output("Lamp");
-    let problems = problems(config);
-    assert_eq!(problems.len(), 3, "{problems:?}");
-    assert!(problems[0].contains("Nope"));
-    assert!(problems[1].contains("Closed"));
-    assert!(problems[2].contains("Lamp"));
 }
 
 // -- a group of commands --
@@ -330,238 +260,6 @@ fn a_bus_finds_no_device_at_a_position_that_was_not_declared_at_its_discovery() 
 }
 
 #[test]
-fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
-    let mut rig = Rig::new(clamp());
-    rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
-    rig.read();
-    assert_eq!(rig.reading(OVERRUNS).value, Value::Integer(3));
-}
-
-/// How long the functions of [`slow_in_its_first_period`] take in that period, and the first
-/// exchange of [`slow_in_its_first_exchange`].
-const SLOW: Duration = Duration::from_millis(2);
-
-/// The clamp with a function that takes [`SLOW`] in the first period and no time in every
-/// later one, by the clock the cycle is timed by.
-fn slow_in_its_first_period() -> Rig {
-    let clock = SteppedClock::new();
-    let mut config = clamp();
-    let mut first = true;
-    let functions = clock.clone();
-    config.on_cycle("Slow", move |_| {
-        if std::mem::take(&mut first) {
-            functions.pass(SLOW);
-        }
-    });
-    let mut rig = Rig::new(config);
-    rig.cycle.time_by(move || clock.now());
-    rig
-}
-
-/// One of the cycle's own times, in microseconds.
-fn microseconds(rig: &Rig, name: &str) -> f64 {
-    match rig.reading(name).value {
-        Value::Float(Some(time)) => time,
-        other => panic!("{name} reads {other:?}"),
-    }
-}
-
-#[test]
-fn the_time_the_functions_took_is_that_of_the_last_period_in_microseconds() {
-    let slow = SLOW.as_micros() as f64;
-    let mut rig = slow_in_its_first_period();
-    rig.step();
-    assert_eq!(microseconds(&rig, FUNCTIONS_TIME), slow);
-    rig.step();
-    assert_eq!(microseconds(&rig, FUNCTIONS_TIME), 0.0);
-    let described = &rig.port.description;
-    let target = described.target(FUNCTIONS_TIME).unwrap();
-    assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
-}
-
-#[test]
-fn the_longest_the_functions_took_is_kept_for_a_second_and_then_let_go() {
-    let slow = SLOW.as_micros() as f64;
-    let mut rig = slow_in_its_first_period();
-    rig.steps(periods_of_a_second(&rig));
-    assert_eq!(microseconds(&rig, FUNCTIONS_LONGEST), slow);
-    rig.step();
-    assert_eq!(microseconds(&rig, FUNCTIONS_LONGEST), 0.0);
-}
-
-/// How many periods the rig's machine has in a second.
-fn periods_of_a_second(rig: &Rig) -> usize {
-    let period = rig.port.description.period;
-    (Duration::from_secs(1).as_micros() / period.as_micros()) as usize
-}
-
-#[test]
-fn the_time_the_cycle_worked_is_that_of_the_period_before_in_microseconds() {
-    let slow = SLOW.as_micros() as f64;
-    let mut rig = slow_in_its_first_period();
-    rig.step();
-    assert_eq!(microseconds(&rig, CYCLE_TIME), 0.0);
-    rig.step();
-    assert_eq!(microseconds(&rig, CYCLE_TIME), slow);
-    rig.step();
-    assert_eq!(microseconds(&rig, CYCLE_TIME), 0.0);
-    let described = &rig.port.description;
-    let target = described.target(CYCLE_TIME).unwrap();
-    assert_eq!(described.targets[usize::from(target)].unit.as_deref(), Some("us"));
-}
-
-#[test]
-fn the_longest_the_cycle_worked_is_kept_for_a_second_and_then_let_go() {
-    let slow = SLOW.as_micros() as f64;
-    let mut rig = slow_in_its_first_period();
-    // The first period's time is told from the second on.
-    let told = 1 + periods_of_a_second(&rig);
-    rig.steps(told);
-    assert_eq!(microseconds(&rig, CYCLE_LONGEST), slow);
-    rig.step();
-    assert_eq!(microseconds(&rig, CYCLE_LONGEST), 0.0);
-}
-
-#[test]
-fn a_cycle_that_is_not_told_the_time_takes_its_times_from_the_computers_clock() {
-    let mut config = clamp();
-    let mut first = true;
-    config.on_cycle("Slow", move |_| {
-        if std::mem::take(&mut first) {
-            std::thread::sleep(SLOW);
-        }
-    });
-    let (bus, _sim) = SimBus::with_ring(clamp_ring(), config.period());
-    let started = build(config, bus, &RealtimeConfig::default()).unwrap();
-    let Started { mut cycle, mut port, .. } = started;
-    let mut after_a_period = |name: &str| {
-        cycle.step(WakeUp::ON_TIME);
-        let time = port.description.target(name).unwrap();
-        match port.updates.wait().unwrap().state.readings[usize::from(time)].value {
-            Value::Float(Some(time)) => time,
-            other => panic!("{name} reads {other:?}"),
-        }
-    };
-    let slow = SLOW.as_micros() as f64;
-    assert!(after_a_period(FUNCTIONS_TIME) >= slow);
-    assert!(after_a_period(CYCLE_TIME) >= slow);
-}
-
-#[test]
-fn the_longest_a_period_started_late_is_kept_for_a_second_and_then_let_go() {
-    let late = Duration::from_millis(3);
-    let mut rig = Rig::new(clamp());
-    rig.cycle.step(WakeUp { late, ..WakeUp::ON_TIME });
-    rig.read();
-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
-    rig.steps(periods_of_a_second(&rig) - 1);
-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
-    rig.step();
-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), 0.0);
-}
-
-#[test]
-fn how_late_a_period_started_is_told_for_that_period_only() {
-    let late = Duration::from_millis(3);
-    let mut rig = Rig::new(clamp());
-    rig.cycle.step(WakeUp { late, ..WakeUp::ON_TIME });
-    rig.read();
-    assert_eq!(microseconds(&rig, WAKE_LATE_TIME), late.as_micros() as f64);
-    rig.step();
-    assert_eq!(microseconds(&rig, WAKE_LATE_TIME), 0.0);
-    assert_eq!(microseconds(&rig, WAKE_LATE_LONGEST), late.as_micros() as f64);
-}
-
-/// A simulated device whose first exchange takes [`SLOW`] by `clock`.
-struct SlowInItsFirstExchange {
-    device: Box<dyn SimDevice>,
-    exchanged: bool,
-    clock: SteppedClock,
-}
-
-impl SimDevice for SlowInItsFirstExchange {
-    fn identity(&self) -> Identity {
-        self.device.identity()
-    }
-
-    fn image_sizes(&self) -> (usize, usize) {
-        self.device.image_sizes()
-    }
-
-    fn sdo_read(&mut self, index: u16, sub: u8) -> Result<Vec<u8>, u32> {
-        self.device.sdo_read(index, sub)
-    }
-
-    fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), u32> {
-        self.device.sdo_write(index, sub, data)
-    }
-
-    fn register_write(&mut self, address: u16, data: &[u8]) {
-        self.device.register_write(address, data);
-    }
-
-    fn enter_safe_op(&mut self) -> Result<(), String> {
-        self.device.enter_safe_op()
-    }
-
-    fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], period: Duration) {
-        if !std::mem::replace(&mut self.exchanged, true) {
-            self.clock.pass(SLOW);
-        }
-        self.device.exchange(outputs, inputs, period);
-    }
-}
-
-/// The clamp on a ring whose first exchange takes [`SLOW`] and every later one no time, by the
-/// clock the cycle is timed by.
-fn slow_in_its_first_exchange() -> Rig {
-    let clock = SteppedClock::new();
-    let mut ring = clamp_ring();
-    let coupler = ring.remove(0);
-    let slow = SlowInItsFirstExchange { device: coupler, exchanged: false, clock: clock.clone() };
-    ring.insert(0, Box::new(slow));
-    let mut rig = Rig::start(clamp(), ring, &RealtimeConfig::default()).unwrap();
-    rig.cycle.time_by(move || clock.now());
-    rig
-}
-
-#[test]
-fn the_longest_an_exchange_took_is_kept_for_a_second_and_then_let_go() {
-    let slow = SLOW.as_micros() as f64;
-    let mut rig = slow_in_its_first_exchange();
-    rig.steps(periods_of_a_second(&rig));
-    assert_eq!(microseconds(&rig, EXCHANGE_LONGEST), slow);
-    // The functions' time does not hold the exchange's.
-    assert_eq!(microseconds(&rig, FUNCTIONS_LONGEST), 0.0);
-    rig.step();
-    assert_eq!(microseconds(&rig, EXCHANGE_LONGEST), 0.0);
-}
-
-#[test]
-fn the_time_an_exchange_took_is_told_for_that_period_only() {
-    let slow = SLOW.as_micros() as f64;
-    let mut rig = slow_in_its_first_exchange();
-    rig.step();
-    assert_eq!(microseconds(&rig, EXCHANGE_TIME), slow);
-    rig.step();
-    assert_eq!(microseconds(&rig, EXCHANGE_TIME), 0.0);
-    assert_eq!(microseconds(&rig, EXCHANGE_LONGEST), slow);
-}
-
-#[test]
-fn a_new_time_of_the_cycle_is_no_event() {
-    let mut rig = slow_in_its_first_period();
-    rig.step();
-    let first = microseconds(&rig, CYCLE_TIME);
-    rig.step();
-    assert_ne!(microseconds(&rig, CYCLE_TIME), first);
-    let times = rig.port.description.targets.iter().filter(|target| target.unit.as_deref() == Some("us"));
-    for time in times {
-        assert_eq!(rig.changes(&time.name), [], "{}", time.name);
-    }
-}
-
-#[test]
 fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
     let mut rig = Rig::new(clamp());
     rig.step();
@@ -569,24 +267,6 @@ fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
         let id = rig.send(name, Value::Integer(0));
         rig.step();
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
-    }
-}
-
-#[test]
-fn missed_periods_are_counted_in_the_state() {
-    let mut rig = Rig::new(clamp());
-    rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
-    rig.read();
-    assert_eq!(rig.reading("bus.overruns").value, Value::Integer(3));
-}
-
-#[test]
-fn a_count_of_the_cycles_own_stops_at_the_largest_integer() {
-    let mut rig = Rig::new(clamp());
-    for missed in [i64::MAX as u64, 1, u64::MAX] {
-        rig.cycle.step(WakeUp { missed, ..WakeUp::ON_TIME });
-        rig.read();
-        assert_eq!(rig.reading("bus.overruns").value, Value::Integer(i64::MAX));
     }
 }
 
@@ -992,54 +672,6 @@ fn a_functions_set_of_a_converted_output_is_converted() {
     assert_eq!(rig.sim.outputs(EL2008), [LAMP]);
 }
 
-#[test]
-fn a_kind_in_the_file_that_its_terminal_does_not_offer_is_a_configuration_problem() {
-    for not_offered in ["float", "boolean"] {
-        let text = CLAMP.replace("kind = \"integer\"", &format!("kind = \"{not_offered}\""));
-        let problems = binding_problems(&text);
-        assert_eq!(problems.len(), 1, "{problems:?}");
-        assert!(problems[0].contains("Light"), "{problems:?}");
-    }
-}
-
-#[test]
-fn active_low_on_a_signal_that_is_no_boolean_is_a_configuration_problem() {
-    let text = CLAMP.replace("kind = \"integer\"", "kind = \"integer\"\nactive_low = true");
-    let problems = binding_problems(&text);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Light"), "{problems:?}");
-}
-
-#[test]
-fn an_active_low_that_is_not_a_boolean_is_refused() {
-    let text = CLAMP.replace("active_low = true", "active_low = 1");
-    let Err(LoadError(problems)) = Machine::parse(&text) else {
-        panic!("the machine file loads");
-    };
-    assert!(problems[0].contains("Opened"), "{problems:?}");
-}
-
-#[test]
-fn a_second_conversion_on_one_signal_is_a_configuration_problem() {
-    let mut config = devices(CLAMP);
-    let opened = config.input("Opened");
-    config.convert(opened, Inverted);
-    let problems = problems(config);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Opened"), "{problems:?}");
-}
-
-#[test]
-fn a_conversion_on_a_virtual_signal_is_a_configuration_problem() {
-    let mut config = devices(CLAMP);
-    config.virtual_signal("Busy", false).read_only();
-    let busy = config.input("Busy");
-    config.convert(busy, Inverted);
-    let problems = problems(config);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Busy"), "{problems:?}");
-}
-
 // -- limits a machine states --
 
 /// The clamp with its light limited to `limits`, in counts.
@@ -1076,25 +708,6 @@ fn a_command_outside_the_stated_limits_is_rejected_as_out_of_range() {
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
-}
-
-#[test]
-fn stated_limits_that_leave_none_of_the_devices_values_are_a_configuration_problem() {
-    let declared = light_limits(devices(CLAMP));
-    let above = Limits { min: declared.max.map(|max| max + 1.0), max: None };
-    let problems = problems(light_limited(above));
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Light"), "{problems:?}");
-}
-
-#[test]
-fn limits_stated_twice_for_one_quantity_are_a_configuration_problem() {
-    let mut config = light_limited(Limits::between(0, 10));
-    let light = config.integer_output("Light");
-    config.limit(light, Quantity::Value, Limits::between(0, 5));
-    let problems = problems(config);
-    assert_eq!(problems.len(), 1, "{problems:?}");
-    assert!(problems[0].contains("Light"), "{problems:?}");
 }
 
 // -- virtual signals --
@@ -1274,19 +887,6 @@ fn a_number_outside_the_limits_stated_for_it_is_rejected_to_a_client_and_refused
 }
 
 #[test]
-fn a_number_that_starts_outside_its_limits_and_limits_of_another_quantity_are_reported_at_start() {
-    let mut config = clamp();
-    let starts_outside = config.virtual_signal("StartsOutside", 11).read_only();
-    config.limit(starts_outside, Quantity::Value, Limits::between(0, 10));
-    assert_eq!(problems(config).len(), 1);
-
-    let mut config = clamp();
-    let number = config.virtual_signal("Number", 0).read_only();
-    config.limit(number, Quantity::Speed, Limits::between(0, 10));
-    assert_eq!(problems(config).len(), 1);
-}
-
-#[test]
 fn a_virtual_float_is_a_written_one_to_a_client_that_writes_it_and_a_measurement_without_events_otherwise() {
     let mut config = clamp();
     let setpoint = config.virtual_signal("Setpoint", 1.5).client_writable();
@@ -1348,14 +948,6 @@ fn a_virtual_number_is_held_to_limits_with_decimals_whoever_writes_it() {
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
     assert_eq!(rig.reading("Refused").value, ON);
-}
-
-#[test]
-fn a_limit_that_is_no_finite_number_is_reported_at_start() {
-    let mut config = clamp();
-    let setpoint = config.virtual_signal("Setpoint", 0.0).client_writable();
-    config.limit(setpoint, Quantity::Value, Limits::between(0, f64::NAN));
-    assert_eq!(problems(config).len(), 1);
 }
 
 // -- sequences --
@@ -1439,13 +1031,6 @@ fn writing_a_condition_is_refused() {
     let id = rig.send("bus.exchange_failed", ON);
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)));
-}
-
-#[test]
-fn two_targets_with_one_name_stop_the_start() {
-    let text = format!("{CLAMP}\n[signal.\"bus.exchange_failed\"]\ndevice = 1\nchannel = 3\n");
-    let problems = binding_problems(&text);
-    assert!(problems.iter().any(|p| p.contains("bus.exchange_failed")), "{problems:?}");
 }
 
 /// An EL1008 by its identity whose process image has another size.

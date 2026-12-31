@@ -17,8 +17,7 @@ pub fn mutually_exclusive(config: &mut Config, name: &str, members: &[&str]) {
     }
     let members: Vec<Output> = members.iter().map(|member| config.output(member)).collect();
     config.on_command(name, move |io, command| {
-        let switches_member_on =
-            command.value == Value::Boolean(true) && members.iter().any(|member| member.id() == command.target);
+        let switches_member_on = members.iter().any(|member| member.commanded_by(command) == Some(true));
         let another_is_on = members.iter().any(|member| member.id() != command.target && io.read(*member));
         if switches_member_on && another_is_on {
             return Err(Refusal("another member of this interlock is on"));
@@ -63,8 +62,7 @@ pub fn held_guard(config: &mut Config, name: &str, require: &[(&str, bool)], ref
     let guard = config.virtual_signal(name, false).client_writable();
     config.on_command(name, move |io, command| {
         let applied = io.read(guard);
-        if command.target == guard.id() {
-            let apply = command.value == Value::Boolean(true);
+        if let Some(apply) = guard.commanded_by(command) {
             if apply == applied {
                 return Err(Refusal(if apply { "already applied" } else { "not applied" }));
             }
@@ -159,7 +157,7 @@ pub fn collision_protection(
         if io.read(bypass) {
             return Ok(());
         }
-        if command.target == lowers.id() && command.value == Value::Boolean(true) {
+        if lowers.commanded_by(command) == Some(true) {
             let Some(axis) = io.read(axis) else {
                 return Err(position_not_known);
             };
@@ -171,9 +169,7 @@ pub fn collision_protection(
                 _ => Ok(()),
             };
         }
-        let makes_the_axis_move =
-            command.target == axis.id() && matches!(command.value, Value::AxisCommand(command) if moves(command));
-        match makes_the_axis_move {
+        match axis.commanded_by(command).is_some_and(moves) {
             true if io.read(lowers) => Err(told_to_lower),
             true if io.read(confirms_clear) != Some(true) => Err(not_confirmed_clear),
             _ => Ok(()),
@@ -538,8 +534,8 @@ pub fn fallback(config: &mut Config, name: &str, quiet: Duration, set: &[(&str, 
 
     config.on_command(name, move |io, command| {
         // A toggle revives at once, so that a command after it in the same group is accepted.
-        if command.target == heartbeat.id() {
-            if command.value != Value::Boolean(io.read(heartbeat)) {
+        if let Some(level) = heartbeat.commanded_by(command) {
+            if level != io.read(heartbeat) {
                 io.set(alive, true);
             }
             return Ok(());
