@@ -129,9 +129,9 @@ fn signals(machine: &Description, file: &Machine) -> BTreeMap<String, Signal> {
             Some(CountRange { scale: signal.scale.clone()?, highest: highest.into() })
         };
         let (used_as, range) = match (info.kind, info.writable) {
-            (TargetKind::Digital, false) => (SignalUse::Input, None),
-            (TargetKind::Digital, true) => (SignalUse::Output, None),
-            (TargetKind::Number, true) => (SignalUse::PerMille, Some(count_range()?)),
+            (TargetKind::Boolean, false) => (SignalUse::Input, None),
+            (TargetKind::Boolean, true) => (SignalUse::Output, None),
+            (TargetKind::Float, true) => (SignalUse::PerMille, Some(count_range()?)),
             _ => return None,
         };
         let channel = signal.config.get("channel")?.as_integer()?;
@@ -222,15 +222,17 @@ pub(super) fn whole(amount: f64) -> i32 {
 }
 
 pub(super) fn level(reading: &Reading) -> bool {
-    reading.value == Value::Digital(true)
+    reading.value == Value::Boolean(true)
 }
 
 pub(super) fn measured(reading: &Reading) -> Option<f64> {
-    reading.value.number().ok()
+    reading.value.float().ok()
 }
 
+/// 0.0.5 tells an integer in 32 bits: one beyond them as the last that fits.
 pub(super) fn number(reading: &Reading) -> i32 {
-    reading.value.counts().unwrap_or(0)
+    let number = reading.value.integer().unwrap_or(0);
+    i32::try_from(number).unwrap_or(if number < 0 { i32::MIN } else { i32::MAX })
 }
 
 /// An axis nobody can read is in error.
@@ -270,13 +272,19 @@ mod tests {
 
     #[test]
     fn a_fault_code_is_told_as_the_drive_reports_it_up_to_the_largest() {
-        let machine = machine(TargetInfo::new("Axis.fault_code", TargetKind::Number));
+        let machine = machine(TargetInfo::new("Axis.fault_code", TargetKind::Integer));
         for reported in [1 << 31, u32::MAX] {
-            let reading = Reading { value: Value::Number(Some(reported.into())), fresh_at: Some(1) };
+            let reading = Reading { value: Value::Integer(reported.into()), fresh_at: Some(1) };
             let (code, text) = fault(&machine, 0, &reading).expect("a fault");
             assert_eq!(code, reported);
             assert!(text.contains(&format!("{reported:X}")), "{text}");
         }
+    }
+
+    #[test]
+    fn an_integer_beyond_32_bits_is_told_as_the_last_that_fits() {
+        let told = |integer| number(&Reading { value: Value::Integer(integer), fresh_at: Some(1) });
+        assert_eq!([i64::MIN, -7, i64::MAX].map(told), [i32::MIN, -7, i32::MAX]);
     }
 
     #[test]
@@ -291,7 +299,7 @@ mod tests {
             model = "EL4002"
             [signal.Lamp]
             device = 0
-            kind = "number"
+            kind = "integer"
             channel = 0
             {scale}
             "#,
@@ -299,8 +307,9 @@ mod tests {
             .unwrap_or_else(|error| panic!("{error}"))
         };
         let scaled = "unit = \"V\"\nscale = { device = 3276 }";
-        for (scale, used_as) in [(scaled, Some(SignalUse::PerMille)), ("", None)] {
-            let lamp = TargetInfo { writable: true, ..TargetInfo::new("Lamp", TargetKind::Number) };
+        let in_volts = (scaled, TargetKind::Float, Some(SignalUse::PerMille));
+        for (scale, kind, used_as) in [in_volts, ("", TargetKind::Integer, None)] {
+            let lamp = TargetInfo { writable: true, ..TargetInfo::new("Lamp", kind) };
             let signals = signals(&machine(lamp), &file(scale));
             assert_eq!(signals.get("Lamp").map(|signal| signal.used_as), used_as, "{scale}");
         }

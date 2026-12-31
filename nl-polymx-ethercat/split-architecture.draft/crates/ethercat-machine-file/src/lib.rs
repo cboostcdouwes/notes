@@ -140,7 +140,7 @@ pub struct Signal {
     pub kind: Option<String>,
     /// Which signals a front end shows together.
     pub group: Option<String>,
-    /// The signal is true when its wire is low. For a digital signal, read or driven.
+    /// The signal is true when its wire is low. For a boolean signal, read or driven.
     pub active_low: bool,
     /// What the table states of an [`AxisSetup`], by its fields' names: what holds for an axis
     /// because of how the machine is built. `None` where it states none of them. The machine's
@@ -303,7 +303,7 @@ impl FunctionBlockTypes {
             })
             .block_type("fallback", |config, name, keys: FallbackKeys| {
                 let outputs: Vec<(&str, FallbackTo)> =
-                    keys.outputs.iter().map(|(output, to)| (output.as_str(), FallbackTo::from(*to))).collect();
+                    keys.outputs.iter().map(|(output, to)| (output.as_str(), to.on(config, output))).collect();
                 // Every listed axis is stopped: that is the one thing an axis can be given.
                 let axes: Vec<&str> = keys.axes.keys().map(String::as_str).collect();
                 let quiet = Duration::from_millis(keys.quiet_ms);
@@ -397,13 +397,14 @@ pub struct FallbackKeys {
     pub axes: IndexMap<String, WhenQuiet>,
 }
 
-/// An output's fallback as the file writes it: a level, a number, whole or with decimals, or
-/// `"hold"`.
+/// An output's fallback as the file writes it: a level, an integer, a float or `"hold"`. A float
+/// output takes an integer here too: `40` is 40.0 there.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(untagged)]
 pub enum FallbackKey {
     Level(bool),
-    Number(f64),
+    Integer(i64),
+    Float(f64),
     Kept(Kept),
 }
 
@@ -421,11 +422,14 @@ pub enum WhenQuiet {
     Stop,
 }
 
-impl From<FallbackKey> for FallbackTo {
-    fn from(key: FallbackKey) -> FallbackTo {
-        match key {
-            FallbackKey::Level(level) => FallbackTo::Level(level),
-            FallbackKey::Number(number) => FallbackTo::Number(number),
+impl FallbackKey {
+    fn on(self, config: &Config, output: &str) -> FallbackTo {
+        let is_a_float = config.targets().any(|target| target.name == output && target.kind == TargetKind::Float);
+        match self {
+            FallbackKey::Level(level) => FallbackTo::Boolean(level),
+            FallbackKey::Integer(number) if is_a_float => FallbackTo::Float(number as f64),
+            FallbackKey::Integer(number) => FallbackTo::Integer(number),
+            FallbackKey::Float(number) => FallbackTo::Float(number),
             FallbackKey::Kept(Kept::Hold) => FallbackTo::Hold,
         }
     }
@@ -797,16 +801,16 @@ impl Machine {
         for signal in self.signals.iter().filter(|signal| signal.active_low) {
             let declared = config.targets().find(|target| target.name == signal.name);
             match declared.map(|target| (target.kind, target.writable)) {
-                Some((TargetKind::Digital, false)) => {
+                Some((TargetKind::Boolean, false)) => {
                     let input = config.input(&signal.name);
                     config.convert(input, Inverted);
                 }
-                Some((TargetKind::Digital, true)) => {
+                Some((TargetKind::Boolean, true)) => {
                     let output = config.output(&signal.name);
                     config.convert(output, Inverted);
                 }
                 Some((kind, _)) => config.problem(format_args!(
-                    "{}: active_low is for a digital signal, not a {}",
+                    "{}: active_low is for a boolean signal, and this is of the kind {}",
                     signal.name,
                     kind.name()
                 )),
@@ -822,9 +826,11 @@ impl Machine {
                     let axis = config.axis(&signal.name);
                     config.configure(axis, setup.clone());
                 }
-                Some(kind) => {
-                    config.problem(format_args!("{}: a setup is for an axis, not a {}", signal.name, kind.name()))
-                }
+                Some(kind) => config.problem(format_args!(
+                    "{}: a setup is for an axis, and this is of the kind {}",
+                    signal.name,
+                    kind.name()
+                )),
                 // Its device was not added, and the configuration holds that problem.
                 None => {}
             }
@@ -849,31 +855,24 @@ impl Machine {
                              would be another speed of the drive at every position"
                         )),
                     },
-                    TargetKind::Number if writable => {
-                        let output = config.number_output(name);
+                    TargetKind::Integer | TargetKind::Float if writable => {
+                        let output = config.float_output(name);
                         config.convert(output, scale);
                     }
-                    TargetKind::Number => {
-                        let input = config.number_input(name);
+                    TargetKind::Integer | TargetKind::Float => {
+                        let input = config.float_input(name);
                         config.convert(input, scale);
                     }
-                    kind => config
-                        .problem(format_args!("{name}: a scale is for an axis or a number, not a {}", kind.name())),
+                    kind => config.problem(format_args!(
+                        "{name}: a scale is for an axis or a number, and this is of the kind {}",
+                        kind.name()
+                    )),
                 }
             }
+            // The machine's code can still attach a conversion, which makes an integer a float.
+            let target = config.target(name);
             for (quantity, limits) in &signal.limits {
-                match (kind, quantity) {
-                    (TargetKind::Number, Quantity::Value) if writable => {
-                        let output = config.number_output(name);
-                        config.limit(output, Quantity::Value, *limits);
-                    }
-                    (TargetKind::Axis, quantity) if *quantity != Quantity::Value => {
-                        let axis = config.axis(name);
-                        config.limit(axis, *quantity, *limits);
-                    }
-                    (kind, quantity) => config
-                        .problem(format_args!("{name}: a {} has no limits of a {quantity:?} to state", kind.name())),
-                }
+                config.limit(target, *quantity, *limits);
             }
         }
         config

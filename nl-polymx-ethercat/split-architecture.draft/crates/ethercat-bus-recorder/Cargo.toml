@@ -1,32 +1,10 @@
 [package]
 name = "ethercat-bus-recorder"
-description = "One-off tool, not part of the server: records what the realtime part asks of a ring and what the ring answers, and compares two such recordings"
-default-run = "ethercat-bus-recorder"
+description = "Records what a server asks of its ring and what the ring answers, to check the simulated devices with"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
-[features]
-default = ["ethercrab"]
-# The real ring, for `record --interface`. Off, the tool records the simulated ring only.
-ethercrab = ["ethercat-realtime/ethercrab", "polymx-machine/ethercrab"]
-
 [dependencies]
-# `record --sim` records the machine's simulated ring.
-ethercat-realtime = { workspace = true, features = ["simulated-ring"] }
-ethercat-machine-file = { workspace = true, features = ["simulated-ring"] }
-polymx-machine = { path = "../polymx-machine", features = ["simulated-ring"], default-features = false }
-# `polymx-server-recording`: the machine's server with its drives' drivers recorded.
-ethercat-port.workspace = true
-ethercat-frontend.workspace = true
-ethercat-server = { path = "../ethercat-server", default-features = false }
-ethercat-devices-axis = { path = "../ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
-ethercat-devices-beckhoff = { path = "../ethercat-devices-beckhoff", features = ["machine-file", "iolink", "simulated-ring"] }
-ethercat-devices-iolink = { path = "../ethercat-devices-iolink" }
-clap = { version = "4.6", features = ["derive"] }
-rtrb.workspace = true
+ethercat-realtime.workspace = true
 tracing.workspace = true
-
-[dev-dependencies]
-toml.workspace = true
-ethercat-testkit = { path = "../ethercat-testkit" }

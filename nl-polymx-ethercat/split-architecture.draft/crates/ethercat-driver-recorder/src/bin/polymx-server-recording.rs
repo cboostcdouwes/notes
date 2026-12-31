@@ -1,32 +1,21 @@
 //! `polymx-server` with a recording of its drives: every call their two drivers get while the
-//! machine is used, for `ethercat-bus-recorder replay`. Its `main` is that of `polymx-machine`
+//! machine is used, for `ethercat-driver-recorder replay`. Its `main` is that of `polymx-machine`
 //! with the drives' families wrapped.
 
 #![forbid(unsafe_code)]
 
 use clap::Parser;
-use ethercat_bus_recorder::{DriverRecording, polymx::families_recorded};
+use ethercat_driver_recorder::{DriverRecording, polymx::families_recorded};
 use ethercat_frontend::Clients;
 use ethercat_machine_file::Machine;
 use ethercat_server::{Arguments, SimulatedRing, run};
 use polymx_machine::{function_block_types, light_lift, services_of_0_0_5};
 use std::error::Error;
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Parser)]
-struct RecordingArguments {
-    #[command(flatten)]
-    server: Arguments,
-
-    /// The directory the recording is written in. Each start makes a new file, with a copy of
-    /// the machine file beside it.
-    #[arg(long, value_name = "DIRECTORY")]
-    record_in: PathBuf,
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
-    let RecordingArguments { server, record_in } = RecordingArguments::parse();
+    let server = Arguments::parse();
+    let record_in = server.record_in.as_ref().ok_or("--record-in is missing")?;
     let started_at = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let path = record_in.join(format!("drives-{started_at}.txt"));
     let problem = |error: std::io::Error| format!("{}: {error}", path.display());

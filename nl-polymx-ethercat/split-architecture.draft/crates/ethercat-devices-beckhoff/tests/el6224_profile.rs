@@ -61,7 +61,7 @@ fn measure(rig: &Rig, port: usize, measured: Measured) {
 
 fn level(rig: &Rig, name: &str) -> Option<f64> {
     match rig.reading(name).value {
-        Value::Number(measurement) => measurement,
+        Value::Float(measurement) => measurement,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -89,8 +89,8 @@ fn each_of_a_sensors_signals_reads_on_a_target_of_its_own() {
     measure(&rig, 1, Measured::Value(77.0));
     rig.step();
     assert_eq!(level(&rig, "LevelA"), Some(-1234.0));
-    assert_eq!(rig.reading("LevelA.SSC.1").value, Value::Digital(true));
-    assert_eq!(rig.reading("LevelA.Uncertainty").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.SSC.1").value, Value::Boolean(true));
+    assert_eq!(rig.reading("LevelA.Uncertainty").value, Value::Boolean(true));
     assert_eq!(level(&rig, "LevelB"), Some(77.0));
 
     sensor(&rig, 0, |sensor| {
@@ -98,8 +98,8 @@ fn each_of_a_sensors_signals_reads_on_a_target_of_its_own() {
         sensor.channels[0].uncertain = false;
     });
     rig.step();
-    assert_eq!(rig.reading("LevelA.SSC.1").value, Value::Digital(false));
-    assert_eq!(rig.reading("LevelA.Uncertainty").value, Value::Digital(false));
+    assert_eq!(rig.reading("LevelA.SSC.1").value, Value::Boolean(false));
+    assert_eq!(rig.reading("LevelA.Uncertainty").value, Value::Boolean(false));
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn a_substitute_value_reads_as_no_measurement_on_a_port_that_stays_in_operation(
 fn a_measurement_outside_the_sensors_range_is_a_condition_of_the_sensor_for_its_side() {
     let mut rig = started();
     let raised = |rig: &Rig| {
-        ["below_range", "above_range"].map(|side| rig.reading(&format!("LevelA.{side}")).value == Value::Digital(true))
+        ["below_range", "above_range"].map(|side| rig.reading(&format!("LevelA.{side}")).value == Value::Boolean(true))
     };
     for (measured, sides) in [
         (Measured::BelowRange, [true, false]),
@@ -154,11 +154,11 @@ fn a_port_out_of_operation_clears_the_conditions_of_the_sensors_range() {
     let mut rig = started();
     measure(&rig, 0, Measured::AboveRange);
     rig.step();
-    assert_eq!(rig.reading("LevelA.above_range").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.above_range").value, Value::Boolean(true));
     rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.unplug(0));
     rig.steps(2);
-    assert_eq!(rig.reading("LevelA.above_range").value, Value::Digital(false));
-    assert_eq!(rig.reading("LevelA.out_of_operation").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.above_range").value, Value::Boolean(false));
+    assert_eq!(rig.reading("LevelA.out_of_operation").value, Value::Boolean(true));
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn a_sensor_with_several_channels_reads_each_channel_on_a_target_of_its_own() {
     rig.step();
     assert_eq!(level(&rig, "Wide"), Some(100_000.0));
     assert_eq!(level(&rig, "Wide.MDC3"), Some(-300_000.0));
-    assert_eq!(rig.reading("Wide.SSC3.2").value, Value::Digital(true));
+    assert_eq!(rig.reading("Wide.SSC3.2").value, Value::Boolean(true));
 }
 
 // -- control signals --
@@ -185,16 +185,16 @@ fn a_control_signal_reaches_the_sensor_of_its_own_port_only() {
     let mut rig = started();
     measure(&rig, 0, Measured::Value(10.0));
     measure(&rig, 1, Measured::Value(20.0));
-    rig.command("LevelA.CSC", Value::Digital(true));
+    rig.command("LevelA.CSC", Value::Boolean(true));
     rig.steps(2);
     assert!(sensor(&rig, 0, |sensor| sensor.disabled(0)));
     assert!(!sensor(&rig, 1, |sensor| sensor.disabled(0)));
-    assert_eq!(rig.reading("LevelA.CSC").value, Value::Digital(true));
+    assert_eq!(rig.reading("LevelA.CSC").value, Value::Boolean(true));
     assert_eq!(level(&rig, "LevelA"), None);
     assert_eq!(level(&rig, "LevelB"), Some(20.0));
 
-    rig.command("LevelA.CSC", Value::Digital(false));
-    rig.command("LevelB.CSC", Value::Digital(true));
+    rig.command("LevelA.CSC", Value::Boolean(false));
+    rig.command("LevelB.CSC", Value::Boolean(true));
     rig.steps(2);
     assert_eq!(level(&rig, "LevelA"), Some(10.0));
     assert_eq!(level(&rig, "LevelB"), None);
@@ -262,8 +262,8 @@ fn periods_with_readings_commands_and_ports_dropping_out_dont_allocate() {
     for period in 0..300u32 {
         measure(&rig, (period % 2) as usize, Measured::Value(f64::from(period) - 150.0));
         match period % 50 {
-            5 => drop(rig.send("LevelA.CSC", Value::Digital(true))),
-            15 => drop(rig.send("LevelA.CSC", Value::Digital(false))),
+            5 => drop(rig.send("LevelA.CSC", Value::Boolean(true))),
+            15 => drop(rig.send("LevelA.CSC", Value::Boolean(false))),
             25 => rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.unplug(1)),
             35 => rig.sim.with_device::<SimEl6224, _>(MASTER, |master| master.plug(1)),
             _ => {}

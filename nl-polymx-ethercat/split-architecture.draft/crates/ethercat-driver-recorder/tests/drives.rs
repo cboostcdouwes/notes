@@ -1,8 +1,8 @@
 //! The recording of the drives' drivers and its replay, on the simulated ring of the PolyMX
 //! machine.
 
-use ethercat_bus_recorder::{DriverRecording, Replayed, polymx::families_recorded, replay};
 use ethercat_devices_axis::ix7nh::SimIx7nh;
+use ethercat_driver_recorder::{DriverRecording, Replayed, polymx::families_recorded, replay};
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::axis_part::MOVE_SPEED;
 use ethercat_port::{AxisCommand, AxisState, Outcome, Value};
@@ -64,7 +64,7 @@ fn move_to(position: i32) -> AxisCommand {
 /// stopped, both lights, failed exchanges, and the sled's drive without its supply for a while.
 fn use_the_drives(rig: &mut Rig) {
     enabled_and_homed(rig, SLED);
-    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Number(Some(200.0)));
+    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Float(Some(200.0)));
     give(rig, SLED, move_to(300));
     rig.steps(30);
     give(rig, SLED, AxisCommand::Hold);
@@ -212,7 +212,13 @@ fn a_killed_recording_server_leaves_a_recording_that_can_be_replayed() {
     server.wait().unwrap();
 
     let files = std::fs::read_dir(&directory).unwrap().map(|file| file.unwrap().path());
-    let recording = files.into_iter().find(|path| path.extension().is_some_and(|e| e == "txt")).unwrap();
+    let recording = files
+        .into_iter()
+        .find(|path| {
+            path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("drives-"))
+                && path.extension().is_some_and(|e| e == "txt")
+        })
+        .unwrap();
     let file = Machine::load(&recording.with_extension("toml")).unwrap();
     let mut config = file.config(&families());
     file.function_blocks(&mut config, &function_block_types());

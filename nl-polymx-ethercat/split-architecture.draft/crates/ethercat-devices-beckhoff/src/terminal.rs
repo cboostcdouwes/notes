@@ -139,10 +139,10 @@ impl Factory for Terminals {
             }
             let declared = match row.shape {
                 Shape::Passive | Shape::Conditions(_) => Err(entry.error(format_args!("a {model} has no channels"))),
-                Shape::DigitalIn => binder.input(entry, Value::Digital(false)),
-                Shape::DigitalOut => binder.output(entry, Value::Digital(false)),
+                Shape::DigitalIn => binder.input(entry, Value::Boolean(false)),
+                Shape::DigitalOut => binder.output(entry, Value::Boolean(false)),
                 Shape::AnalogOut { counts: (min, max) } => {
-                    let declared = binder.output(entry, Value::whole(0));
+                    let declared = binder.output(entry, Value::Integer(0));
                     if let Ok(target) = declared {
                         let counts = Limits::between(min, max);
                         binder.limit(target, Quantity::Value, counts);
@@ -204,7 +204,7 @@ impl Device for Terminal {
             match self.shape {
                 Shape::DigitalIn => {
                     let level = inputs[0] & (1 << wiring.channel) != 0;
-                    io.set(target, Value::Digital(level));
+                    io.set(target, Value::Boolean(level));
                 }
                 _ => io.touch(target),
             }
@@ -215,14 +215,14 @@ impl Device for Terminal {
         let channel = usize::from(self.wired[usize::from(target)].channel);
         match self.shape {
             Shape::DigitalOut => {
-                if value.digital()? {
+                if value.boolean()? {
                     self.image[0] |= 1 << channel;
                 } else {
                     self.image[0] &= !(1 << channel);
                 }
             }
             Shape::AnalogOut { .. } => {
-                let counts = i16::try_from(value.counts()?).map_err(|_| Reason::OutOfRange)?;
+                let counts = i16::try_from(value.integer()?).map_err(|_| Reason::OutOfRange)?;
                 self.image[2 * channel..2 * channel + 2].copy_from_slice(&counts.to_le_bytes());
             }
             Shape::Passive | Shape::DigitalIn | Shape::Conditions(_) => {

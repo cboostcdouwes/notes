@@ -154,12 +154,9 @@ declares.
 
 ## 5. The port
 
-- **To know**: the description does not say which target takes whole numbers only, so a client learns it from
-  the refusal. The refusal's sentence, "the target does not take this kind of value", does not tell it either.
-- **To know**: a number is exact up to 53 bits. Some devices send 64: a time stamp of the distributed clocks, as
-  the EL1252's, would be off by up to 64 ns today, and an encoder terminal such as the EL5042 gives positions
-  of up to 64 bits. No device of PolyMX's file has a value of that size in use. A driver for one can give the time since
-  the start, exact for 104 days in ns; a value that needs all 64 bits would need a kind of its own.
+- **To know**: an integer has 64 bits with a sign. A device's count of 64 bits without one, such as a time stamp of the
+  distributed clocks (EL1252), fits up to 2^63, which in ns since 2000 lasts until 2292. A conversion makes it a float,
+  which is exact up to 2^53. No device of PolyMX's file has a value of that size in use.
 - **To know**: a light bar is set as its brightness: 100 % is 0 V and 35 %, its lowest, is 10 V, by the two figures
   you gave (2026-12-30); a value below 35 is refused, and between the two the brightness is taken as straight, which nobody
   measured. A value written for 0.0.5's per-mille, a share of the voltage, is not caught from 35 to 100.

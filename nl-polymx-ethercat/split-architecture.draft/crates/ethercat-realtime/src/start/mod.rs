@@ -14,7 +14,7 @@ use crate::bus::{Bus, BusError, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUT
 use crate::conversion::{AxisMode, AxisScale, SignalConversion, device_limits, shown_limits, whole_for_device};
 use crate::cycle::Cycle;
 use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
-use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target};
+use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target, within};
 use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
@@ -188,6 +188,8 @@ fn settled(mut config: Config) -> Result<Config, StartError> {
             .map(|(name, count)| format!("{count} targets are named {name}")),
     );
 
+    errors.extend(handles_of_another_kind(&config));
+
     let targets = &mut config.targets;
     targets[CONTROL_LOSS].info.codes = control_loss::causes(&config.functions);
     for slot in &mut config.devices {
@@ -221,6 +223,18 @@ fn settled(mut config: Config) -> Result<Config, StartError> {
         true => Ok(config),
         false => Err(StartError::Config(errors)),
     }
+}
+
+/// Every handle whose type is not that of its signal, now that every conversion is attached.
+fn handles_of_another_kind(config: &Config) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (target, taken_as) in &config.handles {
+        let TargetInfo { name, kind, .. } = &config.targets[usize::from(*target)].info;
+        if kind != taken_as {
+            problems.push(format!("{name}: its kind is {}, and its handle is for {}", kind.name(), taken_as.name()));
+        }
+    }
+    problems
 }
 
 /// Settles the limits of a device's target, those the description shows and those in the
@@ -273,14 +287,14 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
         problems.push("its conversion makes no number of a limit".to_owned());
     }
 
-    let read_level = target.info.kind == TargetKind::Digital && !target.info.writable;
+    let read_level = target.info.kind == TargetKind::Boolean && !target.info.writable;
     let setup_in_device_values = TargetSetup {
         limits: &target.device_limits,
         turn: None,
         keeps_reference: setup.keeps_reference,
         homing: homing.flatten(),
         position_window: window.flatten(),
-        inverted: read_level && target.converted_from_device(Value::Digital(false)) == Value::Digital(true),
+        inverted: read_level && target.converted_from_device(Value::Boolean(false)) == Value::Boolean(true),
     };
     let capabilities = match device.configure(local, &setup_in_device_values) {
         Ok(capabilities) => capabilities,
@@ -312,8 +326,7 @@ fn settle_without_a_device(target: &mut Target, of_axes: &[Limits]) -> Option<St
     // A first value is checked against what the machine stated for the signal itself.
     let first_within = stated.into_iter().fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(limits));
     let limits = of_axes.iter().copied().fold(first_within, Limits::within);
-    let first = target.reading.value.number().ok();
-    let first_is_within = first.is_none_or(|first| first_within.contains(first));
+    let first_is_within = within(&[(Quantity::Value, first_within)], &target.reading.value).is_ok();
     target.info.limits = vec![(Quantity::Value, limits)];
     // An axis's setting gets its first value with the axis's limits.
     let is_setting = target.info.part_of.is_some();
@@ -348,7 +361,7 @@ fn settle_parts(axis: &Target, scale: &AxisScale, parts: &mut [Target]) -> Vec<S
     for (target, setting) in settings.iter_mut().zip(&MOVE_SETTINGS) {
         target.info.unit = setting.unit.on(&axis.info);
         target.info.writable = takes_moves;
-        let conversion = SignalConversion::Number(Box::new(scale.clone()));
+        let conversion = SignalConversion::Integer(Box::new(scale.clone()));
         if !takes_moves {
             target.conversion = Some(conversion);
             continue;
@@ -360,9 +373,10 @@ fn settle_parts(axis: &Target, scale: &AxisScale, parts: &mut [Target]) -> Vec<S
         let limits = of_axis.within(of_the_drive).within(target.limits_of(Quantity::Value));
         if limits.is_empty() {
             problems.push(format!("{}: its limits leave no value", target.info.name));
+            continue;
         }
-        let first = of_axis.max.and(limits.max).unwrap_or(0.0);
-        target.reading.value = conversion.to_device(Value::Number(Some(first)));
+        let first = Value::Float(Some(of_axis.max.and(limits.max).unwrap_or(0.0)));
+        target.reading.value = conversion.to_device(first).expect("0 and a limit of the drive's are its integers");
         target.info.limits = vec![(Quantity::Value, limits)];
         target.device_limits = vec![(Quantity::Value, device_limits(&scale, limits))];
         target.conversion = Some(conversion);

@@ -66,18 +66,18 @@ fn started() -> Rig {
 
 fn measurement(rig: &Rig, name: &str) -> Option<f64> {
     match rig.reading(name).value {
-        Value::Number(measurement) => measurement,
+        Value::Float(measurement) => measurement,
         other => panic!("{name} reads {other:?}"),
     }
 }
 
-fn number(rig: &Rig, name: &str) -> i32 {
-    rig.reading(name).value.counts().unwrap_or_else(|_| panic!("{name} reads no whole number"))
+fn number(rig: &Rig, name: &str) -> i64 {
+    rig.reading(name).value.integer().unwrap_or_else(|_| panic!("{name} reads no integer"))
 }
 
 fn level(rig: &Rig, name: &str) -> bool {
     match rig.reading(name).value {
-        Value::Digital(level) => level,
+        Value::Boolean(level) => level,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -114,7 +114,7 @@ fn each_populated_port_reads_its_own_sensors_distance_and_quality() {
     rig.step();
     for (port, name) in SIGNALS.iter().enumerate() {
         assert_eq!(measurement(&rig, name), Some(1000.0 + port as f64), "{name}");
-        assert_eq!(number(&rig, QUALITIES[port]), port as i32 + 1, "{name}");
+        assert_eq!(number(&rig, QUALITIES[port]), port as i64 + 1, "{name}");
         assert_eq!(rig.reading(name).fresh_at, rig.state.as_ref().map(|s| s.period));
     }
 }
@@ -137,7 +137,7 @@ fn a_sensors_further_signal_and_its_condition_are_named_after_it_and_described_a
 fn a_distance_is_a_measurement_and_its_grade_is_none() {
     let rig = started();
     let description = &rig.port.description;
-    let measured = |name| description.targets[usize::from(description.target(name).unwrap())].measured;
+    let measured = |name| description.targets[usize::from(description.target(name).unwrap())].is_measurement();
     for (distance, quality) in SIGNALS.into_iter().zip(QUALITIES) {
         assert!(measured(distance), "{distance}");
         assert!(!measured(quality), "{quality}");
@@ -146,7 +146,7 @@ fn a_distance_is_a_measurement_and_its_grade_is_none() {
 
 #[test]
 fn a_distance_with_a_scale_in_its_signals_table_reads_as_a_decimal_in_that_unit() {
-    let first = "device = 1\nkind = \"decimal\"\nport = 0\n";
+    let first = "device = 1\nkind = \"float\"\nport = 0\n";
     assert!(DISTANCE.contains(first));
     // Ten of the sensor's millimeters to the centimeter.
     let in_cm = format!("{first}unit = \"cm\"\nscale = {{ device = 10 }}\n");
@@ -222,7 +222,7 @@ fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
     set_sensor(&rig, 0, 2, 2);
     rig.step();
     let quality = rig.port.description.target(QUALITIES[0]).unwrap();
-    assert_eq!(rig.changes, [(quality, Value::whole(2))]);
+    assert_eq!(rig.changes, [(quality, Value::Integer(2))]);
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn two_signals_on_one_port_are_refused_before_the_bus_is_touched() {
 
 #[test]
 fn a_distance_stated_as_a_count_is_refused_before_the_bus_is_touched() {
-    refused_before_the_bus(&DISTANCE.replace("kind = \"decimal\"", "kind = \"number\""));
+    refused_before_the_bus(&DISTANCE.replace("kind = \"float\"", "kind = \"integer\""));
 }
 
 #[test]
@@ -411,13 +411,13 @@ impl IoLinkSensor for Probe {
     }
 
     fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        values[0] = Value::Number(Some(f64::from(i32::from_le_bytes([
+        values[0] = Value::Float(Some(f64::from(i32::from_le_bytes([
             process_data[0],
             process_data[1],
             process_data[2],
             process_data[3],
         ]))));
-        values[1] = Value::Digital(process_data[process_data.len() - 1] & 1 != 0);
+        values[1] = Value::Boolean(process_data[process_data.len() - 1] & 1 != 0);
     }
 }
 

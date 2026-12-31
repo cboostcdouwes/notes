@@ -44,5 +44,5 @@ channel = 7
 
 [signal.Light]
 device = 3
-kind = "number"
+kind = "integer"
 channel = 1

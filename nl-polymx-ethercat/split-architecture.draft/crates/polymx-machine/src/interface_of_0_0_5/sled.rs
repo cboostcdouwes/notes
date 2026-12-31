@@ -29,7 +29,7 @@ fn state(axis: AxisState) -> State {
         AxisState::Idle => State::Idle,
         AxisState::Homing => State::Homing,
         AxisState::Moving => State::Moving,
-        _ => State::Error,
+        AxisState::Error => State::Error,
     }
 }
 
@@ -82,18 +82,18 @@ impl MachineOf005 {
         if !changes.is_empty() {
             let no_profile = || Status::unimplemented("this machine's sled makes no moves with speed changes");
             let profile = sled.profile.as_ref().ok_or_else(no_profile)?;
-            let count = i32::try_from(changes.len()).ok().filter(|_| changes.len() <= profile.changes.len());
+            let count = i64::try_from(changes.len()).ok().filter(|_| changes.len() <= profile.changes.len());
             let count = count.ok_or_else(|| Status::invalid_argument("more speed changes than a move takes"))?;
             for (change, (at, speed)) in changes.iter().zip(profile.changes) {
-                commands.push((at, Value::Number(Some(change.position_mm.into()))));
-                commands.push((speed, Value::Number(Some(change.speed_mm_s.into()))));
+                commands.push((at, Value::Float(Some(change.position_mm.into()))));
+                commands.push((speed, Value::Float(Some(change.speed_mm_s.into()))));
             }
-            commands.push((profile.count, Value::whole(count)));
+            commands.push((profile.count, Value::Integer(count)));
         }
         let position = to.position_mm.into();
         commands.extend([
-            (sled.move_speed, Value::Number(Some(to.speed_mm_s.into()))),
-            (sled.move_acceleration, Value::Number(Some(to.acceleration_mm_s2.into()))),
+            (sled.move_speed, Value::Float(Some(to.speed_mm_s.into()))),
+            (sled.move_acceleration, Value::Float(Some(to.acceleration_mm_s2.into()))),
             sled.homed.command(AxisCommand::MoveTo { position, direction: None }),
         ]);
         self.sled_commanded(authority, &commands).await

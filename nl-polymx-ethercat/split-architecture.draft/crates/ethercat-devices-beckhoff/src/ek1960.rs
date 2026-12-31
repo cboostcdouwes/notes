@@ -457,10 +457,10 @@ impl Factory for Ek1960Factory {
         if trigger.is_some() {
             for target in 0..wired.len() {
                 let (part, unknown) = match wired[target] {
-                    Wired::Block { block, info } => (Wired::BlockAtStop { block, info }, Value::whole(0)),
+                    Wired::Block { block, info } => (Wired::BlockAtStop { block, info }, Value::Integer(0)),
                     Wired::Input { channel } => {
                         let part = Wired::InputAtStop { channel, inverted: false };
-                        (part, Value::Digital(false))
+                        (part, Value::Boolean(false))
                     }
                     _ => continue,
                 };
@@ -525,11 +525,11 @@ fn bind_signal(
                 if wiring.stop_trigger {
                     return Err(entry.error("stop_trigger is for inputs"));
                 }
-                binder.output(entry, Value::Digital(false))?;
+                binder.output(entry, Value::Boolean(false))?;
                 wired.push(Wired::Output { channel });
                 Ok(None)
             } else {
-                binder.input(entry, Value::Digital(false))?;
+                binder.input(entry, Value::Boolean(false))?;
                 wired.push(Wired::Input { channel });
                 Ok(wiring.stop_trigger.then_some(Trigger { channel, inverted: false }))
             }
@@ -541,9 +541,9 @@ fn bind_signal(
             if wiring.stop_trigger {
                 return Err(entry.error("stop_trigger is for inputs"));
             }
-            let signal = binder.input(entry, Value::whole(0))?;
+            let signal = binder.input(entry, Value::Integer(0))?;
             binder.codes(signal, BLOCK_STATES);
-            binder.part_of(signal, BLOCK_DIAGNOSIS, false, Value::whole(0));
+            binder.part_of(signal, BLOCK_DIAGNOSIS, false, Value::Integer(0));
             let block = blocks.len();
             blocks.push(BlockSpec { context: entry.error("function block"), state, diag });
             wired.extend([Info::State, Info::Diagnosis].map(|info| Wired::Block { block, info }));
@@ -682,10 +682,11 @@ impl Device for Ek1960 {
                     Info::State => state,
                     Info::Diagnosis => diag,
                 };
-                Value::whole(read_bits(inputs, field) as i32)
+                let read = i64::try_from(read_bits(inputs, field));
+                Value::Integer(read.expect("a state and a diagnosis have fewer bits than an `i64`"))
             };
             match *wired {
-                Wired::Input { channel } => io.set(target, Value::Digital(levels >> channel & 1 != 0)),
+                Wired::Input { channel } => io.set(target, Value::Boolean(levels >> channel & 1 != 0)),
                 Wired::Output { .. } => io.touch(target),
                 Wired::Block { block, info } => io.set(target, number(block, info)),
                 Wired::BlockAtStop { block, info } => {
@@ -695,7 +696,7 @@ impl Device for Ek1960 {
                 }
                 Wired::InputAtStop { channel, inverted } => {
                     if fell {
-                        io.set(target, Value::Digital((levels >> channel & 1 != 0) != inverted));
+                        io.set(target, Value::Boolean((levels >> channel & 1 != 0) != inverted));
                     }
                 }
             }
@@ -706,7 +707,7 @@ impl Device for Ek1960 {
         let Some(&Wired::Output { channel }) = self.wired.get(usize::from(target)) else {
             return Err(Reason::ReadOnly);
         };
-        if value.digital()? {
+        if value.boolean()? {
             self.output_levels |= 1 << channel;
         } else {
             self.output_levels &= !(1 << channel);

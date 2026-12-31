@@ -1,0 +1,45 @@
+--- crates/ethercat-realtime/src/cycle/io.rs	2026-12-31 12:52:07.017758878 +0100
++++ crates/ethercat-realtime/src/cycle/io.rs	2026-12-31 13:23:09.884715601 +0100
+@@ -248,15 +248,6 @@
+         Ok(MoveRates { speed, acceleration })
+     }
+ 
+-    /// Forgets where an axis's last move ends that is no longer on its way there.
+-    pub fn drop_abandoned_ends(&mut self) {
+-        for target in &mut self.targets {
+-            if let Some(axis) = &mut target.axis {
+-                axis.drop_abandoned_end();
+-            }
+-        }
+-    }
+-
+     /// Follows every axis that was given a stop until it no longer moves. One that is to be
+     /// switched off then is, and also when it did not slow down for [`SLOWS_DOWN_WITHIN`]. An
+     /// axis whose driver does not take the disable yet is tried again in the next period.
+--- crates/ethercat-realtime/src/cycle/mod.rs	2026-12-31 12:52:07.017758878 +0100
++++ crates/ethercat-realtime/src/cycle/mod.rs	2026-12-31 13:23:09.885054024 +0100
+@@ -314,7 +314,6 @@
+             };
+             slot.device.decode(&slot.inputs, &mut io);
+         }
+-        core.drop_abandoned_ends();
+         core.split_axes();
+         // Commands applied in an earlier period went out in this exchange.
+         let port = &mut self.port;
+--- crates/ethercat-realtime/src/cycle/target.rs	2026-12-31 12:52:07.017758878 +0100
++++ crates/ethercat-realtime/src/cycle/target.rs	2026-12-31 13:23:03.048156798 +0100
+@@ -275,14 +275,6 @@
+         matches!(self.reading.state, AxisState::Moving | AxisState::Homing)
+     }
+ 
+-    /// Forgets where its last move ends once it is neither moving nor standing ready: homing,
+-    /// switched off or in a fault, it is no longer on its way there.
+-    pub fn drop_abandoned_end(&mut self) {
+-        if !matches!(self.reading.state, AxisState::Idle | AxisState::Moving) {
+-            self.drop_move_end();
+-        }
+-    }
+-
+     /// Forgets where its last move ends.
+     pub fn drop_move_end(&mut self) {
+         self.reading.target = None;

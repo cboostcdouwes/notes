@@ -152,7 +152,7 @@ impl Pages {
 async fn level(machine: &Machine, target: &str) -> bool {
     let read = machine.read(vec![target.to_owned()]).await.ok();
     let reading = read.and_then(|read| read.readings.into_iter().next()).and_then(|told| told.reading);
-    matches!(reading.and_then(|reading| reading.value).and_then(|value| value.is), Some(value::Is::Digital(true)))
+    matches!(reading.and_then(|reading| reading.value).and_then(|value| value.is), Some(value::Is::Boolean(true)))
 }
 
 /// Toggles `target` until its page is `gone`: for how long it has been silent by then.
@@ -176,7 +176,7 @@ async fn toggle(
             return;
         }
         level = !level;
-        let given = GivenCommand { target: target.clone(), value: Given::Digital(level) };
+        let given = GivenCommand { target: target.clone(), value: Given::Boolean(level) };
         let answered = machine.command(vec![given.message()]).await.ok();
         let applied = answered.is_some_and(|outcome| outcome.rejection.is_none());
         if last_applied != Some(applied) {

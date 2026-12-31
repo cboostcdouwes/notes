@@ -368,15 +368,15 @@ impl Device for El6224 {
                 };
                 match signal.kind {
                     SignalKind::Measurement if operating => io.set(target, *value),
-                    SignalKind::Measurement => io.set(target, Value::Number(None)),
-                    // A level and a number have no "none": out of operation they keep their
+                    SignalKind::Measurement => io.set(target, Value::Float(None)),
+                    // A level and an integer have no "none": out of operation they keep their
                     // last reading and go stale.
-                    SignalKind::DigitalIn | SignalKind::Number if operating => io.set(target, *value),
+                    SignalKind::DigitalIn | SignalKind::Integer if operating => io.set(target, *value),
                     SignalKind::DigitalOut if operating => io.touch(target),
-                    SignalKind::DigitalIn | SignalKind::Number | SignalKind::DigitalOut => {}
+                    SignalKind::DigitalIn | SignalKind::Integer | SignalKind::DigitalOut => {}
                     // Out of operation nothing is known of the reading: the port's own
                     // condition tells that.
-                    SignalKind::Condition if operating && *value == Value::Digital(true) => io.raise(target),
+                    SignalKind::Condition if operating && *value == Value::Boolean(true) => io.raise(target),
                     SignalKind::Condition => io.clear(target),
                 }
             }
@@ -388,7 +388,7 @@ impl Device for El6224 {
             let signals = port.signals.iter().zip(&port.wired).zip(&mut port.values);
             for ((signal, wired), held) in signals {
                 if *wired == Some(target) && signal.kind == SignalKind::DigitalOut {
-                    value.digital()?;
+                    value.boolean()?;
                     *held = value;
                     io.set(target, value);
                     return Ok(());

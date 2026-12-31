@@ -107,8 +107,9 @@ pub fn command(value: &Value) -> Option<String> {
         Some(Direction::Negative) => "negative",
     };
     Some(match value {
-        Value::Digital(level) => format!("digital {level}"),
-        Value::Number(Some(number)) => format!("number {number}"),
+        Value::Boolean(level) => format!("boolean {level}"),
+        Value::Integer(number) => format!("integer {number}"),
+        Value::Float(Some(number)) => format!("float {number:?}"),
         Value::AxisCommand(command) => match command {
             AxisCommand::Enable => "enable".into(),
             AxisCommand::Disable => "disable".into(),
@@ -124,7 +125,7 @@ pub fn command(value: &Value) -> Option<String> {
             AxisCommand::Resume => "resume".into(),
             AxisCommand::ResetFault => "reset-fault".into(),
         },
-        _ => return None,
+        Value::Float(None) | Value::Axis(_) => return None,
     })
 }
 
@@ -133,8 +134,9 @@ pub fn command_of(words: &[&str]) -> Option<Value> {
     let amount = |word: &str| word.parse().ok();
     let axis = |command| Some(Value::AxisCommand(command));
     match *words {
-        ["digital", level] => Some(Value::Digital(level.parse().ok()?)),
-        ["number", number] => Some(Value::Number(Some(amount(number)?))),
+        ["boolean", level] => Some(Value::Boolean(level.parse().ok()?)),
+        ["integer", number] => Some(Value::Integer(number.parse().ok()?)),
+        ["float", number] => Some(Value::Float(Some(amount(number)?))),
         ["enable"] => axis(AxisCommand::Enable),
         ["disable"] => axis(AxisCommand::Disable),
         ["home"] => axis(AxisCommand::Home),
@@ -221,12 +223,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_whole_number_a_driver_got_is_recorded_without_decimals_and_replayed_as_it_was() {
-        for number in [i32::MIN, -1, 0, i32::MAX] {
-            let recorded = command(&Value::whole(number)).unwrap();
-            assert_eq!(recorded, format!("number {number}"));
+    fn a_value_a_driver_got_is_replayed_as_it_was() {
+        let integers = [i64::MIN, -1, 0, i64::MAX].map(Value::Integer);
+        let floats = [-0.1, 0.0, 40.0, f64::MAX].map(|number| Value::Float(Some(number)));
+        for value in integers.into_iter().chain(floats).chain([true, false].map(Value::Boolean)) {
+            let recorded = command(&value).unwrap();
             let words: Vec<&str> = recorded.split(' ').collect();
-            assert_eq!(command_of(&words), Some(Value::whole(number)));
+            assert_eq!(command_of(&words), Some(value), "{recorded}");
         }
     }
 }

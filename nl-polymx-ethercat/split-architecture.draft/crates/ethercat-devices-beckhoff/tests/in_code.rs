@@ -37,14 +37,14 @@ fn a_machine_built_in_code_runs_the_green_lamp_from_the_pallet_input() {
 
     rig.sim.with_device::<SimTerminal, _>(INPUTS, |terminal| terminal.set_input(PALLET, true));
     rig.step();
-    assert_eq!(rig.reading("Green").value, Value::Digital(true));
+    assert_eq!(rig.reading("Green").value, Value::Boolean(true));
     assert!(!lamp_bit(&rig), "set in this period, exchanged in the next");
     rig.step();
     assert!(lamp_bit(&rig));
 
     rig.sim.with_device::<SimTerminal, _>(INPUTS, |terminal| terminal.set_input(PALLET, false));
     rig.steps(2);
-    assert_eq!(rig.reading("Green").value, Value::Digital(false));
+    assert_eq!(rig.reading("Green").value, Value::Boolean(false));
     assert!(!lamp_bit(&rig));
 }
 

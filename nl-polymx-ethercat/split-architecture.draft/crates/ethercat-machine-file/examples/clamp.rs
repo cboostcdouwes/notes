@@ -56,7 +56,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let channel = switch.config.get("channel").and_then(|channel| channel.as_integer());
     let channel = u8::try_from(channel.ok_or("Closed has no channel")?)?;
     sim.with_device::<SimTerminal, _>(switch.device, |terminal| terminal.set_input(channel, true));
-    port.commands.submit(Command { id: 1, target: close, value: Value::Digital(true) })?;
+    port.commands.submit(Command { id: 1, target: close, value: Value::Boolean(true) })?;
     let mut shown = 0;
     while shown < 5 {
         let Some(update) = port.updates.wait() else {

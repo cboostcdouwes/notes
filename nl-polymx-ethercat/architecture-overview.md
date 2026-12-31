@@ -109,7 +109,7 @@ commanded anything:
 - commands that wait for their exchange are refused, and so are new ones to a device, as `DevicesNotReached` with
   the cause. An axis still takes `Stop` and `Disable`;
 - function blocks go on, and what they set on an output stands until the ring is set up again. They and
-  clients can read the number `bus.control_loss`: 0 while the server is in control, otherwise the code of the cause.
+  clients can read the integer `bus.control_loss`: 0 while the server is in control, otherwise the code of the cause.
 
 **The ring is set up again by itself** where a device lost its supply, since such a device comes back without its
 address and settings. The server does what a start does, while the cycle goes on and clients stay connected. This
@@ -131,7 +131,7 @@ and a reading on its way up:
 
 ![](server-driver.svg)
 
-The example: a client closes a clamp (a digital output) and moves the sled (an axis).
+The example: a client closes a clamp (a boolean output) and moves the sled (an axis).
 
 **In the front end.** The client names the target. The front end resolved that name to a target number once,
 from the port's description. It builds a `Command { id, target, value }` and calls `submit`, which never
@@ -210,9 +210,9 @@ The rules that make it safe:
 - Loss is always visible. A full queue returns `Full`, a skipped period shows in the period number, and a
   dropped change is counted in `events_lost`. Outcomes are never dropped.
 - Targets are numbers. Names are resolved once against the description.
-- Values are a closed set (`Value`), and a target's kind fixes which it reports: a level, an axis or a
-  number. Whether a client can write the target stands beside the kind.
-- Some numbers are codes: an axis's fault, a safety block's state, the cause of a loss of control. The target's
+- Values are a closed set (`Value`), and a target's kind fixes which it reports: a boolean, an
+  integer (64 bits), a float or an axis. Whether a client can write the target stands beside the kind.
+- Some integers are codes: an axis's fault, a safety block's state, the cause of a loss of control. The target's
   description lists what they mean (`codes`). A client goes by the meaning of a cause and not by its number, since
   the numbers of the function blocks follow their order in the machine file.
 - The two full queues mean different things. A full command queue makes the front end wait a cycle. A full
@@ -224,8 +224,9 @@ the axis's commands. What holds for every drive is done in the realtime crate, s
 again: conversions, limits, an axis's features. A machine cannot add a kind of target
 without changing the port.
 
-**Changes.** A changed value is an event, except where the description marks the target as `measured`, such as an
-axis's position: that is read from the state, and only its coming and going is an event. One target can have several changes in one period, in order.
+**Changes.** A changed value is an event, except for a measurement: a float that no client writes, such as an
+axis's position. It is read from the state, and only its coming and going is an event. One target can have several
+changes in one period, in order.
 
 **Parts.** A target can be a part of another: the description states it (`part_of`), and its name is
 `<whole>.<part>`. An axis is the main case (section 7). Others are a sensor's further signals, such as
@@ -237,9 +238,10 @@ every machine, read and followed like any other (`bus_target` in `ethercat-port/
 long the function blocks, the exchange and the whole cycle took, and how late the cycle woke. Missed deadlines are
 also logged, at most once a second and never by the cycle thread.
 
-**Growing the port.** Most enums a front end reads are `#[non_exhaustive]`, and so is each of `Event`'s values: a
-new value or field does not stop a front end from compiling. `AxisCommand` is not, so the compiler names every
-driver that lacks a new command.
+**Growing the port.** A new value of an enum, such as a kind of target or a reason for a refusal, is a breaking
+release of the port: when a machine's repository moves to it, the compiler names every `match` that lacks the value,
+in drivers, front ends and the machine's own code. Running machines and gRPC clients notice nothing. Only `Event`
+and its two values are `#[non_exhaustive]`, so an event can get a field without that.
 
 ## 5. The front end
 
@@ -372,7 +374,7 @@ that passes the guards. A client switches a function block on through one, and t
 state through one. After a restart every virtual signal is back at its initial value. The server does not
 track who wrote one.
 
-**Conditions**, such as a device's fault, are read like a digital input that is true while the condition lasts.
+**Conditions**, such as a device's fault, are read like a boolean input that is true while the condition lasts.
 A driver reports them, and a function block can give a target one too.
 
 **An axis's travel is not a guard.** It is a limit the machine states on the axis, with the drive's own limit as
@@ -385,13 +387,15 @@ on something else, such as no travel past a position while the flipper is up.
 function to a signal, a `Conversion`. Function blocks and clients see the converted value under the signal's one
 name, so a guard and a client never disagree. Three come with the realtime crate, and a machine may write its own:
 
-- `Inverted`, for a level that is true when its wire is low.
+- `Inverted`, for a boolean that is true when its wire is low.
 - `Scale`, a fixed ratio, which can also turn the direction round. An axis takes only this one.
 - `Points`, a calibration: pairs of the device's number and the value it stands for, straight between two points.
 
 An axis behind a linkage is not a conversion but function blocks with virtual signals.
 
-**A conversion makes a device's number take decimals**; without one it takes whole numbers only and refuses 40.5.
+**A conversion makes a device's integer a float.** One that is only read is then a measurement, so its changes are
+no events; a count in which every change matters gets no conversion. Without one the target takes integers only and
+refuses every float, 40.0 too.
 What is set is rounded to the device's nearest step: a light bar set to 83.75 % reads back as 83.7495. A client
 therefore waits for its command's outcome and not for the same number. Torque is in percent of rated torque on
 every axis.
@@ -403,7 +407,7 @@ per-mille value from 35 to 100 is taken as a brightness without a sign.
 **Limits** (the limits in *The port*). There are two sources. The driver declares what its device fixes, and
 the machine states what its mechanics fix, in the signal's unit. The cycle checks both in one place. A value
 outside a limit is rejected, never lowered as 0.0.5 lowers a speed. An axis without stated travel has none,
-which suits a rotary table. A virtual signal that holds a number can have limits too.
+which suits a rotary table. A virtual signal that holds an integer or a float can have limits too.
 
 **An axis is the same on every drive** (*Axes*). Clients and function blocks do not know which drive is fitted,
 so a drive is exchanged for another by editing the machine file.
@@ -430,8 +434,8 @@ so a drive is exchanged for another by editing the machine file.
   move before it is rejected as busy.
 - **The machine states what depends on its mechanics**, once and in the axis's unit: travel, highest speed and
   acceleration, homing, position window. They are keys of the axis's signal in the machine file and reach the
-  driver in the drive's units. An axis's amounts have decimals, read and commanded; homing speeds and the position
-  window are whole numbers.
+  driver in the drive's units. An axis's amounts are floats, read and commanded; homing speeds and the position
+  window are integers.
 - **Homing methods have names** that are the same on every drive, and each driver knows its drive's number for
   them.
 - **The power stage waits for `Enable`**: after the start, a `Disable`, a fault or a loss of power.
@@ -562,4 +566,4 @@ something above. The sources stay the authority: where this guide and a source d
 right and this guide is out of date.
 
 Last checked against `server-architecture.md`, `server-architecture.unsettled.md` and `split-architecture.draft/`
-on 2026-12-30, after the call-in about codes and `bus.control_loss`. The draft's code was not read for it.
+on 2026-12-31, after the call-in about booleans, integers and floats. The draft's code was not read for it.

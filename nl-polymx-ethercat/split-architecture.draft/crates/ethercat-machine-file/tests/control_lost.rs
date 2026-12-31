@@ -12,8 +12,8 @@ use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError
 use proptest::prelude::*;
 use std::time::Duration;
 
-const ON: Value = Value::Digital(true);
-const OFF: Value = Value::Digital(false);
+const ON: Value = Value::Boolean(true);
+const OFF: Value = Value::Boolean(false);
 
 /// When the tests' machine loses control, and in how many of its periods of a millisecond.
 const LIMIT: Duration = Duration::from_millis(LIMIT_PERIODS as u64);
@@ -69,7 +69,7 @@ fn rejected(rig: &mut Rig, name: &str, value: Value) -> Reason {
 fn after_a_loss_of_control_every_sort_of_output_is_at_the_value_it_starts_with_until_its_next_command() {
     let mut rig = started(clamp_with_a_dimmer());
     let at_the_start = outputs(&rig);
-    let commanded = [("Lamp", ON), ("Light", Value::whole(5000)), ("Dimmer", Value::Number(Some(2.5)))];
+    let commanded = [("Lamp", ON), ("Light", Value::Integer(5000)), ("Dimmer", Value::Float(Some(2.5)))];
     let first = ["Lamp", "Light", "Dimmer"].map(|name| rig.reading(name).value);
     for (name, value) in commanded {
         applied(&mut rig, name, value);
@@ -101,7 +101,7 @@ fn a_disturbance_shorter_than_the_limit_changes_nothing() {
     rig.step();
     assert_eq!(rig.outcome(waits), Some(Outcome::Applied));
     assert_eq!(outputs(&rig).0[0] & lit.0[0], lit.0[0]);
-    assert_eq!(rig.changes(CONTROL_LOSS), [Value::whole(0)]);
+    assert_eq!(rig.changes(CONTROL_LOSS), [Value::Integer(0)]);
 }
 
 #[test]
@@ -192,32 +192,32 @@ fn while_control_is_lost_a_command_to_a_device_is_refused_and_a_virtual_signal_t
     let mut rig = started(config);
     rig.sim.set_failing(true);
     rig.steps(LIMIT_PERIODS);
-    for (output, value) in [("Lamp", ON), ("Lamp", OFF), ("Light", Value::whole(1))] {
+    for (output, value) in [("Lamp", ON), ("Lamp", OFF), ("Light", Value::Integer(1))] {
         assert_eq!(rejected(&mut rig, output, value), Reason::DevicesNotReached(NotReached::NoFrame), "{output}");
     }
-    applied(&mut rig, "Note", Value::whole(7));
-    assert_eq!(rig.reading("Note").value, Value::whole(7));
+    applied(&mut rig, "Note", Value::Integer(7));
+    assert_eq!(rig.reading("Note").value, Value::Integer(7));
 }
 
 #[test]
 fn the_period_in_which_control_is_found_lost_is_without_it_to_its_end_though_its_exchange_is_whole() {
     let mut config = clamp();
-    let control_loss = config.number_input(CONTROL_LOSS);
+    let control_loss = config.integer_input(CONTROL_LOSS);
     let without = config.virtual_signal("Without", 0).read_only();
     config.on_cycle("Counts", move |io| {
-        if io.read(control_loss) != Some(0.0) {
+        if io.read(control_loss) != Some(0) {
             io.set(without, io.read(without) + 1).unwrap();
         }
     });
     let mut rig = started(config);
-    let before = rig.reading("Without").value.counts().unwrap();
+    let before = rig.reading("Without").value.integer().unwrap();
     rig.stall(LIMIT);
     assert_eq!(rejected(&mut rig, "Lamp", ON), Reason::DevicesNotReached(NotReached::ServerLate));
     assert_eq!(rig.reading(EXCHANGE_FAILED).value, OFF);
     assert!(!rig.in_control());
-    assert_eq!(rig.reading("Without").value, Value::whole(before + 1));
+    assert_eq!(rig.reading("Without").value, Value::Integer(before + 1));
     applied(&mut rig, "Lamp", ON);
-    assert_eq!(rig.reading("Without").value, Value::whole(before + 1));
+    assert_eq!(rig.reading("Without").value, Value::Integer(before + 1));
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn from_the_start_the_machine_is_out_of_control_until_the_period_after_the_first
     assert!(!rig.in_control());
     rig.step();
     assert!(rig.in_control());
-    assert_eq!(rig.changes(CONTROL_LOSS), [Value::whole(0)]);
+    assert_eq!(rig.changes(CONTROL_LOSS), [Value::Integer(0)]);
 }
 
 #[test]
@@ -350,7 +350,7 @@ fn a_loss_of_control_while_a_function_asks_puts_the_outputs_at_their_start_value
 fn cause_told(rig: &Rig, value: Value) -> Option<String> {
     let machine = &rig.port.description;
     let target = &machine.targets[usize::from(machine.target(CONTROL_LOSS).unwrap())];
-    target.meaning_of(value.number().unwrap() as u32).map(str::to_owned)
+    target.meaning_of(u32::try_from(value.integer().unwrap()).unwrap()).map(str::to_owned)
 }
 
 /// The cause the last period tells.
@@ -420,7 +420,7 @@ fn a_cause_that_changes_while_control_is_lost_is_told() {
     rig.steps(2);
     rig.send("Guard.asks", OFF);
     rig.steps(2);
-    let control = Value::whole(0);
+    let control = Value::Integer(0);
     assert_eq!(rig.changes(CONTROL_LOSS), [control, asked_for, silent, asked_for, control]);
 }
 
@@ -542,7 +542,7 @@ proptest! {
         for happens in history {
             let periods = match happens {
                 Happens::Command(level) => {
-                    lamp.commands.push((rig.send("Lamp", Value::Digital(level)), level));
+                    lamp.commands.push((rig.send("Lamp", Value::Boolean(level)), level));
                     1
                 }
                 Happens::Silent(periods) => {

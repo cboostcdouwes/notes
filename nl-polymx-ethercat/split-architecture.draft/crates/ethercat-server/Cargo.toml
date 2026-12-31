@@ -20,6 +20,8 @@ ethercat-port.workspace = true
 ethercat-realtime.workspace = true
 ethercat-machine-file.workspace = true
 ethercat-frontend.workspace = true
+# `--record-in`.
+ethercat-bus-recorder = { path = "../ethercat-bus-recorder" }
 ethercat-grpc = { path = "../ethercat-grpc" }
 clap = { version = "4.6", features = ["derive"] }
 tracing.workspace = true

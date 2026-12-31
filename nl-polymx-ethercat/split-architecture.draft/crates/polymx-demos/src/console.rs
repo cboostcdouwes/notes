@@ -199,7 +199,7 @@ pub fn run(
     let mut last = None;
     let mut timing = Timing::default();
     let count = |state: &State, of: &str| match description.target(of) {
-        Some(target) => state.readings[usize::from(target)].value.counts().unwrap_or(0),
+        Some(target) => state.readings[usize::from(target)].value.integer().unwrap_or(0),
         None => 0,
     };
     // The state has the longest of the last second; this is the longest of the run.
@@ -208,7 +208,7 @@ pub fn run(
     while let Some(update) = updates.wait() {
         timing.cycle(update.state.period, update.state.at);
         if let Some(functions) = functions
-            && let Value::Number(Some(longest)) = update.state.readings[usize::from(functions)].value
+            && let Value::Float(Some(longest)) = update.state.readings[usize::from(functions)].value
         {
             functions_longest = functions_longest.max(longest);
         }
@@ -275,7 +275,7 @@ pub fn run(
                 }
                 if quit {
                     for (signal, level) in closing {
-                        let text = format!("{signal} {}", shown(Value::Digital(*level)));
+                        let text = format!("{signal} {}", shown(Value::Boolean(*level)));
                         match description.target(signal) {
                             Some(target) => sender.send(&text, target, *level),
                             None => println!("no signal {signal}"),
@@ -344,7 +344,7 @@ struct Sender {
 impl Sender {
     fn send(&mut self, text: &str, target: TargetId, level: bool) {
         self.next_id += 1;
-        let command = Command { id: self.next_id, target, value: Value::Digital(level) };
+        let command = Command { id: self.next_id, target, value: Value::Boolean(level) };
         match self.commands.submit(command) {
             Ok(()) => drop(self.sent.insert(self.next_id, text.to_owned())),
             Err(full) => println!("{text}: {full}"),
@@ -355,7 +355,7 @@ impl Sender {
 /// Whether the target is an input a terminal reads, which only the field wiring sets.
 fn wired_input(description: &Description, target: TargetId) -> bool {
     let target = &description.targets[usize::from(target)];
-    target.kind == TargetKind::Digital && !target.writable && target.origin == Origin::Wired
+    target.kind == TargetKind::Boolean && !target.writable && target.origin == Origin::Wired
 }
 
 fn set_field_input(sim: &SimHandle, position: u16, channel: u8, level: bool) {
@@ -433,8 +433,8 @@ fn read_bytes(bytes: &[u8]) -> String {
 
 fn shown(value: Value) -> String {
     match value {
-        Value::Digital(true) => "on".to_owned(),
-        Value::Digital(false) => "off".to_owned(),
+        Value::Boolean(true) => "on".to_owned(),
+        Value::Boolean(false) => "off".to_owned(),
         other => format!("{other:?}"),
     }
 }

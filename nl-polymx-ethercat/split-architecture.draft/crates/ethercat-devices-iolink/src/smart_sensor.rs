@@ -424,20 +424,20 @@ impl IoLinkSensor for ProfileSensor {
                 kind.read(octets, octets[kind.octets()] as i8, to_unit)
             });
             if let Some(sent) = sent {
-                set(Value::Number(match sent {
+                set(Value::Float(match sent {
                     Sent::Measured(measured) => Some(measured),
                     _ => None,
                 }));
             }
             for switch in 0..shape.switching {
-                set(Value::Digital(bit(process_data, shape.switch_bit(channel, switch))));
+                set(Value::Boolean(bit(process_data, shape.switch_bit(channel, switch))));
             }
             if self.uncertainty {
-                set(Value::Digital(bit(process_data, shape.option_bit(channel))));
+                set(Value::Boolean(bit(process_data, shape.option_bit(channel))));
             }
             if let Some(sent) = sent {
-                set(Value::Digital(sent == Sent::BelowRange));
-                set(Value::Digital(sent == Sent::AboveRange));
+                set(Value::Boolean(sent == Sent::BelowRange));
+                set(Value::Boolean(sent == Sent::AboveRange));
             }
         }
     }
@@ -448,7 +448,7 @@ impl IoLinkSensor for ProfileSensor {
             return;
         };
         for (control, value) in values.iter().skip(self.sent()).enumerate() {
-            if *value == Value::Digital(true) {
+            if *value == Value::Boolean(true) {
                 *flags |= 1 << control;
             }
         }

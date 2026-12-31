@@ -194,7 +194,7 @@ the other off, which no client of 0.0.5 has seen.
 **G7. The fault history. Left out of the first step**, on your "it could potintially be left out as the
 server debug log also has the information". `GetFaults` is refused with `UNIMPLEMENTED`, the code 0.0.5's
 own proto names for a call an older server lacks. The trial's log does not have the information yet: it
-prints missed deadlines (`ethercat-server/src/missed_deadlines.rs`) and warnings of the device mailbox, and
+prints missed deadlines (`ethercat-server/src/falling_behind.rs`) and warnings of the device mailbox, and
 no condition, where 0.0.5 logs a drive fault, a failed exchange and a lost power stage. "Proper logging will
 have to be added to the refactor": logging conditions is an open item of the refactor, not of this layer.
 0.0.5 logs through the `log` crate, the new server through `tracing`; both take `RUST_LOG`.

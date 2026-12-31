@@ -147,7 +147,10 @@ without its enum's prefix.
 - `GET /api/description`: the machine's description with, for every target, the whole it is
   folded under and its parts, and the page's views in their order.
 - `GET /api/readings`: server-sent events. One `Follow` call per page.
-- `POST /api/commands`: `{"commands":[{"target":"Lamp","value":{"digital":true}}]}`, answered at
+- A value is `{"boolean":true}`, `{"integer":"1200"}` or `{"float":40.5}`; an axis reads
+  `{"axis":"idle"}` and is given `{"axis_command":"enable"}`. An integer is text, since a page's
+  numbers are exact up to 2^53 only. An absent measurement reads `{"float":null}`.
+- `POST /api/commands`: `{"commands":[{"target":"Lamp","value":{"boolean":true}}]}`, answered at
   the group's outcome: `applied`, `rejected`, `not_given` or `failed`, with `by`, `reason` and `why`,
   which of a rejection is the server's own sentence.
 - `POST /api/stand_in`: `{"page":1,"target":"Heartbeat","every_ms":100}`; 0 stops.

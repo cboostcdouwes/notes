@@ -6,8 +6,9 @@ mod common;
 use common::{DECLARED, families, machine, on_simulated_devices, on_simulated_devices_at, serves};
 use ethercat_devices_beckhoff::SimTerminal;
 use ethercat_realtime::{Identity, SimDevice};
-use ethercat_server::{ExtraServices, RunError, SimulatedRing, run};
+use ethercat_server::{Arguments, ExtraServices, RunError, SimulatedRing, run};
 use std::net::TcpListener;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
@@ -58,8 +59,12 @@ impl SimDevice for Counted {
 
 #[cfg(unix)]
 #[test]
-fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error() {
+fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error_and_with_its_recording_written() {
     let exchanges = Arc::new(AtomicU64::new(0));
+    let recordings = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("recordings");
+    let _ = std::fs::remove_dir_all(&recordings);
+    std::fs::create_dir(&recordings).unwrap();
+    let record_in = Some(recordings.clone());
     // An address that is free now.
     let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let (ended, end) = mpsc::channel();
@@ -71,7 +76,7 @@ fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error() {
             Box::new(Counted { device: SimTerminal::new(DECLARED), exchanges: counted }),
         ];
         let config = file.config(&families());
-        let arguments = on_simulated_devices_at(&address.to_string());
+        let arguments = Arguments { record_in, ..on_simulated_devices_at(&address.to_string()) };
         let result = run(
             config,
             &file,
@@ -89,6 +94,9 @@ fn a_server_asked_to_end_stops_its_cycle_and_ends_without_an_error() {
     assert_eq!(end.recv_timeout(Duration::from_secs(20)), Ok(true));
     let at_the_end = exchanges.load(Ordering::Relaxed);
     assert!(at_the_end > 0);
+    let recording = std::fs::read_dir(&recordings).unwrap().next().unwrap().unwrap().path();
+    let recording = std::fs::read_to_string(recording).unwrap();
+    assert!(recording.lines().any(|line| line.contains(" 1 inputs ")), "{recording}");
     // Many periods later no exchange was added: the cycle is gone.
     std::thread::sleep(100 * machine().period);
     assert_eq!(exchanges.load(Ordering::Relaxed), at_the_end);

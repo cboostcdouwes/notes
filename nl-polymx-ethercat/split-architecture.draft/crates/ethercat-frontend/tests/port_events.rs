@@ -15,12 +15,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const ON: Value = Value::Digital(true);
-const OFF: Value = Value::Digital(false);
+const ON: Value = Value::Boolean(true);
+const OFF: Value = Value::Boolean(false);
 const INPUT: TargetId = 0;
 
 fn level(name: &str, writable: bool) -> TargetInfo {
-    TargetInfo { writable, origin: Origin::Wired, ..TargetInfo::new(name, TargetKind::Digital) }
+    TargetInfo { writable, origin: Origin::Wired, ..TargetInfo::new(name, TargetKind::Boolean) }
 }
 
 /// A machine of these levels, each reading off.

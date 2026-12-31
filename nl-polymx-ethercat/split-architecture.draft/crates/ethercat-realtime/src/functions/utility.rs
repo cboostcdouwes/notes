@@ -18,7 +18,7 @@ pub fn mutually_exclusive(config: &mut Config, name: &str, members: &[&str]) {
     let members: Vec<Output> = members.iter().map(|member| config.output(member)).collect();
     config.on_command(name, move |io, command| {
         let switches_member_on =
-            command.value == Value::Digital(true) && members.iter().any(|member| member.id() == command.target);
+            command.value == Value::Boolean(true) && members.iter().any(|member| member.id() == command.target);
         let another_is_on = members.iter().any(|member| member.id() != command.target && io.read(*member));
         if switches_member_on && another_is_on {
             return Err(Refusal("another member of this interlock is on"));
@@ -64,7 +64,7 @@ pub fn held_guard(config: &mut Config, name: &str, require: &[(&str, bool)], ref
     config.on_command(name, move |io, command| {
         let applied = io.read(guard);
         if command.target == guard.id() {
-            let apply = command.value == Value::Digital(true);
+            let apply = command.value == Value::Boolean(true);
             if apply == applied {
                 return Err(Refusal(if apply { "already applied" } else { "not applied" }));
             }
@@ -159,7 +159,7 @@ pub fn collision_protection(
         if io.read(bypass) {
             return Ok(());
         }
-        if command.target == lowers.id() && command.value == Value::Digital(true) {
+        if command.target == lowers.id() && command.value == Value::Boolean(true) {
             let Some(axis) = io.read(axis) else {
                 return Err(position_not_known);
             };
@@ -202,7 +202,7 @@ struct MoveProfileSignals {
     moved: Axis,
     /// The axis's [`axis_part::MOVE_SPEED`].
     move_speed: Output<f64>,
-    count: Output<i32>,
+    count: Output<i64>,
     at: [Output<f64>; MOVE_PROFILE_CHANGES],
     speed: [Output<f64>; MOVE_PROFILE_CHANGES],
     failed: Output,
@@ -254,7 +254,7 @@ pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
     config.limit(count, Quantity::Value, Limits::between(0, MOVE_PROFILE_CHANGES as f64));
     let signals = MoveProfileSignals {
         moved,
-        move_speed: config.number_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
+        move_speed: config.float_output(&format!("{axis}.{}", axis_part::MOVE_SPEED)),
         count,
         at,
         speed,
@@ -397,7 +397,7 @@ impl MoveProfileSignals {
                     if armed > 0 && moving {
                         return Err(under_way);
                     }
-                    if let Value::Number(Some(given)) = value {
+                    if let Value::Float(Some(given)) = value {
                         *written = Some(given);
                     }
                     return Ok(());
@@ -456,17 +456,16 @@ impl MoveProfileSignals {
     }
 }
 
-/// What an output is set to while the clients of a [`fallback`] block are quiet.
+/// What an output is set to while the clients of a [`fallback`] block are quiet. A value is for an
+/// output of its own kind.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FallbackTo {
     /// It keeps what it has. A client's command to it is still refused while the clients are
     /// quiet.
     Hold,
-    /// For a digital output.
-    Level(bool),
-    /// For an output that takes a number: a whole one where it takes no other, such as an analog
-    /// output's counts.
-    Number(f64),
+    Boolean(bool),
+    Integer(i64),
+    Float(f64),
 }
 
 /// What happens to outputs and axes when the clients that command them go quiet.
@@ -491,48 +490,42 @@ pub fn fallback(config: &mut Config, name: &str, quiet: Duration, outputs: &[(&s
     let quiet_periods = u32::try_from(quiet_periods).unwrap_or(u32::MAX).max(2);
 
     enum Held {
-        Level(Output, Option<bool>),
-        Number(Output<f64>, Option<f64>),
+        Level(Output, bool),
+        Integer(Output<i64>, i64),
+        Float(Output<f64>, f64),
     }
     let mut held = Vec::new();
     let mut supervised = Vec::new();
     for (output, to) in outputs {
-        let declared = config.targets.iter().find(|target| target.info.name == *output);
-        let written = declared.filter(|target| target.info.writable);
-        let takes = |number| written.is_some_and(|target| target.takes(&Value::Number(Some(number))));
-        match (written.map(|target| target.info.kind), *to) {
-            (Some(TargetKind::Digital), FallbackTo::Level(_) | FallbackTo::Hold) => {
-                let level = match to {
-                    FallbackTo::Level(level) => Some(*level),
-                    _ => None,
-                };
-                let output = config.output(output);
-                supervised.push(output.id());
-                held.push(Held::Level(output, level));
-            }
-            (Some(TargetKind::Number), FallbackTo::Number(number)) if !takes(number) => {
-                config.problem(format_args!(
-                    "{name}: {output} takes whole numbers only and cannot fall back to {number}"
-                ));
-            }
-            (Some(TargetKind::Number), FallbackTo::Number(_) | FallbackTo::Hold) => {
-                let number = match to {
-                    FallbackTo::Number(number) => Some(*number),
-                    _ => None,
-                };
-                let output = config.number_output(output);
-                supervised.push(output.id());
-                held.push(Held::Number(output, number));
-            }
-            (Some(kind), _) => {
-                config.problem(format_args!("{name}: {output} is a {} and cannot fall back to {to:?}", kind.name()))
-            }
-            (None, _) if declared.is_some() => {
+        let declared = config.targets().find(|target| target.name == *output);
+        let declared = declared.map(|target| (target.kind, target.writable));
+        // Of an output that is missing this is the problem the start reports.
+        let target = config.target(output);
+        match (declared, *to) {
+            (None, _) => continue,
+            (Some((_, false)), _) => {
                 config.problem(format_args!("{name}: {output} is read-only and has no fallback"));
+                continue;
             }
-            // The handle's own problem names the missing output.
-            (None, _) => drop(config.target(output)),
+            (Some((TargetKind::Boolean | TargetKind::Integer | TargetKind::Float, _)), FallbackTo::Hold) => {}
+            (Some((TargetKind::Boolean, _)), FallbackTo::Boolean(level)) => {
+                held.push(Held::Level(config.output(output), level));
+            }
+            (Some((TargetKind::Integer, _)), FallbackTo::Integer(number)) => {
+                held.push(Held::Integer(config.integer_output(output), number));
+            }
+            (Some((TargetKind::Float, _)), FallbackTo::Float(number)) => {
+                held.push(Held::Float(config.float_output(output), number));
+            }
+            (Some((kind, _)), _) => {
+                config.problem(format_args!(
+                    "{name}: {output} is of the kind {} and cannot fall back to {to:?}",
+                    kind.name()
+                ));
+                continue;
+            }
         }
+        supervised.push(target);
     }
     let axes: Vec<Axis> = axes.iter().map(|axis| config.axis(axis)).collect();
     supervised.extend(axes.iter().map(|axis| axis.id()));
@@ -543,7 +536,7 @@ pub fn fallback(config: &mut Config, name: &str, quiet: Duration, outputs: &[(&s
     config.on_command(name, move |io, command| {
         // A toggle revives at once, so that a command after it in the same group is taken.
         if command.target == heartbeat.id() {
-            if command.value != Value::Digital(io.read(heartbeat)) {
+            if command.value != Value::Boolean(io.read(heartbeat)) {
                 io.set(alive, true);
             }
             return Ok(());
@@ -564,10 +557,10 @@ pub fn fallback(config: &mut Config, name: &str, quiet: Duration, outputs: &[(&s
         if !is_alive {
             for output in &held {
                 match *output {
-                    Held::Level(output, Some(level)) => io.set(output, level),
+                    Held::Level(output, level) => io.set(output, level),
                     // An output keeps what it has where a number is outside its limits.
-                    Held::Number(output, Some(number)) => drop(io.set(output, number)),
-                    Held::Level(_, None) | Held::Number(_, None) => {}
+                    Held::Integer(output, number) => drop(io.set(output, number)),
+                    Held::Float(output, number) => drop(io.set(output, number)),
                 }
             }
             if was_alive {

@@ -82,7 +82,7 @@ async fn served() -> Served {
     tokio::spawn(ethercat_grpc::serve(clients.clone(), options, extra, listener, std::future::pending()));
     let connection = Endpoint::from_shared(format!("http://{address}")).unwrap().connect().await.unwrap();
     let served = Served { file, sim, clients, cycle: Some(cycle), connection };
-    until("the ring runs", || async { served.reads("SafetyActive") == Value::Digital(true) }).await;
+    until("the ring runs", || async { served.reads("SafetyActive") == Value::Boolean(true) }).await;
     served
 }
 
@@ -283,7 +283,7 @@ async fn a_command_without_a_session_is_refused_and_switches_nothing() {
     let served = served().await;
     let request = io::SetOutputRequest { output: io::Output::Green.into(), state: true };
     assert_eq!(code(served.io().set_output(request).await), Code::FailedPrecondition);
-    assert_eq!(served.reads("Green"), Value::Digital(false));
+    assert_eq!(served.reads("Green"), Value::Boolean(false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -293,7 +293,7 @@ async fn a_command_from_a_client_of_another_version_is_refused() {
     let mut request = session.request(io::SetOutputRequest { output: io::Output::Green.into(), state: true });
     request.metadata_mut().insert("x-api-semver", "0.0.4".parse().unwrap());
     assert_eq!(code(served.io().set_output(request).await), Code::FailedPrecondition);
-    assert_eq!(served.reads("Green"), Value::Digital(false));
+    assert_eq!(served.reads("Green"), Value::Boolean(false));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -318,7 +318,7 @@ async fn a_client_that_goes_quiet_loses_its_session_and_its_outputs_stay_as_they
     let heartbeat = session.request(bus::HeartbeatRequest::default());
     assert_eq!(code(served.bus().heartbeat(heartbeat).await), Code::FailedPrecondition);
     assert_eq!(code(served.switch(&session, io::Output::SledVacuum, false).await), Code::FailedPrecondition);
-    assert_eq!(served.reads("SledVacuum"), Value::Digital(true));
+    assert_eq!(served.reads("SledVacuum"), Value::Boolean(true));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -345,7 +345,7 @@ async fn a_released_session_tells_what_it_owned_and_leaves_it_as_it_is() {
     served.switch(&session, io::Output::BarcodeLaser, true).await.unwrap();
     let released = served.bus().release(session.request(bus::Empty {})).await.unwrap().into_inner().released;
     assert_eq!(released.len(), 1);
-    assert_eq!(served.reads("BarcodeLaser"), Value::Digital(true));
+    assert_eq!(served.reads("BarcodeLaser"), Value::Boolean(true));
     assert!(served.bus().get_sessions(bus::Empty {}).await.unwrap().into_inner().sessions.is_empty());
     // As a client does that did not see the first answer.
     assert!(served.bus().close(session.request(bus::Empty {})).await.unwrap().into_inner().released.is_empty());
@@ -356,7 +356,7 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     let served = served().await;
     let (owner, idle) = (Session::quiet(&served).await, Session::quiet(&served).await);
     served.switch(&owner, io::Output::SledVacuum, true).await.unwrap();
-    let in_control = || served.reads(bus_target::CONTROL_LOSS) == Value::whole(0);
+    let in_control = || served.reads(bus_target::CONTROL_LOSS) == Value::Integer(0);
     let sessions = || async { served.bus().get_sessions(bus::Empty {}).await.unwrap().into_inner().sessions.len() };
     served.sim.set_failing(true);
     until("control is lost", || async { !in_control() }).await;
@@ -370,7 +370,7 @@ async fn every_session_ends_when_control_is_lost_and_a_new_one_commands_once_it_
     assert_eq!(code(served.switch(&new, io::Output::SledVacuum, true).await), Code::FailedPrecondition);
     served.sim.set_failing(false);
     until("control is back", || async { in_control() }).await;
-    assert_eq!(served.reads("SledVacuum"), Value::Digital(false));
+    assert_eq!(served.reads("SledVacuum"), Value::Boolean(false));
     let on = served.switch(&new, io::Output::SledVacuum, true).await.unwrap();
     assert!(owned(&on).contains(&served.place("SledVacuum")));
 }
@@ -454,7 +454,7 @@ async fn every_number_of_the_interface_is_a_signal_of_the_machine() {
         served.switch(&session, output, true).await.unwrap();
         let read = served.io().get_output(io::GetOutputRequest { output: outputs }).await.unwrap().into_inner();
         assert!(read.state, "{output:?}");
-        assert_eq!(served.reads(output.as_str_name()), Value::Digital(true), "{output:?}");
+        assert_eq!(served.reads(output.as_str_name()), Value::Boolean(true), "{output:?}");
         outputs += 1;
     }
     assert!(inputs > 0 && outputs > 0);
@@ -467,7 +467,7 @@ async fn every_number_of_the_interface_is_a_signal_of_the_machine() {
 async fn switching_an_interlocked_output_on_switches_its_partner_off_and_off_moves_no_other() {
     let served = served().await;
     let session = Session::kept(&served).await;
-    let on = |output: &str| served.reads(output) == Value::Digital(true);
+    let on = |output: &str| served.reads(output) == Value::Boolean(true);
     for interlock in served.file.functions.iter().filter(|block| block.block_type == "mutually_exclusive") {
         let members = interlock.keys["members"].as_array().unwrap();
         let [first, second] = [0, 1].map(|member| members[member].as_str().unwrap());
@@ -741,7 +741,7 @@ async fn the_lift_is_homed_from_off_and_moved_with_the_files_offset_which_no_cli
     served.lift_is(light_lift::State::Idle).await;
     assert_eq!(served.lift_state().await.position_um, Some(3000));
     let second = format!("{}.{}", LIGHTS[1], axis_part::POSITION);
-    assert_eq!(served.reads(&second), Value::Number(Some((3000 + offset) as f64)));
+    assert_eq!(served.reads(&second), Value::Float(Some((3000 + offset) as f64)));
 
     served.lift().disable(session.request(light_lift::Empty {})).await.unwrap();
     served.lift_is(light_lift::State::Disabled).await;
@@ -898,14 +898,14 @@ async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_we
     let mut followed = served.safety().watch_stops(safety::Empty {}).await.unwrap().into_inner();
     assert_eq!(followed.message().await.unwrap().unwrap(), safety::StopRecord::default());
     set(true, true, safety::State::Run, 0);
-    until("the door is closed", || async { served.reads(closed) == Value::Digital(true) }).await;
+    until("the door is closed", || async { served.reads(closed) == Value::Boolean(true) }).await;
 
     for (sequence, is_closed) in [(1, false), (2, true)] {
         set(false, is_closed, safety::State::Safe, 0x0102);
         let record = followed.message().await.unwrap().unwrap();
         // What happens after the stop is not in its record.
         set(true, !is_closed, safety::State::Run, 0);
-        until("it runs again", || async { served.reads(trigger) == Value::Digital(true) }).await;
+        until("it runs again", || async { served.reads(trigger) == Value::Boolean(true) }).await;
         let read = served.safety().get_stop(safety::Empty {}).await.unwrap().into_inner();
         for record in [record, read] {
             assert_eq!(record.sequence, sequence);

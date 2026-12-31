@@ -30,8 +30,8 @@ fn in_a_stream(target: &TargetInfo, value: Value) -> bool {
 /// A command's value as its call's line tells it.
 fn told(value: Value) -> String {
     match value {
-        // As it was written: a count has no decimals.
-        Value::Number(Some(number)) => format!("Number({number})"),
+        // What is written is never absent.
+        Value::Float(Some(number)) => format!("Float({number:?})"),
         other => format!("{other:?}"),
     }
 }

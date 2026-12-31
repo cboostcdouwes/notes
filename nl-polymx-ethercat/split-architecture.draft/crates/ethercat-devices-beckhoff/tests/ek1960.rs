@@ -106,11 +106,11 @@ fn block_at_stop(rig: &Rig, name: &str) -> (Value, Value) {
 }
 
 fn status(state: u8, diag: u16) -> (Value, Value) {
-    (Value::whole(state.into()), Value::whole(diag.into()))
+    (Value::Integer(state.into()), Value::Integer(diag.into()))
 }
 
 fn digital(rig: &Rig, name: &str) -> bool {
-    rig.reading(name).value == Value::Digital(true)
+    rig.reading(name).value == Value::Boolean(true)
 }
 
 fn period(rig: &Rig) -> u64 {
@@ -142,7 +142,7 @@ fn inputs_and_outputs_at_an_unaligned_bit_offset_read_and_write_their_own_bits()
     assert!(!digital(&rig, "SafetyDoorLocked"));
     assert_eq!(block(&rig, "FB_EStop_S11"), status(SAFE, 0x0101));
 
-    assert_eq!(rig.command("SafetyAck", Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command("SafetyAck", Value::Boolean(true)), Some(Outcome::Applied));
     // Channel 7 behind 3 bits of padding: bit 10 of the output image, nothing else.
     assert_eq!(rig.sim.outputs(EK1960), [0x00, 0x04]);
     assert!(ek1960(&rig, |sim| sim.output(ACK)));
@@ -374,7 +374,7 @@ fn a_falling_trigger_latches_the_inputs_as_the_machine_reads_them_until_the_next
 
     ek1960(&rig, |sim| sim.set_input(LOCK_FAULT, true));
     trip(&mut rig, (SAFE, 0));
-    let at_the_stop = [false, true, true].map(Value::Digital);
+    let at_the_stop = [false, true, true].map(Value::Boolean);
     assert_eq!(latched(&rig), at_the_stop);
     assert_eq!(rig.reading("SafetyDoorLocked.at_stop").fresh_at, Some(period(&rig)));
 
@@ -472,7 +472,7 @@ fn the_trigger_is_read_from_its_own_channel() {
 #[test]
 fn an_output_command_is_carried_by_the_next_exchange() {
     let mut rig = running();
-    let id = rig.send("SafetyAck", Value::Digital(true));
+    let id = rig.send("SafetyAck", Value::Boolean(true));
     rig.step();
     assert_eq!(rig.outcome(id), None);
     assert!(!ek1960(&rig, |sim| sim.output(ACK)));
@@ -486,9 +486,9 @@ fn an_output_command_is_carried_by_the_next_exchange() {
 fn an_output_switched_off_goes_off_and_leaves_the_other_outputs_on() {
     let mut rig = running();
     for output in ["SafetyReset", "SafetyAck"] {
-        assert_eq!(rig.command(output, Value::Digital(true)), Some(Outcome::Applied));
+        assert_eq!(rig.command(output, Value::Boolean(true)), Some(Outcome::Applied));
     }
-    assert_eq!(rig.command("SafetyAck", Value::Digital(false)), Some(Outcome::Applied));
+    assert_eq!(rig.command("SafetyAck", Value::Boolean(false)), Some(Outcome::Applied));
     assert_eq!([RESET, ACK].map(|channel| ek1960(&rig, |sim| sim.output(channel))), [true, false]);
 }
 
@@ -504,14 +504,14 @@ fn another_device_in_its_place_is_a_mismatch_of_the_ring() {
 fn a_command_to_an_input_or_a_block_is_refused_as_read_only() {
     let mut rig = running();
     for name in ["SafetyActive", "SafetyActive.at_stop", "FB_EStop_S11", "FB_EStop_S11.at_stop"] {
-        assert_eq!(rig.command(name, Value::Digital(true)), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
+        assert_eq!(rig.command(name, Value::Boolean(true)), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
     }
 }
 
 #[test]
 fn a_command_of_another_value_kind_is_refused() {
     let mut rig = running();
-    assert_eq!(rig.command("SafetyAck", Value::whole(1)), Some(Outcome::Rejected(Reason::WrongValueKind)));
+    assert_eq!(rig.command("SafetyAck", Value::Integer(1)), Some(Outcome::Rejected(Reason::WrongValueKind)));
 }
 
 // -- function blocks --
@@ -519,15 +519,15 @@ fn a_command_of_another_value_kind_is_refused() {
 #[test]
 fn a_function_sets_a_terminal_output_off_in_the_period_an_ek1960_input_reads_low() {
     let mut rig = running();
-    assert_eq!(rig.command("Lamp", Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command("Lamp", Value::Boolean(true)), Some(Outcome::Applied));
     assert_eq!(rig.sim.outputs(LAMPS), [0x01]);
 
     ek1960(&rig, |sim| sim.set_input(TRIGGER, false));
     rig.step();
-    assert_eq!(rig.reading("Lamp").value, Value::Digital(false));
+    assert_eq!(rig.reading("Lamp").value, Value::Boolean(false));
     rig.step();
     assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
-    assert_eq!(rig.command("Lamp", Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command("Lamp", Value::Boolean(true)), Some(Outcome::Applied));
     rig.step();
     assert_eq!(rig.sim.outputs(LAMPS), [0x00]);
 }
@@ -541,7 +541,7 @@ fn periods_with_a_stop_latch_commands_and_a_bus_failure_dont_allocate() {
     for period in 0..300_u32 {
         match period {
             50 => {
-                rig.send("SafetyAck", Value::Digital(true));
+                rig.send("SafetyAck", Value::Boolean(true));
             }
             100 => ek1960(&rig, |sim| {
                 sim.set_block(LIGHT_CURTAIN, SAFE, 1);

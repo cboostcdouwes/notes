@@ -12,14 +12,14 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// A signal function blocks and clients only read: a level (`bool`) or a number (`f64`). A
-/// device's input, a fault, a measured distance, the bus's `exchange_failed`.
+/// A signal function blocks and clients only read: a level (`bool`), an integer (`i64`) or a
+/// float (`f64`), as they see it: a device's count with a conversion is a float. A device's
+/// input, a fault, a measured distance, the bus's `exchange_failed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Input<T: SignalValue = bool>(pub(crate) TargetId, pub(crate) PhantomData<T>);
 
 /// A signal function blocks set, of the same types as an [`Input`]: a device's output, a
-/// setting of an axis, or a virtual signal, also one a client only reads. A virtual signal can
-/// be a whole number (`i32`) as well.
+/// setting of an axis, or a virtual signal, also one a client only reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Output<T: SignalValue = bool>(pub(crate) TargetId, pub(crate) PhantomData<T>);
 
@@ -70,18 +70,15 @@ impl From<Limits> for StatedLimits {
 mod only_these {
     pub trait Value {}
     impl Value for bool {}
-    impl Value for i32 {}
+    impl Value for i64 {}
     impl Value for f64 {}
 }
 
-/// What a signal can hold: a level (`bool`), a number (`f64`), or a whole number (`i32`), which a
-/// function block makes a virtual signal of.
+/// What a signal can hold: a level (`bool`), an integer (`i64`) or a float (`f64`).
 pub trait SignalValue: only_these::Value + Copy {
     /// What setting an [`Output`] returns: nothing for a level, which every signal takes, and
     /// for a number whether it was taken.
     type Done;
-    #[doc(hidden)]
-    const IS_WHOLE: bool = false;
     #[doc(hidden)]
     fn value(self) -> Value;
     /// `None` for a value of another type, and for a measurement that is absent.
@@ -94,24 +91,23 @@ pub trait SignalValue: only_these::Value + Copy {
 impl SignalValue for bool {
     type Done = ();
     fn value(self) -> Value {
-        Value::Digital(self)
+        Value::Boolean(self)
     }
     fn of(value: Value) -> Option<bool> {
-        value.digital().ok()
+        value.boolean().ok()
     }
     fn done(taken: Result<(), Reason>) {
         taken.expect("a signal takes either level in every state");
     }
 }
 
-impl SignalValue for i32 {
+impl SignalValue for i64 {
     type Done = Result<(), Reason>;
-    const IS_WHOLE: bool = true;
     fn value(self) -> Value {
-        Value::whole(self)
+        Value::Integer(self)
     }
-    fn of(value: Value) -> Option<i32> {
-        value.counts().ok()
+    fn of(value: Value) -> Option<i64> {
+        value.integer().ok()
     }
     fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
         taken
@@ -121,23 +117,25 @@ impl SignalValue for i32 {
 impl SignalValue for f64 {
     type Done = Result<(), Reason>;
     fn value(self) -> Value {
-        Value::Number(Some(self))
+        Value::Float(Some(self))
     }
     fn of(value: Value) -> Option<f64> {
-        value.number().ok()
+        value.float().ok()
     }
     fn done(taken: Result<(), Reason>) -> Result<(), Reason> {
         taken
     }
 }
 
-/// A handle of a signal whose quantities a machine can state limits for: what is commanded.
+/// A handle of a signal whose quantities a machine can state limits for: what is commanded. The
+/// [`TargetId`] is for code that does not know which type the signal ends up with, such as what
+/// reads a machine file.
 pub trait Limited: sealed::Handle + Copy {
     #[doc(hidden)]
     fn target(self) -> TargetId;
 }
 
-impl Limited for Output<i32> {
+impl Limited for Output<i64> {
     fn target(self) -> TargetId {
         self.0
     }
@@ -146,6 +144,12 @@ impl Limited for Output<i32> {
 impl Limited for Output<f64> {
     fn target(self) -> TargetId {
         self.0
+    }
+}
+
+impl Limited for TargetId {
+    fn target(self) -> TargetId {
+        self
     }
 }
 
@@ -195,7 +199,7 @@ impl Core {
     pub fn note_who_answers(&mut self, answering: impl IntoIterator<Item = bool>) {
         for (slot, answers) in self.devices.iter().zip(answering) {
             let condition = &mut self.targets[usize::from(slot.not_answering)];
-            condition.reading.value = Value::Digital(!answers);
+            condition.reading.value = Value::Boolean(!answers);
         }
     }
 
@@ -205,13 +209,13 @@ impl Core {
             return true;
         };
         let condition = self.devices[slot].not_answering;
-        self.targets[usize::from(condition)].reading.value == Value::Digital(false)
+        self.targets[usize::from(condition)].reading.value == Value::Boolean(false)
     }
 
     /// Has the cycle's own target for it tell what keeps the server from controlling the machine.
     pub fn tell_control_loss(&mut self) {
         let code = self.not_reached.map_or(0, code_of);
-        self.targets[CONTROL_LOSS].reading.value = Value::Number(Some(code.into()));
+        self.targets[CONTROL_LOSS].reading.value = Value::Integer(code.into());
     }
 
     /// Makes every axis's parts of what the axis reads now.
@@ -236,7 +240,7 @@ impl Core {
         // A setting of 0 is none: the machine stated no highest value to start it from, and
         // nothing was written to it.
         let set = |setting: TargetId| {
-            let counts = self.targets[usize::from(setting)].reading.value.counts().ok()?;
+            let counts = self.targets[usize::from(setting)].reading.value.integer().ok()?;
             u32::try_from(counts).ok().filter(|set| *set > 0)
         };
         let speed = set(speed).ok_or(Reason::Axis(AxisRefusal::SpeedNotStated))?;
@@ -479,6 +483,7 @@ pub trait Set: sealed::Handle + Copy {
 impl<T: SignalValue> sealed::Handle for Input<T> {}
 impl<T: SignalValue> sealed::Handle for Output<T> {}
 impl sealed::Handle for Axis {}
+impl sealed::Handle for TargetId {}
 
 impl<T: SignalValue> Read for Input<T> {
     /// `None` while the value is not known: no exchange carried it in this period, or the
@@ -501,9 +506,8 @@ impl<T: SignalValue> Read for Output<T> {
 
 impl<T: SignalValue> Set for Output<T> {
     type Value = T;
-    /// The cycle refuses a number that is not finite, one outside the signal's limits, and one
-    /// with decimals where the signal takes whole numbers only, as a device's counts; the device
-    /// refuses one it cannot carry.
+    /// The cycle refuses a float that is not finite and a number outside the signal's limits; the
+    /// device refuses one it cannot carry.
     type Done = T::Done;
     fn set(self, io: &Io, value: T) -> T::Done {
         T::done(io.write(self.0, value.value()))

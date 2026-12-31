@@ -114,7 +114,7 @@ impl FrontTarget for LiftHeight {
     fn info(&self, _: &Description) -> TargetInfo {
         TargetInfo {
             part_of: Some(self.lift),
-            ..TargetInfo::new(format!("Lift.{}", axis_part::POSITION), TargetKind::Number)
+            ..TargetInfo::new(format!("Lift.{}", axis_part::POSITION), TargetKind::Float)
         }
     }
 
@@ -308,7 +308,7 @@ async fn an_abstractions_part_is_described_as_its_part_and_reads_from_the_machin
     assert_eq!(operator.lifts(move_to(20_000)).await, Outcome::Applied);
     operator.shows(&[AxisState::Moving, AxisState::Idle]).await;
     let read = clients.readings(&[height]).1[0].expect("the lift's height is a target");
-    assert_eq!(read.value, Value::Number(Some(20_000.0)));
+    assert_eq!(read.value, Value::Float(Some(20_000.0)));
     stop(cycle);
 }
 
@@ -384,7 +384,7 @@ async fn a_position_that_moves_is_told_at_the_rate_asked_and_not_while_it_stands
     pump_reads(&clients, 4 * u64::from(apart));
     stop(cycle);
     let position = |told: &Told| match told.reading.value {
-        Value::Number(Some(at)) => (at, told.period),
+        Value::Float(Some(at)) => (at, told.period),
         other => panic!("the light's position reads {other:?}"),
     };
     let told: Vec<(f64, u64)> = rest(&mut positions).await.iter().map(position).collect();
@@ -400,7 +400,7 @@ struct Broken;
 
 impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
-        TargetInfo::new("Broken", TargetKind::Digital)
+        TargetInfo::new("Broken", TargetKind::Boolean)
     }
 
     fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {

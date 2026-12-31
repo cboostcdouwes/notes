@@ -2,7 +2,7 @@
 //! written beside the cycle, by a task that follows `bus.control_loss` as any client does: the
 //! cycle thread itself logs nothing.
 
-use crate::missed_deadlines::LOOKED_AT_EVERY;
+use crate::falling_behind::LOOKED_AT_EVERY;
 use ethercat_frontend::{Clients, LogAllowance, fault_code};
 use ethercat_port::{TargetId, Value, bus_target};
 use std::time::{Duration, Instant};
@@ -87,7 +87,7 @@ fn not_answering(clients: &Clients) -> Vec<&str> {
     let raised = devices
         .into_iter()
         .zip(readings)
-        .filter(|(_, reading)| reading.is_some_and(|reading| reading.value == Value::Digital(true)));
+        .filter(|(_, reading)| reading.is_some_and(|reading| reading.value == Value::Boolean(true)));
     raised.map(|(device, _)| device).collect()
 }
 
@@ -124,12 +124,12 @@ mod tests {
     use std::sync::Arc;
     use tracing::Level;
 
-    const HELD: Value = Value::whole(0);
+    const HELD: Value = Value::Integer(0);
     const MISSING: (u32, &str) = (4, "a device is missing");
     const ASKED: (u32, &str) = (8, "Heartbeat: it asks for the start state");
 
     fn lost_for((code, _): (u32, &str)) -> Value {
-        Value::Number(Some(code.into()))
+        Value::Integer(code.into())
     }
 
     /// The front end over a machine of which one device answers and two do not, and the end its
@@ -137,10 +137,10 @@ mod tests {
     fn machine() -> (Clients, CycleEnd) {
         let device = |name: &str, position| TargetInfo {
             device: Some(position),
-            ..TargetInfo::new(format!("{name}.{}", device_condition::NOT_ANSWERING), TargetKind::Digital)
+            ..TargetInfo::new(format!("{name}.{}", device_condition::NOT_ANSWERING), TargetKind::Boolean)
         };
         let codes = [MISSING, ASKED].map(|(code, cause)| (code, cause.to_owned())).into();
-        let control = TargetInfo { codes, ..TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Number) };
+        let control = TargetInfo { codes, ..TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Integer) };
         let description = Description {
             machine: String::new(),
             simulated: true,
@@ -152,7 +152,7 @@ mod tests {
             functions: Vec::new(),
             ring_mismatches: Vec::new(),
         };
-        let first = [Value::Digital(false), Value::Digital(true), Value::Digital(true), lost_for(MISSING)];
+        let first = [Value::Boolean(false), Value::Boolean(true), Value::Boolean(true), lost_for(MISSING)];
         let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
         let initial = State { period: 0, at: Instant::now(), readings: readings.into() };
         let (port, cycle, _mailbox) = ethercat_port::port(Arc::new(description), initial, Capacities::default());

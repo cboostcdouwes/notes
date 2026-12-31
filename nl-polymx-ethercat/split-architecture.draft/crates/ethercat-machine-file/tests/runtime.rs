@@ -38,7 +38,7 @@ fn started_with_the_lamp_on() -> (ethercat_port::Port, CycleThread, SimHandle) {
     let (mut port, cycle, sim) = started();
     wait_until_in_control(&sim);
     let target = port.description.target("Lamp").unwrap();
-    port.commands.submit(Command { id: 1, target, value: Value::Digital(true) }).unwrap();
+    port.commands.submit(Command { id: 1, target, value: Value::Boolean(true) }).unwrap();
     let until = Instant::now() + Duration::from_secs(2);
     while sim.outputs(EL2008) == [0] {
         assert!(Instant::now() < until, "the lamp never came on");
@@ -216,7 +216,7 @@ fn a_set_up_of_the_ring_doesnt_delay_a_period() {
     assert_eq!(sim.set_ups(), set_ups, "the set-up was over");
     let control_loss = usize::from(port.description.target(CONTROL_LOSS).unwrap());
     let until = Instant::now() + Duration::from_secs(5);
-    while port.updates.wait().unwrap().state.readings[control_loss].value != Value::whole(0) {
+    while port.updates.wait().unwrap().state.readings[control_loss].value != Value::Integer(0) {
         assert!(Instant::now() < until, "not in control again");
     }
     assert_eq!(sim.set_ups(), set_ups + 1);

@@ -154,7 +154,7 @@ impl ReadDevices {
             let measures = machine
                 .targets
                 .iter()
-                .any(|target| target.device == Some(position) && target.measured && target.part_of.is_none());
+                .any(|target| target.device == Some(position) && target.is_measurement() && target.part_of.is_none());
             let capabilities = [
                 ("digital_input", used_as(SignalUse::Input)),
                 ("digital_output", used_as(SignalUse::Output)),

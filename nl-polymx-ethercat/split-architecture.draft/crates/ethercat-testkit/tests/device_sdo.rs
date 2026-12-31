@@ -24,11 +24,11 @@ const MISSING: u16 = 0x2001;
 const LONG: u16 = 0x2002;
 
 /// What the device shows of a transfer that failed.
-const TOO_LONG: i32 = -1;
-const BUS: i32 = -2;
+const TOO_LONG: i64 = -1;
+const BUS: i64 = -2;
 
 /// What `Read` and `Write` start with: the device asks for nothing at it.
-const NOTHING: Value = Value::whole(-1);
+const NOTHING: Value = Value::Integer(-1);
 
 /// A device that asks for a transfer when it is told to, and shows the answer on its readings.
 #[derive(Clone)]
@@ -58,10 +58,10 @@ impl Factory for Asker {
         let written_and_first = [
             (true, NOTHING),
             (true, NOTHING),
-            (true, Value::Digital(false)),
-            (false, Value::whole(0)),
-            (false, Value::whole(0)),
-            (false, Value::Digital(false)),
+            (true, Value::Boolean(false)),
+            (false, Value::Integer(0)),
+            (false, Value::Integer(0)),
+            (false, Value::Boolean(false)),
         ];
         for (entry, (written, initial)) in binder.entries().into_iter().zip(written_and_first) {
             match written {
@@ -86,12 +86,12 @@ impl Device for Asker {
     /// `Read` reads the object that many indexes after `STORED`, `Write` writes its value to
     /// `STORED`, `Flood` writes one byte more than a transfer carries.
     fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
-        if [NOTHING, Value::Digital(false)].contains(&value) {
+        if [NOTHING, Value::Boolean(false)].contains(&value) {
             return Ok(());
         }
         match target {
-            READ => io.sdo_read(STORED + value.counts()? as u16, 0),
-            WRITE => io.sdo_write(STORED, 0, &(value.counts()? as i16).to_le_bytes()),
+            READ => io.sdo_read(STORED + value.integer()? as u16, 0),
+            WRITE => io.sdo_write(STORED, 0, &(value.integer()? as i16).to_le_bytes()),
             FLOOD => io.sdo_write(STORED, 0, &[0; SDO_BYTES + 1]),
             _ => return Err(Reason::ReadOnly),
         }
@@ -100,11 +100,11 @@ impl Device for Asker {
 
     fn sdo_done(&mut self, _: u16, _: u8, answer: Result<&[u8], SdoError>, io: &mut DeviceIo) {
         match answer {
-            Ok([low, high]) => io.set(VALUE, Value::whole(i16::from_le_bytes([*low, *high]).into())),
-            Ok(_) => io.set(WRITTEN, Value::Digital(true)),
-            Err(SdoError::Abort(code)) => io.set(ERROR, Value::whole(code as i32)),
-            Err(SdoError::TooLong) => io.set(ERROR, Value::whole(TOO_LONG)),
-            Err(SdoError::Bus) => io.set(ERROR, Value::whole(BUS)),
+            Ok([low, high]) => io.set(VALUE, Value::Integer(i16::from_le_bytes([*low, *high]).into())),
+            Ok(_) => io.set(WRITTEN, Value::Boolean(true)),
+            Err(SdoError::Abort(code)) => io.set(ERROR, Value::Integer(code.into())),
+            Err(SdoError::TooLong) => io.set(ERROR, Value::Integer(TOO_LONG)),
+            Err(SdoError::Bus) => io.set(ERROR, Value::Integer(BUS)),
         }
     }
 }
@@ -165,29 +165,29 @@ fn stored(rig: &Rig) -> i16 {
 #[test]
 fn a_device_reads_an_object_of_its_own_and_gets_the_answer_in_a_later_period() {
     let mut rig = started(1234);
-    rig.send("Read", Value::whole(0));
+    rig.send("Read", Value::Integer(0));
     rig.step();
-    assert_eq!(rig.reading("Value").value, Value::whole(0));
+    assert_eq!(rig.reading("Value").value, Value::Integer(0));
     let asked_in = rig.state.as_ref().unwrap().period;
     rig.step();
-    assert_eq!(rig.reading("Value").value, Value::whole(1234));
+    assert_eq!(rig.reading("Value").value, Value::Integer(1234));
     assert_eq!(rig.reading("Value").fresh_at, Some(asked_in + 1));
 }
 
 #[test]
 fn a_device_writes_an_object_of_its_own() {
     let mut rig = started(0);
-    rig.send("Write", Value::whole(77));
+    rig.send("Write", Value::Integer(77));
     rig.steps(2);
     assert_eq!(stored(&rig), 77);
-    assert_eq!(rig.reading("Written").value, Value::Digital(true));
+    assert_eq!(rig.reading("Written").value, Value::Boolean(true));
 }
 
 #[test]
 fn a_transfer_asked_for_before_the_last_ones_answer_is_not_taken() {
     let mut rig = started(5);
-    rig.send("Read", Value::whole(0));
-    let second = rig.send("Write", Value::whole(9));
+    rig.send("Read", Value::Integer(0));
+    let second = rig.send("Write", Value::Integer(9));
     rig.steps(2);
     assert_eq!(rig.outcome(second), Some(Outcome::Rejected(refused(SdoRefused::Pending))));
     assert_eq!(stored(&rig), 5);
@@ -196,9 +196,9 @@ fn a_transfer_asked_for_before_the_last_ones_answer_is_not_taken() {
 #[test]
 fn after_an_answer_the_device_can_ask_again() {
     let mut rig = started(5);
-    rig.send("Read", Value::whole(0));
+    rig.send("Read", Value::Integer(0));
     rig.steps(2);
-    assert_eq!(rig.command("Write", Value::whole(9)), Some(Outcome::Applied));
+    assert_eq!(rig.command("Write", Value::Integer(9)), Some(Outcome::Applied));
     rig.step();
     assert_eq!(stored(&rig), 9);
 }
@@ -206,33 +206,33 @@ fn after_an_answer_the_device_can_ask_again() {
 #[test]
 fn an_object_the_device_lacks_answers_with_its_abort_code() {
     let mut rig = started(0);
-    rig.send("Read", Value::whole((MISSING - STORED).into()));
+    rig.send("Read", Value::Integer((MISSING - STORED).into()));
     rig.steps(2);
-    assert_eq!(rig.reading("Error").value, Value::whole(ABORT_NO_OBJECT as i32));
+    assert_eq!(rig.reading("Error").value, Value::Integer(ABORT_NO_OBJECT.into()));
 }
 
 #[test]
 fn an_object_longer_than_a_transfer_carries_answers_as_too_long() {
     let mut rig = started(0);
-    rig.send("Read", Value::whole((LONG - STORED).into()));
+    rig.send("Read", Value::Integer((LONG - STORED).into()));
     rig.steps(2);
-    assert_eq!(rig.reading("Error").value, Value::whole(TOO_LONG));
+    assert_eq!(rig.reading("Error").value, Value::Integer(TOO_LONG));
 }
 
 #[test]
 fn more_bytes_than_a_transfer_carries_are_not_taken() {
     let mut rig = started(3);
-    assert_eq!(rig.command("Flood", Value::Digital(true)), Some(Outcome::Rejected(refused(SdoRefused::TooLong))));
-    assert_eq!(rig.command("Write", Value::whole(4)), Some(Outcome::Applied));
+    assert_eq!(rig.command("Flood", Value::Boolean(true)), Some(Outcome::Rejected(refused(SdoRefused::TooLong))));
+    assert_eq!(rig.command("Write", Value::Integer(4)), Some(Outcome::Applied));
 }
 
 #[test]
 fn a_device_that_asked_while_its_ring_could_not_be_set_up_again_can_ask_once_it_is() {
     let mut config = config();
-    let (control_loss, read) = (config.number_input(CONTROL_LOSS), config.number_output("Read"));
+    let (control_loss, read) = (config.integer_input(CONTROL_LOSS), config.integer_output("Read"));
     config.on_cycle("ReadsInTheOutage", move |io| {
-        if io.read(control_loss) != Some(0.0) {
-            let _ = io.set(read, 0.0);
+        if io.read(control_loss) != Some(0) {
+            let _ = io.set(read, 0);
         }
     });
     let mut rig = Rig::new(config, ring![SimAsker { stored: 1234 }]);
@@ -247,9 +247,9 @@ fn a_device_that_asked_while_its_ring_could_not_be_set_up_again_can_ask_once_it_
     rig.sim.fail_set_ups_at(None);
     rig.step_until("the ring is set up again", 3000, Rig::in_control);
     rig.sim.with_device::<SimAsker, _>(0, |device| device.stored = 77);
-    assert_eq!(rig.command("Read", Value::whole(0)), Some(Outcome::Applied));
+    assert_eq!(rig.command("Read", Value::Integer(0)), Some(Outcome::Applied));
     rig.step();
-    assert_eq!(rig.reading("Value").value, Value::whole(77));
+    assert_eq!(rig.reading("Value").value, Value::Integer(77));
 }
 
 #[test]
@@ -259,12 +259,12 @@ fn the_mailbox_thread_carries_out_a_devices_transfer_beside_the_running_cycle() 
     wait_until_in_control(&sim);
     let target = |name| port.description.target(name).unwrap();
     let (read, value) = (target("Read"), usize::from(target("Value")));
-    let command = ethercat_port::Command { id: 1, target: read, value: Value::whole(0) };
+    let command = ethercat_port::Command { id: 1, target: read, value: Value::Integer(0) };
     port.commands.submit(command).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         let update = port.updates.wait().expect("the cycle runs");
-        if update.state.readings[value].value == Value::whole(4321) {
+        if update.state.readings[value].value == Value::Integer(4321) {
             break;
         }
         assert!(Instant::now() < deadline, "no answer reached the device");
@@ -281,8 +281,8 @@ fn periods_with_transfers_and_their_answers_dont_allocate() {
     let mut allocations = 0;
     for period in 0..200 {
         match period % 4 {
-            0 => drop(rig.send("Read", Value::whole(period % 3))),
-            2 => drop(rig.send("Write", Value::whole(period))),
+            0 => drop(rig.send("Read", Value::Integer(period % 3))),
+            2 => drop(rig.send("Write", Value::Integer(period))),
             _ => {}
         }
         allocations += rig.step_counting_allocations();

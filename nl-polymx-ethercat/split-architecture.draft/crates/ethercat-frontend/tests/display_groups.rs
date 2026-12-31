@@ -19,7 +19,7 @@ const VALVE_FAULT_CODE: TargetId = 3;
 const ABSTRACTIONS: TargetId = 4;
 
 fn target(name: &str, part_of: Option<TargetId>) -> TargetInfo {
-    TargetInfo { origin: Origin::Wired, part_of, ..TargetInfo::new(name, TargetKind::Digital) }
+    TargetInfo { origin: Origin::Wired, part_of, ..TargetInfo::new(name, TargetKind::Boolean) }
 }
 
 /// An abstraction that is made of targets and shown in a group, where it states one.
@@ -58,7 +58,7 @@ fn clients_of(targets: Vec<TargetInfo>, abstractions: Vec<Station>) -> Clients {
 
 /// As [`clients_of`], for a machine that runs function blocks of these names.
 fn clients_with_blocks(targets: Vec<TargetInfo>, blocks: &[&str], abstractions: Vec<Station>) -> Clients {
-    let reading = Reading { value: Value::Digital(false), fresh_at: None };
+    let reading = Reading { value: Value::Boolean(false), fresh_at: None };
     let initial = State { period: 0, at: Instant::now(), readings: vec![reading; targets.len()].into() };
     let description = Description {
         machine: "valve and lamp".into(),

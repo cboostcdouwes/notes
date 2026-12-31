@@ -21,5 +21,5 @@ pub fn rig(file: &str, add: impl FnOnce(&mut Config)) -> Rig {
 }
 
 pub fn is_on(rig: &Rig, signal: &str) -> bool {
-    rig.reading(signal).value == Value::Digital(true)
+    rig.reading(signal).value == Value::Boolean(true)
 }

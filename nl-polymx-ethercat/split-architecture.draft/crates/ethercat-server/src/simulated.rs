@@ -1,9 +1,11 @@
 //! What `--sim` runs on: the machine's ring, simulated.
 
 use crate::RunError;
+use crate::running::start_on;
+use ethercat_bus_recorder::Recording;
 use ethercat_machine_file::{Families, Machine, NotSimulated};
 use ethercat_port::Port;
-use ethercat_realtime::{Config, CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle, start};
+use ethercat_realtime::{Config, CycleThread, RealtimeConfig, SimBus, SimDevice, SimHandle};
 
 /// The simulated devices a server runs on when its arguments ask for them in place of a ring.
 pub struct SimulatedRing<'a>(Source<'a>);
@@ -40,6 +42,7 @@ impl<'a> SimulatedRing<'a> {
         config: Config,
         file: &Machine,
         realtime: RealtimeConfig,
+        recording: Option<&Recording>,
     ) -> Result<(Port, CycleThread, Kept), RunError> {
         let devices = match self.0 {
             Source::TheFile(families) => {
@@ -51,7 +54,7 @@ impl<'a> SimulatedRing<'a> {
             Source::TheMachine(devices) => devices,
         };
         let (bus, ring) = SimBus::with_ring(devices, config.period());
-        let (port, cycle) = start(config, bus, realtime)?;
+        let (port, cycle) = start_on(bus, config, realtime, recording)?;
         Ok((port, cycle, ring))
     }
 }

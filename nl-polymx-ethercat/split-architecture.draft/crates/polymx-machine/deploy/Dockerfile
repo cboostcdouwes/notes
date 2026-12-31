@@ -10,7 +10,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     cargo build --locked --release ${JOBS:+--jobs $JOBS} -p polymx-machine -p ethercat-debug-panel --bins \
     && mkdir /out && cp target/release/polymx-server target/release/ethercat-debug-panel /out/ \
     && target/release/polymx-translate crates/polymx-machine/config-0.0.5 > /out/machine.toml \
-    && cargo build --locked --release ${JOBS:+--jobs $JOBS} -p ethercat-bus-recorder --bins \
+    && cargo build --locked --release ${JOBS:+--jobs $JOBS} -p ethercat-driver-recorder --bins \
     && cp target/release/polymx-server-recording /out/
 
 FROM debian:bookworm-slim

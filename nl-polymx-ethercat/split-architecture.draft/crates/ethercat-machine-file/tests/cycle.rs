@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-const ON: Value = Value::Digital(true);
-const OFF: Value = Value::Digital(false);
+const ON: Value = Value::Boolean(true);
+const OFF: Value = Value::Boolean(false);
 
 /// The bit of the clamp's lamp in the EL2008's output byte.
 const LAMP: u8 = 0b1000_0000;
@@ -117,7 +117,7 @@ fn names_the_configuration_cant_resolve_are_all_reported_at_start() {
     let mut config = clamp();
     config.output("Nope");
     config.output("Closed");
-    config.number_input("Lamp");
+    config.integer_output("Lamp");
     let problems = problems(config);
     assert_eq!(problems.len(), 3, "{problems:?}");
     assert!(problems[0].contains("Nope"));
@@ -144,7 +144,7 @@ fn a_command_is_applied_once_the_exchange_carrying_it_is_acknowledged() {
 // -- a group of commands --
 
 /// Counts no analog output takes.
-const BEYOND_THE_RANGE: Value = Value::whole(-1);
+const BEYOND_THE_RANGE: Value = Value::Integer(-1);
 
 #[test]
 fn a_command_after_a_rejected_one_of_its_group_is_rejected_and_does_not_reach_its_target() {
@@ -196,8 +196,8 @@ fn a_group_after_a_stopped_group_starts_anew() {
 fn analog_outputs_reach_the_terminal_and_out_of_range_counts_are_refused() {
     let mut rig = Rig::new(clamp());
     rig.step();
-    let ok = rig.send("Light", Value::whole(16384));
-    let low = rig.send("Light", Value::whole(-1));
+    let ok = rig.send("Light", Value::Integer(16384));
+    let low = rig.send("Light", Value::Integer(-1));
     let digital = rig.send("Light", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(ok), Some(Outcome::Applied));
@@ -247,7 +247,7 @@ fn after_a_failed_exchange_readings_age_and_commands_are_rejected() {
     rig.steps(2);
     assert_eq!(rig.reading("Closed").fresh_at, Some(2));
     assert_eq!(rig.reading("bus.exchange_failed").value, ON);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::whole(3));
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
     assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
 
     rig.sim.set_failing(false);
@@ -265,7 +265,7 @@ fn a_device_off_the_ring_fails_the_exchange_until_it_takes_part_again() {
     let refused = rig.send("Lamp", ON);
     rig.steps(2);
     assert_eq!(rig.reading("bus.exchange_failed").value, ON);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::whole(3));
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
     assert_eq!(rig.outcome(refused), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing))));
     // No device's inputs count while one did not take part.
     assert_eq!(rig.reading("Closed").fresh_at, Some(2));
@@ -273,7 +273,7 @@ fn a_device_off_the_ring_fails_the_exchange_until_it_takes_part_again() {
     rig.sim.set_silent(EL2008, false);
     rig.step();
     assert_eq!(rig.reading("bus.exchange_failed").value, OFF);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::whole(3));
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
     assert_eq!(rig.changes("bus.exchange_failed"), [ON, OFF]);
     let taken = rig.send("Lamp", ON);
     rig.steps(2);
@@ -291,7 +291,7 @@ fn a_device_that_is_on_the_ring_still_gets_its_outputs_while_another_is_off_it()
     let exchanges = rig.sim.exchanges();
     rig.sim.set_silent(EL4002, true);
     rig.steps(3);
-    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::whole(3));
+    assert_eq!(rig.reading("bus.failed_exchanges").value, Value::Integer(3));
     assert_eq!(rig.sim.exchanges(), exchanges + 3, "the frames went round");
     assert_eq!(rig.sim.outputs(EL2008)[0] & LAMP, LAMP);
 }
@@ -435,11 +435,11 @@ fn a_bus_finds_no_device_at_a_position_that_was_not_declared_at_its_discovery() 
 fn failed_exchanges_are_counted_in_a_number_a_client_and_a_function_read() {
     let mut rig = Rig::new(clamp());
     rig.steps(2);
-    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::whole(0));
+    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::Integer(0));
     rig.sim.set_failing(true);
     rig.steps(3);
-    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::whole(3));
-    assert_eq!(rig.changes(FAILED_EXCHANGES), [1, 2, 3].map(Value::whole));
+    assert_eq!(rig.reading(FAILED_EXCHANGES).value, Value::Integer(3));
+    assert_eq!(rig.changes(FAILED_EXCHANGES), [1, 2, 3].map(Value::Integer));
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn missed_periods_are_counted_in_a_number_a_client_and_a_function_read() {
     let mut rig = Rig::new(clamp());
     rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
     rig.read();
-    assert_eq!(rig.reading(OVERRUNS).value, Value::whole(3));
+    assert_eq!(rig.reading(OVERRUNS).value, Value::Integer(3));
 }
 
 /// How long the functions of [`slow_in_its_first_period`] take in that period, and the first
@@ -474,7 +474,7 @@ fn slow_in_its_first_period() -> Rig {
 /// One of the cycle's own times, in microseconds.
 fn microseconds(rig: &Rig, name: &str) -> f64 {
     match rig.reading(name).value {
-        Value::Number(Some(time)) => time,
+        Value::Float(Some(time)) => time,
         other => panic!("{name} reads {other:?}"),
     }
 }
@@ -551,7 +551,7 @@ fn a_cycle_that_is_not_told_the_time_takes_its_times_from_the_computers_clock() 
         cycle.step(WakeUp::ON_TIME);
         let time = port.description.target(name).unwrap();
         match port.updates.wait().unwrap().state.readings[usize::from(time)].value {
-            Value::Number(Some(time)) => time,
+            Value::Float(Some(time)) => time,
             other => panic!("{name} reads {other:?}"),
         }
     };
@@ -679,7 +679,7 @@ fn a_command_to_one_of_the_cycles_own_targets_is_rejected_as_read_only() {
     let mut rig = Rig::new(clamp());
     rig.step();
     for name in bus_target::ALL.iter().filter(|name| **name != EXCHANGE_FAILED) {
-        let id = rig.send(name, Value::whole(0));
+        let id = rig.send(name, Value::Integer(0));
         rig.step();
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::ReadOnly)), "{name}");
     }
@@ -690,16 +690,16 @@ fn missed_periods_are_counted_in_the_state() {
     let mut rig = Rig::new(clamp());
     rig.cycle.step(WakeUp { missed: 3, ..WakeUp::ON_TIME });
     rig.read();
-    assert_eq!(rig.reading("bus.overruns").value, Value::whole(3));
+    assert_eq!(rig.reading("bus.overruns").value, Value::Integer(3));
 }
 
 #[test]
-fn a_count_of_the_cycles_own_stops_at_the_largest_whole_number_of_32_bits() {
+fn a_count_of_the_cycles_own_stops_at_the_largest_integer() {
     let mut rig = Rig::new(clamp());
-    for missed in [i32::MAX as u64, 1, u64::MAX] {
+    for missed in [i64::MAX as u64, 1, u64::MAX] {
         rig.cycle.step(WakeUp { missed, ..WakeUp::ON_TIME });
         rig.read();
-        assert_eq!(rig.reading("bus.overruns").value, Value::whole(i32::MAX));
+        assert_eq!(rig.reading("bus.overruns").value, Value::Integer(i64::MAX));
     }
 }
 
@@ -909,41 +909,34 @@ fn no_function_owns_an_output_a_command_is_applied_once_the_function_stops_setti
 #[test]
 fn an_analog_set_outside_the_outputs_range_is_refused_to_the_function() {
     let mut config = clamp();
-    let light = config.number_output("Light");
+    let light = config.integer_output("Light");
     let refused = config.virtual_signal("Refused", false).read_only();
     config.on_cycle("Light", move |io| {
-        let low = io.set(light, -1.0);
-        let ok = io.set(light, 1234.0);
+        let low = io.set(light, -1);
+        let ok = io.set(light, 1234);
         io.set(refused, low == Err(Reason::OutOfRange) && ok == Ok(()));
     });
     let mut rig = Rig::new(config);
     rig.steps(2);
     assert_eq!(rig.reading("Refused").value, ON);
-    assert_eq!(rig.reading("Light").value, Value::whole(1234));
+    assert_eq!(rig.reading("Light").value, Value::Integer(1234));
 }
 
 #[test]
-fn a_terminals_counts_refuse_a_number_that_is_not_whole_whoever_gives_it() {
-    for not_whole in [40.5, -0.5, f64::NAN] {
-        let mut config = clamp();
-        let light = config.number_output("Light");
-        let refused = config.virtual_signal("Refused", false).read_only();
-        config.on_cycle("NotWhole", move |io| {
-            io.set(refused, io.set(light, not_whole) == Err(Reason::WrongValueKind));
-        });
-        let mut rig = Rig::new(config);
+fn a_terminals_counts_refuse_a_float_also_one_without_decimals() {
+    for float in [40.0, 40.5, f64::NAN] {
+        let mut rig = Rig::new(clamp());
         rig.step();
-        rig.send("Light", Value::whole(1234));
-        let id = rig.send("Light", Value::Number(Some(not_whole)));
+        rig.send("Light", Value::Integer(1234));
+        let id = rig.send("Light", Value::Float(Some(float)));
         rig.steps(2);
-        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::WrongValueKind)), "{not_whole}");
-        assert_eq!(rig.reading("Refused").value, ON, "{not_whole}");
-        assert_eq!(rig.reading("Light").value, Value::whole(1234), "{not_whole}");
+        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::WrongValueKind)), "{float}");
+        assert_eq!(rig.reading("Light").value, Value::Integer(1234), "{float}");
     }
 }
 
 #[test]
-fn a_command_that_is_not_whole_to_a_terminals_counts_reaches_no_on_command_function() {
+fn a_command_of_another_kind_than_its_targets_reaches_no_on_command_function() {
     let mut config = clamp();
     let asked = config.virtual_signal("Asked", false).read_only();
     config.on_command("Asks", move |io, _| {
@@ -952,7 +945,7 @@ fn a_command_that_is_not_whole_to_a_terminals_counts_reaches_no_on_command_funct
     });
     let mut rig = Rig::new(config);
     rig.step();
-    let id = rig.send("Light", Value::Number(Some(40.5)));
+    let id = rig.send("Light", Value::Float(Some(40.5)));
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::WrongValueKind)));
     assert_eq!(rig.reading("Asked").value, OFF);
@@ -1114,8 +1107,8 @@ fn a_functions_set_of_a_converted_output_is_converted() {
 
 #[test]
 fn a_kind_in_the_file_that_its_terminal_does_not_offer_is_a_configuration_problem() {
-    for not_offered in ["decimal", "digital"] {
-        let text = CLAMP.replace("kind = \"number\"", &format!("kind = \"{not_offered}\""));
+    for not_offered in ["float", "boolean"] {
+        let text = CLAMP.replace("kind = \"integer\"", &format!("kind = \"{not_offered}\""));
         let problems = binding_problems(&text);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("Light"), "{problems:?}");
@@ -1123,8 +1116,8 @@ fn a_kind_in_the_file_that_its_terminal_does_not_offer_is_a_configuration_proble
 }
 
 #[test]
-fn active_low_on_a_signal_that_is_not_digital_is_a_configuration_problem() {
-    let text = CLAMP.replace("kind = \"number\"", "kind = \"number\"\nactive_low = true");
+fn active_low_on_a_signal_that_is_no_boolean_is_a_configuration_problem() {
+    let text = CLAMP.replace("kind = \"integer\"", "kind = \"integer\"\nactive_low = true");
     let problems = binding_problems(&text);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("Light"), "{problems:?}");
@@ -1165,7 +1158,7 @@ fn a_conversion_on_a_virtual_signal_is_a_configuration_problem() {
 /// The clamp with its light limited to `limits`, in counts.
 fn light_limited(limits: Limits) -> Config {
     let mut config = devices(CLAMP);
-    let light = config.number_output("Light");
+    let light = config.integer_output("Light");
     config.limit(light, Quantity::Value, limits);
     config
 }
@@ -1189,10 +1182,10 @@ fn stated_limits_are_described_narrowed_to_what_the_device_declared() {
 #[test]
 fn a_command_outside_the_stated_limits_is_rejected_as_out_of_range() {
     let limit = 1000;
-    let mut rig = Rig::new(light_limited(Limits { min: None, max: Some(limit.into()) }));
+    let mut rig = Rig::new(light_limited(Limits { min: None, max: Some(limit as f64) }));
     rig.step();
-    let at = rig.send("Light", Value::whole(limit));
-    let beyond = rig.send("Light", Value::whole(limit + 1));
+    let at = rig.send("Light", Value::Integer(limit));
+    let beyond = rig.send("Light", Value::Integer(limit + 1));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -1210,7 +1203,7 @@ fn stated_limits_that_leave_none_of_the_devices_values_are_a_configuration_probl
 #[test]
 fn limits_stated_twice_for_one_quantity_are_a_configuration_problem() {
     let mut config = light_limited(Limits::between(0, 10));
-    let light = config.number_output("Light");
+    let light = config.integer_output("Light");
     config.limit(light, Quantity::Value, Limits::between(0, 5));
     let problems = problems(config);
     assert_eq!(problems.len(), 1, "{problems:?}");
@@ -1305,37 +1298,33 @@ fn a_number_a_client_writes_is_read_by_a_function_that_period_and_a_function_set
     config.on_cycle("Double", move |io| io.set(doubled, io.read(given) * 2).unwrap());
     let mut rig = Rig::new(config);
     rig.step();
-    assert_eq!(rig.reading("Doubled").value, Value::whole(10));
-    let id = rig.send("Given", Value::whole(-70_000));
+    assert_eq!(rig.reading("Doubled").value, Value::Integer(10));
+    let id = rig.send("Given", Value::Integer(-70_000));
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
-    assert_eq!(rig.reading("Given").value, Value::whole(-70_000));
-    assert_eq!(rig.reading("Doubled").value, Value::whole(-140_000));
+    assert_eq!(rig.reading("Given").value, Value::Integer(-70_000));
+    assert_eq!(rig.reading("Doubled").value, Value::Integer(-140_000));
 }
 
 #[test]
-fn a_whole_number_of_a_function_block_takes_every_one_of_32_bits_and_no_other_number() {
+fn an_integer_of_a_function_block_takes_every_one_of_64_bits_and_no_float() {
     let mut config = clamp();
     let given = config.virtual_signal("Given", 5).client_writable();
     let seen = config.virtual_signal("Seen", 0).read_only();
     config.on_cycle("See", move |io| io.set(seen, io.read(given)).unwrap());
     let mut rig = Rig::new(config);
     rig.step();
-    for whole in [i32::MIN, i32::MAX] {
-        let id = rig.send("Given", Value::whole(whole));
+    for integer in [i64::MIN, i64::MAX] {
+        let id = rig.send("Given", Value::Integer(integer));
         rig.step();
-        assert_eq!(rig.outcome(id), Some(Outcome::Applied), "{whole}");
-        assert_eq!(rig.reading("Seen").value, Value::whole(whole));
+        assert_eq!(rig.outcome(id), Some(Outcome::Applied), "{integer}");
+        assert_eq!(rig.reading("Seen").value, Value::Integer(integer));
     }
-    for (other, why) in [
-        (40.5, Reason::WrongValueKind),
-        (f64::from(i32::MAX) + 1.0, Reason::OutOfRange),
-        (f64::from(i32::MIN) - 1.0, Reason::OutOfRange),
-    ] {
-        let id = rig.send("Given", Value::Number(Some(other)));
+    for float in [40.0, 40.5] {
+        let id = rig.send("Given", Value::Float(Some(float)));
         rig.step();
-        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(why)), "{other}");
-        assert_eq!(rig.reading("Seen").value, Value::whole(i32::MAX), "{other}");
+        assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::WrongValueKind)), "{float}");
+        assert_eq!(rig.reading("Seen").value, Value::Integer(i64::MAX), "{float}");
     }
 }
 
@@ -1350,10 +1339,10 @@ fn a_number_shows_to_a_client_as_writable_or_not_and_refuses_a_write_or_a_level_
         let of = &description.targets[usize::from(description.target(name).unwrap())];
         (of.kind, of.writable)
     };
-    assert_eq!(kind("Writable"), (TargetKind::Number, true));
-    assert_eq!(kind("ReadOnly"), (TargetKind::Number, false));
+    assert_eq!(kind("Writable"), (TargetKind::Integer, true));
+    assert_eq!(kind("ReadOnly"), (TargetKind::Integer, false));
     rig.step();
-    let to_read_only = rig.send("ReadOnly", Value::whole(1));
+    let to_read_only = rig.send("ReadOnly", Value::Integer(1));
     let a_level = rig.send("Writable", ON);
     rig.step();
     assert_eq!(rig.outcome(to_read_only), Some(Outcome::Rejected(Reason::ReadOnly)));
@@ -1371,8 +1360,8 @@ fn a_number_that_changes_is_an_event_and_one_set_to_what_it_held_is_not() {
     });
     let mut rig = Rig::new(config);
     rig.steps(5);
-    assert_eq!(rig.reading("Pairs").value, Value::whole(2));
-    assert_eq!(rig.changes("Pairs"), [Value::whole(1), Value::whole(2)]);
+    assert_eq!(rig.reading("Pairs").value, Value::Integer(2));
+    assert_eq!(rig.changes("Pairs"), [Value::Integer(1), Value::Integer(2)]);
 }
 
 #[test]
@@ -1388,13 +1377,13 @@ fn a_number_outside_the_limits_stated_for_it_is_rejected_to_a_client_and_refused
     assert_eq!(stated.limits_of(Quantity::Value), Some(Limits::between(0, 10)));
     rig.step();
     assert_eq!(rig.reading("Refused").value, ON);
-    assert_eq!(rig.reading("Given").value, Value::whole(5));
-    let within = rig.send("Given", Value::whole(10));
-    let beyond = rig.send("Given", Value::whole(-1));
+    assert_eq!(rig.reading("Given").value, Value::Integer(5));
+    let within = rig.send("Given", Value::Integer(10));
+    let beyond = rig.send("Given", Value::Integer(-1));
     rig.step();
     assert_eq!(rig.outcome(within), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
-    assert_eq!(rig.reading("Given").value, Value::whole(10));
+    assert_eq!(rig.reading("Given").value, Value::Integer(10));
 }
 
 #[test]
@@ -1411,7 +1400,7 @@ fn a_number_that_starts_outside_its_limits_and_limits_of_another_quantity_are_re
 }
 
 #[test]
-fn a_virtual_number_is_a_written_one_to_a_client_that_writes_it_and_a_measurement_without_events_otherwise() {
+fn a_virtual_float_is_a_written_one_to_a_client_that_writes_it_and_a_measurement_without_events_otherwise() {
     let mut config = clamp();
     let given = config.virtual_signal("Given", 1.5).client_writable();
     let halved = config.virtual_signal("Halved", 0.0).read_only();
@@ -1420,19 +1409,19 @@ fn a_virtual_number_is_a_written_one_to_a_client_that_writes_it_and_a_measuremen
     let description = &rig.port.description;
     let kind = |name: &str| {
         let of = &description.targets[usize::from(description.target(name).unwrap())];
-        (of.kind, of.writable, of.measured)
+        (of.kind, of.writable, of.is_measurement())
     };
-    assert_eq!(kind("Given"), (TargetKind::Number, true, false));
-    assert_eq!(kind("Halved"), (TargetKind::Number, false, true));
+    assert_eq!(kind("Given"), (TargetKind::Float, true, false));
+    assert_eq!(kind("Halved"), (TargetKind::Float, false, true));
     rig.step();
-    assert_eq!(rig.reading("Halved").value, Value::Number(Some(0.75)));
-    let id = rig.send("Given", Value::Number(Some(12.5)));
-    let to_read_only = rig.send("Halved", Value::Number(Some(1.0)));
+    assert_eq!(rig.reading("Halved").value, Value::Float(Some(0.75)));
+    let id = rig.send("Given", Value::Float(Some(12.5)));
+    let to_read_only = rig.send("Halved", Value::Float(Some(1.0)));
     rig.step();
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(rig.outcome(to_read_only), Some(Outcome::Rejected(Reason::ReadOnly)));
-    assert_eq!(rig.reading("Halved").value, Value::Number(Some(6.25)));
-    assert_eq!(rig.changes("Given"), [Value::Number(Some(12.5))]);
+    assert_eq!(rig.reading("Halved").value, Value::Float(Some(6.25)));
+    assert_eq!(rig.changes("Given"), [Value::Float(Some(12.5))]);
     assert_eq!(rig.changes("Halved"), []);
 }
 
@@ -1448,12 +1437,12 @@ fn a_value_that_is_no_finite_number_is_rejected_to_a_client_and_refused_to_a_fun
             io.set(refused, io.set(given, no_number).is_err() && io.set(measured, no_number).is_err());
         });
         let mut rig = Rig::new(config);
-        let id = rig.send("Given", Value::Number(Some(no_number)));
+        let id = rig.send("Given", Value::Float(Some(no_number)));
         rig.steps(2);
         assert_eq!(rig.outcome(id), Some(Outcome::Rejected(Reason::OutOfRange)), "{no_number}");
         assert_eq!(rig.reading("Refused").value, ON, "{no_number}");
-        assert_eq!(rig.reading("Given").value, Value::Number(Some(1.5)));
-        assert_eq!(rig.reading("Measured").value, Value::Number(Some(2.5)));
+        assert_eq!(rig.reading("Given").value, Value::Float(Some(1.5)));
+        assert_eq!(rig.reading("Measured").value, Value::Float(Some(2.5)));
     }
 }
 
@@ -1467,7 +1456,7 @@ fn a_virtual_number_is_held_to_limits_with_decimals_whoever_writes_it() {
     let refused = config.virtual_signal("Refused", false).read_only();
     config.on_cycle("Beyond", move |io| io.set(refused, io.set(measured, 37.6).is_err()));
     let mut rig = Rig::new(config);
-    let (at, beyond) = (rig.send("Given", Value::Number(Some(37.5))), rig.send("Given", Value::Number(Some(37.6))));
+    let (at, beyond) = (rig.send("Given", Value::Float(Some(37.5))), rig.send("Given", Value::Float(Some(37.6))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -1713,7 +1702,7 @@ fn scenario() -> Vec<Vec<Vec<u8>>> {
     rig.sim.record();
     rig.step();
     rig.send("Close", ON);
-    rig.send("Light", Value::whole(1234));
+    rig.send("Light", Value::Integer(1234));
     rig.steps(3);
     rig.set_input(1, 0, true);
     rig.send(KEEP_CLOSED, ON);

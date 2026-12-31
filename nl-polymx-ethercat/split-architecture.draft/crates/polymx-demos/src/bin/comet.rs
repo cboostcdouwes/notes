@@ -93,8 +93,8 @@ mod tests {
     use ethercat_testkit::Rig;
 
     const MACHINE: &str = include_str!("../../config/machine.toml");
-    const ON: Value = Value::Digital(true);
-    const OFF: Value = Value::Digital(false);
+    const ON: Value = Value::Boolean(true);
+    const OFF: Value = Value::Boolean(false);
     /// Cycles the head stays on a lamp: two brightness frames.
     const STEP: u64 = 2 * FRAME;
 

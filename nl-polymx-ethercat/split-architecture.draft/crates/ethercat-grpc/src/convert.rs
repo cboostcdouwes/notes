@@ -1,8 +1,4 @@
 //! The port's types as the interface's messages, and a command's message as a port value.
-//!
-//! A value of a port enum that can get new values and that this interface has no number for is
-//! sent as the message's `UNSPECIFIED`, or as a value that is absent: a client then sees that
-//! the server knows more than its interface says.
 
 use crate::proto;
 use ethercat_frontend::{Answer, NotGiven, block_name, explanation};
@@ -70,10 +66,10 @@ fn device(identity: &port::Identity) -> proto::Device {
 
 fn kind(of: port::TargetKind) -> proto::Kind {
     match of {
-        port::TargetKind::Digital => proto::Kind::Digital,
-        port::TargetKind::Number => proto::Kind::Number,
+        port::TargetKind::Boolean => proto::Kind::Boolean,
+        port::TargetKind::Integer => proto::Kind::Integer,
+        port::TargetKind::Float => proto::Kind::Float,
         port::TargetKind::Axis => proto::Kind::Axis,
-        _ => proto::Kind::Unspecified,
     }
 }
 
@@ -84,7 +80,6 @@ fn axis_feature(of: port::AxisFeature) -> proto::AxisFeature {
         port::AxisFeature::Torque => proto::AxisFeature::Torque,
         port::AxisFeature::RelativePositioning => proto::AxisFeature::RelativePositioning,
         port::AxisFeature::Hold => proto::AxisFeature::Hold,
-        _ => proto::AxisFeature::Unspecified,
     }
 }
 
@@ -95,7 +90,6 @@ fn quantity(of: port::Quantity) -> proto::Quantity {
         port::Quantity::Speed => proto::Quantity::Speed,
         port::Quantity::Acceleration => proto::Quantity::Acceleration,
         port::Quantity::Torque => proto::Quantity::Torque,
-        _ => proto::Quantity::Unspecified,
     }
 }
 
@@ -106,13 +100,13 @@ pub(crate) fn reading(of: port::Reading) -> proto::Reading {
 fn value(of: port::Value) -> proto::Value {
     use proto::value::Is;
     let is = match of {
-        port::Value::Digital(level) => Some(Is::Digital(level)),
-        port::Value::Axis(state) => Some(Is::Axis(axis_state(state).into())),
-        port::Value::AxisCommand(command) => Some(Is::AxisCommand(axis_command(command))),
-        port::Value::Number(value) => Some(Is::Number(proto::Number { value })),
-        _ => None,
+        port::Value::Boolean(level) => Is::Boolean(level),
+        port::Value::Integer(number) => Is::Integer(number),
+        port::Value::Float(value) => Is::Float(proto::Float { value }),
+        port::Value::Axis(state) => Is::Axis(axis_state(state).into()),
+        port::Value::AxisCommand(command) => Is::AxisCommand(axis_command(command)),
     };
-    proto::Value { is }
+    proto::Value { is: Some(is) }
 }
 
 fn axis_state(of: port::AxisState) -> proto::AxisState {
@@ -123,7 +117,6 @@ fn axis_state(of: port::AxisState) -> proto::AxisState {
         port::AxisState::Homing => proto::AxisState::Homing,
         port::AxisState::Moving => proto::AxisState::Moving,
         port::AxisState::Error => proto::AxisState::Error,
-        _ => proto::AxisState::Unspecified,
     }
 }
 
@@ -205,7 +198,6 @@ pub(crate) fn rejection(reason: port::Reason, command: Option<usize>, machine: &
         port::Reason::NoSuchCommand => plain(proto::Reason::NoSuchCommand),
         port::Reason::Axis(refusal) => Why::Axis(axis_refusal(refusal).into()),
         port::Reason::Device(why) => Why::Device(why.to_owned()),
-        _ => plain(proto::Reason::Unspecified),
     };
     proto::Rejection {
         why: Some(why),
@@ -229,7 +221,6 @@ fn axis_refusal(of: port::AxisRefusal) -> proto::AxisRefusal {
         port::AxisRefusal::AccelerationNotStated => proto::AxisRefusal::AccelerationNotStated,
         port::AxisRefusal::NotRotary => proto::AxisRefusal::NotRotary,
         port::AxisRefusal::SetupUnverified => proto::AxisRefusal::SetupUnverified,
-        _ => proto::AxisRefusal::Unspecified,
     }
 }
 
@@ -248,8 +239,9 @@ pub(crate) fn command_value(of: Option<proto::Value>) -> Result<port::Value, Not
     use proto::value::Is;
     match of.and_then(|value| value.is) {
         None => Err(NotACommand::Malformed("value")),
-        Some(Is::Digital(level)) => Ok(port::Value::Digital(level)),
-        Some(Is::Number(number)) => Ok(port::Value::Number(number.value)),
+        Some(Is::Boolean(level)) => Ok(port::Value::Boolean(level)),
+        Some(Is::Integer(number)) => Ok(port::Value::Integer(number)),
+        Some(Is::Float(number)) => Ok(port::Value::Float(number.value)),
         Some(Is::AxisCommand(command)) => Ok(port::Value::AxisCommand(port_axis_command(command)?)),
         // What a target reports is never what it is told.
         Some(Is::Axis(_)) => Err(NotACommand::Rejected(port::Reason::WrongValueKind)),
@@ -382,13 +374,17 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_told_and_taken_as_it_is_up_to_both_ends_of_32_bits() {
-        let ends = [f64::from(i32::MIN), 40.5, f64::from(i32::MAX), f64::from(1_u32 << 31), f64::from(u32::MAX)];
-        for number in ends {
-            let of_the_port = port::Value::Number(Some(number));
-            let told = value(of_the_port);
-            assert_eq!(told.is, Some(proto::value::Is::Number(proto::Number { value: Some(number) })));
-            assert_eq!(command_value(Some(told)), Ok(of_the_port));
+    fn an_integer_and_a_float_are_told_and_taken_as_they_are_each_as_its_own_kind() {
+        use proto::value::Is;
+        for number in [i64::MIN, (1 << 53) + 1, i64::MAX] {
+            let told = value(port::Value::Integer(number));
+            assert_eq!(told.is, Some(Is::Integer(number)));
+            assert_eq!(command_value(Some(told)), Ok(port::Value::Integer(number)));
+        }
+        for number in [f64::MIN, 40.0, 40.5] {
+            let told = value(port::Value::Float(Some(number)));
+            assert_eq!(told.is, Some(Is::Float(proto::Float { value: Some(number) })));
+            assert_eq!(command_value(Some(told)), Ok(port::Value::Float(Some(number))));
         }
     }
 

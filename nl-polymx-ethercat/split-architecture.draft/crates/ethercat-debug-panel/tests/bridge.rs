@@ -209,7 +209,7 @@ async fn the_description_names_the_machine_and_says_this_program_may_command() {
     assert_eq!(description["may_command"], true);
     assert_eq!(description["period_us"], PERIOD.as_micros() as u64);
     let lone = target(&description, LONE);
-    assert_eq!((&lone["kind"], &lone["writable"]), (&json!("digital"), &json!(true)));
+    assert_eq!((&lone["kind"], &lone["writable"]), (&json!("boolean"), &json!(true)));
     assert_eq!(description["function_blocks"], json!([ONE_OF_TWO]));
     bench.end().await;
 }
@@ -235,7 +235,7 @@ async fn each_device_is_described_at_its_place_in_the_ring_with_the_targets_it_c
 #[tokio::test]
 async fn a_command_the_machine_applies_is_answered_applied_in_a_period() {
     let bench = Bench::lamps(PanelOptions::default());
-    let outcome = bench.given(LONE, json!({ "digital": true })).await;
+    let outcome = bench.given(LONE, json!({ "boolean": true })).await;
     assert_eq!(outcome["outcome"], "applied");
     assert!(outcome["period"].is_u64(), "{outcome}");
     bench.end().await;
@@ -246,8 +246,8 @@ async fn a_command_a_function_block_refuses_is_answered_rejected_with_the_blocks
     let bench = Bench::lamps(PanelOptions::default());
     // The block is named from the description the panel last gave.
     bench.description().await;
-    assert_eq!(bench.given(LEFT, json!({ "digital": true })).await["outcome"], "applied");
-    let outcome = bench.given(RIGHT, json!({ "digital": true })).await;
+    assert_eq!(bench.given(LEFT, json!({ "boolean": true })).await["outcome"], "applied");
+    let outcome = bench.given(RIGHT, json!({ "boolean": true })).await;
     assert_eq!(outcome["outcome"], "rejected");
     assert_eq!(outcome["by"], "function_block");
     assert_eq!(outcome["function_block"], ONE_OF_TWO);
@@ -268,7 +268,7 @@ async fn a_command_an_axis_refuses_is_answered_with_the_interfaces_name_for_why(
 #[tokio::test]
 async fn a_command_to_a_target_the_machine_lacks_is_answered_as_failed_with_the_calls_code() {
     let bench = Bench::lamps(PanelOptions::default());
-    let outcome = bench.given("Nowhere", json!({ "digital": true })).await;
+    let outcome = bench.given("Nowhere", json!({ "boolean": true })).await;
     assert_eq!(outcome["outcome"], "failed");
     assert_eq!(outcome["code"], "not_found");
     bench.end().await;
@@ -282,7 +282,7 @@ async fn a_request_that_is_no_command_is_refused_and_changes_nothing() {
     assert!(status.is_client_error(), "{status}");
     let read = bench.machine.read(vec![LONE.to_owned()]).await.unwrap();
     let level = read.readings[0].reading.as_ref().and_then(|reading| reading.value.as_ref());
-    assert_eq!(level.and_then(|value| value.is.clone()), Some(value::Is::Digital(false)));
+    assert_eq!(level.and_then(|value| value.is.clone()), Some(value::Is::Boolean(false)));
     bench.end().await;
 }
 
@@ -294,9 +294,9 @@ async fn a_pages_stream_opens_with_the_machines_boot_id_and_tells_a_change() {
     let (first, page) = events.next().await;
     assert_eq!(first, "page");
     assert_eq!(page["boot_id"], description["boot_id"]);
-    events.until("readings", LONE, |value| value["digital"] == false).await;
-    assert_eq!(bench.given(LONE, json!({ "digital": true })).await["outcome"], "applied");
-    events.until("readings", LONE, |value| value["digital"] == true).await;
+    events.until("readings", LONE, |value| value["boolean"] == false).await;
+    assert_eq!(bench.given(LONE, json!({ "boolean": true })).await["outcome"], "applied");
+    events.until("readings", LONE, |value| value["boolean"] == true).await;
     bench.end().await;
 }
 
@@ -328,7 +328,7 @@ async fn a_level_set_to_toggle_changes_by_itself_until_its_page_leaves() {
             match events.next().await {
                 (name, told) if name == "readings" => {
                     let of_lamp = told.as_array().unwrap().iter().filter(|one| one["target"] == LONE);
-                    levels.extend(of_lamp.filter_map(|one| one["value"]["digital"].as_bool()));
+                    levels.extend(of_lamp.filter_map(|one| one["value"]["boolean"].as_bool()));
                 }
                 (name, told) if name == "standing_in" => applied = told["applied"] == true,
                 _ => {}
@@ -390,8 +390,8 @@ async fn a_level_goes_on_toggling_while_its_page_says_that_it_is_there() {
         events.next_named("fresh").await;
         assert_eq!(bench.post("/api/here", json!({ "page": page })).await.0, StatusCode::OK);
     }
-    events.until("readings", LONE, |value| value["digital"] == true).await;
-    events.until("readings", LONE, |value| value["digital"] == false).await;
+    events.until("readings", LONE, |value| value["boolean"] == true).await;
+    events.until("readings", LONE, |value| value["boolean"] == false).await;
     bench.end().await;
 }
 
@@ -505,7 +505,7 @@ async fn a_page_is_told_a_target_no_more_often_than_it_asked() {
     // A lamp that changes far more often than the page will ask to be told.
     let toggle = json!({ "page": page, "target": LONE, "every_ms": 10 });
     assert_eq!(bench.post("/api/stand_in", toggle).await.0, StatusCode::OK);
-    events.until("readings", LONE, |value| value["digital"] == true).await;
+    events.until("readings", LONE, |value| value["boolean"] == true).await;
 
     let (window, at_most_every) = (Duration::from_millis(900), Duration::from_millis(400));
     let asked = json!({ "page": page, "at_most_every_ms": at_most_every.as_millis() as u64 });

@@ -182,7 +182,7 @@ impl Rig {
 
     /// Whether the server controlled the machine in the last period.
     pub fn in_control(&self) -> bool {
-        self.reading(bus_target::CONTROL_LOSS).value == Value::whole(0)
+        self.reading(bus_target::CONTROL_LOSS).value == Value::Integer(0)
     }
 
     /// Every value the change events reported for a target so far, in order.

@@ -30,16 +30,16 @@ pub fn pd_octets(pd_length: u8) -> usize {
 /// What one signal of a device is to a machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignalKind {
-    /// A measured quantity: a [`Value::Number`] that is absent while there is no measurement.
+    /// A measured quantity: a [`Value::Float`] that is absent while there is no measurement.
     Measurement,
-    /// A count or a code the device sends: a [`Value::Number`] that is never absent.
-    Number,
-    /// A level the device sends: [`Value::Digital`].
+    /// A count or a code the device sends: a [`Value::Integer`].
+    Integer,
+    /// A level the device sends: [`Value::Boolean`].
     DigitalIn,
-    /// A level the device takes: [`Value::Digital`].
+    /// A level the device takes: [`Value::Boolean`].
     DigitalOut,
     /// A level the device sends that is on while something about its reading is amiss, such
-    /// as a measurement outside the sensor's range: [`Value::Digital`]. A master makes it a
+    /// as a measurement outside the sensor's range: [`Value::Boolean`]. A master makes it a
     /// condition of the sensor. Never a device's first signal.
     Condition,
 }
@@ -53,9 +53,9 @@ impl SignalKind {
     /// What a signal of this kind holds before the device said or was told anything.
     pub fn initial(self) -> Value {
         match self {
-            SignalKind::Measurement => Value::Number(None),
-            SignalKind::Number => Value::whole(0),
-            SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => Value::Digital(false),
+            SignalKind::Measurement => Value::Float(None),
+            SignalKind::Integer => Value::Integer(0),
+            SignalKind::DigitalIn | SignalKind::DigitalOut | SignalKind::Condition => Value::Boolean(false),
         }
     }
 }

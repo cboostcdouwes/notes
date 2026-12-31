@@ -10,10 +10,9 @@ use ethercat_port::{
 };
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{Notify, mpsc, oneshot};
 
@@ -73,6 +72,10 @@ pub(crate) struct Shared {
     /// Told at every published state, when the cycle has emptied the command queue, and when
     /// the pump ends.
     pub(crate) room: Notify,
+    /// The changes the port dropped since the start because the pump fell behind. The followers
+    /// need nothing for them: they are told what differs from what they were told last at every
+    /// update. Lost for good is a change and its return in between.
+    pub(crate) dropped_changes: AtomicU64,
 }
 
 impl Shared {
@@ -244,44 +247,13 @@ pub fn start(port: Port, targets: Vec<Box<dyn FrontTarget>>, limits: ClientLimit
         limits,
         log_allowances: Arc::default(),
         room: Notify::new(),
+        dropped_changes: AtomicU64::new(0),
     });
     let (requests, requested) = std::sync::mpsc::channel();
     let clients = Clients { shared: shared.clone(), requests, described };
-    let pump = Pump {
-        shared,
-        requested,
-        followers: Vec::new(),
-        to_send: Vec::new(),
-        dropped_changes: DroppedChanges::default(),
-    };
+    let pump = Pump { shared, requested, followers: Vec::new(), to_send: Vec::new() };
     std::thread::Builder::new().name("pump".into()).spawn(move || pump.run(updates))?;
     Ok(clients)
-}
-
-/// How long at least lies between two lines in the log about dropped changes.
-const DROPPED_CHANGES_TOLD_EVERY: Duration = Duration::from_secs(1);
-
-/// The changes the port dropped because the pump fell behind, and that no line in the log has
-/// told of yet. The followers need nothing for them: they are told what differs from what they
-/// were told last at every update. Lost for good is a change and its return in between.
-#[derive(Default)]
-struct DroppedChanges {
-    untold: u64,
-    told_at: Option<Instant>,
-}
-
-impl DroppedChanges {
-    /// Counts what the port dropped since the last update, and gives how many to tell of now:
-    /// all that are untold, once [`DROPPED_CHANGES_TOLD_EVERY`] has passed since the last line.
-    fn to_tell(&mut self, dropped: u64, now: Instant) -> Option<u64> {
-        self.untold += dropped;
-        let due = self.told_at.is_none_or(|told_at| now.duration_since(told_at) >= DROPPED_CHANGES_TOLD_EVERY);
-        if self.untold == 0 || !due {
-            return None;
-        }
-        self.told_at = Some(now);
-        Some(std::mem::take(&mut self.untold))
-    }
 }
 
 /// The way a client's readings go to it.
@@ -397,7 +369,6 @@ struct Pump {
     followers: Vec<Follower>,
     /// Commands of the pump's own that found no room yet; sent first at its next wake.
     to_send: Vec<(TargetId, Value)>,
-    dropped_changes: DroppedChanges,
 }
 
 impl Drop for Pump {
@@ -417,13 +388,8 @@ impl Pump {
         while let Some(update) = updates.wait() {
             let state = Arc::new(update.state.clone());
             let before = std::mem::replace(&mut *self.shared.state.lock().expect("no holder panics"), state.clone());
-            let (now, readings) = (state.period, &state.readings);
-            if let Some(dropped) = self.dropped_changes.to_tell(update.events_lost, Instant::now()) {
-                tracing::warn!(
-                    "the front end fell behind the cycle: {dropped} changes were dropped before it \
-                     read them, up to period {now}"
-                );
-            }
+            let readings = &state.readings;
+            self.shared.dropped_changes.fetch_add(update.events_lost, Ordering::Relaxed);
             // Read after the update was taken and before its events: who asked to follow before
             // one of these changes came is told it.
             while let Ok(request) = self.requested.try_recv() {
@@ -501,24 +467,5 @@ impl Pump {
             sent += 1;
         }
         self.to_send.drain(..sent);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dropped_changes_are_told_of_at_once_and_then_together_once_the_time_between_lines_has_passed() {
-        let mut dropped = DroppedChanges::default();
-        let start = Instant::now();
-        assert_eq!(dropped.to_tell(0, start), None);
-        assert_eq!(dropped.to_tell(3, start), Some(3));
-        let soon = start + DROPPED_CHANGES_TOLD_EVERY / 2;
-        assert_eq!(dropped.to_tell(2, soon), None);
-        assert_eq!(dropped.to_tell(5, soon), None);
-        // Also in an update that dropped none itself.
-        assert_eq!(dropped.to_tell(0, start + DROPPED_CHANGES_TOLD_EVERY), Some(7));
-        assert_eq!(dropped.to_tell(0, start + 3 * DROPPED_CHANGES_TOLD_EVERY), None);
     }
 }

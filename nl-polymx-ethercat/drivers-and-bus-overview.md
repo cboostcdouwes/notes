@@ -26,7 +26,7 @@ device model: what a device's bytes mean is known only to its driver.
   the features in use: where the drive cannot do it, the start reports it.
 - **A driver begins anew with every set-up of the ring.** The set-up works with a copy of the device as the
   configuration left it (`Device: Clone`), so a driver has nothing to reset.
-- **A driver gets whole numbers in the drive's units** (`DriveCommand` for an axis): the conversion has done the
+- **A driver gets integers in the drive's units** (`DriveCommand` for an axis): the conversion has done the
   rounding.
 - **SDO while the cycle runs.** A driver asks without waiting, the mailbox thread carries the transfer out,
   and the answer comes in step 2 of a later period. That path is the orange one in the port diagram.

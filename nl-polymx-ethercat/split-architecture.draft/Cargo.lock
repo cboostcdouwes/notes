@@ -601,19 +601,7 @@ dependencies = [
 name = "ethercat-bus-recorder"
 version = "0.1.0"
 dependencies = [
- "clap",
- "ethercat-devices-axis",
- "ethercat-devices-beckhoff",
- "ethercat-devices-iolink",
- "ethercat-frontend",
- "ethercat-machine-file",
- "ethercat-port",
  "ethercat-realtime",
- "ethercat-server",
- "ethercat-testkit",
- "polymx-machine",
- "rtrb",
- "toml",
  "tracing",
 ]
 
@@ -680,6 +668,26 @@ version = "0.1.0"
 dependencies = [
  "ethercat-devices-iolink",
  "ethercat-port",
+]
+
+[[package]]
+name = "ethercat-driver-recorder"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ethercat-devices-axis",
+ "ethercat-devices-beckhoff",
+ "ethercat-devices-iolink",
+ "ethercat-frontend",
+ "ethercat-machine-file",
+ "ethercat-port",
+ "ethercat-realtime",
+ "ethercat-server",
+ "ethercat-testkit",
+ "polymx-machine",
+ "rtrb",
+ "toml",
+ "tracing",
 ]
 
 [[package]]
@@ -776,6 +784,7 @@ name = "ethercat-server"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "ethercat-bus-recorder",
  "ethercat-devices-beckhoff",
  "ethercat-frontend",
  "ethercat-grpc",

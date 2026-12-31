@@ -2,6 +2,7 @@
 //! is refused.
 
 use crate::RunError;
+use ethercat_bus_recorder::Recording;
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::Port;
 use ethercat_realtime::{Config, CycleThread, RealtimeConfig};
@@ -31,6 +32,7 @@ impl<'a> SimulatedRing<'a> {
         _config: Config,
         _file: &Machine,
         _realtime: RealtimeConfig,
+        _recording: Option<&Recording>,
     ) -> Result<(Port, CycleThread, Kept), RunError> {
         Err(RunError::NoSimulatedRing)
     }

@@ -108,11 +108,11 @@ pub(crate) const WAKE_LATE_LONGEST: usize = 8;
 pub(crate) const EXCHANGE_TIME: usize = 9;
 pub(crate) const EXCHANGE_LONGEST: usize = 10;
 pub(crate) const CONTROL_LOSS: usize = 11;
-/// In the order of the indexes above: name, first value, and of a measurement its unit.
+/// In the order of the indexes above: name, first value, and of a time its unit.
 const CYCLES_OWN: [(&str, Value, Option<&str>); bus_target::ALL.len()] = [
-    (bus_target::EXCHANGE_FAILED, Value::Digital(false), None),
-    (bus_target::FAILED_EXCHANGES, Value::whole(0), None),
-    (bus_target::OVERRUNS, Value::whole(0), None),
+    (bus_target::EXCHANGE_FAILED, Value::Boolean(false), None),
+    (bus_target::FAILED_EXCHANGES, Value::Integer(0), None),
+    (bus_target::OVERRUNS, Value::Integer(0), None),
     a_time(bus_target::FUNCTIONS_TIME),
     a_time(bus_target::FUNCTIONS_LONGEST),
     a_time(bus_target::CYCLE_TIME),
@@ -121,7 +121,7 @@ const CYCLES_OWN: [(&str, Value, Option<&str>); bus_target::ALL.len()] = [
     a_time(bus_target::WAKE_LATE_LONGEST),
     a_time(bus_target::EXCHANGE_TIME),
     a_time(bus_target::EXCHANGE_LONGEST),
-    (bus_target::CONTROL_LOSS, Value::whole(0), None),
+    (bus_target::CONTROL_LOSS, Value::Integer(0), None),
 ];
 
 /// How long after the last whole exchange control of the machine is lost, where the machine
@@ -130,7 +130,7 @@ const CONTROL_LOST_AFTER: Duration = Duration::from_millis(80);
 
 /// One of the cycle's own times: a measurement in microseconds.
 const fn a_time(name: &str) -> (&str, Value, Option<&str>) {
-    (name, Value::whole(0), Some("us"))
+    (name, Value::Float(Some(0.0)), Some("us"))
 }
 
 pub struct Config {
@@ -142,6 +142,9 @@ pub struct Config {
     next_position: u16,
     /// In description order.
     pub(crate) targets: Vec<Target>,
+    /// Every typed handle given out by a target's name, with the kind of signal it is for. The
+    /// start checks them: a conversion attached later can still make an integer a float.
+    pub(crate) handles: Vec<(TargetId, TargetKind)>,
     pub(crate) functions: Vec<FunctionInfo>,
     /// In the order added, which is the order they are called in.
     pub(crate) every_cycle: Vec<(FunctionId, CycleFunction)>,
@@ -159,11 +162,7 @@ impl Config {
             errors.push("the period must be above 0".to_owned());
         }
         let cycles_own = CYCLES_OWN.iter().map(|(name, first, unit)| {
-            let info = TargetInfo {
-                unit: unit.map(str::to_owned),
-                measured: unit.is_some(),
-                ..TargetInfo::new(*name, TargetKind::of(first))
-            };
+            let info = TargetInfo { unit: unit.map(str::to_owned), ..TargetInfo::new(*name, TargetKind::of(first)) };
             Target::new(info, *first, Owner::Reading)
         });
         Config {
@@ -172,6 +171,7 @@ impl Config {
             devices: Vec::new(),
             next_position: 0,
             targets: cycles_own.collect(),
+            handles: Vec::new(),
             functions: Vec::new(),
             every_cycle: Vec::new(),
             every_command: Vec::new(),
@@ -288,15 +288,15 @@ impl Config {
                     axis_part::FAULT_CODE => std::mem::take(&mut fault_codes),
                     _ => Vec::new(),
                 },
-                measured: part.measured,
                 ..described(part.name, TargetKind::of(&first))
             };
             self.add(info, first);
         }
         for setting in &MOVE_SETTINGS {
-            // It holds the drive's whole number, as any target holds its device's value.
-            let info = described(setting.name, TargetKind::Number);
-            self.add(TargetInfo { writable: true, ..info }, Value::whole(0));
+            // It holds the drive's integer, as any target holds its device's value, and the start
+            // gives it the axis's scale.
+            let info = described(setting.name, TargetKind::Float);
+            self.add(TargetInfo { writable: true, ..info }, Value::Integer(0));
         }
     }
 
@@ -335,53 +335,74 @@ impl Config {
     }
 
     // -- handles --
+    //
+    // A handle has the type of the signal as function blocks see it, which for a device's integer
+    // with a conversion is a float. The start reports a handle of another type, so it does not
+    // matter whether the handle is taken before the conversion is attached or after it.
 
+    /// A level that is only read.
     pub fn input(&mut self, name: &str) -> Input {
-        Input(self.resolve(name, Some((TargetKind::Digital, false))), PhantomData)
+        Input(self.handle(name, TargetKind::Boolean, false), PhantomData)
     }
 
+    /// A level that is written.
     pub fn output(&mut self, name: &str) -> Output {
-        Output(self.resolve(name, Some((TargetKind::Digital, true))), PhantomData)
+        Output(self.handle(name, TargetKind::Boolean, true), PhantomData)
+    }
+
+    /// An integer that is only read: a device's count without a conversion, a code, a counter.
+    pub fn integer_input(&mut self, name: &str) -> Input<i64> {
+        Input(self.handle(name, TargetKind::Integer, false), PhantomData)
+    }
+
+    /// An integer that is written: a device's count without a conversion.
+    pub fn integer_output(&mut self, name: &str) -> Output<i64> {
+        Output(self.handle(name, TargetKind::Integer, true), PhantomData)
+    }
+
+    /// A float that is only read: a measurement, a device's count with a conversion
+    /// ([`Config::convert`]), or a part of an axis such as its position.
+    pub fn float_input(&mut self, name: &str) -> Input<f64> {
+        Input(self.handle(name, TargetKind::Float, false), PhantomData)
+    }
+
+    /// A float that is written: a device's count with a conversion ([`Config::convert`]), or the
+    /// speed or the acceleration of an axis's moves.
+    pub fn float_output(&mut self, name: &str) -> Output<f64> {
+        Output(self.handle(name, TargetKind::Float, true), PhantomData)
     }
 
     pub fn axis(&mut self, name: &str) -> Axis {
-        Axis(self.resolve(name, Some((TargetKind::Axis, true))))
-    }
-
-    /// A number that is only read: a measurement, a device's count, or a part of an axis such as
-    /// its position.
-    pub fn number_input(&mut self, name: &str) -> Input<f64> {
-        Input(self.resolve(name, Some((TargetKind::Number, false))), PhantomData)
-    }
-
-    /// A number that is written: a device's count, which takes one with decimals only through a
-    /// conversion ([`Config::convert`]), or the speed or the acceleration of an axis's moves.
-    pub fn number_output(&mut self, name: &str) -> Output<f64> {
-        Output(self.resolve(name, Some((TargetKind::Number, true))), PhantomData)
+        Axis(self.handle(name, TargetKind::Axis, true))
     }
 
     /// Any target, to recognise it in a command.
     pub fn target(&mut self, name: &str) -> TargetId {
-        self.resolve(name, None)
+        self.find(name).unwrap_or_default()
     }
 
-    /// The target named `name`, which has to be of the kind and as writable as `wanted`.
-    fn resolve(&mut self, name: &str, wanted: Option<(TargetKind, bool)>) -> TargetId {
-        let Some(id) = self.targets().position(|target| target.name == name) else {
+    /// `None`, and a problem the start reports, where no target has this name.
+    fn find(&mut self, name: &str) -> Option<TargetId> {
+        let found = self.targets().position(|target| target.name == name);
+        if found.is_none() {
             self.errors.push(format!("no target named {name}"));
-            return 0;
-        };
-        let found = (self.targets[id].info.kind, self.targets[id].info.writable);
-        if let Some(wanted) = wanted
-            && wanted != found
-        {
-            let told = |(kind, writable): (TargetKind, bool)| match writable {
-                true => format!("writable {}", kind.name()),
-                false => format!("read-only {}", kind.name()),
-            };
-            self.errors.push(format!("{name} is a {}, not a {}", told(found), told(wanted)));
         }
-        id as TargetId
+        found.map(|index| index as TargetId)
+    }
+
+    /// The target of a handle for a signal of this kind, which clients write or only read.
+    fn handle(&mut self, name: &str, kind: TargetKind, writable: bool) -> TargetId {
+        let Some(id) = self.find(name) else {
+            return TargetId::default();
+        };
+        if self.targets[usize::from(id)].info.writable != writable {
+            self.errors.push(match writable {
+                true => format!("{name} is read-only, and a handle that writes it was taken"),
+                false => format!("{name} is written, and a handle that only reads it was taken"),
+            });
+        }
+        self.handles.push((id, kind));
+        id
     }
 
     // -- conversions --
@@ -389,9 +410,9 @@ impl Config {
     /// Attaches a conversion to a device's signal: to a level [`Inverted`](crate::Inverted),
     /// to a number a [`Scale`](crate::Scale) or [`Points`](crate::Points), to either one that
     /// the machine writes itself ([`Conversion`](crate::Conversion)), and to an axis a scale. From
-    /// then on every function block and every client reads and sets the signal converted, and
-    /// its description shows the conversion's unit and limits; the signal's driver keeps the
-    /// device's values.
+    /// then on every function block and every client reads and sets the signal converted, an
+    /// integer as a float, and its description shows that kind and the conversion's unit and
+    /// limits; the signal's driver keeps the device's values.
     pub fn convert<C, H: Convertible<C>>(&mut self, handle: H, conversion: C) {
         let Attached { target, conversion } = handle.attach(conversion);
         let of = &mut self.targets[usize::from(target)];
@@ -441,8 +462,15 @@ impl Config {
         let stated = limits.into();
         let of = &mut self.targets[usize::from(handle.target())];
         let name = &of.info.name;
-        if !of.is_of_a_device() && quantity != Quantity::Value {
-            self.errors.push(format!("{name}: a virtual signal has limits of its value only"));
+        let has_the_quantity = match of.info.kind {
+            TargetKind::Integer | TargetKind::Float => quantity == Quantity::Value,
+            TargetKind::Axis => quantity != Quantity::Value,
+            _ => false,
+        };
+        let only_measured = of.is_of_a_device() && !of.info.writable;
+        if !has_the_quantity || only_measured {
+            let kind = of.info.kind.name();
+            self.errors.push(format!("{name}: this {kind} has no limits of its {quantity:?} to state"));
             return;
         }
         match stated {

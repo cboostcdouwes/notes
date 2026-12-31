@@ -9,8 +9,8 @@ use ethercat_port::{Outcome, Reason, Value};
 use ethercat_realtime::{Config, OUTPUTS_LET_GO_AFTER, RealtimeConfig, StartError};
 use serde::Deserialize;
 
-const ON: Value = Value::Digital(true);
-const OFF: Value = Value::Digital(false);
+const ON: Value = Value::Boolean(true);
+const OFF: Value = Value::Boolean(false);
 
 /// The clamp's file with these function tables after it.
 fn clamp_with(functions: &str) -> String {
@@ -141,7 +141,7 @@ const ALIVE: &str = "Supervision.alive";
 /// The clamp's period is one millisecond, so this is the block's `quiet_ms` too.
 const QUIET_PERIODS: usize = 5;
 /// What the light falls back to, in counts.
-const DIMMED: i32 = 1000;
+const DIMMED: i64 = 1000;
 
 fn fallback(outputs: &str) -> String {
     clamp_with(&format!(
@@ -163,14 +163,14 @@ fn go_quiet(rig: &mut Rig) {
 /// A client's sign of life: the heartbeat at the other level.
 fn beat(rig: &mut Rig) -> u64 {
     let level = rig.reading(HEARTBEAT).value == OFF;
-    rig.send(HEARTBEAT, Value::Digital(level))
+    rig.send(HEARTBEAT, Value::Boolean(level))
 }
 
 /// Everything on while the clients are alive, then quiet.
 fn quiet_after_everything_was_on() -> Rig {
     let mut rig = supervised();
     rig.step();
-    for (output, value) in [("Close", ON), ("Lamp", ON), ("Light", Value::whole(5 * DIMMED))] {
+    for (output, value) in [("Close", ON), ("Lamp", ON), ("Light", Value::Integer(5 * DIMMED))] {
         rig.send(output, value);
     }
     rig.steps(2);
@@ -204,7 +204,7 @@ fn a_quiet_time_below_two_periods_counts_as_two() {
 fn while_the_clients_are_quiet_each_output_has_its_fallback_and_a_held_one_keeps_its_value() {
     let rig = quiet_after_everything_was_on();
     assert_eq!(rig.reading("Close").value, OFF);
-    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
+    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
     assert_eq!(rig.reading("Lamp").value, ON);
 }
 
@@ -233,7 +233,7 @@ fn after_a_toggle_commands_are_taken_again_and_the_outputs_stay_where_they_fell_
     beat(&mut rig);
     rig.step();
     assert_eq!(rig.reading(ALIVE).value, ON);
-    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
+    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
     let id = rig.send("Close", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
@@ -261,7 +261,7 @@ fn a_heartbeat_that_goes_on_through_a_loss_of_control_keeps_the_clients_alive_an
     assert!(!rig.changes(ALIVE).contains(&OFF));
     beat(&mut rig);
     rig.steps(2);
-    assert_eq!(rig.reading("Light").value, Value::whole(0));
+    assert_eq!(rig.reading("Light").value, Value::Integer(0));
     let id = rig.send("Close", ON);
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
@@ -277,7 +277,7 @@ fn clients_that_go_quiet_while_control_is_lost_leave_each_output_at_its_fallback
     rig.steps(3);
     assert!(rig.in_control());
     assert_eq!(rig.reading(ALIVE).value, OFF);
-    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED));
+    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED));
     assert_eq!(rig.reading("Lamp").value, OFF);
 }
 
@@ -305,8 +305,9 @@ fn a_fallback_its_output_cannot_take_stops_the_start() {
     for outputs in [
         "{ Close = 5 }",
         "{ Light = true }",
-        // The light takes whole counts.
+        // The light takes integers.
         "{ Light = 0.5 }",
+        "{ Light = 40.0 }",
         "{ Closed = false }",
         "{ Clsoe = false }",
     ] {
@@ -314,8 +315,18 @@ fn a_fallback_its_output_cannot_take_stops_the_start() {
     }
 }
 
+#[test]
+fn a_fallback_of_another_kind_than_its_outputs_is_refused_naming_the_block_and_the_output() {
+    let config = config_with(&fallback("{ Light = 40.0 }"), &FunctionBlockTypes::every_machines());
+    let Err(StartError::Config(problems)) = Rig::start(config, clamp_ring(), &RealtimeConfig::default()) else {
+        panic!("the machine starts");
+    };
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains(SUPERVISION) && problems[0].contains("Light"), "{problems:?}");
+}
+
 /// The light's table in the clamp's file.
-const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number\"\nchannel = 1\n";
+const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"integer\"\nchannel = 1\n";
 
 #[test]
 fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
@@ -327,21 +338,21 @@ fn an_output_whose_fallback_is_outside_its_limits_keeps_what_it_has() {
     let file = fallback(&format!("{{ Light = {DIMMED} }}")).replace(LIGHT, &format!("{LIGHT}{limits}"));
     let mut rig = started(&file);
     rig.step();
-    let given = rig.send("Light", Value::whole(DIMMED - 1));
+    let given = rig.send("Light", Value::Integer(DIMMED - 1));
     rig.steps(2);
     assert_eq!(rig.outcome(given), Some(Outcome::Applied));
     rig.steps(2 * QUIET_PERIODS as usize);
-    assert_eq!(rig.reading("Light").value, Value::whole(DIMMED - 1));
+    assert_eq!(rig.reading("Light").value, Value::Integer(DIMMED - 1));
 }
 
 #[test]
-fn a_scaled_output_falls_back_to_a_number_with_decimals_or_a_whole_one() {
+fn a_scaled_output_falls_back_to_a_float_also_where_the_file_writes_it_without_decimals() {
     let in_volts = "unit = \"V\"\nscale = { device = 3000 }\n";
     for (written, volts) in [("4.5", 4.5), ("4", 4.0)] {
         let file = fallback(&format!("{{ Light = {written} }}")).replace(LIGHT, &format!("{LIGHT}{in_volts}"));
         let mut rig = started(&file);
         rig.steps(2 * QUIET_PERIODS as usize);
-        assert_eq!(rig.reading("Light").value, Value::Number(Some(volts)), "{written}");
+        assert_eq!(rig.reading("Light").value, Value::Float(Some(volts)), "{written}");
     }
 }
 

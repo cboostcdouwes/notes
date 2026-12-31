@@ -2,10 +2,11 @@
 //! the gRPC interface.
 
 use crate::control_losses::log_control_losses;
+use crate::falling_behind::log_falling_behind;
 use crate::machine_changes::log_machine_changes;
-use crate::missed_deadlines::log_missed_deadlines;
 use crate::written_log::write_log;
 use crate::{Arguments, SimulatedRing};
+use ethercat_bus_recorder::Recording;
 use ethercat_frontend::targets::FrontTarget;
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::{ExtraServices, ServeError, ServiceOptions, serve};
@@ -59,15 +60,30 @@ fn real_ring_in_this_build() -> Result<(), RunError> {
     }
 }
 
+/// Starts the realtime part on this bus, recorded where it is asked for.
+#[cfg(any(feature = "ethercrab", feature = "simulated-ring"))]
+pub(crate) fn start_on(
+    bus: impl ethercat_realtime::Bus,
+    config: Config,
+    realtime: RealtimeConfig,
+    recording: Option<&Recording>,
+) -> Result<(Port, CycleThread), RunError> {
+    Ok(match recording {
+        Some(recording) => ethercat_realtime::start(config, recording.of(bus), realtime)?,
+        None => ethercat_realtime::start(config, bus, realtime)?,
+    })
+}
+
 #[cfg(feature = "ethercrab")]
 fn start_on_interface(
     interface: &str,
     config: Config,
     realtime: RealtimeConfig,
+    recording: Option<&Recording>,
 ) -> Result<(Port, CycleThread), RunError> {
     let bus = ethercat_realtime::EthercrabBus::open(interface, realtime.priority)
         .map_err(|error| StartError::Bus(error.to_string()))?;
-    Ok(ethercat_realtime::start(config, bus, realtime)?)
+    start_on(bus, config, realtime, recording)
 }
 
 #[cfg(not(feature = "ethercrab"))]
@@ -75,6 +91,7 @@ fn start_on_interface(
     _interface: &str,
     _config: Config,
     _realtime: RealtimeConfig,
+    _recording: Option<&Recording>,
 ) -> Result<(Port, CycleThread), RunError> {
     Err(RunError::NoRealRing)
 }
@@ -137,14 +154,16 @@ pub fn run(
         lock_memory: arguments.priority.is_some(),
         ..RealtimeConfig::default()
     });
+    let recording = arguments.record_in.as_deref().map(Recording::start).transpose();
+    let recording = recording.map_err(io("starting the recording of the ring"))?;
     // The handle of a simulated ring is kept until the end.
     let (port, cycle, _simulated_ring) = match &arguments.interface {
         Some(interface) => {
-            let (port, cycle) = start_on_interface(interface, config, realtime)?;
+            let (port, cycle) = start_on_interface(interface, config, realtime, recording.as_ref())?;
             (port, cycle, None)
         }
         None => {
-            let (port, cycle, ring) = simulated.start(config, file, realtime)?;
+            let (port, cycle, ring) = simulated.start(config, file, realtime, recording.as_ref())?;
             (port, cycle, Some(ring))
         }
     };
@@ -217,7 +236,7 @@ fn serving(
             }
         };
         println!("gRPC interface on {listening_on}");
-        tokio::spawn(log_missed_deadlines(clients.clone()));
+        tokio::spawn(log_falling_behind(clients.clone()));
         tokio::spawn(log_control_losses(clients.clone()));
         tokio::spawn(log_machine_changes(clients.clone()));
         serve(clients, options, extra_services, listener, until).await?;

@@ -111,7 +111,7 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
         rig.set_input(1, 0, round % 7 != 3);
         for (target, value) in [(lamp, round % 2 == 0), (close, true), (guard, round % 2 == 0), (blink, true)] {
             id += 1;
-            rig.port.commands.submit(ethercat_port::Command { id, target, value: Value::Digital(value) }).unwrap();
+            rig.port.commands.submit(ethercat_port::Command { id, target, value: Value::Boolean(value) }).unwrap();
         }
         rig.sim.set_failing(round % 10 == 5);
         // The server is late in the period after the failed one, with commands that wait.
@@ -123,7 +123,7 @@ fn a_period_with_commands_functions_a_sequence_a_failed_exchange_and_a_loss_of_c
     }
     assert_eq!(CALLS.with(Cell::get), 0);
     assert!(rig.outcomes.len() > 100, "the measured periods did real work");
-    let losses = rig.changes(CONTROL_LOSS).into_iter().filter(|cause| *cause != Value::whole(0)).count();
+    let losses = rig.changes(CONTROL_LOSS).into_iter().filter(|cause| *cause != Value::Integer(0)).count();
     assert!(losses >= 5, "control was lost {losses} times");
     let blinked = rig.changes("Blinks").len();
     assert!(blinked > 10, "the sequence ran: {blinked} changes");

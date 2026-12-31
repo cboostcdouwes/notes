@@ -147,11 +147,11 @@ const BLAST: u32 = 3;
 /// An ejector: once an item passed the first distance sensor while an eject is requested, the
 /// valve opens `DELAY` periods later for `BLAST` periods.
 fn ejector(config: &mut Config) {
-    let sensor = config.number_input(&distance(0));
+    let sensor = config.float_input(&distance(0));
     let valve = config.output(VALVE);
     let request = config.virtual_signal(EJECT, false).client_writable();
     config.on_command(EJECTOR, move |io, command| {
-        let requests = command.target == request.id() && command.value == Value::Digital(true);
+        let requests = command.target == request.id() && command.value == Value::Boolean(true);
         match requests && io.read(request) {
             true => Err(Refusal("an eject is pending")),
             false => Ok(()),
@@ -216,7 +216,7 @@ fn home_sled(rig: &mut Rig) {
     rig.step_until("the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
     // The sled's moves in these tests: 200 mm/s, 1000 mm/s².
     for (part, rate) in [(MOVE_SPEED, 200.0), (MOVE_ACCELERATION, 1000.0)] {
-        let written = rig.command(&format!("{SLED}.{part}"), Value::Number(Some(rate)));
+        let written = rig.command(&format!("{SLED}.{part}"), Value::Float(Some(rate)));
         assert_eq!(written, Some(Outcome::Applied), "{part}");
     }
 }
@@ -412,11 +412,13 @@ fn every_device_of_the_machine_starts_and_every_live_reading_is_carried_by_the_e
         assert_eq!(rig.reading(&target.name).fresh_at, Some(period), "{}", target.name);
     }
     for kind in [
-        (TargetKind::Digital, false),
-        (TargetKind::Digital, true),
-        (TargetKind::Number, true),
+        (TargetKind::Boolean, false),
+        (TargetKind::Boolean, true),
+        (TargetKind::Integer, false),
+        (TargetKind::Integer, true),
+        (TargetKind::Float, false),
+        (TargetKind::Float, true),
         (TargetKind::Axis, true),
-        (TargetKind::Number, false),
     ] {
         assert!(description.targets.iter().any(|target| (target.kind, target.writable) == kind), "{kind:?}");
     }
@@ -428,14 +430,14 @@ fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowl
     home_sled(&mut rig);
     // In millimetres and millimetres per second.
     let (fast, slow, slow_from, fast_from, end) = (1000, 480, 120, 950, 1206);
-    let decimal = |amount: i32| Value::Number(Some(amount.into()));
+    let float = |amount: i32| Value::Float(Some(amount.into()));
     let changes = [("at_1", slow_from), ("speed_1", slow), ("at_2", fast_from), ("speed_2", fast)];
     for (signal, amount) in changes {
-        rig.send(&format!("{SLED_PROFILE}.{signal}"), decimal(amount));
+        rig.send(&format!("{SLED_PROFILE}.{signal}"), float(amount));
     }
-    rig.send(&format!("{SLED_PROFILE}.count"), Value::whole(2));
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), decimal(fast));
-    rig.send(&format!("{SLED}.{MOVE_ACCELERATION}"), decimal(6000));
+    rig.send(&format!("{SLED_PROFILE}.count"), Value::Integer(2));
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), float(fast));
+    rig.send(&format!("{SLED}.{MOVE_ACCELERATION}"), float(6000));
     assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
 
     // By 240 mm the sled has braked to the slow speed, at 6000 mm/s².
@@ -458,7 +460,7 @@ fn the_sleds_stroke_with_two_speed_changes_passes_the_stretch_between_them_slowl
     assert!(fastest_between <= slow, "{fastest_between}");
     assert!(fastest_after > slow, "{fastest_after}");
     assert!(slowest >= slow - 1, "{slowest}");
-    assert_eq!(rig.reading(&format!("{SLED_PROFILE}.failed")).value, Value::Digital(false));
+    assert_eq!(rig.reading(&format!("{SLED_PROFILE}.failed")).value, Value::Boolean(false));
 }
 
 #[test]
@@ -493,8 +495,8 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         sensor.distance = SimDistance::Millimeters(-4321);
         sensor.quality = QUALITY;
     });
-    assert_eq!(rig.command("FlipperUp", Value::Digital(true)), Some(Outcome::Applied));
-    let refused = rig.command("FlipperDown", Value::Digital(true));
+    assert_eq!(rig.command("FlipperUp", Value::Boolean(true)), Some(Outcome::Applied));
+    let refused = rig.command("FlipperDown", Value::Boolean(true));
     assert!(matches!(refused, Some(Outcome::Rejected(Reason::Refused { .. }))), "{refused:?}");
 
     rig.step_until("every move ends", 2000, |rig| {
@@ -508,8 +510,8 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
         let at = rig.sim.with_device::<SimEcomodul, _>(drive, |drive| drive.position(number + 1));
         assert!(at < 0, "the drive stands at {at}");
     }
-    assert_eq!(rig.reading(&distance(1)).value, Value::Number(Some(-4321.0)));
-    assert_eq!(rig.reading(&distance_quality(1)).value, Value::whole(QUALITY.into()));
+    assert_eq!(rig.reading(&distance(1)).value, Value::Float(Some(-4321.0)));
+    assert_eq!(rig.reading(&distance_quality(1)).value, Value::Integer(QUALITY.into()));
 }
 
 #[test]
@@ -568,8 +570,8 @@ fn a_falling_safety_run_bit_stops_the_sled_and_latches_the_blocks_in_the_same_pe
     });
     rig.step();
     let latched_in = rig.state.as_ref().unwrap().period;
-    assert_eq!(rig.reading(&at_stop(block)).value, Value::whole(2));
-    assert_eq!(rig.reading(&at_stop(&format!("{block}.{BLOCK_DIAGNOSIS}"))).value, Value::whole(1));
+    assert_eq!(rig.reading(&at_stop(block)).value, Value::Integer(2));
+    assert_eq!(rig.reading(&at_stop(&format!("{block}.{BLOCK_DIAGNOSIS}"))).value, Value::Integer(1));
     assert_eq!(rig.edges(&stop(&rig)), (1, 0));
     // The image built in the period the bit fell already carries the sled's Halt.
     rig.step();
@@ -595,7 +597,7 @@ fn a_signal_moved_to_another_channel_needs_only_the_machine_file() {
     let mut rig = started(config(&rewired));
     rig.sim.with_device::<SimTerminal, _>(2, |terminal| terminal.set_input(3, true));
     rig.step();
-    assert_eq!(rig.reading("Start").value, Value::Digital(true));
+    assert_eq!(rig.reading("Start").value, Value::Boolean(true));
 }
 
 #[test]
@@ -623,12 +625,12 @@ fn the_green_lamp_follows_the_pallet_input_one_period_later() {
             .filter(|target| target.device == lamp.device && target.name != lamp.name)
             .collect();
         // The lamp's bit is the one no other output of its terminal moves.
-        assert!(others.iter().all(|other| rig.reading(&other.name).value == Value::Digital(false)));
+        assert!(others.iter().all(|other| rig.reading(&other.name).value == Value::Boolean(false)));
         rig.sim.outputs(lamps) != [0]
     };
     rig.sim.with_device::<SimTerminal, _>(pallets, |terminal| terminal.set_input(0, true));
     rig.step();
-    assert_eq!(rig.reading("Green").value, Value::Digital(true));
+    assert_eq!(rig.reading("Green").value, Value::Boolean(true));
     assert!(!green(&rig), "set in this period, exchanged in the next");
     rig.step();
     assert!(green(&rig));
@@ -643,16 +645,16 @@ fn while_the_flipper_hold_is_true_a_command_to_the_flipper_is_refused_naming_the
     let mut config = machine();
     flipper_hold(&mut config);
     let mut rig = started(config);
-    assert_eq!(rig.command(FLIPPER_HOLD, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(FLIPPER_HOLD, Value::Boolean(true)), Some(Outcome::Applied));
     let function = rig.function(FLIPPER_HOLD);
     assert!(matches!(
-        rig.command("FlipperUp", Value::Digital(true)),
+        rig.command("FlipperUp", Value::Boolean(true)),
         Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
     ));
-    assert_eq!(rig.reading("FlipperUp").value, Value::Digital(false));
+    assert_eq!(rig.reading("FlipperUp").value, Value::Boolean(false));
 
-    assert_eq!(rig.command(FLIPPER_HOLD, Value::Digital(false)), Some(Outcome::Applied));
-    assert_eq!(rig.command("FlipperUp", Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(FLIPPER_HOLD, Value::Boolean(false)), Some(Outcome::Applied));
+    assert_eq!(rig.command("FlipperUp", Value::Boolean(true)), Some(Outcome::Applied));
 }
 
 /// The machine with the ejector, after it read that nothing is in front of its sensor.
@@ -682,7 +684,7 @@ fn pass_an_item(rig: &mut Rig, periods: usize) -> Vec<usize> {
     let mut open = Vec::new();
     for period in 0..periods {
         rig.step();
-        if rig.reading(VALVE).value == Value::Digital(true) {
+        if rig.reading(VALVE).value == Value::Boolean(true) {
             open.push(period);
         }
     }
@@ -692,11 +694,11 @@ fn pass_an_item(rig: &mut Rig, periods: usize) -> Vec<usize> {
 #[test]
 fn the_ejector_opens_the_valve_delay_periods_after_the_item_passed_for_blast_periods() {
     let mut rig = with_ejector();
-    assert_eq!(rig.command(EJECT, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(EJECT, Value::Boolean(true)), Some(Outcome::Applied));
     let open = pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize);
     let expected: Vec<usize> = (DELAY as usize..(DELAY + BLAST) as usize).collect();
     assert_eq!(open, expected);
-    assert_eq!(rig.reading(EJECT).value, Value::Digital(false));
+    assert_eq!(rig.reading(EJECT).value, Value::Boolean(false));
 }
 
 #[test]
@@ -708,22 +710,22 @@ fn an_item_passing_without_an_eject_request_is_not_ejected() {
 #[test]
 fn an_eject_request_while_one_is_pending_is_refused_naming_the_ejector() {
     let mut rig = with_ejector();
-    assert_eq!(rig.command(EJECT, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(EJECT, Value::Boolean(true)), Some(Outcome::Applied));
     let function = rig.function(EJECTOR);
     assert!(matches!(
-        rig.command(EJECT, Value::Digital(true)),
+        rig.command(EJECT, Value::Boolean(true)),
         Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
     ));
 
     pass_an_item(&mut rig, 4 * (DELAY + BLAST) as usize);
-    assert_eq!(rig.command(EJECT, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(EJECT, Value::Boolean(true)), Some(Outcome::Applied));
 }
 
 #[test]
 fn a_distance_that_is_not_known_does_not_count_as_the_item_having_passed() {
     let mut rig = with_ejector();
     let master = position(&rig, &distance(0));
-    rig.command(EJECT, Value::Digital(true));
+    rig.command(EJECT, Value::Boolean(true));
     set_distance(&rig, NEAR / 2);
     rig.steps(2);
     // The sensor drops out with the item in front of it, and comes back with the item still
@@ -731,15 +733,15 @@ fn a_distance_that_is_not_known_does_not_count_as_the_item_having_passed() {
     rig.sim.with_device::<SimEl6224, _>(master, |master| master.unplug(0));
     for _ in 0..4 * (DELAY + BLAST) {
         rig.step();
-        assert_eq!(rig.reading(&distance(0)).value, Value::Number(None));
-        assert_eq!(rig.reading(VALVE).value, Value::Digital(false));
+        assert_eq!(rig.reading(&distance(0)).value, Value::Float(None));
+        assert_eq!(rig.reading(VALVE).value, Value::Boolean(false));
     }
     rig.sim.set_failing(true);
     for _ in 0..4 * (DELAY + BLAST) {
         rig.step();
-        assert_eq!(rig.reading(VALVE).value, Value::Digital(false));
+        assert_eq!(rig.reading(VALVE).value, Value::Boolean(false));
     }
-    assert_eq!(rig.reading(EJECT).value, Value::Digital(true), "still pending");
+    assert_eq!(rig.reading(EJECT).value, Value::Boolean(true), "still pending");
 }
 
 // -- a loss of control --
@@ -748,7 +750,7 @@ fn a_distance_that_is_not_known_does_not_count_as_the_item_having_passed() {
 fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine_goes_on_once_enabled_and_homed() {
     let mut rig = started(machine());
     home_sled(&mut rig);
-    assert_eq!(rig.command(GREEN, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
     let end = 1000;
     assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
     rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190);
@@ -770,9 +772,9 @@ fn an_outage_in_a_move_of_the_sled_brakes_it_and_switches_it_off_and_the_machine
     assert!((15.0..25.0).contains(&braked_over_mm), "{braked_over_mm} mm");
     rig.steps(500);
     assert_eq!(stands_at(&rig), switched_off_at);
-    assert_eq!(rig.reading(GREEN).value, Value::Digital(false));
+    assert_eq!(rig.reading(GREEN).value, Value::Boolean(false));
     // The client that is there kept its heartbeat through the outage.
-    assert!(!rig.changes(&alive()).contains(&Value::Digital(false)));
+    assert!(!rig.changes(&alive()).contains(&Value::Boolean(false)));
 
     home_sled(&mut rig);
     assert_eq!(command(&mut rig, SLED, sled_to(end)), Some(Outcome::Applied));
@@ -806,14 +808,14 @@ fn enable_and_home(rig: &mut Rig, name: &str) {
 fn starts_anew(rig: &mut Rig) {
     let axes = || [SLED].into_iter().chain(LIGHTS);
     for _ in 0..500 {
-        assert_eq!(rig.reading(GREEN).value, Value::Digital(false));
+        assert_eq!(rig.reading(GREEN).value, Value::Boolean(false));
         for name in axes() {
             let AxisReading { state, speed, referenced, .. } = axis(rig, name);
             assert_eq!((state, speed, referenced), (AxisState::Disabled, 0, false), "{name}");
         }
         rig.step();
     }
-    assert_eq!(rig.command(GREEN, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
     home_sled(rig);
     LIGHTS.iter().for_each(|light| enable_and_home(rig, light));
     for name in axes() {
@@ -829,7 +831,7 @@ fn at_work() -> Rig {
     let mut rig = started(machine());
     home_sled(&mut rig);
     LIGHTS.iter().for_each(|light| enable_and_home(&mut rig, light));
-    assert_eq!(rig.command(GREEN, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(GREEN, Value::Boolean(true)), Some(Outcome::Applied));
     assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
     rig.step_until("the sled is at its speed", 200, |rig| axis(rig, SLED).speed >= 190);
     rig
@@ -868,8 +870,8 @@ fn the_ring_is_not_set_up_again_before_the_sled_has_braked() {
     let mut rig = started(machine());
     home_sled(&mut rig);
     let (speed, acceleration) = (1000.0, 1200.0);
-    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Number(Some(speed)));
-    rig.command(&format!("{SLED}.{MOVE_ACCELERATION}"), Value::Number(Some(acceleration)));
+    rig.command(&format!("{SLED}.{MOVE_SPEED}"), Value::Float(Some(speed)));
+    rig.command(&format!("{SLED}.{MOVE_ACCELERATION}"), Value::Float(Some(acceleration)));
     assert_eq!(command(&mut rig, SLED, sled_to(1000)), Some(Outcome::Applied));
     rig.step_until("the sled is at its speed", 200, |rig| f64::from(axis(rig, SLED).speed) >= 0.95 * speed);
 
@@ -942,12 +944,12 @@ fn goes_on_as_after_a_start(mut used: Rig) {
 fn drivers_at_work() -> Rig {
     let mut rig = started(drivers_alone());
     let targets = &rig.port.description.targets;
-    let outputs = targets.iter().filter(|target| target.kind == TargetKind::Digital && target.writable);
+    let outputs = targets.iter().filter(|target| target.kind == TargetKind::Boolean && target.writable);
     let outputs: Vec<String> = outputs.map(|target| target.name.clone()).collect();
     for output in outputs {
-        rig.command(&output, Value::Digital(true));
+        rig.command(&output, Value::Boolean(true));
     }
-    assert_eq!(rig.reading(GREEN).value, Value::Digital(true));
+    assert_eq!(rig.reading(GREEN).value, Value::Boolean(true));
     for name in [SLED].into_iter().chain(LIGHTS) {
         enable_and_home(&mut rig, name);
     }
@@ -1013,10 +1015,10 @@ fn periods_of_the_whole_ring_at_work_dont_allocate() {
             320 | 700 => rig.stall(OUTPUTS_LET_GO_AFTER),
             _ => {}
         }
-        rig.send("Green", Value::Digital(period % 2 == 0));
-        rig.send("FlipperUp", Value::Digital(period % 3 == 0));
-        rig.send(FLIPPER_HOLD, Value::Digital(period % 50 < 25));
-        rig.send(EJECT, Value::Digital(true));
+        rig.send("Green", Value::Boolean(period % 2 == 0));
+        rig.send("FlipperUp", Value::Boolean(period % 3 == 0));
+        rig.send(FLIPPER_HOLD, Value::Boolean(period % 50 < 25));
+        rig.send(EJECT, Value::Boolean(true));
         set_distance(&rig, if period % 40 < 20 { NEAR / 2 } else { 4 * NEAR });
         rig.sim.set_failing(period % 211 == 210);
         allocations += rig.step_counting_allocations();
@@ -1060,10 +1062,10 @@ fn the_sleds_vacuum_valves_are_interlocked_though_they_sit_on_two_terminals() {
     assert_ne!(terminal(members[0]), terminal(members[1]));
 
     let mut rig = started(machine());
-    assert_eq!(rig.command(members[0], Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(members[0], Value::Boolean(true)), Some(Outcome::Applied));
     let function = rig.function(SLED_VACUUM_INTERLOCK);
     assert!(matches!(
-        rig.command(members[1], Value::Digital(true)),
+        rig.command(members[1], Value::Boolean(true)),
         Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
     ));
 }
@@ -1073,10 +1075,10 @@ fn a_second_member_of_an_interlock_is_refused_naming_the_files_block() {
     let (name, block) = blocks_of_type("mutually_exclusive").remove(0);
     let members: Vec<&str> = block["members"].as_array().unwrap().iter().map(|m| m.as_str().unwrap()).collect();
     let mut rig = started(machine());
-    assert_eq!(rig.command(members[0], Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(members[0], Value::Boolean(true)), Some(Outcome::Applied));
     let function = rig.function(&name);
     assert!(matches!(
-        rig.command(members[1], Value::Digital(true)),
+        rig.command(members[1], Value::Boolean(true)),
         Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
     ));
 }
@@ -1112,7 +1114,7 @@ fn the_flipper_is_not_lowered_while_the_sled_stands_partly_under_it() {
     rig.step_until("the sled stands partly under the flipper", 2000, |rig| {
         axis(rig, SLED).state == AxisState::Idle && axis(rig, SLED).position == from
     });
-    let lowered = rig.command(block["lowers"].as_str().unwrap(), Value::Digital(true));
+    let lowered = rig.command(block["lowers"].as_str().unwrap(), Value::Boolean(true));
     assert!(refused_by_the_protection(&rig, lowered), "{lowered:?}");
 }
 
@@ -1131,9 +1133,9 @@ fn with_the_protections_bypass_on_the_sled_moves_without_the_flipper_confirmed_u
     let mut rig = started(machine());
     set_flipper_up(&rig, false);
     let bypass = format!("{SLED_FLIPPER_PROTECTION}.bypass");
-    assert_eq!(rig.command(&bypass, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(&bypass, Value::Boolean(true)), Some(Outcome::Applied));
     home_sled(&mut rig);
-    assert_eq!(rig.reading(&format!("{SLED}.{PROTECTION_BYPASSED}")).value, Value::Digital(true));
+    assert_eq!(rig.reading(&format!("{SLED}.{PROTECTION_BYPASSED}")).value, Value::Boolean(true));
 }
 
 // -- clients that go quiet --
@@ -1210,8 +1212,8 @@ fn the_fallback_block_stops_every_axis_as_0_0_5_stops_its_axes() {
 fn abandoned() -> (Rig, String) {
     let output = switched_off_when_quiet();
     let mut rig = started(without_a_client(&machine_file()));
-    assert_eq!(rig.command(&output, Value::Digital(true)), Some(Outcome::Applied));
-    assert_eq!(rig.reading(&output).value, Value::Digital(true));
+    assert_eq!(rig.command(&output, Value::Boolean(true)), Some(Outcome::Applied));
+    assert_eq!(rig.reading(&output).value, Value::Boolean(true));
     rig.steps(quiet_periods());
     (rig, output)
 }
@@ -1220,17 +1222,17 @@ fn abandoned() -> (Rig, String) {
 fn while_a_client_toggles_the_heartbeat_a_supervised_output_keeps_its_commanded_level() {
     let output = switched_off_when_quiet();
     let mut rig = started(machine());
-    assert_eq!(rig.command(&output, Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command(&output, Value::Boolean(true)), Some(Outcome::Applied));
     rig.steps(3 * quiet_periods());
-    assert_eq!(rig.reading(&alive()).value, Value::Digital(true));
-    assert_eq!(rig.reading(&output).value, Value::Digital(true));
+    assert_eq!(rig.reading(&alive()).value, Value::Boolean(true));
+    assert_eq!(rig.reading(&output).value, Value::Boolean(true));
 }
 
 #[test]
 fn without_a_heartbeat_a_supervised_output_goes_to_its_fallback() {
     let (rig, output) = abandoned();
-    assert_eq!(rig.reading(&alive()).value, Value::Digital(false));
-    assert_eq!(rig.reading(&output).value, Value::Digital(false));
+    assert_eq!(rig.reading(&alive()).value, Value::Boolean(false));
+    assert_eq!(rig.reading(&output).value, Value::Boolean(false));
 }
 
 #[test]
@@ -1238,15 +1240,15 @@ fn a_command_to_a_supervised_output_without_a_heartbeat_is_refused_naming_the_fa
     let (mut rig, output) = abandoned();
     let function = rig.function(SUPERVISION);
     assert!(matches!(
-        rig.command(&output, Value::Digital(true)),
+        rig.command(&output, Value::Boolean(true)),
         Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
     ));
 }
 
 /// A client's sign of life: the heartbeat at the other level.
 fn beat(rig: &mut Rig) {
-    let level = rig.reading(&heartbeat()).value == Value::Digital(false);
-    rig.send(&heartbeat(), Value::Digital(level));
+    let level = rig.reading(&heartbeat()).value == Value::Boolean(false);
+    rig.send(&heartbeat(), Value::Boolean(level));
 }
 
 /// Steps with a heartbeat in every period, until `done`.
@@ -1269,13 +1271,13 @@ fn the_sled_is_stopped_on_its_way_when_its_client_goes_quiet() {
     rig.send(SLED, Value::AxisCommand(AxisCommand::Home));
     alive_until(&mut rig, "the sled is homed", 300, |rig| axis(rig, SLED).state == AxisState::Idle);
     // 200 mm/s: the stroke takes far longer than the heartbeat may stay away.
-    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Number(Some(200.0)));
+    rig.send(&format!("{SLED}.{MOVE_SPEED}"), Value::Float(Some(200.0)));
     let far_mm = 1000;
     rig.send(SLED, Value::AxisCommand(sled_to(far_mm)));
     alive_until(&mut rig, "the sled moves", 50, |rig| axis(rig, SLED).state == AxisState::Moving);
 
     rig.step_until("the sled stands", 10 * quiet_periods(), |rig| axis(rig, SLED).state == AxisState::Idle);
-    assert_eq!(rig.reading(&alive()).value, Value::Digital(false));
+    assert_eq!(rig.reading(&alive()).value, Value::Boolean(false));
     assert!(axis(&rig, SLED).position < far_mm, "{}", axis(&rig, SLED).position);
 }
 
@@ -1310,7 +1312,7 @@ fn a_light_bar_is_commanded_as_a_brightness_which_falls_with_its_voltage() {
             i16::from_le_bytes([image[2 * channel], image[2 * channel + 1]])
         };
         let described = &rig.port.description.targets[usize::from(rig.port.description.target(name).unwrap())];
-        assert_eq!((described.kind, described.writable), (TargetKind::Number, true), "{name}");
+        assert_eq!((described.kind, described.writable), (TargetKind::Float, true), "{name}");
         assert_eq!(
             described.limits_of(Quantity::Value),
             Some(Limits::between(BRIGHTNESS_AT_10_V, BRIGHTNESS_AT_0_V)),
@@ -1320,19 +1322,19 @@ fn a_light_bar_is_commanded_as_a_brightness_which_falls_with_its_voltage() {
 
         // A quarter of the voltage, and its two ends.
         for (brightness, share) in [(BRIGHTNESS_AT_10_V, 1.0), (brightness_at(0.25), 0.25), (BRIGHTNESS_AT_0_V, 0.0)] {
-            assert_eq!(rig.command(name, Value::Number(Some(brightness))), Some(Outcome::Applied), "{name}");
+            assert_eq!(rig.command(name, Value::Float(Some(brightness))), Some(Outcome::Applied), "{name}");
             rig.steps(2);
             assert_eq!(f64::from(counts(&rig)), (share * f64::from(highest)).round(), "{name}");
             // It reads back within half a count of what was set.
-            let read_back = rig.reading(name).value.number().expect("it reads as a number");
+            let read_back = rig.reading(name).value.float().expect("it reads as a float");
             let half_a_count = (BRIGHTNESS_AT_0_V - BRIGHTNESS_AT_10_V) / f64::from(highest) / 2.0;
             assert!((read_back - brightness).abs() <= half_a_count, "{name} reads back {read_back}");
         }
         for beyond in [BRIGHTNESS_AT_0_V + 0.4, BRIGHTNESS_AT_10_V - 0.4] {
-            let refused = rig.command(name, Value::Number(Some(beyond)));
+            let refused = rig.command(name, Value::Float(Some(beyond)));
             assert_eq!(refused, Some(Outcome::Rejected(Reason::OutOfRange)), "{name}: {beyond}");
         }
-        assert_eq!(rig.command(name, Value::Digital(true)), Some(Outcome::Rejected(Reason::WrongValueKind)), "{name}");
+        assert_eq!(rig.command(name, Value::Boolean(true)), Some(Outcome::Rejected(Reason::WrongValueKind)), "{name}");
     }
 }
 
@@ -1366,7 +1368,7 @@ impl WithTheLift {
     }
 
     async fn written(&self, name: &str, value: f64) -> Outcome {
-        self.came_of(name, Value::Number(Some(value))).await
+        self.came_of(name, Value::Float(Some(value))).await
     }
 
     /// What came of giving a target this value, also where the lift's own check refuses it at
@@ -1396,7 +1398,7 @@ impl WithTheLift {
     /// What a light's position part reads, or the lift's height.
     fn height(&self, of: &str) -> Option<f64> {
         match self.read(&format!("{of}.{POSITION}")) {
-            Value::Number(height) => height,
+            Value::Float(height) => height,
             other => panic!("the height of {of} reads {other:?}"),
         }
     }
@@ -1435,10 +1437,10 @@ impl WithTheLift {
         stands && LIGHTS.map(|light| self.height(light)) == of_lights.map(Some)
     }
 
-    /// What a written number reads.
-    fn number(&self, name: &str) -> f64 {
+    /// What a written float reads.
+    fn float(&self, name: &str) -> f64 {
         match self.read(name) {
-            Value::Number(Some(number)) => number,
+            Value::Float(Some(float)) => float,
             other => panic!("{name} reads {other:?}"),
         }
     }
@@ -1458,7 +1460,7 @@ async fn a_connected_client_uses_the_lift_again_after_the_lights_module_lost_its
     machine.sim.return_supply(module);
     let refused = machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await;
     assert_eq!(refused, Outcome::Rejected(Reason::DevicesNotReached(NotReached::DevicesMissing)));
-    machine.until("the machine is in control again", |machine| machine.read(CONTROL_LOSS) == Value::whole(0));
+    machine.until("the machine is in control again", |machine| machine.read(CONTROL_LOSS) == Value::Integer(0));
     assert_eq!(machine.state(LIGHT_LIFT), AxisState::Disabled);
     let machine = machine.homed().await;
     assert_eq!(machine.outcome(LIGHT_LIFT, light_to(LIGHT_HEIGHT_UM)).await, Outcome::Applied);
@@ -1475,7 +1477,7 @@ async fn the_light_lift_is_described_as_an_axis_with_the_two_lights_and_its_heig
         assert_eq!(machine.described(light).part_of, Some(lift), "{light}");
     }
     let height = machine.described(&format!("{LIGHT_LIFT}.{POSITION}"));
-    assert_eq!((height.part_of, height.measured), (Some(lift), true));
+    assert_eq!((height.part_of, height.is_measurement()), (Some(lift), true));
     machine.stop();
 }
 
@@ -1574,11 +1576,11 @@ async fn a_move_setting_written_to_the_lift_is_the_setting_of_both_lights() {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
         let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
         let wanted = highest / 2.0;
-        assert_ne!(machine.number(&format!("{}.{setting}", LIGHTS[0])), wanted);
+        assert_ne!(machine.float(&format!("{}.{setting}", LIGHTS[0])), wanted);
         assert_eq!(machine.written(&of_lift, wanted).await, Outcome::Applied, "{setting}");
-        machine.until("the lift reads the setting", |machine| machine.number(&of_lift) == wanted);
+        machine.until("the lift reads the setting", |machine| machine.float(&of_lift) == wanted);
         for light in LIGHTS {
-            assert_eq!(machine.number(&format!("{light}.{setting}")), wanted, "{light}.{setting}");
+            assert_eq!(machine.float(&format!("{light}.{setting}")), wanted, "{light}.{setting}");
         }
     }
     machine.stop();
@@ -1589,12 +1591,12 @@ async fn a_move_setting_a_light_would_not_take_is_refused_by_the_lift_and_writte
     let machine = with_the_lift();
     for setting in MOVE_SETTINGS {
         let of_lift = format!("{LIGHT_LIFT}.{setting}");
-        let stood = LIGHTS.map(|light| machine.number(&format!("{light}.{setting}")));
+        let stood = LIGHTS.map(|light| machine.float(&format!("{light}.{setting}")));
         let highest = machine.described(&of_lift).limits_of(Quantity::Value).unwrap().max.unwrap();
         let above = highest + 0.5;
         assert_eq!(machine.written(&of_lift, above).await, Outcome::Rejected(Reason::OutOfRange), "{setting}");
         std::thread::sleep(5 * machine.clients.description().period);
-        assert_eq!(LIGHTS.map(|light| machine.number(&format!("{light}.{setting}"))), stood, "{setting}");
+        assert_eq!(LIGHTS.map(|light| machine.float(&format!("{light}.{setting}"))), stood, "{setting}");
     }
     machine.stop();
 }
@@ -1705,7 +1707,7 @@ async fn a_cycle_that_is_stopped_while_the_lights_move_brakes_them_and_switches_
     let (_, last) = clients.readings(&heights);
     for (axis, height) in (1..).zip(last) {
         assert!(!sim.with_device::<SimEcomodul, _>(drive, |module| module.powered(axis)), "axis {axis}");
-        let Some(Value::Number(Some(height))) = height.map(|reading| reading.value) else {
+        let Some(Value::Float(Some(height))) = height.map(|reading| reading.value) else {
             panic!("axis {axis} has no height");
         };
         assert!(height < f64::from(LIGHT_HEIGHT_UM), "axis {axis} finished its move");

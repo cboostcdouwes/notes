@@ -92,7 +92,7 @@ async fn a_client_s_hello_and_its_commands_are_logged_with_its_address() {
     let served = served();
     let mut client = MachineClient::new(connected(&served).await);
     client.hello(proto::HelloRequest {}).await.unwrap();
-    let on = proto::Value { is: Some(value::Is::Digital(true)) };
+    let on = proto::Value { is: Some(value::Is::Boolean(true)) };
     let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
     let commands = proto::Commands { commands: vec![lit] };
     let mut given = Request::new(commands.clone());
@@ -203,7 +203,7 @@ async fn a_command_under_way_when_serving_is_told_to_end_is_still_answered() {
     const SLOW: Duration = Duration::from_millis(30);
     let served = served_every(SLOW);
     let mut client = MachineClient::new(connected(&served).await);
-    let on = proto::Value { is: Some(value::Is::Digital(true)) };
+    let on = proto::Value { is: Some(value::Is::Boolean(true)) };
     let lit = proto::TargetValue { target: LAMP.to_owned(), value: Some(on) };
     let mut given = Request::new(proto::Commands { commands: vec![lit] });
     given.metadata_mut().insert(VERSION_KEY, version::current().parse().unwrap());

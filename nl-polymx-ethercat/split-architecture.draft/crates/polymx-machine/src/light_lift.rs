@@ -196,8 +196,7 @@ impl FrontTarget for LightLiftHeight {
             limits: vec![(Quantity::Value, travel(self.lights, self.second_higher_by, machine))],
             unit: first.and_then(|position| position.unit.clone()),
             part_of: Some(self.lift),
-            measured: true,
-            ..TargetInfo::new(format!("{LIGHT_LIFT}.{}", axis_part::POSITION), TargetKind::Number)
+            ..TargetInfo::new(format!("{LIGHT_LIFT}.{}", axis_part::POSITION), TargetKind::Float)
         }
     }
 
@@ -206,7 +205,7 @@ impl FrontTarget for LightLiftHeight {
     }
 
     fn reading(&self, readings: &[Reading]) -> Reading {
-        let never = Reading { value: Value::Number(None), fresh_at: None };
+        let never = Reading { value: Value::Float(None), fresh_at: None };
         readings.get(usize::from(self.first_position)).copied().unwrap_or(never)
     }
 }
@@ -248,14 +247,14 @@ impl FrontTarget for LightLiftMoveSetting {
 
     /// Both lights get the value, or neither where one would not take it.
     fn commands(&self, value: Value, _: &[Reading], machine: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {
-        match self.limits(machine).contains(value.number()?) {
+        match self.limits(machine).contains(value.float()?) {
             true => Ok(self.of_lights.map(|setting| (setting, value)).into()),
             false => Err(Reason::OutOfRange),
         }
     }
 
     fn reading(&self, readings: &[Reading]) -> Reading {
-        let never = Reading { value: Value::whole(0), fresh_at: None };
+        let never = Reading { value: Value::Float(Some(0.0)), fresh_at: None };
         readings.get(usize::from(self.of_lights[0])).copied().unwrap_or(never)
     }
 }

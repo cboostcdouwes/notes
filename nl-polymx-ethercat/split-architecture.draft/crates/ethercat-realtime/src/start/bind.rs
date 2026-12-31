@@ -11,8 +11,8 @@ use std::time::Duration;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Signal<W> {
     pub name: String,
-    /// When given, the kind of value the device must declare for the signal, by the word a
-    /// machine file has for it: [`TargetKind::name`], and `decimal` for a measurement.
+    /// When given, the kind of value the device must declare for the signal, by its
+    /// [`TargetKind::name`].
     pub kind: Option<String>,
     pub wiring: W,
 }
@@ -20,14 +20,6 @@ pub struct Signal<W> {
 impl<W> Signal<W> {
     pub fn new(name: &str, wiring: W) -> Signal<W> {
         Signal { name: name.to_owned(), kind: None, wiring }
-    }
-}
-
-/// The word a machine file has for the kind of what a device declares.
-fn word_of_kind(declared: &TargetInfo) -> &'static str {
-    match declared.measured {
-        true => "decimal",
-        false => declared.kind.name(),
     }
 }
 
@@ -86,16 +78,14 @@ impl<'a, W> Binder<'a, W> {
     }
 
     /// Declares the target of one entry, which clients only read. Its kind is that of
-    /// `initial`. A number that starts absent is a measurement ([`TargetInfo::measured`]); one
-    /// that starts at a number is a count or a code, of which every change is an event. Every
-    /// entry needs exactly one target.
+    /// `initial`: a float is a measurement ([`TargetInfo::is_measurement`]); of an integer, a
+    /// count or a code, every change is an event. Every entry needs exactly one target.
     pub fn input(&mut self, entry: Entry<W>, initial: Value) -> Result<Local, String> {
         self.target(entry, false, initial)
     }
 
     /// Declares the target of one entry, which clients write: an output or an axis. Its kind
-    /// is that of `initial`. A number takes whole numbers only until the machine gives it a
-    /// conversion. Every entry needs exactly one target.
+    /// is that of `initial`. Every entry needs exactly one target.
     pub fn output(&mut self, entry: Entry<W>, initial: Value) -> Result<Local, String> {
         self.target(entry, true, initial)
     }
@@ -106,11 +96,11 @@ impl<'a, W> Binder<'a, W> {
             return Err(entry.error("declared twice"));
         }
         let declared = self.wired(signal.name.clone(), writable, initial);
-        let offered = word_of_kind(&declared);
+        let offered = declared.kind.name();
         if let Some(wanted) = &signal.kind
             && wanted != offered
         {
-            return Err(entry.error(format_args!("the configuration says {wanted}, the device offers a {offered}")));
+            return Err(entry.error(format_args!("the configuration says {wanted}, the device offers {offered}")));
         }
         self.taken[entry.index] = true;
         Ok(self.declare(declared, initial))
@@ -122,7 +112,6 @@ impl<'a, W> Binder<'a, W> {
             writable,
             origin: Origin::Wired,
             device: Some(self.position),
-            measured: !writable && initial == Value::Number(None),
             ..TargetInfo::new(name, TargetKind::of(&initial))
         }
     }
@@ -179,8 +168,8 @@ impl<'a, W> Binder<'a, W> {
 
     fn declare_condition(&mut self, name: String, part_of: Option<TargetId>) -> Local {
         self.declare(
-            TargetInfo { device: Some(self.position), part_of, ..TargetInfo::new(name, TargetKind::Digital) },
-            Value::Digital(false),
+            TargetInfo { device: Some(self.position), part_of, ..TargetInfo::new(name, TargetKind::Boolean) },
+            Value::Boolean(false),
         )
     }
 

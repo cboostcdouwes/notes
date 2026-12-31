@@ -195,22 +195,28 @@ pub struct TargetInfo {
     pub features: Vec<AxisFeature>,     // of an axis: what it can be used for
     pub limits: Vec<(Quantity, Limits)>,   // per quantity; a quantity that is not listed has no limit
     pub unit: Option<String>,           // of the target's values, where its kind does not fix one
-    pub codes: Vec<(u32, String)>,      // what its number means, where it is a code: a drive's faults, a safety block's states
+    pub codes: Vec<(u32, String)>,      // what its integer means, where it is a code: a drive's faults, a safety block's states
     pub part_of: Option<TargetId>,      // the target it belongs to: an axis for its parts and conditions, a sensor for its
                                         // further signals, an abstraction for what it is made of
-    pub measured: bool,                 // it moves in any cycle, so only its coming and going is an event
+}
+
+impl TargetInfo {
+    pub fn is_measurement(&self) -> bool;   // a float no client writes: only its coming and going is an event
 }
 
 pub enum TargetKind {
-    Digital, Axis,
-    Number,                             // a measurement, a count, a code, or what a client writes
+    Boolean,
+    Integer,                            // a device's count, a code, a counter
+    Float,                              // a measurement, or a setting with decimals
+    Axis,
 }
 
 pub enum Value {
-    Digital(bool),
+    Boolean(bool),
+    Integer(i64),
+    Float(Option<f64>),                 // None: the sensor exchanges but has no measurement; never for a written one
     Axis(AxisState),                    // an axis's state; its other readings are parts of the axis
     AxisCommand(AxisCommand),           // what an axis is told to do; never a reading
-    Number(Option<f64>),                // None: the sensor exchanges but has no measurement; never for a written one
 }
 
 pub struct Command {
@@ -246,7 +252,7 @@ pub enum Reason {                                          // each displays as a
     DevicesNotReached(NotReached),                         // no command reaches the devices now
     UnknownTarget,
     ReadOnly,
-    WrongValueKind,                                        // also a number with decimals where only whole ones are taken
+    WrongValueKind,                                        // also a float for an integer, 40.0 included
     OutOfRange,
     NoSuchCommand,                                         // the axis does not have this command
     Axis(AxisRefusal),                                     // the axis has it and does not take it now
@@ -265,7 +271,7 @@ pub enum NotReached {                                      // also the cause of 
 ```
 
 What the ring and the cycle are doing is also a set of targets of the cycle's own, which every machine has
-and which are named `bus.<...>`; `bus_target` in `ethercat-port/src/types.rs` lists them. They are a number
+and which are named `bus.<...>`; `bus_target` in `ethercat-port/src/types.rs` lists them. They are an integer
 that tells why the server is not in control, a level for a failed exchange, the counts of failed exchanges and of missed deadlines, and the cycle's times
 in microseconds. A client and a function block read and follow them like any target.
 
@@ -279,7 +285,7 @@ in microseconds. A client and a function block read and follow them like any tar
 - The cycle asks a clock wherever it takes one of these times. A test replaces the clock (*Testing without
   hardware*).
 
-A code is a number whose meanings are in the target's description (`codes`): the fault code of an axis, the
+A code is an integer whose meanings are in the target's description (`codes`): the fault code of an axis, the
 state of a safety block, the cause of a loss of control. The start makes the lists, so a cause can name the
 machine's own function blocks. A client goes by the meaning and not by the number of a cause, since the numbers of
 the function blocks follow their order in the machine file. A code without a meaning in the list reaches a client as its number.
@@ -289,12 +295,11 @@ A command an axis does not have is rejected before it reaches the driver, with `
 every drive. Which commands an axis has is in *Axes*. A driver may come to take a command later, with a
 workaround of its own where its drive has no function for it.
 
-The enums a front end reads, such as `Event`, `Reason`, `TargetKind` and `Value`, are `#[non_exhaustive]`: a new value
-does not stop a front end from compiling, and each front end says what it does with a value it does not know.
-What a driver has to handle, `AxisCommand`, is not marked, so the compiler names every driver that lacks a new
-command. Nor are `Outcome`, `Origin` and `MailboxError`. The two values of `Event` are marked themselves as
-well, so that one can get a field later, such as the time of an edge, and a front end names the fields it
-reads. One target can have several `Changed` events in one period, in the order they happened; today's cycle
+A new value of an enum, such as a kind of target or a reason for a refusal, is a breaking release of the port: when a machine's
+repository moves to it, the compiler names every `match` that lacks the value, in the drivers, the front ends and the
+machine's own code. A machine that runs notices nothing, nor does a client, which has `machine.proto` and not the port. Only
+`Event` and its two values are `#[non_exhaustive]`: an event can get a field later, such as the time of an edge, and a front
+end names the fields it reads. One target can have several `Changed` events in one period, in the order they happened; today's cycle
 sends at most one.
 
 The channels:
@@ -346,7 +351,7 @@ What the smallest front end does with it:
 let lamp = port.description.target("Lamp").ok_or("no target Lamp")?;
 let close = port.description.target("Close").ok_or("no target Close")?;
 
-port.commands.submit(Command { id: 1, target: close, value: Value::Digital(true) })?;
+port.commands.submit(Command { id: 1, target: close, value: Value::Boolean(true) })?;
 
 while let Some(update) = port.updates.wait() {
     let lamp = update.state.readings[usize::from(lamp)].value;
@@ -379,9 +384,9 @@ pub struct Limits {
 
 | Kind of target | Limited quantities | Meaning |
 |---|---|---|
-| Digital input or output | None | |
-| Number, read (a measurement, an analog input's counts) | Its value | What the device can measure |
-| Number, written (an analog output's counts, a brightness in percent) | Its value | What may be commanded |
+| Boolean | None | |
+| Integer or float, read (an analog input's counts, a measurement) | Its value | What the device can measure |
+| Integer or float, written (an analog output's counts, a brightness in percent) | Its value | What may be commanded |
 | Axis | Position, speed, acceleration and torque, each on its own | What may be commanded |
 
 - Limits have two sources. A driver declares what its device fixes, in the device's values: such as
@@ -433,9 +438,9 @@ For the port as a whole:
 - Targets are numbers. The front end resolves a name once against the description.
 - No command goes ahead of another, a stop included. The server is not a safety system: what must stop a
   machine does not depend on a command arriving.
-- A change event is sent for a target whose value changed. Of a target that moves in any cycle, such as a position or a
-  measured value, only that its value comes or goes is an event; a client reads the value from the state. The description
-  tells which targets those are (`measured`). Every change of another number is an event, an analog input's counts included.
+- A change event is sent for a target whose value changed. Of a measurement, only that its value comes or goes is an event; a
+  client reads the value from the state. A measurement is a float that no client writes, such as a position. Every change of
+  any other target is an event, an analog input's counts included.
 - A target can be a part of another, which the description states (`part_of`) and its name shows: a part is
   named `<whole>.<part>`. An axis's conditions are parts of the axis. A machine names a sensor once; the
   sensor's first signal carries that name, and its further signals and its condition are parts of it, such
@@ -453,7 +458,7 @@ in *The port* shows its threads.
 
 ```rust
 // Provisional names.
-let answer = clients.give(&[(flipper_down, Value::Digital(true))]).await?.answer().await;
+let answer = clients.give(&[(flipper_down, Value::Boolean(true))]).await?.answer().await;
 let mut every_change = clients.follow(&[flipper_at_down], Duration::ZERO);      // its reading now, and every change
 let mut now_and_then = clients.follow(&[sled], Duration::from_millis(50));      // its reading, no more often than that
 while let Some(told) = every_change.next().await { /* the target, its reading and the period */ }
@@ -464,7 +469,7 @@ while let Some(told) = every_change.next().await { /* the target, its reading an
   present reading; after that a reading comes whenever it differs from the last one sent, but no more often
   than the client asked. With no time between readings every change comes, a position in every cycle it moves;
   with a time, the latest value comes when the time is over. A follow whose readings are not read ends.
-  When the port reports that it dropped changes, the pump writes one line to the log, at most one a second.
+  When the port reports that it dropped changes, the pump counts them for the server's log.
   The followers need nothing for it: at every update each is told what differs from what it was told last.
 - **`Clients`** is the way to the machine for everything above the port: a transport, a machine's own services and a
   test each hold one. A call has an answer and a follow has readings; no two of them share a queue.
@@ -790,7 +795,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 The arguments, parsed with `clap`, the same for every machine (`ethercat-server/src/arguments.rs`): the
 machine file's path; `--interface <name>` or `--sim`; `--address`; `--priority` and `--core` for the cycle
-thread; `--debug-objects` for access to the devices' objects and registers; `--check`, which reports
+thread; `--debug-objects` for access to the devices' objects and registers; `--record-in <directory>`, which records
+the ring in a file there (`ethercat-bus-recorder`; its README has the format); `--check`, which reports
 everything the start would report before it touches the bus, and exits; and `--describe`, which writes the
 machine's description and exits.
 
@@ -813,7 +819,8 @@ machine's description and exits.
   `warn,[device{position=11}]=info` shows one drive's start-up beside every warning. Lines about the running machine
   are written beside the cycle, which itself logs nothing:
   - when control is lost and when it is back (*When control is lost*);
-  - when the cycle missed deadlines, at most one a second, with their count and the cycle's times;
+  - when the cycle missed deadlines or the front end was too late for changes, at most one line of each a second, with
+    their count, and for the deadlines the cycle's times;
   - when a condition is raised or clears, an axis or a safety function block changes its state, an output of a device
     is switched, or a function block states something else than before, such as `Supervision.alive`. A drive fault comes
     with its code and what that means;
@@ -882,9 +889,11 @@ impl Config {
     // Handles by name, for the functions.
     pub fn input(&mut self, name: &str) -> Input;
     pub fn output(&mut self, name: &str) -> Output;
+    pub fn integer_input(&mut self, name: &str) -> Input<i64>;     // a count without a conversion, a code
+    pub fn integer_output(&mut self, name: &str) -> Output<i64>;   // an analog output without a conversion
+    pub fn float_input(&mut self, name: &str) -> Input<f64>;       // a measurement, a count with a conversion
+    pub fn float_output(&mut self, name: &str) -> Output<f64>;     // an output with a conversion, a move setting
     pub fn axis(&mut self, name: &str) -> Axis;
-    pub fn number_input(&mut self, name: &str) -> Input<f64>;      // a measurement, an analog input's counts
-    pub fn number_output(&mut self, name: &str) -> Output<f64>;    // an analog output, a move setting
     pub fn target(&mut self, name: &str) -> TargetId;   // to compare with a command's target
 }
 
@@ -902,10 +911,12 @@ impl SequenceIo {
 
 | Target | `io.read` gives | `io.set` takes |
 |---|---|---|
-| Digital input | `Option<bool>` | |
-| Digital output | `bool` | `bool` |
-| Number, read | `Option<f64>` | |
-| Number, written | `f64` | `f64` |
+| Boolean, read | `Option<bool>` | |
+| Boolean, written | `bool` | `bool` |
+| Integer, read | `Option<i64>` | |
+| Integer, written | `i64` | `i64` |
+| Float, read | `Option<f64>` | |
+| Float, written | `f64` | `f64` |
 | Axis | `Option<AxisReading>`: the whole axis in one read | `AxisCommand` |
 | Virtual signal | its value | a value of its kind |
 
@@ -942,7 +953,7 @@ fn ejector(config: &mut Config) {
     let request = config.virtual_signal("Eject", false).client_writable();
 
     config.on_command("Ejector", move |io, command| {
-        let requests = command.target == request.id() && command.value == Value::Digital(true);
+        let requests = command.target == request.id() && command.value == Value::Boolean(true);
         match requests && io.read(request) {
             true => Err(Refusal("an eject is pending")),
             false => Ok(()),
@@ -1058,14 +1069,14 @@ partly_under = { from = 500, to = 1200 }     # where the axis is partly under it
 ## 10. Virtual signals
 
 A virtual signal is a signal that no terminal backs. It is how a client and a function block talk to each
-other, and how two function blocks do. It is on or off, or holds a number: one with decimals (`f64`) or whole ones only (`i32`). Its kind follows from its
+other, and how two function blocks do. It is a boolean, an integer or a float. Its kind follows from its
 initial value.
 
 ```rust
 // Settled names: virtual_signal, client_writable. The rest is provisional.
 impl Config {
     pub fn virtual_signal<T: SignalValue>(&mut self, name: &str, initial: T)
-        -> NewVirtual<'_, T>;                     // T: bool, i32 or f64
+        -> NewVirtual<'_, T>;                     // T: bool, i64 or f64
 }
 
 impl<T: SignalValue> NewVirtual<'_, T> {
@@ -1074,7 +1085,7 @@ impl<T: SignalValue> NewVirtual<'_, T> {
 }
 
 let service = config.virtual_signal("Service", false).client_writable();
-let near = config.virtual_signal("NearThreshold", 50).client_writable();
+let near = config.virtual_signal("NearThreshold", 50.0).client_writable();
 let ejected = config.virtual_signal("Ejected", 0).read_only();
 ```
 
@@ -1150,7 +1161,7 @@ An axis takes a `Scale` only: with points, one speed would be another speed of t
 signal without a conversion is read and written as its device has it. An axis always has one, because its
 torque is in percent on every axis; where its machine attaches none, its positions and speeds are the drive's.
 
-What a machine writes for a conversion of its own, of a level (`bool`) or a number (`f64`):
+What a machine writes for a conversion of its own, of a level (`bool`) or a number (`f64`, also where the device's is an integer):
 
 ```rust
 // Provisional names.
@@ -1164,7 +1175,7 @@ pub trait Conversion<T>: Send + 'static {
 }
 ```
 
-Rounding to the device's whole numbers and the conversion of the limits are the server's, for every conversion of
+Rounding to a device's integer and the conversion of the limits are the server's, for every conversion of
 a number. For that a number's conversion only rises or only falls; one that makes no number of a limit stops the start.
 
 - **One value above the driver.** Function blocks and clients read and set a converted signal converted, under
@@ -1178,12 +1189,14 @@ a number. For that a number's conversion only rises or only falls; one that make
   mode beside the scale.
 - **A torque is in percent of rated torque on every axis**, whatever the axis's scale: read, commanded
   and limited with decimals. A driver reports and takes it in steps of 0.1 %.
-- **A device's number without a conversion takes whole numbers only.** 40.5 is refused as `WrongValueKind`, for a
-  client and for a function block alike, and never rounded. Every whole number of 32 bits, with a sign or
-  without, reaches the device and comes back exactly.
-- **A device's number with a conversion takes decimals.** One that is only read becomes a measurement, so a client
-  gets no event for its changes. A count in which every change matters gets no conversion: a function block counts
+- **A device's integer without a conversion takes integers only.** A float is refused as `WrongValueKind`, `40.0` as well as
+  40.5, and never rounded; in a function block it does not compile. Every integer of 64 bits with a sign
+  reaches the device and comes back exactly.
+- **A conversion makes a device's integer a float.** One that is only read becomes a measurement, so a client
+  gets no event for its changes. A count in which every change matters gets no conversion: a function block converts
   it into a virtual signal.
+- **A handle has the kind that a function block sees.** The start checks it, once every conversion is attached, so the order
+  of the handle and the conversion in the code does not matter.
 - **What is set is rounded to the nearest device unit**, so it reads back within half a unit of what was set:
   a light bar set to 83.75 % reads back as 83.7495. A client waits for its command's outcome, not for the
   same number.
@@ -1437,15 +1450,15 @@ else it reports is a read-only part, named `<axis>.<part>` and tied to it in the
 
 | Part | Kind | Holds |
 |---|---|---|
-| `position` | Number | Where the axis is, in its unit |
-| `speed` | Number | How fast it goes, in its unit per second |
-| `torque` | Number | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
-| `move_end` | Number | Where its last move ends; none once it was stopped, also by its drive itself, homed, switched off or in a fault |
+| `position` | Float | Where the axis is, in its unit |
+| `speed` | Float | How fast it goes, in its unit per second |
+| `torque` | Float | In percent of rated torque, with the decimals the drive reports; none where the drive does not report it |
+| `move_end` | Float | Where its last move ends; none once it was stopped, also by its drive itself, homed, switched off or in a fault |
 | `held` | Level | A hold was asked for |
-| `fault_code` | Number | The drive's fault code, or 0; its description says what the codes mean |
+| `fault_code` | Integer | The drive's fault code, or 0; its description says what the codes mean |
 | `safe_torque_off` | Level | The safety circuit keeps the torque off; never fresh where the drive does not tell |
 | `referenced` | Level | The axis has its reference; it tells so also while the axis is switched off or in a fault, where the state does not |
-| `move_speed`, `move_acceleration` | Number, written | The two settings of its moves |
+| `move_speed`, `move_acceleration` | Float, written | The two settings of its moves |
 
 - A client reads or follows what it needs: the state at every change, the position at a rate of its own.
 - A moving axis sends no event per cycle: a measurement is read from the state.
@@ -1499,7 +1512,7 @@ An axis that has a setup in the file is not configured in code as well: the star
 
 - **One unit per axis.** Positions are in the conversion's unit, speeds in that per second, accelerations in
   that per second squared, all with decimals, read and commanded. The conversion rounds to the drive's units,
-  so a driver gets whole numbers (`DriveCommand`). Homing speeds and the position window are whole numbers.
+  so a driver gets integers (`DriveCommand`). Homing speeds and the position window are integers.
 - **Without a conversion an axis is in its drive's own units.** A machine that wants a device's values as
   they are attaches none. The same holds for every other signal. An axis's torque alone is in percent of
   rated torque on every axis (*Conversions*).
@@ -1784,7 +1797,7 @@ let lamp_bit = |rig: &Rig| rig.sim.outputs(LAMPS)[0] & (1 << GREEN) != 0;
 
 rig.sim.with_device::<SimTerminal, _>(INPUTS, |terminal| terminal.set_input(PALLET, true));
 rig.step();
-assert_eq!(rig.reading("Green").value, Value::Digital(true));
+assert_eq!(rig.reading("Green").value, Value::Boolean(true));
 assert!(!lamp_bit(&rig), "set in this cycle, exchanged in the next");
 rig.step();
 assert!(lamp_bit(&rig));
@@ -1794,10 +1807,10 @@ A command and its outcome, in a test:
 
 ```rust
 // Provisional names.
-assert_eq!(rig.command("FlipperHold", Value::Digital(true)), Some(Outcome::Applied));
+assert_eq!(rig.command("FlipperHold", Value::Boolean(true)), Some(Outcome::Applied));
 let function = rig.function("FlipperHold");
 assert!(matches!(
-    rig.command("FlipperUp", Value::Digital(true)),
+    rig.command("FlipperUp", Value::Boolean(true)),
     Some(Outcome::Rejected(Reason::Refused { function: by, .. })) if by == function
 ));
 ```

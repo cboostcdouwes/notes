@@ -47,7 +47,7 @@ fn sorter(config: &mut Config, timing: Timing) {
 
     // A second request while one is pending is refused.
     config.on_command(SORTER, move |io, command| {
-        let requests = command.target == request.id() && command.value == Value::Digital(true);
+        let requests = command.target == request.id() && command.value == Value::Boolean(true);
         match requests && io.read(request) {
             true => Err(Refusal("an eject is pending")),
             false => Ok(()),
@@ -111,7 +111,7 @@ mod tests {
     use polymx_demos::wiring;
 
     const MACHINE: &str = include_str!("../../config/machine.toml");
-    const ON: Value = Value::Digital(true);
+    const ON: Value = Value::Boolean(true);
     const TIMING: Timing = Timing { delay: 5, blast: 3 };
 
     fn sorter() -> Rig {

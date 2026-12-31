@@ -62,10 +62,10 @@ fn a_server_asked_to_end_with_an_output_on_switches_it_off_before_it_ends() {
             Box::new(Shown { device: SimTerminal::new("EL2008"), outputs: shown }),
         ];
         let mut config = file.config(&families());
-        let (control_loss, lamp) = (config.number_input(CONTROL_LOSS), config.output(LAMP));
+        let (control_loss, lamp) = (config.integer_input(CONTROL_LOSS), config.output(LAMP));
         let mut lit = false;
         config.on_cycle("LightsOnce", move |io| {
-            if !lit && io.read(control_loss) == Some(0.0) {
+            if !lit && io.read(control_loss) == Some(0) {
                 io.set(lamp, true);
                 lit = true;
             }

@@ -381,14 +381,14 @@ mod tests {
 
     /// A machine with no more than its number for a loss of control, which it has not lost.
     fn in_control(limits: ClientLimits) -> PlayedCycle {
-        let control_loss = TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Number);
+        let control_loss = TargetInfo::new(bus_target::CONTROL_LOSS, TargetKind::Integer);
         PlayedCycle::new(vec![(control_loss, HELD)], limits)
     }
 
     const CONTROL_LOSS: TargetId = 0;
-    const HELD: Value = Value::whole(0);
-    const LOST: Value = Value::whole(4);
-    const LOST_FOR_ANOTHER_CAUSE: Value = Value::whole(3);
+    const HELD: Value = Value::Integer(0);
+    const LOST: Value = Value::Integer(4);
+    const LOST_FOR_ANOTHER_CAUSE: Value = Value::Integer(3);
 
     #[test]
     fn a_session_opened_while_control_is_lost_outlives_another_cause_and_ends_with_the_next_loss() {

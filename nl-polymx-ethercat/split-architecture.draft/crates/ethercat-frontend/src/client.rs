@@ -239,6 +239,11 @@ impl Clients {
         (state.period, targets.iter().map(of).collect())
     }
 
+    /// How many changes were dropped since the start because the front end fell behind the cycle.
+    pub fn dropped_changes(&self) -> u64 {
+        self.shared.dropped_changes.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Gives the commands of one call. Several are a group, to targets of the machine: one cycle
     /// takes them together, in this order, and stops at the first it rejects, so that no later
     /// one reaches its target. An abstraction takes a command that is given alone.

@@ -166,7 +166,7 @@ impl Rig {
 
     /// Whether the server controlled the machine in the last period.
     pub fn in_control(&self) -> bool {
-        self.reading(bus_target::CONTROL_LOSS).value == Value::whole(0)
+        self.reading(bus_target::CONTROL_LOSS).value == Value::Integer(0)
     }
 
     /// Everything an axis reports, put together from its state and its parts as a client reads
@@ -180,25 +180,25 @@ impl Rig {
         };
         let part = |part: &str| self.reading(&format!("{name}.{part}")).value;
         let measured = |part_name: &str| match part(part_name) {
-            Value::Number(amount) => amount.map(|amount| amount.round() as i32),
+            Value::Float(amount) => amount.map(|amount| amount.round() as i32),
             other => panic!("{name}.{part_name} reads {other:?}"),
         };
         let code = match part(axis_part::FAULT_CODE) {
-            Value::Number(Some(code)) => code as u32,
+            Value::Integer(code) => u32::try_from(code).expect("a code has 32 bits"),
             other => panic!("{name}'s fault code reads {other:?}"),
         };
         let safe_torque_off = self.reading(&format!("{name}.{}", axis_part::SAFE_TORQUE_OFF));
-        let safe_torque_off = safe_torque_off.fresh_at.map(|_| safe_torque_off.value == Value::Digital(true));
+        let safe_torque_off = safe_torque_off.fresh_at.map(|_| safe_torque_off.value == Value::Boolean(true));
         AxisReading {
             state,
             position: measured(axis_part::POSITION).unwrap_or(0),
             speed: measured(axis_part::SPEED).unwrap_or(0),
             target: measured(axis_part::MOVE_END),
             torque: measured(axis_part::TORQUE),
-            held: part(axis_part::HELD) == Value::Digital(true),
+            held: part(axis_part::HELD) == Value::Boolean(true),
             fault_code: Some(code).filter(|code| *code != 0),
             safe_torque_off,
-            referenced: part(axis_part::REFERENCED) == Value::Digital(true),
+            referenced: part(axis_part::REFERENCED) == Value::Boolean(true),
         }
     }
 
@@ -218,7 +218,7 @@ impl Rig {
     /// How often a digital signal was reported true and false so far.
     pub fn edges(&self, name: &str) -> (usize, usize) {
         let changes = self.changes(name);
-        let count = |level: bool| changes.iter().filter(|value| **value == Value::Digital(level)).count();
+        let count = |level: bool| changes.iter().filter(|value| **value == Value::Boolean(level)).count();
         (count(true), count(false))
     }
 
@@ -270,7 +270,7 @@ pub mod axis_rules {
     /// Queues a move at a speed as a client gives it: the axis's speed setting, then the move.
     fn send_move(rig: &mut Rig, axis: &str, position: i32, speed: i32) -> CommandId {
         let setting = format!("{axis}.{}", axis_part::MOVE_SPEED);
-        rig.send(&setting, Value::Number(Some(speed.into())));
+        rig.send(&setting, Value::Float(Some(speed.into())));
         let to = AxisCommand::MoveTo { position: position.into(), direction: None };
         rig.send(axis, Value::AxisCommand(to))
     }

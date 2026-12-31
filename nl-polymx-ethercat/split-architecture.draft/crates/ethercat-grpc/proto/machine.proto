@@ -111,9 +111,13 @@ message Target {
 
 enum Kind {
   KIND_UNSPECIFIED = 0;
-  KIND_DIGITAL = 1;
-  KIND_NUMBER = 2;
+  // A level.
+  KIND_BOOLEAN = 1;
+  // A number with decimals.
+  KIND_FLOAT = 2;
   KIND_AXIS = 3;
+  // A whole number: a device's count, a code, a counter.
+  KIND_INTEGER = 4;
 }
 
 enum AxisFeature {
@@ -158,20 +162,23 @@ message Device {
 // ---- values ----
 
 message Value {
+  // A command gives a target its own kind of value: any other is rejected with
+  // `REASON_WRONG_VALUE_KIND`, also a float without decimals for an integer.
   oneof is {
-    bool digital = 1;
+    bool boolean = 1;
     // The state of an axis. What else an axis reports are targets of their own, its parts,
     // which the description lists with `part_of` naming the axis.
     AxisState axis = 2;
     AxisCommand axis_command = 3;
     // What is written reads back as close to what was set as its device resolves, so not
     // always as the same number.
-    Number number = 4;
+    Float float = 4;
+    int64 integer = 5;
   }
 }
 
 // Absent while a sensor exchanges but has no measurement. A command gives it always.
-message Number {
+message Float {
   optional double value = 1;
 }
 

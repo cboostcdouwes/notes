@@ -63,17 +63,17 @@ fn rig() -> Rig {
 #[test]
 fn digital_outputs_encode_one_bit_per_channel() {
     let mut rig = rig();
-    rig.command("Out0", Value::Digital(true));
-    rig.command("Out7", Value::Digital(true));
-    rig.command("Out0", Value::Digital(false));
+    rig.command("Out0", Value::Boolean(true));
+    rig.command("Out7", Value::Boolean(true));
+    rig.command("Out0", Value::Boolean(false));
     assert_eq!(rig.sim.outputs(1), [0b1000_0000]);
 }
 
 #[test]
 fn analog_outputs_encode_little_endian_words_in_channel_order() {
     let mut rig = rig();
-    rig.command("Word0", Value::whole(0x1234));
-    rig.command("Word1", Value::whole(i16::MAX.into()));
+    rig.command("Word0", Value::Integer(0x1234));
+    rig.command("Word1", Value::Integer(i16::MAX.into()));
     assert_eq!(rig.sim.outputs(2), [0x34, 0x12, 0xff, 0x7f]);
 }
 
@@ -88,12 +88,12 @@ fn an_analog_outputs_driver_refuses_by_itself_what_its_word_cannot_hold_and_send
         drivers.encode(ANALOG, &mut sent);
         (answer, sent)
     };
-    let (answer, held) = given(Value::whole(i16::MIN.into()));
+    let (answer, held) = given(Value::Integer(i16::MIN.into()));
     assert_eq!((answer, &held[..2]), (Ok(()), &i16::MIN.to_le_bytes()[..]));
-    for beyond in [i32::from(i16::MIN) - 1, i32::from(i16::MAX) + 1, i32::MAX] {
-        assert_eq!(given(Value::whole(beyond)), (Err(Reason::OutOfRange), held), "{beyond}");
+    for beyond in [i64::from(i16::MIN) - 1, i64::from(i16::MAX) + 1, 1 << 32, i64::MAX] {
+        assert_eq!(given(Value::Integer(beyond)), (Err(Reason::OutOfRange), held), "{beyond}");
     }
-    assert_eq!(given(Value::Number(Some(40.5))), (Err(Reason::WrongValueKind), held));
+    assert_eq!(given(Value::Float(Some(40.0))), (Err(Reason::WrongValueKind), held));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn digital_inputs_decode_one_bit_per_channel() {
     let level = |name: &str| rig.reading(name).value;
     assert_eq!(
         [level("In0"), level("In1"), level("In2")],
-        [Value::Digital(true), Value::Digital(false), Value::Digital(true)]
+        [Value::Boolean(true), Value::Boolean(false), Value::Boolean(true)]
     );
 }
 
@@ -138,7 +138,7 @@ fn a_supply_terminal_raises_the_undervoltage_of_the_supply_that_is_low_while_it_
             (0..).zip(low).for_each(|(bit, low)| terminal.set_input(bit, low));
         });
         rig.step();
-        assert_eq!(UNDERVOLTAGES.map(|name| rig.reading(name).value), low.map(Value::Digital));
+        assert_eq!(UNDERVOLTAGES.map(|name| rig.reading(name).value), low.map(Value::Boolean));
     }
 }
 

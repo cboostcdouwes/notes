@@ -35,8 +35,8 @@ impl MachineOf005 {
     pub(super) async fn switched(&self, authority: &Authority, output: &Signal, on: bool) -> Result<Receipt, Status> {
         let partners = output.interlocked_with.iter().filter(|_| on);
         let partners: Vec<&Signal> = partners.filter_map(|partner| self.signals.get(partner)).collect();
-        let off = partners.iter().map(|partner| (partner.target, Value::Digital(false)));
-        let commands: Vec<(TargetId, Value)> = off.chain([(output.target, Value::Digital(on))]).collect();
+        let off = partners.iter().map(|partner| (partner.target, Value::Boolean(false)));
+        let commands: Vec<(TargetId, Value)> = off.chain([(output.target, Value::Boolean(on))]).collect();
         let moved = partners.iter().copied().chain([output]).filter(|moved| moved.credited);
         let places: Vec<Place> = moved.map(|moved| moved.place).collect();
         self.commanded(authority, &places, &commands).await
@@ -56,7 +56,7 @@ impl MachineOf005 {
         let range = output.range.as_ref();
         let range = range.ok_or_else(|| Status::invalid_argument("no analog output with a range"))?;
         let places: &[Place] = if output.credited { &[output.place] } else { &[] };
-        self.commanded(authority, places, &[(output.target, Value::Number(Some(range.value_at(per_mille))))]).await
+        self.commanded(authority, places, &[(output.target, Value::Float(Some(range.value_at(per_mille))))]).await
     }
 
     /// The level of an input, on every change.

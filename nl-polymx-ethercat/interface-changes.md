@@ -9,7 +9,7 @@ Quotes are your words, from [`device-support-growth.rounds.md`](device-support-g
 
 ## Not put to you before they were built
 
-Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control`, with the codes' names made at the start ("Accepted."), done; N10 is open; the others are accepted, N9 with the functions that one crate alone uses moved there
+Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control`, with the codes' names made at the start ("Accepted."), done; N10 is decided on 2026-12-31: `#[non_exhaustive]` goes but for `Event`, done; the lists wait for the tests of the simplifications; the others are accepted, N9 with the functions that one crate alone uses moved there
 (`cycle_times`, `not_answering`, `is_condition` to `ethercat-server`, done).
 
 | Nr | Interface | Change | Reason | Without it |
@@ -31,7 +31,7 @@ Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the num
 
 | Nr | Change | Reason, and your decision |
 |---|---|---|
-| G1 | Kinds: digital, number, axis, safety block. Whole numbers and decimals are one kind since 2026-12-30 ("One kind of number", accepted). In and out are no kinds any more: `Target.writable` tells it. `Measurement` is `Decimal` | "It would probably be good to have either for both input and output" (2026-12-29); `writable` from the simplifications of 2026-12-30 |
+| G1 | Kinds: boolean, integer, float, axis (G21). In and out are no kinds any more: `Target.writable` tells it. `Measurement` is `Decimal` | "It would probably be good to have either for both input and output" (2026-12-29); `writable` from the simplifications of 2026-12-30 |
 | G2 | Positions, distances, speeds, torques and limits are `double` | On keeping them whole: "I don't see any reason for this" (2026-12-29) |
 | G3 | An axis reads as its state; `AxisReading` is gone. Position, speed, torque, move end, held, fault code and safe torque off are targets, the axis's parts | "Spike it, if it seems to work then build it" (2026-12-24) |
 | G4 | A new part `<axis>.referenced`. No new field | "An axis that has home counts" (2026-12-28, question 40): the protection has to know it of an axis that is switched off |
@@ -51,6 +51,7 @@ Your decisions (2026-12-30): N3 and N4 go, and are out; N7 is changed to the num
 | G18 | `Rejection.explanation`: the reason in a sentence for a person | The same decision |
 | G19 | One `DeviceReply` for the four debug calls, in place of `ObjectReply` and `RegisterReply` | "Accepted." (2026-12-30) |
 | G20 | `ReadRegister` and `WriteRegister` take any length that fits in one frame; only two comments changed | "yes" (2026-12-30) |
+| G21 | `Kind` is `BOOLEAN`, `INTEGER`, `FLOAT` or `AXIS`; `Value` has `boolean`, `integer` (`int64`) and `float` in place of `digital` and `number`, and `Number` is `Float`. A command gives a target its own kind of value | "I would have three kinds of numbers, integers, floats, and booleans" (2026-12-30); on the change as shown: "build #2" (2026-12-31) |
 
 ## Port: from your decisions
 
@@ -69,3 +70,5 @@ The port has the same changes, except G10, G11, G13 and G16, which the front end
 | P9 | Four of an axis's conditions are gone: three of speed changes, and safe torque off | G6; safe torque off is a part (G3), so that "unknown" can be told |
 | P10 | `Reason`, `AxisRefusal` and `NotReached` display as a sentence and are errors; an `AxisRefusal` becomes a `Reason` with `?` | "This seems like a single line of `thiserror`: `#[from]`"; on a sentence per refusal in the port: "yes" (2026-12-30) |
 | P11 | `TargetInfo::new(name, kind)` | "put the function in the port if the TargetInfo definition would get smeared out otherwise": it was written out in nine places |
+| P12 | `Value::Integer(i64)` and `Value::Float(Option<f64>)` with `integer()` and `float()`, in place of `Number`, `whole` and `counts`; the field `TargetInfo::measured` is the function `is_measurement()`: a float that no client writes | G21 |
+| P13 | Every enum but `Event` lost `#[non_exhaustive]`: a new value is a breaking release of the port | "Yes, remove `#[non_exhaustive]` except on `Event`." (2026-12-31) |

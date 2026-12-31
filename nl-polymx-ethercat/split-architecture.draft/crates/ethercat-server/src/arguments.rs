@@ -43,6 +43,11 @@ pub struct Arguments {
     #[arg(long)]
     pub debug_objects: bool,
 
+    /// Record what the server asks of the ring and what the ring answers, in a new file in this
+    /// directory.
+    #[arg(long, value_name = "DIRECTORY")]
+    pub record_in: Option<PathBuf>,
+
     /// Report everything the start refuses before it touches the ring, then exit.
     #[arg(long)]
     pub check: bool,

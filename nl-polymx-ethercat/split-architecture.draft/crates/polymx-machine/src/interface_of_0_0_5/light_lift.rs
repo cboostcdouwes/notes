@@ -17,7 +17,7 @@ fn state(lift: AxisState) -> State {
         AxisState::Idle => State::Idle,
         AxisState::Homing => State::Homing,
         AxisState::Moving => State::Moving,
-        _ => State::Error,
+        AxisState::Error => State::Error,
     }
 }
 

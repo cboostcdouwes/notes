@@ -4,7 +4,7 @@
 //! written beside the cycle, by a task that follows the machine as any client does: the cycle
 //! thread itself logs nothing.
 
-use crate::missed_deadlines::LOOKED_AT_EVERY;
+use crate::falling_behind::LOOKED_AT_EVERY;
 use ethercat_frontend::{Clients, LogAllowance, Told, fault_code};
 use ethercat_port::{Origin, Reading, TargetId, TargetInfo, TargetKind, Value, axis_condition, axis_part};
 use std::collections::BTreeMap;
@@ -31,9 +31,9 @@ impl LoggedAs {
         match target.kind {
             _ if is_condition(target) => Some(LoggedAs::Condition),
             TargetKind::Axis => Some(LoggedAs::AxisState),
-            TargetKind::Number if is_state(target) => Some(LoggedAs::State),
-            TargetKind::Digital if target.writable && target.origin == Origin::Wired => Some(LoggedAs::Output),
-            TargetKind::Digital if !target.writable && target.origin == Origin::Virtual => Some(LoggedAs::StatedLevel),
+            TargetKind::Integer if is_state(target) => Some(LoggedAs::State),
+            TargetKind::Boolean if target.writable && target.origin == Origin::Wired => Some(LoggedAs::Output),
+            TargetKind::Boolean if !target.writable && target.origin == Origin::Virtual => Some(LoggedAs::StatedLevel),
             _ => None,
         }
     }
@@ -42,11 +42,11 @@ impl LoggedAs {
 /// Whether it is a condition: something that goes on about a device or one of its targets, such
 /// as a fault, which a driver or a function block states as a level that is on while it lasts.
 fn is_condition(target: &TargetInfo) -> bool {
-    let read_level = target.kind == TargetKind::Digital && !target.writable;
+    let read_level = target.kind == TargetKind::Boolean && !target.writable;
     read_level && target.origin == Origin::Virtual && target.device.is_some()
 }
 
-/// Whether it is a number of a device whose codes have names and that no other line tells: an
+/// Whether it is an integer of a device whose codes have names and that no other line tells: an
 /// axis's fault code is told with its fault.
 fn is_state(target: &TargetInfo) -> bool {
     let of_a_fault = target.name.ends_with(axis_part::FAULT_CODE);
@@ -87,7 +87,7 @@ impl MachineChanges {
         }
         let changed = match followed.last.replace((reading.value, period)) {
             Some((before, _)) => reading.value != before,
-            None => followed.logged_as == LoggedAs::Condition && reading.value == Value::Digital(true),
+            None => followed.logged_as == LoggedAs::Condition && reading.value == Value::Boolean(true),
         };
         if changed {
             self.write(target, now);
@@ -111,10 +111,11 @@ impl MachineChanges {
         let held_back = (held_back > 0).then_some(held_back);
         let of = &self.clients.description().targets[usize::from(target)];
         let (target, position) = (of.name.as_str(), of.device);
-        // Only a state's number has one.
-        let meaning = value.number().ok().and_then(|code| of.meaning_of(code as u32));
+        // Only a state's code has one.
+        let code = value.integer().ok().and_then(|code| u32::try_from(code).ok());
+        let meaning = code.and_then(|code| of.meaning_of(code));
         let change = match (followed.logged_as, value) {
-            (LoggedAs::Condition, Value::Digital(true)) => {
+            (LoggedAs::Condition, Value::Boolean(true)) => {
                 let fault = self.fault(of);
                 let fault_code = fault.map(|(code, _)| tracing::field::display(format!("{code:#X}")));
                 let fault = fault.and_then(|(_, meaning)| meaning);
@@ -179,8 +180,8 @@ mod tests {
     use std::sync::Arc;
     use tracing::Level;
 
-    const ON: Value = Value::Digital(true);
-    const OFF: Value = Value::Digital(false);
+    const ON: Value = Value::Boolean(true);
+    const OFF: Value = Value::Boolean(false);
     const AXIS_AT: u16 = 2;
     const FAULT: (u32, &str) = (0x2310, "overcurrent");
     const DOOR_OPEN: (u32, &str) = (2, "stop");
@@ -237,15 +238,15 @@ mod tests {
         let (axis_at, terminal_at) = (Some(AXIS_AT), Some(1));
         let targets = vec![
             target(AXIS, TargetKind::Axis, true, Origin::Wired, axis_at),
-            target(DRIVE_FAULT, TargetKind::Digital, false, Origin::Virtual, axis_at),
-            target(FAULT_CODE, TargetKind::Number, false, Origin::Wired, axis_at),
-            target(VALVE, TargetKind::Digital, true, Origin::Wired, terminal_at),
-            target(SWITCH, TargetKind::Digital, false, Origin::Wired, terminal_at),
-            target(HEARTBEAT, TargetKind::Digital, true, Origin::Virtual, None),
-            target(ALIVE, TargetKind::Digital, false, Origin::Virtual, None),
-            target(DOOR, TargetKind::Number, false, Origin::Wired, terminal_at),
+            target(DRIVE_FAULT, TargetKind::Boolean, false, Origin::Virtual, axis_at),
+            target(FAULT_CODE, TargetKind::Integer, false, Origin::Wired, axis_at),
+            target(VALVE, TargetKind::Boolean, true, Origin::Wired, terminal_at),
+            target(SWITCH, TargetKind::Boolean, false, Origin::Wired, terminal_at),
+            target(HEARTBEAT, TargetKind::Boolean, true, Origin::Virtual, None),
+            target(ALIVE, TargetKind::Boolean, false, Origin::Virtual, None),
+            target(DOOR, TargetKind::Integer, false, Origin::Wired, terminal_at),
         ];
-        let first = [Value::Axis(AxisState::Disabled), OFF, Value::whole(0), OFF, OFF, OFF, ON, Value::whole(1)];
+        let first = [Value::Axis(AxisState::Disabled), OFF, Value::Integer(0), OFF, OFF, OFF, ON, Value::Integer(1)];
         let readings = first.map(|value| Reading { value, fresh_at: Some(0) });
         let description = Description {
             machine: String::new(),
@@ -302,7 +303,7 @@ mod tests {
     #[test]
     fn a_level_of_a_device_that_a_client_writes_is_no_condition() {
         let target =
-            TargetInfo { origin: Origin::Virtual, device: Some(1), ..TargetInfo::new("Bypass", TargetKind::Digital) };
+            TargetInfo { origin: Origin::Virtual, device: Some(1), ..TargetInfo::new("Bypass", TargetKind::Boolean) };
         let [stated, written] = [false, true].map(|writable| TargetInfo { writable, ..target.clone() });
         assert!(is_condition(&stated) && !is_condition(&written));
     }
@@ -315,7 +316,7 @@ mod tests {
         cycle.step(&[(DRIVE_FAULT, ON), (DRIVE_FAULT, OFF)]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 2).await;
         let name = NAMES[usize::from(DRIVE_FAULT)];
-        assert_eq!(told(&lines), [(name, Level::WARN, "Digital(true)"), (name, Level::INFO, "Digital(false)")]);
+        assert_eq!(told(&lines), [(name, Level::WARN, "Boolean(true)"), (name, Level::INFO, "Boolean(false)")]);
         assert_eq!(lines[0].field("position"), Some(AXIS_AT.to_string().as_str()));
     }
 
@@ -325,7 +326,7 @@ mod tests {
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
         let (code, meaning) = FAULT;
-        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Number(Some(code.into())))]);
+        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Integer(code.into()))]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
         assert_eq!(lines[0].field("fault_code"), Some("0x2310"));
         assert_eq!(lines[0].field("fault"), Some(meaning));
@@ -336,7 +337,7 @@ mod tests {
         let log = ReadLog::start();
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
-        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Number(Some(u32::MAX.into())))]);
+        cycle.step(&[(DRIVE_FAULT, ON), (FAULT_CODE, Value::Integer(u32::MAX.into()))]);
         let lines = lines_with(&log, &mut cycle, DRIVE_FAULT, 1).await;
         assert_eq!(lines[0].field("fault_code"), Some("0xFFFFFFFF"));
     }
@@ -352,7 +353,7 @@ mod tests {
         cycle.step(&[(VALVE, OFF)]);
         let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
         let [fault, valve] = [DRIVE_FAULT, VALVE].map(|target| NAMES[usize::from(target)]);
-        assert_eq!(told(&lines), [(fault, Level::WARN, "Digital(true)"), (valve, Level::INFO, "Digital(false)")]);
+        assert_eq!(told(&lines), [(fault, Level::WARN, "Boolean(true)"), (valve, Level::INFO, "Boolean(false)")]);
     }
 
     #[tokio::test]
@@ -362,14 +363,14 @@ mod tests {
         let (clients, mut cycle) = machine(ClientLimits::default());
         logged(&clients, &mut cycle).await;
         let moving = Value::Axis(AxisState::Moving);
-        let [fault, open] = [FAULT, DOOR_OPEN].map(|(code, _)| Value::Number(Some(code.into())));
+        let [fault, open] = [FAULT, DOOR_OPEN].map(|(code, _)| Value::Integer(code.into()));
         cycle.step(&[(SWITCH, ON), (HEARTBEAT, ON), (FAULT_CODE, fault)]);
         cycle.step(&[(AXIS, moving), (ALIVE, OFF), (DOOR, open), (VALVE, ON)]);
         let lines = lines_with(&log, &mut cycle, VALVE, 1).await;
         let [axis, alive, door, valve] = [AXIS, ALIVE, DOOR, VALVE].map(|target| NAMES[usize::from(target)]);
         let open = format!("{open:?}");
         let changes =
-            [(axis, "Axis(Moving)"), (alive, "Digital(false)"), (door, open.as_str()), (valve, "Digital(true)")];
+            [(axis, "Axis(Moving)"), (alive, "Boolean(false)"), (door, open.as_str()), (valve, "Boolean(true)")];
         assert_eq!(told(&lines), changes.map(|(target, value)| (target, Level::INFO, value)));
         assert_eq!(lines[2].field("meaning"), Some(DOOR_OPEN.1));
     }
@@ -382,7 +383,7 @@ mod tests {
         let mut changes = MachineChanges::new(clients);
         let start = Instant::now();
         for period in 0..=TOGGLED {
-            let value = Value::Digital(period % 2 == 1);
+            let value = Value::Boolean(period % 2 == 1);
             changes.read(VALVE, Reading { value, fresh_at: Some(period) }, period, start);
         }
         let at_once = log.lines();
@@ -390,7 +391,7 @@ mod tests {
         assert_eq!(at_once[0].field("held_back"), None);
         changes.write_held_back(start + Duration::from_secs(3600));
         let last = log.lines().pop().unwrap();
-        assert_eq!(told(&[last.clone()]), [(NAMES[usize::from(VALVE)], Level::INFO, "Digital(true)")]);
+        assert_eq!(told(&[last.clone()]), [(NAMES[usize::from(VALVE)], Level::INFO, "Boolean(true)")]);
         let held_back = TOGGLED - at_once.len() as u64;
         assert_eq!(last.field("held_back"), Some(held_back.to_string().as_str()));
     }

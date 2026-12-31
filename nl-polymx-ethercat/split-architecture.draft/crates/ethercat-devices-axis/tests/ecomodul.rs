@@ -154,7 +154,7 @@ fn move_to(position: i32) -> AxisCommand {
 /// Writes one of an axis's two settings.
 fn set(rig: &mut Rig, axis: usize, part: &str, number: u32) -> Option<Outcome> {
     let setting = format!("{}.{part}", LIGHT[axis - 1]);
-    rig.command(&setting, Value::Number(Some(number.into())))
+    rig.command(&setting, Value::Float(Some(number.into())))
 }
 
 fn enable(rig: &mut Rig, number: usize) {
@@ -1010,7 +1010,7 @@ fn stops_given_again_and_again_while_exchanges_fail_keep_no_other_command_waitin
             refused => assert_eq!(refused, Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame)))),
         }
     }
-    assert_eq!(rig.command("Seen", Value::Digital(true)), Some(Outcome::Applied));
+    assert_eq!(rig.command("Seen", Value::Boolean(true)), Some(Outcome::Applied));
     // The first waited until control was lost, and the one given in that period since.
     assert_eq!(rig.outcome(first), Some(Outcome::Rejected(Reason::DevicesNotReached(NotReached::NoFrame))));
     let [last] = waiting[..] else { panic!("{} wait", waiting.len()) };
@@ -1230,10 +1230,10 @@ fn with_move_profile() -> Rig {
 /// client does: in one group. Its ramp makes the axis brake over many periods, so a hold
 /// shortly before the change stands past it.
 fn with_one_speed_change(rig: &mut Rig) -> Option<Outcome> {
-    let number = |number: u32| Value::Number(Some(number.into()));
-    rig.send(&format!("{PROFILE}.at_1"), Value::Number(Some(CHANGE_AT.into())));
+    let number = |number: u32| Value::Float(Some(number.into()));
+    rig.send(&format!("{PROFILE}.at_1"), Value::Float(Some(CHANGE_AT.into())));
     rig.send(&format!("{PROFILE}.speed_1"), number(FAST));
-    rig.send(&format!("{PROFILE}.count"), Value::whole(1));
+    rig.send(&format!("{PROFILE}.count"), Value::Integer(1));
     rig.send(&format!("{}.{MOVE_SPEED}", LIGHT[0]), number(SLOW));
     rig.send(&format!("{}.{MOVE_ACCELERATION}", LIGHT[0]), number(20_000));
     command(rig, 1, move_to(60_000))

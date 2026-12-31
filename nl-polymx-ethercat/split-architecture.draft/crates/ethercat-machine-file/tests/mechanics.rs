@@ -10,7 +10,7 @@ use ethercat_realtime::{Config, Conversion, Scale, SimBus, StartError, build};
 use std::num::{NonZeroI32, NonZeroU32};
 
 /// The light's table in the clamp's file.
-const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"number\"\nchannel = 1\n";
+const LIGHT: &str = "[signal.Light]\ndevice = 3\nkind = \"integer\"\nchannel = 1\n";
 /// The terminal's counts per volt, as this test's machine has it.
 const COUNTS_PER_VOLT: i32 = 3000;
 
@@ -41,7 +41,7 @@ fn counts(rig: &Rig) -> i32 {
 
 /// Writes the light and gives it the periods to reach its terminal.
 fn set(rig: &mut Rig, value: f64) -> Option<Outcome> {
-    let id = rig.send("Light", Value::Number(Some(value)));
+    let id = rig.send("Light", Value::Float(Some(value)));
     rig.steps(2);
     rig.outcome(id)
 }
@@ -59,12 +59,12 @@ fn problems(config: Config) -> Vec<String> {
 fn a_number_with_a_scale_takes_decimals_in_its_unit_and_reaches_the_device_scaled() {
     let mut rig = Rig::new(devices(&in_volts()));
     rig.step();
-    let id = rig.send("Light", Value::Number(Some(7.5)));
+    let id = rig.send("Light", Value::Float(Some(7.5)));
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(f64::from(counts(&rig)), 7.5 * f64::from(COUNTS_PER_VOLT));
-    assert_eq!((light(&rig).kind, light(&rig).writable), (TargetKind::Number, true));
-    assert_eq!(rig.reading("Light").value, Value::Number(Some(7.5)));
+    assert_eq!((light(&rig).kind, light(&rig).writable), (TargetKind::Float, true));
+    assert_eq!(rig.reading("Light").value, Value::Float(Some(7.5)));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
 }
 
@@ -72,7 +72,7 @@ fn a_number_with_a_scale_takes_decimals_in_its_unit_and_reaches_the_device_scale
 fn every_change_of_a_number_written_through_a_scale_is_an_event() {
     let mut rig = Rig::new(devices(&in_volts()));
     rig.step();
-    let written = [7.5, 7.4].map(|volts| Value::Number(Some(volts)));
+    let written = [7.5, 7.4].map(|volts| Value::Float(Some(volts)));
     for volts in written {
         rig.send("Light", volts);
         rig.steps(2);
@@ -88,7 +88,7 @@ fn the_devices_range_is_described_in_the_scales_unit_and_a_value_beyond_it_is_re
     let shown = Limits::between(in_counts.min.unwrap(), highest);
     assert_eq!(light(&rig).limits_of(Quantity::Value), Some(shown));
     rig.step();
-    let beyond = rig.send("Light", Value::Number(Some(highest + 0.01)));
+    let beyond = rig.send("Light", Value::Float(Some(highest + 0.01)));
     rig.steps(2);
     assert_eq!(rig.outcome(beyond), Some(Outcome::Rejected(Reason::OutOfRange)));
 }
@@ -101,7 +101,7 @@ fn a_scale_with_a_negative_device_turns_a_number_and_its_range_round() {
     assert_eq!(range.max, Some(0.0));
     assert!(range.min.unwrap() < 0.0, "{range:?}");
     rig.step();
-    let id = rig.send("Light", Value::Number(Some(-7.0)));
+    let id = rig.send("Light", Value::Float(Some(-7.0)));
     rig.steps(2);
     assert_eq!(rig.outcome(id), Some(Outcome::Applied));
     assert_eq!(counts(&rig), 7 * COUNTS_PER_VOLT);
@@ -113,7 +113,7 @@ fn limits_in_a_signals_table_are_in_the_signals_unit() {
     let mut rig = Rig::new(devices(&with_light(&keys)));
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Number(Some(5.0))), rig.send("Light", Value::Number(Some(5.01))));
+    let (at, above) = (rig.send("Light", Value::Float(Some(5.0))), rig.send("Light", Value::Float(Some(5.01))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -123,13 +123,13 @@ fn limits_in_a_signals_table_are_in_the_signals_unit() {
 #[test]
 fn limits_in_the_file_are_in_the_unit_of_a_scale_given_in_code_after_the_load() {
     let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
-    let output = config.number_output("Light");
+    let output = config.float_output("Light");
     config.convert(output, per_volt());
     let mut rig = Rig::new(config);
     assert_eq!(light(&rig).limits_of(Quantity::Value).and_then(|limits| limits.max), Some(5.0));
     assert_eq!(light(&rig).unit.as_deref(), Some("V"));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Number(Some(5.0))), rig.send("Light", Value::Number(Some(5.01))));
+    let (at, above) = (rig.send("Light", Value::Float(Some(5.0))), rig.send("Light", Value::Float(Some(5.01))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -212,13 +212,13 @@ fn limits_of_a_quantity_the_signal_does_not_have_are_a_configuration_problem() {
 #[test]
 fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
     let mut config = devices(&in_volts());
-    let light = config.number_output("Light");
+    let light = config.float_output("Light");
     config.convert(light, per_volt());
     let twice = problems(config);
     assert_eq!(twice.len(), 1, "{twice:?}");
 
     let mut config = devices(&with_light("limits.value = { max = 5 }\n"));
-    let light = config.number_output("Light");
+    let light = config.integer_output("Light");
     config.limit(light, Quantity::Value, Limits::between(0, 4));
     let twice = problems(config);
     assert_eq!(twice.len(), 1, "{twice:?}");
@@ -227,7 +227,7 @@ fn a_scale_or_limits_stated_in_the_file_and_in_code_stop_the_start() {
 #[test]
 fn a_function_that_took_a_number_before_it_got_its_scale_sets_and_reads_it_in_the_scales_unit() {
     let mut config = devices(CLAMP);
-    let light = config.number_output("Light");
+    let light = config.float_output("Light");
     let seen = config.virtual_signal("Seen", 0.0).read_only();
     config.on_cycle("Dims", move |io| {
         io.set(light, 7.5).unwrap();
@@ -237,7 +237,7 @@ fn a_function_that_took_a_number_before_it_got_its_scale_sets_and_reads_it_in_th
     let mut rig = Rig::new(config);
     rig.steps(2);
     assert_eq!(f64::from(counts(&rig)), 7.5 * f64::from(COUNTS_PER_VOLT));
-    assert_eq!(rig.reading("Seen").value, Value::Number(Some(7.5)));
+    assert_eq!(rig.reading("Seen").value, Value::Float(Some(7.5)));
 }
 
 #[test]
@@ -245,7 +245,7 @@ fn a_limit_in_the_file_may_have_decimals() {
     let keys = format!("unit = \"V\"\nscale = {{ device = {COUNTS_PER_VOLT} }}\nlimits.value = {{ max = 4.5 }}\n");
     let mut rig = Rig::new(devices(&with_light(&keys)));
     rig.step();
-    let (at, above) = (rig.send("Light", Value::Number(Some(4.5))), rig.send("Light", Value::Number(Some(4.6))));
+    let (at, above) = (rig.send("Light", Value::Float(Some(4.5))), rig.send("Light", Value::Float(Some(4.6))));
     rig.steps(2);
     assert_eq!(rig.outcome(at), Some(Outcome::Applied));
     assert_eq!(rig.outcome(above), Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -258,7 +258,7 @@ fn a_scale_of_points_gives_a_number_the_values_and_the_limits_between_them() {
     let table = "unit = \"%\"\nscale = { points = [[0, 100], [16000, 80], [32767, 35]] }\n";
     let mut rig = Rig::new(devices(&with_light(table)));
     rig.step();
-    assert_eq!(rig.reading("Light").value, Value::Number(Some(100.0)));
+    assert_eq!(rig.reading("Light").value, Value::Float(Some(100.0)));
     assert_eq!(light(&rig).unit.as_deref(), Some("%"));
     assert_eq!(light(&rig).limits_of(Quantity::Value), Some(Limits::between(35, 100)));
     for (value, device) in [(35.0, 32767), (90.0, 8000)] {
@@ -304,14 +304,14 @@ impl Conversion<f64> for Power {
 #[test]
 fn a_number_takes_a_conversion_the_machine_writes_itself() {
     let mut config = devices(&with_light(""));
-    let output = config.number_output("Light");
+    let output = config.float_output("Light");
     config.convert(output, Power);
     config.limit(output, Quantity::Value, Limits::between(0, 25));
     let mut rig = Rig::new(config);
     rig.step();
     assert_eq!(set(&mut rig, 6.25), Some(Outcome::Applied));
     assert_eq!(counts(&rig), 2500);
-    assert_eq!(rig.reading("Light").value, Value::Number(Some(6.25)));
+    assert_eq!(rig.reading("Light").value, Value::Float(Some(6.25)));
     assert_eq!(light(&rig).unit.as_deref(), Some("W"));
     let beyond = set(&mut rig, 25.1);
     assert_eq!(beyond, Some(Outcome::Rejected(Reason::OutOfRange)));
@@ -333,7 +333,7 @@ impl Conversion<f64> for Undefined {
 #[test]
 fn a_conversion_that_makes_no_number_of_a_limit_is_a_configuration_problem() {
     let mut config = devices(&with_light(""));
-    let output = config.number_output("Light");
+    let output = config.float_output("Light");
     config.convert(output, Undefined);
     let problems = problems(config);
     assert_eq!(problems.len(), 1, "{problems:?}");

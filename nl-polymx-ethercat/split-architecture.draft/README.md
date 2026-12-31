@@ -29,7 +29,7 @@ crate's tests turn on for themselves. A machine's server has `--sim` only when b
     cargo build --offline -p polymx-machine --bin polymx-server --features simulated-ring
     cargo test --offline -p ethercat-server --no-default-features    # the server without the feature
 
-A workspace build has the feature on, because `ethercat-bus-recorder` and `polymx-demos` ask
+A workspace build has the feature on, because `ethercat-driver-recorder` and `polymx-demos` ask
 for it.
 
 A machine's `main`, on the simulated ring:

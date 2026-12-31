@@ -85,18 +85,17 @@ the same with `panel`.
 For more about one device, by its position on the ring:
 `RUST_LOG='info,[device{position=11}]=debug' docker compose up -d server`. This starts the server anew.
 
-## The recording of the drives
+## The recordings
 
-Every start writes what the drivers of the sled and the lights get and send to a new file `drives-<time>.txt` in
-`recordings/`, with a copy of `machine.toml` beside it. Nothing else reads it on the machine. Docker makes the
+Every start writes what goes over the ring to a new file `ring-<time>.txt` in `recordings/`, and what the drivers of the sled and the lights get and send to `drives-<time>.txt`, with a copy of `machine.toml` beside it. Nothing else reads it on the machine. Docker makes the
 directory: one made by hand stops the start, because the server can't write in it. After the test:
 
 ```sh
-gzip --keep --stdout recordings/drives-<time>.txt > drives.txt.gz
+gzip --keep recordings/*.txt
 ```
 
 Take the files of `recordings/` along with the logs. A killed server loses the last tenth of a second. What to do
-with them: `ethercat-bus-recorder/README.md`.
+with them: `ethercat-bus-recorder/README.md` and `ethercat-driver-recorder/README.md`.
 
 ## Back to 0.0.5
 

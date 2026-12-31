@@ -103,7 +103,7 @@ pub trait Device: CloneDevice + Send + 'static {
     fn sdo_done(&mut self, _index: u16, _sub: u8, _answer: Result<&[u8], SdoError>, _io: &mut DeviceIo) {}
 
     /// A client's command or a function's set for one of the device's targets. The value is of
-    /// a variant the target's kind takes. Either level of a digital output and an axis's stop
+    /// the kind the target was declared with. Either level of a boolean output and an axis's stop
     /// are taken in every state: a function sets them without an answer. So is the value an
     /// output was declared with, which the cycle gives it when control of the machine is lost.
     /// Must not allocate or block.
@@ -429,11 +429,11 @@ impl DeviceIo<'_> {
 
     /// States that a condition lasts. A level, not an edge: calling it every period is fine.
     pub fn raise(&mut self, condition: Local) {
-        self.reading(condition).value = Value::Digital(true);
+        self.reading(condition).value = Value::Boolean(true);
     }
 
     pub fn clear(&mut self, condition: Local) {
-        self.reading(condition).value = Value::Digital(false);
+        self.reading(condition).value = Value::Boolean(false);
     }
 
     /// Asks for an object of the device's own dictionary. Never waits: the mailbox thread

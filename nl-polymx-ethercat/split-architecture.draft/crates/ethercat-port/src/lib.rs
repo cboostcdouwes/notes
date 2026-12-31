@@ -5,9 +5,9 @@
 //! thread's end ([`CycleEnd`]) is wait-free and allocation-free; that property is the reason for
 //! the port's shape.
 //!
-//! The enums that are `#[non_exhaustive]` can get new values: a `match` on
-//! one says what a value it does not know means. What a driver has to handle, such as
-//! [`AxisCommand`], is not marked.
+//! A new value of an enum is a breaking release of this crate: the compiler then names every
+//! `match` that lacks it, in a driver, a front end and a machine's own code. Only [`Event`] is
+//! `#[non_exhaustive]`, for a new event and for a new field of one.
 
 #![forbid(unsafe_code)]
 

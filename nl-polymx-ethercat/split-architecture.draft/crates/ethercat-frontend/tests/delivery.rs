@@ -12,8 +12,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 const PERIOD: Duration = Duration::from_millis(5);
-const ON: Value = Value::Digital(true);
-const OFF: Value = Value::Digital(false);
+const ON: Value = Value::Boolean(true);
+const OFF: Value = Value::Boolean(false);
 const OUTPUTS: u16 = 1;
 const EVERY_CHANGE: Duration = Duration::ZERO;
 
@@ -48,7 +48,7 @@ fn levels(told: &[Told]) -> Vec<Value> {
 }
 
 /// A value no lamp takes: a lamp is switched, not set to a number.
-const NO_LEVEL: Value = Value::whole(3);
+const NO_LEVEL: Value = Value::Integer(3);
 
 fn stop(cycle: CycleThread) {
     cycle.stop();
@@ -147,7 +147,7 @@ async fn commands_given_to_a_full_queue_wait_for_room_and_keep_their_order() {
     let began = Instant::now();
     let mut given = Vec::new();
     for round in 0..10 {
-        given.push(in_time(clients.give(&[(lamp, Value::Digital(round % 2 == 1))])).await.unwrap());
+        given.push(in_time(clients.give(&[(lamp, Value::Boolean(round % 2 == 1))])).await.unwrap());
     }
     let waited = began.elapsed();
     let mut answers = Vec::new();
@@ -196,7 +196,7 @@ async fn a_follow_that_is_not_read_ends_as_fallen_behind_and_no_other_is_touched
     let mut unread_follow = clients.follow(&[lamp], EVERY_CHANGE);
     next(&mut read).await;
     for round in 0..20 {
-        let level = Value::Digital(round % 2 == 0);
+        let level = Value::Boolean(round % 2 == 0);
         applied(&clients, lamp, level).await;
         assert_eq!(next(&mut read).await.reading.value, level);
     }

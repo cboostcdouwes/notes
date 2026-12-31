@@ -20,7 +20,7 @@ struct Broken;
 
 impl FrontTarget for Broken {
     fn info(&self, _: &Description) -> TargetInfo {
-        TargetInfo::new("Broken", TargetKind::Number)
+        TargetInfo::new("Broken", TargetKind::Float)
     }
 
     fn commands(&self, _: Value, _: &[Reading], _: &Description) -> Result<Vec<(TargetId, Value)>, Reason> {

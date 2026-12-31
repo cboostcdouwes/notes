@@ -33,7 +33,7 @@ const QUALITY_SHIFT: u32 = 2;
 const QUALITY_BITS: u8 = 0b11;
 
 /// The sensor's own grade of its distance: 0 insufficient, 1 acceptable, 2 good, 3 excellent.
-const QUALITY: Signal = Signal { name: "quality", kind: SignalKind::Number, unit: None };
+const QUALITY: Signal = Signal { name: "quality", kind: SignalKind::Integer, unit: None };
 
 /// The model `ILR1040`: the profile's signals, the distance first, then the quality.
 pub struct Ilr1040;
@@ -59,6 +59,6 @@ impl IoLinkSensor for Ilr1040 {
         };
         PROFILE_PART.decode(process_data, of_the_profile);
         let grade = process_data[QUALITY_OCTET] >> QUALITY_SHIFT & QUALITY_BITS;
-        *quality = Value::whole(grade.into());
+        *quality = Value::Integer(grade.into());
     }
 }

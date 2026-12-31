@@ -5,8 +5,9 @@ services:
     image: polymx-split:test
     container_name: polymx-split-server
     command:
-      # The server, with everything the two drives' drivers get and send written to `recordings`.
-      # Without the recording: `polymx-server`, and no `--record-in`.
+      # The server, with what goes over the ring and what the two drives' drivers get and send
+      # written to `recordings`. For the ring alone: `polymx-server`. For no recording leave out
+      # `--record-in` too.
       - polymx-server-recording
       - --record-in
       - /recordings

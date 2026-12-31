@@ -28,7 +28,7 @@ impl Decoded {
         let signals = Ilr1040.signals();
         let mut values: Vec<Value> = signals.iter().map(|signal| signal.kind.initial()).collect();
         Ilr1040.decode(octets, &mut values);
-        let Value::Number(distance) = values[0] else {
+        let Value::Float(distance) = values[0] else {
             panic!("the first signal reads {:?}", values[0]);
         };
         let others = signals.iter().map(|signal| signal.name).zip(values).skip(1);
@@ -55,7 +55,7 @@ impl Decoded {
 }
 
 fn levels(levels: [bool; 2]) -> [Value; 2] {
-    levels.map(Value::Digital)
+    levels.map(Value::Boolean)
 }
 
 /// The sensor's octets with its own scale.
@@ -69,7 +69,7 @@ fn octets_the_real_sensors_sent_read_as_the_manual_lays_them_out() {
     // 0x69F is 1695. The flags 0x08 are a quality of 2 and no switching signal.
     let ordinary = Decoded::of(&[0x00, 0x00, 0x06, 0x9F, 0xFD, 0x08]);
     assert_eq!(ordinary.distance, Some(1695.0));
-    assert_eq!(ordinary.quality(), Value::whole(2));
+    assert_eq!(ordinary.quality(), Value::Integer(2));
     assert_eq!(ordinary.switching(), levels([false, false]));
     assert_eq!(ordinary.out_of_range(), levels([false, false]));
 
@@ -79,7 +79,7 @@ fn octets_the_real_sensors_sent_read_as_the_manual_lays_them_out() {
     for (octets, sides) in [(no_measurement, [false, false]), (too_near, [true, false])] {
         let decoded = Decoded::of(&octets);
         assert_eq!(decoded.distance, None, "{octets:02X?}");
-        assert_eq!(decoded.quality(), Value::whole(0), "{octets:02X?}");
+        assert_eq!(decoded.quality(), Value::Integer(0), "{octets:02X?}");
         assert_eq!(decoded.switching(), levels([false, false]), "{octets:02X?}");
         assert_eq!(decoded.out_of_range(), levels(sides), "{octets:02X?}");
     }
@@ -117,8 +117,8 @@ fn the_switching_signals_are_bits_0_and_1_of_the_flags_whatever_the_others_are()
 #[test]
 fn the_quality_is_the_number_in_bits_2_and_3_of_the_flags_whatever_the_others_are() {
     for flags in 0..=u8::MAX {
-        let number = i32::from(flags / 4 % 4);
-        assert_eq!(Decoded::of(&octets(0, flags)).quality(), Value::whole(number), "{flags:#010b}");
+        let number = i64::from(flags / 4 % 4);
+        assert_eq!(Decoded::of(&octets(0, flags)).quality(), Value::Integer(number), "{flags:#010b}");
     }
 }
 

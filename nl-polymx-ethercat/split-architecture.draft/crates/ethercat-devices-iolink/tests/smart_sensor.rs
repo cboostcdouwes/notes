@@ -70,7 +70,7 @@ fn measurements(values: &[Value]) -> Vec<Option<f64>> {
     values
         .iter()
         .filter_map(|value| match value {
-            Value::Number(measurement) => Some(*measurement),
+            Value::Float(measurement) => Some(*measurement),
             _ => None,
         })
         .collect()
@@ -80,7 +80,7 @@ fn measurements(values: &[Value]) -> Vec<Option<f64>> {
 fn of_kind(sensor: &ProfileSensor, kind: SignalKind, values: &[Value]) -> Vec<bool> {
     let signals = sensor.signals();
     let of_kind = signals.iter().zip(values).filter(|(signal, _)| signal.kind == kind);
-    of_kind.map(|(_, value)| *value == Value::Digital(true)).collect()
+    of_kind.map(|(_, value)| *value == Value::Boolean(true)).collect()
 }
 
 /// The levels a sensor sends that are no conditions: switching signals and uncertainty flags.
@@ -136,8 +136,8 @@ fn a_profile_sensors_settings_declare_the_octets_of_its_structures() {
 #[test]
 fn a_switching_signal_is_bit_0_of_its_octet() {
     let sensor = plain(Input::Pdi8Bool1);
-    assert_eq!(decoded(&sensor, &[0b01]), [Value::Digital(true)]);
-    assert_eq!(decoded(&sensor, &[0b10]), [Value::Digital(false)]);
+    assert_eq!(decoded(&sensor, &[0b01]), [Value::Boolean(true)]);
+    assert_eq!(decoded(&sensor, &[0b10]), [Value::Boolean(false)]);
 }
 
 #[test]
@@ -414,12 +414,12 @@ fn the_option_bit_is_a_signal_only_on_a_device_with_the_uncertainty_function() {
         let flag = sensor.signals().iter().position(|signal| signal.name == "Uncertainty");
         decoded(&sensor, process_data)[flag.expect("the sensor has the flag")]
     };
-    assert_eq!(flagged(Input::Pdi8Bool1, &[0b10]), Value::Digital(true));
-    assert_eq!(flagged(Input::Pdi8Bool2, &[0b100]), Value::Digital(true));
-    assert_eq!(flagged(Input::Pdi32Int16Int8, &[0, 0, 0, 0b1]), Value::Digital(true));
-    assert_eq!(flagged(Input::Pdi48Msdc48_1, &[0, 0, 0, 0, 0, 0b100]), Value::Digital(true));
-    assert_eq!(flagged(Input::Pdi48Msdc48_1, &[0, 0, 0, 0, 0, 0b011]), Value::Digital(false));
-    assert_eq!(flagged(Input::Pdi48Msdcf1, &[0, 0, 0, 0, 0, 0b100]), Value::Digital(true));
+    assert_eq!(flagged(Input::Pdi8Bool1, &[0b10]), Value::Boolean(true));
+    assert_eq!(flagged(Input::Pdi8Bool2, &[0b100]), Value::Boolean(true));
+    assert_eq!(flagged(Input::Pdi32Int16Int8, &[0, 0, 0, 0b1]), Value::Boolean(true));
+    assert_eq!(flagged(Input::Pdi48Msdc48_1, &[0, 0, 0, 0, 0, 0b100]), Value::Boolean(true));
+    assert_eq!(flagged(Input::Pdi48Msdc48_1, &[0, 0, 0, 0, 0, 0b011]), Value::Boolean(false));
+    assert_eq!(flagged(Input::Pdi48Msdcf1, &[0, 0, 0, 0, 0, 0b100]), Value::Boolean(true));
 }
 
 // -- control signals --
@@ -431,7 +431,7 @@ fn a_control_signal_is_written_to_its_bit_of_the_octet_transmitted_last() {
         let mut values: Vec<Value> = sensor.signals().iter().map(|signal| signal.kind.initial()).collect();
         let sent = values.len() - controls.len();
         for (value, control) in values[sent..].iter_mut().zip(controls) {
-            *value = Value::Digital(*control);
+            *value = Value::Boolean(*control);
         }
         let mut process_data = vec![0xFF; output.octets()];
         sensor.encode(&values, &mut process_data);
@@ -519,11 +519,11 @@ fn what_a_simulated_sensor_sends_reads_back_on_every_structure() {
             let conditions = signals.iter().filter(|signal| signal.kind == SignalKind::Condition);
             let conditions_per_channel = conditions.count() / measurements(&values).len();
             let flag = values[(number + 1) * per_channel - 1 - conditions_per_channel];
-            assert_eq!(flag, Value::Digital(number >= 2), "{input:?} channel {number}");
+            assert_eq!(flag, Value::Boolean(number >= 2), "{input:?} channel {number}");
         }
         let first_switch = signals.iter().position(|signal| signal.name.starts_with("SSC"));
         if let Some(first_switch) = first_switch {
-            assert_eq!(values[first_switch], Value::Digital(true), "{input:?}");
+            assert_eq!(values[first_switch], Value::Boolean(true), "{input:?}");
         }
     }
 }

@@ -73,8 +73,8 @@ mod tests {
     use ethercat_testkit::Rig;
 
     const MACHINE: &str = include_str!("../../config/bench.toml");
-    const ON: Value = Value::Digital(true);
-    const OFF: Value = Value::Digital(false);
+    const ON: Value = Value::Boolean(true);
+    const OFF: Value = Value::Boolean(false);
     const HALF: NonZeroU64 = NonZeroU64::new(4).unwrap();
 
     fn blinker() -> Rig {

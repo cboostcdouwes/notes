@@ -21,10 +21,10 @@ pub(crate) fn write(config: Config, file: &Machine, abstractions: &[Box<dyn Fron
 /// What a target is to a client.
 fn kind(of: TargetKind) -> &'static str {
     match of {
-        TargetKind::Digital => "level",
-        TargetKind::Number => "number",
+        TargetKind::Boolean => "level",
+        TargetKind::Integer => "integer",
+        TargetKind::Float => "float",
         TargetKind::Axis => "axis",
-        _ => "of a kind this document has no word for",
     }
 }
 
@@ -107,7 +107,7 @@ mod tests {
 
     /// A machine with a guard block and its bypass, a valve in a group, and a lamp in none.
     fn described() -> DescribedMachine {
-        let mut valve = target("Valve", TargetKind::Number);
+        let mut valve = target("Valve", TargetKind::Float);
         valve.limits = vec![(Quantity::Value, Limits::between(0, 40))];
         valve.unit = Some("bar".into());
         let description = Description {
@@ -116,7 +116,7 @@ mod tests {
             boot_id: 0,
             fingerprint: 0,
             period: Duration::from_millis(1),
-            targets: vec![valve, target("Lamp", TargetKind::Digital), target("Guard.bypass", TargetKind::Digital)],
+            targets: vec![valve, target("Lamp", TargetKind::Boolean), target("Guard.bypass", TargetKind::Boolean)],
             devices: vec![],
             functions: vec![FunctionInfo { name: "Guard".into() }, FunctionInfo { name: "Interlock".into() }],
             ring_mismatches: vec![],

@@ -9,7 +9,8 @@ use ethercat_grpc::proto::{
     Quantity, Reason, Target, TargetValue, Told, Welcome, axis_command, device_reply, rejection, value,
 };
 use ethercat_port::{axis_condition, axis_part, bus_target};
-use serde::Deserialize;
+use serde::de::Error;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use tonic::{Code, Status};
@@ -198,9 +199,11 @@ pub fn description(description: &Description, welcome: &Welcome, machine: &Machi
 
 fn value(value: &proto::Value) -> Value {
     match &value.is {
-        Some(value::Is::Digital(level)) => json!({ "digital": level }),
+        Some(value::Is::Boolean(level)) => json!({ "boolean": level }),
         Some(value::Is::Axis(state)) => json!({ "axis": axis_state(*state) }),
-        Some(value::Is::Number(number)) => json!({ "number": number.value }),
+        // As text: an integer uses all 64 bits, which a page's numbers do not hold.
+        Some(value::Is::Integer(integer)) => json!({ "integer": integer.to_string() }),
+        Some(value::Is::Float(float)) => json!({ "float": float.value }),
         // A command is never a reading.
         Some(value::Is::AxisCommand(_)) | None => Value::Null,
     }
@@ -221,9 +224,14 @@ pub fn told(told: &Told) -> Value {
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Given {
-    Digital(bool),
-    Number(f64),
+    Boolean(bool),
+    Integer(#[serde(deserialize_with = "integer_as_text")] i64),
+    Float(f64),
     AxisCommand(GivenAxisCommand),
+}
+
+fn integer_as_text<'de, D: Deserializer<'de>>(json: D) -> Result<i64, D::Error> {
+    String::deserialize(json)?.parse().map_err(D::Error::custom)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -285,8 +293,9 @@ impl GivenAxisCommand {
 impl GivenCommand {
     pub fn message(&self) -> TargetValue {
         let is = match self.value {
-            Given::Digital(level) => value::Is::Digital(level),
-            Given::Number(number) => value::Is::Number(proto::Number { value: Some(number) }),
+            Given::Boolean(level) => value::Is::Boolean(level),
+            Given::Integer(integer) => value::Is::Integer(integer),
+            Given::Float(float) => value::Is::Float(proto::Float { value: Some(float) }),
             Given::AxisCommand(command) => value::Is::AxisCommand(command.message()),
         };
         TargetValue { target: self.target.clone(), value: Some(proto::Value { is: Some(is) }) }
@@ -395,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_name_of_the_interface_reaches_the_page_in_lower_case_without_its_enums_prefix() {
-        assert_eq!(kind(Kind::Digital.into()), "digital");
+        assert_eq!(kind(Kind::Boolean.into()), "boolean");
         assert_eq!(axis_state(AxisState::NotHomed.into()), "not_homed");
         assert_eq!(quantity(Quantity::Acceleration.into()), "acceleration");
     }
@@ -407,10 +416,12 @@ mod tests {
     }
 
     #[test]
-    fn a_number_reaches_the_page_and_comes_back_as_it_is_up_to_both_ends_of_32_bits() {
-        let ends = [f64::from(i32::MIN), -40.5, f64::from(i32::MAX), f64::from(1_u32 << 31), f64::from(u32::MAX)];
-        for number in ends {
-            let read = proto::Value { is: Some(value::Is::Number(proto::Number { value: Some(number) })) };
+    fn a_number_reaches_the_page_and_comes_back_as_it_is_an_integer_up_to_both_ends_of_64_bits() {
+        let integers = [i64::MIN, -40, (1 << 53) + 1, i64::MAX].map(value::Is::Integer);
+        let floats = [f64::from(i32::MIN), -40.5, 40.0, f64::from(u32::MAX)];
+        let floats = floats.map(|float| value::Is::Float(proto::Float { value: Some(float) }));
+        for number in integers.into_iter().chain(floats) {
+            let read = proto::Value { is: Some(number) };
             let shown = value(&read).to_string();
             let given = given(&format!(r#"{{"target":"A","value":{shown}}}"#)).unwrap();
             assert_eq!(given.message().value, Some(read), "{shown}");
@@ -418,9 +429,15 @@ mod tests {
     }
 
     #[test]
-    fn a_number_that_is_absent_reaches_the_page_as_null() {
-        let absent = proto::Value { is: Some(value::Is::Number(proto::Number { value: None })) };
-        assert_eq!(value(&absent), json!({ "number": null }));
+    fn an_integer_is_text_to_the_page() {
+        let read = proto::Value { is: Some(value::Is::Integer(i64::MAX)) };
+        assert_eq!(value(&read), json!({ "integer": "9223372036854775807" }));
+    }
+
+    #[test]
+    fn a_float_that_is_absent_reaches_the_page_as_null() {
+        let absent = proto::Value { is: Some(value::Is::Float(proto::Float { value: None })) };
+        assert_eq!(value(&absent), json!({ "float": null }));
     }
 
     #[test]
@@ -444,7 +461,10 @@ mod tests {
     #[test]
     fn a_command_with_a_value_the_page_cannot_give_is_no_command() {
         assert!(given(r#"{"target":"A","value":{"axis":"idle"}}"#).is_err());
-        assert!(given(r#"{"target":"A","value":{"digital":true},"extra":1}"#).is_err());
+        assert!(given(r#"{"target":"A","value":{"boolean":true},"extra":1}"#).is_err());
+        for integer in [r#"40"#, r#""40.0""#, r#""9223372036854775808""#] {
+            assert!(given(&format!(r#"{{"target":"A","value":{{"integer":{integer}}}}}"#)).is_err(), "{integer}");
+        }
         assert!(given(r#"{"target":"A","value":{"axis_command":"fly"}}"#).is_err());
     }
 

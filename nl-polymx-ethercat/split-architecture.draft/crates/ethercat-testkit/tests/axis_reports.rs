@@ -110,16 +110,16 @@ fn applied(rig: &mut Rig, command: AxisCommand) {
 #[test]
 fn a_measured_part_holds_no_amount_until_an_exchange_carried_one() {
     let mut rig = started();
-    assert_eq!(part(&rig, POSITION), Reading { value: Value::Number(None), fresh_at: None });
+    assert_eq!(part(&rig, POSITION), Reading { value: Value::Float(None), fresh_at: None });
     applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
-    assert_eq!(part(&rig, POSITION).value, Value::Number(Some(3.0)));
+    assert_eq!(part(&rig, POSITION).value, Value::Float(Some(3.0)));
 }
 
 #[test]
 fn a_move_by_a_distance_ends_that_far_from_where_the_axis_stood_when_it_was_given() {
     let mut rig = started();
     applied(&mut rig, AxisCommand::MoveBy { distance: 3.0 });
-    assert_eq!(part(&rig, MOVE_END).value, Value::Number(Some(3.0)));
+    assert_eq!(part(&rig, MOVE_END).value, Value::Float(Some(3.0)));
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn after_a_set_up_of_the_ring_an_axis_reads_as_after_a_start_until_it_is_command
     let mut rig = started();
     let after_a_start = [rig.reading(AXIS), part(&rig, REFERENCED), part(&rig, POSITION)];
     applied(&mut rig, AxisCommand::MoveTo { position: 5.0, direction: None });
-    assert_eq!(part(&rig, REFERENCED).value, Value::Digital(true));
+    assert_eq!(part(&rig, REFERENCED).value, Value::Boolean(true));
 
     let set_ups = rig.sim.set_ups();
     rig.sim.lose_supply(0);

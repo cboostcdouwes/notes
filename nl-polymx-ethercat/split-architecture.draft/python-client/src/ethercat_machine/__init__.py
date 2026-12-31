@@ -98,8 +98,8 @@ class Rejected(MachineError):
 @dataclass(frozen=True)
 class Reading:
     target: str
-    #: A level is a bool, a number an int where it is whole and a float where it is not, or None
-    #: while a sensor has no measurement, an axis its state as a word.
+    #: A level is a bool, an integer an int, a float a float, or None while a sensor has no
+    #: measurement, an axis its state as a word.
     value: object
     #: The cycle of the last valid exchange that carried the value. None: it never was read,
     #: and the value must not be shown as a reading.
@@ -132,25 +132,28 @@ def _plain(value: pb.Value) -> object:
     if which is None:
         return None
     held = getattr(value, which)
-    if which == "number":
-        if not held.HasField("value"):
-            return None
-        return int(held.value) if held.value.is_integer() else held.value
+    if which == "float":
+        return held.value if held.HasField("value") else None
     if which == "axis":
         return _word(pb.AxisState, held)
     return held
 
 
-def _value(value: object) -> pb.Value:
-    """What a program gives a target, as the interface carries it."""
+def _value(value: object, kind: int) -> pb.Value:
+    """What a program gives a target of this kind, as the interface carries it. An int is a float
+    to a target of floats; anything else goes as what it is, for the server to refuse where that
+    is not the target's kind."""
     if isinstance(value, pb.Value):
         return value
     if isinstance(value, pb.AxisCommand):
         return pb.Value(axis_command=value)
     if isinstance(value, bool):
-        return pb.Value(digital=value)
-    if isinstance(value, (int, float)):
-        return pb.Value(number=pb.Number(value=float(value)))
+        return pb.Value(boolean=value)
+    if isinstance(value, float) or (isinstance(value, int) and kind == pb.KIND_FLOAT):
+        return pb.Value(float=pb.Float(value=value))
+    if isinstance(value, int):
+        # Raises a ValueError for an integer that 64 bits do not hold.
+        return pb.Value(integer=value)
     raise TypeError(f"{value!r} is no level, number or axis command")
 
 
@@ -241,7 +244,8 @@ class Machine:
         says which command it is for."""
         commands = list(commands)
         self.check(name for name, _ in commands)
-        given = [pb.TargetValue(target=name, value=_value(value)) for name, value in commands]
+        given = [pb.TargetValue(target=name, value=_value(value, self.targets[name].kind))
+                 for name, value in commands]
         try:
             outcome = self._call(self._stub.Command, pb.Commands(commands=given))
         except grpc.RpcError as error:

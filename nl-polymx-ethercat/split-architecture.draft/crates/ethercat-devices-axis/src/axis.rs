@@ -521,6 +521,8 @@ impl Axis {
             (Step::Arm(_) | Step::Replace, Motion::Speed(_) | Motion::Torque(_)) => Step::Running,
             (Step::Arm(_) | Step::Replace, Motion::Move(_)) if acknowledged => step,
             (Step::Arm(_) | Step::Replace, _) => Step::Start { attained_low: false, error_low: !error },
+            // Bits 12 and 13 are a homing's only while the drive shows the mode of homings.
+            (Step::Start { .. }, Motion::Home) if !in_mode => step,
             (Step::Start { attained_low, error_low }, Motion::Home) => {
                 let (attained_low, error_low) = (attained_low || !acknowledged, error_low || !error);
                 if error && error_low {
@@ -807,6 +809,22 @@ mod tests {
             axis.hears(ENABLED, 100);
             axis.hears(HOMED, 0);
             axis.hears_until(ENABLED, 0, |axis| axis.shows(AxisState::Idle));
+        }
+    }
+
+    /// A drive that is late still shows the mode in between after the next homing was sent.
+    #[test]
+    fn what_a_drive_shows_of_the_last_run_after_a_mode_in_between_does_not_end_the_next_one() {
+        let shown = |axis: &mut Axis, statusword, mode| {
+            axis.period(Reported { statusword, mode, ..Reported::default() });
+        };
+        for model in MODELS {
+            for left in [HOMED, ENABLED | HOMING_ERROR] {
+                let mut axis = homing(model, left);
+                shown(&mut axis, ENABLED, PROFILE_POSITION);
+                shown(&mut axis, left, HOMING);
+                assert!(axis.shows(AxisState::Homing) && !axis.homing_failed(), "{left:#06x}");
+            }
         }
     }
 

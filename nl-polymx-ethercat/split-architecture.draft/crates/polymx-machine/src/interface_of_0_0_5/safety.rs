@@ -236,17 +236,17 @@ mod tests {
 
     #[test]
     fn a_stop_among_changes_that_were_not_told_is_recorded_and_so_are_the_stops_after_it() {
-        let level = |name: &str| (TargetInfo::new(name, TargetKind::Digital), Value::Digital(false));
+        let level = |name: &str| (TargetInfo::new(name, TargetKind::Boolean), Value::Boolean(false));
         let mut cycle = PlayedCycle::new(vec![level("stop"), level("latched")], ClientLimits::default().unread(1));
         let (latest, receiver) = watch::channel(None);
         let stopped = |cycle: &mut PlayedCycle| {
-            cycle.period_with(&[(STOP, Value::Digital(true)), (LATCHED, Value::Digital(true))]);
-            cycle.period_with(&[(STOP, Value::Digital(false))]);
+            cycle.period_with(&[(STOP, Value::Boolean(true)), (LATCHED, Value::Boolean(true))]);
+            cycle.period_with(&[(STOP, Value::Boolean(false))]);
         };
         let recorded = || receiver.borrow().as_ref().map(|stop: &LatestStop| (stop.sequence, stop.period));
 
         let levels = cycle.clients.follow(&[STOP], Duration::ZERO);
-        cycle.period_with(&[(STOP, Value::Digital(false))]);
+        cycle.period_with(&[(STOP, Value::Boolean(false))]);
         stopped(&mut cycle);
         let clients = cycle.clients.clone();
         std::thread::spawn(move || count_the_stops_told(&clients, STOP, levels, &[LATCHED], &latest));

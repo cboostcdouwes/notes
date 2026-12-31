@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tracing::{Instrument, Level};
 
-const ON: Value = Value::Digital(true);
+const ON: Value = Value::Boolean(true);
 
 const VALVE: TargetId = 0;
 const AXIS: TargetId = 1;
@@ -47,13 +47,13 @@ impl Played {
             ..TargetInfo::new(NAMES[usize::from(id)], kind)
         };
         let targets = vec![
-            target(VALVE, TargetKind::Digital, Some(VALVE_AT), None),
+            target(VALVE, TargetKind::Boolean, Some(VALVE_AT), None),
             target(AXIS, TargetKind::Axis, Some(AXIS_AT), None),
-            target(HEARTBEAT, TargetKind::Digital, None, None),
+            target(HEARTBEAT, TargetKind::Boolean, None, None),
             target(LIFT, TargetKind::Axis, None, None),
-            target(LIFT_SPEED, TargetKind::Number, None, Some(LIFT)),
+            target(LIFT_SPEED, TargetKind::Float, None, Some(LIFT)),
         ];
-        let readings = vec![Reading { value: Value::Digital(false), fresh_at: None }; targets.len()];
+        let readings = vec![Reading { value: Value::Boolean(false), fresh_at: None }; targets.len()];
         let description = Description {
             machine: "played".into(),
             simulated: true,
@@ -120,7 +120,7 @@ async fn a_call_is_one_line_that_tells_which_targets_were_given_which_values() {
     let enable = Value::AxisCommand(AxisCommand::Enable);
     let line = line_of(&[(VALVE, ON), (AXIS, enable), (LIFT, enable)], &[Outcome::Applied; 3]).await;
     assert_eq!(line.field("target"), Some("Valve; Axis; Lift"));
-    assert_eq!(line.field("value"), Some("Digital(true); AxisCommand(Enable); AxisCommand(Enable)"));
+    assert_eq!(line.field("value"), Some("Boolean(true); AxisCommand(Enable); AxisCommand(Enable)"));
     assert_eq!(line.field("position"), Some("1; 2; -"));
     assert_eq!(line.field("period"), Some("1"));
 }
@@ -139,14 +139,15 @@ async fn a_line_is_written_in_the_span_its_commands_were_given_in_wherever_the_a
 }
 
 #[tokio::test]
-async fn a_whole_number_is_told_with_all_its_digits_and_no_decimals() {
+async fn a_number_is_told_with_its_kind_an_integer_with_all_its_digits_and_a_float_with_its_decimals() {
     for (given, told) in [
-        (f64::from(u32::MAX), u32::MAX.to_string()),
-        (f64::from(i32::MIN), i32::MIN.to_string()),
-        (7.5, "7.5".to_owned()),
+        (Value::Integer(i64::MAX), format!("Integer({})", i64::MAX)),
+        (Value::Integer(i64::MIN), format!("Integer({})", i64::MIN)),
+        (Value::Float(Some(7.5)), "Float(7.5)".to_owned()),
+        (Value::Float(Some(40.0)), "Float(40.0)".to_owned()),
     ] {
-        let line = line_of(&[(LIFT_SPEED, Value::Number(Some(given)))], &[Outcome::Applied]).await;
-        assert_eq!(line.field("value"), Some(format!("Number({told})").as_str()));
+        let line = line_of(&[(LIFT_SPEED, given)], &[Outcome::Applied]).await;
+        assert_eq!(line.field("value"), Some(told.as_str()));
     }
 }
 
@@ -157,7 +158,7 @@ async fn a_command_to_a_device_or_an_axis_is_information_and_one_of_a_steady_str
         (VALVE, ON, Level::INFO),
         (AXIS, move_to, Level::INFO),
         (LIFT, move_to, Level::INFO),
-        (LIFT_SPEED, Value::Number(Some(5.0)), Level::INFO),
+        (LIFT_SPEED, Value::Float(Some(5.0)), Level::INFO),
         (AXIS, speed(1.0), Level::DEBUG),
         (AXIS, Value::AxisCommand(AxisCommand::Torque { torque: 1.0 }), Level::DEBUG),
         (HEARTBEAT, ON, Level::DEBUG),

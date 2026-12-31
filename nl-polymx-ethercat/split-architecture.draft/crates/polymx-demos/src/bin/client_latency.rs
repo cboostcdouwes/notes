@@ -224,7 +224,7 @@ fn place_in_cycle(round: u64) -> f64 {
 
 /// The command that sets `target`, from a client of this server's own version.
 fn command(target: &str, level: bool) -> Result<Request<proto::Commands>, Box<dyn Error>> {
-    let value = proto::Value { is: Some(value::Is::Digital(level)) };
+    let value = proto::Value { is: Some(value::Is::Boolean(level)) };
     let command = proto::TargetValue { target: target.to_owned(), value: Some(value) };
     let mut request = Request::new(proto::Commands { commands: vec![command] });
     request.metadata_mut().insert(VERSION_KEY, version::current().parse()?);
@@ -245,22 +245,22 @@ fn value(told: &proto::Told) -> Option<&value::Is> {
 
 fn digital(told: &proto::Told) -> Result<bool, String> {
     match value(told) {
-        Some(value::Is::Digital(level)) => Ok(*level),
+        Some(value::Is::Boolean(level)) => Ok(*level),
         other => Err(format!("{} is not on or off: {other:?}", told.target)),
     }
 }
 
 fn number(told: &proto::Told) -> Result<i64, String> {
     match value(told) {
-        Some(value::Is::Number(proto::Number { value: Some(number) })) => Ok(*number as i64),
-        other => Err(format!("{} is not a number: {other:?}", told.target)),
+        Some(value::Is::Integer(number)) => Ok(*number),
+        other => Err(format!("{} is not an integer: {other:?}", told.target)),
     }
 }
 
 /// A measured time; 0 while the cycle has none yet.
 fn microseconds(told: &proto::Told) -> Result<f64, String> {
     match value(told) {
-        Some(value::Is::Number(measured)) => Ok(measured.value.unwrap_or(0.0)),
+        Some(value::Is::Float(measured)) => Ok(measured.value.unwrap_or(0.0)),
         other => Err(format!("{} is not a measurement: {other:?}", told.target)),
     }
 }
@@ -323,7 +323,7 @@ mod tests {
         let mut rig = rig(MACHINE, repeater);
         rig.step();
         for level in [true, false] {
-            assert_eq!(rig.command(SENT, Value::Digital(level)), Some(Outcome::Applied));
+            assert_eq!(rig.command(SENT, Value::Boolean(level)), Some(Outcome::Applied));
             assert_eq!(is_on(&rig, RETURNED), level);
         }
     }

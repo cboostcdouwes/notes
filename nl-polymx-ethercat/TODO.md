@@ -23,10 +23,10 @@
 - [x] Third machine test (2026-12-30, run by the session on the abstractions, [results](machine-test-2026-12-30-third-test/results.md)): the shared axis driver, the safety circuit opened in a move, 0.0.5's client and a killed server passed; a drive's supply off and on is not possible without unplugging
 - [x] 0.0.5 runs on the machine again (2026-12-30, 17:05 UTC, with the user's yes); 0x2400 of the sled's drive set to 0 first, as in the [deploy README](split-architecture.draft/crates/polymx-machine/deploy/README.md)
 - [x] The front end logs every call that gives commands, with who asked from the layer that calls it, in place of the gRPC crate (user: yes; merged 2026-12-30)
-- [x] One kind of number (2026-12-30): whole numbers and decimals are `Value::Number`, exact for every whole number of 32 bits; a target of whole numbers refuses 40.5
+- [x] One kind of number (2026-12-30); replaced by three kinds on 2026-12-31
 - [x] Three faults in the draft repaired (2026-12-31): `move_end` after a drive braked by itself, a homing the drive never started, two loops of 0.0.5's interface that ended silently ([rounds](device-support-growth.rounds.md))
-- [ ] Build three kinds, integers (64 bits), floats and booleans (user, 2026-12-31: "build #2"; the change of the two interfaces as shown on 2026-12-30), in place of one kind of number
-- [ ] Once the three kinds are merged: tell the session "EtherCAT draft simplifications". It then rebuilds the axis's combined tests with `rstest` and tries `proptest-state-machine` (user, 2026-12-31, through that session: "Yes, rebuild the axis tests with both once that's merged. Also try the state machine crate."); the user looks at the result before it is merged
+- [x] Three kinds of values, integers (64 bits), floats and booleans, merged (user, 2026-12-31: "build #2")
+- [x] Told the session "EtherCAT draft simplifications" that the three kinds are merged (2026-12-31). It rebuilds the axis's combined tests with `rstest` and tries `proptest-state-machine` (user, 2026-12-31, through that session: "Yes, rebuild the axis tests with both once that's merged. Also try the state machine crate."); the user looks at the result before it is merged
 - [ ] Conversions a machine writes itself and a scale by points, on top of "One kind of number" and before "Machine file read directly" (user, 2026-12-30; built by the session that wrote the simplifications)
 - [x] Replay the machine's recording with the ported axis driver (2026-12-30, [result](split-architecture.simplifications.md))
 - [x] Port the new end of homing to the shared axis driver (2026-12-30, [patch](split-architecture.evidence/one-axis-state-machine.patch))
@@ -35,8 +35,8 @@
 - [x] User, with the split session: decide per idea what it changes in `machine.proto` and `ethercat-port` ([table](split-architecture.simplifications.md)), before it is merged; "Machine file read directly" is accepted (2026-12-30)
 - [x] User: the messages of the single `Outcome` and the sentence per refusal in the port are accepted (2026-12-30)
 - [x] N7: the number `bus.control_loss`, 0 or the cause, in place of `bus.in_control` and `State.control_loss`; `TargetInfo.codes` made at the start; safety blocks as numbers with named codes (user: "Accepted."; merged 2026-12-30)
-- [ ] Two loops of 0.0.5's layer end without a word if they fall behind, and then a loss of control no longer ends the sessions or a stop is no longer recorded (`interface_of_0_0_5/sessions.rs`, `end_at_each_control_loss`; `safety.rs`, `stops`). `fell_behind()` tells it. Before the machine runs on the new server
-- [ ] Remove `#[non_exhaustive]` from the port's enums, `Event` keeps it (user, 2026-12-31: yes), once the three kinds are merged; state in the design that a new value is a breaking release of the port
+- [x] Two loops of 0.0.5's layer end without a word if they fall behind, and then a loss of control no longer ends the sessions or a stop is no longer recorded (`interface_of_0_0_5/sessions.rs`, `end_at_each_control_loss`; `safety.rs`, `stops`). `fell_behind()` tells it. Before the machine runs on the new server (repaired 2026-12-31)
+- [x] `#[non_exhaustive]` removed from the port's enums but `Event` (user, 2026-12-31: yes)
 - [ ] The test "every value has its own name on the wire" of the [simplifications](split-architecture.simplifications.md): not replaced yet, the user decides once that session presents all its tests (user, 2026-12-31). Suggested to it: the directions of a move, no list for `Value`, `strum::EnumIter` for the causes of a loss of control
 - [x] Built what was decided on the interfaces (2026-12-30): one `Outcome` with the rejection's sentence, `DeviceReply`, N3 out, N9's three functions in `ethercat-server`, a comment on `Follow` that tells when no change is missed
 - [x] User: the [changes made in the two interfaces](interface-changes.md) since 2026-12-24 are decided but for N10 (2026-12-30)
@@ -45,13 +45,13 @@
 - [ ] Merge the simplifications under "Take: little against them", approved by the user on 2026-12-30. In: one record per target, a call has an answer, one outcome (2026-12-30)
 - [x] Merge `one-limit-method.patch` ([evidence](split-architecture.evidence/)): `limit` takes the limits of an axis too, `limit_as` goes, and an axis's limits on a device's signal are a configuration error (user, 2026-12-30; 1217 tests pass)
 - [x] Report on tests that become one described system with properties, for the whole draft ([report](split-architecture.simplifications.md), "Tests combined into described systems", 2026-12-30)
-- [ ] Rebuild the axis's combined tests on the draft with `rstest` (table) and `proptest` (sequences), and once with `proptest-state-machine` to compare, after the three kinds of values are merged (user, 2026-12-31); by the session of the simplifications
+- [ ] Rebuild the axis's combined tests on the draft with `rstest` (table) and `proptest` (sequences), and once with `proptest-state-machine` to compare, after the three kinds of values are merged (user, 2026-12-31); by the session of the simplifications. Also (user, 2026-12-31): simulated drives whose behavior varies in delays, bits that stay or drop out, commands not taken; then `cargo-mutants` on the two drivers, and once on the simulated drives to see what comes of it
 - [ ] User: decide on the other rows of that report after seeing the axis
 - [ ] Combined test of the names on the wire (`ethercat-grpc/src/convert.rs`), when it is moved to the draft: also the three directions of a move, and the commands by name, since a round trip does not see two that are swapped both ways. Needs the user's yes, because the port changes: drop `Value::ONE_OF_EACH`, generate `NotReached::ONE_OF_EACH` (suggested by the split session, 2026-12-31)
 - [x] Merged `enable-keeps-the-move.patch` (2026-12-30): an `Enable` during a move dropped the speed changes ahead
 - [ ] The other faults found with the combined tests: list in that report
 - [ ] Merge the simplifications under "Take after your decision", approved by the user on 2026-12-30 (the recorder as decided there); conditions in the [report](split-architecture.simplifications.md)
-- [ ] Recorder: put the recording of the drives and its replay in a third pull request of their own; remove the recording of the ring and its comparison once the simulated and the real ring no longer need comparing
+- [ ] Recorder, in a third pull request of its own: it records on the bus (user, 2026-12-31), every device, while the server is in normal use, to check the simulated devices with. Built in the draft ([crate](split-architecture.draft/crates/ethercat-bus-recorder/)), not yet used on the machine. The recording of the drives' drivers and its replay go once the axis driver is reviewed and tested on the machine
 - [x] One `Conversion<T>` with `Points`; the light bars set as a brightness (merged 2026-12-30). With integers as a kind of their own, how it is attached to a device's number changes ([three kinds](device-support-growth.rounds.md))
 - [x] The draft formatted with `cargo fmt` (user, 2026-12-31). Before a patch or copy from before that day is merged: format its base and its patched files with the draft's `rustfmt.toml` too
 - [ ] User: `cargo fmt --check` in the checks of the split's pull requests (proposed 2026-12-31)
@@ -60,7 +60,7 @@
 - [ ] Merge the shared object dictionary for the simulated drives, approved by the user on 2026-12-30 on two conditions ([report](split-architecture.simplifications.md), "Found last"). The first condition is built here, after "One CoE module" and "One simulated CiA 402 drive"; suggested by the session on the simplifications: a device's own rule for an object is asked before the standard's check (`coe_sim.rs`, `Objects::check`) and answers take, refuse with a code, or as the standard says
 - [x] `move_profile` as a sequence is merged (2026-12-30), with tests for the five faults nothing noticed
 - [ ] A slow move of the sled with speed changes, one of them with a hold, on the machine with the draft: `move_profile` was rewritten since it last ran there
-- [ ] Merge the stock server that runs any machine file, and one log task for dropped changes and missed deadlines, approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Maybe")
+- [ ] Merge the stock server that runs any machine file (the one log task for dropped changes and missed deadlines is merged), approved by the user on 2026-12-30 ([report](split-architecture.simplifications.md), "Maybe")
 - [ ] User: decide on the section "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine
@@ -207,7 +207,7 @@
 ## Postponed
 
 - [ ] Simulation beyond the devices, Gazebo (`~/Cboost/PolyMX-QC/nl-polymx-gazebo-spike/`)
-- [ ] Bus recorder ([crate](split-architecture.draft/crates/ethercat-bus-recorder/))
+- [x] Bus recorder ([crate](split-architecture.draft/crates/ethercat-bus-recorder/))
 - [x] Calibration curve: `Points` in the machine file ([conversions](server-architecture.md#11-conversions))
 - [ ] A driver for a serial device behind a terminal (when one is needed)
 - [ ] A short process data mapping for a drive (until a machine runs into a limit)

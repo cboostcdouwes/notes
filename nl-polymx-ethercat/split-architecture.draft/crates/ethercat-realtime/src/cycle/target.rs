@@ -1,7 +1,7 @@
 //! What the server keeps about each target, in one record from its declaration to the last
 //! period: the configuration makes it, the start settles it, the cycle runs on it.
 
-use crate::conversion::{AttachedConversion, AxisScale, Conversion, SignalConversion, TORQUE_UNIT};
+use crate::conversion::{AttachedConversion, AxisScale, SignalConversion, TORQUE_UNIT};
 use crate::cycle::io::StatedLimits;
 use crate::device::{AxisReading, DriveCommand, Local};
 use crate::start::config::{AxisSetup, DisableWhileMoving};
@@ -33,10 +33,7 @@ pub(crate) struct Target {
     /// Of an axis only its commands are converted, by its [`AxisRecord::scale`].
     pub conversion: Option<SignalConversion>,
     /// The limits its driver gets, in the device's values. A converted value is held to them.
-    /// Of a whole number of the function blocks what an `i32` holds.
     pub device_limits: Vec<(Quantity, Limits)>,
-    /// A virtual signal that function blocks have as a whole number (`i32`).
-    pub kept_whole: bool,
     /// For an axis, which only a device has.
     pub axis: Option<Box<AxisRecord>>,
 
@@ -48,16 +45,29 @@ pub(crate) struct Target {
 }
 
 /// Whether every quantity of a value is within the limits stated for it.
-fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
+pub(crate) fn within(limits: &[(Quantity, Limits)], value: &Value) -> Result<(), Reason> {
+    let stated_for = |quantity| limits.iter().filter(move |(of, _)| *of == quantity).map(|(_, limits)| limits);
     let mut within = true;
-    value.quantities(|quantity, amount| {
-        let of_quantity = limits.iter().filter(|(of, _)| *of == quantity);
-        within &= of_quantity.into_iter().all(|(_, limits)| limits.contains(amount));
-    });
+    match *value {
+        Value::Integer(number) => within = stated_for(Quantity::Value).all(|limits| hold(limits, number)),
+        _ => value.quantities(|quantity, amount| {
+            within &= stated_for(quantity).all(|limits| limits.contains(amount));
+        }),
+    }
     match within {
         true => Ok(()),
         false => Err(Reason::OutOfRange),
     }
+}
+
+/// Whether limits hold an integer. An `f64` does not hold every `i64`, so the bounds are taken to
+/// the nearest integers within them and the integer is compared as it is.
+fn hold(limits: &Limits, number: i64) -> bool {
+    let number = i128::from(number);
+    // As an `i128` a whole `f64` is the same number, or one that is as far beyond every `i64`.
+    let above_the_lowest = limits.min.is_none_or(|min| number >= min.ceil() as i128);
+    let below_the_highest = limits.max.is_none_or(|max| number <= max.floor() as i128);
+    above_the_lowest && below_the_highest
 }
 
 impl Target {
@@ -72,7 +82,6 @@ impl Target {
             reported: first,
             conversion: None,
             device_limits: Vec::new(),
-            kept_whole: false,
             axis: None,
             stated: Vec::new(),
             converted: false,
@@ -94,23 +103,29 @@ impl Target {
         self.axis.as_ref().is_some_and(|axis| axis.is_to_be_switched_off())
     }
 
-    /// Attaches a conversion. It gives the target its unit, and makes a device's count that is
-    /// only read a measurement of what it stands for.
+    /// Attaches a conversion. It gives the target its unit, and makes a device's integer a float.
     pub fn convert(&mut self, conversion: AttachedConversion) {
-        self.converted = true;
-        let unit = match &conversion {
-            AttachedConversion::OfASignal(conversion) => conversion.unit(),
-            AttachedConversion::OfAnAxis(scale) => scale.unit(),
-        };
-        self.info.unit = unit.map(str::to_owned).or(self.info.unit.take());
-        self.info.measured |= self.info.kind == TargetKind::Number && !self.info.writable;
-        match conversion {
-            AttachedConversion::OfASignal(conversion) => self.conversion = Some(conversion),
-            AttachedConversion::OfAnAxis(scale) => {
-                let axis = self.axis.as_mut().expect("the target of an axis's handle");
+        let unit = conversion.unit().map(str::to_owned);
+        match (self.info.kind, conversion) {
+            (TargetKind::Boolean, AttachedConversion::OfALevel(conversion)) => {
+                self.conversion = Some(SignalConversion::Boolean(conversion));
+            }
+            (TargetKind::Integer, AttachedConversion::OfANumber(conversion)) => {
+                self.conversion = Some(SignalConversion::Integer(conversion));
+                self.info.kind = TargetKind::Float;
+            }
+            (TargetKind::Float, AttachedConversion::OfANumber(conversion)) => {
+                self.conversion = Some(SignalConversion::Float(conversion));
+            }
+            (TargetKind::Axis, AttachedConversion::OfAnAxis(scale)) => {
+                let axis = self.axis.as_mut().expect("an axis of a device has its record");
                 axis.scale = AxisScale::counting(scale);
             }
+            // The handle is of another kind than the target, and the start reports the handle.
+            _ => return,
         }
+        self.converted = true;
+        self.info.unit = unit.or(self.info.unit.take());
     }
 
     /// A value of its owner, as function blocks and clients see it.
@@ -138,17 +153,6 @@ impl Target {
         of.fold(Limits::UNBOUNDED, |held, (_, limits)| held.within(*limits))
     }
 
-    /// Whether a value is of the kind the target takes. One whose owner has whole numbers takes
-    /// no other number: only a conversion makes a whole one of a number with decimals.
-    pub fn takes(&self, value: &Value) -> bool {
-        let whole_only = self.kept_whole || (self.is_of_a_device() && self.conversion.is_none());
-        let is_whole = match value {
-            Value::Number(_) => value.counts() != Err(Reason::WrongValueKind),
-            _ => true,
-        };
-        self.info.kind.takes(value) && (is_whole || !whole_only)
-    }
-
     /// A value written to the target, as the target's owner takes it. A value the target does not
     /// take, and one that is not a finite number, is rejected, whoever gives it. A command its
     /// axis does not have is rejected, and so is a move with a direction, which is for a rotary
@@ -156,7 +160,7 @@ impl Target {
     /// limits of the target's driver once converted. A move by a distance is held to the
     /// positions a move to where it ends is held to.
     pub fn to_device(&self, value: Value) -> Result<Value, Reason> {
-        if !self.takes(&value) {
+        if !self.info.kind.takes(&value) {
             return Err(Reason::WrongValueKind);
         }
         if !value.is_finite() {
@@ -180,7 +184,7 @@ impl Target {
                 }
                 Value::AxisCommand(axis.scale.command(command)?)
             }
-            (_, Some(conversion), value) => conversion.to_device(value),
+            (_, Some(conversion), value) => conversion.to_device(value)?,
             (_, None, value) => value,
         };
         within(&self.device_limits, &value)?;
@@ -200,7 +204,6 @@ impl Target {
             reported: _,
             conversion: _,
             device_limits: _,
-            kept_whole: _,
             stated: _,
             converted: _,
         } = self;
@@ -421,8 +424,6 @@ impl PartUnit {
 pub(crate) struct ReadPart {
     pub name: &'static str,
     pub unit: PartUnit,
-    /// As [`TargetInfo::measured`].
-    pub measured: bool,
     /// `None` where the drive does not tell it.
     value: fn(&AxisReading<f64>) -> Option<Value>,
 }
@@ -432,51 +433,31 @@ pub(crate) const READ_PARTS: [ReadPart; 8] = [
     ReadPart {
         name: axis_part::POSITION,
         unit: PartUnit::OfTheAxis(""),
-        measured: true,
-        value: |axis| Some(Value::Number(Some(axis.position))),
+        value: |axis| Some(Value::Float(Some(axis.position))),
     },
-    ReadPart {
-        name: axis_part::SPEED,
-        unit: PER_SECOND,
-        measured: true,
-        value: |axis| Some(Value::Number(Some(axis.speed))),
-    },
+    ReadPart { name: axis_part::SPEED, unit: PER_SECOND, value: |axis| Some(Value::Float(Some(axis.speed))) },
     ReadPart {
         name: axis_part::TORQUE,
         unit: PartUnit::Fixed(TORQUE_UNIT),
-        measured: true,
-        value: |axis| Some(Value::Number(axis.torque)),
+        value: |axis| Some(Value::Float(axis.torque)),
     },
     ReadPart {
         name: axis_part::MOVE_END,
         unit: PartUnit::OfTheAxis(""),
-        measured: true,
-        value: |axis| Some(Value::Number(axis.target)),
+        value: |axis| Some(Value::Float(axis.target)),
     },
-    ReadPart {
-        name: axis_part::HELD,
-        unit: PartUnit::None,
-        measured: false,
-        value: |axis| Some(Value::Digital(axis.held)),
-    },
+    ReadPart { name: axis_part::HELD, unit: PartUnit::None, value: |axis| Some(Value::Boolean(axis.held)) },
     ReadPart {
         name: axis_part::FAULT_CODE,
         unit: PartUnit::None,
-        measured: false,
-        value: |axis| Some(Value::Number(Some(axis.fault_code.map_or(0.0, f64::from)))),
+        value: |axis| Some(Value::Integer(axis.fault_code.map_or(0, i64::from))),
     },
     ReadPart {
         name: axis_part::SAFE_TORQUE_OFF,
         unit: PartUnit::None,
-        measured: false,
-        value: |axis| axis.safe_torque_off.map(Value::Digital),
+        value: |axis| axis.safe_torque_off.map(Value::Boolean),
     },
-    ReadPart {
-        name: axis_part::REFERENCED,
-        unit: PartUnit::None,
-        measured: false,
-        value: |axis| Some(Value::Digital(axis.referenced)),
-    },
+    ReadPart { name: axis_part::REFERENCED, unit: PartUnit::None, value: |axis| Some(Value::Boolean(axis.referenced)) },
 ];
 
 impl ReadPart {
@@ -485,9 +466,9 @@ impl ReadPart {
     /// unknown, not off.
     pub fn reading(&self, axis: &AxisReading<f64>, fresh_at: Option<u64>) -> Reading {
         match (self.value)(axis) {
-            Some(_) if self.measured && fresh_at.is_none() => Reading { value: Value::Number(None), fresh_at },
+            Some(Value::Float(_)) if fresh_at.is_none() => Reading { value: Value::Float(None), fresh_at },
             Some(value) => Reading { value, fresh_at },
-            None => Reading { value: Value::Digital(false), fresh_at: None },
+            None => Reading { value: Value::Boolean(false), fresh_at: None },
         }
     }
 }
@@ -517,19 +498,44 @@ mod tests {
     use crate::Scale;
     use std::num::NonZeroI32;
 
-    /// A device's number, without a conversion.
+    /// A device's count that is written.
     fn valve() -> Target {
-        let info = TargetInfo { writable: true, ..TargetInfo::new("Valve", TargetKind::Number) };
-        Target::new(info, Value::whole(0), Owner::Device { slot: 0, local: 0 })
+        let info = TargetInfo { writable: true, ..TargetInfo::new("Valve", TargetKind::Integer) };
+        Target::new(info, Value::Integer(0), Owner::Device { slot: 0, local: 0 })
     }
 
     #[test]
     fn a_value_that_rounds_to_beyond_its_drivers_limits_is_out_of_range() {
         let mut valve = valve();
-        valve.conversion = Some(SignalConversion::Number(Box::new(Scale::new(NonZeroI32::new(10).unwrap(), "bar"))));
+        let scale = Scale::new(NonZeroI32::new(10).unwrap(), "bar");
+        valve.convert(AttachedConversion::OfANumber(Box::new(scale)));
         valve.device_limits = vec![(Quantity::Value, Limits::between(0, 40))];
-        assert_eq!(valve.to_device(Value::Number(Some(4.04))), Ok(Value::whole(40)));
-        assert_eq!(valve.to_device(Value::Number(Some(4.06))), Err(Reason::OutOfRange));
+        assert_eq!(valve.to_device(Value::Float(Some(4.04))), Ok(Value::Integer(40)));
+        assert_eq!(valve.to_device(Value::Float(Some(4.06))), Err(Reason::OutOfRange));
+    }
+
+    #[test]
+    fn an_integer_is_held_to_limits_exactly_also_where_a_float_no_longer_tells_it_from_the_next() {
+        let up_to = |max: f64| [(Quantity::Value, Limits { min: None, max: Some(max) })];
+        let from = |min: f64| [(Quantity::Value, Limits { min: Some(min), max: None })];
+        // The highest `f64` below 2^63, 1023 below the highest `i64`.
+        let highest = 9_223_372_036_854_774_784.0;
+        assert_eq!(within(&up_to(highest), &Value::Integer(i64::MAX)), Err(Reason::OutOfRange));
+        assert_eq!(within(&up_to(highest), &Value::Integer(i64::MAX - 1022)), Err(Reason::OutOfRange));
+        assert_eq!(within(&up_to(highest), &Value::Integer(i64::MAX - 1023)), Ok(()));
+        assert_eq!(within(&from(highest), &Value::Integer(i64::MAX - 1023)), Ok(()));
+        assert_eq!(within(&from(highest), &Value::Integer(i64::MAX - 1024)), Err(Reason::OutOfRange));
+        assert_eq!(within(&up_to(1e300), &Value::Integer(i64::MAX)), Ok(()));
+        assert_eq!(within(&from(1e300), &Value::Integer(i64::MAX)), Err(Reason::OutOfRange));
+        assert_eq!(within(&from(-1e300), &Value::Integer(i64::MIN)), Ok(()));
+    }
+
+    #[test]
+    fn an_integer_is_held_to_limits_with_decimals() {
+        let limits = [(Quantity::Value, Limits { min: Some(-1.5), max: Some(2.5) })];
+        for (number, held) in [(-2, false), (-1, true), (2, true), (3, false)] {
+            assert_eq!(within(&limits, &Value::Integer(number)).is_ok(), held, "{number}");
+        }
     }
 
     #[test]
@@ -537,7 +543,7 @@ mod tests {
         let part = READ_PARTS.iter().find(|part| part.name == axis_part::FAULT_CODE).unwrap();
         for code in [1, i32::MAX as u32, 1 << 31, u32::MAX] {
             let axis = AxisReading { fault_code: Some(code), ..AxisRecord::new(0).shown() };
-            assert_eq!(part.reading(&axis, Some(1)).value, Value::Number(Some(f64::from(code))));
+            assert_eq!(part.reading(&axis, Some(1)).value, Value::Integer(code.into()));
         }
     }
 }

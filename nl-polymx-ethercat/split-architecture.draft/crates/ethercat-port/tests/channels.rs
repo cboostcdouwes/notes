@@ -18,12 +18,12 @@ fn description() -> Arc<Description> {
 }
 
 fn state(readings: usize) -> State {
-    let reading = Reading { value: Value::whole(0), fresh_at: None };
+    let reading = Reading { value: Value::Integer(0), fresh_at: None };
     State { period: 0, at: Instant::now(), readings: vec![reading; readings].into() }
 }
 
 fn command(id: CommandId) -> Command {
-    Command { id, target: 0, value: Value::Digital(true) }
+    Command { id, target: 0, value: Value::Boolean(true) }
 }
 
 fn small(commands: usize, events: usize) -> (Port, CycleEnd, MailboxEnd) {
@@ -82,7 +82,7 @@ fn a_command_submitted_after_a_cycle_took_its_commands_waits_for_the_next() {
 #[test]
 fn no_command_is_taken_while_the_events_queue_lacks_room_for_every_outcome() {
     let (mut port, mut cycle, _mailbox) = small(2, 2);
-    cycle.changed(0, Value::Digital(true), 1);
+    cycle.changed(0, Value::Boolean(true), 1);
     port.commands.submit_all(&[command(1), command(2)]).unwrap();
     assert_eq!(taken(&mut cycle), [], "room for one outcome, and two commands");
 
@@ -124,7 +124,7 @@ fn a_slow_reader_skips_periods_and_never_sees_a_half_written_one() {
 fn a_dropped_change_is_counted() {
     let (mut port, mut cycle, _mailbox) = small(1, 2);
     for period in 0..5 {
-        cycle.changed(0, Value::Digital(true), period);
+        cycle.changed(0, Value::Boolean(true), period);
     }
     cycle.publish();
     drop(cycle);
@@ -137,13 +137,13 @@ fn a_dropped_change_is_counted() {
 #[test]
 fn an_event_reported_while_an_updates_events_are_read_comes_with_the_next_update() {
     let (mut port, mut cycle, _mailbox) = small(1, 4);
-    cycle.changed(0, Value::Digital(true), 1);
+    cycle.changed(0, Value::Boolean(true), 1);
     cycle.state_mut().period = 1;
     cycle.publish();
 
     let update = port.updates.wait().unwrap();
     // The cycle goes on while the reader still holds the update.
-    cycle.changed(0, Value::Digital(false), 2);
+    cycle.changed(0, Value::Boolean(false), 2);
     cycle.state_mut().period = 2;
     cycle.publish();
     let periods = |events: Events| -> Vec<u64> {
@@ -174,7 +174,7 @@ fn the_outcome_of_a_taken_command_is_never_dropped() {
 
     // The reader stalls: changes find only reserved slots and are dropped.
     for period in 0..10 {
-        cycle.changed(0, Value::Digital(true), period);
+        cycle.changed(0, Value::Boolean(true), period);
     }
     cycle.outcome(first.id, Outcome::Applied, 1);
     cycle.outcome(second.id, Outcome::Applied, 1);

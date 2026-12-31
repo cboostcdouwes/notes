@@ -18,7 +18,7 @@ sensors = [
 
 [signal.DistanceA]
 device = 1
-kind = "decimal"
+kind = "float"
 port = 0
 
 [signal.DistanceB]

@@ -43,15 +43,16 @@ with connect("127.0.0.1:50051", targets=["Sled", "Sled.move_speed", "Sled.positi
   that the machine does not have raises `UnknownTarget` there. State every name the program
   uses, so that a misspelt one fails at its start and not at its first use. A name given to a
   later call is checked the same way before anything is sent.
-- **Values are plain.** A level is a `bool`, an axis its state as a word. A number is an `int`
-  where it is whole, a `float` where it is not, and `None` while a sensor has no measurement. A
-  target takes `40` and `40.0` alike, and one that takes
-  whole numbers only, such as a count, rejects `40.5` with the reason `wrong_value_kind`. A
-  number reads back as close to what was set as its device resolves, so a program waits for the
-  outcome of its command, not for the same number. The words are the interface's own
-  names without their prefix, in lower case. An axis command is made by `axis(...)` with its name
-  in the interface.
-- **A code is a number**, such as a safety block's state, a drive's fault code or the cause in
+- **Values are plain.** A level is a `bool`, an integer an `int`, a float a `float`, or `None`
+  while a sensor has no measurement, and an axis its state as a word. Which of them a target has
+  is the `kind` in its description (`machine.targets[name].kind`). A target of floats takes `40`
+  as `40.0`; nothing else is converted, so a target of integers, such as a count, rejects `40.0`
+  with the reason `wrong_value_kind`. An `int` that 64 bits do not hold raises `ValueError` and
+  nothing of the call is sent. A float reads back as close to what was set as its device
+  resolves, so a program waits for the outcome of its command, not for the same number. The
+  words are the interface's own names without their prefix, in lower case. An axis command is
+  made by `axis(...)` with its name in the interface.
+- **A code is an integer**, such as a safety block's state, a drive's fault code or the cause in
   `bus.control_loss`. What it means is in the `codes` of its target
   (`machine.targets[name].codes`); a code that is not there has no name.
 - **A move by a distance** (`axis("move_by", distance=...)`) is taken only by an axis whose
