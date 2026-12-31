@@ -4,7 +4,7 @@
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_beckhoff::{BLOCK_DIAGNOSIS, SimEk1960, SimEl6224, SimTerminal, Terminals};
-use ethercat_devices_iolink::{SimDistance, SimIlr1040};
+use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
 use ethercat_frontend::{ClientLimits, Clients, NotQueued};
 use ethercat_machine_file::{Machine, Signal};
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED, POSITION, SAFE_TORQUE_OFF};
@@ -338,9 +338,9 @@ fn the_sled_the_lights_the_sensors_and_the_outputs_work_in_one_ring() {
 
     let master = position(&rig, &distance(1));
     rig.sim.with_device::<SimEl6224, _>(master, |master| {
-        let sensor = master.sensor::<SimIlr1040>(1);
-        sensor.distance = SimDistance::Millimeters(-4321);
-        sensor.quality = QUALITY;
+        let sensor = master.sensor::<SimProfileSensor>(1);
+        sensor.channels[0].measured = Measured::Value(-4.321);
+        sensor.own_numbers = vec![QUALITY.into()];
     });
     assert_eq!(rig.command("FlipperUp", Value::Boolean(true)), Some(Outcome::Applied));
     let refused = rig.command("FlipperDown", Value::Boolean(true));

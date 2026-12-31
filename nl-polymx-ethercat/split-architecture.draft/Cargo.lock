@@ -686,6 +686,7 @@ version = "0.1.0"
 dependencies = [
  "ethercat-devices-iolink",
  "ethercat-port",
+ "ethercat-realtime",
  "rstest",
 ]
 

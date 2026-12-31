@@ -13,6 +13,7 @@
 //!   the two, thread priorities.
 //! - `bus`: the ring as the cycle sees it, and below it the real ring and the simulated one.
 //! - `device`: what a device's driver implements and is given, at the start and in a period.
+//! - `axis_driver`: what of that only the driver of an axis uses.
 //! - `coe`: a device's objects as a driver reads, writes and maps them at the start, and as bytes.
 //! - `coe_sim`: a simulated device's objects, for simulated devices only.
 //! - `device_sim`: what a device family offers its simulated devices through. Like the
@@ -27,6 +28,7 @@
 
 #![forbid(unsafe_code)]
 
+mod axis_driver;
 mod bus;
 pub mod coe;
 #[cfg(feature = "simulated-ring")]
@@ -40,6 +42,10 @@ pub mod functions;
 mod runtime;
 mod start;
 
+pub use axis_driver::{
+    AxisReading, AxisTargetSetup, Capabilities, DriveCommand, Homing, HomingMethod, MoveRates, Side, SwitchReference,
+    drive_command,
+};
 #[cfg(feature = "ethercrab")]
 pub use bus::ethercrab::EthercrabBus;
 #[cfg(feature = "simulated-ring")]
@@ -49,10 +55,7 @@ pub use conversion::{AxisMode, Conversion, Convertible, Inverted, Points, Scale}
 pub use cycle::io::{Axis, Input, Io, Limited, Output, Read, Set, SignalValue, StatedLimits};
 pub use cycle::virtual_signal::NewVirtual;
 pub use cycle::{Cycle, WakeUp};
-pub use device::{
-    AxisReading, Capabilities, CloneDevice, Device, DeviceIo, DriveCommand, Factory, Homing, HomingMethod, Local,
-    Moment, MoveRates, Side, Startup, SwitchReference, TargetSetup, drive_command,
-};
+pub use device::{CloneDevice, Device, DeviceIo, Factory, Local, Moment, Startup, TargetSetup};
 #[cfg(feature = "simulated-ring")]
 pub use device_sim::SimulatedFamily;
 pub use functions::sequence::{NextCycle, SequenceIo};

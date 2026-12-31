@@ -6,8 +6,7 @@
 use ethercat_port::{Reason, Value};
 use ethercat_realtime::coe::{self, INPUT_ASSIGNMENT, Mapped, OUTPUT_ASSIGNMENT, Place};
 use ethercat_realtime::{
-    Binder, Capabilities, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment, Startup,
-    TargetSetup,
+    Binder, Device, DeviceIo, Entry as SignalEntry, Factory, Identity, Local, Moment, Startup, TargetSetup,
 };
 use tracing::Level;
 
@@ -570,7 +569,7 @@ impl Ek1960 {
 }
 
 impl Device for Ek1960 {
-    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<(), String> {
         if let Some(&Wired::Input { channel: of_input }) = self.wired.get(usize::from(target)) {
             if let Some(trigger) = self.trigger.as_mut().filter(|trigger| trigger.channel == of_input) {
                 trigger.inverted = setup.inverted;
@@ -583,7 +582,7 @@ impl Device for Ek1960 {
                 }
             }
         }
-        Ok(Capabilities::default())
+        Ok(())
     }
 
     fn startup(&mut self, moment: Moment, bus: &mut dyn Startup) -> Result<(), String> {

@@ -18,7 +18,7 @@ use crate::objects::{IfRefused, Setting, setting};
 use crate::process_data::Entry;
 use ethercat_port::AxisFeature;
 use ethercat_realtime::coe::{read, write};
-use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Identity, Startup};
+use ethercat_realtime::{Binder, Device, Factory, Homing, HomingMethod, Startup};
 use std::collections::BTreeMap;
 
 /// The name the module reports on the ring.
@@ -249,6 +249,7 @@ impl Drive for Ecomodul {
     const REPORTED: &'static [Entry] = &[(0x6041, 16), (0x6061, 8), (0x6064, 32), (0x606C, 32), (0x603F, 16)];
     /// The module has a window of its own (0x6067), which the driver leaves as it is.
     const TAKES_A_WINDOW: bool = false;
+    const STOP_KEY: &'static str = "end_stop";
 
     fn finds_a_stop(&self, axis: usize) -> bool {
         self.wiring(axis).is_some_and(|wiring| wiring.end_stop.is_some())
@@ -351,11 +352,7 @@ impl Factory for EcomodulFactory {
     type Wiring = AxisWiring;
 
     fn models(&self) -> Vec<&'static str> {
-        vec!["ECOMODUL"]
-    }
-
-    fn is(&self, _model: &str, found: &Identity) -> bool {
-        found.name == BUS_NAME
+        vec![BUS_NAME]
     }
 
     fn bind(

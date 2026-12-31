@@ -71,13 +71,13 @@ zero_speed = 10_000
 }
 
 #[rstest]
-#[case::no_window(Omit("signal.Axis.position_window"), &["Axis", "position window"])]
+#[case::no_window(Omit("signal.Axis.position_window"), &["Axis", "needs a position_window"])]
 #[case::a_homing_it_does_not_have(
     State(r#"signal.Axis.homing.method = { home_switch_to_end = { on_side = "positive", reference = { index_pulse = "negative" } } }"#),
     &["Axis", "HomeSwitchToEnd"]
 )]
-#[case::a_stopper_missing(Omit("signal.Axis.stopper"), &["Axis", "stop"])]
-#[case::a_stopper_no_homing_uses(State(r#"signal.Axis.homing.method = "here""#), &["Axis", "stop"])]
+#[case::a_stopper_missing(Omit("signal.Axis.stopper"), &["Axis", "needs stopper"])]
+#[case::a_stopper_no_homing_uses(State(r#"signal.Axis.homing.method = "here""#), &["Axis", "no stopper"])]
 #[case::a_stopper_without_torque(State("signal.Axis.stopper.torque_percent = 0"), &["Axis", "torque_percent"])]
 #[case::a_stopper_not_held(State("signal.Axis.stopper.hold_ms = 0"), &["Axis", "hold_ms"])]
 #[case::a_torque_in_its_steps(State("signal.Axis.stopper = { torque = 300, hold_ms = 100 }"), &["Axis", "torque"])]

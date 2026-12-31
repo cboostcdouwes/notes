@@ -7,10 +7,11 @@
 //! used, because that start fails.
 
 use super::bind::{Binder, Signal};
+use crate::axis_driver::Homing;
 use crate::conversion::{Attached, AxisMode, Convertible};
 use crate::cycle::io::{Axis, Input, Io, Limited, Output, StatedLimits};
 use crate::cycle::target::{AxisRecord, MOVE_SETTINGS, Owner, READ_PARTS, Target};
-use crate::device::{DeviceSlot, Factory, Homing};
+use crate::device::{DeviceSlot, Factory};
 use derive_setters::Setters;
 use ethercat_port::{
     AxisFeature, Command, FunctionId, FunctionInfo, Limits, Origin, Quantity, TargetId, TargetInfo, TargetKind, Value,
@@ -33,7 +34,8 @@ pub struct AxisSetup {
     /// How the axis's positions run.
     pub mode: AxisMode,
     /// The axis's reference still holds after its power stage was off: nothing moves the axis
-    /// then. Left false, the axis is homed again after every time its power stage was off.
+    /// then. Left false, the axis is homed again after every time its power stage was off. An axis
+    /// whose power stage goes off before it stopped is homed again in any case.
     /// Only a driver that can keep the reference takes it; with any other the start reports a
     /// problem of the configuration.
     pub keeps_reference: bool,
@@ -152,6 +154,8 @@ pub struct Config {
     pub(crate) control_lost_after: Duration,
     pub(crate) allow_undeclared: bool,
     pub(crate) errors: Vec<String>,
+    /// The signals a problem in `errors` kept out.
+    left_out: Vec<String>,
 }
 
 impl Config {
@@ -178,6 +182,7 @@ impl Config {
             control_lost_after: CONTROL_LOST_AFTER,
             allow_undeclared: false,
             errors,
+            left_out: Vec::new(),
         }
     }
 
@@ -254,6 +259,7 @@ impl Config {
             Err(error) => {
                 // What a failed bind declared is dropped, so later errors name real targets.
                 self.targets.truncate(declared);
+                self.left_out.extend(signals.iter().map(|signal| signal.name.clone()));
                 self.errors.push(format!("{at}: {error}"));
             }
         }
@@ -325,6 +331,27 @@ impl Config {
         self.errors.push(problem.to_string());
     }
 
+    /// Keeps a problem that kept these signals out, so that no problem is made of their being missing.
+    pub fn problem_leaves_out<'a>(
+        &mut self,
+        problem: impl std::fmt::Display,
+        signals: impl IntoIterator<Item = &'a str>,
+    ) {
+        self.problem(problem);
+        self.left_out.extend(signals.into_iter().map(str::to_owned));
+    }
+
+    /// Runs what adds the function block `name`. Every problem it comes across names the block.
+    pub fn function_block(&mut self, name: &str, add: impl FnOnce(&mut Config) -> Result<(), String>) {
+        let before = self.errors.len();
+        if let Err(problem) = add(self) {
+            self.errors.push(problem);
+        }
+        for problem in self.errors[before..].iter_mut().filter(|problem| !problem.starts_with(name)) {
+            *problem = format!("{name}: {problem}");
+        }
+    }
+
     pub fn period(&self) -> Duration {
         self.period
     }
@@ -384,7 +411,10 @@ impl Config {
     /// `None`, and a problem the start reports, where no target has this name.
     fn find(&mut self, name: &str) -> Option<TargetId> {
         let found = self.targets().position(|target| target.name == name);
-        if found.is_none() {
+        let is_it_or_a_part = |left_out: &String| {
+            name.strip_prefix(left_out.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+        };
+        if found.is_none() && !self.left_out.iter().any(is_it_or_a_part) {
             self.errors.push(format!("no target named {name}"));
         }
         found.map(|index| index as TargetId)

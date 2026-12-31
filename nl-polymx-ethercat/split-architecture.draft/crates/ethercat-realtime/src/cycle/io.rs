@@ -3,7 +3,8 @@
 
 use super::control::Control;
 use super::target::{Owner, READ_PARTS, Target};
-use crate::device::{AxisReading, DeviceIo, DeviceSlot, MoveRates, SdoAccess, drive_command};
+use crate::axis_driver::{AxisReading, MoveRates, drive_command};
+use crate::device::{DeviceIo, DeviceSlot, SdoAccess};
 use crate::runtime::device_mail::DeviceMail;
 use crate::start::config::CONTROL_LOSS;
 use crate::start::control_loss::code_of;

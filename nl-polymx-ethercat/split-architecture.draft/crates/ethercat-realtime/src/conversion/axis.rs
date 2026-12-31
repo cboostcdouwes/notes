@@ -4,7 +4,7 @@
 
 use super::scale::Scale;
 use super::{Conversion, device_limits, shown_limits, whole_for_device};
-use crate::device::AxisReading;
+use crate::axis_driver::AxisReading;
 use ethercat_port::{AxisCommand, Limits, Quantity, Reason};
 use std::num::{NonZeroI32, NonZeroU32};
 

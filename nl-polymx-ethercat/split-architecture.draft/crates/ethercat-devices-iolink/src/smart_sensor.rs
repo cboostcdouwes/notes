@@ -5,8 +5,11 @@
 //! In every structure bit offset 0 is the lowest bit of the octet transmitted last, and an
 //! integer is transmitted highest octet first.
 
-use crate::{IoLinkSensor, PortSettings, Signal, SignalKind};
-use ethercat_port::Value;
+#[cfg(feature = "simulated-ring")]
+use crate::SimIoLinkSensor;
+use crate::sensor::number_at;
+use crate::{IoLinkSensor, PortSettings, SensorTable, Signal, SignalContent, pd_octets};
+use ethercat_realtime::coe::Place;
 
 #[cfg(feature = "simulated-ring")]
 #[path = "smart_sensor_sim.rs"]
@@ -57,11 +60,16 @@ pub enum Output {
     Pdo16Bool2,
     Pdo16Bool3,
     Pdo16Bool4,
+    /// Output process data that is no structure of the profile, by its length byte. No signal
+    /// sets any of it.
+    Undescribed {
+        length: u8,
+    },
 }
 
 /// The data type of a measurement value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub enum MeasurementType {
     Int16,
     Int32,
     Float32,
@@ -71,18 +79,28 @@ enum Kind {
 /// (table B.8).
 const FLOAT_LIMIT: f32 = 1.701_411_8e38;
 
-/// What the octets of a measurement say.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Sent {
-    /// A measurement, in the unit it is given in.
-    Measured(f64),
+/// Why a measurement is absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoMeasurement {
     /// The substitute value for a measurement below the sensor's range (table B.9, "out of
     /// range (-)").
     BelowRange,
     /// The substitute value for one above it ("out of range (+)").
     AboveRange,
     /// The substitute value for no measurement data, or a value that is not permitted.
-    Nothing,
+    NoData,
+}
+
+/// A measurement in the process data, coded as the profile codes one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Measurement {
+    pub number: MeasurementType,
+    pub at: Place,
+    /// The octet that makes an integer a count of ten to its power (B.6.4). Without one the
+    /// count is the measurement.
+    pub scale: Option<Place>,
+    /// See [`MeasurementUnit::power_from_device_unit`].
+    pub power_from_device_unit: i8,
 }
 
 /// An amount times ten to a power. A power below 0 divides: that gives the nearest number to the
@@ -95,63 +113,55 @@ fn times_ten_to_the(power: i32, amount: f64) -> f64 {
     }
 }
 
-impl Kind {
+impl MeasurementType {
     fn octets(self) -> usize {
         match self {
-            Kind::Int16 => 2,
-            Kind::Int32 | Kind::Float32 => 4,
+            MeasurementType::Int16 => 2,
+            MeasurementType::Int32 | MeasurementType::Float32 => 4,
         }
     }
 
-    /// The lowest and the highest count an integer measurement can have (table B.8).
+    /// The highest count an integer measurement can have (table B.8), and the count it holds for
+    /// one above the sensor's range (table B.9). The lowest, and the one for below the range, are
+    /// the same with a minus.
     fn limits(self) -> (i32, i32) {
         match self {
-            Kind::Int16 => (-32_000, 32_000),
-            _ => (-2_147_482_880, 2_147_482_880),
+            MeasurementType::Int16 => (32_000, 32_760),
+            _ => (2_147_482_880, 2_147_483_640),
         }
     }
+}
 
-    /// The counts an integer measurement holds for one below and for one above the sensor's
-    /// range (table B.9).
-    fn out_of_range(self) -> (i32, i32) {
-        match self {
-            Kind::Int16 => (-32_760, 32_760),
-            _ => (-2_147_483_640, 2_147_483_640),
-        }
-    }
-
-    /// What the octets of a measurement and the scale octet beside it say: an integer is a
-    /// count of ten to the power of the scale (B.6.4), a floating point value is the
-    /// measurement itself. A value outside the limits of table B.8 is no measurement: one of
-    /// the two substitute values of table B.9 that tell on which side of the sensor's range
-    /// it lies, or nothing.
-    ///
-    /// `to_unit` is the [`MeasurementUnit::power_from_device_unit`]. It is added to the scale and
-    /// the sum applied once: applied one after the other, two powers of ten round twice.
-    fn read(self, octets: &[u8], scale: i8, to_unit: i8) -> Sent {
-        let count = match self {
-            Kind::Int16 => i32::from(i16::from_be_bytes([octets[0], octets[1]])),
-            Kind::Int32 => i32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]),
-            Kind::Float32 => {
-                let bits = u32::from_be_bytes([octets[0], octets[1], octets[2], octets[3]]);
+impl Measurement {
+    /// The measurement in the unit it is given in: of an integer a count of ten to the power of
+    /// its scale (B.6.4), of a floating point value the value itself. A value outside the limits
+    /// of table B.8 is no measurement: one of the two substitute values of table B.9 that tell
+    /// on which side of the sensor's range it lies, or nothing.
+    pub fn read(&self, process_data: &[u8]) -> Result<f64, NoMeasurement> {
+        let bits = number_at(self.at, process_data) as u32;
+        let to_unit = i32::from(self.power_from_device_unit);
+        let count = match self.number {
+            MeasurementType::Int16 => i32::from(bits as i16),
+            MeasurementType::Int32 => bits as i32,
+            MeasurementType::Float32 => {
                 let value = f32::from_bits(bits);
                 return match bits {
-                    _ if value.abs() <= FLOAT_LIMIT => Sent::Measured(times_ten_to_the(to_unit.into(), value.into())),
-                    FLOAT_BELOW_RANGE_FIRST..=FLOAT_BELOW_RANGE_LAST => Sent::BelowRange,
-                    FLOAT_ABOVE_RANGE_FIRST..=FLOAT_ABOVE_RANGE_LAST => Sent::AboveRange,
-                    _ => Sent::Nothing,
+                    _ if value.abs() <= FLOAT_LIMIT => Ok(times_ten_to_the(to_unit, value.into())),
+                    FLOAT_BELOW_RANGE_FIRST..=FLOAT_BELOW_RANGE_LAST => Err(NoMeasurement::BelowRange),
+                    FLOAT_ABOVE_RANGE_FIRST..=FLOAT_ABOVE_RANGE_LAST => Err(NoMeasurement::AboveRange),
+                    _ => Err(NoMeasurement::NoData),
                 };
             }
         };
-        let (lowest, highest) = self.limits();
-        let (below, above) = self.out_of_range();
+        let (highest, above) = self.number.limits();
         match count {
-            _ if count == below => Sent::BelowRange,
-            _ if count == above => Sent::AboveRange,
-            _ if !(lowest..=highest).contains(&count) => Sent::Nothing,
+            _ if count == -above => Err(NoMeasurement::BelowRange),
+            _ if count == above => Err(NoMeasurement::AboveRange),
+            _ if !(-highest..=highest).contains(&count) => Err(NoMeasurement::NoData),
             _ => {
-                let power = i32::from(scale) + i32::from(to_unit);
-                Sent::Measured(times_ten_to_the(power, count.into()))
+                let scale = self.scale.map_or(0, |scale| number_at(scale, process_data) as i8);
+                // The two powers are applied as one: applied one after the other they round twice.
+                Ok(times_ten_to_the(i32::from(scale) + to_unit, count.into()))
             }
         }
     }
@@ -171,7 +181,7 @@ const FLOAT_ABOVE_RANGE_LAST: u32 = 0x7F4F_FFFF;
 #[derive(Debug, Clone, Copy)]
 struct Shape {
     channels: usize,
-    measurement: Option<Kind>,
+    measurement: Option<MeasurementType>,
     /// Switching signals per channel.
     switching: usize,
 }
@@ -181,38 +191,53 @@ impl Shape {
     fn stride(&self) -> usize {
         match self.measurement {
             None => 1,
-            Some(Kind::Float32) => 4,
+            Some(MeasurementType::Float32) => 4,
             Some(kind) => kind.octets() + 2,
         }
     }
 
     fn shared_flags(&self) -> bool {
-        self.measurement == Some(Kind::Float32)
+        self.measurement == Some(MeasurementType::Float32)
     }
 
     fn octets(&self) -> usize {
         self.channels * self.stride() + if self.shared_flags() { 2 } else { 0 }
     }
 
-    /// The bit offset of a channel's flags where every channel has its own.
+    /// The bit offset of what a channel sends, within that of all channels.
     fn base(&self, channel: usize) -> usize {
         (self.channels - 1 - channel) * self.stride() * 8
     }
 
-    /// The bit offset of a channel's switching signal.
-    fn switch_bit(&self, channel: usize, switch: usize) -> usize {
-        if self.shared_flags() { channel * self.switching + switch } else { self.base(channel) + switch }
+    /// Where a channel's measurement is, and the scale octet beside an integer: before the
+    /// octets of flags.
+    fn measurement(&self, channel: usize) -> Option<(MeasurementType, Place, Option<Place>)> {
+        let number = self.measurement?;
+        let bits = number.octets() * 8;
+        Some(match self.shared_flags() {
+            true => (number, Place { bit_offset: self.base(channel) + 16, bits }, None),
+            false => {
+                let scale = Place { bit_offset: self.base(channel) + 8, bits: 8 };
+                (number, Place { bit_offset: self.base(channel) + 16, bits }, Some(scale))
+            }
+        })
     }
 
-    /// The bit offset of a channel's option bit: after the switching signals.
-    fn option_bit(&self, channel: usize) -> usize {
-        if self.shared_flags() { self.channels * self.switching + channel } else { self.base(channel) + self.switching }
+    /// Where a channel's switching signal is.
+    fn switch(&self, channel: usize, switch: usize) -> Place {
+        let first = if self.shared_flags() { channel * self.switching } else { self.base(channel) };
+        Place { bit_offset: first + switch, bits: 1 }
     }
-}
 
-/// The bit at a bit offset of a structure.
-fn bit(process_data: &[u8], offset: usize) -> bool {
-    process_data[process_data.len() - 1 - offset / 8] >> (offset % 8) & 1 != 0
+    /// Where a channel's option bit is: after the switching signals.
+    fn option(&self, channel: usize) -> Place {
+        let after = if self.shared_flags() {
+            self.channels * self.switching + channel
+        } else {
+            self.base(channel) + self.switching
+        };
+        Place { bit_offset: after, bits: 1 }
+    }
 }
 
 impl Input {
@@ -220,20 +245,20 @@ impl Input {
         let (channels, measurement, switching) = match self {
             Input::Pdi8Bool1 => (1, None, 1),
             Input::Pdi8Bool2 => (1, None, 2),
-            Input::Pdi32Int16Int8 => (1, Some(Kind::Int16), 0),
-            Input::Pdi48Int32Int8 => (1, Some(Kind::Int32), 0),
-            Input::Pdi32Msdc32_1 => (1, Some(Kind::Int16), 2),
-            Input::Pdi64Msdc32_2 => (2, Some(Kind::Int16), 2),
-            Input::Pdi96Msdc32_3 => (3, Some(Kind::Int16), 2),
-            Input::Pdi128Msdc32_4 => (4, Some(Kind::Int16), 2),
-            Input::Pdi48Msdc48_1 => (1, Some(Kind::Int32), 2),
-            Input::Pdi96Msdc48_2 => (2, Some(Kind::Int32), 2),
-            Input::Pdi144Msdc48_3 => (3, Some(Kind::Int32), 2),
-            Input::Pdi192Msdc48_4 => (4, Some(Kind::Int32), 2),
-            Input::Pdi48Msdcf1 => (1, Some(Kind::Float32), 2),
-            Input::Pdi80Msdcf2 => (2, Some(Kind::Float32), 2),
-            Input::Pdi112Msdcf3 => (3, Some(Kind::Float32), 2),
-            Input::Pdi144Msdcf4 => (4, Some(Kind::Float32), 2),
+            Input::Pdi32Int16Int8 => (1, Some(MeasurementType::Int16), 0),
+            Input::Pdi48Int32Int8 => (1, Some(MeasurementType::Int32), 0),
+            Input::Pdi32Msdc32_1 => (1, Some(MeasurementType::Int16), 2),
+            Input::Pdi64Msdc32_2 => (2, Some(MeasurementType::Int16), 2),
+            Input::Pdi96Msdc32_3 => (3, Some(MeasurementType::Int16), 2),
+            Input::Pdi128Msdc32_4 => (4, Some(MeasurementType::Int16), 2),
+            Input::Pdi48Msdc48_1 => (1, Some(MeasurementType::Int32), 2),
+            Input::Pdi96Msdc48_2 => (2, Some(MeasurementType::Int32), 2),
+            Input::Pdi144Msdc48_3 => (3, Some(MeasurementType::Int32), 2),
+            Input::Pdi192Msdc48_4 => (4, Some(MeasurementType::Int32), 2),
+            Input::Pdi48Msdcf1 => (1, Some(MeasurementType::Float32), 2),
+            Input::Pdi80Msdcf2 => (2, Some(MeasurementType::Float32), 2),
+            Input::Pdi112Msdcf3 => (3, Some(MeasurementType::Float32), 2),
+            Input::Pdi144Msdcf4 => (4, Some(MeasurementType::Float32), 2),
         };
         Shape { channels, measurement, switching }
     }
@@ -252,15 +277,22 @@ impl Output {
             Output::Pdo8Bool2 | Output::Pdo16Bool2 => 2,
             Output::Pdo8Bool3 | Output::Pdo16Bool3 => 3,
             Output::Pdo8Bool4 | Output::Pdo16Bool4 => 4,
+            Output::Undescribed { .. } => 0,
+        }
+    }
+
+    /// The length byte of the structure.
+    fn length(self) -> u8 {
+        match self {
+            Output::Undescribed { length } => length,
+            Output::Pdo8Bool1 | Output::Pdo8Bool2 | Output::Pdo8Bool3 | Output::Pdo8Bool4 => pd_length(1),
+            _ => pd_length(2),
         }
     }
 
     /// Octets of the structure.
     pub fn octets(self) -> usize {
-        match self {
-            Output::Pdo8Bool1 | Output::Pdo8Bool2 | Output::Pdo8Bool3 | Output::Pdo8Bool4 => 1,
-            _ => 2,
-        }
+        pd_octets(self.length())
     }
 }
 
@@ -304,7 +336,8 @@ pub struct MeasurementUnit {
 ///
 /// Its signals, per sensor channel: the measurement, the switching signals, the uncertainty
 /// flag where the device has one, and for a measurement the two conditions that tell on which
-/// side of the sensor's range a measurement lies that reads as none; then the control signals.
+/// side of the sensor's range a measurement lies that reads as none; then the maker's own numbers
+/// and the control signals.
 /// A control signal that is set switches its sensor channel off (B.7.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProfileSensor {
@@ -323,134 +356,75 @@ pub struct ProfileSensor {
     /// The unit each sensor channel's measurement is given in, in the order of the channels. A
     /// channel beyond the list is given in the device's own unit, with none stated.
     pub units: &'static [MeasurementUnit],
-}
-
-/// The conditions a measurement comes with: below the range, above it.
-const RANGE_CONDITIONS: usize = 2;
-
-impl ProfileSensor {
-    fn controls(&self) -> usize {
-        self.output.map_or(0, Output::signals)
-    }
-
-    /// Signals the device sends.
-    fn sent(&self) -> usize {
-        let shape = self.input.shape();
-        let per_channel = usize::from(shape.measurement.is_some()) * (1 + RANGE_CONDITIONS)
-            + shape.switching
-            + usize::from(self.uncertainty);
-        shape.channels * per_channel
-    }
+    /// The scale octet the device sends beside an integer measurement. Its driver takes the scale
+    /// from the process data; this is what the simulated device starts with.
+    pub sent_scale: i8,
+    /// Numbers the maker has in bits the profile leaves to it, by name.
+    pub own_numbers: &'static [(&'static str, Place)],
 }
 
 impl IoLinkSensor for ProfileSensor {
-    fn model(&self) -> &'static str {
-        self.model
-    }
-
-    fn settings(&self) -> PortSettings {
-        PortSettings {
-            device_id: self.device_id,
-            vendor_id: self.vendor_id,
-            version: self.version,
-            min_cycle_time: self.min_cycle_time,
-            pd_in_length: pd_length(self.input.octets()),
-            pd_out_length: pd_length(self.output.map_or(0, Output::octets)),
-        }
-    }
-
-    fn signals(&self) -> Vec<Signal> {
+    fn table(&self) -> SensorTable {
         let shape = self.input.shape();
         let single = shape.channels == 1;
+        let signal = |name, content| Signal { name, unit: None, content };
         let mut signals = Vec::new();
         for channel in 0..shape.channels {
-            if shape.measurement.is_some() {
-                signals.push(Signal {
-                    name: if single { MEASUREMENT } else { MEASUREMENTS[channel] },
-                    kind: SignalKind::Measurement,
-                    unit: self.units.get(channel).map(|unit| unit.name),
-                });
+            let unit = self.units.get(channel);
+            let measurement = shape.measurement(channel).map(|(number, at, scale)| Measurement {
+                number,
+                at,
+                scale,
+                power_from_device_unit: unit.map_or(0, |unit| unit.power_from_device_unit),
+            });
+            if let Some(measurement) = measurement {
+                let name = if single { MEASUREMENT } else { MEASUREMENTS[channel] };
+                let unit = unit.map(|unit| unit.name);
+                signals.push(Signal { name, unit, content: SignalContent::Measured(measurement) });
             }
             for switch in 0..shape.switching {
-                signals.push(Signal {
-                    name: match (single, shape.switching) {
-                        (true, 1) => SWITCH,
-                        (true, _) => SWITCHES[switch],
-                        (false, _) => CHANNEL_SWITCHES[channel][switch],
-                    },
-                    kind: SignalKind::DigitalIn,
-                    unit: None,
-                });
+                let name = match (single, shape.switching) {
+                    (true, 1) => SWITCH,
+                    (true, _) => SWITCHES[switch],
+                    (false, _) => CHANNEL_SWITCHES[channel][switch],
+                };
+                signals.push(signal(name, SignalContent::Level(shape.switch(channel, switch))));
             }
             if self.uncertainty {
-                signals.push(Signal {
-                    name: if single { UNCERTAINTY } else { UNCERTAINTIES[channel] },
-                    kind: SignalKind::DigitalIn,
-                    unit: None,
-                });
+                let name = if single { UNCERTAINTY } else { UNCERTAINTIES[channel] };
+                signals.push(signal(name, SignalContent::Level(shape.option(channel))));
             }
-            if shape.measurement.is_some() {
-                let sides = match single {
+            if let Some(measurement) = measurement {
+                let [below, above] = match single {
                     true => [BELOW_RANGE, ABOVE_RANGE],
                     false => [BELOW_RANGES[channel], ABOVE_RANGES[channel]],
                 };
-                signals.extend(sides.map(|name| Signal { name, kind: SignalKind::Condition, unit: None }));
+                signals.push(signal(below, SignalContent::BelowRange(measurement)));
+                signals.push(signal(above, SignalContent::AboveRange(measurement)));
             }
         }
-        let controls = self.controls();
+        signals.extend(self.own_numbers.iter().map(|(name, place)| signal(name, SignalContent::Number(*place))));
+        let controls = self.output.map_or(0, Output::signals);
         for control in 0..controls {
-            signals.push(Signal {
-                name: if controls == 1 { CONTROL } else { CONTROLS[control] },
-                kind: SignalKind::DigitalOut,
-                unit: None,
-            });
+            let name = if controls == 1 { CONTROL } else { CONTROLS[control] };
+            signals.push(signal(name, SignalContent::Control(Place { bit_offset: control, bits: 1 })));
         }
-        signals
-    }
-
-    fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        let shape = self.input.shape();
-        let mut values = values.iter_mut();
-        let mut set = |value: Value| {
-            if let Some(slot) = values.next() {
-                *slot = value;
-            }
-        };
-        for channel in 0..shape.channels {
-            let to_unit = self.units.get(channel).map_or(0, |unit| unit.power_from_device_unit);
-            let sent = shape.measurement.map(|kind| {
-                let octets = &process_data[channel * shape.stride()..];
-                // A floating point measurement has no scale octet, and takes none.
-                kind.read(octets, octets[kind.octets()] as i8, to_unit)
-            });
-            if let Some(sent) = sent {
-                set(Value::Float(match sent {
-                    Sent::Measured(measured) => Some(measured),
-                    _ => None,
-                }));
-            }
-            for switch in 0..shape.switching {
-                set(Value::Boolean(bit(process_data, shape.switch_bit(channel, switch))));
-            }
-            if self.uncertainty {
-                set(Value::Boolean(bit(process_data, shape.option_bit(channel))));
-            }
-            if let Some(sent) = sent {
-                set(Value::Boolean(sent == Sent::BelowRange));
-                set(Value::Boolean(sent == Sent::AboveRange));
-            }
+        SensorTable {
+            model: self.model,
+            settings: PortSettings {
+                device_id: self.device_id,
+                vendor_id: self.vendor_id,
+                version: self.version,
+                min_cycle_time: self.min_cycle_time,
+                pd_in_length: pd_length(self.input.octets()),
+                pd_out_length: self.output.map_or(0, Output::length),
+            },
+            signals,
         }
     }
 
-    fn encode(&self, values: &[Value], process_data: &mut [u8]) {
-        process_data.fill(0);
-        let Some(flags) = process_data.last_mut() else {
-            return;
-        };
-        for (control, value) in values.iter().skip(self.sent()).enumerate() {
-            if *value == Value::Boolean(true) {
-                *flags |= 1 << control;
-            }
-        }
+    #[cfg(feature = "simulated-ring")]
+    fn simulated(&self) -> Box<dyn SimIoLinkSensor> {
+        Box::new(SimProfileSensor::new(self))
     }
 }

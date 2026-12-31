@@ -68,6 +68,10 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::kind_of_a_level(        "signal.Light.kind = 'boolean'",                                         &["Light boolean"])]
 #[case::two_the_file_shows(     "period_us = 0\nsignal.Opened.device = 9",                               &["period_us", "Opened 9"])]
 #[case::two_the_devices_refuse( "signal = { Lamp.channel = 8, Closed.device = 0 }",                      &["Lamp 8", "Closed"])]
+// Nothing is said of the signals that such a problem takes along.
+#[case::block_on_a_device_with_a_wrong_signal("signal.Lamp.sticky = true\nfunction.Valves = { type = 'mutually_exclusive', members = ['Close', 'Open'] }", &["Lamp sticky"])]
+#[case::block_on_a_device_that_refuses("signal.Lamp.channel = 8\nfunction.Valves = { type = 'mutually_exclusive', members = ['Close', 'Open'] }", &["Lamp 8"])]
+#[case::block_on_an_unknown_model("device = [{ position = 0, model = 'EK1100' }, { position = 1, model = 'EL1008' }, { position = 2, model = 'EL2009' }, { position = 3, model = 'EL4002' }]\nfunction.Valves = { type = 'mutually_exclusive', members = ['Close', 'Open'] }", &["EL2009"])]
 // How a signal is shown.
 #[case::active_low_number(      "signal.Light.active_low = true",                                        &["Light active_low"])]
 #[case::active_low_no_level(    "signal.Opened.active_low = 1",                                          &["Opened active_low"])]
@@ -93,7 +97,7 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::block_without_type(     "function.Valves.members = ['Close', 'Open']",                           &["Valves type"])]
 #[case::block_of_unknown_type(  "function.LampLatch = { type = 'latch', output = 'Lamp' }",              &["LampLatch latch"])]
 #[case::block_unknown_key(      "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Open'], sticky = true }", &["Valves sticky"])]
-#[case::block_unknown_signal(   "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Opne'] }", &["Opne"])]
+#[case::block_unknown_signal(   "function.Valves = { type = 'mutually_exclusive', members = ['Close', 'Opne'] }", &["Valves Opne"])]
 #[case::fallback_level_number(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = 5 }",   &["Quiet Close"])]
 #[case::fallback_level_word(    "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = 'release' }", &["Quiet"])]
 #[case::fallback_number_level(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Light = true }", &["Quiet Light"])]
@@ -101,8 +105,8 @@ fn assert_each_is_named(problems: &[String], named: &[&str]) {
 #[case::fallback_whole_float(   "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Light = 40.0 }", &["Quiet Light"])]
 #[case::fallback_set_input(     "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Closed = false }", &["Quiet Closed"])]
 #[case::fallback_hold_input(    "function.Quiet = { type = 'fallback', quiet_ms = 5, hold = ['Closed'] }", &["Quiet Closed"])]
-#[case::fallback_set_unknown(   "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Clsoe = false }", &["Clsoe"])]
-#[case::fallback_hold_unknown(  "function.Quiet = { type = 'fallback', quiet_ms = 5, hold = ['Clsoe'] }", &["Clsoe"])]
+#[case::fallback_set_unknown(   "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Clsoe = false }", &["Quiet Clsoe"])]
+#[case::fallback_hold_unknown(  "function.Quiet = { type = 'fallback', quiet_ms = 5, hold = ['Clsoe'] }", &["Quiet Clsoe"])]
 #[case::fallback_set_and_held(  "function.Quiet = { type = 'fallback', quiet_ms = 5, set.Close = false, hold = ['Close'] }", &["Quiet Close"])]
 #[case::fallback_stops_a_level( "function.Quiet = { type = 'fallback', quiet_ms = 5, stop = ['Close'] }", &["Close"])]
 fn a_file_with_a_problem_does_not_start_and_the_problem_names_what_it_is_about(

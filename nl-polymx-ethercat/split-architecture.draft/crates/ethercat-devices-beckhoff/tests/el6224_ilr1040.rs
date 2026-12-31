@@ -3,12 +3,13 @@
 //! rather than in any crate. What the ports read is in `el6224_ports.rs`.
 
 use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals};
+use ethercat_devices_iolink::smart_sensor::{Measured, Measurement, MeasurementType, SimProfileSensor};
 use ethercat_devices_iolink::{
-    Ilr1040, IoLinkSensor, PortSettings, Signal, SignalKind, SimDistance, SimIlr1040, SimIoLinkSensor, SimulatedSensor,
-    pd_octets,
+    ILR1040, IoLinkSensor, PortSettings, SensorTable, Signal, SignalContent, SimTableSensor, pd_octets,
 };
 use ethercat_machine_file::{Families, Machine};
 use ethercat_port::Value;
+use ethercat_realtime::coe::Place;
 use ethercat_realtime::{Config, Identity, RealtimeConfig, SimBus, SimDevice, SimHandle, StartError, build};
 use ethercat_testkit::{Rig, ring};
 use std::time::Duration;
@@ -21,7 +22,7 @@ const SIGNALS: [&str; 3] = ["DistanceA", "DistanceB", "DistanceC"];
 const QUALITIES: [&str; 3] = ["DistanceA.quality", "DistanceB.quality", "DistanceC.quality"];
 
 fn families() -> Families {
-    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(Ilr1040))
+    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(ILR1040))
 }
 
 /// The configuration a machine file gives with these device models.
@@ -31,7 +32,7 @@ fn config(machine: &str, families: &Families) -> Config {
 
 /// A master with a simulated ILR1040 in each of its first `count` ports.
 fn ilr1040s(count: usize) -> SimEl6224 {
-    SimEl6224::new((0..count).map(|_| Box::new(SimIlr1040::new()) as Box<dyn SimIoLinkSensor>).collect())
+    SimEl6224::new((0..count).map(|_| ILR1040.simulated()).collect())
 }
 
 /// The machine file's ring: the coupler, then the master.
@@ -45,9 +46,9 @@ fn master<R>(rig: &Rig, f: impl FnOnce(&mut SimEl6224) -> R) -> R {
 
 fn set_sensor(rig: &Rig, port: usize, millimeters: i32, quality: u8) {
     master(rig, |master| {
-        let sensor = master.sensor::<SimIlr1040>(port);
-        sensor.distance = SimDistance::Millimeters(millimeters);
-        sensor.quality = quality;
+        let sensor = master.sensor::<SimProfileSensor>(port);
+        sensor.channels[0].measured = Measured::Value(f64::from(millimeters) / 1000.0);
+        sensor.own_numbers = vec![quality.into()];
     });
 }
 
@@ -169,7 +170,7 @@ fn a_change_of_the_quality_is_an_event_and_a_change_of_the_distance_is_not() {
 #[test]
 fn each_populated_port_is_given_the_sensors_settings_and_the_others_none() {
     let rig = started();
-    let settings = Ilr1040.settings();
+    let settings = ILR1040.table().settings;
     let written = |index: u16, sub: u8| {
         rig.sim
             .sdo_writes()
@@ -272,91 +273,57 @@ fn an_unknown_key_in_a_signal_table_is_refused_before_the_bus_is_touched() {
 
 // -- a sensor model no crate knows --
 
-/// A sensor defined here: a little-endian distance, and a level `good` in bit 0 of its last
-/// octet.
-struct Probe {
-    model: &'static str,
-    pd_in_length: u8,
-}
-
-const PROBE: Probe = Probe { model: "PROBE", pd_in_length: 0x85 };
-const PROBE_IDENTITY: (u32, u32) = (77, 9);
+/// The input process data length of a probe: six octets.
+const SIX_OCTETS: u8 = 0x85;
 const PROBE_UNIT: &str = "um";
 
-impl IoLinkSensor for Probe {
-    fn model(&self) -> &'static str {
-        self.model
-    }
-
-    fn settings(&self) -> PortSettings {
-        PortSettings {
-            device_id: PROBE_IDENTITY.0,
-            vendor_id: PROBE_IDENTITY.1,
+/// A sensor defined here: a distance in its first four octets, and a level `good` in bit 0 of its
+/// last one.
+fn probe(pd_in_length: u8) -> SensorTable {
+    let behind_the_distance = 8 * (pd_octets(pd_in_length) - 4);
+    let distance = Measurement {
+        number: MeasurementType::Int32,
+        at: Place { bit_offset: behind_the_distance, bits: 32 },
+        scale: None,
+        power_from_device_unit: 0,
+    };
+    SensorTable {
+        model: "PROBE",
+        settings: PortSettings {
+            device_id: 77,
+            vendor_id: 9,
             version: 0x11,
             min_cycle_time: 20,
-            pd_in_length: self.pd_in_length,
+            pd_in_length,
             pd_out_length: 0,
-        }
-    }
-
-    fn signals(&self) -> Vec<Signal> {
-        vec![
-            Signal { name: "distance", kind: SignalKind::Measurement, unit: Some(PROBE_UNIT) },
-            Signal { name: "good", kind: SignalKind::DigitalIn, unit: None },
-        ]
-    }
-
-    fn decode(&self, process_data: &[u8], values: &mut [Value]) {
-        values[0] = Value::Float(Some(f64::from(i32::from_le_bytes([
-            process_data[0],
-            process_data[1],
-            process_data[2],
-            process_data[3],
-        ]))));
-        values[1] = Value::Boolean(process_data[process_data.len() - 1] & 1 != 0);
+        },
+        signals: vec![
+            Signal { name: "distance", unit: Some(PROBE_UNIT), content: SignalContent::Measured(distance) },
+            Signal { name: "good", unit: None, content: SignalContent::Level(Place { bit_offset: 0, bits: 1 }) },
+        ],
     }
 }
 
-struct SimProbe {
-    identity: (u32, u32),
-    octets: usize,
-    value: i32,
-    good: bool,
+/// Has the simulated probe in a port send this.
+fn send(rig: &Rig, port: usize, distance: i32, good: bool) {
+    master(rig, |master| {
+        let process_data = &mut master.sensor::<SimTableSensor>(port).process_data;
+        process_data[..4].copy_from_slice(&distance.to_be_bytes());
+        *process_data.last_mut().unwrap() = good.into();
+    });
 }
 
-impl SimIoLinkSensor for SimProbe {
-    fn identity(&self) -> (u32, u32) {
-        self.identity
-    }
-
-    fn process_data_bytes(&self) -> usize {
-        self.octets
-    }
-
-    fn exchange(&mut self, _period: Duration, _outputs: &[u8], process_data: &mut [u8]) {
-        process_data[..4].copy_from_slice(&self.value.to_le_bytes());
-        process_data[self.octets - 1] = u8::from(self.good);
-    }
-}
-
-/// A simulated probe that sends the process data this model declares.
-impl SimulatedSensor for Probe {
-    fn simulated(&self) -> Box<dyn SimIoLinkSensor> {
-        Box::new(SimProbe { identity: PROBE_IDENTITY, octets: pd_octets(self.pd_in_length), value: 0, good: false })
-    }
-}
-
-fn probe_families(probe: Probe) -> Families {
-    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(Ilr1040).with_sensor(probe))
+fn probe_families(probe: SensorTable) -> Families {
+    Families::new().family(Terminals).family(El6224Factory::new().with_sensor(ILR1040).with_sensor(probe))
 }
 
 /// A master with a simulated probe in each port the machine file populates.
 fn probes() -> SimEl6224 {
-    probes_sending(&PROBE)
+    probes_sending(&probe(SIX_OCTETS))
 }
 
 /// The same, with probes that send the process data this model declares.
-fn probes_sending(probe: &Probe) -> SimEl6224 {
+fn probes_sending(probe: &SensorTable) -> SimEl6224 {
     SimEl6224::new((0..SIGNALS.len()).map(|_| probe.simulated()).collect())
 }
 
@@ -367,12 +334,8 @@ fn probe_machine() -> String {
 
 #[test]
 fn a_sensor_model_defined_outside_every_crate_reads_on_the_master() {
-    let mut rig = Rig::new(config(&probe_machine(), &probe_families(PROBE)), ring_with(probes()));
-    master(&rig, |master| {
-        let probe = master.sensor::<SimProbe>(2);
-        probe.value = 123_456;
-        probe.good = true;
-    });
+    let mut rig = Rig::new(config(&probe_machine(), &probe_families(probe(SIX_OCTETS))), ring_with(probes()));
+    send(&rig, 2, 123_456, true);
     rig.step();
     assert_eq!(measurement(&rig, "DistanceC"), Some(123_456.0));
     assert!(level(&rig, "DistanceC.good"));
@@ -381,17 +344,17 @@ fn a_sensor_model_defined_outside_every_crate_reads_on_the_master() {
 
 #[test]
 fn the_simulated_master_of_a_machine_file_holds_the_simulated_sensor_each_port_is_fitted_with() {
-    let families = probe_families(PROBE);
+    let families = probe_families(probe(SIX_OCTETS));
     let machine = Machine::parse(&probe_machine()).unwrap();
     let mut rig = Rig::new(machine.config(&families), families.simulated_ring(&machine).unwrap());
-    master(&rig, |master| master.sensor::<SimProbe>(1).value = 4_321);
+    send(&rig, 1, 4_321, false);
     rig.step();
     assert_eq!(measurement(&rig, "DistanceB"), Some(4_321.0));
 }
 
 #[test]
 fn a_sensors_unit_is_declared_on_the_targets_of_its_ports() {
-    let rig = Rig::new(config(&probe_machine(), &probe_families(PROBE)), ring_with(probes()));
+    let rig = Rig::new(config(&probe_machine(), &probe_families(probe(SIX_OCTETS))), ring_with(probes()));
     let description = &rig.port.description;
     for name in SIGNALS {
         let target = description.target(name).unwrap();
@@ -402,15 +365,11 @@ fn a_sensors_unit_is_declared_on_the_targets_of_its_ports() {
 #[test]
 fn a_sensor_with_process_data_of_another_length_reads_on_every_port() {
     // Nine octets: more than one 32-bit entry and a remainder.
-    let probe = Probe { model: "PROBE", pd_in_length: 0x88 };
+    let probe = probe(0x88);
     let ring = ring_with(probes_sending(&probe));
     let mut rig = Rig::new(config(&probe_machine(), &probe_families(probe)), ring);
     for port in 0..SIGNALS.len() {
-        master(&rig, |master| {
-            let probe = master.sensor::<SimProbe>(port);
-            probe.value = 100 + port as i32;
-            probe.good = port == 1;
-        });
+        send(&rig, port, 100 + port as i32, port == 1);
     }
     rig.step();
     for (port, name) in SIGNALS.iter().enumerate() {

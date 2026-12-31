@@ -5,12 +5,12 @@
 //! The master is the device on the ring; the devices on its ports are not on the ring at all.
 //! So this file is the master's half only: its image and its settings objects. The numbers
 //! written into those objects and the meaning of a port's process data are the device's,
-//! supplied through [`IoLinkSensor`] by a crate that knows the device.
+//! supplied as a [`SensorTable`] by a crate that knows the device.
 
-use ethercat_devices_iolink::{Fittable, IoLinkSensor, Signal, SignalKind, pd_octets};
+use ethercat_devices_iolink::{IoLinkSensor, SensorTable, SignalContent, pd_octets, put_number_at};
 use ethercat_port::{Reason, Value};
 use ethercat_realtime::coe::{self, INPUT_ASSIGNMENT, Mapped, OUTPUT_ASSIGNMENT};
-use ethercat_realtime::{Binder, Device, DeviceIo, Factory, Identity, Local, Moment, Startup};
+use ethercat_realtime::{Binder, Device, DeviceIo, Factory, Local, Moment, Startup};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -66,6 +66,7 @@ pub struct El6224Config {
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Fitted {
+    /// Counted from 0, where the terminal's label counts from 1.
     pub port: u8,
     /// A model the factory was given with [`El6224Factory::with_sensor`].
     pub sensor: String,
@@ -78,13 +79,14 @@ pub struct Fitted {
 #[cfg_attr(feature = "machine-file", derive(serde::Deserialize))]
 #[cfg_attr(feature = "machine-file", serde(deny_unknown_fields))]
 pub struct Port {
+    /// As in [`Fitted::port`].
     pub port: u8,
 }
 
 /// The model `EL6224`, with the sensor models it can be given.
 #[derive(Default, Clone)]
 pub struct El6224Factory {
-    sensors: Vec<Arc<dyn Fittable>>,
+    sensors: Vec<Arc<dyn IoLinkSensor>>,
 }
 
 impl El6224Factory {
@@ -93,14 +95,15 @@ impl El6224Factory {
     }
 
     /// Lets a configuration fit this sensor model to the master's ports.
-    pub fn with_sensor(mut self, sensor: impl Fittable) -> El6224Factory {
-        assert!(self.sensor(sensor.model()).is_none(), "sensor model {} is registered twice", sensor.model());
+    pub fn with_sensor(mut self, sensor: impl IoLinkSensor) -> El6224Factory {
+        let model = sensor.table().model;
+        assert!(self.sensor(model).is_none(), "sensor model {model} is registered twice");
         self.sensors.push(Arc::new(sensor));
         self
     }
 
-    pub(crate) fn sensor(&self, model: &str) -> Option<&Arc<dyn Fittable>> {
-        self.sensors.iter().find(|sensor| sensor.model() == model)
+    pub(crate) fn sensor(&self, model: &str) -> Option<&Arc<dyn IoLinkSensor>> {
+        self.sensors.iter().find(|sensor| sensor.table().model == model)
     }
 
     /// The fitted ports in port order, each with its model and its place in the images. The
@@ -123,37 +126,32 @@ impl El6224Factory {
             if ports.last().is_some_and(|before| before.port == port) {
                 return Err(format!("two sensors are fitted to port {port}"));
             }
-            let sensor = self.sensor(&fitted.sensor).ok_or_else(|| {
-                let known: Vec<_> = self.sensors.iter().map(|sensor| sensor.model()).collect();
+            let sensor = self.sensor(&fitted.sensor).map(|sensor| sensor.table()).ok_or_else(|| {
+                let known: Vec<_> = self.sensors.iter().map(|sensor| sensor.table().model).collect();
                 format!("unknown sensor model {} (known: {})", fitted.sensor, known.join(", "))
             })?;
-            let signals = sensor.signals();
+            let SensorTable { model, settings, ref signals } = sensor;
             if signals.is_empty() {
-                return Err(format!("the {} offers no signal", sensor.model()));
+                return Err(format!("the {model} offers no signal"));
             }
-            let settings = sensor.settings();
             let sent = pd_octets(settings.pd_in_length);
             if sent == 0 {
-                return Err(format!("the {} declares no input process data", sensor.model()));
+                return Err(format!("the {model} declares no input process data"));
             }
             // A device without a signal it takes gets no RxPDO.
-            let commanded = signals.iter().any(|signal| signal.kind == SignalKind::DigitalOut);
+            let commanded = signals.iter().any(|signal| matches!(signal.content, SignalContent::Control(_)));
             let taken = if commanded { pd_octets(settings.pd_out_length) } else { 0 };
             if commanded && taken == 0 {
-                return Err(format!(
-                    "the {} has a signal it takes and declares no output process data",
-                    sensor.model()
-                ));
+                return Err(format!("the {model} has a signal it takes and declares no output process data"));
             }
             ports.push(FittedPort {
                 port,
-                sensor: sensor.clone(),
                 inputs: inputs..inputs + sent,
                 outputs: outputs..outputs + taken,
                 wired: vec![None; signals.len()],
                 out_of_operation: 0,
-                values: signals.iter().map(|signal| signal.kind.initial()).collect(),
-                signals,
+                commanded: vec![0; taken],
+                sensor,
             });
             inputs += sent;
             outputs += taken;
@@ -170,10 +168,6 @@ impl Factory for El6224Factory {
         vec![BUS_NAME]
     }
 
-    fn is(&self, _model: &str, found: &Identity) -> bool {
-        found.name == BUS_NAME
-    }
-
     fn bind(&self, _model: &str, config: El6224Config, binder: &mut Binder<Port>) -> Result<Box<dyn Device>, String> {
         let mut ports = self.fit(&config)?;
 
@@ -188,22 +182,24 @@ impl Factory for El6224Factory {
                 errors.push(entry.error(format_args!("port {} is already wired to another signal", wiring.port)));
                 continue;
             }
-            let (first, others) = port.signals.split_first().expect("fitted with a signal");
-            let declared = match first.kind.writable() {
-                true => binder.output(entry, first.kind.initial()),
-                false => binder.input(entry, first.kind.initial()),
+            let (first, others) = port.sensor.signals.split_first().expect("fitted with a signal");
+            let declared = match first.content {
+                SignalContent::Control(_) => binder.output(entry, first.content.initial()),
+                _ => binder.input(entry, first.content.initial()),
             };
             match declared {
                 Ok(sensor) => {
                     port.wired[0] = Some(sensor);
                     for (wired, signal) in port.wired[1..].iter_mut().zip(others) {
-                        let writable = signal.kind.writable();
-                        *wired = Some(match signal.kind {
-                            SignalKind::Condition => binder.condition_of(sensor, signal.name),
-                            _ => binder.part_of(sensor, signal.name, writable, signal.kind.initial()),
+                        let writable = matches!(signal.content, SignalContent::Control(_));
+                        *wired = Some(match signal.content {
+                            SignalContent::BelowRange(_) | SignalContent::AboveRange(_) => {
+                                binder.condition_of(sensor, signal.name)
+                            }
+                            content => binder.part_of(sensor, signal.name, writable, content.initial()),
                         });
                     }
-                    for (target, signal) in port.wired.iter().zip(&port.signals) {
+                    for (target, signal) in port.wired.iter().zip(&port.sensor.signals) {
                         if let (Some(target), Some(unit)) = (target, signal.unit) {
                             binder.unit(*target, unit);
                         }
@@ -229,9 +225,7 @@ impl Factory for El6224Factory {
 #[derive(Clone)]
 struct FittedPort {
     port: u8,
-    sensor: Arc<dyn IoLinkSensor>,
-    /// The model's signals.
-    signals: Vec<Signal>,
+    sensor: SensorTable,
     /// The port's input process data in the input image.
     inputs: Range<usize>,
     /// The port's output process data in the output image; empty for a device that takes no
@@ -242,8 +236,8 @@ struct FittedPort {
     /// Raised while the port's status byte doesn't read "operate": named after the signal wired
     /// to the port, or after the port where none is.
     out_of_operation: Local,
-    /// The value of each signal: what the device sent last, and what it is to take.
-    values: Vec<Value>,
+    /// The port's output process data as the next exchange carries it.
+    commanded: Vec<u8>,
 }
 
 /// A four-port IO-Link master with the ports a sensor is fitted to, in port order.
@@ -284,7 +278,7 @@ impl El6224 {
     /// 0x8000 + 0x10 * port is the layout every Beckhoff IO-Link master uses.
     fn configure_ports(&self, bus: &mut dyn Startup) -> Result<(), String> {
         for port in &self.ports {
-            let settings = port.sensor.settings();
+            let settings = port.sensor.settings;
             let block: u16 = 0x8000 + 0x10 * u16::from(port.port);
             coe::write(bus, block, 0x04, settings.device_id)?;
             coe::write(bus, block, 0x05, settings.vendor_id)?;
@@ -318,30 +312,32 @@ impl Device for El6224 {
             // (bit 3) or with an error in the high nibble has no reading either.
             let operating = inputs[usize::from(port.port)] == PORT_OPERATE;
             if operating {
-                port.sensor.decode(&inputs[port.inputs.clone()], &mut port.values);
-            }
-            if operating {
                 io.clear(port.out_of_operation);
             } else {
                 io.raise(port.out_of_operation);
             }
-            let signals = port.signals.iter().zip(&port.wired).zip(&port.values);
-            for ((signal, target), value) in signals {
+            let process_data = &inputs[port.inputs.clone()];
+            for (signal, target) in port.sensor.signals.iter().zip(&port.wired) {
                 let Some(target) = *target else {
                     continue;
                 };
-                match signal.kind {
-                    SignalKind::Measurement if operating => io.set(target, *value),
-                    SignalKind::Measurement => io.set(target, Value::Float(None)),
-                    // A level and an integer have no "none": out of operation they keep their
-                    // last reading and go stale.
-                    SignalKind::DigitalIn | SignalKind::Integer if operating => io.set(target, *value),
-                    SignalKind::DigitalOut if operating => io.touch(target),
-                    SignalKind::DigitalIn | SignalKind::Integer | SignalKind::DigitalOut => {}
+                let read = operating.then(|| signal.content.read(process_data)).flatten();
+                match signal.content {
+                    SignalContent::Measured(_) => io.set(target, read.unwrap_or(Value::Float(None))),
                     // Out of operation nothing is known of the reading: the port's own
                     // condition tells that.
-                    SignalKind::Condition if operating && *value == Value::Boolean(true) => io.raise(target),
-                    SignalKind::Condition => io.clear(target),
+                    SignalContent::BelowRange(_) | SignalContent::AboveRange(_) => match read {
+                        Some(Value::Boolean(true)) => io.raise(target),
+                        _ => io.clear(target),
+                    },
+                    SignalContent::Control(_) if operating => io.touch(target),
+                    // These have no "none": out of operation they keep their last reading and go
+                    // stale.
+                    SignalContent::Level(_) | SignalContent::Number(_) | SignalContent::Control(_) => {
+                        if let Some(read) = read {
+                            io.set(target, read);
+                        }
+                    }
                 }
             }
         }
@@ -349,11 +345,11 @@ impl Device for El6224 {
 
     fn apply(&mut self, target: Local, value: Value, io: &mut DeviceIo) -> Result<(), Reason> {
         for port in &mut self.ports {
-            let signals = port.signals.iter().zip(&port.wired).zip(&mut port.values);
-            for ((signal, wired), held) in signals {
-                if *wired == Some(target) && signal.kind == SignalKind::DigitalOut {
-                    value.boolean()?;
-                    *held = value;
+            for (signal, wired) in port.sensor.signals.iter().zip(&port.wired) {
+                if let SignalContent::Control(place) = signal.content
+                    && *wired == Some(target)
+                {
+                    put_number_at(place, &mut port.commanded, value.boolean()?.into());
                     io.set(target, value);
                     return Ok(());
                 }
@@ -363,8 +359,8 @@ impl Device for El6224 {
     }
 
     fn encode(&mut self, outputs: &mut [u8]) {
-        for port in self.ports.iter().filter(|port| !port.outputs.is_empty()) {
-            port.sensor.encode(&port.values, &mut outputs[port.outputs.clone()]);
+        for port in &self.ports {
+            outputs[port.outputs.clone()].copy_from_slice(&port.commanded);
         }
     }
 }

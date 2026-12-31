@@ -137,6 +137,8 @@ declares.
 
 ## 4. IO-Link and measurements
 
+- **Not verified**: the octets of the profile's structures MSDC32 with 3 and 4 channels, MSDC48 with 4, and MSDCF with
+  3 and 4. They follow the rule of the smaller ones; annex C of the profile was not at hand. No sensor in use has them.
 - **Not run on the machine**: the ILR1040's driver on the generic profile driver (2026-12-30). It decodes the 4841 samples recorded
   there as the sensor's manual lays them out.
 - **Seen on the machine**: at an object's edge the ILR1040 gives, for 34 to 71 ms, distances beyond anything under it, mostly but

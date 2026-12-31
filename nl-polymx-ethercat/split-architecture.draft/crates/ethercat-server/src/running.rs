@@ -110,7 +110,7 @@ fn start_on_interface(
 ///   handle every service reaches the machine through. `|_| ExtraServices::default()` for none.
 /// - `simulated`: what `--sim` runs on in place of a ring.
 ///
-/// With `--check` it reports what the start refuses before it touches a ring and returns:
+/// With `--check` it reports what the start refuses before it touches a ring, or that there is nothing, and returns:
 /// nothing is opened and nothing runs. With `--describe`, where the build has it, it writes the
 /// machine's description and returns likewise. Otherwise it first refuses a ring this build cannot run
 /// on, then binds the address, so that one that is taken stops the start before the machine
@@ -141,7 +141,9 @@ pub fn run(
     write_log()?;
     add_combined_axes(file, &mut config, &mut abstractions);
     if arguments.check {
-        return Ok(check(config)?);
+        check(config)?;
+        println!("{} has no problems", arguments.machine.display());
+        return Ok(());
     }
     #[cfg(feature = "describe")]
     if arguments.describe {

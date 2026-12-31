@@ -50,10 +50,6 @@ impl Factory for Asker {
         vec![MODEL]
     }
 
-    fn is(&self, model: &str, found: &Identity) -> bool {
-        found.name == model
-    }
-
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         let written_and_first = [
             (true, NOTHING),

@@ -10,13 +10,14 @@ pub(crate) mod drivers_alone;
 pub(crate) mod set_up_log;
 
 use crate::RealtimeConfig;
+use crate::axis_driver::{AxisTargetSetup, Capabilities, Homing};
 use crate::bus::{Bus, BusError, BusMailbox, FRAME_WAITED_FOR, Identity, MailboxError, OUTPUTS_LET_GO_AFTER};
 use crate::conversion::{AxisMode, AxisScale, SignalConversion, device_limits, shown_limits, whole_for_device};
 use crate::cycle::Cycle;
 use crate::cycle::control::Control;
 use crate::cycle::io::{Core, SLOWS_DOWN_WITHIN, StatedLimits};
 use crate::cycle::target::{MOVE_SETTINGS, READ_PARTS, Target, within};
-use crate::device::{Device, DeviceSlot, Homing, Local, Moment, Startup, TargetSetup};
+use crate::device::{Device, DeviceSlot, Local, Moment, Startup, TargetSetup};
 use crate::runtime::device_mail::device_mail;
 use crate::runtime::mailbox::MailboxServer;
 use crate::runtime::ring_mail::ring_mail;
@@ -255,7 +256,7 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
         // - Turning at a speed: by its manual the iX7NH's Modulo function holds in profile
         //   position mode only.
         // - What refuses a drive that cannot do it: its driver ignores the turn it is told
-        //   (`TargetSetup::turn`) and leaves `Capabilities::wraps` false.
+        //   (`AxisTargetSetup::turn`) and leaves `Capabilities::wraps` false.
         AxisMode::Rotary { .. } => {
             todo!("{}: a rotary axis is not built yet", target.info.name)
         }
@@ -290,15 +291,24 @@ fn settle_of_a_device(target: &mut Target, local: Local, device: &mut dyn Device
     }
 
     let read_level = target.info.kind == TargetKind::Boolean && !target.info.writable;
-    let setup_in_device_values = TargetSetup {
-        limits: &target.device_limits,
-        turn: None,
-        keeps_reference: setup.keeps_reference,
-        homing: homing.flatten(),
-        position_window: window.flatten(),
-        inverted: read_level && target.converted_from_device(Value::Boolean(false)) == Value::Boolean(true),
+    let limits = &target.device_limits;
+    let configured = match &target.axis {
+        Some(_) => device.configure_axis(
+            local,
+            &AxisTargetSetup {
+                limits,
+                turn: None,
+                keeps_reference: setup.keeps_reference,
+                homing: homing.flatten(),
+                position_window: window.flatten(),
+            },
+        ),
+        None => {
+            let inverted = read_level && target.converted_from_device(Value::Boolean(false)) == Value::Boolean(true);
+            device.configure(local, &TargetSetup { limits, inverted }).map(|()| Capabilities::default())
+        }
     };
-    let capabilities = match device.configure(local, &setup_in_device_values) {
+    let capabilities = match configured {
         Ok(capabilities) => capabilities,
         Err(problem) => {
             problems.push(problem);
@@ -446,6 +456,18 @@ struct BusStartup<'a, D> {
     log: &'a mut SetUpLog,
 }
 
+impl<D> BusStartup<'_, D> {
+    /// The line of one write to the device. A failure is no more than told here: whether it stops
+    /// the start is the driver's to say.
+    fn log_write(&mut self, to: std::fmt::Arguments, data: &[u8], written: &Result<(), MailboxError>) {
+        let position = Some(self.position);
+        match written {
+            Ok(()) => self.log.line_of(position, Level::DEBUG, format_args!("{to} = {data:02X?}")),
+            Err(error) => self.log.line_of(position, Level::DEBUG, format_args!("{to} = {data:02X?}: {error}")),
+        }
+    }
+}
+
 impl<D: BusMailbox> Startup for BusStartup<'_, D> {
     fn log(&mut self, level: Level, line: std::fmt::Arguments) {
         self.log.line_of(Some(self.position), level, line);
@@ -460,11 +482,14 @@ impl<D: BusMailbox> Startup for BusStartup<'_, D> {
     }
 
     fn sdo_write(&mut self, index: u16, sub: u8, data: &[u8]) -> Result<(), MailboxError> {
-        self.devices.sdo_write(self.position, index, sub, data)
+        let written = self.devices.sdo_write(self.position, index, sub, data);
+        self.log_write(format_args!("object {index:#06X}:{sub:02X}"), data, &written);
+        written
     }
 
     fn register_write(&mut self, address: u16, data: &[u8]) -> Result<(), BusError> {
         let written = self.devices.register_write(self.position, address, data);
+        self.log_write(format_args!("register {address:#06X}"), data, &written);
         written.map_err(|error| BusError(error.to_string()))
     }
 

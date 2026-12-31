@@ -26,6 +26,8 @@ const SENSOR: ProfileSensor = ProfileSensor {
     output: Some(Output::Pdo8Bool1),
     uncertainty: true,
     units: &[MeasurementUnit { name: "mm", power_from_device_unit: 0 }],
+    sent_scale: 0,
+    own_numbers: &[],
 };
 
 fn families(sensor: ProfileSensor) -> Families {

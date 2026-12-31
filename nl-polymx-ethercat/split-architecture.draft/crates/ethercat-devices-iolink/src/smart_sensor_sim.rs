@@ -1,11 +1,13 @@
 //! A simulated device that follows the IO-Link Smart Sensor Profile, for a simulated master's
 //! port.
 
-use super::{CHANNELS, Input, Kind, Output, ProfileSensor};
-use crate::{SimIoLinkSensor, SimulatedSensor};
+use super::{CHANNELS, Input, MeasurementType, Output, ProfileSensor};
+use crate::SimIoLinkSensor;
+use crate::sensor::put_number_at;
+use ethercat_realtime::coe::Place;
 use std::time::Duration;
 
-impl Kind {
+impl MeasurementType {
     /// What a device sends for this measurement (table B.9 for what is no value), as the bits
     /// of the measurement's octets.
     fn bits(self, measured: Measured, scale: i8) -> u32 {
@@ -16,9 +18,9 @@ impl Kind {
             Measured::Nothing => nothing,
         };
         match self {
-            Kind::Int16 => count(-32_760, 32_760, 32_764) as u32,
-            Kind::Int32 => count(-2_147_483_640, 2_147_483_640, 2_147_483_644) as u32,
-            Kind::Float32 => match measured {
+            MeasurementType::Int16 => count(-32_760, 32_760, 32_764) as u32,
+            MeasurementType::Int32 => count(-2_147_483_640, 2_147_483_640, 2_147_483_644) as u32,
+            MeasurementType::Float32 => match measured {
                 Measured::Value(value) => (value as f32).to_bits(),
                 Measured::BelowRange => (-2.65e38f32).to_bits(),
                 Measured::AboveRange => 2.65e38f32.to_bits(),
@@ -52,9 +54,10 @@ pub struct SimChannel {
     pub scale: i8,
 }
 
-/// A simulated device that follows the profile, written from the profile's annexes B and C: it
-/// places every item at its bit offset, sends the substitute values of table B.9, and switches
-/// a sensor channel off while its control signal is set (B.7.2).
+/// A simulated device that follows the profile. Where each item is it takes from the structure,
+/// as the driver does; what the device does is written from the profile's annex B: it sends the
+/// substitute values of table B.9, and switches a sensor channel off while its control signal is
+/// set (B.7.2).
 ///
 /// Assumed, not read from the profile, which leaves it to the profile type: control signal
 /// `n` belongs to sensor channel `n`, and the last control signal to every channel after it.
@@ -64,6 +67,9 @@ pub struct SimProfileSensor {
     output: Option<Output>,
     uncertainty: bool,
     pub channels: [SimChannel; CHANNELS],
+    /// What the device sends of the maker's own numbers, in the order the sensor states them.
+    pub own_numbers: Vec<u64>,
+    places_of_own_numbers: Vec<Place>,
     /// The control signals of the last valid output process data.
     controls: [bool; 4],
 }
@@ -75,8 +81,14 @@ impl SimProfileSensor {
             input: sensor.input,
             output: sensor.output,
             uncertainty: sensor.uncertainty,
-            channels: [SimChannel { measured: Measured::Value(0.0), switching: [false; 2], uncertain: false, scale: 0 };
-                CHANNELS],
+            channels: [SimChannel {
+                measured: Measured::Value(0.0),
+                switching: [false; 2],
+                uncertain: false,
+                scale: sensor.sent_scale,
+            }; CHANNELS],
+            own_numbers: vec![0; sensor.own_numbers.len()],
+            places_of_own_numbers: sensor.own_numbers.iter().map(|(_, place)| *place).collect(),
             controls: [false; 4],
         }
     }
@@ -84,19 +96,8 @@ impl SimProfileSensor {
     /// Whether a sensor channel is switched off by its control signal.
     pub fn disabled(&self, channel: usize) -> bool {
         match self.output.map(Output::signals) {
+            None | Some(0) => false,
             Some(controls) => self.controls[channel.min(controls - 1)],
-            None => false,
-        }
-    }
-}
-
-/// Writes the low `bits` of `value` at a bit offset of a structure.
-fn put(process_data: &mut [u8], offset: usize, bits: usize, value: u32) {
-    for bit in 0..bits {
-        let at = offset + bit;
-        let octet = process_data.len() - 1 - at / 8;
-        if value >> bit & 1 != 0 {
-            process_data[octet] |= 1 << (at % 8);
         }
     }
 }
@@ -122,32 +123,23 @@ impl SimIoLinkSensor for SimProfileSensor {
         for number in 0..shape.channels {
             let channel = self.channels[number];
             let disabled = self.disabled(number);
-            if let Some(kind) = shape.measurement {
+            if let Some((coded_as, at, scale)) = shape.measurement(number) {
                 let measured = if disabled { Measured::Nothing } else { channel.measured };
-                // The measurement ends where the next channel's octets, or the flags, begin.
-                let after =
-                    (shape.channels - 1 - number) * shape.stride() * 8 + if shape.shared_flags() { 16 } else { 0 };
-                let bits = kind.bits(measured, channel.scale);
-                if shape.shared_flags() {
-                    put(process_data, after, 32, bits);
-                } else {
-                    put(process_data, after + 16, kind.octets() * 8, bits);
-                    put(process_data, after + 8, 8, u32::from(channel.scale as u8));
+                put_number_at(at, process_data, coded_as.bits(measured, channel.scale).into());
+                if let Some(scale) = scale {
+                    put_number_at(scale, process_data, channel.scale as u64);
                 }
             }
             for switch in 0..shape.switching {
                 let level = !disabled && channel.switching[switch];
-                put(process_data, shape.switch_bit(number, switch), 1, u32::from(level));
+                put_number_at(shape.switch(number, switch), process_data, level.into());
             }
             if self.uncertainty {
-                put(process_data, shape.option_bit(number), 1, u32::from(channel.uncertain));
+                put_number_at(shape.option(number), process_data, channel.uncertain.into());
             }
         }
-    }
-}
-
-impl SimulatedSensor for ProfileSensor {
-    fn simulated(&self) -> Box<dyn SimIoLinkSensor> {
-        Box::new(SimProfileSensor::new(self))
+        for (place, number) in self.places_of_own_numbers.iter().zip(&self.own_numbers) {
+            put_number_at(*place, process_data, *number);
+        }
     }
 }

@@ -4,8 +4,8 @@
 use ethercat_port::axis_part::{MOVE_END, POSITION, REFERENCED};
 use ethercat_port::{AxisCommand, AxisFeature, AxisState, Limits, Outcome, Quantity, Reading, Reason, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisReading, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity, Local, Signal,
-    SimDevice, TargetSetup, drive_command,
+    ABORT_NO_OBJECT, AxisReading, AxisTargetSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity,
+    Local, Signal, SimDevice, drive_command,
 };
 use ethercat_testkit::{Rig, ring};
 use std::time::Duration;
@@ -28,10 +28,6 @@ impl Factory for ReportsOnceCommanded {
         vec![MODEL]
     }
 
-    fn is(&self, model: &str, found: &Identity) -> bool {
-        found.name == model
-    }
-
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
             binder.output(entry, Value::Axis(AxisState::NotHomed))?;
@@ -41,7 +37,7 @@ impl Factory for ReportsOnceCommanded {
 }
 
 impl Device for ReportsOnceCommanded {
-    fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
+    fn configure_axis(&mut self, _axis: Local, _setup: &AxisTargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
         capabilities.features = &[AxisFeature::Positioning, AxisFeature::RelativePositioning];
         Ok(capabilities)

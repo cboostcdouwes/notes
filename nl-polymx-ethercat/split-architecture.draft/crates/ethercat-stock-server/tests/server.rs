@@ -8,8 +8,7 @@ use std::process::{Child, Command, Stdio};
 
 const SERVER: &str = env!("CARGO_BIN_EXE_ethercat-stock-server");
 const EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/example.toml");
-/// A machine with a device of every family.
-const POLYMX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../polymx-machine/first-step/machine.toml");
+const COMPLETE_EXAMPLE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/complete-example.toml");
 
 /// Ends the server with the test.
 struct Running(Child);
@@ -48,8 +47,8 @@ fn names(file: &Path, table: &str) -> Vec<String> {
 
 #[tokio::test]
 async fn a_machine_file_alone_makes_a_server_with_its_signals_combined_axes_and_function_blocks() {
-    assert!(!names(Path::new(POLYMX), "combined_axis").is_empty());
-    for file in [EXAMPLE, POLYMX].map(Path::new) {
+    assert!(!names(Path::new(COMPLETE_EXAMPLE), "combined_axis").is_empty());
+    for file in [EXAMPLE, COMPLETE_EXAMPLE].map(Path::new) {
         let (targets, function_blocks) = described(file).await;
         for target in names(file, "signal").into_iter().chain(names(file, "combined_axis")) {
             assert!(targets.contains(&target), "{target}");

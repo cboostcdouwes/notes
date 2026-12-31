@@ -66,8 +66,9 @@
 - [x] The draft formatted with `cargo fmt` (user, 2026-12-31). Before a patch or copy from before that day is merged: format its base and its patched files with the draft's `rustfmt.toml` too
 - [ ] `cargo fmt --check` in the checks of the split's pull requests (user, 2026-12-31: yes)
 - [ ] On the machine: that the sled's drive takes the 1 the driver writes to 0x2110 (built 2026-12-31)
-- [x] Logging wherever it can be of use (user, 2026-12-31). The drivers' own lines are left until the narrower driver interface is merged
-- [ ] The drivers' own log lines (`ethercat-devices-*`), after that merge
+- [x] Logging wherever it can be of use (user, 2026-12-31)
+- [x] The narrower driver interface, and a device as a table (merged 2026-12-31)
+- [x] The tests that could hang have a time limit, and four that judged by a fixed time no longer do (2026-12-31). On a computer so busy that the cycle is held up, a test can still fail: the server then refuses commands, as it should
 - [x] 0.0.5's interface is a crate of its own in the draft, `polymx-interface-0-0-5` (2026-12-31)
 - [x] Merged (2026-12-30): the test that the simulated drives answer the recorded start-up ([patch](split-architecture.evidence/simulated-drives-answer-the-recorded-start-up.patch)), before "One CoE module" and the shared object dictionary
 - [x] Merged (2026-12-31): one CoE module, one simulated CiA 402 axis, and the shared object dictionary for the simulated devices, on the user's two conditions
@@ -76,10 +77,13 @@
 - [x] Merged (2026-12-31): the stock server that runs any machine file ([crate](split-architecture.draft/crates/ethercat-stock-server/)), and one log task for dropped changes and missed deadlines
 - [x] Merged (2026-12-31): core types and inherited priority; PolyMX's machine file by hand, no translation of 0.0.5's configuration, and several axes as one in the file; the panel passes the gRPC interface on as JSON, with a heartbeat that ends with its page
 - [ ] The panel's page tests (`node --test`) in the checks of the split's pull requests, beside `cargo test`
-- [ ] Idea, waits for the user's answer (2026-12-31): watch a recording of the ring in the debug panel, with simulated devices that answer from the recording. Outputs, an axis's moving and homing, and function blocks would not show as they were
-- [ ] The rest of the approved list, all accepted (user, 2026-12-31): the narrower driver interface, a device as a table, the EK1960's places (bench first)
+- [ ] The rest of the approved list, all accepted (user, 2026-12-31): the EK1960's places in its process data (bench first)
 - [x] The demos on the normal server (2026-12-31)
-- [ ] Usability test, after the rest of the approved list (user, 2026-12-31): an agent makes the PolyMX machine with the draft and a description of the machine, without access to our version
+- [x] Usability test (user, 2026-12-31): the machine works, 48 of our 49 machine tests pass on the agent's file ([task, result and report](usability-test-2026-12-31/result/REPORT.md))
+- [x] An axis that loses power or torque before it stopped homes again, on every drive (user, 2026-12-31)
+- [x] The bypass of the sled and the flipper stays as it is: nothing switches the protection on by itself (user, 2026-12-31)
+- [ ] From the usability test (user: yes, 2026-12-31): a reference of the machine file, generated from the code; a complete example that a test checks, in place of `machines/demo.toml`; the misleading messages of `--check`
+- [ ] Recordings played back in the debug panel, in a crate that can be left out (user, 2026-12-31)
 - [ ] User: decide on the section "Tests" of that report
 - [x] The lights' moves at a lower acceleration than their homing (2026-12-30, `LIGHTS_MOVE_ACCELERATION_UM_S2`)
 - [ ] Findings of the [review of the draft](split-architecture.review.md) (2026-12-29): 13 to fix before the machine, 6 checks on the machine

@@ -192,7 +192,7 @@ pub(crate) const CONDITIONS: [&str; 4] = [
 /// What the machine states of an axis, in the drive's values.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Stated {
-    /// The reference holds while the power stage is off.
+    /// The reference holds while the power stage is off, where the axis stood when it went off.
     pub keeps_reference: bool,
     pub highest_acceleration: u32,
     /// How close to its target a move ends; `None` leaves that to the drive.
@@ -358,11 +358,16 @@ impl Axis {
     }
 
     /// Nothing is under way without power, and the reference goes unless the machine states that
-    /// it holds. One that a homing run was looking for is not found.
+    /// it holds. An axis that had not stopped loses it all the same: no drive is sure to count
+    /// where it ends up.
     fn powerless(&mut self) {
         self.at_target = false;
-        self.homed &= self.stated.keeps_reference && !matches!(self.doing, Doing::Making(Motion::Home, _));
+        self.homed &= self.stated.keeps_reference && self.stopped();
         self.doing = Doing::Standing;
+    }
+
+    fn stopped(&self) -> bool {
+        matches!(self.doing, Doing::Standing | Doing::Held(_))
     }
 
     /// One fault reset, at standstill, for a fault the drive itself reports.
@@ -457,6 +462,8 @@ impl Axis {
         if self.stage != Stage::On {
             return self.powerless();
         }
+        // A drive can still show itself on for a while after an open circuit took the torque.
+        self.homed &= !reported.circuit_open() || self.stopped();
         // An open circuit, or a Quick Stop of the drive's own, ends whatever ran. A drive can still
         // be in the Quick Stop of the motion before when the next one is armed.
         let runs = !matches!(self.doing, Doing::Stopping(..) | Doing::Making(_, Step::Arm(_)));

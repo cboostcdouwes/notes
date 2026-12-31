@@ -174,7 +174,10 @@ impl Switches {
             _ => vec![],
         };
         match used.iter().find(|(_, wired)| !wired) {
-            Some((switch, _)) => Err(format!("{method:?} needs a {switch} input")),
+            Some((switch, _)) => Err(format!(
+                "{method:?} needs a {switch} input; the sides are the drive's, which a negative `device` in the scale \
+                 turns around"
+            )),
             None => Ok(()),
         }
     }

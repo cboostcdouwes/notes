@@ -6,8 +6,8 @@
 use ethercat_port::axis_part::{MOVE_ACCELERATION, MOVE_SPEED};
 use ethercat_port::{AxisCommand, AxisFeature, AxisRefusal, AxisState, Limits, Outcome, Quantity, Reason, Value};
 use ethercat_realtime::{
-    ABORT_NO_OBJECT, AxisReading, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity, Local, MoveRates,
-    Refusal, Scale, Signal, SimDevice, TargetSetup,
+    ABORT_NO_OBJECT, AxisReading, AxisTargetSetup, Binder, Capabilities, Config, Device, DeviceIo, Factory, Identity,
+    Local, MoveRates, Refusal, Scale, Signal, SimDevice,
 };
 use ethercat_testkit::{Rig, ring};
 use std::num::NonZeroI32;
@@ -45,10 +45,6 @@ impl Factory for MovingByItself {
         vec![MODEL]
     }
 
-    fn is(&self, model: &str, found: &Identity) -> bool {
-        found.name == model
-    }
-
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
             binder.output(entry, Value::Axis(AxisState::NotHomed))?;
@@ -61,7 +57,7 @@ impl Factory for MovingByItself {
 const THE_AXIS: Local = 0;
 
 impl Device for MovingByItself {
-    fn configure(&mut self, _target: Local, _setup: &TargetSetup) -> Result<Capabilities, String> {
+    fn configure_axis(&mut self, _axis: Local, _setup: &AxisTargetSetup) -> Result<Capabilities, String> {
         let mut capabilities = Capabilities::default();
         capabilities.features = self.features;
         Ok(capabilities)

@@ -6,7 +6,7 @@
 use ethercat_devices_axis::ecomodul::SimEcomodul;
 use ethercat_devices_axis::ix7nh::SimIx7nh;
 use ethercat_devices_beckhoff::{SimEk1960, SimEl6224, SimTerminal, Terminals};
-use ethercat_devices_iolink::{SimDistance, SimIlr1040};
+use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
 use ethercat_frontend::{ClientLimits, Clients};
 use ethercat_grpc::ServiceOptions;
 use ethercat_machine_file::Machine;
@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 use tonic::transport::{Channel, Endpoint};
-use tonic::{Code, Request, Response, Status};
+use tonic::{Code, Request, Response, Status, Streaming};
 use tracing::Level;
 
 fn file() -> Machine {
@@ -101,6 +101,12 @@ async fn until<F: Future<Output = bool>>(what: &str, mut done: impl FnMut() -> F
         assert!(start.elapsed() < Duration::from_secs(10), "not in time: {what}");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
+}
+
+/// The next message of a stream that goes on.
+async fn next_of<T>(followed: &mut Streaming<T>) -> T {
+    let next = tokio::time::timeout(Duration::from_secs(10), followed.message()).await;
+    next.expect("a message in time").unwrap().expect("the stream goes on")
 }
 
 macro_rules! client {
@@ -424,9 +430,9 @@ async fn the_status_tells_the_period_and_an_exchange_that_fails() {
 async fn the_watched_status_comes_at_once_and_then_no_more_often_than_once_a_tick() {
     let served = served().await;
     let mut watched = served.bus().watch_status(bus::Empty {}).await.unwrap().into_inner();
-    let mut last = watched.message().await.unwrap().unwrap();
+    let mut last = next_of(&mut watched).await;
     for _ in 0..5 {
-        let next = watched.message().await.unwrap().unwrap();
+        let next = next_of(&mut watched).await;
         assert!(next.cycle >= last.cycle + u64::from(next.tick_cycles), "{last:?} {next:?}");
         last = next;
     }
@@ -438,8 +444,8 @@ async fn the_streams_end_when_the_realtime_part_does() {
     let request = distance_sensor::GetDistanceRequest { sensor: 0 };
     let mut distance = served.distance().get_distance_change(request).await.unwrap().into_inner();
     let mut stops = served.safety().watch_stops(safety::Empty {}).await.unwrap().into_inner();
-    distance.message().await.unwrap().unwrap();
-    stops.message().await.unwrap().unwrap();
+    next_of(&mut distance).await;
+    next_of(&mut stops).await;
     served.realtime_part_ends();
     let end = async { while let Ok(Some(_)) = distance.message().await {} };
     tokio::time::timeout(Duration::from_secs(5), end).await.expect("the distances end");
@@ -537,8 +543,8 @@ async fn an_input_is_told_at_once_and_on_every_change_by_number_and_by_name() {
     let mut by_name = served.signal().watch(signal::Selector { name: name.clone() }).await.unwrap().into_inner();
     for level in [false, true, false] {
         served.with::<SimTerminal, _>(&name, |terminal| terminal.set_input(channel_of(&served.file, &name), level));
-        assert_eq!(by_number.message().await.unwrap().unwrap().state, level);
-        assert_eq!(by_name.message().await.unwrap().unwrap().value, Some(SignalLevel::State(level)));
+        assert_eq!(next_of(&mut by_number).await.state, level);
+        assert_eq!(next_of(&mut by_name).await.value, Some(SignalLevel::State(level)));
     }
 }
 
@@ -719,9 +725,9 @@ async fn an_opened_safe_torque_off_input_is_told_to_a_client_that_follows_a_stan
     let served = served().await;
     let session = Session::kept(&served).await;
     let mut followed = served.sled().get_state_change(sled::Empty {}).await.unwrap().into_inner();
-    assert_eq!(followed.message().await.unwrap().unwrap().safe_torque_off, Some(false));
+    assert_eq!(next_of(&mut followed).await.safe_torque_off, Some(false));
     served.with::<SimIx7nh, _>(SLED, |drive| drive.set_sto_open(true));
-    while followed.message().await.unwrap().unwrap().safe_torque_off != Some(true) {}
+    while next_of(&mut followed).await.safe_torque_off != Some(true) {}
     let home = served.sled().home(session.request(sled::Empty {})).await;
     assert_eq!(code(home), Code::FailedPrecondition);
 }
@@ -795,12 +801,12 @@ async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_chang
     let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 1 };
     let sensor = |millimeters: i32, quality: u8| {
-        measure(&served, SimDistance::Millimeters(millimeters), quality);
+        measure(&served, Measured::Value(f64::from(millimeters) / 1000.0), quality);
     };
     sensor(120, 3);
     let mut followed = served.distance().get_distance_change(request).await.unwrap().into_inner();
     let mut next = async |distance: i32, quality: distance_sensor::Quality| loop {
-        let told = followed.message().await.unwrap().unwrap();
+        let told = next_of(&mut followed).await;
         if (told.measurement, told.quality()) == (distance, quality) {
             break told;
         }
@@ -821,10 +827,11 @@ async fn a_distance_is_told_with_its_quality_and_age_and_again_when_either_chang
 }
 
 /// What the second distance sensor measures, and its grade of it.
-fn measure(served: &Served, measured: SimDistance, quality: u8) {
+fn measure(served: &Served, measured: Measured, quality: u8) {
     served.with::<SimEl6224, _>(&distance(1), |master| {
-        let sensor = master.sensor::<SimIlr1040>(1);
-        (sensor.distance, sensor.quality) = (measured, quality);
+        let sensor = master.sensor::<SimProfileSensor>(1);
+        sensor.channels[0].measured = measured;
+        sensor.own_numbers = vec![quality.into()];
     });
 }
 
@@ -833,8 +840,8 @@ async fn a_sensor_that_measures_no_distance_has_no_valid_distance() {
     let served = served().await;
     let request = distance_sensor::GetDistanceRequest { sensor: 1 };
     let told = async || served.distance().get_distance(request).await.unwrap().into_inner();
-    for without in [SimDistance::TooNear, SimDistance::TooFar, SimDistance::NoMeasurement] {
-        measure(&served, SimDistance::Millimeters(120), 3);
+    for without in [Measured::BelowRange, Measured::AboveRange, Measured::Nothing] {
+        measure(&served, Measured::Value(0.120), 3);
         until("the distance is told", || async { told().await.measurement == 120 }).await;
         measure(&served, without, 3);
         until("no distance is told", || async { !told().await.valid }).await;
@@ -849,7 +856,7 @@ async fn a_sensor_the_machine_lacks_has_no_valid_distance() {
     let told = served.distance().get_distance(request).await.unwrap().into_inner();
     assert_eq!(told, distance_sensor::GetDistanceResponse::default());
     let mut followed = served.distance().get_distance_change(request).await.unwrap().into_inner();
-    assert!(!followed.message().await.unwrap().unwrap().valid);
+    assert!(!next_of(&mut followed).await.valid);
 }
 
 // -- the safety controller --
@@ -871,7 +878,7 @@ async fn the_blocks_are_undefined_and_undated_while_exchanges_fail_and_a_client_
     served.with::<SimEk1960, _>(door, |controller| controller.set_block(entry, run as u8, diagnosis));
     let mut followed = served.safety().watch(safety::Empty {}).await.unwrap().into_inner();
     let mut next = async |state: safety::State| loop {
-        let told = followed.message().await.unwrap().unwrap();
+        let told = next_of(&mut followed).await;
         if told.blocks.iter().find(|block| block.name == door).unwrap().state() == state {
             break told;
         }
@@ -905,13 +912,13 @@ async fn each_stop_is_counted_and_recorded_with_the_blocks_and_inputs_as_they_we
         });
     };
     let mut followed = served.safety().watch_stops(safety::Empty {}).await.unwrap().into_inner();
-    assert_eq!(followed.message().await.unwrap().unwrap(), safety::StopRecord::default());
+    assert_eq!(next_of(&mut followed).await, safety::StopRecord::default());
     set(true, true, safety::State::Run, 0);
     until("the door is closed", || async { served.reads(closed) == Value::Boolean(true) }).await;
 
     for (sequence, is_closed) in [(1, false), (2, true)] {
         set(false, is_closed, safety::State::Safe, 0x0102);
-        let record = followed.message().await.unwrap().unwrap();
+        let record = next_of(&mut followed).await;
         // What happens after the stop is not in its record.
         set(true, !is_closed, safety::State::Run, 0);
         until("it runs again", || async { served.reads(trigger) == Value::Boolean(true) }).await;

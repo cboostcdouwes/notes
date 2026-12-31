@@ -303,9 +303,10 @@ where
             Some(table) if problems.is_empty() => {
                 config.device(device.position, &device.model, self.clone(), table, wired)
             }
-            _ => {
-                config.problem(format_args!("position {} ({}): {}", device.position, device.model, problems.join("; ")))
-            }
+            _ => config.problem_leaves_out(
+                format_args!("position {} ({}): {}", device.position, device.model, problems.join("; ")),
+                signals.iter().map(|signal| signal.name.as_str()),
+            ),
         }
     }
 }
@@ -622,9 +623,7 @@ impl Machine {
                 ));
                 continue;
             };
-            if let Err(problem) = add(config, &block.name, &block.keys) {
-                config.problem(format_args!("function {}: {problem}", block.name));
-            }
+            config.function_block(&block.name, |config| add(config, &block.name, &block.keys));
         }
     }
 
@@ -644,16 +643,15 @@ impl Machine {
             config.control_lost_after(Duration::from_millis(milliseconds));
         }
         for device in &self.devices {
+            let signals: Vec<&Signal> = self.signals.iter().filter(|signal| signal.device == device.position).collect();
             let Some(family) = families.of(&device.model) else {
-                config.problem(format_args!(
-                    "position {} ({}): unknown model (known: {})",
-                    device.position,
-                    device.model,
-                    families.models().join(", ")
-                ));
+                let known = families.models().join(", ");
+                config.problem_leaves_out(
+                    format_args!("position {} ({}): unknown model (known: {known})", device.position, device.model),
+                    signals.iter().map(|signal| signal.name.as_str()),
+                );
                 continue;
             };
-            let signals: Vec<&Signal> = self.signals.iter().filter(|signal| signal.device == device.position).collect();
             family.add(&mut config, device, &signals);
         }
         for signal in &self.signals {

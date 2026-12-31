@@ -7,8 +7,8 @@ use crate::objects::{IfRefused, Setting, setting};
 use crate::process_data::{Entry, ProcessData};
 use ethercat_port::{AxisCommand, Limits, Quantity, Reason, Value, axis_condition};
 use ethercat_realtime::{
-    AxisReading, Binder, Capabilities, Device, DeviceIo, Entry as Signal, Homing, HomingMethod, Local, Moment, Startup,
-    TargetSetup, drive_command,
+    AxisReading, AxisTargetSetup, Binder, Capabilities, Device, DeviceIo, Entry as Signal, Homing, HomingMethod, Local,
+    Moment, Startup, drive_command,
 };
 
 /// One drive model: its process data, its start, and what only it can check.
@@ -21,6 +21,9 @@ pub(crate) trait Drive: Clone + Send + 'static {
     const OPTIONAL: usize = 0;
     /// Whether the driver gives the drive a position window.
     const TAKES_A_WINDOW: bool;
+
+    /// The key of an axis's signal that states when a mechanical stop counts as found.
+    const STOP_KEY: &'static str;
 
     /// Whether the signal of an axis states when a mechanical stop counts as found.
     fn finds_a_stop(&self, axis: usize) -> bool;
@@ -135,14 +138,21 @@ impl<D: Drive> Drives<D> {
     }
 
     /// What the machine states of an axis, where the drive can take it.
-    fn setup(&self, axis: usize, stated: &TargetSetup) -> Result<Setup, String> {
+    fn setup(&self, axis: usize, stated: &AxisTargetSetup) -> Result<Setup, String> {
         let model = D::MODEL;
         let mut homing = stated.homing.ok_or("the machine states no homing for the axis")?;
         let method = model.homing.number(homing.method)?;
         // Also one stated by the drive's number is judged by its name.
         homing.method = model.homing.method(method);
-        if homing.zero_speed.is_some() != (model.uses_zero_speed)(homing.method) {
-            return Err(format!("homing method {method} needs a zero_speed, or does not use the stated one"));
+        let named = homing.method;
+        match (homing.zero_speed.is_some(), (model.uses_zero_speed)(named)) {
+            (false, true) => {
+                return Err(format!("its homing needs a zero_speed: {named:?} searches a reference point"));
+            }
+            (true, false) => {
+                return Err(format!("its homing takes no zero_speed: {named:?} searches no reference point"));
+            }
+            _ => {}
         }
         let speeds = [Some(homing.switch_speed), homing.zero_speed];
         if let Some(speed) = speeds.into_iter().flatten().find(|speed| !(1..=model.highest_speed).contains(speed)) {
@@ -152,12 +162,18 @@ impl<D: Drive> Drives<D> {
             return Err(format!("the homing acceleration is below {}", model.acceleration_step));
         }
         // When a mechanical stop counts as found is stated for the methods that drive into one.
-        if matches!(homing.method, HomingMethod::Stop { .. }) != self.drive.finds_a_stop(axis) {
-            return Err(format!("homing method {method} needs what tells the stop is found, or does not use it"));
+        match (self.drive.finds_a_stop(axis), matches!(named, HomingMethod::Stop { .. })) {
+            (false, true) => return Err(format!("its homing needs {}: {named:?} drives into the stop", D::STOP_KEY)),
+            (true, false) => return Err(format!("its homing takes no {}: {named:?} drives into no stop", D::STOP_KEY)),
+            _ => {}
         }
         self.drive.check_homing(axis, &homing)?;
-        if stated.position_window.is_some_and(|window| window > 0) != D::TAKES_A_WINDOW {
-            return Err("the axis needs a position window above 0, or its driver does not take one".into());
+        match stated.position_window {
+            Some(_) if !D::TAKES_A_WINDOW => return Err("its drive takes no position_window".into()),
+            None | Some(0) if D::TAKES_A_WINDOW => {
+                return Err("it needs a position_window of at least one of the drive's units".into());
+            }
+            _ => {}
         }
         if let Some(speed) = highest(stated.limits, Quantity::Speed, "speed")?
             && speed > model.highest_speed
@@ -181,11 +197,9 @@ impl<D: Drive> Drives<D> {
 }
 
 impl<D: Drive> Device for Drives<D> {
-    fn configure(&mut self, target: Local, stated: &TargetSetup) -> Result<Capabilities, String> {
-        let mut capabilities = Capabilities::default();
-        let Some(number) = self.axes.iter().position(|slot| slot.target == Some(target)) else {
-            return Ok(capabilities);
-        };
+    fn configure_axis(&mut self, target: Local, stated: &AxisTargetSetup) -> Result<Capabilities, String> {
+        let number = self.axes.iter().position(|slot| slot.target == Some(target));
+        let number = number.expect("the start configures only declared axes");
         let setup = self.setup(number, stated)?;
         let slot = &mut self.axes[number];
         let rated_torque = self.drive.rated_torque(number);
@@ -196,6 +210,7 @@ impl<D: Drive> Device for Drives<D> {
             rated_torque,
         });
         slot.setup = Some(setup);
+        let mut capabilities = Capabilities::default();
         capabilities.keeps_reference = true;
         // A torque is the last feature of a model that has it.
         let features = D::MODEL.features;

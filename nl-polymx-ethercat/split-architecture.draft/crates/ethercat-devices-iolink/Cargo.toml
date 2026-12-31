@@ -11,6 +11,7 @@ simulated-ring = []
 
 [dependencies]
 ethercat-port.workspace = true
+ethercat-realtime.workspace = true
 
 [dev-dependencies]
 # The tests run the simulated devices.

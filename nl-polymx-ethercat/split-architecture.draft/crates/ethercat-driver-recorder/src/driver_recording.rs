@@ -8,8 +8,8 @@
 use crate::driver_calls::{Bytes, Call};
 use ethercat_port::{Reason, Value};
 use ethercat_realtime::{
-    Binder, BusError, Capabilities, Device, DeviceIo, Factory, Identity, Local, MailboxError, Moment, SdoError,
-    SimDevice, SimulatedFamily, Startup, TargetSetup,
+    AxisTargetSetup, Binder, BusError, Capabilities, Device, DeviceIo, Factory, Identity, Local, MailboxError, Moment,
+    SdoError, SimDevice, SimulatedFamily, Startup, TargetSetup,
 };
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -198,8 +198,12 @@ impl Device for RecordedDriver {
         answer
     }
 
-    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String> {
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<(), String> {
         self.driver.configure(target, setup)
+    }
+
+    fn configure_axis(&mut self, axis: Local, setup: &AxisTargetSetup) -> Result<Capabilities, String> {
+        self.driver.configure_axis(axis, setup)
     }
 
     fn decode(&mut self, inputs: &[u8], io: &mut DeviceIo) {

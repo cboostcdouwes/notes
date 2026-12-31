@@ -27,10 +27,6 @@ impl Factory for GaugeFactory {
         vec![MODEL]
     }
 
-    fn is(&self, model: &str, found: &Identity) -> bool {
-        found.name == model
-    }
-
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         for entry in binder.entries() {
             let counts = binder.input(entry, Value::Integer(0))?;

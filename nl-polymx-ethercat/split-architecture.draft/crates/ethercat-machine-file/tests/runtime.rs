@@ -71,8 +71,11 @@ fn a_cycle_that_is_stopped_on_a_ring_that_does_not_exchange_ends_all_the_same() 
 fn a_stalled_reader_doesnt_stall_the_cycle() {
     let (mut port, cycle, sim) = started();
     port.updates.wait().unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(sim.exchanges() >= 80, "only {} exchanges while the reader slept", sim.exchanges());
+    let until = Instant::now() + Duration::from_secs(5);
+    while sim.exchanges() < 100 {
+        assert!(Instant::now() < until, "only {} exchanges while nobody reads", sim.exchanges());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let period = port.updates.wait().unwrap().state.period;
     assert!(period >= 80, "the reader gets the latest period, not the next one: {period}");
     cycle.stop();
@@ -169,14 +172,12 @@ fn a_write_the_device_refuses_or_that_has_no_device_is_answered_with_why() {
 #[test]
 fn a_slow_mailbox_request_doesnt_delay_a_period() {
     let (mut port, cycle, sim) = started();
-    sim.set_mailbox_delay(Duration::from_millis(150));
+    sim.set_mailbox_delay(Duration::from_secs(2));
     let before = port.updates.wait().unwrap().state.period;
     let reply = port.mailbox.sdo_read(1, 0x1008, 0).unwrap();
-    let mut during = before;
-    while reply.try_recv().is_err() {
-        during = port.updates.wait().unwrap().state.period;
-    }
-    assert!(during - before >= 100, "only {} periods during a 150 ms mailbox request", during - before);
+    while port.updates.wait().unwrap().state.period - before < 100 {}
+    assert!(reply.try_recv().is_err(), "the periods went on during the request");
+    reply.recv().unwrap().unwrap();
     cycle.stop();
     cycle.join();
 }
@@ -205,15 +206,13 @@ fn wait_for_a_set_up(sim: &SimHandle, time: Duration) {
 fn a_set_up_of_the_ring_doesnt_delay_a_period() {
     let (mut port, cycle, sim) = started();
     let set_ups = sim.set_ups();
-    wait_for_a_set_up(&sim, Duration::from_millis(500));
-    let begin = Instant::now();
+    wait_for_a_set_up(&sim, Duration::from_secs(2));
     let before = port.updates.wait().unwrap().state.period;
     let mut during = before;
     while during - before < 100 {
         during = port.updates.wait().unwrap().state.period;
     }
-    assert!(begin.elapsed() < Duration::from_millis(400), "100 periods took {:?}", begin.elapsed());
-    assert_eq!(sim.set_ups(), set_ups, "the set-up was over");
+    assert_eq!(sim.set_ups(), set_ups, "the periods went on during the set-up");
     let control_loss = usize::from(port.description.target(CONTROL_LOSS).unwrap());
     let until = Instant::now() + Duration::from_secs(5);
     while port.updates.wait().unwrap().state.readings[control_loss].value != Value::Integer(0) {

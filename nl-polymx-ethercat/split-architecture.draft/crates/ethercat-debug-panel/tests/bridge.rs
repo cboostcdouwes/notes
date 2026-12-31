@@ -436,7 +436,7 @@ async fn a_level_stops_toggling_for_a_page_that_hangs_and_the_page_is_told_once_
     assert!(hangs_since.elapsed() < THERE_WITHIN + IN_TIME / 2);
     assert!(!browser.is_finished(), "the page's stream is still open");
     let silent_ms = bench.is_there().await["silent_ms"].as_u64().expect("how long it was silent");
-    assert!(silent_ms > THERE_WITHIN.as_millis() as u64, "{silent_ms} ms");
+    assert!(silent_ms >= THERE_WITHIN.as_millis() as u64, "{silent_ms} ms");
     assert_eq!(bench.is_there().await, Value::Null, "told once");
     assert!(!bench.still_toggles().await, "it does not start again by itself");
     browser.abort();

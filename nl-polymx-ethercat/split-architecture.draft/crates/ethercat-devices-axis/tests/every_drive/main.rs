@@ -211,8 +211,11 @@ impl Expected {
             ..self
         };
         let off = Expected { on: false, referenced: stopped.referenced && stated.keeps_reference, ..stopped };
+        // Off without having stopped: where the axis ends up is not known.
+        let cut_off = Expected { referenced: off.referenced && self.stands(), ..off };
         match step {
             Commanded(Enable) => Expected { on: true, power_lost: false, drive_ignored: self.given_up, ..self },
+            Commanded(Disable) if stated.disable == AtOnce => cut_off,
             Commanded(Disable) | ControlLost => off,
             Commanded(Home) => Expected {
                 doing: Doing::Homing,
@@ -232,8 +235,8 @@ impl Expected {
             Arrives => Expected { doing: Doing::Standing, referenced: true, ..self },
             HomingFails => Expected { homing_failed: true, ..stopped },
             Fault => Expected { fault: true, referenced: false, ..off },
-            PowerLost => Expected { power_lost: true, ..off },
-            CircuitOpens => Expected { circuit_open: true, power_lost: self.power_lost || self.on, ..off },
+            PowerLost => Expected { power_lost: true, ..cut_off },
+            CircuitOpens => Expected { circuit_open: true, power_lost: self.power_lost || self.on, ..cut_off },
             CircuitCloses => Expected { circuit_open: false, ..self },
             ExchangesFail(_) | StatusBitsMissing => self,
         }

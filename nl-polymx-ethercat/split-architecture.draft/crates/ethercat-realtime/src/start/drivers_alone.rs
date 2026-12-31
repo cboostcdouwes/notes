@@ -2,8 +2,9 @@
 //! calls it has from elsewhere, such as a recording.
 
 use super::{StartError, settled};
+use crate::axis_driver::MoveRates;
 use crate::cycle::target::Target;
-use crate::device::{Device, DeviceIo, DeviceSlot, Local, Moment, MoveRates, SdoAccess, Startup};
+use crate::device::{Device, DeviceIo, DeviceSlot, Local, Moment, SdoAccess, Startup};
 use crate::runtime::device_mail::{DeviceMail, DeviceMailEnd, SdoError, device_mail};
 use crate::start::config::Config;
 use ethercat_port::{MailboxWake, Reason, Value};

@@ -234,7 +234,13 @@ struct MoveProfileSignals {
 ///
 /// A move with changes can be held: the changes still ahead are made after the resume, and
 /// the axis goes on at the speed of the last one it braked past.
+///
+/// It is added before the block that protects the axis, whose stop has to be the last word.
 pub fn move_profile(config: &mut Config, name: &str, axis: &str) {
+    let protected = format!("{axis}.{PROTECTION_BYPASSED}");
+    if config.targets().any(|target| target.name == protected) {
+        config.problem(format_args!("{name}: it comes before the collision_protection of {axis}, not after it"));
+    }
     let moved = config.axis(axis);
     // In the axis's unit, with decimals, as the axis's own positions and speeds are.
     let mut of_the_axis = |part: String, quantity: Quantity| {

@@ -1,0 +1,153 @@
+# A made-up cell with one of everything a machine file can hold: a slide under a stamp, two lamps on
+# spindles, a safety controller and two distance sensors. Start from `example.toml` for a small machine.
+
+machine = "stamping cell"
+period_us = 10000
+
+# -- The ring --
+#
+# In the order of the cable, from position 0, couplers included. `group` is the heading a display shows
+# a device's signals under, where a signal has none itself.
+
+device = [
+    { position = 0, model = "EK1100" },
+    { position = 1, model = "EL1008" },
+    { position = 2, model = "EL2008" },
+    { position = 3, model = "EL4002" },
+    { position = 4, model = "EL6224", group = "Distance", sensors = [
+        { port = 0, sensor = "ILR1040" },
+        { port = 1, sensor = "ILR1040" },
+    ] },
+    # The widths of the standard entries that the safety project maps: the start compares them.
+    { position = 5, model = "EK1960-0000", group = "Safety", inputs = 40, outputs = 8 },
+    { position = 6, model = "ECOMODUL", axis.1.increments_per_revolution = 8000, axis.2.increments_per_revolution = 8000 },
+    { position = 7, model = "iX7NH", group = "Slide", encoder_output_pulses = 1024 },
+]
+
+# -- Signals --
+#
+# Channels and ports count from 0, where the terminals' own labels count from 1.
+
+[signal]
+
+StampAtUp  = { device = 1, channel = 0, group = "Stamp" }
+# Normally closed: a cut cable reads as pressed.
+StopButton = { device = 1, channel = 1, active_low = true }
+
+StampUp   = { device = 2, channel = 0, group = "Stamp" }
+StampDown = { device = 2, channel = 1, group = "Stamp" }
+Suction   = { device = 2, channel = 2 }
+
+# 0 to 10 V on the counts 0 to 32767.
+Pressure = { device = 3, channel = 0, scale = { unit = "V", points = [[0, 0], [32767, 10]] }, limits.value = { min = 0, max = 6 } }
+
+DistanceLeft  = { device = 4, port = 0 }
+DistanceRight = { device = 4, port = 1 }
+
+# On while the safety outputs are. When it falls, the state of every safety block is kept as it was.
+SafetyActive      = { device = 5, channel = 0, stop_trigger = true }
+SafetyAcknowledge = { device = 5, channel = 0, output = true }
+# A block of the safety project, at the entries the server's log lists at its start.
+EmergencyStop     = { device = 5, state = "0xF188:0F", diag = "0xF18C:0F" }
+
+# -- Axes --
+#
+# Everything of an axis is in the `unit` of its scale: per second for a speed, per second squared for an
+# acceleration.
+
+[signal.Slide]
+device = 7
+features = ["positioning", "hold"]
+scale = { unit = "mm", device = 40000 }
+limits.position = { min = 5, max = 1000 }
+limits.speed.max = 500
+limits.acceleration.max = 5000
+position_window = 0.25
+# Into the mechanical stop at the start of the travel.
+homing.method.stop = { at = "negative", at_index_pulse = false }
+homing.switch_speed = 12
+homing.zero_speed = 1
+stopper = { torque_percent = 50, hold_ms = 500 }
+
+[signal.LampLeft]
+device = 6
+axis = 1
+features = ["positioning"]
+# The drive counts downwards where the lamp goes up. The sides of its homing and its switches are the
+# drive's: "positive" is the lower end.
+scale = { unit = "um", device = -8000, units = 1000 }
+limits.position = { min = 0, max = 50000 }
+limits.speed.max = 5000
+limits.acceleration.max = 5000
+homing.method.limit_switch = { at = "positive", at_index_pulse = false }
+homing.switch_speed = 5000
+homing.zero_speed = 100
+homing.acceleration = 50000
+inputs.positive_limit = { input = 1, normally_closed = false }
+# A spindle that nothing turns while its power is off.
+keeps_reference = true
+disable_while_moving = "refuse"
+
+[signal.LampRight]
+device = 6
+axis = 2
+features = ["positioning"]
+scale = { unit = "um", device = -8000, units = 1000 }
+limits.position = { min = 0, max = 50000 }
+limits.speed.max = 5000
+limits.acceleration.max = 5000
+homing.method.limit_switch = { at = "positive", at_index_pulse = false }
+homing.switch_speed = 5000
+homing.zero_speed = 100
+homing.acceleration = 50000
+inputs.positive_limit = { input = 2, normally_closed = false }
+keeps_reference = true
+disable_while_moving = "refuse"
+
+# Both lamps as one axis. The switch of the right one is mounted 2 mm lower.
+[combined_axis.Lamps]
+group = "Lamps"
+axes = { LampLeft = 0, LampRight = 2000 }
+
+# -- Function blocks --
+#
+# In the order they run: the last has the last word.
+
+[function.StampValves]
+type = "mutually_exclusive"
+members = ["StampUp", "StampDown"]
+
+# While a client applies it, nothing lets go of the workpiece.
+[function.KeepWorkpiece]
+type = "held_guard"
+require = { Suction = true }
+refuse = ["Suction"]
+
+# Moves of the slide that change speed on the way.
+[function.SlideProfile]
+type = "move_profile"
+axis = "Slide"
+
+# The stamp is not lowered onto the edge of the slide, and the slide moves only with the stamp up.
+[function.SlideStampProtection]
+type = "collision_protection"
+axis = "Slide"
+partly_under = { from = 400, to = 900 }
+lowers = "StampDown"
+confirms_clear = "StampAtUp"
+
+# When no client has toggled `Supervision.heartbeat` for `quiet_ms`.
+[function.Supervision]
+type = "fallback"
+quiet_ms = 200
+set = { StampUp = false, StampDown = false, Pressure = 0 }
+hold = ["Suction"]
+stop = ["Slide", "LampLeft", "LampRight"]
+
+# -- The server --
+
+[realtime]
+control_lost_after_ms = 60
+
+[clients]
+queue_wait_ms = 250

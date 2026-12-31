@@ -1,9 +1,10 @@
 //! What the server keeps about each target, in one record from its declaration to the last
 //! period: the configuration makes it, the start settles it, the cycle runs on it.
 
+use crate::axis_driver::{AxisReading, DriveCommand};
 use crate::conversion::{AttachedConversion, AxisScale, SignalConversion, TORQUE_UNIT};
 use crate::cycle::io::StatedLimits;
-use crate::device::{AxisReading, DriveCommand, Local};
+use crate::device::Local;
 use crate::start::config::{AxisSetup, DisableWhileMoving};
 use ethercat_port::{
     AxisCommand, AxisRefusal, AxisState, Limits, Origin, Quantity, Reading, Reason, TargetId, TargetInfo, TargetKind,

@@ -6,11 +6,13 @@ use ethercat_devices_beckhoff::{El6224Factory, SimEl6224, SimTerminal, Terminals
 use ethercat_devices_iolink::smart_sensor::{
     Input, Measured, MeasurementUnit, Output, ProfileSensor, SimProfileSensor,
 };
-use ethercat_devices_iolink::{Ilr1040, SimDistance, SimIlr1040, SimIoLinkSensor};
+use ethercat_devices_iolink::{ILR1040, SimIoLinkSensor};
 use ethercat_machine_file::Families;
 use ethercat_port::Value;
+use ethercat_testkit::log_lines::ReadLog;
 use ethercat_testkit::{CountingAllocator, Rig, ring};
 use proptest::prelude::*;
+use tracing::Level;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
@@ -61,6 +63,8 @@ const PROFILED: ProfileSensor = ProfileSensor {
     output: Some(Output::Pdo8Bool1),
     uncertainty: true,
     units: &[MeasurementUnit { name: "mm", power_from_device_unit: 0 }],
+    sent_scale: 0,
+    own_numbers: &[],
 };
 
 /// What a sensor has in front of it and says about it.
@@ -191,7 +195,7 @@ impl Port {
 
 fn sensor(port: usize, plugged: Plugged) -> Box<dyn SimIoLinkSensor> {
     let other = match plugged {
-        Plugged::Expected | Plugged::Nothing if port == LASER => return Box::new(SimIlr1040::new()),
+        Plugged::Expected | Plugged::Nothing if port == LASER => ILR1040,
         Plugged::Expected | Plugged::Nothing => PROFILED,
         Plugged::AnotherIdentity => ProfileSensor { device_id: PROFILED.device_id + 1, ..PROFILED },
         Plugged::AnotherLength => ProfileSensor { input: Input::Pdi8Bool2, ..PROFILED },
@@ -205,7 +209,7 @@ fn started(plugged: [Plugged; PORTS.len()]) -> Rig {
     for (&(port, _), _) in PORTS.iter().zip(plugged).filter(|(_, plugged)| *plugged == Plugged::Nothing) {
         master.unplug(port);
     }
-    let master_model = El6224Factory::new().with_sensor(Ilr1040).with_sensor(PROFILED);
+    let master_model = El6224Factory::new().with_sensor(ILR1040).with_sensor(PROFILED);
     let families = Families::new().family(Terminals).family(master_model);
     let config = ethercat_machine_file::config(MACHINE, &families).expect("the machine file loads");
     Rig::new(config, ring![SimTerminal::new("EK1100"), master])
@@ -214,17 +218,15 @@ fn started(plugged: [Plugged; PORTS.len()]) -> Rig {
 /// Tells the simulated sensor in a port what it measures.
 fn measure(master: &mut SimEl6224, port: usize, measures: Measures) {
     let Measures { distance, switching, quality, uncertain } = measures;
+    let sensor = master.sensor::<SimProfileSensor>(port);
+    let channel = &mut sensor.channels[0];
+    (channel.measured, channel.switching, channel.uncertain) = (distance, switching, uncertain);
     if port == LASER {
-        let distance = match distance {
-            Measured::Value(distance) => SimDistance::Millimeters(distance as i32),
-            Measured::BelowRange => SimDistance::TooNear,
-            Measured::AboveRange => SimDistance::TooFar,
-            Measured::Nothing => SimDistance::NoMeasurement,
-        };
-        *master.sensor(port) = SimIlr1040 { distance, switching, quality };
-    } else {
-        let channel = &mut master.sensor::<SimProfileSensor>(port).channels[0];
-        (channel.measured, channel.switching, channel.uncertain) = (distance, switching, uncertain);
+        // It measures in meters and is read in millimeters.
+        if let Measured::Value(millimeters) = distance {
+            channel.measured = Measured::Value(millimeters / 1000.0);
+        }
+        sensor.own_numbers = vec![quality.into()];
     }
 }
 
@@ -315,4 +317,16 @@ proptest! {
             system.period(true, Some(happens))?;
         }
     }
+}
+
+#[test]
+fn whoever_debugs_a_start_sees_what_each_device_is_told() {
+    let log = ReadLog::start();
+    let _ports = started([Plugged::Expected; PORTS.len()]);
+    let told: Vec<_> = log.lines().into_iter().filter(|line| line.level == Level::DEBUG).collect();
+    // Of the port settings the vendor that is expected on the laser's port.
+    let of_the_laser = told.iter().find(|line| line.field("message").unwrap().contains("0x8000:05")).expect("written");
+    assert_eq!(of_the_laser.field("position"), Some(MASTER.to_string().as_str()));
+    let vendor = format!("{:02X?}", ILR1040.vendor_id.to_le_bytes());
+    assert!(of_the_laser.field("message").unwrap().ends_with(&vendor), "{of_the_laser:?}");
 }

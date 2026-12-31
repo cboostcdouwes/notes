@@ -70,15 +70,15 @@ acceleration = 400_000
 }
 
 #[rstest]
-#[case::a_window(State("signal.Axis.position_window = 10"), &["Axis", "position window"])]
+#[case::a_window(State("signal.Axis.position_window = 10"), &["Axis", "no position_window"])]
 #[case::a_homing_without_acceleration(Omit("signal.Axis.homing.acceleration"), &["Axis", "acceleration"])]
 #[case::a_speed_beyond_its_object(State("signal.Axis.limits.speed.max = 8_388_608"), &["Axis", "speed"])]
 #[case::a_homing_speed_beyond_its_object(State("signal.Axis.homing.switch_speed = 8_388_608"), &["Axis", "speed"])]
 #[case::an_end_stop_missing(
     State(r#"signal.Axis.homing.method = { stop = { at = "negative", at_index_pulse = true } }"#),
-    &["Axis", "stop"]
+    &["Axis", "needs end_stop"]
 )]
-#[case::an_end_stop_no_homing_uses(State("signal.Axis.end_stop = { current = 2000, time_ms = 100 }"), &["Axis", "stop"])]
+#[case::an_end_stop_no_homing_uses(State("signal.Axis.end_stop = { current = 2000, time_ms = 100 }"), &["Axis", "no end_stop"])]
 #[case::an_end_stop_current_beyond_its_object(
     State("signal.Axis.end_stop = { current = 16_384, time_ms = 100 }"),
     &["Axis", "end stop current"]

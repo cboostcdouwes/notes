@@ -1,0 +1,561 @@
+# The plate inspection cell: a sled past cameras and a laser scanner, a flipper, two lights.
+# Positions on the cable and channels count from 0.
+
+machine = "plate_inspection"
+period_us = 10000
+
+# -- devices --
+
+[[device]]
+position = 0
+model = "EK1100"
+
+[[device]]
+position = 1
+model = "EL1008"
+
+[[device]]
+position = 2
+model = "EL1008"
+
+[[device]]
+position = 3
+model = "EL2008"
+
+[[device]]
+position = 4
+model = "EL2008"
+
+# Nothing is wired to it.
+[[device]]
+position = 5
+model = "EL2008"
+
+[[device]]
+position = 6
+model = "EL4002"
+
+# Its ports count from 0 here.
+[[device]]
+position = 7
+model = "EL6224"
+sensors = [
+    { port = 0, sensor = "ILR1040" },
+    { port = 1, sensor = "ILR1040" },
+    { port = 2, sensor = "ILR1040" },
+]
+
+[[device]]
+position = 8
+model = "EL1084"
+
+[[device]]
+position = 9
+model = "EK1960-0000"
+group = "Safety"
+inputs = 40
+outputs = 8
+
+[[device]]
+position = 10
+model = "ECOMODUL"
+
+[device.axis.1]
+increments_per_revolution = 8000
+
+[device.axis.2]
+increments_per_revolution = 8000
+
+[[device]]
+position = 11
+model = "iX7NH"
+# The laser scanner. After a change the drive restarts itself and the server has to be started again.
+encoder_output_pulses = 1024
+
+# -- inputs; channel = terminal point - 1 --
+
+[signal.Start]
+device = 1
+channel = 0
+group = "Operator panel"
+
+[signal.Stop]
+device = 1
+channel = 1
+group = "Operator panel"
+
+[signal.Reset]
+device = 1
+channel = 2
+group = "Operator panel"
+
+[signal.RobotVacuumPresent]
+device = 1
+channel = 3
+group = "Robot gripper"
+
+[signal.FlipperVacuumPresent]
+device = 1
+channel = 4
+group = "Flipper"
+
+[signal.SledVacuumPresent]
+device = 1
+channel = 5
+group = "Sled vacuum"
+
+[signal.FlipperAtUp]
+device = 1
+channel = 6
+group = "Flipper"
+
+[signal.FlipperAtDown]
+device = 1
+channel = 7
+group = "Flipper"
+
+# The contact opens when the gripper is pressed.
+[signal.RobotGripperPressed]
+device = 2
+channel = 0
+group = "Robot gripper"
+active_low = true
+
+[signal.UPSBatteryFail]
+device = 2
+channel = 7
+group = "UPS"
+
+[signal.PalletAtA]
+device = 8
+channel = 0
+group = "Pallet"
+
+[signal.PalletAtC]
+device = 8
+channel = 1
+group = "Pallet"
+
+[signal.PalletAtD]
+device = 8
+channel = 2
+group = "Pallet"
+
+[signal.PalletAtB]
+device = 8
+channel = 3
+group = "Pallet"
+
+[signal.Distance0]
+device = 7
+port = 0
+group = "Distance sensors"
+
+[signal.Distance1]
+device = 7
+port = 1
+group = "Distance sensors"
+
+[signal.Distance2]
+device = 7
+port = 2
+group = "Distance sensors"
+
+# -- outputs --
+
+[signal.Red]
+device = 3
+channel = 0
+group = "Operator panel"
+
+[signal.Yellow]
+device = 3
+channel = 1
+group = "Operator panel"
+
+[signal.Green]
+device = 3
+channel = 2
+group = "Operator panel"
+
+[signal.FlipperUp]
+device = 3
+channel = 3
+group = "Flipper"
+
+[signal.FlipperDown]
+device = 3
+channel = 4
+group = "Flipper"
+
+[signal.FlipperVacuum]
+device = 3
+channel = 5
+group = "Flipper"
+
+[signal.FlipperRelease]
+device = 3
+channel = 6
+group = "Flipper"
+
+[signal.SledVacuum]
+device = 3
+channel = 7
+group = "Sled vacuum"
+
+[signal.RobotVacuum]
+device = 4
+channel = 0
+group = "Robot gripper"
+
+[signal.RobotRelease]
+device = 4
+channel = 1
+group = "Robot gripper"
+
+[signal.SledRelease]
+device = 4
+channel = 2
+group = "Sled vacuum"
+
+[signal.StartButtonLight]
+device = 4
+channel = 3
+group = "Operator panel"
+
+[signal.VisionLightTopEnable]
+device = 4
+channel = 4
+group = "Vision"
+
+[signal.VisionLightSideEnable]
+device = 4
+channel = 5
+group = "Vision"
+
+[signal.ResetButtonLight]
+device = 4
+channel = 6
+group = "Operator panel"
+
+[signal.BarcodeLaser]
+device = 4
+channel = 7
+group = "Barcode"
+
+# 0 to 32767 is 0 to 10 V, and the bars dim as the voltage rises.
+[signal.VisionLightTop]
+device = 6
+channel = 0
+group = "Vision"
+scale = { unit = "%", points = [[0, 100], [32767, 35]] }
+
+[signal.VisionLightSide]
+device = 6
+channel = 1
+group = "Vision"
+scale = { unit = "%", points = [[0, 100], [32767, 35]] }
+
+# -- safety controller --
+
+# When it falls, every signal of the controller is kept as <signal>.at_stop.
+[signal.SafetyActive]
+device = 9
+channel = 0
+stop_trigger = true
+
+[signal.SafetyRestartPossible]
+device = 9
+channel = 1
+
+[signal.SafetyEthercatSafeEcho]
+device = 9
+channel = 2
+
+[signal.SafetyEstop1Ok]
+device = 9
+channel = 3
+
+[signal.SafetyEstop2Ok]
+device = 9
+channel = 4
+
+[signal.SafetyEstop3Ok]
+device = 9
+channel = 5
+
+[signal.SafetyEstop4Ok]
+device = 9
+channel = 6
+
+[signal.SafetyRobotEstopOk]
+device = 9
+channel = 7
+
+[signal.SafetyLightCurtainClear]
+device = 9
+channel = 8
+
+[signal.SafetyDoorClosed]
+device = 9
+channel = 9
+
+[signal.SafetyEdmClosed]
+device = 9
+channel = 10
+
+[signal.SafetyDumpValveSensorE]
+device = 9
+channel = 11
+
+[signal.SafetyDumpValveSensor2]
+device = 9
+channel = 12
+
+[signal.SafetyReset1Pressed]
+device = 9
+channel = 13
+
+[signal.SafetyReset2Pressed]
+device = 9
+channel = 14
+
+[signal.SafetyEstop1Fault]
+device = 9
+channel = 15
+
+[signal.SafetyEstop2Fault]
+device = 9
+channel = 16
+
+[signal.SafetyEstop3Fault]
+device = 9
+channel = 17
+
+[signal.SafetyEstop4Fault]
+device = 9
+channel = 18
+
+[signal.SafetyRobotEstopFault]
+device = 9
+channel = 19
+
+[signal.SafetyLightCurtainFault]
+device = 9
+channel = 20
+
+[signal.SafetyDoorFault]
+device = 9
+channel = 21
+
+[signal.SafetyDumpValveFault]
+device = 9
+channel = 22
+
+[signal.SafetyResetStep1Done]
+device = 9
+channel = 23
+
+[signal.SafetyResetLightCurtainPassed]
+device = 9
+channel = 24
+
+[signal.SafetyResetWindowExpired]
+device = 9
+channel = 25
+
+[signal.SafetyDumpValveTestRunning]
+device = 9
+channel = 26
+
+[signal.SafetyDumpValveTestPassed]
+device = 9
+channel = 27
+
+[signal.SafetyDumpValveTestFailed]
+device = 9
+channel = 28
+
+[signal.SafetyDoorLocked]
+device = 9
+channel = 29
+
+[signal.SafetyDoorLockCommanded]
+device = 9
+channel = 30
+
+[signal.SafetyDoorUnlockDelayRunning]
+device = 9
+channel = 31
+
+[signal.SafetyDoorLockFault]
+device = 9
+channel = 32
+
+[signal.SafetyErrorAcknowledge]
+device = 9
+channel = 0
+output = true
+
+[signal.SafetyEthercatSafe]
+device = 9
+channel = 1
+output = true
+
+[signal.SafetyDumpValveTest]
+device = 9
+channel = 2
+output = true
+
+[signal.FB_EStop_S11]
+device = 9
+state = "0xF188:0F"
+diag = "0xF18C:0F"
+
+[signal.FB_EStop_S12]
+device = 9
+state = "0xF188:10"
+diag = "0xF18C:10"
+
+[signal.FB_EStop_S15]
+device = 9
+state = "0xF188:11"
+diag = "0xF18C:11"
+
+[signal.FB_EStop_S16]
+device = 9
+state = "0xF188:12"
+diag = "0xF18C:12"
+
+[signal.FB_EStop_Robot]
+device = 9
+state = "0xF188:13"
+diag = "0xF18C:13"
+
+[signal.FB_LightCurtain]
+device = 9
+state = "0xF188:14"
+diag = "0xF18C:14"
+
+[signal.FB_Door]
+device = 9
+state = "0xF188:15"
+diag = "0xF18C:15"
+
+# -- axes --
+
+[signal.Sled]
+device = 11
+group = "Sled"
+scale = { unit = "mm", device = 40330 }
+features = ["positioning", "hold"]
+position_window = 0.248
+stopper = { torque_percent = 100, hold_ms = 1000 }
+
+[signal.Sled.limits]
+# 5 mm off the stopper at the start and 1 mm off the one at 1207: a sled sent onto a stopper goes on pushing.
+position = { min = 5, max = 1206 }
+speed = { max = 1000 }
+acceleration = { max = 6000 }
+
+[signal.Sled.homing]
+method = { stop = { at = "negative", at_index_pulse = false } }
+switch_speed = 12.398
+zero_speed = 0.124
+
+# The drive counts down when the light goes up, so the homing switch at the bottom is at the drive's
+# positive end: `homing` and `inputs` name the drive's sides, everything else is in micrometers upward.
+[signal.Light1]
+device = 10
+axis = 1
+scale = { unit = "um", device = -8 }
+features = ["positioning"]
+# A worm screw holds the light without power; there is no encoder, so it is never switched off in motion.
+keeps_reference = true
+disable_while_moving = "refuse"
+inputs = { positive_limit = { input = 1, normally_closed = false } }
+
+[signal.Light1.limits]
+position = { min = 0, max = 78000 }
+speed = { max = 5000 }
+acceleration = { max = 5000 }
+
+[signal.Light1.homing]
+method = { limit_switch = { at = "positive", at_index_pulse = false } }
+switch_speed = 5000
+zero_speed = 100
+acceleration = 50000
+
+[signal.Light2]
+device = 10
+axis = 2
+scale = { unit = "um", device = -8 }
+features = ["positioning"]
+# A worm screw holds the light without power; there is no encoder, so it is never switched off in motion.
+keeps_reference = true
+disable_while_moving = "refuse"
+inputs = { positive_limit = { input = 2, normally_closed = false } }
+
+[signal.Light2.limits]
+position = { min = 0, max = 78000 }
+speed = { max = 5000 }
+acceleration = { max = 5000 }
+
+[signal.Light2.homing]
+method = { limit_switch = { at = "positive", at_index_pulse = false } }
+switch_speed = 5000
+zero_speed = 100
+acceleration = 50000
+
+# Light2's sensor is mounted 2 mm lower, so at the same height Light2 is 2000 um further above its own.
+[combined_axis.LightLift]
+group = "Light lift"
+axes = { Light1 = 0, Light2 = 2000 }
+
+# -- rules, in the order they run: SledProfile sends moves, so the protection comes after it, and Supervision is last --
+
+[function.Interlock1]
+type = "mutually_exclusive"
+members = ["FlipperUp", "FlipperDown"]
+
+[function.Interlock2]
+type = "mutually_exclusive"
+members = ["FlipperVacuum", "FlipperRelease"]
+
+[function.Interlock3]
+type = "mutually_exclusive"
+members = ["RobotVacuum", "RobotRelease"]
+
+[function.SledVacuumInterlock]
+type = "mutually_exclusive"
+members = ["SledVacuum", "SledRelease"]
+
+[function.SledProfile]
+type = "move_profile"
+axis = "Sled"
+
+[function.SledFlipperProtection]
+type = "collision_protection"
+axis = "Sled"
+partly_under = { from = 506, to = 1204 }
+lowers = "FlipperDown"
+confirms_clear = "FlipperAtUp"
+
+[function.Supervision]
+type = "fallback"
+quiet_ms = 200
+hold = ["FlipperVacuum", "SledVacuum", "RobotVacuum"]
+stop = ["Sled", "Light1", "Light2"]
+
+[function.Supervision.set]
+FlipperUp = false
+FlipperDown = false
+FlipperRelease = false
+RobotRelease = false
+SledRelease = false
+BarcodeLaser = false
+SafetyErrorAcknowledge = false
+SafetyEthercatSafe = false
+SafetyDumpValveTest = false
+# A program that lifted the protection and vanished does not leave it lifted.
+"SledFlipperProtection.bypass" = false

@@ -40,10 +40,6 @@ impl Factory for EchoFactory {
         vec![MODEL]
     }
 
-    fn is(&self, model: &str, found: &Identity) -> bool {
-        found.name == model
-    }
-
     fn bind(&self, _: &str, _: (), binder: &mut Binder<()>) -> Result<Box<dyn Device>, String> {
         let zero = Value::Integer(0);
         for (local, entry) in (0..).zip(binder.entries()) {

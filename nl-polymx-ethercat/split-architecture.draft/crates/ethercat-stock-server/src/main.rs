@@ -7,7 +7,7 @@
 use ethercat_devices_axis::ecomodul::EcomodulFactory;
 use ethercat_devices_axis::ix7nh::Ix7nhFactory;
 use ethercat_devices_beckhoff::{Ek1960Factory, El6224Factory, Terminals};
-use ethercat_devices_iolink::Ilr1040;
+use ethercat_devices_iolink::ILR1040;
 use ethercat_machine_file::{Families, FunctionBlockTypes, Machine};
 use ethercat_server::{Arguments, ExtraServices, Parser, SimulatedRing, run};
 use std::error::Error;
@@ -17,7 +17,7 @@ fn families() -> Families {
     Families::new()
         .family(Terminals)
         .family(Ek1960Factory)
-        .family(El6224Factory::new().with_sensor(Ilr1040))
+        .family(El6224Factory::new().with_sensor(ILR1040))
         .family(EcomodulFactory)
         .family(Ix7nhFactory)
 }
@@ -37,12 +37,11 @@ mod tests {
     use super::*;
     use ethercat_testkit::Rig;
 
-    /// A machine with a device of every family.
-    const POLYMX: &str = include_str!("../../polymx-machine/first-step/machine.toml");
+    const COMPLETE: &str = include_str!("../complete-example.toml");
 
     /// The machine with one device more of each model that needs no table and is not in it.
     fn with_every_model() -> Machine {
-        let mut text: toml::Table = POLYMX.parse().unwrap();
+        let mut text: toml::Table = COMPLETE.parse().unwrap();
         let devices = text["device"].as_array_mut().unwrap();
         let has = |devices: &[toml::Value], model: &str| devices.iter().any(|of| of["model"].as_str() == Some(model));
         for model in families().models() {
@@ -53,6 +52,14 @@ mod tests {
             }
         }
         Machine::parse(&text.to_string()).unwrap()
+    }
+
+    #[test]
+    fn the_complete_example_has_every_type_of_function_block() {
+        let machine = Machine::parse(COMPLETE).unwrap();
+        for block_type in FunctionBlockTypes::every_machines().names() {
+            assert!(machine.functions.iter().any(|block| block.block_type == block_type), "{block_type}");
+        }
     }
 
     /// With the ring turned by any number of positions, every device is at a position of each other model once.

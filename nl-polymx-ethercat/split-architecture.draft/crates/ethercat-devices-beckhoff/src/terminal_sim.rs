@@ -4,44 +4,42 @@
 //! stays operational, and takes the outputs of the next frame. An analog one goes to its
 //! default value, which is 0 as it is delivered (EL40xx manual, 0x80n0:05 and :13).
 
-use super::{BECKHOFF, MAX_OUTPUT_BYTES, NoConfig, ROWS, Row, Shape, Terminals};
+use super::{BECKHOFF, NoConfig, ROWS, Row, Terminals};
+use ethercat_realtime::coe::Place;
 use ethercat_realtime::{ABORT_NO_OBJECT, Identity, OUTPUTS_LET_GO_AFTER, SimDevice, SimulatedFamily};
 use std::time::Duration;
 
-/// A simulated terminal of one of [`ROWS`]. The outside world sets its input levels.
+/// A simulated terminal of one row of the table. The outside world sets its inputs.
 pub struct SimTerminal {
     row: &'static Row,
-    /// What the field wiring presents to the input channels, or the terminal's conditions by
-    /// the bit that reports each.
-    pub field_inputs: u8,
+    /// What the field wiring presents to the input channels, and what the terminal reports, as
+    /// the bytes of its input image.
+    pub inputs: Vec<u8>,
     /// What the output channels are at, as the process image has them.
-    outputs: [u8; MAX_OUTPUT_BYTES],
+    outputs: Vec<u8>,
     /// The time since the last frame.
     without_a_frame: Duration,
 }
 
 impl SimTerminal {
     pub fn new(model: &str) -> SimTerminal {
-        SimTerminal {
-            row: Row::find(model),
-            field_inputs: 0,
-            outputs: [0; MAX_OUTPUT_BYTES],
-            without_a_frame: Duration::ZERO,
-        }
+        SimTerminal::of(Row::find(model))
+    }
+
+    pub(super) fn of(row: &'static Row) -> SimTerminal {
+        let (inputs, outputs) = row.image_sizes();
+        SimTerminal { row, inputs: vec![0; inputs], outputs: vec![0; outputs], without_a_frame: Duration::ZERO }
     }
 
     /// What the output channels are at now, which is not what the last frame carried once the
     /// terminal has let go of them.
     pub fn outputs(&self) -> &[u8] {
-        &self.outputs[..self.row.image_sizes().1]
+        &self.outputs
     }
 
+    /// The level at a channel of a digital input terminal.
     pub fn set_input(&mut self, channel: u8, level: bool) {
-        if level {
-            self.field_inputs |= 1 << channel;
-        } else {
-            self.field_inputs &= !(1 << channel);
-        }
+        self.row.channels.place(channel).put(&mut self.inputs, level.into());
     }
 }
 
@@ -66,31 +64,28 @@ impl SimDevice for SimTerminal {
     }
 
     fn enter_pre_op(&mut self) {
-        self.outputs = [0; MAX_OUTPUT_BYTES];
+        self.outputs.fill(0);
     }
 
     fn lose_supply(&mut self) {
-        self.outputs = [0; MAX_OUTPUT_BYTES];
+        self.outputs.fill(0);
     }
 
     fn exchange(&mut self, outputs: &[u8], inputs: &mut [u8], _period: Duration) {
-        self.outputs[..outputs.len()].copy_from_slice(outputs);
+        self.outputs.copy_from_slice(outputs);
         self.without_a_frame = Duration::ZERO;
-        match self.row.shape {
-            Shape::DigitalIn => {
-                let present = (1u16 << self.row.channels) - 1;
-                inputs[0] = self.field_inputs & present as u8;
-            }
-            // The bits without a meaning read 1, as an EL9410 on the bench had them.
-            Shape::Conditions(names) => inputs[0] = self.field_inputs | !0 << names.len(),
-            _ => {}
-        }
+        inputs.copy_from_slice(&self.inputs);
+        // The bits after the last one with a meaning read 1 of a terminal that reports on itself,
+        // as an EL9410 on the bench had them, and 0 of any other.
+        let after = self.row.input_bits();
+        let without_a_meaning = Place { bit_offset: after, bits: inputs.len() * 8 - after };
+        without_a_meaning.put(inputs, if self.row.conditions.is_empty() { 0 } else { u64::MAX });
     }
 
     fn without_a_frame(&mut self, passed: Duration) {
         self.without_a_frame += passed;
         if self.without_a_frame >= OUTPUTS_LET_GO_AFTER {
-            self.outputs = [0; MAX_OUTPUT_BYTES];
+            self.outputs.fill(0);
         }
     }
 }

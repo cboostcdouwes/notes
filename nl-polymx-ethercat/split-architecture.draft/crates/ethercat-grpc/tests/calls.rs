@@ -200,7 +200,8 @@ async fn following(client: &mut Client, targets: &[&str], at_most_every_ms: u32)
 
 /// The next reading of a follow, with its value and period.
 async fn told(follow: &mut Streaming<proto::Told>) -> (String, Option<value::Is>, u64) {
-    let told = follow.message().await.expect("no error").expect("the follow goes on");
+    let next = tokio::time::timeout(Duration::from_secs(10), follow.message()).await.expect("a reading in time");
+    let told = next.expect("no error").expect("the follow goes on");
     (told.target, told.reading.and_then(|reading| reading.value).and_then(|value| value.is), told.period)
 }
 

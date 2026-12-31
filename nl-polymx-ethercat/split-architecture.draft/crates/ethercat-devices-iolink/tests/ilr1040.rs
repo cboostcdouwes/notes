@@ -2,9 +2,8 @@
 //! signed 32-bit count, highest octet first; a scale octet, -3 for a count in millimeters; an octet
 //! of flags with the two switching signals in bits 0 and 1 and the quality in bits 2 and 3.
 
-use ethercat_devices_iolink::{
-    Ilr1040, IoLinkSensor, PortSettings, SignalKind, SimDistance, SimIlr1040, SimIoLinkSensor,
-};
+use ethercat_devices_iolink::smart_sensor::{Measured, SimProfileSensor};
+use ethercat_devices_iolink::{ILR1040, IoLinkSensor, PortSettings, SignalContent, SimIoLinkSensor};
 use ethercat_port::Value;
 use std::time::Duration;
 
@@ -25,9 +24,8 @@ struct Decoded {
 
 impl Decoded {
     fn of(octets: &[u8]) -> Decoded {
-        let signals = Ilr1040.signals();
-        let mut values: Vec<Value> = signals.iter().map(|signal| signal.kind.initial()).collect();
-        Ilr1040.decode(octets, &mut values);
+        let signals = ILR1040.table().signals;
+        let values: Vec<Value> = signals.iter().map(|signal| signal.content.read(octets).unwrap()).collect();
         let Value::Float(distance) = values[0] else {
             panic!("the first signal reads {:?}", values[0]);
         };
@@ -87,8 +85,9 @@ fn octets_the_real_sensors_sent_read_as_the_manual_lays_them_out() {
 
 #[test]
 fn the_distance_is_exactly_the_count_in_millimeters() {
-    assert_eq!(Ilr1040.signals()[0].kind, SignalKind::Measurement);
-    assert_eq!(Ilr1040.signals()[0].unit, Some("mm"));
+    let distance = ILR1040.table().signals[0];
+    assert!(matches!(distance.content, SignalContent::Measured(_)));
+    assert_eq!(distance.unit, Some("mm"));
     let around = |count: i32| count - 5_000..=count + 5_000;
     let at_the_ends = [-HIGHEST_COUNT..=-HIGHEST_COUNT + 10_000, HIGHEST_COUNT - 10_000..=HIGHEST_COUNT];
     let between = (-HIGHEST_COUNT..=HIGHEST_COUNT).step_by(99_991);
@@ -134,22 +133,24 @@ fn a_port_is_set_up_with_the_numbers_the_fitted_sensors_run_with() {
         pd_in_length: 0x85,
         pd_out_length: 0x02,
     };
-    assert_eq!(Ilr1040.settings(), told);
+    assert_eq!(ILR1040.table().settings, told);
 }
 
 #[test]
 fn the_simulated_sensor_sends_the_octets_the_manual_describes() {
     let sent = |distance, switching, quality| {
-        let mut sim = SimIlr1040 { distance, switching, quality };
+        let mut sim = SimProfileSensor::new(&ILR1040);
+        (sim.channels[0].measured, sim.channels[0].switching) = (distance, switching);
+        sim.own_numbers = vec![quality];
         let mut process_data = [0xFF; 6];
         assert_eq!(sim.process_data_bytes(), process_data.len());
         sim.exchange(Duration::ZERO, &[], &mut process_data);
         process_data
     };
     let none = [false, false];
-    assert_eq!(sent(SimDistance::Millimeters(1695), none, 2), [0x00, 0x00, 0x06, 0x9F, 0xFD, 0x08]);
-    assert_eq!(sent(SimDistance::Millimeters(-2), [true, false], 3), [0xFF, 0xFF, 0xFF, 0xFE, 0xFD, 0x0D]);
-    assert_eq!(sent(SimDistance::TooNear, [false, true], 0), [0x80, 0x00, 0x00, 0x08, 0xFD, 0x02]);
-    assert_eq!(sent(SimDistance::TooFar, none, 1), [0x7F, 0xFF, 0xFF, 0xF8, 0xFD, 0x04]);
-    assert_eq!(sent(SimDistance::NoMeasurement, none, 0), [0x7F, 0xFF, 0xFF, 0xFC, 0xFD, 0x00]);
+    assert_eq!(sent(Measured::Value(1.695), none, 2), [0x00, 0x00, 0x06, 0x9F, 0xFD, 0x08]);
+    assert_eq!(sent(Measured::Value(-0.002), [true, false], 3), [0xFF, 0xFF, 0xFF, 0xFE, 0xFD, 0x0D]);
+    assert_eq!(sent(Measured::BelowRange, [false, true], 0), [0x80, 0x00, 0x00, 0x08, 0xFD, 0x02]);
+    assert_eq!(sent(Measured::AboveRange, none, 1), [0x7F, 0xFF, 0xFF, 0xF8, 0xFD, 0x04]);
+    assert_eq!(sent(Measured::Nothing, none, 0), [0x7F, 0xFF, 0xFF, 0xFC, 0xFD, 0x00]);
 }

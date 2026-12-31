@@ -1076,7 +1076,7 @@ partly_under = { from = 500, to = 1200 }     # where the axis is partly under it
 - An axis that moves without that confirmation, or while that output is on, is stopped in every cycle, whoever made it move. The block
   is added after every block that gives the axis a move, so that its stop is the last word.
 - A position counts as known while the axis stands and has its reference, also with its power stage off
-  where its driver keeps the reference then. The axis's part `referenced` tells it (*Axes*).
+  where the axis keeps its reference then. The axis's part `referenced` tells it (*Axes*).
 - The block makes a level a client writes, `<block>.bypass`, which lifts all three: for a machine on which
   the input cannot confirm, such as a simulated one. While it is on, the axis has the condition
   `<axis>.protection_bypassed`. Every refusal names the bypass, and the refused move also the input or the
@@ -1335,7 +1335,8 @@ pub trait Factory: Send + Sync + 'static {
 
     fn models(&self) -> Vec<&'static str>;
 
-    /// Whether what the ring reports at the device's position is this model.
+    /// Whether what the ring reports at the device's position is this model. By default: whether
+    /// it reports the model's name.
     fn is(&self, model: &str, found: &Identity) -> bool;
 
     /// Once, before the bus is touched: checks the configuration and declares the device's targets,
@@ -1356,9 +1357,12 @@ The device it binds is what the cycle calls:
 
 ```rust
 pub trait Device: Clone + Send + 'static {      // a set-up of the ring starts from a copy
-    /// Once per target, before the bus is touched: what the machine states about the target, in
-    /// the device's values. The answer is what the device can do itself.
-    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<Capabilities, String>;
+    /// Once per target that is no axis, before the bus is touched: what the machine states about
+    /// the target, in the device's values.
+    fn configure(&mut self, target: Local, setup: &TargetSetup) -> Result<(), String>;
+
+    /// The same for an axis. The answer is what the drive can do itself.
+    fn configure_axis(&mut self, axis: Local, setup: &AxisTargetSetup) -> Result<Capabilities, String>;
 
     /// At three moments of every set-up of the ring, at the start or later: in PRE-OP, with the
     /// process image laid out, and in OP. May block. `bus` reads and writes the device's own objects.
@@ -1381,17 +1385,27 @@ pub trait Device: Clone + Send + 'static {      // a set-up of the ring starts f
     fn encode(&mut self, outputs: &mut [u8]);
 }
 
-/// What the machine states about one target, in the device's values.
+/// What the machine states about one target that is no axis, in the device's values.
 pub struct TargetSetup<'a> {
     pub limits: &'a [(Quantity, Limits)],
-    pub turn: Option<NonZeroU32>,          // a rotary axis, not built: one turn
-    pub keeps_reference: bool,             // an axis: its reference holds while its power stage is off
-    pub homing: Option<Homing<u32>>,       // an axis: how it finds its reference
-    pub position_window: Option<u32>,      // an axis: how close to its target counts as there; the ECOMODUL refuses it
     pub inverted: bool,                    // a level: the signal is the inverse of the wire
 }
+```
 
-/// What a device can do itself of what the machine states.
+A driver of an axis also uses what is in `ethercat-realtime/src/axis_driver.rs`. A driver without one needs none
+of it:
+
+```rust
+/// What the machine states about an axis, in the drive's values.
+pub struct AxisTargetSetup<'a> {
+    pub limits: &'a [(Quantity, Limits)],
+    pub turn: Option<NonZeroU32>,          // a rotary axis, not built: one turn
+    pub keeps_reference: bool,             // its reference holds while its power stage is off
+    pub homing: Option<Homing<u32>>,       // how it finds its reference
+    pub position_window: Option<u32>,      // how close to its target counts as there; the ECOMODUL refuses it
+}
+
+/// What a driver can do itself of what the machine states about an axis.
 pub struct Capabilities {
     pub wraps: bool,                               // a rotary axis, not built: the drive starts its position over after every turn
     pub keeps_reference: bool,
@@ -1406,6 +1420,7 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
 - **A driver begins anew with every set-up of the ring** (*When control is lost*). The device as the
   configuration left it is copied for it, so a driver has nothing to reset. What it writes to the log in `startup`
   goes through `bus.log`, which writes a line once however often the set-up is tried.
+  Every write to a device during a set-up is logged at `debug` without the driver's doing.
 - **Its device's values only.** A driver reads and writes the level on the wire and the drive's own units.
   What a value means is the machine's, as a conversion. See *Conversions*.
 - **Names are not the driver's.** A device declares one target per signal wired to it, and the conditions it
@@ -1423,15 +1438,20 @@ Every method but `decode` has a default, so an input terminal writes `decode` an
   keep a front end's requests waiting; a device that does not answer delays the other transfers by the bus's
   mailbox timeout; a mailbox thread that has ended leaves an asking device waiting without anyone being told,
   until the ring has to be looked at: the server then ends.
-- **An IO-Link sensor's driver runs in the realtime part too**, behind the driver of its master. A sensor
+- **A simple device is a table.** A terminal is a row: its channels with their place in the process data, and its
+  condition bits (`ethercat-devices-beckhoff/src/terminal.rs`). An IO-Link sensor is a table of port settings and
+  signals. The driver's handling and the simulated device's behavior are each written once for all of them, apart
+  from each other: they share only the layout. So that a mistake in a layout is noticed, tests compare both with bytes
+  written by hand from the devices' documentation.
+- **An IO-Link sensor is read in the realtime part too**, by the driver of its master. A sensor
   states its signals; a measurement is a number or none. A machine wires one signal to the
   sensor's port and so names the sensor: the sensor's first signal is that target, and each further one, such
   as a sensor's own grade of its reading, is a part of it under the sensor's name for it. A machine cannot
   leave one of a sensor's signals out or give it another name.
 - **A sensor of the IO-Link Smart Sensor Profile tells which way it is out of range.** It has two conditions
   per measuring channel, below and above its range, from the profile's substitute values; the measurement
-  then reads as none. A driver of one sensor states what its maker states about it, gives the measurement in the
-  sensor's unit or a power of ten of it, and adds what the profile does not have: the ILR1040 measures in meters, its driver gives
+  then reads as none. One sensor's table states what its maker states about it, gives the measurement in the
+  sensor's unit or a power of ten of it, and adds what the profile does not have: the ILR1040 measures in meters, its table gives
   millimeters and adds the sensor's `quality`.
 - **A simulated device per model**, written from the device's manual and not from its driver, refuses what
   the real device refuses. See *Testing without hardware*.
@@ -1560,13 +1580,14 @@ An axis that has a setup in the file is not configured in code as well: the star
   before it touches the bus, at the `todo!()` in `ethercat-realtime/src/start/mod.rs`; what has to be settled to
   build it is listed there.
 - **The reference** is the position the axis counts from. It is found by homing; without it an axis
-  whose power stage is on reads `NotHomed`. A kept reference still holds after the power stage was off.
+  whose power stage is on reads `NotHomed`. A kept reference still holds after the power stage was off, unless
+  the axis had not stopped when the power or the torque went: then it homes again, whatever the drive.
   Whether an axis has its reference is also a part of it, `<axis>.referenced`, which tells it of an axis
   that is switched off or in a fault too.
 - **Homing is stated by the machine** in the axis's unit and reaches the driver in the drive's units, as the
   position window does. The method has a name that is the same on every drive (`HomingMethod`), and each
   driver knows its drive's number for it: `Here`, `IndexPulse`, `LimitSwitch`, `Stop`, `HomeSwitchToEnd`,
-  `HomeSwitchInTravel`. Their fields are explained in `ethercat-realtime/src/device.rs`. The start refuses a method the drive lacks. A method only one
+  `HomeSwitchInTravel`. Their fields are explained in `ethercat-realtime/src/axis_driver.rs`. The start refuses a method the drive lacks. A method only one
   drive has is stated by that drive's number. When a mechanical stop counts as found is a key of the axis's
   signal that its drive's driver defines, as are the switches an axis is wired to on the lights' drive;
   the drive's table refuses them.

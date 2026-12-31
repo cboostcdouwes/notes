@@ -1,0 +1,19 @@
+[package]
+name = "plate-inspection-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# On its own, so that the framework's repository stays as it is.
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+ethercat-devices-axis = { path = "../../repo/crates/ethercat-devices-axis", features = ["machine-file", "simulated-ring"] }
+ethercat-devices-beckhoff = { path = "../../repo/crates/ethercat-devices-beckhoff", features = ["machine-file", "iolink", "simulated-ring"] }
+ethercat-devices-iolink = { path = "../../repo/crates/ethercat-devices-iolink", features = ["simulated-ring"] }
+ethercat-machine-file = { path = "../../repo/crates/ethercat-machine-file", features = ["simulated-ring"] }
+ethercat-port = { path = "../../repo/crates/ethercat-port" }
+ethercat-realtime = { path = "../../repo/crates/ethercat-realtime", default-features = false }
+ethercat-testkit = { path = "../../repo/crates/ethercat-testkit" }

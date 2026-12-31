@@ -240,6 +240,7 @@ impl Drive for Ix7nh {
         &[(0x6041, 16), (0x606C, 32), (0x6061, 8), (0x6064, 32), (0x6077, 16), (0x603F, 16), (0x60FD, 32)];
     const OPTIONAL: usize = 2;
     const TAKES_A_WINDOW: bool = true;
+    const STOP_KEY: &'static str = "stopper";
 
     fn finds_a_stop(&self, _axis: usize) -> bool {
         self.stopper.is_some()
